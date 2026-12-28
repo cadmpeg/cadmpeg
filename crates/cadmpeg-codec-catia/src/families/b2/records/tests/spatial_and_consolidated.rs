@@ -106,25 +106,34 @@ fn offset_support_binding_scales_each_nurbs_parameter_domain() {
         u_range: interval([0.0, tiny]),
         v_range: interval([0.0, tiny]),
     };
+    use crate::families::b2::records::OffsetSupportBinding;
     assert_eq!(
         crate::families::b2::records::offset_support_carriers(
             std::slice::from_ref(&exact),
             &carriers,
         ),
-        [Some(0)]
+        [OffsetSupportBinding::Bound(0)]
+    );
+    let duplicate = vec![carriers[0].clone(), carriers[0].clone()];
+    assert_eq!(
+        crate::families::b2::records::offset_support_carriers(
+            std::slice::from_ref(&exact),
+            &duplicate,
+        ),
+        [OffsetSupportBinding::Ambiguous]
     );
 
     let mut outside_u = exact.clone();
     outside_u.u_range = interval([0.0, 2.0 * tiny]);
     assert_eq!(
         crate::families::b2::records::offset_support_carriers(&[outside_u], &carriers),
-        [None]
+        [OffsetSupportBinding::Missing]
     );
     let mut outside_v = exact;
     outside_v.v_range = interval([0.0, 2.0 * tiny]);
     assert_eq!(
         crate::families::b2::records::offset_support_carriers(&[outside_v], &carriers),
-        [None]
+        [OffsetSupportBinding::Missing]
     );
 }
 

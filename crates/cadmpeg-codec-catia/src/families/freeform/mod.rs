@@ -2689,9 +2689,20 @@ pub(in crate::families) fn append_shared_freeform_pools(
     let bindings = crate::families::b2::records::offset_support_carriers(&offsets, &surfaces);
     let mut unbound = Vec::new();
     for (offset, carrier) in offsets.iter().zip(bindings) {
-        let Some(carrier) = carrier else {
-            unbound.push(offset.pos);
-            continue;
+        let carrier = match carrier {
+            crate::families::b2::records::OffsetSupportBinding::Bound(carrier) => carrier,
+            crate::families::b2::records::OffsetSupportBinding::Missing => {
+                unbound.push(offset.pos);
+                continue;
+            }
+            crate::families::b2::records::OffsetSupportBinding::Ambiguous => {
+                unbound.push(offset.pos);
+                refusal.push_solver(
+                    format_args!("b2 offset support record at byte {}", offset.pos),
+                    "matches more than one NURBS surface carrier",
+                );
+                continue;
+            }
         };
         let surface_index = ir.geometry.surfaces.len();
         let surface_id = crate::resource::compose_index_id(
