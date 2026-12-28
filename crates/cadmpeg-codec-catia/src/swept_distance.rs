@@ -342,7 +342,7 @@ impl Sweep<'_> {
         else {
             return Ok(f64::INFINITY);
         };
-        let Some(signed) = normal_distance(motion, on.get(), tangent.get(), point) else {
+        let Some(signed) = normal_distance(*motion, on.get(), tangent.get(), point) else {
             return Ok(f64::INFINITY);
         };
         Ok((signed - offset).abs())
