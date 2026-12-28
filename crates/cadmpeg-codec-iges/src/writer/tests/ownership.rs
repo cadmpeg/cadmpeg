@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact domains and source dependencies at semantic export.
-use super::write_at;
 use crate::loss::IgesLossCode;
 use crate::test_support::decode;
+use crate::test_support::write_at;
 use crate::{IgesCodec, IgesVersion};
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -287,10 +287,14 @@ fn topology_owned_curve_without_a_role_is_support_of_its_edge() {
     for curve in &mut ir.geometry.curves {
         curve.source_object = None;
     }
-    let ownership = super::super::ownership::SourceOwnership::build(
-        cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
-        &ir,
-    );
+    let ownership = crate::test_support::with_desktop_context(|ctx| {
+        super::super::ownership::SourceOwnership::build(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+            &ir,
+        )
+    })
+    .unwrap();
     assert!(ownership.topology_status(None).is_physically_dependent());
     assert!(!ownership.status(None).is_physically_dependent());
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();

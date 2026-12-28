@@ -1533,7 +1533,7 @@ fn plane_boundary(
     };
     Ok(PlaneBoundary {
         index: boundary_index,
-        edge: super::trimming::clone_boundary_edge(source_edge),
+        edge: source_edge.clone(),
         winding,
     })
 }

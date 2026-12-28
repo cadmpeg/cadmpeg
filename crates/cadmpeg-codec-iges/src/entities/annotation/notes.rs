@@ -668,21 +668,13 @@ pub(crate) fn admit(
         provenance,
     } in pending
     {
-        if ctx
-            .admit_optional(0, 1, "admit IGES note presentation")
-            .is_err()
-        {
-            losses.push(
-                IgesLossCode::NoteNotStated
-                    .note(format!(
-                        "string {string} of the note is not stated: the entities budget left by \
-                         the model cannot hold it"
-                    ))
-                    .with_provenance(provenance),
-            );
-            continue;
+        if crate::entities::admit_last(ctx, losses, "admit IGES note presentation", |reason| {
+            IgesLossCode::NoteNotStated
+                .note(format!("string {string} of the note {reason}"))
+                .with_provenance(provenance)
+        }) {
+            ir.model.pmi.push(annotation);
         }
-        ir.model.pmi.push(annotation);
     }
 }
 

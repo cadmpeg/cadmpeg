@@ -286,6 +286,15 @@ pub(super) fn project(
         }
     }
 
+    let looped = cadmpeg_core::graph::keyed_cycles(definitions.iter().map(|(sequence, row)| {
+        let instances = row
+            .members
+            .iter()
+            .filter_map(|member| instances.get(member));
+        (*sequence, instances.map(|instance| instance.definition))
+    }))
+    .unordered()
+    .collect::<BTreeSet<_>>();
     let member = |owner: u32, member: u32, depth: usize, kind: Subfigure| {
         let Some(member_entry) = entries.get(&member) else {
             return Member::Needed(member);
@@ -302,7 +311,7 @@ pub(super) fn project(
                 if kind == Subfigure::Plain
                     && child.fields_valid
                     && matches!(instance.fields, InstanceFields::Valid)
-                    && !definition_reaches_cycle(owner, &definitions, &instances)
+                    && !looped.contains(&owner)
                 {
                     Member::NoncanonicalDepth {
                         member,
@@ -452,44 +461,6 @@ enum Member {
     },
     TooDeep(u32),
     Needed(u32),
-}
-
-fn definition_reaches_cycle(
-    start: u32,
-    definitions: &BTreeMap<u32, Definition>,
-    instances: &BTreeMap<u32, Instance>,
-) -> bool {
-    fn dfs(
-        current: u32,
-        definitions: &BTreeMap<u32, Definition>,
-        instances: &BTreeMap<u32, Instance>,
-        visiting: &mut BTreeSet<u32>,
-        visited: &mut BTreeSet<u32>,
-    ) -> bool {
-        if !visiting.insert(current) {
-            return true;
-        }
-        if let Some(definition) = definitions.get(&current) {
-            for &member in &definition.members {
-                if let Some(instance) = instances.get(&member) {
-                    let next = instance.definition;
-                    if visiting.contains(&next)
-                        || (!visited.contains(&next)
-                            && dfs(next, definitions, instances, visiting, visited))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-        visiting.remove(&current);
-        visited.insert(current);
-        false
-    }
-
-    let mut visiting = BTreeSet::new();
-    let mut visited = BTreeSet::new();
-    dfs(start, definitions, instances, &mut visiting, &mut visited)
 }
 
 /// Decodes the Type 308 or Type 320 definition `entry` whose members are

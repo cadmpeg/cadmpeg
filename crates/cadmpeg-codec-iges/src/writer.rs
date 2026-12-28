@@ -26,7 +26,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::end_order::{sense_from_inside, EndOrder};
+use cadmpeg_ir::eval::end_order::{chain_follows, sense_from_inside, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
@@ -45,6 +45,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
     loss::LossNote,
@@ -171,6 +172,7 @@ mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod exact;
 mod mixed_shells;
+mod open_solids;
 mod placement;
 mod pole_edges;
 mod rational_support;
@@ -503,11 +505,7 @@ fn source_color(
 /// `component`, it is `component * 100`, which reads back within one unit in
 /// the last place.
 fn color_percent(component: f64) -> f64 {
-    let scaled = component * 100.0;
-    (0..17)
-        .filter_map(|digits| format!("{scaled:.digits$e}").parse::<f64>().ok())
-        .find(|percent| percent / 100.0 == component)
-        .unwrap_or(scaled)
+    cadmpeg_ir::math::shortest_decimal(component * 100.0, |percent| percent / 100.0 == component)
 }
 
 fn writable_name(name: &str) -> bool {
@@ -682,8 +680,8 @@ fn synthesize(
     Ok(synthesis)
 }
 
-/// `ir` without its cage bodies and its partial topology, with the losses of
-/// the partial topology. IGES holds no cage, so a cage body is not written
+/// `ir` without its cage bodies and its partial topology, and with each solid
+/// that does not close as a sheet, with the losses of both. IGES holds no cage, so a cage body is not written
 /// either (§5.6); the `subds` coverage charges the cage.
 fn complete_topology<'ir>(
     ctx: &DecodeContext<'_>,
@@ -699,10 +697,16 @@ fn complete_topology<'ir>(
     };
     let complete =
         cadmpeg_ir::codec::write::without_partial_topology(ctx, cageless.as_ref(), "IGES", form)?;
-    Ok(match complete {
+    let (complete, mut losses) = match complete {
         Some((complete, losses)) => (Cow::Owned(complete), losses),
         None => (cageless, Vec::new()),
-    })
+    };
+    if !version.defines_solids() {
+        return Ok((complete, losses));
+    }
+    let (complete, open) = open_solids::as_sheets(complete);
+    losses.extend(open);
+    Ok((complete, losses))
 }
 
 /// The file that holds `parts`, the written parts of `ir`, in their order.
@@ -921,6 +925,16 @@ fn written_part(
     losses.extend(pole_losses);
     losses.extend(unwritable_losses);
     losses.extend(near.vertex_losses);
+    losses.extend(
+        (ir.geometry.coedges.iter())
+            .filter(|coedge| coedge.use_curve.is_some())
+            .map(|coedge| {
+                IgesLossCode::WriterCoedgeCurveOmitted.note(format!(
+                    "IGES states one curve for each edge: the own curve of coedge {} is not written",
+                    coedge.id
+                ))
+            }),
+    );
     losses.extend(placed_near.losses.into_iter().map(|(_, loss)| loss));
     losses.extend(placed_near.vertex_losses);
     losses.extend(placement_losses);
@@ -1031,7 +1045,7 @@ fn written_part(
                 ),
             )));
         }
-        let ownership = ownership::SourceOwnership::build(token, ir);
+        let ownership = ownership::SourceOwnership::build(ctx, token, ir)?;
         let mut entities = Vec::new();
         let mut consumed_points = std::collections::BTreeSet::new();
         let mut consumed_curves = BTreeSet::<String>::new();
@@ -1942,7 +1956,7 @@ impl UsedTopology {
             id,
             format_args!("loop {}", loop_.id),
         )?;
-        if coedge.owner_loop != loop_.id || coedge.use_curve.is_some() {
+        if coedge.owner_loop != loop_.id {
             return Err(CodecError::malformed(format_args!(
                 "IGES coedge {id} is not a valid loop use"
             )));
@@ -2519,7 +2533,7 @@ fn brep_entities(
     let index = topology.index;
     let ir = index.ir;
     let display = DisplayIndex::of(ir);
-    let ownership = ownership::SourceOwnership::build(token, ir);
+    let ownership = ownership::SourceOwnership::build(ctx, token, ir)?;
     let version = topology.version;
     let mut topology_point_ids = std::collections::BTreeSet::new();
     for coedge in topology.coedges.values() {
@@ -3533,7 +3547,7 @@ fn topology_entities(
     let index = topology.index;
     let ir = index.ir;
     let display = DisplayIndex::of(ir);
-    let ownership = ownership::SourceOwnership::build(token, ir);
+    let ownership = ownership::SourceOwnership::build(ctx, token, ir)?;
     let version = topology.version;
     let topology_edge_ids = topology
         .coedges
@@ -5248,16 +5262,18 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         Ok(Reach { stated, written })
     }
 
-    fn end_order(&self, mapped: &[(Point3, Point3)], reach: f64) -> Option<EndOrder> {
+    fn end_order(&self, mapped: &[[Point3; 2]], reach: f64) -> Option<EndOrder> {
         let (start, end) = if self.direction.traversal == Sense::Forward {
             (self.natural_start, self.natural_end)
         } else {
             (self.natural_end, self.natural_start)
         };
-        EndOrder::of(
-            pcurve_chain_matches(mapped, start, end, reach),
-            pcurve_chain_matches(mapped, end, start, reach),
-        )
+        let follows = |ends| {
+            chain_follows(mapped, ends, |_, left, right| {
+                left.distance(right) <= reach.max(coordinate_rounding(left, right))
+            })
+        };
+        EndOrder::of(follows([start, end]), follows([end, start]))
     }
 
     fn closed_chain_direction(&self, uses: &[PcurveUse]) -> Result<Option<Sense>, CodecError> {
@@ -5331,7 +5347,7 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         Ok(None)
     }
 
-    fn map(&self, uses: &[PcurveUse]) -> Result<Vec<(Point3, Point3)>, CodecError> {
+    fn map(&self, uses: &[PcurveUse]) -> Result<Vec<[Point3; 2]>, CodecError> {
         let mut mapped = Vec::new();
         for pcurve_use in uses {
             let pcurve = required(
@@ -5403,9 +5419,9 @@ impl<'a> PcurveOrientationContext<'a, '_> {
             };
             let (start, end) = (finite(start, "start")?.get(), finite(end, "end")?.get());
             mapped.push(if use_runs_backward(pcurve_use) {
-                (end, start)
+                [end, start]
             } else {
-                (start, end)
+                [start, end]
             });
         }
         Ok(mapped)
@@ -5524,24 +5540,6 @@ fn use_runs_backward(pcurve_use: &PcurveUse) -> bool {
 /// Whether the chain runs from `expected_start` to `expected_end` without a gap
 /// wider than `reach` or the rounding of the coordinates. The gap is a
 /// distance, as Global field 19 is.
-fn pcurve_chain_matches(
-    mapped: &[(Point3, Point3)],
-    expected_start: Point3,
-    expected_end: Point3,
-    reach: f64,
-) -> bool {
-    let meets = |left: Point3, right: Point3| {
-        left.distance(right) <= reach.max(coordinate_rounding(left, right))
-    };
-    mapped
-        .first()
-        .is_some_and(|(start, _)| meets(*start, expected_start))
-        && mapped
-            .last()
-            .is_some_and(|(_, end)| meets(*end, expected_end))
-        && mapped.windows(2).all(|pair| meets(pair[0].1, pair[1].0))
-}
-
 /// The rounding of coordinates of the size of `left` and `right`.
 fn coordinate_rounding(left: Point3, right: Point3) -> f64 {
     point_coordinate_scale(left).max(point_coordinate_scale(right))
@@ -5771,7 +5769,7 @@ fn append_free_point_entity(
     losses: &mut Vec<LossNote>,
 ) -> bool {
     let status = ownership.status(point.source_object.as_ref());
-    if status.is_physically_dependent() {
+    if status.is_physically_dependent() || !ownership.stands_alone(CarrierRef::Point(&point.id)) {
         report_unowned_support(losses, point.id.as_str());
         return false;
     }
@@ -7432,6 +7430,18 @@ fn append_unowned_curves(
     let mut curves = ir.geometry.curves.iter().collect::<Vec<_>>();
     curves.sort_by_key(|curve| (listed.contains(&curve.id), curve.id.as_str()));
     let line_forms = source_line_forms(token, ir);
+    let mut standing = curves
+        .iter()
+        .map(|curve| &curve.id)
+        .filter(|curve| ownership.stands_alone(CarrierRef::Curve(curve)))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut composites = standing.iter().cloned().collect::<Vec<_>>();
+    while let Some(composite) = composites.pop() {
+        let parts = lookup.curve(&composite).map(wire_bodies::listed);
+        composites
+            .extend((parts.into_iter().flatten()).filter(|part| standing.insert(part.clone())));
+    }
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
     for curve in curves {
@@ -7443,7 +7453,7 @@ fn append_unowned_curves(
             continue;
         }
         let status = ownership.status(curve.source_object.as_ref());
-        if status.is_physically_dependent() {
+        if status.is_physically_dependent() || !standing.contains(&curve.id) {
             dependent.push((curve, status));
             continue;
         }

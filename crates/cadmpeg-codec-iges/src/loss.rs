@@ -133,6 +133,8 @@ cadmpeg_ir::loss_codes! {
     WriterBodyOmitted => "writer.body-omitted",
     WriterOpenShellUnjoined => "writer.open-shell-unjoined",
     WriterSolidUnjoined => "writer.solid-unjoined",
+    WriterSolidOpen => "writer.solid-open",
+    WriterCoedgeCurveOmitted => "writer.coedge-curve-omitted",
     WriterShellSplit => "writer.shell-split",
     WriterWireBodyUnjoined => "writer.wire-body-unjoined",
     WriterFaceLoopsUnchained => "writer.face-loops-unchained",
@@ -268,6 +270,8 @@ impl IgesLossCode {
             | Self::WriterSplineClaimAssumed
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
+            | Self::WriterSolidOpen
+            | Self::WriterCoedgeCurveOmitted
             | Self::WriterShellSplit
             | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
@@ -287,6 +291,8 @@ impl IgesLossCode {
             | Self::WriterBodyOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
+            | Self::WriterSolidOpen
+            | Self::WriterCoedgeCurveOmitted
             | Self::WriterShellSplit
             | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
@@ -546,6 +552,8 @@ mod tests {
                 "writer.body-omitted",
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
+                "writer.solid-open",
+                "writer.coedge-curve-omitted",
                 "writer.shell-split",
                 "writer.wire-body-unjoined",
                 "writer.face-loops-unchained",

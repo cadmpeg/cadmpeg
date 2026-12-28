@@ -8,7 +8,6 @@ use super::geometry::{
     plane_coordinates, source_object, BoundaryEndpoint, BoundaryVertexDerivation,
     BoundaryVertexSourceEndpoint, DeclaredInterval, ProjectionOutcome,
 };
-use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use super::{affine_parameter_map, directrix_file_interval, point_position, pointer};
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
@@ -22,10 +21,11 @@ use crate::parameter::{ParameterRecord, TokenValue};
 use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
+use cadmpeg_ir::eval::end_order::{chain_follows, sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::swept::offset_base;
 use cadmpeg_ir::geometry::nurbs::bezier::{self, HomogeneousBezierSpan};
+use cadmpeg_ir::geometry::nurbs::bezier::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::nurbs::{NurbsError, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
@@ -2206,12 +2206,7 @@ fn select_boundary_edge_from_resolved(
     if pcurves.is_empty() {
         return if candidates.len() == 1 {
             let (edge, start, end) = candidates[0];
-            Ok((
-                clone_boundary_edge(edge),
-                start,
-                end,
-                PcurveDirection::Traversal,
-            ))
+            Ok((edge.clone(), start, end, PcurveDirection::Traversal))
         } else {
             Err(BoundaryEdgeSelectionError::Ambiguous)
         };
@@ -2295,15 +2290,10 @@ fn select_boundary_edge_from_resolved(
         }
     }
     match agreeing.as_slice() {
-        [(edge, start, end)] => Ok((clone_boundary_edge(edge), *start, *end, direction)),
+        [(edge, start, end)] => Ok(((*edge).clone(), *start, *end, direction)),
         [] if !parameter_curves_authoritative && candidates.len() == 1 => {
             let (edge, start, end) = candidates[0];
-            Ok((
-                clone_boundary_edge(edge),
-                start,
-                end,
-                PcurveDirection::Disagrees,
-            ))
+            Ok((edge.clone(), start, end, PcurveDirection::Disagrees))
         }
         [] => {
             if parameter_curves_authoritative {
@@ -2313,26 +2303,6 @@ fn select_boundary_edge_from_resolved(
             }
         }
         _ => Err(BoundaryEdgeSelectionError::Ambiguous),
-    }
-}
-
-pub(super) fn clone_boundary_edge(edge: &Edge) -> Edge {
-    let carrier = match &edge.carrier {
-        cadmpeg_ir::topology::EdgeCarrier::Free => cadmpeg_ir::topology::EdgeCarrier::Free,
-        cadmpeg_ir::topology::EdgeCarrier::Endpoints(range) => {
-            cadmpeg_ir::topology::EdgeCarrier::Endpoints(*range)
-        }
-        cadmpeg_ir::topology::EdgeCarrier::Curve(curve) => {
-            cadmpeg_ir::topology::EdgeCarrier::Curve(curve.clone())
-        }
-        cadmpeg_ir::topology::EdgeCarrier::Bounded(curve, range) => {
-            cadmpeg_ir::topology::EdgeCarrier::Bounded(curve.clone(), *range)
-        }
-    };
-    Edge {
-        ends: edge.ends.clone(),
-        tolerance: edge.tolerance,
-        ..Edge::new(edge.id.clone(), carrier)
     }
 }
 
@@ -2600,10 +2570,14 @@ pub(super) fn chain_ends(
     tolerance: f64,
 ) -> Option<(FinitePoint3, FinitePoint3)> {
     let (first, last) = (mapped.first()?.0, mapped.last()?.1);
-    mapped
-        .windows(2)
-        .all(|pair| close(pair[0].1.get(), pair[1].0.get(), tolerance))
-        .then_some((first, last))
+    let images = mapped
+        .iter()
+        .map(|(start, end)| [start.get(), end.get()])
+        .collect::<Vec<_>>();
+    chain_follows(&images, [first.get(), last.get()], |_, left, right| {
+        close(left, right, tolerance)
+    })
+    .then_some((first, last))
 }
 
 fn evaluate_pcurve_endpoints(
