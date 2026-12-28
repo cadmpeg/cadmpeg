@@ -19,6 +19,7 @@ fn show(document: &mut Document, profile: DesignSelectedProfile) {
         profile: Some(profile),
         axis: None,
         axis_sense: None,
+        axis_stored: false,
         inferred: false,
     });
 }

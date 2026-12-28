@@ -10,6 +10,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendPosition, BendSet, BendSpec, BendZone, Convert, ConvertFrom, Flange,
     FlangeHeight, FlangeWidth, HeightDatum, Hem, HemForm, HemLengthBasis, HemSide, NormalSide,
@@ -18,7 +19,8 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
+    Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection, SelectionRule,
+    SetSelection,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -30,7 +32,7 @@ use cadmpeg_ir::scalar::{
 };
 use cadmpeg_ir::Exactness;
 
-use super::body::{Source, MM_PER_CM};
+use super::body::{ruled, Source, MM_PER_CM};
 use super::records::Records;
 use super::{pattern, read, selections};
 use crate::loss::F3dLossCode;
@@ -1642,7 +1644,16 @@ pub(super) fn convert(
     } else {
         source.unread("the face that stays in place")
     };
-    let body = source.unread("the converted body");
+    let body = if matches!(fixed.picks, Picks::Unread) {
+        source.unread("the converted body")
+    } else {
+        ruled(
+            fixed.clone(),
+            &SelectionRule::Of {
+                kind: NameKind::Body,
+            },
+        )
+    };
     let made = stored.and_then(|stored| {
         let made = stored.rule.as_ref()?;
         let rule = source
