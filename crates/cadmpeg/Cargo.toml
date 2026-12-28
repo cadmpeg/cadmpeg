@@ -29,6 +29,7 @@ default = [
   "catia",
   "catiav4",
   "cgr",
+  "cocreate",
   "creo",
   "dgn",
   "dwf",
@@ -86,6 +87,7 @@ brep = ["cadmpeg-registry/brep", "fcstd"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
 cgr = ["cadmpeg-registry/cgr"]
+cocreate = ["cadmpeg-registry/cocreate"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
 dwf = ["cadmpeg-registry/dwf"]

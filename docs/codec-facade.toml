@@ -330,3 +330,11 @@ id = "fbx"
 names = ["FbxCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls FbxCodec directly"
+
+
+
+[[crate]]
+id = "cocreate"
+names = ["CoCreateCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls CoCreateCodec directly"

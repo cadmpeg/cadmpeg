@@ -3174,3 +3174,50 @@ title = "Unrecognized FBX input"
 unknown_kind = "detect-unreachable"
 discriminants = { container = "unmatched" }
 witness = "code:crates/cadmpeg-codec-fbx/src/detect.rs"
+
+
+
+# --------------------------------------------------------------------------
+# PTC Creo Elements/Direct (CoCreate / OneSpace Designer) (.pkg, .bdl, .sdpc, .sdac)
+# --------------------------------------------------------------------------
+# Plain, GZIP, Unix compress (LZW), or ZIP-wrapped CoCreate / SolidDesigner /
+# Creo Elements/Direct Modeling packages, bundles, part content, and assembly
+# content containers.
+[format.cocreate]
+complete = false
+aliases = ["pkg", "bdl", "sdpc", "sdac", "soliddesigner", "onespace"]
+
+[[dialect]]
+id = "cocreate:pkg"
+title = "PTC Creo Elements/Direct (CoCreate) package (.pkg)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-Package, PESD, SolidDesigner, CoCreate, OneSpace, Creo Elements/Direct, or corroborated pkg header" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+id = "cocreate:bdl"
+title = "PTC Creo Elements/Direct (CoCreate) bundle (.bdl)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-Bundle / PESD-Bundle / bundle manifest or multi-member CoCreate bundle" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+id = "cocreate:sdpc"
+title = "PTC Creo Elements/Direct (CoCreate) SolidDesigner part content (.sdpc)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-PartContent / SDPC / PESD-Part part content stream" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+id = "cocreate:sdac"
+title = "PTC Creo Elements/Direct (CoCreate) SolidDesigner assembly content (.sdac)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-AssemblyContent / SDAC / PESD-Assembly assembly content stream" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (or `Low` for a
+# markerless ZIP prefix and `No` on whole-input detection) and forced
+# inspect/decode returns `CodecError::WrongFormat` for every input outside the
+# verified CoCreate package, bundle, SDPC, and SDAC framing identities.
+id = "cocreate:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the PTC Creo Elements/Direct (CoCreate) container identities"
+discriminants = { container = "any other input, including generic gzip/ZIP/tar and Creo Parametric PSB" }
+witness = "code:crates/cadmpeg-codec-cocreate/src/container.rs"

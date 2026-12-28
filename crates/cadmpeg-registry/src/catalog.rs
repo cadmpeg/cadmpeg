@@ -543,6 +543,9 @@ mod tests {
         if cfg!(feature = "dwf") {
             expected.push("dwf");
         }
+        if cfg!(feature = "cocreate") {
+            expected.push("cocreate");
+        }
         expected.sort_unstable();
         assert_eq!(
             tie.candidates()
@@ -1061,6 +1064,66 @@ synthetic",
         );
         assert_detected_as(&catalog, xmt_bin.as_bytes(), "xt");
         assert_detected_as(&catalog, xmt_txt.as_bytes(), "xt");
+    }
+
+    #[cfg(feature = "cocreate")]
+    #[test]
+    fn cocreate_sources_resolve_and_disambiguate_against_creo_and_zip_codecs() {
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "cocreate", &["pkg", "bdl", "sdpc", "sdac"]);
+        assert!(crate::Format::from_name("cocreate")
+            .expect("embedded registry loads")
+            .is_none());
+
+        assert_detected_as(
+            &catalog,
+            b"SD-Package 3.0\nproduct: Creo Elements/Direct Modeling 20.5\nunits: mm\n",
+            "cocreate",
+        );
+        assert_detected_as(
+            &catalog,
+            b"SD-PartContent 4.2\nproduct: PESD SolidDesigner\nunits: mm\n",
+            "cocreate",
+        );
+        assert_detected_as(
+            &catalog,
+            b"(SD-AssemblyContent 20.4)\n(:product \"Creo Elements/Direct Modeling\")\n",
+            "cocreate",
+        );
+
+        let bundle_zip = archive(&[
+            RawEntry::stored(
+                "contents",
+                b"contents\nproduct: Creo Elements/Direct Modeling 20.5\ntype: bundle\n",
+            ),
+            RawEntry::stored(
+                "part.sdpc",
+                b"SD-PartContent 4.2\nproduct: SolidDesigner\nunits: mm\n",
+            ),
+        ]);
+        assert_detected_as(&catalog, &bundle_zip, "cocreate");
+
+        #[cfg(feature = "creo")]
+        {
+            assert_detected_as(&catalog, b"#UGC:1 PART 100 200\n", "creo");
+        }
+
+        #[cfg(feature = "pvz")]
+        {
+            let pvz = archive(&[
+                RawEntry::stored("model.pvs", b"PV-PVS0304\0"),
+                RawEntry::stored("model.ol", b"DIV-OL09BL\0"),
+            ]);
+            assert_detected_as(&catalog, &pvz, "pvz");
+        }
+
+        assert!(matches!(
+            resolve(&catalog, b"contents\nchapter 1: generic plain text\n", None)
+                .expect("plain text must not match cocreate"),
+            ResolvedSource::Unrecognized
+        ));
     }
 
     #[test]

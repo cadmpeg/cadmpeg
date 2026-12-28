@@ -20,6 +20,7 @@ default = [
   "catia",
   "catiav4",
   "cgr",
+  "cocreate",
   "creo",
   "dgn",
   "dwf",
@@ -73,6 +74,7 @@ brep = ["_writer", "dep:cadmpeg-codec-brep", "fcstd"]
 catia = ["_reader", "dep:cadmpeg-codec-catia"]
 catiav4 = ["_reader", "dep:cadmpeg-codec-catiav4"]
 cgr = ["_reader", "dep:cadmpeg-codec-cgr"]
+cocreate = ["_reader", "dep:cadmpeg-codec-cocreate"]
 creo = ["_reader", "dep:cadmpeg-codec-creo"]
 dgn = ["_reader", "dep:cadmpeg-codec-dgn"]
 dwf = ["_reader", "dep:cadmpeg-codec-dwf"]
@@ -139,6 +141,7 @@ cadmpeg-codec-brep = { workspace = true, optional = true }
 cadmpeg-codec-catia = { workspace = true, optional = true }
 cadmpeg-codec-catiav4 = { workspace = true, optional = true }
 cadmpeg-codec-cgr = { workspace = true, optional = true }
+cadmpeg-codec-cocreate = { workspace = true, optional = true }
 cadmpeg-codec-creo = { workspace = true, optional = true }
 cadmpeg-codec-dgn = { workspace = true, optional = true }
 cadmpeg-codec-dwf = { workspace = true, optional = true }

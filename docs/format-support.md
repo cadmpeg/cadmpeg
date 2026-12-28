@@ -55,58 +55,59 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 
 <!-- generated: ladder-table -->
 
-| Format                                             | Level |
-| -------------------------------------------------- | ----- |
-| Autodesk Inventor `.ipt` and `.iam`                | L3    |
-| ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams  | L3    |
-| FreeCAD `.FCStd`                                   | L5    |
-| IGES                                               | L9    |
-| Rhino `.3dm`                                       | L3    |
-| SolidWorks `.sldprt`                               | L4    |
-| Fusion 360 `.f3d`                                  | L5    |
-| Siemens NX `.prt`                                  | L3    |
-| CATIA V5 `.CATPart`                                | L3    |
-| Creo Parametric `.prt`                             | L1    |
-| Creo View `.pvz`                                   | L3    |
-| SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw` | L2    |
-| Alibre Design `.AD_PRT` and `.AD_ASM`              | L4    |
-| OpenUSD layers                                     | L2    |
-| SolidCraft `.sc` and `.solidcraft`                 | L5    |
-| STEP Part 21                                       | L8    |
-| Solid Edge `.par`, `.psm`, and `.asm`              | L2    |
-| IronCAD `.ics`                                     | L3    |
-| Onshape bundle                                     | L4    |
-| Parasolid transmit files                           | L0    |
-| Shapr3D `.shapr`                                   | L4    |
-| Vectorworks `.vwx`                                 | L2    |
-| 3DXML (`.3dxml`)                                   | L0    |
-| SketchUp `.skp`                                    | L3    |
-| PRC and 3D PDF `.prc` and `.pdf`                   | L0    |
-| Autodesk Revit `.rvt` and `.rfa`                   | L0    |
-| Siemens JT `.jt`                                   | L1    |
-| AutoCAD `.dwg`                                     | L0    |
-| ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
-| Bentley MicroStation `.dgn`                        | L0    |
-| Plasticity `.plasticity`                           | L0    |
-| CATIA Graphical Representation (`.cgr`)            | L0    |
-| CATIA V4 `.model` and `.exp`                       | L0    |
-| Autodesk Alias `.wire`                             | L0    |
-| Ansys SpaceClaim and Discovery                     | L0    |
-| AutoCAD `.dxf`                                     | L0    |
-| Graphisoft ArchiCAD `.pln` and `.pla`              | L0    |
-| SolveSpace `.slvs`                                 | L0    |
-| Industry Foundation Classes `.ifc` and `.ifczip`   | L0    |
-| Open CASCADE BRep `.brep` and `.brp`               | L3    |
-| Autodesk DWF `.dwf` and `.dwfx`                    | L0    |
-| Intermediate Data Format `.emn` and `.emp`         | L0    |
-| ProSTEP iViP EDMD / IDX `.idx`                     | L0    |
-| OpenSCAD `.csg` and `.scad`                        | L0    |
-| Universal 3D and 3D PDF `.u3d` and `.pdf`          | L0    |
-| Quality Information Framework (`.qif`)             | L0    |
-| VDA-FS `.vda`                                      | L0    |
-| Scalable Vector Graphics `.svg`                    | L2    |
-| Autodesk Navisworks `.nwd` and `.nwc`              | L0    |
-| FBX `.fbx`                                         | L0    |
+| Format                                                        | Level |
+| ------------------------------------------------------------- | ----- |
+| Autodesk Inventor `.ipt` and `.iam`                           | L3    |
+| ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams             | L3    |
+| FreeCAD `.FCStd`                                              | L5    |
+| IGES                                                          | L9    |
+| Rhino `.3dm`                                                  | L3    |
+| SolidWorks `.sldprt`                                          | L4    |
+| Fusion 360 `.f3d`                                             | L5    |
+| Siemens NX `.prt`                                             | L3    |
+| CATIA V5 `.CATPart`                                           | L3    |
+| Creo Parametric `.prt`                                        | L1    |
+| Creo View `.pvz`                                              | L3    |
+| SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw`            | L2    |
+| Alibre Design `.AD_PRT` and `.AD_ASM`                         | L4    |
+| OpenUSD layers                                                | L2    |
+| SolidCraft `.sc` and `.solidcraft`                            | L5    |
+| STEP Part 21                                                  | L8    |
+| Solid Edge `.par`, `.psm`, and `.asm`                         | L2    |
+| IronCAD `.ics`                                                | L3    |
+| Onshape bundle                                                | L4    |
+| Parasolid transmit files                                      | L0    |
+| Shapr3D `.shapr`                                              | L4    |
+| Vectorworks `.vwx`                                            | L2    |
+| 3DXML (`.3dxml`)                                              | L0    |
+| SketchUp `.skp`                                               | L3    |
+| PRC and 3D PDF `.prc` and `.pdf`                              | L0    |
+| Autodesk Revit `.rvt` and `.rfa`                              | L0    |
+| Siemens JT `.jt`                                              | L1    |
+| AutoCAD `.dwg`                                                | L0    |
+| ZW3D `.z3`, `.z3prt`, and `.z3asm`                            | L0    |
+| Bentley MicroStation `.dgn`                                   | L0    |
+| Plasticity `.plasticity`                                      | L0    |
+| CATIA Graphical Representation (`.cgr`)                       | L0    |
+| CATIA V4 `.model` and `.exp`                                  | L0    |
+| Autodesk Alias `.wire`                                        | L0    |
+| Ansys SpaceClaim and Discovery                                | L0    |
+| AutoCAD `.dxf`                                                | L0    |
+| Graphisoft ArchiCAD `.pln` and `.pla`                         | L0    |
+| SolveSpace `.slvs`                                            | L0    |
+| Industry Foundation Classes `.ifc` and `.ifczip`              | L0    |
+| Open CASCADE BRep `.brep` and `.brp`                          | L3    |
+| Autodesk DWF `.dwf` and `.dwfx`                               | L0    |
+| Intermediate Data Format `.emn` and `.emp`                    | L0    |
+| ProSTEP iViP EDMD / IDX `.idx`                                | L0    |
+| OpenSCAD `.csg` and `.scad`                                   | L0    |
+| Universal 3D and 3D PDF `.u3d` and `.pdf`                     | L0    |
+| Quality Information Framework (`.qif`)                        | L0    |
+| VDA-FS `.vda`                                                 | L0    |
+| Scalable Vector Graphics `.svg`                               | L2    |
+| Autodesk Navisworks `.nwd` and `.nwc`                         | L0    |
+| FBX `.fbx`                                                    | L0    |
+| PTC Creo Elements/Direct `.pkg`, `.bdl`, `.sdpc`, and `.sdac` | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1723,6 +1724,35 @@ Content detection separating binary and ASCII FBX streams from unrelated text an
 - **Write:** None.
 
 See [`formats/fbx.md`](formats/fbx.md) and [`formats/fbx-open-items.md`](formats/fbx-open-items.md).
+
+## PTC Creo Elements/Direct `.pkg`, `.bdl`, `.sdpc`, and `.sdac`
+
+**Container and kernel:** Plain, GZIP (`0x1F 0x8B`), Unix `compress` LZW (`0x1F 0x9D`), and ZIP-wrapped PTC Creo Elements/Direct Modeling (formerly CoCreate / OneSpace Designer / HP PE/SolidDesigner) packages (`.pkg`), multi-member bundles (`.bdl`), SolidDesigner part content (`.sdpc`), and SolidDesigner assembly content (`.sdac`).
+
+<!-- generated: dialects cocreate -->
+
+**Ladder: L0.**
+
+| Dialect            | Read     | Write |
+| ------------------ | -------- | ----- |
+| `cocreate:pkg`     | detected | none  |
+| `cocreate:bdl`     | detected | none  |
+| `cocreate:sdpc`    | detected | none  |
+| `cocreate:sdac`    | detected | none  |
+| `cocreate:unknown` | refused  | none  |
+
+<!-- /generated: dialects cocreate -->
+
+Content detection across plain, GZIP, Unix `compress` LZW, and ZIP envelopes (strictly disambiguated against Creo Parametric PSB `#UGC:1`/`#UGC:2`, generic GZIP/tar/ZIP, STEP, DWF, 3DXML, SCDOC, and PVZ), bounded header/version/directory/hierarchy metadata parsing under `WorkBudget`, container inspection, and explicit typed `cocreate/*` losses establish L0. Binary SolidDesigner B-rep decoding (`COCREATE-01`), assembly positioning relations (`COCREATE-02`), direct-modeling/feature schemas (`COCREATE-03`), and embedded `.mi` 2D drawing decoding (`COCREATE-04`) block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and transport envelopes:** Detects and opens plain, GZIP (`0x1F 0x8B`), Unix `compress` LZW (`0x1F 0x9D`), and ZIP-wrapped `.pkg`, `.bdl`, `.sdpc`, and `.sdac` containers under `DecodeContext` expansion bounds and `WorkBudget`, recovering noncanonical ZIP central directories and truncated framed members with `cocreate/container.noncanonical`.
+- **Headers, directories, and hierarchy:** Extracts product/version/release/unit/author/part-number metadata, `contents` member directories and inline `BEGIN_MEMBER` frames, and structured `part`/`assembly`/`instance` hierarchy and finite transform counts into `SourceMeta` attributes and `ContainerSummary` entries.
+- **Explicit losses:** Emits typed `cocreate/*` losses for opaque SolidDesigner B-rep geometry (`cocreate/brep.decode-pending`), assembly relations (`cocreate/assembly-relations.decode-pending`), direct-modeling/feature records (`cocreate/feature-direct-modeling.decode-pending`), 2D drawings (`cocreate/drawing.decode-pending`), previews (`cocreate/preview.decode-pending`), unreadable headers/members/transforms, and scan caps.
+- **Write:** None.
+
+See [`formats/cocreate.md`](formats/cocreate.md) and [`formats/cocreate-open-items.md`](formats/cocreate-open-items.md).
 
 ## Maintaining these profiles
 
