@@ -2892,3 +2892,37 @@ title = "ProSTEP iViP EDMD / IDX XML document with missing or unrecognized versi
 discriminants = { root_element = "EDMDDataSet", version = "absent or outside 2.x..4.5" }
 witness = "code:crates/cadmpeg-codec-idx/src/dialect.rs"
 
+
+# --------------------------------------------------------------------------
+# OpenSCAD (.csg, .scad)
+# --------------------------------------------------------------------------
+# An OpenSCAD source file is either an evaluated CSG tree (.csg) of built-in
+# CSG/primitive/matrix calls without script declarations or assignments, or a
+# parametric script (.scad) carrying parameter assignments, module/function
+# declarations, include/use directives, control flow, parametric transforms,
+# or user module invocations.
+[format.openscad]
+complete = false
+aliases = ["csg", "scad"]
+
+[[dialect]]
+id = "openscad:csg"
+title = "OpenSCAD evaluated CSG tree (.csg)"
+discriminants = { form = "evaluated-csg", syntax = "built-in CSG/primitive/multmatrix call tree with no script declarations, assignments, or control flow" }
+witness = "spec:docs/formats/openscad.md"
+
+[[dialect]]
+id = "openscad:scad"
+title = "OpenSCAD parametric script (.scad)"
+discriminants = { form = "parametric-script", syntax = "assignments, module/function declarations, include/use directives, control flow, parametric transforms, or user module calls" }
+witness = "spec:docs/formats/openscad.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `openscad:csg` and `openscad:scad`.
+id = "openscad:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the OpenSCAD .csg and .scad identities"
+discriminants = { syntax = "any other input" }
+witness = "code:crates/cadmpeg-codec-openscad/src/parser.rs"

@@ -2534,3 +2534,32 @@ read = "unclassified-recovered"
 write = "none"
 reason = "An `<EDMDDataSet>` XML document whose `<Header>/<Version>` is absent or outside 2.x..4.5 is recovered under `idx:unknown` using the v4.5 grammar with an explicit `idx:header.unknown-version` loss."
 
+
+# --------------------------------------------------------------------------
+# openscad
+# --------------------------------------------------------------------------
+
+[format.openscad]
+level = 0
+scored = ["openscad:csg", "openscad:scad"]
+
+[[support]]
+dialect = "openscad:csg"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded recursive-descent CSG parsing, rigid primitive and boolean feature lowering, polyhedron tessellation lowering with affine transform and winding handling, external import asset recording, and explicit unit/pending losses. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "openscad:scad"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded recursive-descent script parsing, top-level parameter evaluation and lowering into CADIR design parameters, module/function/include/control native record retention, rigid primitive/boolean/polyhedron lowering, external asset recording, and explicit procedural/unit/pending losses. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "openscad:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`openscad:unknown` means no OpenSCAD .csg or .scad source syntax matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""

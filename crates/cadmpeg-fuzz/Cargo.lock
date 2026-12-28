@@ -358,6 +358,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-openscad"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "serde",
+]
+
+[[package]]
 name = "cadmpeg-codec-plasticity"
 version = "0.7.18"
 dependencies = [
@@ -667,6 +676,7 @@ dependencies = [
  "cadmpeg-codec-jt",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
+ "cadmpeg-codec-openscad",
  "cadmpeg-codec-plasticity",
  "cadmpeg-codec-pln",
  "cadmpeg-codec-prc",

@@ -58,6 +58,8 @@ members = [
   "crates/cadmpeg-codec-slvs",
   "crates/cadmpeg-codec-ifc",
   "crates/cadmpeg-codec-idf",
+
+  "crates/cadmpeg-codec-openscad",
   "crates/cadmpeg-codec-cgr",
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
@@ -139,6 +141,8 @@ cadmpeg-codec-pln = { path = "crates/cadmpeg-codec-pln", version = "=0.7.18" }
 cadmpeg-codec-slvs = { path = "crates/cadmpeg-codec-slvs", version = "=0.7.18" }
 cadmpeg-codec-ifc = { path = "crates/cadmpeg-codec-ifc", version = "=0.7.18" }
 cadmpeg-codec-idf = { path = "crates/cadmpeg-codec-idf", version = "=0.7.18" }
+
+cadmpeg-codec-openscad = { path = "crates/cadmpeg-codec-openscad", version = "=0.7.18" }
 cadmpeg-codec-cgr = { path = "crates/cadmpeg-codec-cgr", version = "=0.7.18" }
 cadmpeg-codec-idx = { path = "crates/cadmpeg-codec-idx", version = "=0.7.18" }
 

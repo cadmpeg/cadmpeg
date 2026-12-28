@@ -281,3 +281,9 @@ id = "idx"
 names = ["IdxCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls IdxCodec directly"
+
+[[crate]]
+id = "openscad"
+names = ["OpenScadCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls OpenScadCodec directly"

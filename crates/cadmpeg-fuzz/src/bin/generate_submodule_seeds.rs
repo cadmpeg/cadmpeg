@@ -441,6 +441,11 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/dxf_codec", "minimal", &synthetic_dxf_seed())?;
     write_seed("seeds/pln_codec", "minimal", &synthetic_pln_seed())?;
     write_seed("seeds/slvs_codec", "minimal", &synthetic_slvs_seed())?;
+    write_seed(
+        "seeds/openscad_codec",
+        "minimal",
+        &synthetic_openscad_seed(),
+    )?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -1903,4 +1908,8 @@ fn synthetic_idx_seed() -> Vec<u8> {
     )
     .as_bytes()
     .to_vec()
+}
+
+fn synthetic_openscad_seed() -> Vec<u8> {
+    b"$fn = 24;\nw = 10;\ndifference() {\n  cube([w, 8, 4], center = true);\n  translate([0, 0, -3]) cylinder(h = 6, r = 2);\n}\npolyhedron(points = [[0,0,0],[2,0,0],[0,2,0],[0,0,2]], faces = [[0,2,1],[0,1,3],[1,2,3],[2,0,3]]);\n".to_vec()
 }

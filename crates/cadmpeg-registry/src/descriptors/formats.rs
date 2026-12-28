@@ -131,6 +131,13 @@ reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
 reader!(NX, cadmpeg_ir::format_id!("nx"), &["prt"], || Box::new(
     cadmpeg_codec_nx::NxCodec
 ));
+#[cfg(feature = "openscad")]
+reader!(
+    OPENSCAD,
+    cadmpeg_ir::format_id!("openscad"),
+    &["csg", "scad"],
+    || Box::new(cadmpeg_codec_openscad::OpenScadCodec)
+);
 #[cfg(feature = "plasticity")]
 reader!(
     PLASTICITY,
@@ -293,6 +300,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &NX,
     #[cfg(feature = "onshape")]
     &super::ONSHAPE,
+    #[cfg(feature = "openscad")]
+    &OPENSCAD,
     #[cfg(feature = "plasticity")]
     &PLASTICITY,
     #[cfg(feature = "pln")]
