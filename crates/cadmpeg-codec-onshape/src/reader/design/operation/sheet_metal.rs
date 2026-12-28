@@ -126,7 +126,43 @@ pub(super) fn project<'a>(
                 profile: source_profile(source, "sketchCurves", context)?,
                 edges: None,
                 width: None,
-                extent: Some(super::extrusion_span_from_flags(source, context)?),
+                extent: Some({
+                    let reversed = source.flag("oppositeExtrudeDirection")?;
+                    let end = match source.tag("endBound") {
+                        Some("BLIND") => {
+                            cadmpeg_ir::design::ops::shared::Limit::Amount(super::signed_length(
+                                source,
+                                "depth",
+                                context.owned(source, "AlongDistance"),
+                                false,
+                            )?)
+                        }
+                        Some("THROUGH_ALL") => cadmpeg_ir::design::ops::shared::Limit::ThroughAll,
+                        _ => return Err("sheet-metal extrusion bound remains native".into()),
+                    };
+                    let symmetric = source.flag("symmetric")?;
+                    let second = (!symmetric && source.flag("hasSecondDirection")?).then(|| {
+                        super::second_end(
+                            source,
+                            context.owned(source, "AgainstDistance"),
+                            reversed,
+                        )?
+                        .filter(|limit| {
+                            !matches!(limit, cadmpeg_ir::design::ops::shared::Limit::Next)
+                        })
+                        .ok_or_else(|| {
+                            super::Refusal::from(
+                                "sheet-metal second extrusion bound remains native",
+                            )
+                        })
+                    });
+                    let span = features::assemble_extrusion_span(end, symmetric, second)?;
+                    if reversed {
+                        span.turned()
+                    } else {
+                        span
+                    }
+                }),
                 thickness: Some(cadmpeg_ir::design::options::Thickness::OneSide {
                     value: Some(positive("thickness")?),
                     side: Some(if source.flag("oppositeDirection")? {
@@ -258,62 +294,61 @@ fn corner_break(
         return Err("allowEdgeOverflow has no corner-break form".into());
     }
     source.usage.account(&["allowEdgeOverflow", "keepEdges"]);
-    let (shape, size) = match source.tag("blendType") {
-        Some("FILLET") => {
-            if source
-                .tag("crossSection")
-                .is_some_and(|value| value != "CIRCULAR")
-                || source
-                    .tag("blendControlType")
-                    .is_some_and(|value| value != "RADIUS")
-            {
-                return Err("a filleted corner break requires a circular radius form".into());
-            }
-            if source.flag("isAsymmetric")? {
-                return Err("an asymmetric corner break has no corner-break form".into());
-            }
-            source.usage.account(&[
-                "chamferMethod",
-                "chamferType",
-                "width",
-                "width1",
-                "width2",
-                "angle",
-                "filletWidth",
-                "otherRadius",
-                "flipAsymmetric",
-                "oppositeDirection",
-                "directionOverrides",
-                "rho",
-                "magnitude",
-            ]);
-            (CornerBreak::Round, positive("radius")?)
+    source.tag("blendType");
+    let (shape, size) = if source.quantity_active("radius") {
+        if source
+            .tag("crossSection")
+            .is_some_and(|value| value != "CIRCULAR")
+            || source
+                .tag("blendControlType")
+                .is_some_and(|value| value != "RADIUS")
+        {
+            return Err("a filleted corner break requires a circular radius form".into());
         }
-        Some("CHAMFER") => {
-            if source.tag("chamferType") != Some("EQUAL_OFFSETS")
-                || source.tag("chamferMethod") != Some("FACE_OFFSET")
-            {
-                return Err("a chamfered corner break requires equal face offsets".into());
-            }
-            source.usage.account(&[
-                "crossSection",
-                "blendControlType",
-                "radius",
-                "isAsymmetric",
-                "filletWidth",
-                "otherRadius",
-                "flipAsymmetric",
-                "oppositeDirection",
-                "directionOverrides",
-                "width1",
-                "width2",
-                "angle",
-                "rho",
-                "magnitude",
-            ]);
-            (CornerBreak::Chamfer, positive("width")?)
+        if source.flag("isAsymmetric")? {
+            return Err("an asymmetric corner break has no corner-break form".into());
         }
-        _ => return Err("blendType is neither FILLET nor CHAMFER".into()),
+        source.usage.account(&[
+            "chamferMethod",
+            "chamferType",
+            "width",
+            "width1",
+            "width2",
+            "angle",
+            "filletWidth",
+            "otherRadius",
+            "flipAsymmetric",
+            "oppositeDirection",
+            "directionOverrides",
+            "rho",
+            "magnitude",
+        ]);
+        (CornerBreak::Round, positive("radius")?)
+    } else if source.quantity_active("width") {
+        if source.tag("chamferType") != Some("EQUAL_OFFSETS")
+            || source.tag("chamferMethod") != Some("FACE_OFFSET")
+        {
+            return Err("a chamfered corner break requires equal face offsets".into());
+        }
+        source.usage.account(&[
+            "crossSection",
+            "blendControlType",
+            "radius",
+            "isAsymmetric",
+            "filletWidth",
+            "otherRadius",
+            "flipAsymmetric",
+            "oppositeDirection",
+            "directionOverrides",
+            "width1",
+            "width2",
+            "angle",
+            "rho",
+            "magnitude",
+        ]);
+        (CornerBreak::Chamfer, positive("width")?)
+    } else {
+        return Err("blendType is neither FILLET nor CHAMFER".into());
     };
     Ok(SheetMetalKind::BreakCorner {
         corners: picks::selected(source, "entities")?,

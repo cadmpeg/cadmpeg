@@ -200,6 +200,33 @@ fn loft_end_magnitude_expression_binds_parameter_or_reports_loss() {
 }
 
 #[test]
+fn loft_end_magnitude_negative_expression_refuses() {
+    let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+        if !path.ends_with("/features.json") {
+            return;
+        }
+        let profile = review::parameter(&mut value["features"][1], "entities")["queries"].clone();
+        let item = json!({"parameters":[{"parameterId":"sheetProfileEntities","queries":profile}]});
+        let feature = &mut value["features"][2];
+        feature["featureType"] = json!("loft");
+        feature["parameters"] = json!([
+            {"parameterId":"bodyType","value":"SOLID"},
+            {"parameterId":"operationType","value":"NEW"},
+            {"parameterId":"sheetProfilesArray","items":[item.clone(),item]},
+            {"parameterId":"startCondition","value":"DEFAULT"},
+            {"parameterId":"endCondition","value":"NORMAL_TO_PROFILE"},
+            {"parameterId":"endMagnitude","expression":"1 - 2","value":-1.0,"units":""}
+        ]);
+    });
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(operation["kind"], "unresolved");
+    assert!(result.report().losses.iter().any(|loss| loss
+        .message
+        .contains("positive scalar magnitude is required")));
+}
+
+#[test]
 fn loft_sketch_curve_guide_projects_to_loft_guide() {
     let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
         if !path.ends_with("/features.json") {

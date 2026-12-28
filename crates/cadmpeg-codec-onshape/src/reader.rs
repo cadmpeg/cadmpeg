@@ -123,107 +123,6 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
     );
 }
 
-struct OccurrenceVisit<'a>(&'a mut std::collections::HashMap<String, usize>);
-
-impl<'a> cadmpeg_ir::design::walk::Visit<'a> for OccurrenceVisit<'_> {
-    fn selection<O: cadmpeg_ir::design::selection::MemberOrder>(
-        &mut self,
-        selection: &'a cadmpeg_ir::design::selection::Selection<O>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        use cadmpeg_ir::design::selection::{PickContext, Picked, Picks};
-        let mut check = |pick: &Picked| {
-            if let Some(PickContext::Occurrence(path)) = &pick.context {
-                for id in path.occurrence_ids().into_iter().flatten() {
-                    if let Some(count) = self.0.get_mut(id.as_str()) {
-                        *count += 1;
-                    }
-                }
-            }
-        };
-        match &selection.picks {
-            Picks::Named(members) => members.as_slice().iter().for_each(&mut check),
-            Picks::Rule {
-                terms, excluded, ..
-            } => terms
-                .iter()
-                .chain(excluded)
-                .flat_map(|term| term.seeds.as_slice())
-                .for_each(&mut check),
-            Picks::Unread => {}
-        }
-        Ok(())
-    }
-
-    fn reference(
-        &mut self,
-        reference: cadmpeg_ir::design::walk::Reference<'a>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        if reference.kind == cadmpeg_ir::design::walk::Named::Occurrence {
-            if let Some(count) = self.0.get_mut(reference.id) {
-                *count += 1;
-            }
-        }
-        Ok(())
-    }
-}
-
-fn count_design_occurrences(
-    design: &cadmpeg_ir::document::Design,
-    counts: &mut std::collections::HashMap<String, usize>,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    use cadmpeg_ir::design::walk::Walk;
-    let bump = |counts: &mut std::collections::HashMap<String, usize>, id: &str| {
-        if let Some(count) = counts.get_mut(id) {
-            *count += 1;
-        }
-    };
-    let bump_path = |counts: &mut std::collections::HashMap<String, usize>,
-                     path: &cadmpeg_ir::design::selection::OccurrencePath| {
-        for nid in path.occurrence_ids().into_iter().flatten() {
-            bump(counts, nid.as_str());
-        }
-    };
-    for scope in &design.scopes {
-        for id in scope.occurrences.keys() {
-            bump(counts, id.as_str());
-        }
-    }
-    for evaluation in &design.evaluations {
-        if let Some(content) = &evaluation.content {
-            for id in content.delta.members.keys() {
-                bump(counts, id.as_str());
-            }
-            for path in content.delta.instance_bodies.keys() {
-                bump_path(counts, path);
-            }
-        }
-    }
-    for config in &design.configurations {
-        for (id, ov) in &config.overrides.occurrences {
-            bump(counts, id.as_str());
-            for nested in &ov.nested {
-                bump_path(counts, &nested.path);
-            }
-        }
-    }
-    for arrangement in &design.arrangements {
-        for nested in &arrangement.nested {
-            bump_path(counts, &nested.path);
-        }
-        for mv in &arrangement.moves {
-            for path in &mv.occurrences {
-                bump_path(counts, path);
-            }
-        }
-    }
-    let mut visitor = OccurrenceVisit(counts);
-    for feature in &design.features {
-        feature.walk(ctx, &mut visitor)?;
-    }
-    Ok(())
-}
-
 pub(super) fn part_studio_bodies(model: &mut Model) {
     use cadmpeg_ir::products::owner;
     let rows = &model.ir.model;
@@ -279,38 +178,41 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     if model.ir.process != cadmpeg_ir::document::Process::default() {
         return;
     }
-    let mut counts: std::collections::HashMap<String, usize> = rows
-        .occurrences
-        .iter()
-        .map(|o| (o.id.as_str().to_owned(), 0usize))
-        .collect();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    ) else {
-        return;
-    };
-    if model
-        .ir
-        .visit_identity_references(&ctx, &mut |id| {
+    let keep = {
+        let mut counts: std::collections::HashMap<&str, usize> = rows
+            .occurrences
+            .iter()
+            .map(|o| (o.id.as_str(), 0usize))
+            .collect();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        ) else {
+            return;
+        };
+        let mut bump = |id: &str| {
             if let Some(count) = counts.get_mut(id) {
                 *count += 1;
             }
             Ok(())
-        })
-        .is_err()
-        || count_design_occurrences(&model.ir.design, &mut counts, &ctx).is_err()
-    {
-        return;
-    }
-    let named = |id: &str| counts[id];
-    if rows
-        .occurrences
-        .iter()
-        .any(|occurrence| named(occurrence.id.as_str()) != if owner_id.is_some() { 2 } else { 1 })
-    {
+        };
+        if model.ir.visit_identity_references(&ctx, &mut bump).is_err()
+            || model
+                .ir
+                .design
+                .visit_occurrence_references(&ctx, &mut bump)
+                .is_err()
+        {
+            return;
+        }
+        let expected = if owner_id.is_some() { 2 } else { 1 };
+        rows.occurrences
+            .iter()
+            .all(|occurrence| counts[occurrence.id.as_str()] == expected)
+    };
+    if !keep {
         return;
     }
     model.ir.model.occurrences.clear();
@@ -971,6 +873,22 @@ fn studio_in(
         };
         let mut ref_loss: Option<OnshapeLossCode> = None;
         let mut frozen_derived = None;
+        let skipped_replay = !features::is_custom(feature)
+            && matches!(
+                feature.get("featureType").and_then(Value::as_str),
+                Some(
+                    "loft"
+                        | "sheetMetalStart"
+                        | "sheetMetalFlange"
+                        | "sheetMetalHem"
+                        | "sheetMetalCornerBreak"
+                        | "offsetSurface"
+                        | "extendSurface"
+                        | "fill"
+                        | "boundarySurface"
+                        | "ruledSurface"
+                )
+            );
         let mapped = if let Err(reason) = &suppressed {
             Err(reason.clone().into())
         } else if variables::is_reference(feature) {
@@ -1044,6 +962,8 @@ fn studio_in(
             && feature.get("featureType").and_then(Value::as_str) == Some(derived::BOOLEAN_TYPE)
         {
             derived::boolean(feature, ordinal, &inputs, &history)
+        } else if skipped_replay {
+            Err(refusal::Refusal::form("projected without stored replay"))
         } else {
             features::map(
                 feature,
@@ -1130,19 +1050,10 @@ fn studio_in(
                     .is_ok_and(|recovery| recovery.exhausted());
                 let code = ref_loss
                     .unwrap_or_else(|| mapping_loss_code(feature, region_budget_exhausted, &cause));
-                loss(report, name, &reason, model.final_step, code);
-                if design::Source::independently_projected(feature) && suppressed.is_ok() {
-                    let note = report.notes.pop();
-                    if !matches!(
-                        feature.get("featureType").and_then(Value::as_str),
-                        Some(
-                            "offsetSurface"
-                                | "extendSurface"
-                                | "fill"
-                                | "boundarySurface"
-                                | "ruledSurface"
-                        )
-                    ) {
+                if !skipped_replay {
+                    loss(report, name, &reason, model.final_step, code);
+                    if design::Source::independently_projected(feature) && suppressed.is_ok() {
+                        let note = report.notes.pop();
                         legacy = note.map(|note| design::Legacy {
                             note,
                             reason,

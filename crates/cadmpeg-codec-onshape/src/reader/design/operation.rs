@@ -550,31 +550,6 @@ fn signed_angle(
     signed_value(source, key, parameter, Angle::new, reverse)
 }
 
-fn extrusion_span_from_flags(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> Reading<Span<Length>> {
-    let reversed = source.flag("oppositeExtrudeDirection")?;
-    let end = match source.tag("endBound") {
-        Some("BLIND") => Limit::Amount(signed_length(
-            source,
-            "depth",
-            context.owned(source, "AlongDistance"),
-            false,
-        )?),
-        Some("THROUGH_ALL") => Limit::ThroughAll,
-        _ => return Err("sheet-metal extrusion bound remains native".into()),
-    };
-    let symmetric = source.flag("symmetric")?;
-    let second = (!symmetric && source.flag("hasSecondDirection")?).then(|| {
-        second_end(source, context.owned(source, "AgainstDistance"), reversed)?
-            .filter(|limit| !matches!(limit, Limit::Next))
-            .ok_or_else(|| Refusal::from("sheet-metal second extrusion bound remains native"))
-    });
-    let span = features::assemble_extrusion_span(end, symmetric, second)?;
-    Ok(if reversed { span.turned() } else { span })
-}
-
 fn second_end(
     source: &Source<'_>,
     parameter: Option<ParameterId>,
@@ -1185,8 +1160,9 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         orientation,
         Some(SweepOrientation::Surface(_) | SweepOrientation::Direction(_))
     );
+    source.flag("hasScale")?;
     let scaling = source
-        .flag("hasScale")?
+        .quantity_active("scaleFactor")
         .then(|| {
             Ok::<_, Refusal>(ScalingLaw::Law(Law::Linear {
                 start: Some(Dimension::Literal(FiniteReal::ONE)),
@@ -1573,7 +1549,16 @@ fn loft_condition(
     use cadmpeg_ir::scalar::PositiveReal;
     Ok(match source.tag(key) {
         Some("DEFAULT") => Some(SectionCondition::Default),
-        Some("NORMAL_TO_PROFILE") => {
+        Some("NORMAL_TO_PROFILE") if source.quantity_active(magnitude) => {
+            if source.quantities.contains_key(magnitude) {
+                source
+                    .quantity_value(magnitude, PositiveReal::new)
+                    .map_err(|_| {
+                        Refusal::form(format!(
+                            "{magnitude}: a positive scalar magnitude is required"
+                        ))
+                    })?;
+            }
             let weight = signed_value(
                 source,
                 magnitude,

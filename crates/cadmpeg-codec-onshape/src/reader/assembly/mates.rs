@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Evaluated mate connector projection.
 
+use super::Rows;
 use super::{key, Structure};
-use super::{split_rows, Rows};
 use crate::archive::source_record;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
@@ -38,7 +38,7 @@ pub(in crate::reader) struct Mate {
 
 pub(super) fn project(
     structure: &mut Structure<'_, '_>,
-    assembly: &Value,
+    features: &super::Rows<'_>,
     path: &[String],
     suppressed: bool,
     source: &str,
@@ -47,14 +47,14 @@ pub(super) fn project(
     if structure.mate_exhausted {
         return Ok(());
     }
-    let features = match split_rows(assembly, "features") {
-        Rows::Read(features) => features,
+    let features = match features {
+        Rows::Read(features) => *features,
         Rows::Bounded(reason) => {
             structure.mate_loss(
                 &mut notes,
                 &key(path),
                 OnshapeLossCode::MateUnsupported,
-                reason,
+                reason.clone(),
             )?;
             return Ok(());
         }
@@ -63,7 +63,7 @@ pub(super) fn project(
                 &format!("{source}/features"),
                 &key(path),
                 (Cause::Unreadable, OnshapeLossCode::MateUnsupported),
-                reason,
+                reason.clone(),
             );
             return Ok(());
         }

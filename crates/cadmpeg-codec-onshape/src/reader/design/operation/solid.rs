@@ -267,7 +267,8 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             "keeping the source sheets has no typed thicken disposition",
         ));
     }
-    let thickness = if source.required_flag("midplane")? {
+    source.required_flag("midplane")?;
+    let thickness = if source.quantity_active("thickness") {
         source
             .usage
             .account(&["thickness1", "thickness2", "oppositeDirection"]);

@@ -32,40 +32,9 @@ fn controls(source: &Source<'_>, allowed: &[&str]) -> Reading<()> {
     Ok(())
 }
 
-fn extruded_sheet_creators(
-    leaves: &[Value],
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> Option<Vec<usize>> {
-    if leaves.is_empty() {
-        return None;
-    }
-    leaves
-        .iter()
-        .map(|leaf| {
-            if leaf["entityType"] != "BODY" || leaf["queryType"] != "SWEPT_BODY" {
-                return None;
-            }
-            let [operation] = leaf["operationId"].as_array()?.as_slice() else {
-                return None;
-            };
-            let native = operation.as_str()?.strip_suffix(".opExtrude")?;
-            let id = crate::reader::id("feature", native);
-            context.sources.features.iter().position(|candidate| {
-                candidate.id == id
-                    && candidate.ordinal < source.ordinal
-                    && candidate.kind() == Some("extrude")
-                    && candidate.peek_tag("bodyType") == Some("SURFACE")
-                    && candidate.peek_tag("surfaceOperationType") == Some("NEW")
-            })
-        })
-        .collect()
-}
-
 struct ToolQuery<'a> {
     query: &'a Value,
     leaves: Vec<Value>,
-    sheets: Option<Vec<usize>>,
 }
 
 impl ToolQuery<'_> {
@@ -93,9 +62,32 @@ fn sheet_tool(
     queries: &[ToolQuery<'_>],
     input: &[String],
 ) -> Option<SheetTool> {
+    if queries.is_empty() {
+        return None;
+    }
     let mut creators = Vec::new();
     for entry in queries {
-        creators.extend(entry.sheets.as_ref()?.iter().copied());
+        if entry.leaves.is_empty() {
+            return None;
+        }
+        for leaf in &entry.leaves {
+            if leaf["entityType"] != "BODY" || leaf["queryType"] != "SWEPT_BODY" {
+                return None;
+            }
+            let [operation] = leaf["operationId"].as_array()?.as_slice() else {
+                return None;
+            };
+            let native = operation.as_str()?.strip_suffix(".opExtrude")?;
+            let id = crate::reader::id("feature", native);
+            let index = context.sources.features.iter().position(|candidate| {
+                candidate.id == id
+                    && candidate.ordinal < source.ordinal
+                    && candidate.kind() == Some("extrude")
+                    && candidate.peek_tag("bodyType") == Some("SURFACE")
+                    && candidate.peek_tag("surfaceOperationType") == Some("NEW")
+            })?;
+            creators.push(index);
+        }
     }
     let lists = |bodies: &[String], id: &str| bodies.iter().any(|body| body == id);
     let absent: Vec<_> = ids.iter().filter(|id| !lists(input, id)).collect();
@@ -169,27 +161,25 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             } else {
                 ("targets", "tool")
             };
-            let tool_queries =
+            let plane = if crate::reader::features::parameter(source.record, tool).is_ok() {
+                crate::reader::features::datum_plane(source.record, tool)?
+            } else {
+                None
+            };
+            let tool_queries = if plane.is_none() {
                 if let Ok(parameter) = crate::reader::features::parameter(source.record, tool) {
                     crate::reader::rows(parameter, "queries")?
                         .iter()
                         .map(|query| {
                             let leaves = crate::reader::query::resolved_leaves(query)?;
-                            let sheets = extruded_sheet_creators(&leaves, source, context);
-                            Ok::<_, crate::reader::refusal::Refusal>(ToolQuery {
-                                query,
-                                leaves,
-                                sheets,
-                            })
+                            Ok::<_, crate::reader::refusal::Refusal>(ToolQuery { query, leaves })
                         })
                         .collect::<Reading<Vec<_>>>()?
                 } else {
                     Vec::new()
-                };
-            let plane = if crate::reader::features::parameter(source.record, tool).is_ok() {
-                crate::reader::features::datum_plane(source.record, tool)?
+                }
             } else {
-                None
+                Vec::new()
             };
             if plane.is_none() {
                 for entry in &tool_queries {

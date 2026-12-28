@@ -8,22 +8,140 @@ use std::io::{Cursor, Read, Write};
 
 #[test]
 fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
-    let mut model = rooted_two_part_studio();
-    let child = model.ir.model.occurrences[0].id.clone();
-    let scope = cadmpeg_ir::design::scope::DesignScope {
-        occurrences: [(
-            child,
-            cadmpeg_ir::design::scope::OccurrenceDesign::grounded(),
-        )]
-        .into(),
-        ..cadmpeg_ir::design::scope::DesignScope::new(
-            model.ir.model.product_definitions[2].id.clone(),
-        )
+    use cadmpeg_ir::design::configuration::{Arrangement, ArrangementAppearance, Overrides};
+    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+    use cadmpeg_ir::design::evaluation::{
+        CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
     };
-    model.ir.design.scopes.push(scope);
-    let before = model.ir.clone();
-    part_studio_bodies(&mut model);
-    assert_eq!(model.ir, before);
+    use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::ids::{
+        ArrangementId, ContainerId, EvaluationId, FeatureId, ParameterId,
+    };
+    use cadmpeg_ir::design::names::CodecName;
+    use cadmpeg_ir::design::ops::assembly::RigidGroup;
+    use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+    use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
+    use cadmpeg_ir::design::refs::{Evaluated, Position};
+    use cadmpeg_ir::design::scope::DesignScope;
+    use cadmpeg_ir::design::selection::{
+        Anchor, DefinitionRef, OccurrencePath, PickContext, PickTarget, Picked, Selection,
+    };
+    use cadmpeg_ir::transform::Transform;
+
+    let cases = [
+        "scopes.current.poses",
+        "evaluations.content.delta.poses",
+        "arrangements.appearances.path",
+        "pick_context.in_context.own",
+        "pick_context.in_context.target",
+        "parameter_ref.through",
+        "assembly.rigid_group.members",
+    ];
+    for case in cases {
+        let mut model = rooted_two_part_studio();
+        let root_id = model.ir.model.product_definitions[2].id.clone();
+        let child = model.ir.model.occurrences[0].id.clone();
+        let path: OccurrencePath = [child].into_iter().collect();
+        let container_id = ContainerId::mint("synthetic:test:container#0").unwrap();
+        let feature_id = FeatureId::mint("synthetic:test:feature#0").unwrap();
+        let param_id = ParameterId::mint("synthetic:test:parameter#0").unwrap();
+        let def_ref = DefinitionRef::new(root_id.clone());
+        let make_feature = |operation| Feature {
+            component: root_id.clone(),
+            ..Feature::new(feature_id.clone(), FeatureDefinition::new(operation))
+        };
+        match case {
+            "scopes.current.poses" => {
+                let mut scope = DesignScope::new(root_id.clone());
+                scope.current.push(CurrentState::new(
+                    Position::Start(container_id),
+                    Vec::new(),
+                    [(path, Transform::identity())].into(),
+                    EvaluationStatus::Current,
+                ));
+                model.ir.design.scopes.push(scope);
+            }
+            "evaluations.content.delta.poses" => {
+                let mut delta = StateDelta::default();
+                delta.poses.insert(path, Some(Transform::identity()));
+                model.ir.design.evaluations.push(Evaluation::new(
+                    EvaluationId::mint("synthetic:test:evaluation#0").unwrap(),
+                    root_id.clone(),
+                    Evaluated::State(Position::Start(container_id)),
+                    EvaluationStatus::Current,
+                    Some(StateContent {
+                        base: StateBase::Empty,
+                        delta,
+                    }),
+                ));
+            }
+            "arrangements.appearances.path" => {
+                model.ir.design.arrangements.push(Arrangement {
+                    appearances: vec![ArrangementAppearance::new(path)],
+                    ..Arrangement::new(
+                        ArrangementId::mint("synthetic:test:arrangement#0").unwrap(),
+                        root_id.clone(),
+                        Overrides::default(),
+                    )
+                });
+            }
+            "pick_context.in_context.own" | "pick_context.in_context.target" => {
+                let (own, target) = if case.ends_with(".own") {
+                    (Some(path), None)
+                } else {
+                    (None, Some(path))
+                };
+                let mut pick = Picked::new(PickTarget::Feature(feature_id.clone()));
+                pick.context = Some(PickContext::InContext {
+                    assembly: def_ref,
+                    own,
+                    target,
+                });
+                let mut opts = NativeOptions::new();
+                opts.insert(
+                    CodecName::new("test:pick").unwrap(),
+                    NativeOption::Selection(Box::new(Selection::one(Anchor::Current, pick))),
+                );
+                let op = FeatureOperation::Native {
+                    kind: cadmpeg_ir::design::names::CodecName::new("test:native").unwrap(),
+                    marker: false,
+                    native_options: opts,
+                    source_settings: NativeOptions::new(),
+                };
+                let feature = make_feature(op);
+                model.ir.design.features.push(feature);
+            }
+            "parameter_ref.through" => {
+                let mut pref = ParameterRef::new(RefTarget::Parameter(param_id.clone()));
+                pref.through = Some(path);
+                let mut param = DesignParameter::driven(
+                    param_id,
+                    root_id.clone(),
+                    feature_id,
+                    cadmpeg_ir::design::units::Quantity::Length,
+                    None,
+                );
+                param.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                    Node::Reference(pref),
+                )));
+                model.ir.design.parameters.push(param);
+            }
+            "assembly.rigid_group.members" => {
+                let op = FeatureOperation::RigidGroup(Box::new(RigidGroup::new(
+                    [path].into(),
+                    NativeOptions::new(),
+                    NativeOptions::new(),
+                )));
+                let feature = make_feature(op);
+                model.ir.design.features.push(feature);
+            }
+            _ => unreachable!(),
+        }
+        let before = model.ir.clone();
+        part_studio_bodies(&mut model);
+        assert_eq!(model.ir, before, "{case}");
+    }
 }
 
 fn with_parts(states: &[(usize, &[(&str, &str)])]) -> Vec<u8> {

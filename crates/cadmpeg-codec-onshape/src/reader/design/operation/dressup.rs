@@ -351,11 +351,15 @@ fn variable_sets(
         }
         Err(_) => &[],
     };
-    let edge_samples: std::collections::HashMap<_, _> = state
-        .into_iter()
-        .flat_map(|state| state.samples.iter())
-        .map(|sample| (sample.edge.as_str(), sample))
-        .collect();
+    let edge_samples: std::collections::HashMap<_, _> = if settings.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        state
+            .into_iter()
+            .flat_map(|state| state.samples.iter())
+            .map(|sample| (sample.edge.as_str(), sample))
+            .collect()
+    };
     let mut ends: Vec<[Option<Dimension<NonNegativeLength>>; 2]> = vec![[None, None]; ids.len()];
     let mut named = BTreeSet::new();
     for item in settings {
