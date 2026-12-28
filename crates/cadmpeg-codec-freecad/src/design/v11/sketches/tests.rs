@@ -1990,3 +1990,59 @@ Co 1001000 +3 0 +2 0 *
     assert!(unread.iter().any(|m| m.contains("#Shifted")), "{unread:?}");
     assert!(unread.iter().any(|m| m.contains("#Tilted")), "{unread:?}");
 }
+
+#[test]
+fn sketch_link_to_whole_body_picks_container_result() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object type="PartDesign::Body" name="Body" id="1"/>
+ <Object type="Part::Box" name="Box" id="2"/>
+ <Object type="Sketcher::SketchObject" name="Sketch" id="3"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="Body"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Box"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Box"/></Property>
+ </Properties></Object>
+ <Object name="Box"><Properties Count="3">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="Sketch"><Properties Count="3">
+  <Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Body" sub=""/></LinkSubList></Property>
+  <Property name="MapMode" type="App::PropertyEnumeration"><Integer value="1"/></Property>
+  <Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(document);
+    let sketch = ir
+        .design
+        .sketches
+        .iter()
+        .find(|s| s.id.as_str() == "fcstd:design:sketch#Sketch")
+        .unwrap();
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("expected placed sketch")
+    };
+    let Picks::Named(members) = &plane.inputs[0]
+        .reference
+        .as_ref()
+        .and_then(|r| match r {
+            cadmpeg_ir::design::construction::InputReference::Picks(s) => Some(s),
+            _ => None,
+        })
+        .expect("input picks")
+        .picks
+    else {
+        panic!("expected named picks")
+    };
+    assert!(
+        matches!(
+            &members.as_slice()[0].target,
+            PickTarget::ContainerResult(id) if id.as_str() == "fcstd:design:container#Body"
+        ),
+        "got {:?}",
+        members.as_slice()[0].target
+    );
+}

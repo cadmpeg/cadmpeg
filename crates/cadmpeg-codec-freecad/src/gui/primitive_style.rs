@@ -129,3 +129,16 @@ pub(super) fn transfer_primitive_appearance(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::PrimitiveSize;
+
+    #[test]
+    fn non_numeric_primitive_size_is_not_absent() {
+        assert!(!matches!(
+            PrimitiveSize::from_source(Some("abc")),
+            PrimitiveSize::Absent
+        ));
+    }
+}

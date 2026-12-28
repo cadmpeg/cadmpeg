@@ -395,3 +395,236 @@ impl Stating<'_> {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use cadmpeg_ir::math::Vector3;
+
+    use crate::native::{ObjectRecord, PropertyBody, PropertyRecord, ValueRecord};
+    use crate::product::array_layout::{CopyLayout, CopyPattern, CopyRun};
+
+    use super::super::Source;
+    use super::parameters;
+
+    fn prop(
+        owner: &str,
+        name: &str,
+        type_name: &str,
+        order: usize,
+        values: Vec<ValueRecord>,
+    ) -> PropertyRecord {
+        PropertyRecord {
+            id: format!("{owner}:{name}"),
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+            type_name: type_name.to_owned(),
+            family: crate::native::PropertyFamily::Unknown,
+            status: None,
+            order,
+            body: PropertyBody::Persisted {
+                values,
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: None,
+            },
+            xml: crate::native::RetainedXml::from_text("<Property/>".to_owned(), 0).unwrap(),
+        }
+    }
+
+    fn val(tag: &str, attrs: &[(&str, &str)]) -> ValueRecord {
+        ValueRecord {
+            tag: tag.to_owned(),
+            order: 0,
+            attributes: attrs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            text: None,
+            raw_xml: String::new(),
+        }
+    }
+
+    fn object(name: &str) -> ObjectRecord {
+        ObjectRecord {
+            identity: crate::native::object_identity::ObjectIdentity::from_name(name.to_owned()),
+            type_name: "Part::FeaturePython".to_owned(),
+            persistent_id: None,
+            view_type: None,
+            attributes: BTreeMap::new(),
+            dependencies: Vec::new(),
+            dependency_allow_partial: None,
+            order: 0,
+            data: None,
+        }
+    }
+
+    fn ortho_pattern(object: &str) -> CopyPattern {
+        CopyPattern {
+            object: object.to_owned(),
+            layout: CopyLayout::Ortho(vec![
+                CopyRun {
+                    name: "X",
+                    count: 2,
+                    interval: Vector3::new(10.0, 0.0, 0.0),
+                },
+                CopyRun {
+                    name: "Y",
+                    count: 3,
+                    interval: Vector3::new(0.0, 10.0, 0.0),
+                },
+            ]),
+        }
+    }
+
+    #[test]
+    fn parameter_positions_follow_property_order_not_expression_order() {
+        let objects = [object("Arr")];
+        let properties = [
+            prop(
+                "fcstd:native:object#Arr",
+                "NumberX",
+                "App::PropertyInteger",
+                5,
+                vec![val("Integer", &[("value", "2")])],
+            ),
+            prop(
+                "fcstd:native:object#Arr",
+                "NumberY",
+                "App::PropertyInteger",
+                8,
+                vec![val("Integer", &[("value", "3")])],
+            ),
+            prop(
+                "fcstd:native:object#Arr",
+                "ExpressionEngine",
+                "App::PropertyExpressionEngine",
+                9,
+                vec![
+                    val("Expression", &[("path", "NumberY"), ("expression", "3")]),
+                    val("Expression", &[("path", "NumberX"), ("expression", "2")]),
+                ],
+            ),
+        ];
+        let source = Source::of(&objects, &properties);
+        let mut losses = Vec::new();
+        let params = parameters(
+            &[ortho_pattern("fcstd:native:object#Arr")],
+            &objects,
+            &source,
+            &mut losses,
+        )
+        .unwrap();
+        let by_name: BTreeMap<_, _> = params
+            .iter()
+            .map(|p| (p.name.as_str(), p.position))
+            .collect();
+        assert_eq!(by_name.get("NumberX"), Some(&5));
+        assert_eq!(by_name.get("NumberY"), Some(&8));
+    }
+
+    #[test]
+    fn duplicate_value_elements_are_rejected_with_loss() {
+        let objects = [object("Arr")];
+        let properties = [
+            prop(
+                "fcstd:native:object#Arr",
+                "NumberX",
+                "App::PropertyInteger",
+                1,
+                vec![
+                    val("Integer", &[("value", "2")]),
+                    val("Integer", &[("value", "9")]),
+                ],
+            ),
+            prop(
+                "fcstd:native:object#Arr",
+                "ExpressionEngine",
+                "App::PropertyExpressionEngine",
+                2,
+                vec![val(
+                    "Expression",
+                    &[("path", "NumberX"), ("expression", "2")],
+                )],
+            ),
+        ];
+        let source = Source::of(&objects, &properties);
+        let mut losses = Vec::new();
+        let params = parameters(
+            &[ortho_pattern("fcstd:native:object#Arr")],
+            &objects,
+            &source,
+            &mut losses,
+        )
+        .unwrap();
+        assert!(
+            params.is_empty(),
+            "duplicate value elements must be rejected: {} params",
+            params.len()
+        );
+        assert!(
+            !losses.is_empty(),
+            "expected loss for duplicate value elements"
+        );
+    }
+
+    #[test]
+    fn incoming_spreadsheet_reference_to_array_property_mints_parameter() {
+        use crate::test_support::test_archive::archive;
+        use crate::FcstdCodec;
+        use cadmpeg_ir::{Codec, DecodeOptions};
+        use std::io::Cursor;
+        let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object type="Part::Box" name="Box"/>
+ <Object type="Part::FeaturePython" name="Arr"/>
+ <Object type="Spreadsheet::Sheet" name="Sheet"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="Box"><Properties Count="3">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="Arr"><Properties Count="9">
+  <Property name="Proxy" type="App::PropertyPythonObject"><Python value="e30=" module="Draft" class="_Array"/></Property>
+  <Property name="Base" type="App::PropertyLink"><Link value="Box"/></Property>
+  <Property name="ArrayType" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+  <Property name="NumberX" type="App::PropertyInteger"><Integer value="2"/></Property>
+  <Property name="NumberY" type="App::PropertyInteger"><Integer value="1"/></Property>
+  <Property name="NumberZ" type="App::PropertyInteger"><Integer value="1"/></Property>
+  <Property name="IntervalX" type="App::PropertyVectorDistance"><PropertyVector valueX="20" valueY="0" valueZ="0"/></Property>
+  <Property name="IntervalY" type="App::PropertyVectorDistance"><PropertyVector valueX="0" valueY="20" valueZ="0"/></Property>
+  <Property name="IntervalZ" type="App::PropertyVectorDistance"><PropertyVector valueX="0" valueY="0" valueZ="20"/></Property>
+ </Properties></Object>
+ <Object name="Sheet"><Properties Count="1">
+  <Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1">
+   <Cell address="A1" content="=Arr.NumberX"/>
+  </Cells></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+        let decoded = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(document)),
+                &DecodeOptions::default(),
+            )
+            .expect("decode");
+        assert!(
+            decoded
+                .ir()
+                .design
+                .parameters
+                .iter()
+                .any(|p| p.id.as_str().contains("Arr:NumberX")),
+            "expected minted parameter for Arr.NumberX: {:?}",
+            decoded
+                .ir()
+                .design
+                .parameters
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+}

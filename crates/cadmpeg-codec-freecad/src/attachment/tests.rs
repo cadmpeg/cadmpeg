@@ -114,3 +114,39 @@ fn effective_frame_cancels_large_translations_without_overflow() {
     let [[_, _, _, x], ..] = record.effective_frame();
     assert!((x / 1.6e306 - 1.0).abs() < 1.0e-10, "got {x}");
 }
+
+#[test]
+fn link_sub_support_without_map_mode_is_not_silently_dropped() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="PartDesign::Pad" name="Pad" id="1"/>
+ <Object type="Sketcher::SketchObject" name="Sketch" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Pad"><Properties Count="0"/></Object>
+ <Object name="Sketch"><Properties Count="3">
+  <Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
+  <Property name="Support" type="App::PropertyLinkSub"><LinkSub value="Pad" count="1"><Sub value="Face6"/></LinkSub></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let sketch = result.ir().design.sketches.first().expect("sketch");
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("placed sketch")
+    };
+    let has_support_loss = result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "design.sketch-support-unread");
+    assert!(
+        !plane.inputs.is_empty() || has_support_loss,
+        "LinkSub Support without MapMode must either keep an input or report design.sketch-support-unread"
+    );
+}

@@ -147,3 +147,47 @@ fn rename_value(value: &mut Value, names: &HashMap<String, String>, own: Option<
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::ids::FeatureId;
+
+    use super::super::sketches::Projected;
+    use super::{after, insert};
+
+    #[test]
+    fn insert_keeps_feature_name_equal_to_wall_id() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let wall_id = FeatureId::mint("fcstd:design:feature#Wall").unwrap();
+        let other_id = FeatureId::mint("fcstd:design:feature#Other").unwrap();
+        let op = || FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("fcstd:test"),
+            marker: None,
+            native_options: Default::default(),
+            source_settings: Default::default(),
+        };
+        let wall = Feature::new(wall_id.clone(), FeatureDefinition::new(op()));
+        let mut other = Feature::new(other_id.clone(), FeatureDefinition::new(op()));
+        other.name = Some(wall_id.to_string());
+        let unfold = after(&wall, op()).unwrap();
+        let mut features = vec![wall, other];
+        let mut sketches = Projected::default();
+        insert(
+            &ctx,
+            BTreeMap::from([(wall_id.clone(), unfold)]),
+            &mut features,
+            &mut sketches,
+            &mut [],
+            &mut [],
+        )
+        .unwrap();
+        let found = features.iter().find(|f| f.id == other_id).unwrap();
+        assert_eq!(found.name.as_deref(), Some(wall_id.as_str()));
+    }
+}

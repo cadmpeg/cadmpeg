@@ -351,3 +351,17 @@ fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<Draw
     *end = FiniteVector::new([center[0] + along[0], center[1] + along[1]])?;
     Some(curve)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::boolean;
+
+    #[test]
+    fn boolean_accepts_case_insensitive_true_and_false() {
+        let xml = r#"<Item><Visible value="True"/><Hidden value="False"/></Item>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let root = doc.root_element();
+        assert_eq!(boolean(root, "Visible"), Some(true));
+        assert_eq!(boolean(root, "Hidden"), Some(false));
+    }
+}
