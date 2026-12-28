@@ -2142,7 +2142,7 @@ pub(crate) fn datum_plane_descriptor_block(
 
 fn terminated_scalar_lanes<F: ScalarFrame, D: AsRef<[u8]>>(
     bytes: &[u8],
-    forms: [F; 2],
+    forms: impl IntoIterator<Item = F>,
     discriminator: impl Fn(F) -> D,
     read: impl Fn(&[u8]) -> Option<(F::Atom, usize)>,
 ) -> Vec<FramedScalarRun<F, ()>> {
@@ -2309,36 +2309,18 @@ pub(crate) fn datum_csys_payload_fixed_pairs(bytes: &[u8]) -> Vec<DatumCsysPaylo
 pub(crate) fn construction_binary64_lanes(
     bytes: &[u8],
 ) -> Vec<FramedScalarRun<ConstructionBinary64Frame, ()>> {
-    let mut lanes = Vec::new();
-    for offset in scan::prefix_matches(bytes, &ConstructionBinary64Frame::DISCRIMINATOR) {
-        let mut at = offset + ConstructionBinary64Frame::DISCRIMINATOR.len();
-        let mut values = Vec::new();
-        let complete = loop {
-            let Some(0x30 | 0xb0) = bytes.get(at) else {
-                break bytes.get(at) == Some(&0x00);
-            };
-            let Some(scalar) = bytes.get(at..at + 8).and_then(ShiftedBinary64::read) else {
-                break false;
-            };
-            values.push((scalar, ()));
-            at += 8;
-        };
-        if !complete {
-            continue;
-        }
-        let Some(values) = NonEmpty::from_admitted_vec(values) else {
-            continue;
-        };
-        let Ok(lane) = FramedScalarRun::new(
-            ConstructionBinary64Frame,
-            cadmpeg_core::decode::u64_from_index(offset),
-            values,
-        ) else {
-            continue;
-        };
-        lanes.push(lane);
-    }
-    lanes
+    terminated_scalar_lanes(
+        bytes,
+        [ConstructionBinary64Frame],
+        |_| ConstructionBinary64Frame::DISCRIMINATOR,
+        |tail| {
+            if !matches!(tail.first(), Some(0x30 | 0xb0)) {
+                return None;
+            }
+            let scalar = ShiftedBinary64::read(tail.get(..8)?)?;
+            Some((scalar, 8))
+        },
+    )
 }
 
 pub(crate) fn draft_construction_binary32_lanes(
