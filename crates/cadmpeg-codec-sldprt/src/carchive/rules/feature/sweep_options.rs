@@ -169,6 +169,10 @@ mod tests {
         };
         assert_eq!(sized(1).expect("options").diameter_m, Some(0.007));
         assert_eq!(sized(0).expect("options").diameter_m, None);
+    }
+
+    #[test]
+    fn a_nonzero_section_word_is_rejected_for_a_circular_section() {
         let bad_word = read(|bytes| {
             bytes[options::CIRCULAR_SECTION] = 1;
             bytes[options::SECTION_WORD..options::SECTION_WORD + 2]

@@ -728,8 +728,8 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
         let at = r.p;
         let held = r.tagged_class_at(at).cloned();
         let declared = declaration_at(r.b, at)
-            .filter(Declaration::is_distinct)
-            .is_some();
+            .as_ref()
+            .is_some_and(Declaration::is_distinct);
         let body = r.tag_end(at);
         let kind = r.pu32(body).unwrap_or(0);
         let unit = held.as_deref().is_some_and(|class| {

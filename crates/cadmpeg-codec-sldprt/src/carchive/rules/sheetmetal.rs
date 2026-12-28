@@ -514,7 +514,9 @@ mod tests {
         bytes.extend_from_slice(&tag(2)); // moCompFeature_c
         unit(&mut bytes);
         bytes.extend_from_slice(&[0; 8]);
-        // Declaration inside skipped bytes before moPerBodySheetMetalDataNew_c.
+        // Leading non-object bytes followed by a declaration inside the skipped span
+        // before moPerBodySheetMetalDataNew_c.
+        bytes.extend_from_slice(&[0; 4]);
         bytes.extend(declaration("moFavoriteFolder_c"));
         bytes.extend_from_slice(&tag(5)); // moPerBodySheetMetalDataNew_c
         bytes.extend_from_slice(&0_u16.to_le_bytes());
