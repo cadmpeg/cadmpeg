@@ -31,7 +31,7 @@ fn shift_matching(
         }
     }
     for edge in &mut *edges {
-        if let Some(shift) = edge.curve().and_then(shift_of) {
+        if let Some(shift) = edge.curve().and_then(&shift_of) {
             if let Some(range) = edge.param_range() {
                 edge.set_param_range(Some(shift_interval(range.get(), shift)?));
             }
