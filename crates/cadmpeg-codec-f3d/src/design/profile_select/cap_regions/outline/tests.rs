@@ -127,3 +127,31 @@ fn the_outline_of_a_disc_is_one_circle() {
     assert!(within(Point2::new(1.0, 1.0), &area));
     assert!(!within(Point2::new(3.0, 0.0), &area));
 }
+
+#[test]
+fn an_edge_with_its_middle_beside_zero_crosses_it_once() {
+    let points = [-15.0, 0.0, 15.0].map(|x| Point3::new(x, 0.0, 0.0));
+    let plane = Across::Plane {
+        origin: Point3::new(0.0, 0.0, 0.0),
+        along: Vector3::new(1.0, 0.0, 0.0),
+    };
+    let cylinder = Across::Cylinder {
+        origin: Point3::new(0.0, 0.0, 0.0),
+        axes: [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)],
+        from: 0.0,
+    };
+    for middle in [-4.0e-17, 0.0, 4.0e-17] {
+        for (across, end) in [(&plane, 15.0), (&cylinder, 1.25)] {
+            for sign in [-1.0, 1.0] {
+                let placed = [(-end * sign, -3.0), (middle, -3.0), (end * sign, -3.0)];
+                assert_eq!(
+                    across.crossings(points, placed, 1e-6),
+                    [-3.0],
+                    "{middle} {end}"
+                );
+            }
+        }
+    }
+    let behind = [(2.5, -3.0), (-3.0, -3.0), (-2.5, -3.0)];
+    assert!(cylinder.crossings(points, behind, 1e-6).is_empty());
+}

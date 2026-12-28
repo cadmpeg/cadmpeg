@@ -208,17 +208,21 @@ impl Across {
             .windows(2)
             .filter_map(|pair| {
                 let [(from, low), (to, high)] = [pair[0], pair[1]];
-                let step = self.step(from, to);
-                ((from < 0.0) != (from + step < 0.0)).then(|| low + (high - low) * (from / -step))
+                self.passes_zero(from, to)
+                    .then(|| low + (high - low) * (from / (from - to)))
             })
             .collect()
     }
 
-    fn step(&self, from: f64, to: f64) -> f64 {
-        match self {
-            Self::Plane { .. } => to - from,
-            Self::Cylinder { .. } => turn(to - from),
-        }
+    /// Whether the way from one point to the next goes over the coordinate
+    /// zero. The sign of a point is the same in the two ways that it ends, so an
+    /// edge with its middle close to zero passes it once.
+    fn passes_zero(&self, from: f64, to: f64) -> bool {
+        (from < 0.0) != (to < 0.0)
+            && match self {
+                Self::Plane { .. } => true,
+                Self::Cylinder { .. } => (from - to).abs() < PI,
+            }
     }
 }
 
