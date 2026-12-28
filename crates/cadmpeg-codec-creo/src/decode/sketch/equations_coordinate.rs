@@ -268,9 +268,6 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
                 return None;
             }
             let dimension_row = dimensions.rows.get(usize::try_from(dimension.key).ok()?)?;
-            if !matches!(dimension_row.dimension_type, 1..=5) {
-                return None;
-            }
             let equality_value = scalar_equality_values
                 .get(&(dimension.variable_type, dimension.key))
                 .copied()
@@ -279,7 +276,7 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
             let value = section_equation_dimension_scalar_value(
                 dimension,
                 equality_value,
-                crate::decode::feature_history::dimensions::dimension_measurement_value(
+                crate::decode::feature_history::dimensions::linear_dimension_measurement_value(
                     dimension_row,
                 )?
                 .abs(),

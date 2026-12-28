@@ -613,8 +613,8 @@ fn tolerance(
         }
         Some(b"Plus-Minus") => {
             let stated = match (fields.upper_tolerance, fields.lower_tolerance) {
-                (Some(upper), Some(lower)) => value_for(-lower.abs(), quantity, length_scale)
-                    .zip(value_for(upper.abs(), quantity, length_scale))
+                (Some(upper), Some(lower)) => value_for(-lower, quantity, length_scale)
+                    .zip(value_for(upper, quantity, length_scale))
                     .map(|(lower, upper)| StatedTolerance::Deviations { lower, upper }),
                 _ => nominal.and(limits).and_then(|(lower, upper)| {
                     Some(StatedTolerance::Limits {

@@ -70,11 +70,23 @@ pub(in crate::decode) fn counterbore_dimensions(
     }) {
         generated_radii.push(radius);
     }
+    let has_owned = scan.features.definitions.iter().any(|definition| {
+        definition.identity.id() == 911
+            && definition.identity.owner_feature_id() == Some(feature_id)
+            && definition.dimensions.is_some()
+    });
     let dimension_tables = || {
         scan.features
             .definitions
             .iter()
-            .filter(|definition| definition.identity.id() == 911)
+            .filter(|definition| {
+                definition.identity.id() == 911
+                    && if has_owned {
+                        definition.identity.owner_feature_id() == Some(feature_id)
+                    } else {
+                        definition.identity.owner_feature_id().is_none()
+                    }
+            })
             .filter_map(|definition| definition.dimensions.as_ref())
     };
     if let Some(dimensions) = counterbore_dimension_values(dimension_tables(), &generated_radii) {

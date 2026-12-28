@@ -62,6 +62,8 @@ impl CarrierRecord<'_> {
     }
 }
 
+type ResolvedSectionValues = (BTreeMap<u32, [Option<f64>; 2]>, BTreeMap<u32, f64>);
+
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
     procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex,
@@ -76,6 +78,7 @@ pub(super) struct SourceUnitCarriers {
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
     body_prefix: (usize, bool),
+    resolved_sections: BTreeMap<(usize, u32), ResolvedSectionValues>,
 }
 
 impl SourceUnitCarriers {
@@ -93,6 +96,7 @@ impl SourceUnitCarriers {
             parameters: Vec::new(),
             features: Vec::new(),
             body_prefix: (0, false),
+            resolved_sections: BTreeMap::new(),
         }
     }
 
@@ -225,6 +229,25 @@ impl SourceUnitCarriers {
 
     pub(super) fn length_scale_mm(&self) -> Option<PositiveReal> {
         self.length_scale_mm
+    }
+
+    pub(super) fn record_resolved_section(
+        &mut self,
+        offset: usize,
+        definition_id: u32,
+        coordinates: BTreeMap<u32, [Option<f64>; 2]>,
+        radii: BTreeMap<u32, f64>,
+    ) {
+        self.resolved_sections
+            .insert((offset, definition_id), (coordinates, radii));
+    }
+
+    pub(super) fn take_resolved_section(
+        &mut self,
+        offset: usize,
+        definition_id: u32,
+    ) -> Option<ResolvedSectionValues> {
+        self.resolved_sections.remove(&(offset, definition_id))
     }
 
     pub(super) fn admit_section(&mut self, section: Section) {

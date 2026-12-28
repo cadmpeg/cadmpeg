@@ -63,7 +63,7 @@ pub(in crate::decode) fn scale_nonzero_length(
     Ok(())
 }
 
-trait ScaledSolvedGeometry: Sized {
+pub(in crate::decode) trait ScaledSolvedGeometry: Sized {
     const CARRIER: &'static str;
     fn unknown() -> Self;
     fn scaled_owned(

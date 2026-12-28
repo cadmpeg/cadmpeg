@@ -716,6 +716,7 @@ pub(in super::super) fn build_ir(
         &mut ir,
         &mut annotations,
         &brep_diagnostics,
+        &mut source_carriers,
         &mut transfer_losses,
     )?;
     let length_unit_conflict = scan.framing.unit_heap_conflict.as_ref();

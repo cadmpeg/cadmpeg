@@ -465,10 +465,10 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         };
         let Some(magnitude) =
             section_relation_length_dimension(definition, relation).and_then(|dimension| {
-                dimension
-                    .value
-                    .resolved()
-                    .filter(|value| value.is_finite() && *value >= 0.0)
+                crate::decode::feature_history::dimensions::linear_dimension_measurement_value(
+                    dimension,
+                )
+                .filter(|value| *value >= 0.0)
             })
         else {
             continue;

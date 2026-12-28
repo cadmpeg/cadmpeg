@@ -139,6 +139,7 @@ pub(super) fn emit_geometry_arenas(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     brep_diagnostics: &BrepTransferDiagnostics,
+    source_carriers: &mut super::super::source_carriers::SourceUnitCarriers,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let mut surface_rows = surface_row_records(scan, &scan.surfaces.rows, "visibgeom");
@@ -571,6 +572,7 @@ pub(super) fn emit_geometry_arenas(
         &scan.surfaces.rows,
         &scan.surfaces.parameters,
         "visibgeom",
+        losses,
     );
     for plane in &scan.planes.datum_boundary_planes {
         surface_parameters.extend(surface_parameter_records(
@@ -578,6 +580,7 @@ pub(super) fn emit_geometry_arenas(
             std::slice::from_ref(&plane.row),
             std::slice::from_ref(&plane.parameter),
             "actdatums",
+            losses,
         ));
     }
     emit_uniform(
@@ -600,6 +603,7 @@ pub(super) fn emit_geometry_arenas(
         &scan.surfaces.nonvisible_rows,
         &scan.surfaces.nonvisible_parameters,
         "novisgeom",
+        losses,
     );
     emit_uniform(
         ctx,
@@ -621,6 +625,7 @@ pub(super) fn emit_geometry_arenas(
         &scan.surfaces.cross_section_rows,
         &scan.surfaces.cross_section_parameters,
         "cross_section_geometry",
+        losses,
     );
     emit_uniform(
         ctx,
@@ -1018,7 +1023,7 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let sketches = sketch_records(ctx, scan)?;
+    let sketches = sketch_records(ctx, scan, source_carriers)?;
     emit_uniform(
         ctx,
         token,

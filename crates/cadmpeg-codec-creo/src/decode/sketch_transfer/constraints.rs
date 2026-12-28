@@ -9,7 +9,7 @@ use crate::loss::CreoLossCode;
 
 use super::super::feature_history::dimensions::{
     dimension_measurement_value, feature_relation_table_complete,
-    resolved_feature_dimension_parameter,
+    linear_dimension_measurement_value, resolved_feature_dimension_parameter,
 };
 #[cfg(test)]
 use super::super::sketch::coordinates::resolved_section_coordinates;
@@ -1075,13 +1075,13 @@ pub(super) fn section_equation_axis_distance_constraints_resolved(
             else {
                 return Ok(None);
             };
-            let Some(dimension_value) = dimension_measurement_value(dimension).map(f64::abs) else {
+            let Some(dimension_value) = linear_dimension_measurement_value(dimension).map(f64::abs)
+            else {
                 return Ok(None);
             };
-            if !matches!(dimension.dimension_type, 1..=5)
-                || !(FiniteReal::new(dimension_value))
-                    .zip(FiniteReal::new(equation.value))
-                    .is_some_and(|(first, second)| approximately_equal(first, second))
+            if !(FiniteReal::new(dimension_value))
+                .zip(FiniteReal::new(equation.value))
+                .is_some_and(|(first, second)| approximately_equal(first, second))
             {
                 return Ok(None);
             }
