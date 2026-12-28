@@ -34,9 +34,6 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
         operation: &'static str,
     ) -> Result<(), CodecError> {
         if let Some(base) = self.trial_base {
-            // A trial that does not fit is given up. Charging the parent here
-            // would record the trial and fuse the session, so the fallback
-            // that still fits could not be kept.
             let limit = self.ctx.policy().limits.max_entities;
             let Some(used) = base.checked_add(self.admitted) else {
                 return Err(CodecError::malformed(
@@ -44,14 +41,8 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
                 ));
             };
             if limit.checked_sub(used).is_none_or(|left| count > left) {
-                return Err(cadmpeg_core::decode::ResourceLimit::budget_exceeded(
-                    cadmpeg_core::decode::ResourceDimension::Entities,
-                    limit,
-                    used,
-                    count,
-                    operation,
-                )
-                .into());
+                self.ctx.charge_entities(self.admitted, operation)?;
+                self.ctx.charge_entities(count, operation)?;
             }
         } else {
             self.ctx.charge_entities(count, operation)?;
@@ -69,16 +60,7 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
             trial_base: Some(self.trial_base.unwrap_or(0) + self.admitted),
             ..Self::new(self.ctx)
         };
-        let kept = match transfer(&mut trial) {
-            Ok(kept) => kept,
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
-                    && limit.reason == cadmpeg_core::decode::ResourceFailure::BudgetExceeded =>
-            {
-                None
-            }
-            Err(error) => return Err(error),
-        };
+        let kept = transfer(&mut trial)?;
         if kept.is_some() {
             self.charge_count(trial.admitted, "admit CATIA family topology")?;
         }
@@ -109,29 +91,16 @@ mod tests {
                 transfer(4, true).expect("the first is not charged"),
                 Some(())
             );
-            assert_eq!(
-                transfer(2, true).expect("a trial past the limit is given up"),
-                None
-            );
+            assert!(matches!(
+                transfer(2, true),
+                Err(CodecError::ResourceLimit(_))
+            ));
             assert_eq!(admission.admitted(), 4);
-            assert!(admission.charge().is_ok(), "the fallback budget stays open");
         });
         crate::test_support::with_entity_limit(5, |ctx| {
-            let mut admission = FamilyEntityAdmission::new(ctx);
-            admission
-                .charge_count(4, "fallback")
-                .expect("the fallback fits");
-            let refused = admission.attempt(|trial| {
-                trial.charge_count(2, "trial")?;
-                trial.charge_count(2, "trial")?;
-                Ok(Some(()))
-            });
-            assert_eq!(
-                refused.expect("a trial that does not fit is given up"),
-                None
-            );
-            assert_eq!(admission.admitted(), 4);
-            assert!(admission.charge().is_ok(), "the fallback budget stays open");
+            let refused = FamilyEntityAdmission::new(ctx)
+                .attempt(|trial| trial.charge_count(6, "test").map(|()| None::<()>));
+            assert!(matches!(refused, Err(CodecError::ResourceLimit(_))));
         });
     }
 }
