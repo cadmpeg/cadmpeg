@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
-use super::feature::{isver, objat, ver_or, FFFEFF};
+use super::feature::{class_ends_with, isver, objat, ver_or};
 use super::frame::{frame, frame_end};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::context_form_a_tail as form_a_tail;
 use crate::layout::context_form_a_tail_middle as form_a_middle;
 use crate::layout::context_form_a_tail_short as form_a_short;
@@ -157,7 +158,7 @@ fn bodied_selection(
     super::sketch::blob(r)?;
     if r.zeros(r.p, 2)
         && r.zeros(r.p + BODY_WORDS_END, 16)
-        && r.eq(r.p + BODY_WORDS_END + 16, &super::feature::FFFEFF)
+        && r.eq(r.p + BODY_WORDS_END + 16, &STRING_MARKER)
     {
         // u16 `0` and two little-endian u32 before the mate's tail.
         r.skip(2);
@@ -427,7 +428,7 @@ fn line_selection(
     }
     if r.eq(r.p, &[0])
         && (super::feature::objat(r, r.p + 1)
-            || (r.zeros(r.p + 1, 16) && r.eq(r.p + 17, &[0xff, 0xfe, 0xff]))
+            || (r.zeros(r.p + 1, 16) && r.eq(r.p + 17, &STRING_MARKER))
             || (r.zeros(r.p + 1, 8)
                 && super::feature::isclass(r, r.p + 9, &["moMateAnalysisData_c"])?))
     {
@@ -552,10 +553,7 @@ fn contextcomp_body(r: &mut Reader<'_>) -> Res<V> {
         && r.zeros(r.p + 4, 8)
         && r.pu32(r.p + 12)? == 1
     {
-        let mut z = 16;
-        while z < CONTEXT_SHORT_REACH && r.zeros(r.p + z, 1) {
-            z += 1;
-        }
+        let z = 16 + r.zero_run(r.p + 16, CONTEXT_SHORT_REACH - 16);
         if super::feature::objat(r, r.p + z) {
             r.skip(z - 1);
             return Ok(V::map([
@@ -769,7 +767,7 @@ fn extfeature_body(r: &mut Reader<'_>) -> Res<V> {
     }
     // A file of some versions writes the i32 `-1` at once, with no byte and
     // `CString` before it; a fourth `CString` can stand in place of the byte and `CString`.
-    if r.eq(r.p, &FFFEFF) {
+    if r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     } else if !r.eq(r.p, &[0xff; 4]) {
         r.u8()?;
@@ -795,7 +793,7 @@ fn extfeature_body(r: &mut Reader<'_>) -> Res<V> {
     r.u8()?;
     r.u32()?;
     let inst = r.ptr(None)?;
-    if r.ffs(r.p, 4) && r.eq(r.p + 8, &FFFEFF) {
+    if r.ffs(r.p, 4) && r.eq(r.p + 8, &STRING_MARKER) {
         // i32 `-1` with no u16 `0` before it; the list's u32 and configuration name follow.
         let b0 = r.u32()?;
         return Ok(V::map([
@@ -956,13 +954,7 @@ pub(crate) fn in_place_mate(r: &mut Reader<'_>, mut n: V) -> Res<V> {
         .find(|&z| (r.zeros(r.p, z) || (z >= 8 && r.zeros(r.p + z - 8, 8))) && objat(r, r.p + z))
     {
         let q = r.p + z;
-        let selection = if r.pu16(q)? == 0xffff {
-            let len = usize::from(r.pu16(q + 4)?);
-            r.slice(q + 6, len).ends_with(b"Ref_w")
-        } else {
-            r.tagged_class_at(q)
-                .is_some_and(|class| class.ends_with("Ref_w"))
-        };
+        let selection = class_ends_with(r, q, &["Ref_w"]);
         r.skip(z);
         if !selection {
             break;
