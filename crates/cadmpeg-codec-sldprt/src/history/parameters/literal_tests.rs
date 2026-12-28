@@ -17,7 +17,9 @@ fn real(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
 
 fn evaluated(expression: &str) -> Option<ParameterValue> {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    Equation::read(expression).value(&ctx, |_| None).unwrap()
+    Equation::read(expression)
+        .value(&ctx, None, |_| None)
+        .unwrap()
 }
 
 #[test]

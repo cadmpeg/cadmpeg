@@ -181,9 +181,12 @@ fn restate_split_tool_faces_withdraws_only_fully_resolved_non_sketch_tools() {
     };
 
     let note = |fid: &str, group: u32| {
-        F3dLossCode::FeatureSplitToolFaceUnresolved.note(format!(
-            "feature {fid}: tool group {group}: 1 member(s) unresolved."
-        ))
+        let id = FeatureId::mint(fid).unwrap();
+        F3dLossCode::FeatureSplitToolFaceUnresolved
+            .note(format!(
+                "feature {fid}: tool group {group}: 1 member(s) unresolved."
+            ))
+            .about(&id)
     };
     let mut losses = vec![
         note(f1, 10),

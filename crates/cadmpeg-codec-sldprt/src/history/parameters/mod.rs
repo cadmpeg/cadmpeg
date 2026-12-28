@@ -152,7 +152,7 @@ pub(crate) fn project_parameters(
         }
     }
     populate_parameter_dependencies(&mut parameters, &feature_names, &global_owners);
-    evaluate_parameter_expressions(ctx, &mut parameters, &feature_names, &global_owners)?;
+    evaluate_parameter_expressions(ctx, &mut parameters, &feature_names, &global_owners, None)?;
     for parameter in parameters
         .iter_mut()
         .filter(|parameter| parameter.value.is_none())
@@ -372,8 +372,8 @@ pub(crate) fn native_parameter_is_length(
         _ => {
             is_extrude(feature)
                 && matches!(
-                    feature.properties.get("EndCondition").map(String::as_str),
-                    Some("Blind" | "Symmetric")
+                    end_condition(feature, "EndCondition"),
+                    Some(EndConditionToken::Blind | EndConditionToken::Symmetric)
                 )
                 && feature.parameters.len() == 1
                 && feature.parameters.contains_key(name)
@@ -381,9 +381,43 @@ pub(crate) fn native_parameter_is_length(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EndConditionToken {
+    Blind,
+    TwoSided,
+    Symmetric,
+    ThroughAll,
+    ThroughAllBoth,
+    ThroughNext,
+    ToVertex,
+    ToFace,
+    OffsetFromFace,
+}
+
+impl EndConditionToken {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Some(match text.to_ascii_lowercase().as_str() {
+            "blind" => Self::Blind,
+            "twosided" => Self::TwoSided,
+            "symmetric" => Self::Symmetric,
+            "throughall" => Self::ThroughAll,
+            "throughallboth" => Self::ThroughAllBoth,
+            "throughnext" => Self::ThroughNext,
+            "tovertex" => Self::ToVertex,
+            "toface" => Self::ToFace,
+            "offsetfromface" => Self::OffsetFromFace,
+            _ => return None,
+        })
+    }
+}
+
+fn end_condition(feature: &Feature, key: &str) -> Option<EndConditionToken> {
+    EndConditionToken::parse(feature.properties.get(key)?)
+}
+
 fn extrude_second_side_blind(feature: &Feature) -> bool {
-    feature.properties.get("EndCondition2").map(String::as_str) == Some("Blind")
-        || feature.properties.get("EndCondition").map(String::as_str) == Some("TwoSided")
+    end_condition(feature, "EndCondition2") == Some(EndConditionToken::Blind)
+        || end_condition(feature, "EndCondition") == Some(EndConditionToken::TwoSided)
 }
 
 pub(crate) fn format_native_scalar(
@@ -469,9 +503,10 @@ pub(crate) fn evaluate_parameters(
     ctx: &DecodeContext<'_>,
     histories: &[FeatureHistory],
     parameters: &mut [Parameter],
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> Result<(), CodecError> {
     let (names, globals) = owners(histories)?;
-    evaluate_parameter_expressions(ctx, parameters, &names, &globals)
+    evaluate_parameter_expressions(ctx, parameters, &names, &globals, length_unit)
 }
 
 fn evaluate_parameter_expressions(
@@ -479,6 +514,7 @@ fn evaluate_parameter_expressions(
     parameters: &mut [Parameter],
     feature_names: &HashMap<FeatureId, String>,
     global_owners: &HashSet<FeatureId>,
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> Result<(), CodecError> {
     let names = parameter_names(parameters, feature_names, global_owners);
     let mut values = HashMap::new();
@@ -496,7 +532,7 @@ fn evaluate_parameter_expressions(
         for (index, equation) in waiting {
             let parameter = &parameters[index];
             let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
-            match equation.value(ctx, read)? {
+            match equation.value(ctx, length_unit, read)? {
                 Some(value) => {
                     insert_parameter_value(&mut values, &parameter.id, &value);
                     evaluated.push((index, value));
@@ -564,7 +600,7 @@ pub(crate) fn parameters_with_unevaluable_expressions(
         for values in &mut states {
             let own = values.remove_entry(&parameter.id);
             let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
-            let evaluated = equation.value(ctx, read)?;
+            let evaluated = equation.value(ctx, None, read)?;
             if let Some((id, value)) = own {
                 values.insert(id, value);
             }
@@ -614,7 +650,7 @@ pub(crate) fn parameters_with_incoherent_evaluated_values(
         for values in &mut states {
             let own = values.remove_entry(&parameter.id);
             let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
-            let evaluated = equation.value(ctx, read)?;
+            let evaluated = equation.value(ctx, None, read)?;
             let incoherent =
                 own.as_ref()
                     .zip(evaluated.as_ref())
@@ -682,5 +718,29 @@ pub(crate) fn equivalent_parameter_values(left: &ParameterValue, right: &Paramet
             exact_integer_f64(*integer) == Some(real.get())
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod end_condition_tests {
+    use super::EndConditionToken;
+
+    #[test]
+    fn end_condition_tokens_ignore_ascii_case() {
+        for (input, expected) in [
+            ("symmetric", EndConditionToken::Symmetric),
+            ("SYMMETRIC", EndConditionToken::Symmetric),
+            ("twosided", EndConditionToken::TwoSided),
+            ("blind", EndConditionToken::Blind),
+            ("throughall", EndConditionToken::ThroughAll),
+            ("throughallboth", EndConditionToken::ThroughAllBoth),
+            ("throughnext", EndConditionToken::ThroughNext),
+            ("tovertex", EndConditionToken::ToVertex),
+            ("toface", EndConditionToken::ToFace),
+            ("offsetfromface", EndConditionToken::OffsetFromFace),
+        ] {
+            assert_eq!(EndConditionToken::parse(input), Some(expected), "{input}");
+        }
+        assert_eq!(EndConditionToken::parse("unknown"), None);
     }
 }

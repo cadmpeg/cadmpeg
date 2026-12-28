@@ -306,6 +306,63 @@ fn degree_one_nurbs_cache_pcurve_keeps_measured_chordal_error() {
 }
 
 #[test]
+fn derive_nurbs_edge_pcurve_folds_midpoint_deviation_into_fit_tolerance() {
+    // At all 9 fit samples x = 0, 2, ..., 16 the surface lies on z = 0, so
+    // nurbs_degree_one_cache_lanes measures fit_tolerance = 0.0. Between the
+    // first two samples at u = 0.0625 (x = 1.0), the surface rises to z = 1.0
+    // (nearest point distance 1/sqrt(2) ~= 0.707 mm).
+    let surface = test_nurbs_surface(
+        [1, 1],
+        vec![0.0, 0.0, 0.0625, 0.125, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        [4, 2],
+        &[
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 1.0, 1.0),
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(2.0, 1.0, 0.0),
+            Point3::new(16.0, 0.0, 0.0),
+            Point3::new(16.0, 1.0, 0.0),
+        ],
+        None,
+    );
+    let curve = test_nurbs_curve(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(16.0, 0.0, 0.0)],
+        None,
+    );
+    let (unmeasured, measured) = with_test_context(|ctx| {
+        (
+            super::derive_nurbs_edge_pcurve(ctx, &surface, &curve, [0.0, 1.0], false)
+                .expect("unmeasured derive"),
+            super::derive_nurbs_edge_pcurve(ctx, &surface, &curve, [0.0, 1.0], true)
+                .expect("measured derive"),
+        )
+    });
+    let super::NurbsPcurveResolution::Cache { fit_tolerance, .. } = unmeasured else {
+        panic!("expected Cache resolution");
+    };
+    assert!(
+        fit_tolerance > 0.6,
+        "midpoint deviation must fold into fit_tolerance, got {fit_tolerance}"
+    );
+    let super::NurbsPcurveResolution::Cache {
+        fit_tolerance: measured_fit,
+        ..
+    } = measured
+    else {
+        panic!("expected Cache resolution when measured=true");
+    };
+    assert!(
+        measured_fit < 1.0e-9,
+        "measured=true must skip midpoint deviation check, got {measured_fit}"
+    );
+}
+
+#[test]
 fn off_surface_nurbs_edge_is_classified_before_cache_inversion() {
     let surface = test_nurbs_surface(
         [1, 1],
@@ -408,7 +465,7 @@ fn numerical_0922_small_domain_keeps_fit_samples() {
     s.try_map_control_points(|_, p| {
         let mut p = p.get();
         p.z = p.x * p.y;
-        cadmpeg_ir::units::FinitePoint3::new(p).ok_or_else(|| {
+        cadmpeg_ir::scalar::FinitePoint3::new(p).ok_or_else(|| {
             cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                 "control_points contains a non-finite point".into(),
             )
@@ -472,16 +529,22 @@ fn assert_pcurve_reproduces_curve(
 ) {
     for step in 0..=8_u32 {
         let parameter = range[0] + (range[1] - range[0]) * f64::from(step) / 8.0;
-        let expected = crate::xt::emitted::evaluate::nurbs_curve_point(ctx, curve, parameter)
-            .expect("evaluate the edge curve")
-            .expect("finite edge point");
-        let uv = crate::xt::emitted::evaluate::pcurve_uv(ctx, pcurve, parameter)
-            .expect("evaluate the pcurve")
-            .expect("finite pcurve point")
-            .get();
-        let mapped = crate::xt::emitted::evaluate::nurbs_surface_point(ctx, surface, uv.u, uv.v)
-            .expect("evaluate the surface")
-            .expect("finite surface point");
+        let expected = crate::xt::emitted::evaluate::finite(
+            cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, parameter),
+        )
+        .expect("evaluate the edge curve")
+        .expect("finite edge point");
+        let uv = crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::pcurve_uv(
+            ctx, pcurve, parameter,
+        ))
+        .expect("evaluate the pcurve")
+        .expect("finite pcurve point")
+        .get();
+        let mapped = crate::xt::emitted::evaluate::finite(
+            cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, uv.u, uv.v),
+        )
+        .expect("evaluate the surface")
+        .expect("finite surface point");
         assert!(
             Point3::distance(expected.get(), mapped.get()) <= PCURVE_REPRODUCTION_TOLERANCE_MM,
             "pcurve leaves the edge at t = {parameter}"

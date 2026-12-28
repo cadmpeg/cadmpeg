@@ -39,13 +39,13 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportSide, procedural_curves::ProceduralCurveDefinition,
     procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SolvedCurveGeometry,
-    SurfaceGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, SumSquaresUnitVector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 
-use super::super::construction::{surface_has_record, SurfaceRecord};
+use super::super::construction::{curve_has_record, surface_has_record, SurfaceRecord};
 use super::super::EmitterProfile;
 use super::{kind, metres, metres_vec, node, node_with_count, Sink, NULL_REAL};
 use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_POINT_CHART_GEOMETRY_WORK};
@@ -597,7 +597,7 @@ fn complete_lane(side: &IntcurveSupportSide, knots: &[f64]) -> Option<Vec<Point2
         nurbs
             .control_points()
             .into_iter()
-            .map(cadmpeg_ir::units::FinitePoint2::get)
+            .map(cadmpeg_ir::scalar::FinitePoint2::get)
             .collect(),
     )
 }
@@ -636,7 +636,9 @@ fn written_support<'a>(
         return false;
     };
     match &surface.geometry {
-        SurfaceGeometry::Solved(solved) => surface_has_record(solved),
+        SurfaceGeometry::Solved(solved) => {
+            surface_has_record(solved) && !matches!(solved, SolvedSurfaceGeometry::Polygonal(_))
+        }
         SurfaceGeometry::Procedural { cache: Some(_), .. } => true,
         SurfaceGeometry::Procedural {
             construction,
@@ -669,10 +671,7 @@ fn written_construction<'a>(
     match SurfaceRecord::of(definition) {
         Ok(SurfaceRecord::Offset(offset)) => written_support(index, offset.support(), walk),
         Ok(SurfaceRecord::Spun(revolution)) => solved_curve(index, revolution.directrix()),
-        Ok(SurfaceRecord::Swept(sweep)) => {
-            solved_curve(index, sweep.directrix())
-                && SumSquaresUnitVector3::new(sweep.direction().get()).is_some()
-        }
+        Ok(SurfaceRecord::Swept(sweep)) => solved_curve(index, sweep.directrix()),
         Ok(SurfaceRecord::Blend {
             supports: [first, second],
             spine,
@@ -686,40 +685,28 @@ fn written_construction<'a>(
     }
 }
 
+const fn smooth_curve(geometry: &SolvedCurveGeometry) -> bool {
+    curve_has_record(geometry) && !matches!(geometry, SolvedCurveGeometry::Polyline(_))
+}
+
 fn written_curve(index: &ChartIndex<'_>, id: &CurveId) -> bool {
     index.records.curves(id.as_str()).is_some_and(|curve| {
         matches!(
-            curve.geometry,
-            CurveGeometry::Solved(
-                SolvedCurveGeometry::Line(_)
-                    | SolvedCurveGeometry::Circle(_)
-                    | SolvedCurveGeometry::Ellipse(_)
-                    | SolvedCurveGeometry::Nurbs(_)
-            ) | CurveGeometry::Procedural {
-                cache: Some(
-                    SolvedCurveGeometry::Line(_)
-                        | SolvedCurveGeometry::Circle(_)
-                        | SolvedCurveGeometry::Ellipse(_)
-                        | SolvedCurveGeometry::Nurbs(_)
-                ),
-                ..
-            }
+            &curve.geometry,
+            CurveGeometry::Solved(solved)
+                | CurveGeometry::Procedural {
+                    cache: Some(solved),
+                    ..
+                }
+            if smooth_curve(solved)
         )
     })
 }
 
 fn solved_curve(index: &ChartIndex<'_>, id: &CurveId) -> bool {
-    index.records.curves(id.as_str()).is_some_and(|curve| {
-        matches!(
-            curve.geometry,
-            CurveGeometry::Solved(
-                SolvedCurveGeometry::Line(_)
-                    | SolvedCurveGeometry::Circle(_)
-                    | SolvedCurveGeometry::Ellipse(_)
-                    | SolvedCurveGeometry::Nurbs(_)
-            )
-        )
-    })
+    index.records.curves(id.as_str()).is_some_and(
+        |curve| matches!(&curve.geometry, CurveGeometry::Solved(solved) if smooth_curve(solved)),
+    )
 }
 
 // resource-cap: MAX_BASE_SCALE_BISECTION_STEPS = N

@@ -194,7 +194,7 @@ pub(crate) fn decode(
                 }
                 cages.push(parsed.surface);
             }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => {
                 given_up.extend(
                     scan.give_up_entry(

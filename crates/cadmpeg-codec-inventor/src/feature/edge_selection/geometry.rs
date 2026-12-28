@@ -13,11 +13,12 @@ use cadmpeg_asm::{
 };
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::eval::decode::{curve_tangent, nurbs_curve_point_at};
-use cadmpeg_ir::eval::{finite_or_refusal, nurbs_curve_parameter_domain};
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::historical::EdgeKey;
 use super::{is_edge, EdgeName, Selector};
@@ -161,9 +162,6 @@ fn spline(
         Some(fit) if !exact && fit.is_finite() && fit > 0.0 => fit,
         _ => return Ok(None),
     };
-    if decoded.curve.periodic() {
-        return Ok(None);
-    }
     let edge_reversed = match edge.chunk(9) {
         Some(Token::False) => false,
         Some(Token::True) => true,
@@ -182,13 +180,15 @@ fn spline(
         return Ok(None);
     }
     let Some([low, high]) = nurbs_curve_parameter_domain(&decoded.curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         return Ok(None);
     };
     let within = |u: f64| (low..=high).contains(&u);
     let (u_first, u_last) = (sign * first, sign * last);
-    if !(within(u_first) && within(u_last)) {
+    if !(within(u_first) && within(u_last))
+        || (decoded.curve.periodic() && last - first >= high - low)
+    {
         return Ok(None);
     }
     let at = |u: f64| finite_or_refusal(nurbs_curve_point_at(ctx, &decoded.curve, u));

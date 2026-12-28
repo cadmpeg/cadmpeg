@@ -80,6 +80,24 @@ fn extrude_profile(
     )?)))
 }
 
+pub(super) fn assemble_extrusion_span(
+    end: cadmpeg_ir::design::ops::shared::Limit<cadmpeg_ir::scalar::Length>,
+    symmetric: bool,
+    second: Option<Reading<cadmpeg_ir::design::ops::shared::Limit<cadmpeg_ir::scalar::Length>>>,
+) -> Reading<cadmpeg_ir::design::ops::shared::Span<cadmpeg_ir::scalar::Length>> {
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::options::SymmetricMeasure;
+    Ok(match end {
+        Limit::Amount(total) if symmetric => Span::symmetric(total, SymmetricMeasure::Total),
+        end @ Limit::ThroughAll if symmetric => Span::each_side(end),
+        end if symmetric => Span::one_side(end),
+        end => match second {
+            Some(start) => Span::between(start?, end),
+            None => Span::one_side(end),
+        },
+    })
+}
+
 pub(super) fn extrude_reversal_key(feature: &Value) -> &'static str {
     const CURRENT: &str = "oppositeExtrudeDirection";
     if parameter(feature, CURRENT).is_ok() {
@@ -299,38 +317,39 @@ pub(super) fn profile(
 }
 
 fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> Reading<Profile> {
+    let entity_type = if key == "surfaceEntities"
+        && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
+        || value(feature, "bodyType") == Some("THIN")
+    {
+        "EDGE"
+    } else {
+        "VERTEX"
+    };
+    profile_queries(feature, key, entity_type, inputs)
+}
+
+pub(super) fn profile_queries(
+    feature: &Value,
+    key: &str,
+    entity_type: &str,
+    inputs: &topology::Inputs<'_>,
+) -> Reading<Profile> {
     inputs
         .regions
         .try_borrow()
         .map_err(|_| "the sketch-region recovery state is already in use")?
         .check()?;
     let query = queries(feature, key)?;
-    if key == "surfaceEntities"
-        && feature.get("featureType").and_then(Value::as_str) == Some("extrude")
-        && query.iter().all(|query| {
-            super::query::resolved_leaves(query).is_ok_and(|leaves| {
-                leaves
+    if query.iter().all(|query| {
+        super::query::resolved_leaves(query).is_ok_and(|leaves| {
+            !leaves.is_empty()
+                && leaves
                     .iter()
                     .all(|leaf| leaf["queryType"] == "SKETCH_ENTITY")
-            })
         })
-    {
-        return sketch_entities(query, &inputs.sketches.borrow(), "EDGE").map(Profile::Entities);
-    }
-    if query.iter().all(|q| {
-        super::query::resolved(q)
-            .is_ok_and(|q| q.get("queryType").and_then(Value::as_str) == Some("SKETCH_ENTITY"))
     }) {
-        return sketch_entities(
-            query,
-            &inputs.sketches.borrow(),
-            if value(feature, "bodyType") == Some("THIN") {
-                "EDGE"
-            } else {
-                "VERTEX"
-            },
-        )
-        .map(Profile::Entities);
+        return sketch_entities(query, &inputs.sketches.borrow(), entity_type)
+            .map(Profile::Entities);
     }
     if query.iter().any(|q| {
         q.get("queryString")

@@ -73,7 +73,7 @@ fn decoded_point(id: &str) -> cadmpeg_test_support::EditableDecodeResult {
         .points
         .push(cadmpeg_ir::topology::Point::new(
             cadmpeg_ir::ids::PointId::mint(id).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                 .expect("a finite position is a point"),
             None,
         ));
@@ -273,7 +273,7 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
         let direction = Vector3::new(delta.x / length, delta.y / length, delta.z / length);
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::units::FinitePoint3::new(points[index])
+            cadmpeg_ir::scalar::FinitePoint3::new(points[index])
                 .expect("a finite position is a point"),
             None,
         ));
@@ -383,7 +383,7 @@ fn add_polygon_hole(ir: &mut CadIr, points: &[Point3]) {
         let length = delta.norm();
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::units::FinitePoint3::new(points[index])
+            cadmpeg_ir::scalar::FinitePoint3::new(points[index])
                 .expect("a finite position is a point"),
             None,
         ));
@@ -542,7 +542,7 @@ pub(super) fn adjacent_quad_sheet() -> CadIr {
     for index in 0..positions.len() {
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::units::FinitePoint3::new(positions[index])
+            cadmpeg_ir::scalar::FinitePoint3::new(positions[index])
                 .expect("a finite position is a point"),
             None,
         ));
@@ -703,7 +703,7 @@ fn planar_tetrahedron() -> CadIr {
     for index in 0..4 {
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::units::FinitePoint3::new(positions[index])
+            cadmpeg_ir::scalar::FinitePoint3::new(positions[index])
                 .expect("a finite position is a point"),
             None,
         ));
@@ -923,7 +923,7 @@ fn state_nurbs_patch(ir: &mut CadIr, points: [Point3; 4], name: &str) {
             ),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
-                Some(cadmpeg_ir::units::FiniteVector::new(domain).expect("finite fixture range")),
+                Some(cadmpeg_ir::scalar::FiniteVector::new(domain).expect("finite fixture range")),
                 Some(
                     cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001)
                         .expect("finite non-negative fixture tolerance"),

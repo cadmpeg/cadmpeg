@@ -138,6 +138,33 @@ struct AssetWire {
     native_ref: Option<Identity>,
 }
 
+/// Leading signature of a PNG image payload.
+pub const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, 0x0a];
+
+/// Leading signature of a JPEG image payload.
+pub const JPEG_MAGIC: [u8; 3] = [0xff, 0xd8, 0xff];
+
+/// The IANA media type matching the leading signature bytes of a PNG, JPEG,
+/// BMP, WebP, GIF, or TIFF image payload.
+#[must_use]
+pub fn image_media_type_from_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&PNG_MAGIC) {
+        Some("image/png")
+    } else if bytes.starts_with(&JPEG_MAGIC) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"BM") {
+        Some("image/bmp")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        Some("image/tiff")
+    } else {
+        None
+    }
+}
+
 /// The media type that the extension of the image file `name` states.
 #[must_use]
 pub fn image_media_type(name: &str) -> Option<&'static str> {
@@ -364,6 +391,39 @@ mod tests {
             let asset: Asset = json::from_value(value.clone()).expect("valid asset");
             assert_eq!(json::to_value(asset).expect("serialize asset"), value);
         }
+    }
+
+    #[test]
+    fn sniffs_supported_image_signatures() {
+        use super::{image_media_type_from_bytes, PNG_MAGIC};
+        assert_eq!(image_media_type_from_bytes(&PNG_MAGIC), Some("image/png"));
+        assert_eq!(
+            image_media_type_from_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"BM\x00\x00"),
+            Some("image/bmp")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"RIFF\x10\x00\x00\x00WEBP"),
+            Some("image/webp")
+        );
+        assert_eq!(image_media_type_from_bytes(b"GIF89a"), Some("image/gif"));
+        assert_eq!(image_media_type_from_bytes(b"GIF87a"), Some("image/gif"));
+        assert_eq!(
+            image_media_type_from_bytes(b"II*\0\x08\x00\x00\x00"),
+            Some("image/tiff")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"MM\0*\x00\x00\x00\x08"),
+            Some("image/tiff")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"RIFF\x10\x00\x00\x00WAVE"),
+            None
+        );
+        assert_eq!(image_media_type_from_bytes(b"NOT_AN_IMAGE"), None);
     }
 }
 

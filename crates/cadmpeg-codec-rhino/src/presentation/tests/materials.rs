@@ -195,3 +195,48 @@ fn archive_60_packed_material_follows_first_byte_and_writer_cutoff() {
     .expect("pre-2009 packed material");
     assert_eq!(substituted.transparent, [5, 6, 7, 8]);
 }
+
+#[test]
+fn legacy_material_non_empty_file_name_is_not_silently_dropped() {
+    let mut body = [[0x11; 16].as_slice(), 2_i32.to_le_bytes().as_slice()].concat();
+    body.extend(utf16_bytes("steel"));
+    body.extend([0x22; 16]);
+    for color in [
+        [1, 2, 3, 4],
+        [5, 6, 7, 8],
+        [9, 10, 11, 12],
+        [13, 14, 15, 16],
+        [17, 18, 19, 20],
+        [21, 22, 23, 24],
+    ] {
+        body.extend(color);
+    }
+    for value in [1.5_f64, 0.25, 64.0, 0.1] {
+        body.extend(value.to_le_bytes());
+    }
+    body.extend(anonymous(0, &0_i32.to_le_bytes()));
+    body.extend(utf16_bytes("steel.rmtl"));
+    let inner = anonymous(1, &body);
+    let mut bytes = vec![0x20];
+    bytes.extend(inner);
+
+    let mut losses = Vec::new();
+    let material = parse_material(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &bytes,
+        MaterialParseInput {
+            range: 0..bytes.len(),
+            archive: ArchiveVersion::V5,
+            writer_version: Some(201_802_231),
+            source_offset: 0,
+            physically_based: None,
+        },
+        &mut losses,
+    )
+    .expect("legacy material with non-empty file name");
+    let json = cadmpeg_core::serde_erase::json::to_value(&material).expect("serialize material");
+    assert!(
+        json.to_string().contains("steel.rmtl") || !losses.is_empty(),
+        "non-empty material file name steel.rmtl was silently dropped: json={json}, losses={losses:?}"
+    );
+}

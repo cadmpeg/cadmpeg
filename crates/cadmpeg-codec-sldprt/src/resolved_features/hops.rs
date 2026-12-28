@@ -3,6 +3,7 @@
 //! (`docs/formats/sldprt.md` §2.3).
 
 use crate::sole::sole;
+use crate::word::CLASS_TAG_BIT;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 
@@ -323,7 +324,7 @@ impl<'a> Vectors<'a> {
                 let (_, body) = vectors.opening(entry)?;
                 vectors.u16_at(body.checked_add(body::RECORD_TAG)?)
             })
-            .filter(|&tag| tag != 0xffff && is_class_token(tag))
+            .filter(|&tag| is_class_token(tag))
             .collect::<BTreeSet<_>>();
         let mut records = records.into_iter();
         if let Some(record) = records.next() {
@@ -348,7 +349,7 @@ impl<'a> Vectors<'a> {
             return Some((HopClass::Declared(name), end));
         }
         let tag = self.u16_at(at).filter(|&tag| is_class_token(tag))?;
-        let index = Some(tag & 0x7fff).filter(|&index| index != NO_CLASS)?;
+        let index = Some(tag & !CLASS_TAG_BIT).filter(|&index| index != NO_CLASS)?;
         Some((HopClass::Tag(index), at.checked_add(2)?))
     }
 
@@ -374,7 +375,7 @@ impl<'a> Vectors<'a> {
             return None;
         };
         let document = self.u16_at(start.checked_add(body::DOCUMENT + shift)?)?;
-        if document & 0x8000 != 0 {
+        if document & CLASS_TAG_BIT != 0 {
             return None;
         }
         Some(Hop {

@@ -55,10 +55,9 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::topology::{
-    Body, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Shell, Vertex,
-};
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 
 pub(crate) const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
     cadmpeg_ir::identity_component!("saved-edge-body");
@@ -617,7 +616,7 @@ fn construct_surface(
             );
             out.curves.push(Curve::new(directrix_id.clone(), directrix));
             ProceduralSurfaceDefinition::Revolution(
-                cadmpeg_ir::units::FinitePoint3::new(axis_origin)
+                cadmpeg_ir::scalar::FinitePoint3::new(axis_origin)
                 .ok_or(cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
                     "revolution axis_origin and axis_direction must be finite, with unit axis_direction",
                 ))
@@ -742,6 +741,34 @@ fn construct_surface(
     ))
 }
 
+fn emit_deformable_secondary_and_curve(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    surface: SurfaceGeometry,
+    curve: NurbsCurve,
+) -> (SurfaceId, CurveId) {
+    let secondary_surface = brep_id!(
+        format,
+        SurfaceId,
+        "procedural_surface",
+        brep_key!(i, ":deformable:secondary")
+    );
+    out.surfaces
+        .push(Surface::new(secondary_surface.clone(), surface));
+    let curve_id = brep_id!(
+        format,
+        CurveId,
+        "procedural_surface",
+        brep_key!(i, ":deformable:curve")
+    );
+    out.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+    ));
+    (secondary_surface, curve_id)
+}
+
 fn emit_deformable_surface(
     out: &mut AsmBrep,
     i: i64,
@@ -784,24 +811,8 @@ fn emit_deformable_surface(
             flags,
             parameter_triples,
         } => {
-            let secondary_surface = brep_id!(
-                format,
-                SurfaceId,
-                "procedural_surface",
-                brep_key!(i, ":deformable:secondary")
-            );
-            out.surfaces
-                .push(Surface::new(secondary_surface.clone(), surface));
-            let curve_id = brep_id!(
-                format,
-                CurveId,
-                "procedural_surface",
-                brep_key!(i, ":deformable:curve")
-            );
-            out.curves.push(Curve::new(
-                curve_id.clone(),
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            ));
+            let (secondary_surface, curve_id) =
+                emit_deformable_secondary_and_curve(out, i, format, surface, curve);
             cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData::SurfaceCurve {
                 surface: secondary_surface,
                 native_id,
@@ -831,24 +842,8 @@ fn emit_deformable_surface(
             frames,
             trailing_value,
         } => {
-            let secondary_surface = brep_id!(
-                format,
-                SurfaceId,
-                "procedural_surface",
-                brep_key!(i, ":deformable:secondary")
-            );
-            out.surfaces
-                .push(Surface::new(secondary_surface.clone(), surface));
-            let curve_id = brep_id!(
-                format,
-                CurveId,
-                "procedural_surface",
-                brep_key!(i, ":deformable:curve")
-            );
-            out.curves.push(Curve::new(
-                curve_id.clone(),
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            ));
+            let (secondary_surface, curve_id) =
+                emit_deformable_secondary_and_curve(out, i, format, surface, curve);
             cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData::Full {
                 leading_vectors,
                 leading_parameter,
@@ -3251,15 +3246,18 @@ pub(super) fn emit_carrier_curve_dense(
                         )
                     }
                     ProceduralCurveConstruction::TwoSidedOffset(embedded) => {
-                        let surfaces = emit_curve_supports(out, i, format, embedded.surfaces);
-                        let pcurves = embedded.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
+                        let context = emit_intcurve_context(
+                            out,
+                            i,
+                            format,
+                            embedded.surfaces.map(|s| s.map_or(crate::nurbs::proc_curve::SupportSlot::Absent, crate::nurbs::proc_curve::SupportSlot::Surface)),
+                            embedded.pcurves,
+                            embedded.parameter_range,
+                            embedded.discontinuities,
+                        )?;
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::TwoSidedOffset(
                             TwoSidedOffsetCurveConstruction::try_new(
-                                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                                    into_support_sides(surfaces, pcurves),
-                                    embedded.parameter_range,
-                                    embedded.discontinuities,
-                                )?,
+                                context,
                                 embedded.discontinuity_flag,
                                 embedded.offsets,
                                 None,
@@ -3268,17 +3266,17 @@ pub(super) fn emit_carrier_curve_dense(
                         )
                     }
                     ProceduralCurveConstruction::Intersection(embedded, asm) => {
-                        let surfaces =
-                            emit_curve_support_slots(out, i, format, embedded.surfaces);
-                        let pcurves = embedded
-                            .pcurves
-                            .map(|pcurve| pcurve.map(nurbs_support_pcurve));
+                        let context = emit_intcurve_context(
+                            out,
+                            i,
+                            format,
+                            embedded.surfaces,
+                            embedded.pcurves,
+                            embedded.parameter_range,
+                            embedded.discontinuities,
+                        )?;
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
-                            context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                                into_support_sides(surfaces, pcurves),
-                                embedded.parameter_range,
-                                embedded.discontinuities,
-                            )?,
+                            context,
                             asm,
                             cache: None,
                         }
@@ -3327,11 +3325,13 @@ pub(super) fn emit_carrier_curve_dense(
                         let (context, form) = embedded.context.into_intersection(
                             solved_domain.ok_or("missing procedural curve cache domain")?,
                         );
-                        let [first, second] = context.surfaces;
-                        let mut emit_support = |side, slot| {
-                            emit_support_slot(out, format, brep_key!(i, ":deformable_support", side), slot)
-                        };
-                        let support_ids = [emit_support(0, first), emit_support(1, second)];
+                        let support_ids = emit_curve_support_slots_with(
+                            out,
+                            i,
+                            format,
+                            |i, side| brep_key!(i, ":deformable_support", side),
+                            context.surfaces,
+                        );
                         let pcurves = context.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
                         let source = match embedded.source {
                         crate::nurbs::proc_curve::EmbeddedDeformableSource::Curve(geometry) => {
@@ -3547,12 +3547,12 @@ fn emit_surface_curve_layout<F>(
             )
         }
     };
-    let surfaces = emit_curve_support_slots(out, i, format, embedded.surfaces);
-    let pcurves = embedded
-        .pcurves
-        .map(|pcurve| pcurve.map(nurbs_support_pcurve));
-    let context = cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-        into_support_sides(surfaces, pcurves),
+    let context = emit_intcurve_context(
+        out,
+        i,
+        format,
+        embedded.surfaces,
+        embedded.pcurves,
         embedded.parameter_range,
         embedded.discontinuities,
     )?;
@@ -3590,32 +3590,54 @@ fn emit_surface_curve_family(
     })
 }
 
+fn emit_intcurve_context(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    surfaces: [crate::nurbs::proc_curve::SupportSlot; 2],
+    pcurves: [Option<PcurveNurbs>; 2],
+    parameter_range: [f64; 2],
+    discontinuities: [Vec<f64>; 3],
+) -> Result<cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext, CarrierCurveError> {
+    let support_ids = emit_curve_support_slots(out, i, format, surfaces);
+    let pcurves = pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
+    Ok(
+        cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+            into_support_sides(support_ids, pcurves),
+            parameter_range,
+            discontinuities,
+        )?,
+    )
+}
+
 fn emit_silhouette_curve(
     out: &mut AsmBrep,
     i: i64,
     embedded: EmbeddedSilhouette,
     format: IdFormat,
 ) -> Result<cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition, CarrierCurveError> {
-    let support_ids = emit_curve_supports(out, i, format, embedded.surfaces.map(Some));
-    let pcurves = embedded
-        .pcurves
-        .map(|pcurve| Some(nurbs_support_pcurve(pcurve)));
+    let context = emit_intcurve_context(
+        out,
+        i,
+        format,
+        embedded
+            .surfaces
+            .map(crate::nurbs::proc_curve::SupportSlot::Surface),
+        embedded.pcurves.map(Some),
+        embedded.parameter_range,
+        embedded.discontinuities,
+    )?;
     let cast_surface = brep_id!(
         format,
         SurfaceId,
         "procedural_curve",
         brep_key!(i, ":cast_surface")
     );
-    out.surfaces
-        .push(Surface::new(cast_surface.clone(), embedded.cast_surface));
+    let cast_surface = push_surface(out, cast_surface, embedded.cast_surface);
     Ok(
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Silhouette(
             cadmpeg_ir::geometry::curve_payloads::SilhouetteCurveConstruction::from_unit_direction(
-                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                    into_support_sides(support_ids, pcurves),
-                    embedded.parameter_range,
-                    embedded.discontinuities,
-                )?,
+                context,
                 embedded.silhouette,
                 cast_surface,
                 embedded.light_direction,
@@ -3646,10 +3668,15 @@ fn emit_surface_offset_curve(
             (context, false, base_endpoints, Some(form))
         }
     };
-    let support_ids = emit_curve_support_slots(out, i, format, context.surfaces);
-    let pcurves = context
-        .pcurves
-        .map(|pcurve| pcurve.map(nurbs_support_pcurve));
+    let context = emit_intcurve_context(
+        out,
+        i,
+        format,
+        context.surfaces,
+        context.pcurves,
+        context.parameter_range,
+        context.discontinuities,
+    )?;
     let base = brep_id!(format, CurveId, "procedural_curve", brep_key!(i, ":base"));
     out.curves.push(Curve::new(
         base.clone(),
@@ -3658,11 +3685,7 @@ fn emit_surface_offset_curve(
     Ok(
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceOffset(
             cadmpeg_ir::geometry::curve_payloads::SurfaceOffsetCurveConstruction::try_new(
-                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                    into_support_sides(support_ids, pcurves),
-                    context.parameter_range,
-                    context.discontinuities,
-                )?,
+                context,
                 discontinuity_flag,
                 [embedded.base_u_range, embedded.base_v_range],
                 (base, embedded.base_range, base_endpoints),
@@ -3708,16 +3731,25 @@ fn curve_support_key(i: i64, side: usize) -> cadmpeg_ir::ids::IdentityKey {
     brep_key!(i, ":support", side)
 }
 
+fn emit_curve_support_slots_with(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    key: impl Fn(i64, usize) -> cadmpeg_ir::ids::IdentityKey,
+    slots: [crate::nurbs::proc_curve::SupportSlot; 2],
+) -> [Option<SurfaceId>; 2] {
+    let [first, second] = slots;
+    let mut emit_support = |side, slot| emit_support_slot(out, format, key(i, side), slot);
+    [emit_support(0, first), emit_support(1, second)]
+}
+
 fn emit_curve_support_slots(
     out: &mut AsmBrep,
     i: i64,
     format: IdFormat,
     slots: [crate::nurbs::proc_curve::SupportSlot; 2],
 ) -> [Option<SurfaceId>; 2] {
-    let [first, second] = slots;
-    let mut emit_support =
-        |side, slot| emit_support_slot(out, format, curve_support_key(i, side), slot);
-    [emit_support(0, first), emit_support(1, second)]
+    emit_curve_support_slots_with(out, i, format, curve_support_key, slots)
 }
 
 fn emit_curve_support_surface(
@@ -3734,17 +3766,6 @@ fn emit_curve_support_surface(
         curve_support_key(i, side)
     );
     push_surface(out, id, geometry)
-}
-
-fn emit_curve_supports(
-    out: &mut AsmBrep,
-    i: i64,
-    format: IdFormat,
-    surfaces: [Option<SurfaceGeometry>; 2],
-) -> [Option<SurfaceId>; 2] {
-    use crate::nurbs::proc_curve::SupportSlot;
-    let slots = surfaces.map(|surface| surface.map_or(SupportSlot::Absent, SupportSlot::Surface));
-    emit_curve_support_slots(out, i, format, slots)
 }
 
 fn emit_spring_support(
@@ -3843,10 +3864,17 @@ fn emit_projection_curve(
     embedded: EmbeddedProjection,
     format: IdFormat,
 ) -> Result<cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition, CarrierCurveError> {
-    let surfaces = emit_curve_supports(out, i, format, embedded.surfaces.map(Some));
-    let pcurves = embedded
-        .pcurves
-        .map(|pcurve| Some(nurbs_support_pcurve(pcurve)));
+    let context = emit_intcurve_context(
+        out,
+        i,
+        format,
+        embedded
+            .surfaces
+            .map(crate::nurbs::proc_curve::SupportSlot::Surface),
+        embedded.pcurves.map(Some),
+        embedded.parameter_range,
+        embedded.discontinuities,
+    )?;
     let source = brep_id!(format, CurveId, "procedural_curve", brep_key!(i, ":source"));
     out.curves.push(Curve::new(
         source.clone(),
@@ -3855,11 +3883,7 @@ fn emit_projection_curve(
     Ok(
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Projection(
             cadmpeg_ir::geometry::curve_payloads::ProjectionCurvePayload::try_new(
-                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                    into_support_sides(surfaces, pcurves),
-                    embedded.parameter_range,
-                    embedded.discontinuities,
-                )?,
+                context,
                 embedded.discontinuity_flag,
                 source,
                 embedded.tail,
@@ -3899,10 +3923,15 @@ fn emit_law_curve(
             )
         }
     };
-    let surfaces = emit_curve_support_slots(out, i, format, embedded.surfaces);
-    let pcurves = embedded
-        .pcurves
-        .map(|pcurve| pcurve.map(nurbs_support_pcurve));
+    let context = emit_intcurve_context(
+        out,
+        i,
+        format,
+        embedded.surfaces,
+        embedded.pcurves,
+        parameter_range,
+        embedded.discontinuities,
+    )?;
     let mut map_formula =
         |path: cadmpeg_ir::ids::IdentityKey,
          formula: EmbeddedLawFormula|
@@ -3922,11 +3951,7 @@ fn emit_law_curve(
         };
     Ok(
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Law {
-            context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                into_support_sides(surfaces, pcurves),
-                parameter_range,
-                embedded.discontinuities,
-            )?,
+            context,
             version,
             extension: embedded.extension,
             primary: map_formula(cadmpeg_ir::identity_key!("primary"), embedded.primary)?,
@@ -4044,10 +4069,13 @@ pub(super) fn emit_pcurves_dense(
                     reach.insert(ic_pos, R_PCURVE_INTCURVE);
                 }
             }
+            let (metadata, tail_flags_dropped) = pcurve_metadata(r)?;
+            out.stats
+                .record_pcurve_tail_flags_dropped(tail_flags_dropped);
             out.pcurves.push(Pcurve {
                 id: <PcurveId>::from(id_cache.for_pos(canon, i)),
                 geometry,
-                metadata: pcurve_metadata(r)?,
+                metadata,
             });
             reach.insert(canon, R_EMITTED_ENTITY);
         }
@@ -4443,13 +4471,17 @@ pub(super) fn emit_loops_dense(
                 continue;
             }
             let face = records[face_pos].as_ref();
+            let face_index = view.indices[face_pos];
             visited.next_epoch();
             let mut loop_ref = face.ref_at(4);
             while let Some(li) = loop_ref {
                 let Some(lp_pos) = view.pos_of(li) else {
                     break;
                 };
-                if !visited.insert(lp_pos) || view.kinds[lp_pos] != RecordKind::Loop {
+                if !visited.insert(lp_pos)
+                    || view.kinds[lp_pos] != RecordKind::Loop
+                    || records[lp_pos].as_ref().ref_at(5) != Some(face_index)
+                {
                     break;
                 }
                 if reach.has(lp_pos, R_LOOP) {
@@ -4679,7 +4711,14 @@ pub(super) fn emit_containers_dense(
         let i = state.view.indices[pos];
         let Some(owner) = r.ref_at(7) else {
             if let Some(bytes) = shell_bytes {
-                retain_record_dense(ctx, out, r, canon, state.reach, bytes, format)?;
+                retain_record_dense(
+                    ctx,
+                    out,
+                    (r, canon, Some(super::loss::RetainedKind::Shell)),
+                    state.reach,
+                    bytes,
+                    format,
+                )?;
             }
             continue;
         };
@@ -4698,7 +4737,14 @@ pub(super) fn emit_containers_dense(
             .collect::<Vec<_>>();
         if faces.is_empty() && wire_edges.is_empty() && free_vertices.is_empty() {
             if let Some(bytes) = shell_bytes {
-                retain_record_dense(ctx, out, r, canon, state.reach, bytes, format)?;
+                retain_record_dense(
+                    ctx,
+                    out,
+                    (r, canon, Some(super::loss::RetainedKind::Shell)),
+                    state.reach,
+                    bytes,
+                    format,
+                )?;
             }
             continue;
         }
@@ -4765,11 +4811,13 @@ pub(super) fn emit_containers_dense(
                     });
                 }
                 let transform_pos = r.ref_at(5).and_then(|reference| view.pos_of(reference));
-                if let Some(t_pos) = transform_pos {
+                let transform_record = transform_pos.map(|tp| records[tp].as_ref());
+                let decoded_transform = transform_record.and_then(decode_transform);
+                if let Some(t_pos) = transform_pos.filter(|_| decoded_transform.is_some()) {
                     reach.insert(t_pos, R_KEPT_TRANSFORM);
                 }
-                let transform_record = transform_pos.map(|tp| records[tp].as_ref());
-                if let Some(transform) = transform_record.filter(|_| !reach.neutral && !reach.unit)
+                if let Some(transform) = transform_record
+                    .filter(|_| decoded_transform.is_some() && !reach.neutral && !reach.unit)
                 {
                     let mut flags = transform.tokens.iter().filter_map(|token| match token {
                         Token::True => Some(true),
@@ -4796,7 +4844,7 @@ pub(super) fn emit_containers_dense(
                 .map(|(_, decoded)| decoded.color);
                 let name = retained_attribute_name_dense(ctx, r, records, view)?;
                 out.bodies.push(Body {
-                    transform: transform_record.and_then(decode_transform),
+                    transform: decoded_transform,
                     name,
                     color,
                     ..Body::new(body_id, cadmpeg_ir::topology::BodyKind::Solid)
@@ -4996,15 +5044,18 @@ pub(super) fn emit_attributes_dense(
 fn retain_record_dense(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     out: &mut AsmBrep,
-    r: &Record,
-    canon_pos: usize,
+    (r, canon_pos, retained_kind): (&Record, usize, Option<super::loss::RetainedKind>),
     reach: &mut ReachableBits,
     bytes: &[u8],
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let retained = ctx.retained_copy(r.bytes_in(bytes)?, "retain ASM unknown record")?;
+    let id = unknown_record_id(r, format)?;
+    if let Some(kind) = retained_kind {
+        out.retained_kinds.insert(id.clone(), kind);
+    }
     out.unknowns.push(UnknownRecord::retained(
-        unknown_record_id(r, format)?,
+        id,
         cadmpeg_core::decode::u64_from_index(r.offset),
         retained,
         Vec::new(),
@@ -5026,13 +5077,21 @@ pub(super) fn emit_passthrough_unknowns_dense(
         let r = raw.as_ref();
         let canon = view.canon_pos(pos);
         let i = view.indices[pos];
-        let keep = reach.has(canon, R_UNDECODED_CARRIER)
-            || reach.cached_unknown_procedural_surfaces.contains_key(&i)
-            || (view.kinds[pos] == RecordKind::TVertex && entity::invalid_vertex_tolerance(r))
-            || (view.kinds[pos] == RecordKind::TEdge && entity::invalid_edge_tolerance(r))
-            || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0;
+        let retained_kind =
+            if view.kinds[pos] == RecordKind::TVertex && entity::invalid_vertex_tolerance(r) {
+                Some(super::loss::RetainedKind::Vertex)
+            } else if view.kinds[pos] == RecordKind::TEdge && entity::invalid_edge_tolerance(r) {
+                Some(super::loss::RetainedKind::Edge)
+            } else if (view.flags[pos] & FLAG_EMPTY_HEAD) != 0 {
+                Some(super::loss::RetainedKind::Unnamed)
+            } else {
+                None
+            };
+        let keep = retained_kind.is_some()
+            || reach.has(canon, R_UNDECODED_CARRIER)
+            || reach.cached_unknown_procedural_surfaces.contains_key(&i);
         if keep {
-            retain_record_dense(ctx, out, r, canon, reach, bytes, format)?;
+            retain_record_dense(ctx, out, (r, canon, retained_kind), reach, bytes, format)?;
         }
     }
     Ok(())
@@ -5044,11 +5103,23 @@ pub(super) fn count_other_records_dense(
     view: &RecordTableView,
     reach: &ReachableBits,
 ) {
-    const TRANSFERRED_OR_UNDECODED: u32 = R_SURFACE
+    const TRANSFERRED_OR_UNDECODED: u32 = R_FACE
+        | R_LOOP
+        | R_COEDGE
+        | super::dense::R_COEDGE_OWNER_MISMATCH
+        | super::dense::R_CONSUMED_TOPOLOGY
+        | R_EDGE
+        | R_VERTEX
+        | R_POINT
+        | R_SURFACE
         | R_CURVE
         | R_PCURVE
         | R_KEPT_TRANSFORM
+        | R_EMITTED_ENTITY
+        | R_EMITTED_SHELL
+        | R_EMITTED_BODY
         | R_EMITTED_ATTR
+        | R_EMITTED_UNKNOWN
         | R_PCURVE_INTCURVE
         | R_UNDECODED_CARRIER;
     for (pos, raw) in records.iter().enumerate() {
@@ -5056,10 +5127,10 @@ pub(super) fn count_other_records_dense(
         if (reach.bits(canon) & TRANSFERRED_OR_UNDECODED) != 0 {
             continue;
         }
-        if view.kinds[pos].is_known_head() || (view.flags[pos] & FLAG_IS_DELIMITER) != 0 {
+        if view.kinds[pos] == RecordKind::AsmHeader || (view.flags[pos] & FLAG_IS_DELIMITER) != 0 {
             continue;
         }
-        super::count_kind(&mut out.stats.other_record_kinds, &raw.as_ref().name);
+        super::count_kind(&mut out.stats.unread_record_kinds, &raw.as_ref().name);
     }
 }
 
@@ -5226,10 +5297,10 @@ pub(super) fn emit_passthrough_unknowns(
 /// embedded curve only by floating-point noise, moved onto that domain.
 #[must_use]
 pub fn clamp_to_knot_domain(
-    interval: cadmpeg_ir::topology::ParameterInterval,
+    interval: cadmpeg_ir::scalar::ParameterInterval,
     curve: &NurbsCurve,
-) -> cadmpeg_ir::topology::ParameterInterval {
-    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve) else {
+) -> cadmpeg_ir::scalar::ParameterInterval {
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(curve) else {
         return interval;
     };
     let [below, above] = domain
@@ -5238,9 +5309,9 @@ pub fn clamp_to_knot_domain(
     let [start, end] = interval.endpoints();
     let start = snap_to_domain(start, domain, [below, 0.0]);
     let end = snap_to_domain(end, domain, [0.0, above]);
-    cadmpeg_ir::units::FiniteVector::new([start, end])
+    cadmpeg_ir::scalar::FiniteVector::new([start, end])
         .and_then(|endpoints| {
-            cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(endpoints).ok()
+            cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(endpoints).ok()
         })
         .unwrap_or(interval)
 }

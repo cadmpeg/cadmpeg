@@ -341,7 +341,7 @@ pub fn grouped() -> CadIr {
             ..CurrentState::new(after(key), EvaluationStatus::Current)
         })
         .collect();
-    document.geometry = crate::document::Topology::default();
+    document.geometry = crate::brep::Topology::default();
     document.geometry.bodies = (1..=3).map(body).collect();
     document
         .geometry

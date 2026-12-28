@@ -60,10 +60,15 @@ impl<'base> SparseAnnotationTransaction<'base> {
         apply(&mut self.changes)
     }
 
-    fn build<T>(&mut self, id: &str, apply: impl FnOnce(&mut AnnotationBuilder) -> T) -> T {
-        self.edit(id, |annotations| {
+    fn build<T>(
+        &mut self,
+        key: impl Into<AnnotationKey>,
+        apply: impl FnOnce(&mut AnnotationBuilder, &AnnotationKey) -> T,
+    ) -> T {
+        let key = key.into();
+        self.edit(key.as_str(), |annotations| {
             let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
-            let result = apply(&mut builder);
+            let result = apply(&mut builder, &key);
             *annotations = builder.build();
             result
         })
@@ -86,9 +91,8 @@ impl<'base> SparseAnnotationTransaction<'base> {
         field: &str,
         exactness: Exactness,
     ) -> Result<(), super::AnnotationFieldError> {
-        let key = key.into();
-        self.build(key.as_str(), |builder| {
-            builder.field_exactness(&key, field, exactness).map(|_| ())
+        self.build(key, |builder, key| {
+            builder.field_exactness(key, field, exactness).map(|_| ())
         })
     }
 
@@ -100,25 +104,20 @@ impl<'base> SparseAnnotationTransaction<'base> {
         offset: u64,
         tag: Option<&str>,
     ) {
-        let key = key.into();
-        self.build(key.as_str(), |builder| {
-            builder.note(&key, stream, offset, tag);
+        self.build(key, |builder, key| {
+            builder.note(key, stream, offset, tag);
         });
     }
 
     /// Remove both annotation entries at one selected identity.
     pub fn remove_entity(&mut self, id: &str) {
-        self.edit(id, |annotations| {
-            annotations.provenance.remove(id);
-            annotations.exactness.remove(id);
-        });
+        self.edit(id, |annotations| annotations.remove_record(id));
     }
 
     /// Set exactness while preserving existing field overrides at the selected identity.
     pub fn exactness(&mut self, key: impl Into<AnnotationKey>, exactness: Exactness) {
-        let key = key.into();
-        self.build(key.as_str(), |builder| {
-            builder.exactness(&key, exactness);
+        self.build(key, |builder, key| {
+            builder.exactness(key, exactness);
         });
     }
 

@@ -49,7 +49,12 @@ impl Side {
     }
 
     fn is_parallel_to(&self, other: &Self) -> bool {
-        1.0 - self.outward.dot(other.outward).abs() <= EPS_PARALLEL_NORMALS
+        crate::design::face_resolve::parallel_vectors(
+            self.outward,
+            other.outward,
+            EPS_PARALLEL_NORMALS,
+        )
+        .is_some()
     }
 
     fn shares_plane(&self, other: &Self) -> bool {

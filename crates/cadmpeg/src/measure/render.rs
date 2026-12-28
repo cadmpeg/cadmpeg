@@ -9,7 +9,7 @@
 use cadmpeg_core::serde_erase::json;
 use std::io::{self, Write};
 
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_measure::report::{
     BodyMeasures, BodyOrientation, CarrierParameters, EdgeMeasures, EdgeParameters, FaceMeasures,
     LoopMeasures, MeasureReport, NormalReading, OccurrenceMeasures, RegionRule, RowPlacement,
@@ -245,8 +245,8 @@ const SURFACE_HEADER: [&str; 14] = [
 fn space_cells(placement: &RowPlacement) -> [String; 2] {
     match placement {
         RowPlacement::Model {} => ["model".to_owned(), String::new()],
-        RowPlacement::Occurrence { occurrence } => ["occurrence".to_owned(), cell(occurrence)],
-        RowPlacement::Instance { chain } => ["instance".to_owned(), cell(&chain.join(" > "))],
+        RowPlacement::Occurrence { occurrence } => ["occurrence".to_owned(), occurrence.clone()],
+        RowPlacement::Instance { chain } => ["instance".to_owned(), chain.join(" > ")],
         RowPlacement::Stored {} => ["stored".to_owned(), String::new()],
     }
 }
@@ -293,11 +293,11 @@ fn face_row(face: &FaceMeasures) -> Vec<String> {
     let measures = face.measures();
     let [axial_min, axial_max] = range_cells(measures.axial_range().as_ref());
     let [sweep, full] = sweep_cells(measures.angular_sweep().as_ref());
-    let mut row = vec![cell(face.face())];
+    let mut row = vec![face.face().to_owned()];
     row.extend(space_cells(face.placement()));
     row.extend([
-        cell(face.body().as_deref().unwrap_or("")),
-        cell(carrier.surface()),
+        face.body().as_deref().unwrap_or("").to_owned(),
+        carrier.surface().to_owned(),
         name(carrier.kind()),
     ]);
     row.extend(carrier_cells(carrier.parameters()));
@@ -328,10 +328,10 @@ fn face_row(face: &FaceMeasures) -> Vec<String> {
 
 fn body_row(body: &BodyMeasures) -> Vec<String> {
     let closed = !body.shells().is_empty() && body.shells().iter().all(|shell| *shell.closed());
-    let mut row = vec![cell(body.body())];
+    let mut row = vec![body.body().to_owned()];
     row.extend(space_cells(body.placement()));
     row.extend([
-        cell(body.name().as_deref().unwrap_or("")),
+        body.name().as_deref().unwrap_or("").to_owned(),
         name(body.kind()),
         body.faces().to_string(),
         body.shells().len().to_string(),
@@ -369,7 +369,7 @@ fn edge_row(edge: &EdgeMeasures) -> Vec<String> {
         EdgeParameters::Circle { radius, .. } => Some(radius),
         _ => None,
     };
-    let mut row = vec![cell(edge.edge())];
+    let mut row = vec![edge.edge().to_owned()];
     row.extend(space_cells(edge.placement()));
     row.extend([
         name(edge.kind()),
@@ -382,7 +382,7 @@ fn edge_row(edge: &EdgeMeasures) -> Vec<String> {
     row.extend(point_cells(Some(edge.end())));
     row.push(edge.closed().to_string());
     row.push(edge.degenerate().to_string());
-    row.push(cell(&edge.faces().join(",")));
+    row.push(edge.faces().join(","));
     row.push(name(edge.status()));
     row.push(edge.unavailable_codes().join(","));
     row
@@ -390,19 +390,23 @@ fn edge_row(edge: &EdgeMeasures) -> Vec<String> {
 
 fn surface_row(surface: &SurfaceMeasures) -> Vec<String> {
     let carrier = surface.carrier();
-    let mut row = vec![cell(carrier.surface())];
+    let mut row = vec![carrier.surface().to_owned()];
     row.extend(space_cells(surface.placement()));
     row.push(name(carrier.kind()));
     row.extend(carrier_cells(carrier.parameters()));
     row.push(name(&carrier.placement().class()));
-    row.push(cell(&surface.bodies().join(",")));
-    row.push(cell(&surface.faces().join(",")));
+    row.push(surface.bodies().join(","));
+    row.push(surface.faces().join(","));
     row.push(name(surface.status()));
     row.push(surface.unavailable_codes().join(","));
     row
 }
 
-pub(super) fn tsv(report: &MeasureReport, level: Level) -> String {
+pub(super) fn write_tsv(
+    out: &mut impl Write,
+    report: &MeasureReport,
+    level: Level,
+) -> io::Result<()> {
     let (header, rows): (&[&str], Vec<Vec<String>>) = match level {
         Level::Bodies => (&BODY_HEADER, report.bodies().iter().map(body_row).collect()),
         Level::Faces => (&FACE_HEADER, report.faces().iter().map(face_row).collect()),
@@ -412,13 +416,11 @@ pub(super) fn tsv(report: &MeasureReport, level: Level) -> String {
             report.surfaces().iter().map(surface_row).collect(),
         ),
     };
-    let mut text = header.join("\t");
-    text.push('\n');
+    crate::query::write_tsv_row(out, header)?;
     for row in rows {
-        text.push_str(&row.join("\t"));
-        text.push('\n');
+        crate::query::write_tsv_row(out, row)?;
     }
-    text
+    Ok(())
 }
 
 fn errors<T>(measured: &Measured<T>) -> String {

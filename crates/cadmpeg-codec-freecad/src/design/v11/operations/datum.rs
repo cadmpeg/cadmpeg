@@ -7,7 +7,7 @@ use cadmpeg_ir::design::construction::{ConstructionKind, PlaneValue, Relation};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Picked, PrincipalEntity};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::design::datum::{ReadDatum, ReadElement};
 use crate::loss::FreecadLossCode;

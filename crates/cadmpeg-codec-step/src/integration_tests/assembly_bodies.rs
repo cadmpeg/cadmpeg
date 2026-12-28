@@ -4,11 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_measure::test_support::round_trip::measures_agree;
 use cadmpeg_test_support::assembly::translation;
 

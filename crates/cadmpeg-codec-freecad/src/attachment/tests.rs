@@ -114,3 +114,68 @@ fn effective_frame_cancels_large_translations_without_overflow() {
     let [[_, _, _, x], ..] = record.effective_frame();
     assert!((x / 1.6e306 - 1.0).abs() < 1.0e-10, "got {x}");
 }
+
+#[test]
+fn link_sub_support_without_map_mode_is_not_silently_dropped() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="PartDesign::Pad" name="Pad" id="1"/>
+ <Object type="Sketcher::SketchObject" name="Sketch" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Pad"><Properties Count="0"/></Object>
+ <Object name="Sketch"><Properties Count="3">
+  <Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
+  <Property name="Support" type="App::PropertyLinkSub"><LinkSub value="Pad" count="1"><Sub value="Face6"/></LinkSub></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let sketch = result.ir().design.sketches.first().expect("sketch");
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("placed sketch")
+    };
+    assert!(!plane.inputs.is_empty());
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("without a MapMode")));
+}
+
+#[test]
+fn a_script_object_with_a_string_map_mode_does_not_refuse_the_document() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Box" name="Box" id="1"/>
+ <Object type="Part::FeaturePython" name="Script" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Box"><Properties Count="3">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="Script"><Properties Count="2">
+  <Property name="MapMode" type="App::PropertyString"><String value="custom"/></Property>
+  <Property name="AttachmentSupport" type="App::PropertyString"><String value="custom"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("document must still decode");
+    assert!(result
+        .ir()
+        .design
+        .features
+        .iter()
+        .any(|feature| crate::test_support::of_object(feature, "Box")));
+}

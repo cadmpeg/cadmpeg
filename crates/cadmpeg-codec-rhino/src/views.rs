@@ -148,9 +148,9 @@ struct ViewportUserdataScan {
 #[derive(Debug, Serialize)]
 struct ConstructionPlane {
     plane_origin_mm: crate::settings::CoordinateLane<3>,
-    plane_x_axis: cadmpeg_ir::units::FiniteVector<3>,
-    plane_y_axis: cadmpeg_ir::units::FiniteVector<3>,
-    plane_z_axis: cadmpeg_ir::units::FiniteVector<3>,
+    plane_x_axis: cadmpeg_ir::scalar::FiniteVector<3>,
+    plane_y_axis: cadmpeg_ir::scalar::FiniteVector<3>,
+    plane_z_axis: cadmpeg_ir::scalar::FiniteVector<3>,
     plane_equation_mm: crate::settings::CoordinateLane<4>,
     grid_spacing_mm: FiniteReal,
     snap_spacing_mm: FiniteReal,
@@ -237,8 +237,8 @@ struct TraceImage {
     width_mm: FiniteReal,
     height_mm: FiniteReal,
     plane_origin_mm: crate::settings::CoordinateLane<3>,
-    plane_x_axis: cadmpeg_ir::units::FiniteVector<3>,
-    plane_y_axis: cadmpeg_ir::units::FiniteVector<3>,
+    plane_x_axis: cadmpeg_ir::scalar::FiniteVector<3>,
+    plane_y_axis: cadmpeg_ir::scalar::FiniteVector<3>,
     grayscale: bool,
     hidden: bool,
     filtered: bool,
@@ -756,6 +756,22 @@ fn child_kind(typecode: u32) -> &'static str {
     }
 }
 
+fn repair_window_span(mut start: f64, mut end: f64) -> [f64; 2] {
+    if start.is_nan() || end.is_nan() {
+        return [0.0, 1.0];
+    }
+    if start > end {
+        std::mem::swap(&mut start, &mut end);
+    }
+    start = start.max(0.0);
+    end = end.min(1.0);
+    if start >= end {
+        [0.0, 1.0]
+    } else {
+        [start, end]
+    }
+}
+
 fn parse_window_position(
     data: &[u8],
     body: std::ops::Range<usize>,
@@ -775,41 +791,8 @@ fn parse_window_position(
         if version[1] >= 1 {
             floating_viewport = reader.u8()?;
         }
-
-        if left.is_nan() || right.is_nan() {
-            left = 0.0;
-            right = 1.0;
-        }
-        if left > right {
-            std::mem::swap(&mut left, &mut right);
-        }
-        if left < 0.0 {
-            left = 0.0;
-        }
-        if right >= 1.0 {
-            right = 1.0;
-        }
-        if left >= right {
-            left = 0.0;
-            right = 1.0;
-        }
-        if top.is_nan() || bottom.is_nan() {
-            top = 0.0;
-            bottom = 1.0;
-        }
-        if top > bottom {
-            std::mem::swap(&mut top, &mut bottom);
-        }
-        if top < 0.0 {
-            top = 0.0;
-        }
-        if bottom >= 1.0 {
-            bottom = 1.0;
-        }
-        if top >= bottom {
-            top = 0.0;
-            bottom = 1.0;
-        }
+        [left, right] = repair_window_span(left, right);
+        [top, bottom] = repair_window_span(top, bottom);
     }
     reader.skip_remaining()?;
     let [Some(left), Some(right), Some(top), Some(bottom)] =
