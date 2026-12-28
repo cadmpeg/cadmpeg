@@ -63,7 +63,6 @@ use crate::SourceRecord;
 
 use cadmpeg_parasolid::xt::encode::{
     writable_model, write_transmit_header, write_transmit_stream, EmitterProfile, PartStructure,
-    SchemaDiscriminant,
 };
 
 use self::body_records::BodyRecords;
@@ -79,35 +78,18 @@ const BASE_11000_MAXIMUM_NODE_TYPE: u16 = 183;
 
 pub(crate) const DERIVED_SEAM_CURVE_PREFIX: &str = "sldprt:brep:curve#sphere-seam-face:";
 
-pub(crate) fn emitter_profile(schema: SchemaDiscriminant) -> EmitterProfile<'static> {
+pub(crate) fn emitter_profile() -> EmitterProfile<'static> {
     EmitterProfile {
-        schema,
         length_scale: IR_TO_NATIVE,
         body_resolution_size: TYPED_BODY_RESOLUTION_SIZE,
         body_linear_resolution: TYPED_BODY_LINEAR_RESOLUTION,
-        first_use_marker: Some(0xff),
-        terminator: None,
         refused_body_kinds: &[BodyKind::Wire, BodyKind::General],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
         inherited_face_colours: false,
         product_label: XT_PRODUCT_LABEL,
-        derived_seam_curve_prefix: Some(DERIVED_SEAM_CURVE_PREFIX),
         line_edge_trims: false,
         exact_edge_pcurves: true,
-    }
-}
-
-fn schema_discriminant(ir: &CadIr) -> SchemaDiscriminant {
-    if ir
-        .geometry
-        .bodies
-        .iter()
-        .any(|body| body.kind == BodyKind::Sheet)
-    {
-        SchemaDiscriminant::SchSw32001
-    } else {
-        SchemaDiscriminant::SchSw33103
     }
 }
 
@@ -1368,7 +1350,7 @@ fn push_partition(
             "SLDPRT has no record for the surface of any face of body {body}"
         )));
     }
-    let mut profile = emitter_profile(schema_discriminant(&writable.ir));
+    let mut profile = emitter_profile();
     profile.body_linear_resolution = linear_resolution;
     let stream = writable.transmit_stream(&profile, &PartStructure::default())?;
     generated
@@ -1577,7 +1559,7 @@ fn bodiless_partition(
     bodiless: &mut Vec<String>,
 ) -> Result<(String, Vec<u8>), CodecError> {
     let section = format!("Contents/Config-{index}-Partition");
-    let profile = emitter_profile(SchemaDiscriminant::SchSw33103);
+    let profile = emitter_profile();
     let mut payload = write_transmit_stream(&CadIr::empty(), &profile)?;
     payload.extend(write_transmit_header(
         "deltas body",
