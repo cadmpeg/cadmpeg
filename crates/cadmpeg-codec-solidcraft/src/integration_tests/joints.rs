@@ -295,3 +295,18 @@ fn construction_axis_two_planes_decodes_and_resolves_axis_snap_joints() {
         1
     );
 }
+
+#[test]
+fn malformed_non_array_joint_limits_charge_limits_unread() {
+    let result = pinned_leaves(&json!({"min": 0.0, "max": 1.0}));
+    assert_eq!(
+        charges(&result, SolidcraftLossCode::AssemblyJointLimitsUnread),
+        1,
+        "{:?}",
+        result.report().losses
+    );
+    assert!(result
+        .source_fidelity()
+        .unrepresented()
+        .contains(&cadmpeg_core::decode::ArenaClass::Design));
+}

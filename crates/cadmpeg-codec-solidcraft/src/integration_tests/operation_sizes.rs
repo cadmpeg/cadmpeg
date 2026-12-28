@@ -250,3 +250,22 @@ fn a_taper_is_the_draft_of_the_extrude_and_survives_a_write() {
         literal("round")
     );
 }
+
+#[test]
+fn unknown_operation_word_is_not_read_as_new_body() {
+    let document = block_with(
+        &json!([]),
+        &[
+            json!({"id": 2, "name": "Other", "suppressed": false, "type": "box",
+            "corner": [0, 0, 0], "length": "10", "width": "10", "height": "10",
+            "operation": "new_component"}),
+        ],
+    );
+    let ops = operations(&document);
+    assert_ne!(
+        ops[1]["value"]["output"]["boolean"],
+        json!({"kind": "new_body"}),
+        "{}",
+        ops[1]
+    );
+}

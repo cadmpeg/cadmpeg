@@ -130,3 +130,56 @@ fn an_occurrence_inside_a_component_hides_its_nested_one_below_each_placement() 
         json!([[1, 3, 4], [2, 3, 4]])
     );
 }
+
+#[test]
+fn occurrences_are_charged_once_against_entity_limit() {
+    let occurrences: Vec<_> = (1..=10)
+        .map(|id| json!({"id": id, "component": 1, "parent": 0}))
+        .collect();
+    let document = json!({
+        "format": "solidcraft/57",
+        "name": "Limit",
+        "units": "mm",
+        "params": [],
+        "components": [{"id": 1, "name": "Leaf", "parent": 0}],
+        "occurrences": occurrences,
+        "features": []
+    });
+    let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+    policy.limits.max_entities = 15;
+    let options = DecodeOptions {
+        policy,
+        ..DecodeOptions::default()
+    };
+    let result = SolidcraftCodec.decode(
+        &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &options,
+    );
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn malformed_hidden_occurrence_path_charges_a_loss() {
+    let document = json!({
+        "format": "solidcraft/57",
+        "name": "Hidden",
+        "units": "mm",
+        "params": [],
+        "components": [],
+        "occurrences": [],
+        "visibility": {"hidden_occurrences": [["bad"], [999]]},
+        "features": []
+    });
+    let result = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let losses = cadmpeg_test_support::losses::charged_kind(
+        &result.report().losses,
+        &SolidcraftLossCode::AssemblyOccurrenceUnplaced.kind(),
+    );
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].starts_with("2 hidden occurrences"), "{losses:?}");
+}

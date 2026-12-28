@@ -86,3 +86,47 @@ fn a_linear_run_that_states_its_extent_spans_it() {
         assert_eq!(layout[run]["direction"]["resolved"][axis], direction);
     }
 }
+
+#[test]
+fn circular_pattern_with_extra_axis_reference_marks_axis_unread() {
+    let document = json!({
+        "format": "solidcraft/57", "name": "RingRef", "units": "mm", "params": [],
+        "features": [
+            {"id": 1, "name": "Pin1", "suppressed": false, "type": "cylinder",
+             "base": [22, 0, 0], "axis": [0.0, 0.0, 1.0], "radius": "3", "height": "5",
+             "operation": "new_body"},
+            {"id": 2, "name": "Ring1", "suppressed": false, "type": "pattern",
+             "features": [1], "pattern": {
+                "type": "circular", "origin": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0],
+                "axis_ref": {"type": "edge", "name": "F1:side"}, "count": "4", "angle": "360 deg"
+             }}
+        ]
+    });
+    let result = cadmpeg_ir::codec::Codec::decode(
+        &crate::SolidcraftCodec,
+        &mut std::io::Cursor::new(serde_json::to_vec(&document).unwrap()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    let ops: Vec<_> = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .map(|f| cadmpeg_core::serde_erase::json::to_value(&f.definition.operation).unwrap())
+        .collect();
+    let inputs = &ops[1]["value"]["layout"]["value"]["axis"]["inputs"];
+    assert!(
+        inputs.as_array().is_some_and(|items| !items.is_empty()),
+        "{inputs}"
+    );
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| { loss.code == crate::loss::SolidcraftLossCode::SelectionUnread.kind() }),
+        "{:?}",
+        result.report().losses
+    );
+}

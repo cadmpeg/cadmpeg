@@ -195,3 +195,36 @@ fn a_reference_with_no_place_in_the_text_is_stated_as_unplaced() {
     );
     assert_eq!(replayed(&bytes, TargetRequest::Inherit), bytes);
 }
+
+#[test]
+fn unevaluated_parameter_charges_a_loss() {
+    let mut document = box_document("solidcraft/87");
+    document["params"] = json!([
+        {"name": "bad", "expr": "missing + 1", "unit": "mm", "model": false}
+    ]);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let decoded = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &full())
+        .unwrap();
+    let param = parameter(decoded.ir(), "bad");
+    assert_eq!(param.value, None);
+    assert!(
+        decoded.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::SolidcraftLossCode::ParametersUndecoded.kind()
+        }),
+        "{:?}",
+        decoded.report().losses
+    );
+    assert_eq!(
+        param.kind,
+        Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::LENGTH
+        ))
+    );
+    assert_eq!(
+        param.unit,
+        Some(cadmpeg_ir::design::units::Unit::from(
+            cadmpeg_ir::design::units::UnitSymbol::Mm
+        ))
+    );
+}

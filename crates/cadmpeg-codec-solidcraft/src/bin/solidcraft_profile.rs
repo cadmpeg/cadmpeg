@@ -504,3 +504,59 @@ fn main() -> Result<(), Failure> {
     fs::write(output, json)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_fixture(native_features: BTreeSet<String>) -> Fixture {
+        Fixture {
+            filename: "sample.sc".to_owned(),
+            sha256: "0".repeat(64),
+            dialect: "solidcraft:container-1-v87".to_owned(),
+            deterministic: true,
+            blocking_losses: 0,
+            loss_codes: BTreeSet::new(),
+            features: 1,
+            native_features,
+            bodies: 1,
+            parameters: 0,
+            replay_identical: true,
+            parameter_edit_round_trip: Some(true),
+            source_less_generation: Some(true),
+        }
+    }
+
+    #[test]
+    fn gate_l5_fails_when_a_fixture_keeps_a_native_feature() {
+        let fixtures = vec![sample_fixture(BTreeSet::from(["import".to_owned()]))];
+        let write = WriteAssertions(
+            WRITE_ASSERTIONS
+                .iter()
+                .map(|(key, _)| (*key, true))
+                .collect(),
+        );
+        let l5 = gates(&fixtures, &write)
+            .into_iter()
+            .find(|gate| gate.level == "L5")
+            .unwrap();
+        assert!(!l5.passed, "L5 passed with native_features: {l5:?}");
+        assert!(!l5.blockers.is_empty());
+    }
+
+    #[test]
+    fn body_count_ignores_rigid_bodies() {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let rigid: cadmpeg_ir::physics::RigidBody =
+            cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
+                "id": "test:model:rigid-body#1",
+                "target": {"entity": {"kind": "body", "body": "test:model:body#1"}},
+                "kinematic": false,
+                "enabled": true,
+                "starts_asleep": false
+            }))
+            .unwrap();
+        ir.model.rigid_bodies.push(rigid);
+        assert_eq!(body_count(&ir), 0);
+    }
+}

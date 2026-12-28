@@ -1102,4 +1102,166 @@ mod tests {
             "solidcraft/cache.model-malformed"
         );
     }
+
+    fn encode_tagged(value: &Value, out: &mut Vec<u8>) {
+        match value {
+            Value::Null => out.push(0),
+            Value::Bool(false) => out.push(1),
+            Value::Bool(true) => out.push(2),
+            Value::Number(number) => {
+                if let Some(unsigned) = number.as_u64() {
+                    out.push(4);
+                    out.extend_from_slice(&unsigned.to_le_bytes());
+                } else if let Some(signed) = number.as_i64() {
+                    out.push(3);
+                    out.extend_from_slice(&signed.to_le_bytes());
+                } else {
+                    out.push(5);
+                    out.extend_from_slice(&number.as_f64().unwrap().to_le_bytes());
+                }
+            }
+            Value::String(text) => {
+                out.push(6);
+                out.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+                out.extend_from_slice(text.as_bytes());
+            }
+            Value::Array(items) => {
+                out.push(7);
+                out.extend_from_slice(&u32::try_from(items.len()).unwrap().to_le_bytes());
+                for item in items {
+                    encode_tagged(item, out);
+                }
+            }
+            Value::Object(map) => {
+                let mut entries: Vec<_> = map.iter().collect();
+                entries.sort_by_key(|(key, _)| key.as_bytes());
+                out.push(8);
+                out.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+                for (key, item) in entries {
+                    out.extend_from_slice(&u32::try_from(key.len()).unwrap().to_le_bytes());
+                    out.extend_from_slice(key.as_bytes());
+                    encode_tagged(item, out);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_shell_body_charges_body_undecoded() {
+        let document = box_document("solidcraft/57");
+        let document_bytes = serde_json::to_vec(&document).unwrap();
+        let saved = json!({
+            "metadata": {},
+            "runtime": {},
+            "solid": {
+                "version": 5,
+                "tolerance": 1.0e-6,
+                "regions": [{"shells": [], "void": false}],
+                "shells": [],
+                "faces": [],
+                "edges": [],
+                "vertices": []
+            }
+        });
+        let mut slice = value::SIGNATURE.to_vec();
+        encode_tagged(&saved, &mut slice);
+        let manifest = serde_json::to_vec(&json!({
+            "format": CACHE_FORMAT,
+            "document": sha256_hex(&document_bytes),
+            "payload": sha256_hex(&slice),
+            "slices": [[0, slice.len()]],
+            "bodies": [[0]],
+            "model": {
+                "features": [{"id": 1, "skipped": false, "state": 0}],
+                "states": [{"bodies": [[0, 1]]}],
+                "model_bodies": [{"body": 0, "key": "b0", "name": "Empty", "component": 0}]
+            }
+        }))
+        .unwrap();
+        let zip = container(
+            &document,
+            &[(MANIFEST_MEMBER, &manifest), (PAYLOAD_MEMBER, &slice)],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
+        let doc_view = package.member(&ctx, DOCUMENT_MEMBER).unwrap();
+        let mut ir = CadIr::decoded(SourceMeta::classified(
+            DialectLayers::of(DialectMatch::admitted(
+                crate::dialect::SOLIDCRAFT_CONTAINER_1_V57,
+            )),
+            BTreeMap::new(),
+        ));
+        let mut annotations = Annotations::default();
+        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        ctx.finish_session().unwrap();
+        assert_eq!(outcome.bodies, 0);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|loss| loss.code == SolidcraftLossCode::BodyUndecoded.kind()),
+            "{:?}",
+            outcome.losses
+        );
+    }
+
+    #[test]
+    fn mismatched_face_name_count_charges_a_loss() {
+        let fixture = include_bytes!("../tests/fixtures/cli-saved.sc");
+        let members = crate::test_support::members(fixture);
+        let doc_bytes = &members
+            .iter()
+            .find(|(name, _)| name == DOCUMENT_MEMBER)
+            .unwrap()
+            .1;
+        let payload = &members
+            .iter()
+            .find(|(name, _)| name == PAYLOAD_MEMBER)
+            .unwrap()
+            .1;
+        let mut manifest: Value = cadmpeg_core::serde_erase::json::from_slice(
+            &members
+                .iter()
+                .find(|(name, _)| name == MANIFEST_MEMBER)
+                .unwrap()
+                .1,
+        )
+        .unwrap();
+        manifest["model"]["names"] = json!([{"faces": ["only_one"]}]);
+        manifest["model"]["model_bodies"][0]["names"] = json!(0);
+        let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+        let doc: Value = cadmpeg_core::serde_erase::json::from_slice(doc_bytes).unwrap();
+        let zip = container(
+            &doc,
+            &[
+                (MANIFEST_MEMBER, &manifest_bytes),
+                (PAYLOAD_MEMBER, payload),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
+        let doc_view = package.member(&ctx, DOCUMENT_MEMBER).unwrap();
+        let mut ir = CadIr::decoded(SourceMeta::classified(
+            DialectLayers::of(DialectMatch::admitted(
+                crate::dialect::SOLIDCRAFT_CONTAINER_1_V57,
+            )),
+            BTreeMap::new(),
+        ));
+        let mut annotations = Annotations::default();
+        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        ctx.finish_session().unwrap();
+        assert_eq!(outcome.bodies, 1);
+        assert!(
+            outcome
+                .losses
+                .iter()
+                .any(|loss| loss.code == SolidcraftLossCode::ModelCacheMalformed.kind()),
+            "{:?}",
+            outcome.losses
+        );
+    }
 }
