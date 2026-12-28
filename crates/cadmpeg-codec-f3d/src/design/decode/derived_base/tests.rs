@@ -222,6 +222,7 @@ fn a_body_run_names_a_derive_record_as_the_owner_of_its_scope() {
     );
     let odd = [(31, false), (32, false), (41, false)];
     assert_eq!(read(&odd, false, &derive, None), (None, None));
+    assert_eq!(read(&[], false, &derive, None), (None, None));
     let unversioned = owners(&[51], &[], &[]);
     assert_eq!(read(&two, false, &unversioned, None), (None, None));
     let other = owners(&[52], &[], &[6]);

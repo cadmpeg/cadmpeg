@@ -477,7 +477,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
     link_items(
         &mut documents,
         &index(&contexts),
-        &[
+        &vec![
             owned_scope(STREAM, 71, 70),
             source_pair_scope(91, 90),
             run_scope(92, 90, &[9]),

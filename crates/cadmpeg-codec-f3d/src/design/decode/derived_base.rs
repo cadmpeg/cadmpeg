@@ -197,7 +197,7 @@ fn mark_run(
     let mut derive = None;
     scope.derived_base_run = derived_base_run(frame, start).filter(|run| {
         let owner = u64::from(run.owner.value);
-        if derives && owners.derives.contains(&owner) {
+        if derives && !run.results.is_empty() && owners.derives.contains(&owner) {
             derive = Some(run.owner.value);
         }
         derive.is_some() || mirrors.contains(&owner)
