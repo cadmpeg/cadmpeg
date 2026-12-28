@@ -302,6 +302,7 @@ pub(crate) fn surface_carrier(record: &ConsolidatedRecord) -> bool {
                     | 0x38
                     | 0x39
                     | 0x3b
+                    | 0x3d
                     | 0x40
             )
     )

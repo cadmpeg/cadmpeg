@@ -962,6 +962,19 @@ fn add_property_references(
             references.extend([*entity_link, *condition, *option]);
             references.extend(parameters);
         }
+        PmDcFeaturePropertyKind::LoftFaceLoopParticipant {
+            face_item,
+            edge_items,
+            group,
+            ..
+        } => {
+            references.extend([*face_item, *group]);
+            references.extend(edge_items.references());
+        }
+        PmDcFeaturePropertyKind::LoftFaceLoopGroup { items, owner, .. } => {
+            references.extend(items.references());
+            references.push(*owner);
+        }
         PmDcFeaturePropertyKind::MappedPoint { curve, .. } => references.push(*curve),
         PmDcFeaturePropertyKind::Placement {
             transform,

@@ -418,7 +418,7 @@ fn numerical_audit_polyline_interpolation_spans_the_finite_range() {
         FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
         FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
     ];
-    let wide = FiniteReal::array([-1e308, 1e308]).unwrap();
+    let wide = FiniteReal::admit([-1e308, 1e308]).unwrap();
     assert_eq!(
         polyline_point(
             crate::eval::admission::EvaluationAdmission::Standard,

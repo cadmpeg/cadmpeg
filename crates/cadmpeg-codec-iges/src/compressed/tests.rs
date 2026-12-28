@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{code_count, decode, global_with_version_flag, only_match};
+use crate::test_support::{
+    code_count, decode, global_with_version_flag, inspect_default, only_match,
+};
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use super::{normalize, parse_data_entity};
@@ -11,9 +13,7 @@ use crate::IgesVersion;
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::export::{FidelityResolution, WritePath};
-use std::io::Cursor;
 
 #[test]
 fn compressed_optional_global_suffix_recovers_the_same_points_as_fixed_ascii() {
@@ -195,12 +195,7 @@ fn compressed_ascii_derives_fixed_cards_and_inherits_directory_fields() {
         "compressed-ascii"
     );
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(source.clone()),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = inspect_default(&source);
     assert_eq!(summary.container_kind, "compressed-ascii");
     assert!(summary
         .notes
@@ -359,12 +354,7 @@ fn compressed_ascii_classifies_into_its_own_representation_row() {
     let source_meta = decoded.ir().source.as_ref().unwrap();
     assert_eq!(source_meta.dialect(), Some(matched));
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(source),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = inspect_default(&source);
     assert_eq!(only_match(summary.dialects()), matched);
 }
 
@@ -384,12 +374,7 @@ fn compressed_ascii_at_a_version_with_no_row_classifies_into_the_totality_row() 
     assert_eq!(matched.declared()["effective_version"], "3.0");
     assert!(code_count(decoded.report(), IgesLossCode::SourceDialectUnverified) > 0);
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(source),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = inspect_default(&source);
     assert_eq!(only_match(summary.dialects()), matched);
     assert!(summary.notes.contains(&"iges_version=unverified".into()));
     assert!(summary
