@@ -25,7 +25,9 @@ use crate::om::scalar_run::FramedScalarRun;
 use serde::Deserialize;
 
 use crate::om::discriminators::ConstructionBinary64Frame;
+use crate::om::pattern::LocatedPatternInstance;
 use crate::om::pattern::PatternAtom;
+use crate::om::pattern::PatternInstance;
 use crate::om::pattern::PatternRow;
 use crate::om::pattern::PatternRows;
 use crate::om::pattern::PatternScalarEncoding;
@@ -314,7 +316,7 @@ pub(in crate::native) struct FeaturePatternTransformLane {
     pub(in crate::native) id: String,
     pub(in crate::native) operation_label: String,
     row_schema_index: NonZeroU8,
-    rows: PatternRows<crate::om::compact::LocatedCompactIndex<u64>, u64>,
+    rows: PatternRows<u64>,
     source_offset: u64,
 }
 
@@ -337,16 +339,18 @@ struct FeaturePatternTransformLaneWire {
     values: Vec<f64>,
     /// Exact scalar encodings in row order.
     raw_values: Vec<NativeBytes<Vec<u8>>>,
-    /// Ordered non-null compact selectors.
-    selectors: Vec<u32>,
-    /// Exact compact-index selector tokens in row order.
-    raw_selectors: Vec<NativeBytes<Vec<u8>>>,
+    /// The place of the instance of each row in the grid of the pattern.
+    places: Vec<[u32; 2]>,
+    /// The number less one of the instance of each row.
+    keys: Vec<u32>,
+    /// Exact tokens of the two places and the key of each row.
+    raw_instances: Vec<NativeBytes<Vec<u8>>>,
     /// Absolute source offset of the opening `01, count` field.
     source_offset: u64,
     /// Absolute source offsets of the scalar encodings.
     value_source_offsets: Vec<u64>,
-    /// Absolute source offsets of the selector tokens.
-    selector_source_offsets: Vec<u64>,
+    /// Absolute source offsets of the first place of each row.
+    instance_source_offsets: Vec<u64>,
 }
 
 #[cfg(test)]
@@ -364,10 +368,11 @@ impl FeaturePatternTransformLaneWire {
         self.value_source_offsets.push(source_offset);
     }
 
-    fn push_selector(&mut self, selector: crate::om::compact::LocatedCompactIndex<u64>) {
-        self.selectors.push(selector.atom.value());
-        self.raw_selectors.push(selector.atom.raw().to_vec().into());
-        self.selector_source_offsets.push(selector.offset);
+    fn push_instance(&mut self, end: LocatedPatternInstance<u64>) {
+        self.places.push(end.instance.place());
+        self.keys.push(end.instance.key());
+        self.raw_instances.push(end.instance.raw().into());
+        self.instance_source_offsets.push(end.offset);
     }
 }
 
@@ -387,11 +392,12 @@ impl From<FeaturePatternTransformLane> for FeaturePatternTransformLaneWire {
             encodings: Vec::new(),
             values: Vec::new(),
             raw_values: Vec::new(),
-            selectors: Vec::new(),
-            raw_selectors: Vec::new(),
+            places: Vec::new(),
+            keys: Vec::new(),
+            raw_instances: Vec::new(),
             source_offset: lane.source_offset,
             value_source_offsets: Vec::new(),
-            selector_source_offsets: Vec::new(),
+            instance_source_offsets: Vec::new(),
         };
         match lane.rows {
             PatternRows::Scalar(rows) => {
@@ -403,7 +409,7 @@ impl From<FeaturePatternTransformLane> for FeaturePatternTransformLaneWire {
                         row.values.scalar.raw(),
                         row.values.offset,
                     );
-                    wire.push_selector(row.selector);
+                    wire.push_instance(row.end);
                 }
             }
             PatternRows::Wide(rows) => {
@@ -423,7 +429,7 @@ impl From<FeaturePatternTransformLane> for FeaturePatternTransformLaneWire {
                         terminal.scalar.raw(),
                         terminal.offset,
                     );
-                    wire.push_selector(row.selector);
+                    wire.push_instance(row.end);
                 }
             }
         }
@@ -495,7 +501,8 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
     type Error = String;
 
     fn try_from(wire: FeaturePatternTransformLaneWire) -> Result<Self, Self::Error> {
-        if wire.declared_count != wire.selectors.len() + 1 {
+        let row_count = wire.keys.len();
+        if wire.declared_count != row_count + 1 {
             return Err("declared_count must equal the row count plus one".into());
         }
         let width = match wire.layout {
@@ -503,12 +510,13 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
             FeaturePatternTransformLayout::WideRows => 5,
         };
         let count = wire.values.len();
-        if wire.selectors.len().checked_mul(width) != Some(count)
+        if row_count.checked_mul(width) != Some(count)
             || wire.encodings.len() != count
             || wire.raw_values.len() != count
             || wire.value_source_offsets.len() != count
-            || wire.raw_selectors.len() != wire.selectors.len()
-            || wire.selector_source_offsets.len() != wire.selectors.len()
+            || wire.places.len() != row_count
+            || wire.raw_instances.len() != row_count
+            || wire.instance_source_offsets.len() != row_count
         {
             return Err(
                 "pattern transform columns must contain complete rows for the selected layout"
@@ -530,15 +538,19 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
                 },
             )
             .collect::<Vec<_>>();
-        let selectors = wire
-            .selectors
+        if wire.keys.iter().collect::<BTreeSet<_>>().len() != row_count {
+            return Err("keys must be distinct".into());
+        }
+        let ends = wire
+            .places
             .into_iter()
-            .zip(wire.raw_selectors)
-            .zip(wire.selector_source_offsets)
-            .map(|((value, raw), offset)| {
-                Ok(crate::om::compact::LocatedCompactIndex {
-                    atom: crate::om::compact::CompactIndexAtom::from_wire(value, &raw)
-                        .map_err(|error| format!("selectors/raw_selectors: {error}"))?,
+            .zip(wire.keys)
+            .zip(wire.raw_instances)
+            .zip(wire.instance_source_offsets)
+            .map(|(((place, key), raw), offset)| {
+                Ok(LocatedPatternInstance {
+                    instance: PatternInstance::from_wire(place, key, &raw)
+                        .map_err(|error| format!("places/keys/raw_instances: {error}"))?,
                     offset,
                 })
             })
@@ -549,11 +561,11 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
                     .as_chunks::<1>()
                     .0
                     .iter()
-                    .zip(selectors)
-                    .map(|([value], selector)| {
+                    .zip(ends)
+                    .map(|([value], end)| {
                         Ok(PatternRow {
                             values: value.shifted()?,
-                            selector,
+                            end,
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
@@ -564,14 +576,14 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
                     .as_chunks::<5>()
                     .0
                     .iter()
-                    .zip(selectors)
-                    .map(|([a, b, c, d, terminal], selector)| {
+                    .zip(ends)
+                    .map(|([a, b, c, d, terminal], end)| {
                         Ok(PatternRow {
                             values: PatternWideValues {
                                 first: [a.binary64()?, b.binary64()?, c.binary64()?, d.binary64()?],
                                 terminal: terminal.terminal()?,
                             },
-                            selector,
+                            end,
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
@@ -1103,13 +1115,9 @@ pub(in crate::native) fn feature_pattern_transform_lanes(
             else {
                 return;
             };
-            let rows = lane.rows.map(
-                |selector| crate::om::compact::LocatedCompactIndex {
-                    atom: selector.atom,
-                    offset: entry_offset + cadmpeg_core::decode::u64_from_index(selector.offset),
-                },
-                |offset| entry_offset + cadmpeg_core::decode::u64_from_index(offset),
-            );
+            let rows = lane
+                .rows
+                .map(|offset| entry_offset + cadmpeg_core::decode::u64_from_index(offset));
             let id = format_feature_history_id(
                 "pattern-transform-lane",
                 section_key,

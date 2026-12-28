@@ -4,6 +4,9 @@
 use std::collections::BTreeMap;
 
 use super::{instance_number, instance_places, owned_objects, pattern_seeds, Owned};
+use crate::om::operation_record::OperationPayload;
+use crate::om::pattern::tests::transform_lane;
+use crate::om::pattern_payload_transform_lane;
 
 const HOLDER: usize = 0x200;
 const STATE: [u8; 15] = [2, 4, 4, 6, 2, 2, 1, 1, 0, 0, 1, 1, 0, 0, 1];
@@ -105,6 +108,22 @@ fn the_rows_of_a_pattern_give_the_place_of_each_instance() {
     assert_eq!(
         instance_places(&[row(2, 1, 1), row(3, 1, 1)].concat()),
         None
+    );
+}
+
+#[test]
+fn the_places_and_the_transform_lane_read_the_same_rows() {
+    let payload = transform_lane(&[&[0x80, 0x80, 0x02, 0x81, 0x2c], &[0x02, 0x02, 0x05]]);
+    let record = OperationPayload::new(&payload, 0, "Pattern Feature").unwrap();
+    let lane = pattern_payload_transform_lane(record).unwrap();
+    let rows = lane.rows.instances();
+    assert_eq!(
+        instance_places(&payload),
+        Some(
+            rows.iter()
+                .map(|end| (end.instance.key(), end.instance.place()))
+                .collect()
+        )
     );
 }
 

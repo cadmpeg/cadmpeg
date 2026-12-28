@@ -124,8 +124,8 @@ pub(crate) mod pattern;
 pub(crate) mod pattern_references;
 pub(crate) mod projected_references;
 use pattern::{
-    PatternAtom, PatternRow, PatternRows, PatternTerminal, PatternValue, PatternWide,
-    PatternWideValues,
+    LocatedPatternInstance, PatternAtom, PatternInstance, PatternRow, PatternRows, PatternTerminal,
+    PatternValue, PatternWide, PatternWideValues,
 };
 pub(crate) mod scalar;
 pub(crate) mod swp104_state;
@@ -617,7 +617,7 @@ pub(crate) struct PayloadObjectReference<T = ReferenceIndexToken, O = usize> {
 pub(crate) struct PatternPayloadTransformLane {
     pub(crate) offset: usize,
     pub(crate) row_schema_index: NonZeroU8,
-    pub(crate) rows: PatternRows<LocatedCompactIndex, usize>,
+    pub(crate) rows: PatternRows<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1518,12 +1518,11 @@ pub(crate) fn pattern_payload_transform_lane(
     record: OperationPayload<'_>,
 ) -> Option<PatternPayloadTransformLane> {
     const FEATURE_PREFIX_TAIL: [u8; 3] = [0x01, 0x00, 0x00];
-    const FEATURE_SCALAR_SUFFIX: [u8; 14] = [
-        0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x03,
+    const FEATURE_SCALAR_SUFFIX: [u8; 11] = [
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
     ];
     const GEOMETRY_PREFIX_TAIL: [u8; 7] = [0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00];
-    const GEOMETRY_SCALAR_SUFFIX: [u8; 10] =
-        [0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x03];
+    const GEOMETRY_SCALAR_SUFFIX: [u8; 7] = [0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00];
     let payload = record.payload();
     let (prefix_tail, scalar_suffix) = match record.name() {
         "Pattern Feature" => (
@@ -1586,9 +1585,8 @@ pub(crate) fn pattern_payload_transform_lane(
                 offset: record.payload_offset() + *at,
             };
             *at += scalar.raw().len();
-            (payload.get(*at..*at + 7) == Some(&[0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x03]))
-                .then_some(())?;
-            *at += 7;
+            (payload.get(*at..*at + 4) == Some(&[0x00; 4])).then_some(())?;
+            *at += 4;
             Some(PatternWideValues { first, terminal })
         })?;
         Some(PatternPayloadTransformLane {
@@ -1611,8 +1609,7 @@ fn pattern_rows<V>(
     start: usize,
     terminal: [u8; 3],
     value: impl Fn(&mut usize) -> Option<V>,
-) -> Option<(NonZeroU8, BranchItems<PatternRow<V, LocatedCompactIndex>>)> {
-    const ROW_TAIL: [u8; 5] = [0x00, 0x00, 0xff, 0x00, 0x00];
+) -> Option<(NonZeroU8, BranchItems<PatternRow<V, usize>>)> {
     let payload = record.payload();
     (payload.get(start) == Some(&0x01)).then_some(())?;
     let declared_count @ 2.. = *payload.get(start + 1)? else {
@@ -1621,24 +1618,20 @@ fn pattern_rows<V>(
     let row_schema_index = NonZeroU8::new(*payload.get(start + 2)?)?;
     let mut at = start + 2;
     let mut rows = Vec::new();
-    for ordinal in 1..declared_count {
+    let mut keys = BTreeSet::new();
+    for _ in 1..declared_count {
         (payload.get(at) == Some(&row_schema_index.get())).then_some(())?;
         at += 1;
         let values = value(&mut at)?;
-        let selector_offset = at;
-        let atom = CompactIndexAtom::read(payload.get(at..)?)?;
-        at += atom.raw().len();
+        let (instance, offset) = PatternInstance::read_row_end(payload, &mut at)?;
+        keys.insert(instance.key()).then_some(())?;
         rows.push(PatternRow {
             values,
-            selector: LocatedCompactIndex {
-                atom,
-                offset: record.payload_offset() + selector_offset,
+            end: LocatedPatternInstance {
+                instance,
+                offset: record.payload_offset() + offset,
             },
         });
-        (payload.get(at) == Some(&0x01)).then_some(())?;
-        (payload.get(at + 1) == Some(&ordinal)).then_some(())?;
-        (payload.get(at + 2..at + 2 + ROW_TAIL.len()) == Some(&ROW_TAIL)).then_some(())?;
-        at += 2 + ROW_TAIL.len();
     }
     let terminal_schema_index = row_schema_index.get() - 1;
     (payload.get(at) == Some(&terminal_schema_index)).then_some(())?;

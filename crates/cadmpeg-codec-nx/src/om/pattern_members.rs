@@ -11,6 +11,7 @@ use super::edge_picks::only;
 use super::model_objects::{read_list_len, read_model_ref, read_state_object_id, ModelRef};
 use super::operation_chain::ObjectStarts;
 use super::operation_record::OperationPayload;
+use super::pattern::PatternInstance;
 
 /// Stands before the lists of the features that an operation owns.
 const LISTS_ANCHOR: [u8; 9] = [0xff; 9];
@@ -20,8 +21,6 @@ const INPUT_MARK: [u8; 4] = [0xff, 0x80, 0x00, 0x00];
 /// The length of the state at the end of a row of an owned feature.
 const STATE_LEN: usize = 15;
 const STATE_MAX: u8 = 0x0f;
-const PLACE_MARK: [u8; 3] = [0x01, 0x01, 0x03];
-const PLACE_END: [u8; 5] = [0x00, 0x00, 0xff, 0x00, 0x00];
 
 /// One instance of a pattern. An operation is its position in the list that
 /// the caller gives.
@@ -260,19 +259,11 @@ fn pattern_seeds(payload: &[u8], holder: usize) -> Option<Vec<usize>> {
 fn instance_places(payload: &[u8]) -> Option<BTreeMap<u32, [u32; 2]>> {
     let mut places = BTreeMap::new();
     for start in 0..payload.len() {
-        let row = || {
-            let at = &mut { start };
-            literal(payload, at, &PLACE_MARK)?;
-            let place = [
-                read_state_object_id(payload, at)?,
-                read_state_object_id(payload, at)?,
-            ];
-            let key = read_state_object_id(payload, at)?;
-            literal(payload, at, &PLACE_END)?;
-            Some((key, place))
-        };
-        if let Some((key, place)) = row() {
-            places.insert(key, place).is_none().then_some(())?;
+        if let Some((instance, _)) = PatternInstance::read_row_end(payload, &mut { start }) {
+            places
+                .insert(instance.key(), instance.place())
+                .is_none()
+                .then_some(())?;
         }
     }
     Some(places)
