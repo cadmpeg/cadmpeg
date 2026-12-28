@@ -11,7 +11,7 @@ use cadmpeg_asm::brep::incremental::{ArenaKind, AsmStepOutput, OrderKey};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, EdgeId, ProceduralCurveId, SurfaceId};
+use cadmpeg_ir::ids::{BodyId, ProceduralCurveId};
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -263,6 +263,22 @@ impl WitnessReachState {
         self.node_to_rows
             .get(node.index())
             .map_or(&[], SmallRowList::as_slice)
+    }
+
+    /// Resolves the live [`OrderKey`] for an entity whose `WitnessReachGraph`
+    /// node identity matches `id`, reusing the dense `NodeId`-indexed
+    /// `node_to_rows` table instead of duplicating four string-keyed `FastMap`s.
+    #[inline]
+    pub(super) fn entity_order_key(
+        &mut self,
+        kind: ArenaKind,
+        id: &str,
+    ) -> Result<Option<OrderKey>, CodecError> {
+        let node = self.graph.intern(id)?;
+        Ok(self
+            .rows_for_node(node)
+            .iter()
+            .find_map(|&(k, ok)| (k == kind).then_some(ok)))
     }
 
     #[inline]
@@ -935,10 +951,8 @@ pub(super) struct F3dRetentionState {
     prefixed_unknowns: Option<PagedRowArena<UnknownRecord>>,
     cached_unknowns: Arc<[UnknownRecord]>,
     unknowns_dirty: bool,
-    surface_keys: FastMap<SurfaceId, OrderKey>,
-    curve_keys: FastMap<CurveId, OrderKey>,
-    edge_keys: FastMap<EdgeId, OrderKey>,
-    coedge_keys: FastMap<CoedgeId, OrderKey>,
+    /// `ProceduralCurve`s are bound in `WitnessReachState` under their carrier
+    /// `CurveId` (`row.0`), not `row.1.id`, so keep a separate map for them.
     proc_curve_keys: FastMap<ProceduralCurveId, OrderKey>,
     synced: bool,
 }
@@ -954,10 +968,6 @@ impl F3dRetentionState {
             prefixed_unknowns: None,
             cached_unknowns: Arc::from([]),
             unknowns_dirty: false,
-            surface_keys: FastMap::default(),
-            curve_keys: FastMap::default(),
-            edge_keys: FastMap::default(),
-            coedge_keys: FastMap::default(),
             proc_curve_keys: FastMap::default(),
             synced: false,
         }
@@ -1051,8 +1061,9 @@ impl F3dRetentionState {
         //    `Arc<Row>`s back into `retained_arenas`!
         let writebacks = self.subset_and_spring.take_writebacks();
         for sid in writebacks.surfaces {
-            if let (Some(&key), Some(row)) = (
-                self.surface_keys.get(&sid),
+            if let (Some(key), Some(row)) = (
+                self.reach
+                    .entity_order_key(ArenaKind::Surfaces, sid.as_str())?,
                 self.subset_and_spring.attached_surface_arc(&sid),
             ) {
                 self.retained_arenas
@@ -1064,8 +1075,9 @@ impl F3dRetentionState {
             }
         }
         for cid in writebacks.curves {
-            if let (Some(&key), Some(row)) = (
-                self.curve_keys.get(&cid),
+            if let (Some(key), Some(row)) = (
+                self.reach
+                    .entity_order_key(ArenaKind::Curves, cid.as_str())?,
                 self.subset_and_spring.localized_curve_arc(&cid),
             ) {
                 self.retained_arenas
@@ -1077,8 +1089,9 @@ impl F3dRetentionState {
             }
         }
         for eid in writebacks.edges {
-            if let (Some(&key), Some(row)) = (
-                self.edge_keys.get(&eid),
+            if let (Some(key), Some(row)) = (
+                self.reach
+                    .entity_order_key(ArenaKind::Edges, eid.as_str())?,
                 self.subset_and_spring.admitted_edge_arc(&eid),
             ) {
                 self.retained_arenas
@@ -1090,8 +1103,9 @@ impl F3dRetentionState {
             }
         }
         for ceid in writebacks.coedges {
-            if let (Some(&key), Some(row)) = (
-                self.coedge_keys.get(&ceid),
+            if let (Some(key), Some(row)) = (
+                self.reach
+                    .entity_order_key(ArenaKind::Coedges, ceid.as_str())?,
                 self.subset_and_spring.localized_coedge_arc(&ceid),
             ) {
                 self.retained_arenas
@@ -1176,13 +1190,11 @@ impl F3dRetentionState {
             }
             ArenaKind::Coedges => {
                 if let Some(old) = self.retained_arenas.coedges.remove_record(rk) {
-                    self.coedge_keys.remove(&old.id);
                     self.subset_and_spring.remove_coedge(&old.id);
                 }
             }
             ArenaKind::Edges => {
                 if let Some(old) = self.retained_arenas.edges.remove_record(rk) {
-                    self.edge_keys.remove(&old.id);
                     self.subset_and_spring.remove_edge(&old.id);
                 }
             }
@@ -1198,13 +1210,11 @@ impl F3dRetentionState {
             }
             ArenaKind::Surfaces => {
                 if let Some(old) = self.retained_arenas.surfaces.remove_record(rk) {
-                    self.surface_keys.remove(&old.id);
                     self.subset_and_spring.remove_surface(&old.id);
                 }
             }
             ArenaKind::Curves => {
                 if let Some(old) = self.retained_arenas.curves.remove_record(rk) {
-                    self.curve_keys.remove(&old.id);
                     self.subset_and_spring.remove_curve(&old.id);
                 }
             }
@@ -1272,7 +1282,6 @@ impl F3dRetentionState {
             }
             ArenaKind::Coedges => {
                 if let Some(row) = arenas.coedges().get(key) {
-                    self.coedge_keys.insert(row.id.clone(), key);
                     self.subset_and_spring.upsert_coedge_arc(Arc::clone(row));
                     let stored = self
                         .subset_and_spring
@@ -1283,7 +1292,6 @@ impl F3dRetentionState {
             }
             ArenaKind::Edges => {
                 if let Some(row) = arenas.edges().get(key) {
-                    self.edge_keys.insert(row.id.clone(), key);
                     self.subset_and_spring
                         .upsert_edge_ordered(key, Arc::clone(row));
                     self.retained_arenas
@@ -1309,7 +1317,6 @@ impl F3dRetentionState {
             }
             ArenaKind::Surfaces => {
                 if let Some(row) = arenas.surfaces().get(key) {
-                    self.surface_keys.insert(row.id.clone(), key);
                     self.subset_and_spring.upsert_surface_arc(Arc::clone(row));
                     self.retained_arenas
                         .surfaces
@@ -1318,7 +1325,6 @@ impl F3dRetentionState {
             }
             ArenaKind::Curves => {
                 if let Some(row) = arenas.curves().get(key) {
-                    self.curve_keys.insert(row.id.clone(), key);
                     self.subset_and_spring.upsert_curve_arc(Arc::clone(row));
                     self.retained_arenas
                         .curves

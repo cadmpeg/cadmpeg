@@ -161,9 +161,6 @@ fn spline(
         Some(fit) if !exact && fit.is_finite() && fit > 0.0 => fit,
         _ => return Ok(None),
     };
-    if decoded.curve.periodic() {
-        return Ok(None);
-    }
     let edge_reversed = match edge.chunk(9) {
         Some(Token::False) => false,
         Some(Token::True) => true,
@@ -188,7 +185,9 @@ fn spline(
     };
     let within = |u: f64| (low..=high).contains(&u);
     let (u_first, u_last) = (sign * first, sign * last);
-    if !(within(u_first) && within(u_last)) {
+    if !(within(u_first) && within(u_last))
+        || (decoded.curve.periodic() && last - first >= high - low)
+    {
         return Ok(None);
     }
     let at = |u: f64| finite_or_refusal(nurbs_curve_point_at(ctx, &decoded.curve, u));
