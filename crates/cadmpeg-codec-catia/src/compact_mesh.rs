@@ -864,6 +864,83 @@ mod tests {
         );
     }
 
+    fn empty_closed_face() -> Vec<u8> {
+        let mut bytes = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
+        bytes.extend_from_slice(&[0; 40]);
+        bytes.extend_from_slice(&[0x00, 0x03, 0x00, 0x00, 0x00]);
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.push(0x00);
+        bytes
+    }
+
+    fn no_unread_face(report: &DecodeBody) -> bool {
+        report
+            .losses
+            .iter()
+            .all(|loss| loss.code != CatiaLossCode::GeometryDisplayMeshCompactFaceUnread.kind())
+    }
+
+    #[test]
+    fn an_empty_closed_face_record_is_not_unread() {
+        let mut bytes = full_triangle();
+        bytes.extend(empty_closed_face());
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach_bytes(&bytes, &mut ir, &mut report);
+        assert!(no_unread_face(&report), "{:?}", report.losses);
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
+
+        let mut repeated = full_triangle();
+        repeated.extend(face_51([0, 0, 0]));
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach_bytes(&repeated, &mut ir, &mut report);
+        assert!(no_unread_face(&report), "{:?}", report.losses);
+        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
+    }
+
+    #[test]
+    fn a_width_two_index_lane_is_not_a_second_face_record() {
+        let mut bytes = prefix_count_first(256 * 3, 0x01);
+        bytes.extend(vec![0u8; 256 * 3 * 4]);
+        let mut face = vec![0x30, 0x04, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x51];
+        face.extend_from_slice(&1u32.to_le_bytes());
+        face.extend_from_slice(&[0x02, 0x00, 0x33, 0x32]);
+        face.extend_from_slice(&[0; 40]);
+        face.extend_from_slice(&[0x00, 0x03, 0x01, 0x01, 0x00]);
+        face.extend_from_slice(&[0; 8]);
+        let push = |face: &mut Vec<u8>, value: u16| face.extend_from_slice(&value.to_be_bytes());
+        push(&mut face, 0);
+        push(&mut face, 1);
+        push(&mut face, 2);
+        push(&mut face, 60);
+        for index in 0..60u16 {
+            let value = match index {
+                0 => 0x0051,
+                24 => 0x0003,
+                _ => 1,
+            };
+            push(&mut face, value);
+        }
+        let low = face
+            .iter()
+            .enumerate()
+            .find(|(index, byte)| *index > 70 && **byte == 0x51)
+            .map(|(index, _)| index)
+            .expect("the strip holds index 0x0051");
+        assert_eq!(&face[low + 47..low + 49], &[0x00, 0x03]);
+        bytes.extend(face);
+        let mut ir = CadIr::empty();
+        let mut report = report();
+        attach_bytes(&bytes, &mut ir, &mut report);
+        assert!(no_unread_face(&report), "{:?}", report.losses);
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
+    }
+
     #[test]
     fn a_face_record_stores_fan_lengths_after_its_strip_indices() {
         const CORNERS: [f32; 11] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
