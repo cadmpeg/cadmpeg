@@ -126,6 +126,17 @@ pub(in crate::decode) fn section_reference_line_geometry(
     .ok()
 }
 
+pub(in crate::decode) fn section_axis_aligned_reference_line(
+    axis: SectionAxis,
+    value: f64,
+) -> Option<SectionGeometry> {
+    let (origin, direction) = match axis {
+        SectionAxis::U => (Point2::new(value, 0.0), Point2::new(0.0, 1.0)),
+        SectionAxis::V => (Point2::new(0.0, value), Point2::new(1.0, 0.0)),
+    };
+    SectionGeometry::reference_line(origin, direction).ok()
+}
+
 pub(in crate::decode) fn resolved_section_reference_line_geometry(
     definition: &crate::feature::definitions::FeatureDefinition,
     variable_points: &BTreeMap<u32, [Option<f64>; 2]>,
@@ -147,15 +158,7 @@ pub(in crate::decode) fn resolved_section_reference_line_geometry(
         };
         let scale = first.abs().max(second.abs()).max(1.0);
         ((first - second).abs() <= EPS_PARAMETER_AGREEMENT * scale)
-            .then(|| {
-                if fixed_coordinate == SectionAxis::U {
-                    SectionGeometry::reference_line(Point2::new(first, 0.0), Point2::new(0.0, 1.0))
-                        .ok()
-                } else {
-                    SectionGeometry::reference_line(Point2::new(0.0, first), Point2::new(1.0, 0.0))
-                        .ok()
-                }
-            })
+            .then(|| section_axis_aligned_reference_line(fixed_coordinate, first))
             .flatten()
     })()
 }
