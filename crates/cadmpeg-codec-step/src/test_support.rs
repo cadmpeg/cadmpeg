@@ -228,7 +228,7 @@ pub(crate) fn root_definition(
 ) -> cadmpeg_ir::products::ProductDefinition {
     let mut definition = cadmpeg_ir::products::ProductDefinition::root(
         cadmpeg_ir::ids::ProductDefinitionId::mint(id).expect("identity grammar"),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     );
     definition.occurrences = occurrences
         .iter()

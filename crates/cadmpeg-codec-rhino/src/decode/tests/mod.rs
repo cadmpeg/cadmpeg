@@ -17,7 +17,7 @@ use crate::test_support::test_dump::{
     set_test_units, table, POINT_CLASS, REV_SURFACE_CLASS,
 };
 use crate::RhinoCodec;
-use cadmpeg_check::draft::ModelCheckpoint;
+use cadmpeg_check::checkpoint::ModelCheckpoint;
 use cadmpeg_ir::codec::Codec as _;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};

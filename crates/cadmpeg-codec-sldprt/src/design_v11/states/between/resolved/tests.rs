@@ -796,6 +796,22 @@ fn the_input_state_of_a_feature_leaves_out_the_stateless_ones() {
     assert_eq!(inputs(true, &start), [a]);
 }
 
+/// `docs/formats/sldprt.md`: a hole takes no face of an input state that no configuration stores.
+#[test]
+fn a_feature_after_one_without_a_stored_state_has_no_input_state() {
+    let timeline = mint::<ContainerId>("sldprt:model:container#timeline");
+    let features = ["a", "b", "c"].map(|key| feature(key, dome(&[1])));
+    let stored = Evaluation::new(
+        mint::<EvaluationId>("sldprt:model:evaluation#stored"),
+        mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
+        Evaluated::State(Position::After(Member::Feature(features[0].id.clone()))),
+        EvaluationStatus::Current,
+    );
+    let unstored = super::super::unstored_inputs(&timeline, &features, std::iter::once(&stored));
+    let [first, _, third] = &features;
+    assert_eq!(unstored.collect::<Vec<_>>(), [&first.id, &third.id]);
+}
+
 fn configuration_state(
     configuration: &ConfigurationId,
     feature: &Feature,

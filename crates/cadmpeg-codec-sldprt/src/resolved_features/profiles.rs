@@ -2454,6 +2454,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 .map(|marker| (marker.offset(), marker.id()))
                 .collect::<HashMap<_, _>>();
             let owns = |at: usize| object_marker_ids.contains_key(&u64_from_index(at));
+            let in_object = |at: usize| {
+                let offset = u64_from_index(at);
+                owns(at) || (start..end).contains(&offset) && !marker_offsets.contains(offset)
+            };
             let reads_from_record = |marker: &SketchInputEntity| {
                 index_from_u64(marker.offset())
                     .and_then(|offset| {
@@ -3330,7 +3334,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     record_lists,
                     offset,
-                    &owns,
+                    &in_object,
                     &project_coordinates,
                     ChordTest::Required,
                     classes,
@@ -3352,9 +3356,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     .endpoints
                     .into_iter()
                     .flatten()
-                    .filter_map(|at| object_marker_ids.get(&u64_from_index(at)))
-                    .map(|id| (*id).to_owned())
-                    .collect();
+                    .map(|at| object_marker_ids.get(&u64_from_index(at)))
+                    .map(|id| id.map(|id| (*id).to_owned()))
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default();
                 let Some(bit) = listed.construction else {
                     continue;
                 };
