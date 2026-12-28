@@ -241,8 +241,10 @@ pub(super) enum Named {
     Here,
     /// With the picked area on the other side alone.
     Across,
-    /// On no side.
+    /// On no side, of a curve that is as old as the rings.
     Nowhere,
+    /// On no side, of a curve that can be later than the rings.
+    Later,
 }
 
 /// The parts of the curves of a Sketch that the rings of the picked parts name.
@@ -255,8 +257,7 @@ pub(super) struct NamedSides<'a> {
 
 impl NamedSides<'_> {
     /// How the rings name `curve` at `parameter`, asked for the area on its left
-    /// or on its right. `None` when this is not known, as for a curve that was
-    /// not there when the rings were stored.
+    /// or on its right. `None` when a ring names it at a part that is not known.
     pub(super) fn beside(
         &self,
         curve: &SketchEntityId,
@@ -279,7 +280,8 @@ impl NamedSides<'_> {
         if across {
             return Some(Named::Across);
         }
-        (parts.is_some() || self.omitted.contains(curve)).then_some(Named::Nowhere)
+        let is_old = parts.is_some() || self.omitted.contains(curve);
+        Some(if is_old { Named::Nowhere } else { Named::Later })
     }
 }
 

@@ -1342,6 +1342,49 @@ fn holders_of_sides<'a>(outlines: &[Outline<'a>]) -> HashMap<UseKey<'a>, Vec<usi
     holders
 }
 
+/// Whether the rings omit a curve that bounds `region`, at a piece with no
+/// region of `possible` across. Picked, the region would have the piece on its
+/// outline.
+fn lacks_a_side<'k>(
+    names: &RingNames,
+    outlines: &[Outline<'k>],
+    holders: &HashMap<UseKey<'k>, Vec<usize>>,
+    region: usize,
+    possible: &FastSet<usize>,
+    tolerance: f64,
+) -> bool {
+    outlines[region].sides.iter().any(|side| {
+        let around = &holders[&side.key];
+        names.omit(side.key.0, side.middle().middle(), tolerance)
+            && around.iter().filter(|holder| **holder == region).count() == 1
+            && around
+                .iter()
+                .all(|holder| *holder == region || !possible.contains(holder))
+    })
+}
+
+/// Take the regions that `is_out` holds for out of `left` and `possible`, until
+/// it holds for none.
+fn take_out(
+    left: &mut Vec<usize>,
+    possible: &mut FastSet<usize>,
+    is_out: impl Fn(usize, &FastSet<usize>) -> bool,
+) {
+    loop {
+        let (kept, out): (Vec<_>, Vec<_>) = left
+            .iter()
+            .copied()
+            .partition(|region| !is_out(*region, possible));
+        if out.is_empty() {
+            return;
+        }
+        for region in out {
+            possible.remove(&region);
+        }
+        *left = kept;
+    }
+}
+
 /// Whether `names` show that no region of `idle` is picked. A region is ruled
 /// out by a piece of a curve that the rings omit, when no picked region and no
 /// other region of `idle` lies across the piece.
@@ -1359,26 +1402,10 @@ fn rules_out(
         .chain(idle.iter().copied())
         .collect::<FastSet<_>>();
     let mut left = idle.to_vec();
-    while !left.is_empty() {
-        let (kept, out): (Vec<_>, Vec<_>) = left.iter().copied().partition(|region| {
-            !outlines[*region].sides.iter().any(|side| {
-                let around = &holders[&side.key];
-                names.omit(side.key.0, side.middle().middle(), tolerance)
-                    && around.iter().filter(|holder| *holder == region).count() == 1
-                    && around
-                        .iter()
-                        .all(|holder| holder == region || !possible.contains(holder))
-            })
-        });
-        if out.is_empty() {
-            return false;
-        }
-        for region in out {
-            possible.remove(&region);
-        }
-        left = kept;
-    }
-    true
+    take_out(&mut left, &mut possible, |region, possible| {
+        lacks_a_side(names, outlines, &holders, region, possible, tolerance)
+    });
+    left.is_empty()
 }
 
 /// The curves around `regions` and around the parts inside them.
@@ -1553,70 +1580,139 @@ impl Idle {
     }
 }
 
+/// What the stored rings say about one side of a region.
+struct Asked<'h> {
+    length: f64,
+    /// The regions that the side bounds.
+    around: &'h [usize],
+    /// `None` when a ring names the curve at a part that is not known.
+    named: Option<Named>,
+    /// Whether the rings give the area to this region and not across.
+    is_one_sided: bool,
+}
+
+impl Asked<'_> {
+    fn is_across(&self, region: usize, regions: &FastSet<usize>) -> bool {
+        self.around
+            .iter()
+            .any(|other| *other != region && regions.contains(other))
+    }
+}
+
+fn asked_sides<'h, 'k>(
+    names: &NamedSides<'_>,
+    outline: &Outline<'k>,
+    holders: &'h HashMap<UseKey<'k>, Vec<usize>>,
+    tolerance: f64,
+) -> Vec<Asked<'h>> {
+    let area = outline.area();
+    let sides = outline.sides.iter().map(|side| {
+        let on_left = side.has_on_left(&area, tolerance);
+        let beside = |left| names.beside(side.key.0, side.middle_parameter(), left);
+        let named = on_left.and_then(beside);
+        let across = on_left.and_then(|left| beside(!left));
+        Asked {
+            length: side.length(),
+            around: &holders[&side.key],
+            named,
+            is_one_sided: (named, across) == (Some(Named::Here), Some(Named::Across)),
+        }
+    });
+    sides.collect()
+}
+
+/// Whether the sides that `counts` holds for are more than half of `sides`.
+fn is_half(sides: &[Asked<'_>], counts: impl Fn(&Asked<'_>) -> bool) -> bool {
+    let counted = sides.iter().filter(|side| counts(side));
+    let whole = sides.iter().map(|side| side.length).sum::<f64>();
+    counted.map(|side| side.length).sum::<f64>() > 0.5 * whole
+}
+
 /// The regions of `idle` that the stored rings pick. `None` when they decide one
 /// of these regions neither way.
 ///
-/// A region is picked when the rings name more than half of the length of its
-/// outline with the picked area on its side, and no part of it otherwise. It is
-/// not picked when they name none of it so, and do not name more than half of
-/// it. A side that they name with the area across counts there when the step
-/// changes the region across. A side that they do not name counts when no region
-/// that can be picked lies across: rings around both regions omit it too.
+/// First the regions go out that lack a side in the rings. A side of another
+/// region counts for its pick when the rings name it with the area on the side of
+/// the region. It counts against the pick when they name it with the area across
+/// and a picked region lies there, or when they do not name it and no region that
+/// can be picked lies across: rings around both regions omit it too. A region is
+/// picked when more than half of its outline counts for the pick and no side
+/// against it.
+///
+/// A region that no side counts for goes out when more than half of its outline
+/// counts against the pick, or when a curve that can be later than the rings
+/// divides it from a region that is not picked. At the pick the two were one
+/// area, or the rings would name the curve.
 ///
 /// Rings that give the area to one side of a curve alone, with a picked region
 /// on each side, contradict the pick.
 fn picked_by_sides(
-    names: &NamedSides<'_>,
+    (names, sides): (&RingNames, &NamedSides<'_>),
     outlines: &[Outline<'_>],
     idle: &[usize],
     shown: &[usize],
     tolerance: f64,
 ) -> Option<Vec<usize>> {
     let holders = holders_of_sides(outlines);
-    let lies_across = |region: usize, around: &[usize], regions: &[usize]| {
-        around
-            .iter()
-            .any(|other| *other != region && regions.contains(other))
+    let asked = idle
+        .iter()
+        .map(|region| {
+            let sides = asked_sides(sides, &outlines[*region], &holders, tolerance);
+            (*region, sides)
+        })
+        .collect::<FastMap<_, _>>();
+    let lacks_side = |region: usize, possible: &FastSet<usize>| {
+        lacks_a_side(names, outlines, &holders, region, possible, tolerance)
     };
-    let mut picked = Vec::new();
-    let mut one_sided = Vec::new();
-    for region in idle {
-        let outline = &outlines[*region];
-        let area = outline.area();
-        let [mut whole, mut inside, mut outside] = [0.0_f64; 3];
-        for side in &outline.sides {
-            let length = side.length();
-            whole += length;
-            let Some(on_left) = side.has_on_left(&area, tolerance) else {
-                continue;
-            };
-            let around = &holders[&side.key];
-            let is_across = |regions: &[usize]| lies_across(*region, around, regions);
-            let named = |on_left| names.beside(side.key.0, side.middle_parameter(), on_left);
-            match named(on_left) {
-                Some(Named::Here) => {
-                    inside += length;
-                    if named(!on_left) == Some(Named::Across) {
-                        one_sided.push((*region, around));
-                    }
-                }
-                Some(Named::Across) if is_across(shown) => outside += length,
-                Some(Named::Nowhere) if !is_across(shown) && !is_across(idle) => outside += length,
-                Some(Named::Across | Named::Nowhere) | None => {}
+    let is_for = |side: &Asked<'_>| side.named == Some(Named::Here);
+    let is_against =
+        |region: usize, side: &Asked<'_>, taken: &FastSet<usize>, possible: &FastSet<usize>| {
+            match side.named {
+                Some(Named::Across) => side.is_across(region, taken),
+                Some(Named::Nowhere) => !side.is_across(region, possible),
+                Some(Named::Here | Named::Later) | None => false,
             }
-        }
-        let is_half = |length: f64| length > 0.5 * whole;
-        match (inside > 0.0, outside > 0.0) {
-            (true, false) if is_half(inside) => picked.push(*region),
-            (false, true) if is_half(outside) => {}
-            _ => return None,
+        };
+    let mut taken = shown.iter().copied().collect::<FastSet<_>>();
+    let mut possible = shown.iter().chain(idle).copied().collect::<FastSet<_>>();
+    let mut left = idle.to_vec();
+    take_out(&mut left, &mut possible, lacks_side);
+    let is_named = |region: &usize| is_half(&asked[region], is_for);
+    if idle
+        .iter()
+        .any(|region| !possible.contains(region) && is_named(region))
+    {
+        return None;
+    }
+    let mut picked = Vec::new();
+    for region in &left {
+        let sides = &asked[region];
+        if sides.iter().any(is_for) {
+            let mut sides = sides.iter();
+            if !is_named(region) || sides.any(|side| is_against(*region, side, &taken, &possible)) {
+                return None;
+            }
+            picked.push(*region);
         }
     }
-    let contradicts = one_sided.into_iter().any(|(region, around)| {
-        picked.contains(&region)
-            && (lies_across(region, around, shown) || lies_across(region, around, &picked))
+    taken.extend(&picked);
+    left.retain(|region| !taken.contains(region));
+    take_out(&mut left, &mut possible, |region, possible| {
+        let sides = &asked[&region];
+        let is_divided_later = |side: &Asked<'_>| {
+            side.named == Some(Named::Later)
+                && side.around.iter().any(|other| *other != region)
+                && !side.is_across(region, possible)
+        };
+        lacks_side(region, possible)
+            || is_half(sides, |side| is_against(region, side, &taken, possible))
+            || (sides.iter().all(|side| side.named.is_some()) && sides.iter().any(is_divided_later))
     });
-    (!contradicts).then_some(picked)
+    let contradicts = |region: &usize| {
+        let mut sides = asked[region].iter();
+        sides.any(|side| side.is_one_sided && side.is_across(*region, &taken))
+    };
+    (left.is_empty() && !picked.iter().any(contradicts)).then_some(picked)
 }
 
 /// The regions over which the step of an Extrude changes material.
@@ -1693,7 +1789,9 @@ pub(in crate::design::profile_select) fn changed_regions(
         if Idle::of(names, read, &idle, &shown, resolution) == Idle::BySides {
             let around = names
                 .sides(resolution)
-                .and_then(|sides| picked_by_sides(&sides, &outlines, &idle, &selected, tolerance))
+                .and_then(|sides| {
+                    picked_by_sides((names, &sides), &outlines, &idle, &selected, tolerance)
+                })
                 .filter(|around| !around.is_empty());
             let Some(around) = around else {
                 return Ok(None);

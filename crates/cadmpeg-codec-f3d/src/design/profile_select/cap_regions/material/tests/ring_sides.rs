@@ -40,7 +40,12 @@ const FOURTH: [Member; 4] = [
 /// first and the third one lie over air, with the number of regions that the
 /// rings rule out.
 fn cut(rings: &[[Member; 4]]) -> Option<(BTreeSet<BTreeSet<String>>, usize)> {
-    let entities = lines(&[
+    cut_beside(rings, 0.0)
+}
+
+/// As [`cut`], with a square whose left side is at `square`, unless this is 0.
+fn cut_beside(rings: &[[Member; 4]], square: f64) -> Option<(BTreeSet<BTreeSet<String>>, usize)> {
+    let mut entities = lines(&[
         ("bottom", (0.0, 0.0), (12.0, 0.0)),
         ("right", (12.0, 0.0), (12.0, 1.0)),
         ("top", (12.0, 1.0), (0.0, 1.0)),
@@ -49,6 +54,15 @@ fn cut(rings: &[[Member; 4]]) -> Option<(BTreeSet<BTreeSet<String>>, usize)> {
         ("two", (6.0, 0.0), (6.0, 1.0)),
         ("three", (9.0, 0.0), (9.0, 1.0)),
     ]);
+    if square > 0.0 {
+        let [low, high] = [square, square + 0.5];
+        entities.extend(lines(&[
+            ("square-bottom", (low, 0.25), (high, 0.25)),
+            ("square-right", (high, 0.25), (high, 0.75)),
+            ("square-top", (high, 0.75), (low, 0.75)),
+            ("square-left", (low, 0.75), (low, 0.25)),
+        ]));
+    }
     let named = entities
         .iter()
         .map(|entity| (entity.id().clone(), entity.geometry.segment().unwrap()))
@@ -127,4 +141,23 @@ fn a_border_of_two_picked_regions_that_names_one_of_them_leaves_the_pick_open() 
     let mut turned = SECOND;
     turned[3].1 = false;
     assert_eq!(cut(&[FIRST, turned, FOURTH]), None);
+}
+
+/// The square is later than the rings, so it was a part of the third cell.
+#[test]
+fn a_part_of_a_region_that_is_not_picked_is_not_picked_either() {
+    let cells = [FIRST, SECOND, FOURTH];
+    let picked = cells.map(|ring| BTreeSet::from(ring.map(|(name, ..)| name.to_owned())));
+    assert_eq!(cut_beside(&cells, 7.0), Some((BTreeSet::from(picked), 2)));
+}
+
+/// The square is a hole of the first cell, which only the rings show as picked.
+#[test]
+fn the_hole_of_a_region_that_the_rings_pick_is_not_picked() {
+    let hole = ["square-bottom", "square-right", "square-top", "square-left"]
+        .map(|name| (name, true, [1, 1]));
+    let cells = [FIRST, SECOND, FOURTH];
+    let picked = cells.map(|ring| BTreeSet::from(ring.map(|(name, ..)| name.to_owned())));
+    let rings = [FIRST, SECOND, FOURTH, hole];
+    assert_eq!(cut_beside(&rings, 1.0), Some((BTreeSet::from(picked), 2)));
 }
