@@ -80,7 +80,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Shapr3D `.shapr`                                   | L4    |
 | Vectorworks `.vwx`                                 | L2    |
 | 3DXML (`.3dxml`)                                   | L0    |
-| SketchUp `.skp`                                    | L0    |
+| SketchUp `.skp`                                    | L3    |
 | PRC and 3D PDF `.prc` and `.pdf`                   | L0    |
 | Autodesk Revit `.rvt` and `.rfa`                   | L0    |
 | Siemens JT `.jt`                                   | L1    |
@@ -851,6 +851,7 @@ Feature history (L4), design completeness (L6), and assemblies (L7) are inapplic
 | --- | --- |
 | `xt:writer.occurrence-assumed` | Placement or definition written under an assumption (including a root part naming one body twice). |
 | `xt:writer.pcurve-ends-unreached` | Parameter-space use misses its edge vertices beyond endpoint allowance; pcurve omitted. |
+| `xt:writer.curve-fitted` | Edge curve that states only a construction lacking an XT record, such as the offset of an ellipse, written as a curve fitted to it within the model tolerance. |
 | `xt:writer.pcurve-fitted` | Polar harmonic or polar NURBS pcurve fitted as a non-rational B-curve (`<= 1e-11` residual). |
 | `xt:writer.pcurve-omitted` | Polar pcurve without 3D curves on all edge uses omitted, or pcurve on an edge that states a 3D curve and no tolerance omitted. |
 | `xt:writer.procedural-reduced-to-carrier` | Procedural carrier written as its solved cache. |
@@ -964,11 +965,11 @@ See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](f
 
 ## SketchUp `.skp`
 
-**Container:** Classic flat MFC binary stream (`skp:classic`, versions through 20) or VFF-prefixed embedded ZIP archive (`skp:vff`, versions 21 and later) holding `meta/meta.dat`, `model.dat`, XML materials and styles, and optional PNG preview thumbnails.
+**Container:** Classic flat MFC binary stream (`skp:classic`, versions through 20) or VFF-prefixed embedded ZIP archive (`skp:vff`, versions 21 and later) holding `meta/meta.dat`, `model.dat`, XML materials and styles, and optional preview thumbnails (PNG, JPEG, BMP, WebP, GIF, or TIFF in `meta/*_thumbnail.png` or classic `CDib`).
 
 <!-- generated: dialects skp -->
 
-**Ladder: L0.**
+**Ladder: L3.**
 
 | Dialect       | Read     | Write |
 | ------------- | -------- | ----- |
@@ -978,12 +979,12 @@ See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](f
 
 <!-- /generated: dialects skp -->
 
-Content detection, container inspection, header/metadata extraction, and PNG preview embedding establish L0 across both `skp:classic` and `skp:vff`. Model geometry and material decoding remain pending.
+Content detection, container inspection, header/metadata extraction, preview image embedding, and connected planar B-rep decoding with definitions, occurrences, affine inch-to-millimetre transforms, tags, attributes, materials, textures, styles, cameras, scenes, texts, dimensions, guides, and section planes establish **L3** across both `skp:classic` and `skp:vff`. Open gaps (`skp:model.polyline3d-skipped`, `skp:appearance.back-face-material`, `skp:appearance.face-uv-mapping`, and `skp:model.record-unsupported`) and the absence of parametric feature history keep the format below L4. Recorded evaluations in [`docs/evaluations.toml`](evaluations.toml) back L3 for both dialects. Code-built synthetic golden snapshots cover inspect and decode without committed binary fixtures, so `skp:classic` and `skp:vff` remain `detected`.
 
 ### Read profile
 
-- **Container and metadata (Partial):** Detects and classifies `skp:classic` and `skp:vff` from the UTF-16LE `SketchUp Model` preamble, version string, and framing marker (`CVersionMap` or `VFF` + embedded ZIP). Extracts version, model GUID, saved path, save timestamp, `CVersionMap` entry count, VFF schema versions, units name, save history client, `model.dat` top-level section count, and embedded PNG preview thumbnails (`CDib` or `meta/*_thumbnail.png`) into `SourceMeta` and `ir.model.assets`.
-- **Geometry and appearances (None):** Reports `skp:geometry.decode-pending` and `skp:appearance.decode-pending`.
+- **Container and metadata (Partial):** Detects and classifies `skp:classic` and `skp:vff` from the UTF-16LE `SketchUp Model` preamble, version string, and framing marker (`CVersionMap` or `VFF` + embedded ZIP). Extracts version, model GUID, length units, saved path, save timestamp, `CVersionMap` entry count, VFF schema versions, save history client, `model.dat` top-level section count, and embedded preview thumbnails (`CDib` or `meta/*_thumbnail.png`) into `SourceMeta` and `ir.model.assets`.
+- **Geometry, structure, appearances, and annotations (Partial):** Decodes planar faces, loops, edges, curves/arcs, reusable component/group/image definitions with affine inch-to-millimetre transforms, tags and tag folders, typed attribute dictionaries, materials with textures and PBR properties, face/edge/occurrence bindings, viewport styles, texts, dimensions, construction guides, section planes, and scenes across both families with precise loss notes for unmapped fields.
 - **Write:** None.
 
 See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats/skp-open-items.md).

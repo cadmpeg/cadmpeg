@@ -51,6 +51,7 @@ fn traversal_decode(bytes: &[u8], options: &DecodeOptions) -> Result<DecodeResul
                 decoded,
                 cadmpeg_ir::format_id!("f3d"),
                 &options.strictness,
+                cadmpeg_ir::codec::ContentDigest::Record,
             )
         });
     ctx.finish_session()?;

@@ -1373,7 +1373,7 @@ fn push_partition(
     let stream = writable.transmit_stream(&profile, &PartStructure::default())?;
     generated
         .losses
-        .extend(reduce::opaque_carriers(&writable.opaque));
+        .extend(reduce::restated_carriers(&writable));
     generated
         .losses
         .extend(cadmpeg_ir::codec::write::value_unwritable(
@@ -2429,8 +2429,8 @@ fn splice_renamed_names(
         let start = usize::try_from(name.offset).map_err(|_| {
             CodecError::Malformed("feature-input name offset exceeds address space".into())
         })?;
-        let end = start
-            .checked_add(6 + name.value.encode_utf16().count() * 2)
+        let end = name
+            .end()
             .ok_or_else(|| CodecError::Malformed("feature-input name range overflow".into()))?;
         if payload.get(start..start + name_marker.len()) != Some(name_marker.as_slice()) {
             return Err(CodecError::Malformed(

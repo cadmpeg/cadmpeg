@@ -15,14 +15,12 @@ use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
 
 use super::primary::{header, Header, HeaderRead, Sequence};
-use super::{base, base_plan, own_definition, read_edit_program, DataType, SchemaPlan};
+use super::{base, base_plan, node_type, own_definition, read_edit_program, DataType, SchemaPlan};
 use crate::stream::{read as read_transmit_header, TransmitForm};
 
 pub(crate) mod little_endian;
 
 const EMBEDDED_TOKEN_COMPONENTS: usize = 4;
-
-const TERMINATOR_KIND: u16 = 1;
 
 const BASE_LIST_COUNT: u8 = 0xff;
 
@@ -305,7 +303,7 @@ impl<'s, S: Encoding> Walk<'s, S> {
         plans: &mut BTreeMap<u16, SchemaPlan>,
     ) -> Result<bool, NodeFault> {
         let kind = self.short()?;
-        if kind == TERMINATOR_KIND {
+        if kind == node_type::TERMINATOR {
             if self.index()? != 0 {
                 return Err(TransmitStopReason::InvalidToken.into());
             }

@@ -194,73 +194,69 @@ pub fn least_squares_step(
     LeastSquares2x3::new(du, dv)?.solve(residual)
 }
 
-/// Exact left-to-right IEEE-754 2-lane dot product when every product is
-/// normal-or-exact-zero and the sum does not cancel below `scale * EPSILON`.
+enum PlainDot<const N: usize> {
+    Exact(f64),
+    Cancelled([f64; N]),
+    Underflow,
+}
+
+/// Exact left-to-right IEEE-754 dot product guard shared by 2- and 3-lane
+/// callers. Reports whether every product is normal-or-exact-zero and whether
+/// the sum cancels below `scale * EPSILON`.
 #[inline]
-fn plain_or_small_dot2(a: [f64; 2], b: [f64; 2]) -> Option<f64> {
-    let p0 = a[0] * b[0];
-    let p1 = a[1] * b[1];
-    let abs0 = p0.abs();
-    let abs1 = p1.abs();
-    if (abs0 < f64::MIN_POSITIVE && a[0] != 0.0 && b[0] != 0.0)
-        || (abs1 < f64::MIN_POSITIVE && a[1] != 0.0 && b[1] != 0.0)
-    {
-        return None;
+fn try_plain_dot<const N: usize>(a: [f64; N], b: [f64; N]) -> PlainDot<N> {
+    let mut products = [0.0; N];
+    let mut scale = 0.0_f64;
+    let mut sum = 0.0_f64;
+    for i in 0..N {
+        let p = a[i] * b[i];
+        let abs = p.abs();
+        if abs < f64::MIN_POSITIVE && a[i] != 0.0 && b[i] != 0.0 {
+            return PlainDot::Underflow;
+        }
+        products[i] = p;
+        scale = scale.max(abs);
+        sum += p;
     }
-    let scale = abs0.max(abs1);
-    let sum = (0.0 + p0) + p1;
     if sum.is_finite() && sum.abs() >= scale * f64::EPSILON {
-        Some(sum)
+        PlainDot::Exact(sum)
     } else {
-        super::sum::exact_small_dot(a, b, [p0, p1]).map(FiniteReal::get)
+        PlainDot::Cancelled(products)
     }
 }
 
-/// Exact left-to-right IEEE-754 3-lane dot product when every product is
+/// Exact left-to-right IEEE-754 dot product when every product is
 /// normal-or-exact-zero and the sum does not cancel below `scale * EPSILON`,
 /// falling back directly to [`super::sum::exact_small_dot`] without re-running
 /// the plain check.
 #[inline]
+fn plain_or_small_dot2(a: [f64; 2], b: [f64; 2]) -> Option<f64> {
+    plain_or_small_dot(a, b)
+}
+
+#[inline]
 fn plain_or_small_dot3(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
-    let p0 = a[0] * b[0];
-    let p1 = a[1] * b[1];
-    let p2 = a[2] * b[2];
-    let abs0 = p0.abs();
-    let abs1 = p1.abs();
-    let abs2 = p2.abs();
-    if (abs0 < f64::MIN_POSITIVE && a[0] != 0.0 && b[0] != 0.0)
-        || (abs1 < f64::MIN_POSITIVE && a[1] != 0.0 && b[1] != 0.0)
-        || (abs2 < f64::MIN_POSITIVE && a[2] != 0.0 && b[2] != 0.0)
-    {
-        return None;
-    }
-    let scale = abs0.max(abs1).max(abs2);
-    let sum = ((0.0 + p0) + p1) + p2;
-    if sum.is_finite() && sum.abs() >= scale * f64::EPSILON {
-        Some(sum)
-    } else {
-        super::sum::exact_small_dot(a, b, [p0, p1, p2]).map(FiniteReal::get)
+    plain_or_small_dot(a, b)
+}
+
+#[inline]
+fn plain_or_small_dot<const N: usize>(a: [f64; N], b: [f64; N]) -> Option<f64> {
+    match try_plain_dot(a, b) {
+        PlainDot::Exact(sum) => Some(sum),
+        PlainDot::Cancelled(products) => {
+            super::sum::exact_small_dot(a, b, products).map(FiniteReal::get)
+        }
+        PlainDot::Underflow => None,
     }
 }
 
 #[cfg(test)]
 #[inline]
 fn plain_dot3(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
-    let p0 = a[0] * b[0];
-    let p1 = a[1] * b[1];
-    let p2 = a[2] * b[2];
-    let abs0 = p0.abs();
-    let abs1 = p1.abs();
-    let abs2 = p2.abs();
-    if (abs0 < f64::MIN_POSITIVE && a[0] != 0.0 && b[0] != 0.0)
-        || (abs1 < f64::MIN_POSITIVE && a[1] != 0.0 && b[1] != 0.0)
-        || (abs2 < f64::MIN_POSITIVE && a[2] != 0.0 && b[2] != 0.0)
-    {
-        return None;
+    match try_plain_dot(a, b) {
+        PlainDot::Exact(sum) => Some(sum),
+        PlainDot::Cancelled(_) | PlainDot::Underflow => None,
     }
-    let scale = abs0.max(abs1).max(abs2);
-    let sum = ((0.0 + p0) + p1) + p2;
-    (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
 }
 
 #[inline]
@@ -279,23 +275,13 @@ fn unit_norm_sq(v: Vector3) -> f64 {
 
 #[inline]
 fn dot3_inline(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let p0 = a[0] * b[0];
-    let p1 = a[1] * b[1];
-    let p2 = a[2] * b[2];
-    let abs0 = p0.abs();
-    let abs1 = p1.abs();
-    let abs2 = p2.abs();
-    if !((abs0 < f64::MIN_POSITIVE && a[0] != 0.0 && b[0] != 0.0)
-        || (abs1 < f64::MIN_POSITIVE && a[1] != 0.0 && b[1] != 0.0)
-        || (abs2 < f64::MIN_POSITIVE && a[2] != 0.0 && b[2] != 0.0))
-    {
-        let scale = abs0.max(abs1).max(abs2);
-        let sum = ((0.0 + p0) + p1) + p2;
-        if sum.is_finite() && sum.abs() >= scale * f64::EPSILON {
-            return sum;
+    match try_plain_dot(a, b) {
+        PlainDot::Exact(sum) => sum,
+        PlainDot::Cancelled(products) => super::sum::dot_after_plain(a, b, products),
+        PlainDot::Underflow => {
+            super::sum::dot_after_plain(a, b, [a[0] * b[0], a[1] * b[1], a[2] * b[2]])
         }
     }
-    super::sum::dot_after_plain(a, b, [p0, p1, p2])
 }
 
 #[inline]

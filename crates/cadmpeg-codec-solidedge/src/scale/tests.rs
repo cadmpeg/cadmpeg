@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::feature_list::{feature_id, function_span, Kind};
+use crate::feature_list::{function_span, Kind};
 use crate::psm::SpaceMap;
 
 fn unread_scale() -> cadmpeg_ir::design::feature::Feature {
-    cadmpeg_test_support::design::bare_feature(
-        feature_id(10),
+    crate::test_support::feature_of(
+        10,
         FeatureOperation::TransformBodies(Box::new(TransformBodies::new(
             Selection::new(Anchor::Input, Picks::Unread),
             Transformation::new(),

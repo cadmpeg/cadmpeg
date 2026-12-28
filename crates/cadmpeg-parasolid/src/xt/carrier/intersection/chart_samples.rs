@@ -249,8 +249,11 @@ impl ChartPreamble {
     ) -> Result<Self, &'static str> {
         let base_parameter =
             FiniteReal::new(base_parameter).ok_or("base_parameter: must be finite")?;
-        let base_scale =
-            NonZeroReal::new(base_scale).ok_or("base_scale: must be finite and nonzero")?;
+        let base_scale = if base_scale == MISSING_PARAMETER {
+            return Err("base_scale: must not be the null real sentinel");
+        } else {
+            NonZeroReal::new(base_scale).ok_or("base_scale: must be finite and nonzero")?
+        };
         let chordal_error = if chordal_error == MISSING_PARAMETER {
             None
         } else {
@@ -520,6 +523,22 @@ mod tests {
         let preamble = ChartPreamble::new(0.0, 1.0, MISSING_PARAMETER, 0.0).unwrap();
         assert_eq!(preamble.chordal_error(), None);
         assert_eq!(preamble.fit_tolerance(), Ok(None));
+    }
+
+    #[test]
+    fn chart_preamble_rejects_null_and_zero_or_non_finite_base_scale() {
+        for scale in [
+            MISSING_PARAMETER,
+            0.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            let err = ChartPreamble::new(0.0, scale, 0.01, 0.0).unwrap_err();
+            assert!(err.contains("base_scale"), "{scale}: {err}");
+        }
+        assert!(ChartPreamble::new(0.0, 1.0, 0.01, 0.0).is_ok());
+        assert!(ChartPreamble::new(0.0, -2.0, 0.01, 0.0).is_ok());
     }
 
     #[test]
