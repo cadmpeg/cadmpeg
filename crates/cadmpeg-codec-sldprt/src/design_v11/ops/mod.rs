@@ -39,7 +39,7 @@ use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
 use crate::loss::SldprtLossCode;
 use crate::records;
-pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
+pub(super) use swept::{BOOLEAN_FIELD, OWN_BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 #[derive(Default)]
 pub(super) struct Foreign {
@@ -674,11 +674,24 @@ pub(super) fn merge_unread(
     merged
 }
 
+/// Whether a boundary feature makes a surface. The history writes a solid boundary as a `Boundary`
+/// element and a boundary surface as a `Feature` element.
+fn boundary_surface(record: &records::Feature) -> bool {
+    record.input_class.as_deref() == Some("moNetBlend_c") && record.xml_tag == "Feature"
+}
+
 pub(super) fn adds_material(record: &records::Feature) -> bool {
-    matches!(
-        record.input_class.as_deref(),
-        Some("moRevolution_c" | "moRevolutionThin_c" | "moSweep_c" | "moBlend_c" | "moNetBlend_c")
-    )
+    !boundary_surface(record)
+        && matches!(
+            record.input_class.as_deref(),
+            Some(
+                "moRevolution_c"
+                    | "moRevolutionThin_c"
+                    | "moSweep_c"
+                    | "moBlend_c"
+                    | "moNetBlend_c"
+            )
+        )
 }
 
 fn by_operand<'u>(

@@ -17,7 +17,7 @@ use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::queries::state_view::StateBodies;
 use cadmpeg_ir::topology::{Body, BodyKind, Face, Unstated};
 
-use super::super::ops::UNREAD_BOOLEAN;
+use super::super::ops::{BOOLEAN_FIELD, OWN_BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 pub(in crate::design_v11) struct Settled<'a> {
     pub(in crate::design_v11) scope: &'a ProductDefinitionId,
@@ -77,46 +77,48 @@ pub(in crate::design_v11) fn settle(
     stated
 }
 
-/// Makes a body of its own of each thicken that joins a solid where the stored state before it holds
-/// none, and gives these thickens.
-pub(in crate::design_v11) fn separate_thickens(
+/// Makes a body of its own of each feature that joins a solid where the stored state before it holds
+/// none, and gives these features, each with the field of its Boolean.
+pub(in crate::design_v11) fn separate_joins(
     features: &mut [Feature],
     states: &Settled<'_>,
     limits: &ResourceLimits,
     bodies: &[Body],
-) -> Vec<FeatureId> {
+) -> Vec<(FeatureId, &'static str)> {
     let after = states_after(states, limits);
     let stored = states.evaluations.iter();
     let stored = stored.filter_map(|evaluation| evaluation.content.as_ref());
     let stored = stored.flat_map(|content| &content.delta.records.bodies);
     let solids = bodies.iter().chain(stored);
-    let solids = solids.filter(|body| body.kind == BodyKind::Solid);
+    let solids = solids.filter(|body| matches!(body.kind, BodyKind::Solid | BodyKind::General));
     let solids = solids.map(|body| body.id.as_str()).collect::<HashSet<_>>();
     let mut separate = Vec::new();
-    for (index, feature) in features.iter().enumerate() {
-        let FeatureOperation::Thicken(thicken) = &feature.definition.operation else {
+    for index in 0..features.len() {
+        let before = state_before(&features[..index], &after);
+        if !before.is_some_and(|before| before.bodies.iter().all(|body| !solids.contains(body))) {
             continue;
+        }
+        let feature = &mut features[index];
+        let (boolean, field) =
+            if let FeatureOperation::Thicken(thicken) = &mut feature.definition.operation {
+                (thicken.boolean.as_mut(), OWN_BOOLEAN_FIELD)
+            } else {
+                let output = feature.definition.operation.solid_output_mut();
+                (
+                    output.and_then(|output| output.boolean.as_mut()),
+                    BOOLEAN_FIELD,
+                )
+            };
+        let joins = |boolean: &&mut Boolean| {
+            let join = BooleanOp::Join;
+            matches!(boolean, Boolean::Apply { op, .. } if *op == join)
         };
-        let joins = matches!(
-            thicken.boolean,
-            Some(Boolean::Apply {
-                op: BooleanOp::Join,
-                ..
-            })
-        );
-        let before = state_before(&features[..index], &after).filter(|_| joins);
-        if before.is_some_and(|before| before.bodies.iter().all(|body| !solids.contains(body))) {
-            separate.push(index);
+        if let Some(boolean) = boolean.filter(joins) {
+            *boolean = Boolean::NewBody;
+            separate.push((feature.id.clone(), field));
         }
     }
-    let separate = separate.into_iter().map(|index| {
-        let feature = &mut features[index];
-        if let FeatureOperation::Thicken(thicken) = &mut feature.definition.operation {
-            thicken.boolean = Some(Boolean::NewBody);
-        }
-        feature.id.clone()
-    });
-    separate.collect()
+    separate
 }
 
 /// The stored state after the last of the features `earlier` that changes a state.

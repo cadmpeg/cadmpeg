@@ -984,15 +984,13 @@ pub(crate) fn project(
                         .map(|feature| (feature, ops::BOOLEAN_FIELD)),
                 );
             }
-            let separate = states::booleans::separate_thickens(
+            let separate = states::booleans::separate_joins(
                 &mut timeline.features,
                 &stored,
                 &ctx.policy().limits,
                 &ir.geometry.bodies,
             );
-            let separate = separate.into_iter();
-            inferred
-                .extend(separate.map(|feature| (feature, "definition.operation.value.boolean")));
+            inferred.extend(separate);
             (states, between)
         } else {
             (

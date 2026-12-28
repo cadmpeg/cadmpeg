@@ -171,6 +171,7 @@ impl Reader<'_> {
     fn swept(&mut self, joins: bool) -> SolidOutput {
         let class = self.record.input_class.as_deref().unwrap_or_default();
         let sheet = class.contains("RefSurface")
+            || super::boundary_surface(self.record)
             || matches_alnum_ascii(&self.record.kind, b"surfacesweep")
             || matches_alnum_ascii(&self.record.kind, b"surfaceloft");
         let op = if class.contains("Cut") {
@@ -239,7 +240,7 @@ impl Reader<'_> {
 }
 
 pub(in crate::design_v11) const BOOLEAN_FIELD: &str = "definition.operation.value.output.boolean";
-pub(super) const OWN_BOOLEAN_FIELD: &str = "definition.operation.value.boolean";
+pub(in crate::design_v11) const OWN_BOOLEAN_FIELD: &str = "definition.operation.value.boolean";
 
 pub(in crate::design_v11) const UNREAD_BOOLEAN: &str = "how the result combines with the bodies";
 
