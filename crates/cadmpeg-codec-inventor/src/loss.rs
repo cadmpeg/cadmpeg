@@ -66,6 +66,7 @@ pub(crate) enum InventorLossCode {
     SketchCurveNative,
     SketchMemberNative,
     SketchTextMemberNative,
+    SketchTextStyleNative,
     SketchBoxMemberNative,
     SketchGroupMemberNative,
     SketchBoxRoleMismatch,
@@ -428,6 +429,7 @@ impl InventorLossCode {
             Self::SketchCurveNative => "sketch.curve-native",
             Self::SketchMemberNative => "sketch.member-native",
             Self::SketchTextMemberNative => "sketch.text-member-native",
+            Self::SketchTextStyleNative => "sketch.text-style-native",
             Self::SketchBoxMemberNative => "sketch.box-member-native",
             Self::SketchGroupMemberNative => "sketch.group-member-native",
             Self::SketchBoxRoleMismatch => "sketch.box-role-mismatch",
@@ -983,6 +985,7 @@ impl InventorLossCode {
             | Self::SketchCurveNative
             | Self::SketchMemberNative
             | Self::SketchTextMemberNative
+            | Self::SketchTextStyleNative
             | Self::SketchBoxMemberNative
             | Self::SketchGroupMemberNative
             | Self::SketchBoxRoleMismatch
@@ -1165,6 +1168,7 @@ mod tests {
                 "sketch.curve-native",
                 "sketch.member-native",
                 "sketch.text-member-native",
+                "sketch.text-style-native",
                 "sketch.box-member-native",
                 "sketch.group-member-native",
                 "sketch.box-role-mismatch",
