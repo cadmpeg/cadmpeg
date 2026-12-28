@@ -174,7 +174,7 @@ fn fixture_native_envelope_context(
             "sldprt",
             &[],
         )?;
-        ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+        ir.source = Some(cadmpeg_ir::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(crate::dialect::SldprtDialect::classify(None)),
             std::collections::BTreeMap::default(),
         ));
@@ -238,7 +238,7 @@ fn fixture_native_envelope_context(
         .as_ref()
         .is_none_or(|source| source.format() != "sldprt")
     {
-        ir.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+        ir.source = Some(cadmpeg_ir::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(crate::dialect::SldprtDialect::classify(None)),
             std::collections::BTreeMap::default(),
         ));

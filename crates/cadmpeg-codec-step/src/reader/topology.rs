@@ -15,8 +15,10 @@ use super::{
 use cadmpeg_check::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -41,7 +43,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, PcurveUse,
     Region, Sense, Shell, Vertex,

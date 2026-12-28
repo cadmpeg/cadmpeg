@@ -7,7 +7,8 @@ use std::fmt::Display;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,

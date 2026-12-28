@@ -6,7 +6,7 @@ use super::written_and_read;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{

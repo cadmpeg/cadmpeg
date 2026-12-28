@@ -1079,7 +1079,7 @@ pub(super) fn unwritable_topology_metadata(
 }
 
 pub(super) fn validate_source_less_body_kinds(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     double_sided: impl Fn(&FaceId) -> bool,
 ) -> Result<(), CodecError> {
     let kinds = derived_body_kinds(geometry, double_sided);
@@ -1096,7 +1096,7 @@ pub(super) fn validate_source_less_body_kinds(
 
 /// A face without a loop for which `double_sided` holds does not close its body.
 pub(super) fn derived_body_kinds(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     double_sided: impl Fn(&FaceId) -> bool,
 ) -> Vec<cadmpeg_ir::topology::BodyKind> {
     let records = TopologyRecords::new(geometry);

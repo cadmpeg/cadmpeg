@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use super::{BlendEdge, BlendRails, Proof, Unproven};
+use crate::brep::Topology;
 use crate::design::ops::shared::Interpolation;
-use crate::document::Topology;
 use crate::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };

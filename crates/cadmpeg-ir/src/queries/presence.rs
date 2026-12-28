@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{decisive_path, InstanceState, Occurrence};
 use crate::design::selection::{PathStep, StepRef};
 use crate::document::CadIr;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::products::{decisive_path, InstanceState, Occurrence};
 
 /// Why an instance is out of the current product.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -201,3 +201,6 @@ impl<'ir> Presence<'ir> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

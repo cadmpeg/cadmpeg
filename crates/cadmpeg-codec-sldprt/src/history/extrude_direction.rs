@@ -6,8 +6,8 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::regions::linear_form::Side;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::planar::ray_crosses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};

@@ -15,7 +15,7 @@ use std::collections::{BTreeSet, HashSet};
 use super::super::{Arena, Located};
 use super::graph::Marks;
 use super::{Applied, State};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
 
 const fn is_geometry(arena: Arena) -> bool {

@@ -13,8 +13,9 @@ use super::loss::{ExportLossCode, ListedExportLoss};
 use super::{CadirEncoder, EncoderBackend};
 use crate::arenas::DifferingCopies;
 use crate::arenas::{Arena, Seed};
+use crate::brep::Topology;
 use crate::design::evaluation::StateDelta;
-use crate::document::{ArenaName, CadIr, ScopeViolation, Topology};
+use crate::document::{ArenaName, CadIr, ScopeViolation};
 use crate::report::loss::LossNote;
 
 pub(super) fn canonical_form(
@@ -129,13 +130,13 @@ fn stored_state(field: &'static str, id: &str) -> Seed {
 }
 
 fn stored_deltas(ir: &CadIr) -> Vec<(Seed, &StateDelta)> {
-    crate::give_up::stored(ir)
+    crate::document::stored_deltas(ir)
         .map(|(field, id, delta)| (stored_state(field, id), delta))
         .collect()
 }
 
 fn stored_deltas_mut(ir: &mut CadIr) -> Vec<(Seed, &mut Topology)> {
-    crate::give_up::stored_mut(ir)
+    crate::document::stored_deltas_mut(ir)
         .map(|(field, id, delta)| (stored_state(field, id), &mut delta.records))
         .collect()
 }

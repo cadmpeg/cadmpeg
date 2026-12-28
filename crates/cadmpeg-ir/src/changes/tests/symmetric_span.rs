@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::ResourceLimits as DecodeLimits;
 
 use super::*;
+use crate::brep::Topology;
 use crate::design::construction::{Construction, FrameValue};
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::{
@@ -19,7 +20,6 @@ use crate::design::options::{
     BodyForm, Boolean, BooleanOp, ProfileRef, SolidOutput, SymmetricMeasure,
 };
 use crate::design::selection::{PickTarget, Picked, Picks, Selection};
-use crate::document::Topology;
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::ids::{FaceId, RegionId, ShellId, SurfaceId};

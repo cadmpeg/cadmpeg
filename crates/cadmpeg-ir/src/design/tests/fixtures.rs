@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 
+use crate::brep::Topology;
 use crate::design::construction::{kinds, AxisValue, Construction, FrameAxis};
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::expr::{
@@ -22,7 +23,6 @@ use crate::design::selection::{
     PrincipalEntity, StepRef, Witness,
 };
 use crate::design::units::{Unit, UnitSymbol};
-use crate::document::Topology;
 use crate::examples::unit_cube;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::ProceduralCurve;

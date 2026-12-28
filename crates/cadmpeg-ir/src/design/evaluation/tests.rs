@@ -8,10 +8,10 @@ use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimits};
 use cadmpeg_core::serde_erase::json;
 
 use super::{BaseChain, HeldChain, HeldState, StateBase, StateContent, StateDelta};
+use crate::brep::Topology;
 use crate::design::ids::{ContainerId, EvaluationId};
 use crate::design::names::{NameEntry, NativeName, NativeNameValue};
 use crate::design::refs::{EntityRef, Position, RecordRef};
-use crate::document::Topology;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{CurveGeometry, ProceduralCurve, ProceduralSurface};
