@@ -95,6 +95,8 @@ pub(crate) struct PairedWeights {
     /// The reference table lists a face group without members after each edge
     /// group.
     pub(crate) has_empty_face_groups: bool,
+    /// The reference table does not list the weight of the second set.
+    pub(crate) is_last_weight_unlisted: bool,
 }
 
 struct Stream {
@@ -230,7 +232,8 @@ impl Stream {
                 self.append(Kind::Group, face_group, &body);
                 indexed_header(&mut self.bytes, *b"259", face_group);
             }
-            let weight = weight.map(|_| u64::from(group + 13));
+            let is_listed = ordinal == 0 || !paired.is_last_weight_unlisted;
+            let weight = weight.filter(|_| is_listed).map(|_| u64::from(group + 13));
             if !paired.is_radius_first {
                 self.references.extend(weight);
             }

@@ -2625,7 +2625,7 @@ anchor = "a zero byte at offset 27"
 
 [[record]]
 name = "fillet_set_compact_constant"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs"
 kind = "byte"
 section = "3.1"
 anchor = "`+27: edge-group reference`"
@@ -2725,7 +2725,7 @@ anchor = "`+89: four bytes`"
 
 [[record]]
 name = "fillet_set_short_constant"
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs"
 kind = "byte"
 section = "3.1"
 anchor = "`+57: Radius owner reference`"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sets of fillets and chamfers, as the records of a scope store them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::Quantity;
@@ -112,14 +112,23 @@ pub(crate) fn rounds<'a>(
         }
     }
     if rounds.iter().all(|round| {
-        round.weight.is_none()
-            && round
-                .stored
-                .is_some_and(DesignFilletSet::is_unweighted_constant)
+        round
+            .stored
+            .is_some_and(DesignFilletSet::is_unweighted_constant)
     }) {
-        let weights = records.ordered(&["TangencyWeight"], Quantity::REAL);
-        if weights.len() == rounds.len() {
-            let mut order = (0..rounds.len()).collect::<Vec<_>>();
+        let paired = rounds
+            .iter()
+            .filter_map(|round| records.scalar_record(round.weight?))
+            .collect::<HashSet<_>>();
+        let mut weights = records.ordered(&["TangencyWeight"], Quantity::REAL);
+        weights.retain(|weight| {
+            let record = records.scalar_record(*weight);
+            record.is_none_or(|record| !paired.contains(&record))
+        });
+        let mut order = (0..rounds.len())
+            .filter(|index| rounds[*index].weight.is_none())
+            .collect::<Vec<_>>();
+        if weights.len() == order.len() {
             order.sort_by_key(|index| {
                 rounds[*index]
                     .group
@@ -172,10 +181,14 @@ fn table_sets<'a>(records: &impl Records<'a>) -> Vec<TableSet<'a, u32>> {
         owners.collect::<HashSet<_>>()
     };
     let groups = records.groups();
+    let groups = groups
+        .into_iter()
+        .map(|group| (group.record_index, group))
+        .collect::<HashMap<_, _>>();
     let weights = owners(&["TangencyWeight"], Quantity::REAL);
     let radii = owners(&["Radius", "radius"], Quantity::LENGTH);
     let entries = records.reference_table().into_iter().filter_map(|record| {
-        if let Some(group) = groups.iter().find(|group| group.record_index == record) {
+        if let Some(group) = groups.get(&record) {
             return Some(TableEntry::Group(*group));
         }
         records.scalar_record(Scalar::Owner(record))?;

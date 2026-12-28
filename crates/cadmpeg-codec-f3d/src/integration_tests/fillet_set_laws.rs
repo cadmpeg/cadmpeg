@@ -235,6 +235,7 @@ fn the_reference_table_gives_a_set_the_weight_that_it_does_not_name() {
             is_radius_first: false,
             is_crossed: false,
             has_empty_face_groups: false,
+            is_last_weight_unlisted: false,
         };
         let bytes = f3d_with_paired_fillet_weights(&synthetic_geometry_smbh(), paired);
         let (ir, sets, losses) = read(&bytes);
@@ -265,6 +266,7 @@ fn a_weight_that_the_reference_table_does_not_pair_is_charged() {
             is_radius_first,
             is_crossed,
             has_empty_face_groups: false,
+            is_last_weight_unlisted: false,
         };
         let bytes = f3d_with_paired_fillet_weights(&synthetic_geometry_smbh(), paired);
         let (ir, sets, losses) = read(&bytes);
@@ -279,6 +281,27 @@ fn a_weight_that_the_reference_table_does_not_pair_is_charged() {
 }
 
 #[test]
+fn a_set_that_the_reference_table_does_not_pair_takes_the_remaining_weight() {
+    let paired = PairedWeights {
+        layouts: [4, 4],
+        weights: [Some(0.9), Some(1.1)],
+        is_radius_first: false,
+        is_crossed: false,
+        has_empty_face_groups: false,
+        is_last_weight_unlisted: true,
+    };
+    let bytes = f3d_with_paired_fillet_weights(&synthetic_geometry_smbh(), paired);
+    let (ir, sets, losses) = read(&bytes);
+    let weights = sets
+        .iter()
+        .map(|set| scalar(&ir, &set["section"]["weight"]))
+        .collect::<Vec<_>>();
+    assert_eq!(weights, [0.9, 1.1]);
+    let code = F3dLossCode::FeatureFilletSetInputUnresolved.kind();
+    assert!(losses.iter().any(|loss| loss.code == code));
+}
+
+#[test]
 fn a_face_group_without_members_gives_no_set() {
     let paired = PairedWeights {
         layouts: [4, 4],
@@ -286,6 +309,7 @@ fn a_face_group_without_members_gives_no_set() {
         is_radius_first: false,
         is_crossed: false,
         has_empty_face_groups: true,
+        is_last_weight_unlisted: false,
     };
     let bytes = f3d_with_paired_fillet_weights(&synthetic_geometry_smbh(), paired);
     let (ir, sets, _) = read(&bytes);

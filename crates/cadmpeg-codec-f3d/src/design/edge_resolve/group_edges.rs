@@ -128,6 +128,7 @@ struct Index<'a> {
     groups: ScopeGroups<'a>,
     radius_groups: HashMap<ScopeKey<'a>, Vec<&'a DesignFilletRadiusGroup>>,
     owners: HashMap<ScopeKey<'a>, Vec<&'a DesignParameterOwner>>,
+    owner_records: HashSet<(ScopeKey<'a>, u32)>,
     operands: Operands<'a, DesignEdgeOperand>,
     identities: Operands<'a, DesignEdgeIdentityOperand>,
     vertices: Operands<'a, DesignEdgeTreatmentVertexOperand>,
@@ -141,6 +142,7 @@ impl<'a> Index<'a> {
             groups: ScopeGroups::of(sources.groups),
             radius_groups: HashMap::new(),
             owners: HashMap::new(),
+            owner_records: HashSet::new(),
             operands: Operands::of(sources.operands),
             identities: Operands::of(sources.identities),
             vertices: Operands::of(sources.vertices),
@@ -153,6 +155,7 @@ impl<'a> Index<'a> {
         for owner in sources.owners {
             let key = (native_stream(owner.id()), owner.scope_record_index());
             index.owners.entry(key).or_default().push(owner);
+            index.owner_records.insert((key, owner.record_index()));
         }
         for parameter in sources.parameters {
             let key = (native_stream(&parameter.id), parameter.record_index);
@@ -228,11 +231,10 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
 
     fn scalar_record(&self, scalar: Scalar<'a>) -> Option<u32> {
         match scalar {
-            Scalar::Owner(record) => self
-                .owners()
-                .iter()
-                .any(|owner| owner.record_index() == record)
-                .then_some(record),
+            Scalar::Owner(record) => {
+                let owned = self.index.owner_records.contains(&(self.key(), record));
+                owned.then_some(record)
+            }
             Scalar::Lane { record, .. } => Some(record),
             Scalar::Parameter(_) => None,
         }
