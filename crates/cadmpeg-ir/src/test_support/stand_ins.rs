@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Builders that the tests of `document::read::stand_ins` in
+//! Builders that the tests of `read::stand_ins` in
 //! cadmpeg-ir and cadmpeg-check share.
 
 use crate::design::configuration::{Arrangement, ArrangementKind, Overrides};

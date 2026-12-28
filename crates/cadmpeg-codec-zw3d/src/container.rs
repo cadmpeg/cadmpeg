@@ -41,7 +41,7 @@ pub(crate) const LINE5_NL: usize = 0x2FF;
 /// Known internal ASCII marker tokens scanned in ZW3D bodies.
 pub(crate) const KNOWN_MARKERS: &[&str] = &["CGAT", "DMAT", "PMIDMAT", "WINDOWSNT", "ZWSOFT"];
 
-const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::PNG_MAGIC as PNG_SIG;
 const BMP_MIN_FILE_LEN: usize = 54;
 
 /// Maximum prefix bytes inspected for marker confirmation during `detect()`.
@@ -497,7 +497,7 @@ fn find_embedded_previews(body: &[u8], body_base_offset: u64) -> Vec<EmbeddedPre
     let mut previews = Vec::new();
     let mut pos = 0;
     while pos + 2 <= body.len() && previews.len() < MAX_PREVIEW_ENTRIES {
-        if body[pos..].starts_with(PNG_SIG) {
+        if body[pos..].starts_with(&PNG_SIG) {
             if let Some((len, width, height)) = parse_png(&body[pos..]) {
                 previews.push(EmbeddedPreview {
                     format: "png",
@@ -528,7 +528,7 @@ fn find_embedded_previews(body: &[u8], body_base_offset: u64) -> Vec<EmbeddedPre
 }
 
 fn parse_png(bytes: &[u8]) -> Option<(usize, u32, u32)> {
-    if bytes.len() < PNG_SIG.len() + 25 || !bytes.starts_with(PNG_SIG) {
+    if bytes.len() < PNG_SIG.len() + 25 || !bytes.starts_with(&PNG_SIG) {
         return None;
     }
     let mut pos = PNG_SIG.len();

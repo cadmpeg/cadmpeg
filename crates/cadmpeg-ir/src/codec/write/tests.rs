@@ -174,7 +174,7 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
     value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .expect("the read keeps the scope as written")
     .without_sidecar();

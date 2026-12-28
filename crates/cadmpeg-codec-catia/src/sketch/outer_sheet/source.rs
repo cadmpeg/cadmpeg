@@ -609,17 +609,9 @@ fn valid_components(
     let coordinate_tolerance = CONTOUR_TOLERANCE * scale;
     let area_tolerance = coordinate_tolerance * scale;
     for (outer, component) in components.iter().enumerate() {
-        let area = component
-            .iter()
-            .zip(component.iter().cycle().skip(1))
-            .take(component.len())
-            .map(|(a, b)| {
-                let a = vertex(a);
-                let b = vertex(b);
-                a.u * b.v - a.v * b.u
-            })
-            .sum::<f64>();
-        if !area.is_finite() || area.abs() <= area_tolerance {
+        if cadmpeg_ir::math::planar::polygon_area_twice(&polygons[outer])
+            .is_none_or(|area| area.get().abs() <= area_tolerance)
+        {
             return Ok(false);
         }
         for (left, a) in component.iter().enumerate() {

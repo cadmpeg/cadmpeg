@@ -83,7 +83,7 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
                     ) && curve
                         .id
                         .as_str()
-                        .starts_with("sldprt:brep:curve#sphere-seam-face:")
+                        .starts_with(crate::writer::DERIVED_SEAM_CURVE_PREFIX)
                 })
                 .count(),
             SldprtLossCode::WriterSphereSeamCurvesOmitted,

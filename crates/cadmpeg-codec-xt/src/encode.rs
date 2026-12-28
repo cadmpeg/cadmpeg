@@ -26,7 +26,7 @@ use cadmpeg_parasolid::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::xt::encode::{
     exact_edge_pcurve_uses, mesh_bodies, part_structure, stated_tessellations, writable_model,
     CarrierFamily, EmitterProfile, MeshBodies, OccurrenceAssumption, OccurrenceOmission,
-    OmissionReason, OpaqueOmission, PartStructure, RestatedBodyKind, SchemaDiscriminant,
+    OmissionReason, OpaqueOmission, PartStructure, RestatedBodyKind,
 };
 use cadmpeg_parasolid::xt::file::{self, PreambleEntry};
 
@@ -43,18 +43,14 @@ const BODY_LINEAR_RESOLUTION: f64 = 1.0e-8;
 
 fn emitter_profile() -> EmitterProfile<'static> {
     EmitterProfile {
-        schema: SchemaDiscriminant::SchSw33103,
         length_scale: 0.001,
         body_resolution_size: BODY_RESOLUTION_SIZE,
         body_linear_resolution: BODY_LINEAR_RESOLUTION,
-        first_use_marker: Some(0xff),
-        terminator: None,
         refused_body_kinds: &[],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
         inherited_face_colours: true,
         product_label: "XT",
-        derived_seam_curve_prefix: None,
         line_edge_trims: true,
         exact_edge_pcurves: false,
     }
@@ -255,9 +251,10 @@ pub(crate) fn encode(
     }
     if let Some(first) = writable.dropped_edge_intervals.first() {
         losses.push(XtLossCode::WriterEdgeIntervalDropped.note(format!(
-            "the transmit stream states the procedural carrier of {} edge(s) as its solved \
-             cache, on which the edge interval leaves the knot domain or misses the edge \
-             vertices; the interval does not read back, first {first}",
+            "the transmit stream omits the interval of {} bounded edge(s), either because a \
+             procedural carrier was reduced to its solved cache where the interval leaves the \
+             knot domain or misses the vertices, or because a polyline edge states no \
+             TRIMMED_CURVE, first {first}",
             writable.dropped_edge_intervals.len()
         )));
     }
