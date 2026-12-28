@@ -4391,10 +4391,12 @@ pub(crate) fn stage_brep(
             ))
         }?;
         let curve = c3.get(&resolved.edges[index].curve);
-        let range = curve.map_or_else(
-            || edge.proxy_domain.0.get(),
-            |curve| spline_range(edge.proxy_domain, &curve.arcs),
-        );
+        let range = interval_is_stated(edge.proxy_domain).then(|| {
+            curve.map_or_else(
+                || edge.proxy_domain.0.get(),
+                |curve| spline_range(edge.proxy_domain, &curve.arcs),
+            )
+        });
         let vertices = edge_vertices(edge, &resolved.edges[index]);
         staged.draft.geometry_mut().edges.push(Edge {
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
@@ -4404,11 +4406,8 @@ pub(crate) fn stage_brep(
             tolerance: scaled_tolerance(resolved.edges[index].tolerance, scale)?,
             ..Edge::new(
                 id.clone(),
-                cadmpeg_ir::topology::EdgeCarrier::new(
-                    curve.map(|curve| curve.id.clone()),
-                    Some(range),
-                )
-                .map_err(crate::geometry_error::GeometryError::unpositioned)?,
+                cadmpeg_ir::topology::EdgeCarrier::new(curve.map(|curve| curve.id.clone()), range)
+                    .map_err(crate::geometry_error::GeometryError::unpositioned)?,
             )
         });
         edge_ids.push(id);
@@ -4536,16 +4535,15 @@ pub(crate) fn stage_brep(
             written_trims[*trim_index] = true;
             let mut pcurves = Vec::new();
             if let Some((pcurve, range)) = pcurve {
-                pcurves.push(
-                    cadmpeg_ir::topology::PcurveUse::over(
-                        pcurve,
-                        range,
-                        trim.proxy_reversed != face_reversed,
-                    )
-                    .map_err(|error| {
-                        crate::geometry_error::error(trim.source_range.start, error.to_string())
-                    })?,
-                );
+                let against = trim.proxy_reversed != face_reversed;
+                let use_ = match range {
+                    Some(range) => cadmpeg_ir::topology::PcurveUse::over(pcurve, range, against)
+                        .map_err(|error| {
+                            crate::geometry_error::error(trim.source_range.start, error.to_string())
+                        })?,
+                    None => cadmpeg_ir::topology::PcurveUse::new(pcurve),
+                };
+                pcurves.push(use_);
             }
             staged.draft.geometry_mut().coedges.push(Coedge {
                 pcurves,
@@ -4837,6 +4835,18 @@ fn spline_range(domain: crate::settings::Interval, arcs: &CoordinateArcs) -> [f6
         .map(|parameter| arcs.spline_parameter(parameter))
 }
 
+fn interval_is_stated(domain: crate::settings::Interval) -> bool {
+    !domain.0.get().into_iter().any(crate::wire::is_unset)
+}
+
+fn spline_domain(curve: &PcurveNurbs) -> Option<[f64; 2]> {
+    let knots = curve.knots().as_slice();
+    let degree = usize::try_from(curve.degree()).ok()?;
+    let start = *knots.get(degree)?;
+    let end = *knots.get(curve.pole_rows().count())?;
+    (start < end).then_some([start, end])
+}
+
 fn edge_vertices(
     edge: &crate::brep::RawBrepEdge,
     resolved: &crate::brep::ResolvedEdge,
@@ -4929,7 +4939,7 @@ fn stage_curve_tree(
 
 struct DecodedPcurves {
     /// The pcurve of each trim, and the part of it that the trim uses.
-    ids: HashMap<usize, (cadmpeg_ir::ids::PcurveId, [f64; 2])>,
+    ids: HashMap<usize, (cadmpeg_ir::ids::PcurveId, Option<[f64; 2]>)>,
     values: Vec<Pcurve>,
     warnings: Diagnostics,
 }
@@ -5010,7 +5020,8 @@ fn decode_pcurves(
         let Some((nurbs, arcs)) = nurbs else {
             continue;
         };
-        let range = spline_range(trim.proxy_domain, arcs);
+        let stated =
+            interval_is_stated(trim.proxy_domain).then(|| spline_range(trim.proxy_domain, arcs));
         let surface = resolved
             .loops
             .get(trim_refs.loop_index)
@@ -5072,10 +5083,13 @@ fn decode_pcurves(
                 continue;
             }
         };
+        let chart_range = stated
+            .or_else(|| spline_domain(&nurbs))
+            .unwrap_or([0.0, 1.0]);
         let nurbs = match surface {
             Some(surface) => surface
                 .chart
-                .restate(ctx, nurbs, range)
+                .restate(ctx, nurbs, chart_range)
                 .map_err(cadmpeg_core::CodecError::from)?,
             None => Some(nurbs),
         };
@@ -5091,12 +5105,12 @@ fn decode_pcurves(
             geometry: PcurveGeometry::Nurbs { nurbs },
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 Some(trim.proxy_reversed),
-                cadmpeg_ir::units::FiniteVector::new(range),
+                stated.and_then(cadmpeg_ir::units::FiniteVector::new),
                 trim_refs.parameter_tolerance.fit(),
             ),
         });
 
-        ids.insert(index, (id, range));
+        ids.insert(index, (id, stated));
     }
     Ok(DecodedPcurves {
         ids,
