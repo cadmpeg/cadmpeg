@@ -460,10 +460,106 @@ mod tests {
     use crate::display_mesh::TopologyIndex;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::eval::nurbs_surface_partials;
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::{
+        ExtrusionSurfaceConstruction, OffsetSurfaceConstruction, RevolutionSurfaceConstruction,
+    };
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+        Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+
+    fn surface_id(ordinal: usize) -> SurfaceId {
+        SurfaceId::mint(format!("catia:test:surface#{ordinal}")).expect("surface")
+    }
+
+    fn construction_id(ordinal: usize) -> ProceduralSurfaceId {
+        ProceduralSurfaceId::mint(format!("catia:test:construction#{ordinal}"))
+            .expect("construction")
+    }
+
+    fn curve_id() -> CurveId {
+        CurveId::mint("catia:test:curve#0").expect("curve")
+    }
+
+    fn plane() -> SolvedSurfaceGeometry {
+        SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("plane"),
+        )
+    }
+
+    fn cylinder(radius: f64) -> SolvedSurfaceGeometry {
+        SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .expect("cylinder"),
+        )
+    }
+
+    fn push_solved(ir: &mut CadIr, ordinal: usize, solved: SolvedSurfaceGeometry) {
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id(ordinal),
+            SurfaceGeometry::Solved(solved),
+        ));
+    }
+
+    fn push_procedural(ir: &mut CadIr, ordinal: usize, definition: ProceduralSurfaceDefinition) {
+        let construction = construction_id(ordinal);
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id(ordinal),
+            SurfaceGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            },
+        ));
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction,
+            definition,
+            None,
+        ));
+    }
+
+    fn push_curve(ir: &mut CadIr, profile: SolvedCurveGeometry) -> CurveId {
+        let id = curve_id();
+        ir.geometry
+            .curves
+            .push(Curve::new(id.clone(), CurveGeometry::Solved(profile)));
+        id
+    }
+
+    fn offset_of(support: usize, distance: f64) -> ProceduralSurfaceDefinition {
+        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+            surface_id(support),
+            FiniteReal::new(distance).expect("distance"),
+        ))
+    }
+
+    fn held(ir: &CadIr, surface: usize, point: Point3) -> bool {
+        let topology = TopologyIndex::new(ir);
+        crate::test_support::with_service_context(|ctx| {
+            let carrier = FaceCarrier::new(ctx, &topology, &ir.geometry.surfaces[surface].geometry)
+                .expect("carrier");
+            assert!(carrier.is_known());
+            carrier
+                .holds(ctx, point, 1.0e-6, &mut None)
+                .expect("search")
+        })
+    }
 
     fn square() -> NurbsSurface {
         let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
@@ -661,5 +757,159 @@ mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn carrier_recognizes_an_offset_of_a_plane() {
+        let mut ir = CadIr::empty();
+        push_solved(&mut ir, 0, plane());
+        push_procedural(&mut ir, 1, offset_of(0, 2.0));
+        assert!(held(&ir, 1, Point3::new(1.0, 2.0, 2.0)));
+        assert!(!held(&ir, 1, Point3::new(1.0, 2.0, 0.0)));
+    }
+
+    #[test]
+    fn carrier_recognizes_an_offset_of_a_cylinder() {
+        let mut ir = CadIr::empty();
+        push_solved(&mut ir, 0, cylinder(5.0));
+        push_procedural(&mut ir, 1, offset_of(0, 2.0));
+        let at = |radius: f64| Point3::new(radius, 0.0, 3.0);
+        assert!(held(&ir, 1, at(7.0)));
+        assert!(!held(&ir, 1, at(5.0)));
+        assert!(!held(&ir, 1, at(3.0)));
+    }
+
+    #[test]
+    fn carrier_recognizes_stacked_plane_offsets() {
+        let mut ir = CadIr::empty();
+        push_solved(&mut ir, 0, plane());
+        push_procedural(&mut ir, 1, offset_of(0, 3.0));
+        push_procedural(&mut ir, 2, offset_of(1, -1.0));
+        assert!(held(&ir, 2, Point3::new(1.0, 2.0, 2.0)));
+        assert!(!held(&ir, 2, Point3::new(1.0, 2.0, 0.0)));
+    }
+
+    #[test]
+    fn carrier_recognizes_an_extrusion() {
+        let mut ir = CadIr::empty();
+        let circle = CircleCurve::try_new(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("circle");
+        let directrix = push_curve(&mut ir, SolvedCurveGeometry::Circle(circle));
+        let direction = FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction");
+        push_procedural(
+            &mut ir,
+            0,
+            ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+                directrix, None, direction, None, None,
+            )),
+        );
+        let (sine, cosine) = 1.234_f64.sin_cos();
+        let at = |radius: f64| Point3::new(1.0 + radius * cosine, 2.0 + radius * sine, -40.0);
+        assert!(held(&ir, 0, at(2.0)));
+        assert!(!held(&ir, 0, at(2.001)));
+        assert!(!held(&ir, 0, at(1.999)));
+    }
+
+    #[test]
+    fn carrier_recognizes_a_revolution() {
+        let profile = NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(4.0, 0.0, 1.0),
+                Point3::new(2.0, 0.0, 2.0),
+            ],
+            None,
+            false,
+        )
+        .expect("profile");
+        let mut ir = CadIr::empty();
+        let directrix = push_curve(&mut ir, SolvedCurveGeometry::Nurbs(profile));
+        let revolution = RevolutionSurfaceConstruction::try_new(
+            directrix,
+            (FinitePoint3::ZERO, UnitVector3::Z_AXIS),
+            [0.0, std::f64::consts::TAU],
+            None,
+            None,
+            false,
+            None,
+        )
+        .expect("revolution");
+        push_procedural(
+            &mut ir,
+            0,
+            ProceduralSurfaceDefinition::Revolution(revolution),
+        );
+        let t = 0.3;
+        let radius = 2.0 + 4.0 * t * (1.0 - t);
+        let (sine, cosine) = 2.5_f64.sin_cos();
+        let at = |radius: f64| Point3::new(radius * cosine, radius * sine, 2.0 * t);
+        assert!(held(&ir, 0, at(radius)));
+        assert!(!held(&ir, 0, at(radius + 0.01)));
+    }
+
+    #[test]
+    fn carrier_recognizes_an_offset_of_an_extrusion() {
+        let line = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 10.0, 10.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("directrix");
+        let mut ir = CadIr::empty();
+        let directrix = push_curve(&mut ir, SolvedCurveGeometry::Nurbs(line));
+        let direction = FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("direction");
+        push_procedural(
+            &mut ir,
+            0,
+            ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+                directrix, None, direction, None, None,
+            )),
+        );
+        push_procedural(&mut ir, 1, offset_of(0, 2.0));
+        assert!(held(&ir, 1, Point3::new(4.0, 3.0, 2.0)));
+        assert!(!held(&ir, 1, Point3::new(4.0, 3.0, 0.0)));
+        assert!(!held(&ir, 1, Point3::new(4.0, 3.0, -2.0)));
+    }
+
+    #[test]
+    fn carrier_recognizes_an_offset_of_a_revolution() {
+        let line = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(5.0, 0.0, 0.0), Point3::new(5.0, 0.0, 10.0)],
+            None,
+            false,
+        )
+        .expect("directrix");
+        let mut ir = CadIr::empty();
+        let directrix = push_curve(&mut ir, SolvedCurveGeometry::Nurbs(line));
+        let revolution = RevolutionSurfaceConstruction::try_new(
+            directrix,
+            (FinitePoint3::ZERO, UnitVector3::Z_AXIS),
+            [0.0, std::f64::consts::TAU],
+            None,
+            None,
+            false,
+            None,
+        )
+        .expect("revolution");
+        push_procedural(
+            &mut ir,
+            0,
+            ProceduralSurfaceDefinition::Revolution(revolution),
+        );
+        push_procedural(&mut ir, 1, offset_of(0, 2.0));
+        assert!(held(&ir, 1, Point3::new(7.0, 0.0, 4.0)));
+        assert!(!held(&ir, 1, Point3::new(5.0, 0.0, 4.0)));
+        assert!(!held(&ir, 1, Point3::new(3.0, 0.0, 4.0)));
     }
 }
