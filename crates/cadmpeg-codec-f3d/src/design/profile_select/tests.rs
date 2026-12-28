@@ -16,7 +16,7 @@ use crate::design::sketches::{
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
 };
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
-use cadmpeg_f3d_native::ids::{neutral_sketch_curve_id, neutral_spatial_sketch_curve_id};
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::{
     sketch_geometry::SketchCurveIdentity,
     sketch_placement::DesignSketchPlacement,
@@ -209,7 +209,7 @@ fn spatial_line(
     end: Point3,
 ) -> SpatialSketchEntity {
     SpatialSketchEntity::new(
-        neutral_spatial_sketch_curve_id(sketch, primary_id, 0),
+        neutral_sketch_curve_id(sketch, primary_id, 0),
         sketch.clone(),
         SpatialSketchGeometry::line(start, end).unwrap(),
     )
@@ -226,7 +226,7 @@ fn spatial_profile(
         primary_ids
             .iter()
             .map(|primary_id| SpatialSketchEntityUse {
-                entity: neutral_spatial_sketch_curve_id(sketch, *primary_id, 0),
+                entity: neutral_sketch_curve_id(sketch, *primary_id, 0),
                 reversed: false,
             })
             .collect(),
@@ -413,7 +413,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
         stream_sketch_curve(31, 200, 0),
         stream_sketch_curve(32, 201, 0),
     ];
-    let entity_id = |primary| neutral_spatial_sketch_curve_id(&sketch_id, primary, 0);
+    let entity_id = |primary| neutral_sketch_curve_id(&sketch_id, primary, 0);
     let circle = |primary, radius, normal| {
         SpatialSketchEntity::new(
             entity_id(primary),
