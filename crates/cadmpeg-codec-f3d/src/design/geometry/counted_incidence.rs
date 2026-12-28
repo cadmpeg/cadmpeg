@@ -603,11 +603,10 @@ fn collect_contact_cuts(
 /// The point where the infinite line through a segment touches the circle of
 /// an open arc within `tolerance`.
 fn open_arc_touch(left: &PlanarSegment, right: &PlanarSegment, tolerance: f64) -> Option<Point2> {
-    let (line, arc) = match (left, right) {
-        (line @ PlanarSegment::Line { .. }, arc) | (arc, line @ PlanarSegment::Line { .. }) => {
-            (line, arc)
-        }
-        _ => return None,
+    let ((line @ PlanarSegment::Line { .. }, arc) | (arc, line @ PlanarSegment::Line { .. })) =
+        (left, right)
+    else {
+        return None;
     };
     let PlanarSegment::Arc { center, radius, .. } = arc else {
         return None;
