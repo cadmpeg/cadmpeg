@@ -832,7 +832,8 @@ fn a_record_of_another_stream_does_not_cover_a_given_up_record() {
 #[test]
 fn truncated_late_user_table_preserves_earlier_objects_table() {
     let archive = ArchiveVersion::V5;
-    let object = object_record_with_payload(archive, 8, POINT_CLASS, &point_payload());
+    let object =
+        object_record_with_payload(archive, 8, POINT_CLASS, &point_payload([1.0, 2.0, 3.0]));
     let mut bytes = header("50");
     bytes.extend(table(archive, 0x1000_0014, &[]));
     bytes.extend(table(archive, 0x1000_0015, &[]));

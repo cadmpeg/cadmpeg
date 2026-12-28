@@ -694,7 +694,7 @@ fn free_carrier_fallback_keeps_procedural_surface_link_and_exactness() {
             None,
         )
         .expect("valid extrusion construction");
-    let procedure = cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurface::new(
+    let procedure = cadmpeg_ir::ProceduralSurface::new(
         proc_id.clone(),
         cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
             construction,
@@ -708,7 +708,7 @@ fn free_carrier_fallback_keeps_procedural_surface_link_and_exactness() {
         .expect("attach procedural surface");
     staged
         .draft
-        .exactness(&proc_id, cadmpeg_ir::annotations::Exactness::Derived);
+        .exactness(&proc_id, cadmpeg_ir::Exactness::Derived);
     staged.draft.geometry_mut().bodies.push(Body::new(
         "rhino:object:body#x".try_into().expect("valid identity"),
         BodyKind::Sheet,
@@ -737,6 +737,6 @@ fn free_carrier_fallback_keeps_procedural_surface_link_and_exactness() {
             .exactness()
             .get(proc_id.as_str())
             .map(cadmpeg_ir::annotations::ExactnessNote::entity),
-        Some(cadmpeg_ir::annotations::Exactness::Derived)
+        Some(cadmpeg_ir::Exactness::Derived)
     );
 }
