@@ -305,7 +305,8 @@ pub struct DesignComponentInsertConstruction {
     /// pose than the scope: the occurrence moved after the insertion.
     pub carrier_moved: bool,
     /// Whether the occurrence key yields to an equal key of another record. The
-    /// key of an attributed carrier that gives the role does not yield.
+    /// key of an attributed carrier that is read with a 272-, 276-, 400- or
+    /// 404-byte frame does not yield.
     pub key_yields: bool,
     /// Explicit scope-local placement and its optional repeated carrier location.
     /// Absence is the encoded identity form.

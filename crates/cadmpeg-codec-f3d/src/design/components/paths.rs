@@ -511,7 +511,7 @@ mod tests {
                 json::from_value(cadmpeg_core::json!({
                     "relation_record_index": 8, "carrier_record_index": 7,
                     "neutron_role": role, "neutron_role_offset": 259,
-                    "occurrence_key": key, "occurrence_key_offset": 40,
+                    "occurrence_key": key, "occurrence_key_offset": 40, "key_yields": true,
                     "transform": cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
                 }))
                 .unwrap(),

@@ -97,3 +97,24 @@ fn two_matching_insert_references_return_ambiguous() {
         super::super::InsertReferenceMatch::Ambiguous(_)
     ));
 }
+
+#[test]
+fn the_key_of_an_attributed_carrier_yields_only_outside_the_four_construction_frames() {
+    use crate::test_support::component_insert_frames::Form;
+    let mut carrier = super::compact_generation::carrier(ROLE, true, Some(TRANSFORM));
+    carrier[7..15].copy_from_slice(&10_u64.to_le_bytes());
+    let read_as_404 = Form {
+        tail: 78,
+        ..SHIFTED_MATRIX
+    };
+    for (relation_length, form, frame_length, yields) in [
+        (58, read_as_404, 394, false),
+        (57, SHIFTED_MATRIX, 403, true),
+    ] {
+        let (bytes, scope, _) = fixture(&carrier, relation_length, form);
+        let (construction, entry) = tail_form(&bytes, &scope).expect("tail form");
+        assert_eq!(entry.frame_length, frame_length);
+        assert!(construction.occurrence_key.is_some());
+        assert_eq!(construction.key_yields, yields);
+    }
+}

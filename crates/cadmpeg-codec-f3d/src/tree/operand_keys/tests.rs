@@ -126,33 +126,37 @@ fn reference(own: Option<&str>) -> XrefReference {
 fn a_yielding_key_gives_way_to_each_other_placed_record_of_its_document() {
     let placed = |name: &str| {
         let mut placed = occurrence(name);
-        placed.native_ref = Some(cadmpeg_ir::ids::Identity::new(format!("f3d:{name}")).unwrap());
+        placed.native_ref =
+            Some(cadmpeg_ir::ids::Identity::new(format!("f3d:record:key#{name}")).unwrap());
         placed
     };
     let stream = Some(STREAM);
     let rows = [
-        ("f3d:local", (stream, "KEY")),
-        ("f3d:insert", (stream, "key")),
-        ("f3d:beside", (Some("f3d:Other/BulkStream.dat"), "key")),
+        ("f3d:record:key#local", (stream, "KEY")),
+        ("f3d:record:key#insert", (stream, "key")),
         (
-            "f3d:member",
+            "f3d:record:key#beside",
+            (Some("f3d:Other/BulkStream.dat"), "key"),
+        ),
+        (
+            "f3d:record:key#member",
             (Some("f3d:part@Design/BulkStream.dat"), "key"),
         ),
-        ("f3d:twin-a", (stream, "twin")),
-        ("f3d:twin-b", (stream, "twin")),
-        ("f3d:settled-a", (stream, "settled")),
-        ("f3d:settled-b", (stream, "settled")),
+        ("f3d:record:key#twin-a", (stream, "twin")),
+        ("f3d:record:key#twin-b", (stream, "twin")),
+        ("f3d:record:key#settled-a", (stream, "settled")),
+        ("f3d:record:key#settled-b", (stream, "settled")),
     ];
     let yielding = BTreeSet::from([
-        "f3d:insert",
-        "f3d:beside",
-        "f3d:member",
-        "f3d:twin-a",
-        "f3d:twin-b",
+        "f3d:record:key#insert",
+        "f3d:record:key#beside",
+        "f3d:record:key#member",
+        "f3d:record:key#twin-a",
+        "f3d:record:key#twin-b",
     ]);
     let keyed = |occurrences: &[Occurrence]| {
         let mut inserted = yielding.clone();
-        inserted.extend(["f3d:settled-a", "f3d:settled-b"]);
+        inserted.extend(["f3d:record:key#settled-a", "f3d:record:key#settled-b"]);
         let keys = OperandKeys {
             keys: BTreeMap::from(rows),
             inserted,
@@ -164,7 +168,7 @@ fn a_yielding_key_gives_way_to_each_other_placed_record_of_its_document() {
     };
     const KEPT: (bool, bool) = (true, true);
     const GONE: (bool, bool) = (false, false);
-    let all = rows.map(|(id, _)| placed(id.strip_prefix("f3d:").unwrap()));
+    let all = rows.map(|(id, _)| placed(id.strip_prefix("f3d:record:key#").unwrap()));
     assert_eq!(
         keyed(&all),
         [(true, false), GONE, GONE, KEPT, GONE, GONE, KEPT, KEPT]

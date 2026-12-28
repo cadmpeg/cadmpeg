@@ -4424,6 +4424,7 @@ mod tests {
                 "feature.component-insert-membership-assumed",
                 "feature.component-insert-ambiguous",
                 "feature.component-insert-frame-form-assumed",
+                "feature.component-insert-key-assumed",
                 "feature.derived-instance-sources-unresolved",
                 "feature.derived-instance-carrier-placement-assumed",
                 "feature.derived-instance-unplaced-suppressed",
