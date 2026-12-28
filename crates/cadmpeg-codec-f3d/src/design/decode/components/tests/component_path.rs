@@ -61,6 +61,25 @@ fn a_path_of_any_length_keeps_each_element_and_its_discriminator() {
 }
 
 #[test]
+fn typed_elements_with_zero_discriminators_keep_an_any_length_path_pose() {
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let elements = [(159, 0), (200, 0), (300, 0), (400, 0)];
+    let mut bytes = path_carrier_with_tail(11, &elements, translation(0.5), false);
+    for (record, type_guid) in [
+        (159, "E03784ED-5E19-4E14-B9F2-3B07017018CD"),
+        (200, "CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
+        (300, "CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
+        (400, "CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
+    ] {
+        bytes = retype(&bytes, record, type_guid);
+    }
+    let carrier = crate::xref::component_path_carrier(&bytes, magic).expect("typed path");
+    assert_eq!(carrier.elements, elements);
+    assert_eq!(carrier.transform, Some(translation(0.5)));
+    assert!(!crate::xref::local_component_path_unadmitted(&bytes, magic));
+}
+
+#[test]
 fn a_mirrored_matrix_is_a_valid_placement_and_a_skewed_one_is_not() {
     let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
     let mut mirrored = translation(0.5);

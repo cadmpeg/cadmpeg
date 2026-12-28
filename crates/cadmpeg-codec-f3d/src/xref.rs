@@ -1848,8 +1848,7 @@ fn legacy_attributed_placement_generation(
     let control = View::u16_le_at(members, legacy_members::CONTROL)?;
     let ordinal = View::u32_le_at(members, legacy_members::ORDINAL)?;
     if (control != legacy_members::CONTROL_VALUE
-        && !(control == legacy_identity_control::CONTROL_VALUE
-            && (leading_placement || properties.count() != 0)))
+        && control != legacy_identity_control::CONTROL_VALUE)
         || ordinal == 0
         || members.get(member_offset(legacy_members::REFERENCE_SEPARATOR))
             != Some(&legacy_members::REFERENCE_SEPARATOR_VALUE)
@@ -3215,18 +3214,11 @@ pub(crate) fn local_component_path_pose(
 ) -> Option<LocalComponentPathPose> {
     use cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind as Kind;
     let (members, at) = occurrence_path_members(body)?;
-    let [(component, component_discriminator), (occurrence, occurrence_discriminator)] =
-        members.as_slice()
-    else {
+    let [(component, _), (occurrence, _)] = members.as_slice() else {
         return None;
     };
     let ((component_record_index, component_type), (occurrence_record_index, occurrence_type)) =
         (component.local()?, occurrence.local()?);
-    if (component_type.is_some() && *component_discriminator == 0)
-        || (occurrence_type.is_some() && *occurrence_discriminator == 0)
-    {
-        return None;
-    }
     if !Kind::Component.admits_inline_type(component_type)
         || !Kind::Occurrence.admits_inline_type(occurrence_type)
     {
@@ -3291,9 +3283,6 @@ pub(crate) fn component_path_carrier(
             Some(_) if Kind::Occurrence.admits_inline_type(inline_type) => Some(Kind::Occurrence),
             Some(_) => return None,
         };
-        if inline_kind.is_some() && *discriminator == 0 {
-            return None;
-        }
         if record_index == 0 {
             return None;
         }
@@ -3331,10 +3320,37 @@ pub(crate) fn component_path_carriers(
 pub(crate) fn unadmitted_local_component_paths(
     index: &RecordIndex<'_>,
     serializer_magic: Option<u32>,
-) -> usize {
+) -> Vec<UnadmittedLocalPath> {
     component_path_bodies(index)
-        .filter(|body| local_component_path_unadmitted(body, serializer_magic))
-        .count()
+        .filter_map(|body| unadmitted_local_component_path(body, serializer_magic))
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnadmittedLocalPath {
+    pub(crate) carrier_record_index: u64,
+    pub(crate) elements: Vec<u64>,
+}
+
+pub(crate) fn unadmitted_local_component_path(
+    body: &[u8],
+    serializer_magic: Option<u32>,
+) -> Option<UnadmittedLocalPath> {
+    if !local_component_path_unadmitted(body, serializer_magic) {
+        return None;
+    }
+    let (members, _) = occurrence_path_members(body)?;
+    let elements = members
+        .iter()
+        .map(|(element, _)| element.local().map(|(record_index, _)| record_index))
+        .collect::<Option<Vec<_>>>()?;
+    Some(UnadmittedLocalPath {
+        carrier_record_index: u64::from(View::u32_le_at(
+            body,
+            crate::layout::indexed_design_record_header::RECORD_INDEX,
+        )?),
+        elements,
+    })
 }
 
 pub(crate) fn stored_component_paths(index: &RecordIndex<'_>) -> usize {

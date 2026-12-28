@@ -44820,7 +44820,7 @@ section = "1.4"
 anchor = "The three-property identity form also carries control word"
 size = 2
 parsed_by = "crates/cadmpeg-codec-f3d/src/xref.rs"
-note = "Offsets are relative to the byte after the complete three-property attribute block. The identity selector is 1."
+note = "Offsets are relative to the byte after the complete attribute block, empty or with properties. The identity selector is 1."
 
 [[record.field]]
 name = "control"
