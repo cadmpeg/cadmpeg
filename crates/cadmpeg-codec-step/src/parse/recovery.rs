@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::expansion::{omitted_anchor_named, BoundedExpansions};
+use super::expansion::{BoundedExpansions, ExpansionBound};
 use super::{
     AnchorEntry, BTreeMap, BTreeSet, DataRecords, DecodeContext, GiveUpCause, GivenUpStatement,
     ParseDiagnosticKind, ParseError, Parser, Range, RawRecord, RecordTable, ReferenceEntry,
@@ -454,8 +454,10 @@ impl Parser<'_, '_, '_> {
         }
     }
 
-    fn anchor_part(&self, bound: &str) -> Option<usize> {
-        omitted_anchor_named(bound).and_then(|anchor| self.given_up_anchors.get(anchor).copied())
+    fn anchor_part(&self, bound: &ExpansionBound) -> Option<usize> {
+        bound
+            .omitted_anchor()
+            .and_then(|anchor| self.given_up_anchors.get(anchor).copied())
     }
 
     pub(super) fn omit_unresolved_records(
