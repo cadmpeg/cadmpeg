@@ -3,7 +3,8 @@
 #[test]
 fn an_instance_of_an_inactive_definition_places_nothing() {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
 
     let id = |key: &str| ProductDefinitionId::mint(format!("test:model:product#{key}")).unwrap();
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();

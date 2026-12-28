@@ -23,6 +23,7 @@ mod labeled_tail;
 mod marked_symmetric_revolve;
 mod move_scope_matrix;
 mod path_pattern_settings;
+mod point_direction_work_axes;
 mod surfaces;
 mod typed_boolean_revolve;
 mod zero_body_frames;

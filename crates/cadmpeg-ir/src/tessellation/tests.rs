@@ -2,10 +2,10 @@
 
 use super::{
     ChannelAddressing, ColorAddressing, MeshColors, MeshProperty, Strip, Strips, Tessellation,
-    TessellationChannel, TessellationError, TessellationId, TessellationMesh,
-    TessellationTextureAssignment, TessellationTriangleGroup, TessellationWire,
-    TextureCoordinateAddressing, TextureCoordinates,
+    TessellationChannel, TessellationError, TessellationMesh, TessellationTextureAssignment,
+    TessellationTriangleGroup, TessellationWire, TextureCoordinateAddressing, TextureCoordinates,
 };
+use crate::ids::TessellationId;
 use crate::math::{Point3, Vector3};
 use crate::scalar::NonNegativeReal;
 use crate::scalar::{FinitePoint2, UnitVector3};

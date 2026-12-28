@@ -1215,7 +1215,7 @@ fn transfers_external_product_paths_and_targets() {
     assert_eq!(
         prototype.storage,
         cadmpeg_ir::products::Storage::External(
-            cadmpeg_ir::products::ExternalDocument::path("parts/widget.FCStd").with_object("Body")
+            cadmpeg_ir::ExternalDocument::path("parts/widget.FCStd").with_object("Body")
         )
     );
     assert!(prototype.bodies.is_empty() && prototype.occurrences.is_empty());

@@ -342,7 +342,8 @@ pub(crate) fn space<'ir>(
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
 
     #[test]
     fn a_suppressed_or_inactive_child_occurrence_is_skipped() {

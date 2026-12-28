@@ -2388,3 +2388,40 @@ refusal = "no-framing-grammar"
 reason = """
 `brep:unknown` means no Open CASCADE BRep text V1..V3 or binary V1..V4 header matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# dwf
+# --------------------------------------------------------------------------
+
+[format.dwf]
+level = 0
+scored = ["dwf:legacy", "dwf:v6", "dwf:dwfx"]
+
+[[support]]
+dialect = "dwf:legacy"
+read = "detected"
+write = "none"
+reason = "Content detection, stream container inspection, bounded `(DWF V00.xx)` header and ASCII metadata opcode extraction, and explicit pending loss for 2D W2D/Whip! geometry."
+
+[[support]]
+dialect = "dwf:v6"
+read = "detected"
+write = "none"
+reason = "Content detection, optional `(DWF V06.xx)` prefixed or standard ZIP container inspection, bounded `manifest.xml` and section `descriptor.xml` metadata and unit extraction, W2D/W3D (`;; HSF V...`) stream header probing, and explicit pending losses for W2D, W3D, and auxiliary payloads."
+
+[[support]]
+dialect = "dwf:dwfx"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC ZIP container inspection, bounded `[Content_Types].xml`, `_rels/.rels`, `docProps/core.xml`, `dwf/.../manifest.xml`, and section `descriptor.xml` extraction, W2D/W3D (`;; HSF V...`) and XPS page inventory probing, and explicit pending losses for W2D, W3D, and XPS geometry streams."
+
+[[support]]
+dialect = "dwf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`dwf:unknown` means no legacy `(DWF V00.xx)` stream, DWF v6 ZIP package, or
+DWFx OPC ZIP package matched. Detection returns Confidence::No and the
+decoder refuses the input with WrongFormat.
+"""

@@ -6,8 +6,9 @@ use std::path::Path;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::decode::DecodeReport;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{CadIr, DecodeSidecar, SourceFidelity};
 
 pub(crate) fn two_file_assembly() -> CadIr {
