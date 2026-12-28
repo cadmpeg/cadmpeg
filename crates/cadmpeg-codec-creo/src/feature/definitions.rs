@@ -2076,12 +2076,6 @@ fn segment_table_body(
     let mut first_unread = None;
     while cursor < region_end && rows.len() < row_limit {
         let row_start = cursor;
-        if !payload
-            .get(next_row..row_start)
-            .is_some_and(is_segment_row_separator)
-        {
-            first_unread.get_or_insert(next_row);
-        }
         let kind_offset = if matches!(
             payload.get(cursor..cursor + 2),
             Some([0xc0, 0x80] | [0xc1, 0x00])
@@ -2162,9 +2156,13 @@ fn segment_table_body(
                     _ => {}
                 }
                 rows.push(row);
-                if first_unread.is_none() {
-                    next_row = p + 1;
+                if !payload
+                    .get(next_row..row_start)
+                    .is_some_and(is_segment_row_separator)
+                {
+                    first_unread.get_or_insert(next_row);
                 }
+                next_row = p + 1;
             }
             cursor = p + 1;
         } else {
