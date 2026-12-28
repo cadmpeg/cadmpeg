@@ -13,6 +13,7 @@ use cadmpeg_ir::design::ops::surface::Knit;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, OrderedSelection, Picked, Picks, Selection, SetSelection,
 };
+use cadmpeg_ir::queries::design::MemberKey;
 
 use super::super::constructions::input_selections;
 use super::super::matching::{Matcher, StateTopology};
@@ -273,27 +274,32 @@ impl<'a> Probe<'_, 'a> {
         if corners.at != Anchor::Input {
             return;
         }
+        let readings = sheets::readings(self.index, MemberKey::Feature(self.feature.id.as_str()));
         let mut short = BTreeMap::new();
         for state in self.states(&corners.at) {
-            let Some(thinnest) = sheets::entering(
-                self.index,
-                self.feature.id.as_str(),
-                sheets::Reading::of(state.configuration),
-            )
-            .and_then(|entering| entering.thicknesses)
-            .and_then(|thicknesses| thicknesses.into_iter().reduce(f64::min)) else {
-                continue;
-            };
-            let Some(topology) = state.matcher.topology() else {
-                continue;
-            };
-            for entity in resolved_entities(&state.matcher, topology, corners) {
-                let Entity::Edge(edge) = entity else {
+            for reading in readings
+                .iter()
+                .copied()
+                .filter(|reading| reading.configuration == state.configuration)
+            {
+                let Some(thinnest) =
+                    sheets::entering(self.index, self.feature.id.as_str(), reading)
+                        .and_then(|entering| entering.thicknesses)
+                        .and_then(|thicknesses| thicknesses.into_iter().reduce(f64::min))
+                else {
                     continue;
                 };
-                if let Some(length) = straight_length(topology, edge) {
-                    if length < thinnest - self.linear {
-                        short.insert(edge, (length, thinnest));
+                let Some(topology) = state.matcher.topology() else {
+                    continue;
+                };
+                for entity in resolved_entities(&state.matcher, topology, corners) {
+                    let Entity::Edge(edge) = entity else {
+                        continue;
+                    };
+                    if let Some(length) = straight_length(topology, edge) {
+                        if length < thinnest - self.linear {
+                            short.insert(edge, (length, thinnest));
+                        }
                     }
                 }
             }
