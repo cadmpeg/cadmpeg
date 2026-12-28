@@ -519,12 +519,18 @@ fn frozen_invalid_cache_fixture(name: &str, bytes: &[u8]) -> bool {
     assert_eq!(u32_at(152 + 14), 45);
     assert_eq!(u32_at(152 + 18), 90);
     assert_eq!(152 - preceding_block_end, 0);
-    let error = SldprtCodec
+    let decoded = SldprtCodec
         .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
-        .expect_err("zero-displacement cache grid must be malformed");
+        .expect("CRC-verified local block is kept when the cache grid is invalid");
     assert!(
-        matches!(error, cadmpeg_ir::DecodeFailure::Codec(CodecError::Malformed(detail))
-        if detail == "native ZIP directory or anchored cache-cell geometry is inconsistent")
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "record.unreadable"
+                && loss.message.contains("native-directory")),
+        "{:?}",
+        decoded.report().losses
     );
     true
 }

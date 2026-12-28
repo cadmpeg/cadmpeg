@@ -39,6 +39,7 @@ fn historical_edge_samples_with_mode(
         .iter()
         .map(|curve| (curve.id.as_str(), curve))
         .collect::<HashMap<_, _>>();
+    let mut helix_edges = Vec::new();
     let mut samples = Vec::new();
     for edge in &brep.edges {
         let Some(curve) = edge.curve().and_then(|curve| curves.get(curve.as_str())) else {
@@ -51,9 +52,7 @@ fn historical_edge_samples_with_mode(
             continue;
         };
         let Some(geometry) = curve.geometry.solved() else {
-            if let Some(sample) = helix_sample(brep, curve, edge_ref, [start, end])? {
-                samples.push(sample);
-            }
+            helix_edges.push((*curve, edge_ref, [start, end]));
             continue;
         };
         let Some((interior, tangent)) =
@@ -86,12 +85,41 @@ fn historical_edge_samples_with_mode(
             ),
         );
     }
+    if !helix_edges.is_empty() {
+        let mut definitions = HashMap::new();
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        for (owner, definition) in &brep.procedural_curves {
+            cadmpeg_core::decode::insert_unique(
+                &mut definitions,
+                (owner.clone(), definition.id.clone()),
+                definition,
+            );
+            ir.geometry.procedural_curves.push(definition.clone());
+        }
+        for candidate in &brep.curves {
+            if candidate.geometry.procedural_construction().is_some() {
+                ir.geometry.curves.push(candidate.clone());
+            }
+        }
+        let model_index = cadmpeg_ir::index::ModelIndex::build(&ir);
+        for (curve, edge_ref, interval) in helix_edges {
+            if let Some(sample) =
+                helix_sample(&definitions, &model_index, curve, edge_ref, interval)?
+            {
+                samples.push(sample);
+            }
+        }
+    }
     samples.sort_by_key(|sample| sample.edge);
     Ok(samples)
 }
 
 fn helix_sample(
-    brep: &cadmpeg_asm::brep::AsmBrep,
+    definitions: &HashMap<
+        (cadmpeg_ir::ids::CurveId, cadmpeg_ir::ids::ProceduralCurveId),
+        Option<&cadmpeg_ir::geometry::ProceduralCurve>,
+    >,
+    index: &cadmpeg_ir::index::ModelIndex,
     curve: &cadmpeg_ir::geometry::Curve,
     edge: i64,
     [start, end]: [f64; 2],
@@ -102,11 +130,7 @@ fn helix_sample(
     let Some(construction) = curve.geometry.procedural_construction() else {
         return Ok(None);
     };
-    let mut definitions = brep
-        .procedural_curves
-        .iter()
-        .filter(|(owner, definition)| *owner == curve.id && definition.id == *construction);
-    let Some((_, definition)) = definitions.next().filter(|_| definitions.next().is_none()) else {
+    let Some(Some(definition)) = definitions.get(&(curve.id.clone(), construction.clone())) else {
         return Ok(None);
     };
     let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix) =
@@ -121,13 +145,9 @@ fn helix_sample(
     if start.min(end) < low || start.max(end) > high {
         return Ok(None);
     }
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.curves.push(curve.clone());
-    ir.geometry.procedural_curves.push(definition.clone());
-    let index = cadmpeg_ir::index::ModelIndex::build(&ir);
     let Some(interior) = finite_or_refusal(cadmpeg_ir::eval::model_curve_point_by_id(
         EvaluationAdmission::Standard,
-        &index,
+        index,
         &curve.id,
         0.5 * start + 0.5 * end,
     ))?

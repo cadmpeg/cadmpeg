@@ -331,7 +331,7 @@ pub(crate) fn histories(
                 }
                 return Ok(histories);
             };
-            let Some(text) = crate::container::xml_text(payload) else {
+            let Some(decoded) = crate::container::xml_text_checked(payload) else {
                 if named {
                     report_unread(
                         ctx,
@@ -345,7 +345,12 @@ pub(crate) fn histories(
                 }
                 return Ok(histories);
             };
-            let doc = match ctx.run_part(|| ctx.parse_xml(text.as_str(), "decode XML tree"))? {
+            if decoded.utf16_damaged {
+                losses.push(crate::container::utf16_damage_note(stream.as_str()));
+            }
+            let doc = match ctx
+                .run_part(|| ctx.parse_xml(decoded.text.as_ref(), "decode XML tree"))?
+            {
                 Ok(tree) => tree,
                 Err(error) => {
                     if named {

@@ -132,11 +132,12 @@ fn retained_utf16_document_envelope_uses_the_shared_recognizer_and_patcher() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let read = |bytes: &[u8]| container::first_solidworks_envelope(&ctx, [bytes]).unwrap();
     assert!(read(&payload).is_some());
-    let patched =
+    let (patched, dropped) =
         with_ctx(|ctx| super::super::patch_active_configuration_xml(ctx, &payload, "New"))
             .unwrap()
             .unwrap()
             .expect("the UTF-16 envelope is recognized");
+    assert!(!dropped);
     let envelope = read(&patched).expect("the rewritten envelope remains recognizable");
     assert_eq!(envelope.sw_version.as_deref(), Some("34000"));
     assert_eq!(envelope.configuration_name.as_deref(), Some("New"));
@@ -161,8 +162,16 @@ fn a_changed_active_configuration_keeps_the_lead_byte_and_the_encoding() {
             with_ctx(|ctx| super::super::patch_active_configuration_xml(ctx, &stored, "New"))
                 .unwrap()
                 .unwrap();
-        assert_eq!(patched, Some(expected));
+        assert_eq!(patched, Some((expected, false)));
     }
+    let (patched, dropped) = with_ctx(|ctx| {
+        super::super::patch_active_configuration_xml(ctx, &utf8(&xml("Old")), "A\u{000b}B")
+    })
+    .unwrap()
+    .unwrap()
+    .expect("patched");
+    assert!(dropped);
+    assert_eq!(patched, utf8(&xml("AB")));
 }
 
 #[test]

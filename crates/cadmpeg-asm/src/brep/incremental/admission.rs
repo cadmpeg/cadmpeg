@@ -629,6 +629,24 @@ impl TrackedUnknownEntry {
     pub const fn triggers(&self) -> PassthroughTriggerMask {
         self.triggers
     }
+
+    /// Structural retention reason for this tracked unknown entry, if any.
+    #[must_use]
+    pub const fn retained_kind(&self) -> Option<crate::brep::loss::RetainedKind> {
+        use crate::brep::loss::RetainedKind;
+        if self.order_key.pass_ordinal() == OrderPass::Shells.ordinal() {
+            return Some(RetainedKind::Shell);
+        }
+        if (self.triggers.0 & PassthroughTriggerMask::INVALID_TVERTEX_TOL) != 0 {
+            Some(RetainedKind::Vertex)
+        } else if (self.triggers.0 & PassthroughTriggerMask::INVALID_TEDGE_TOL) != 0 {
+            Some(RetainedKind::Edge)
+        } else if (self.triggers.0 & PassthroughTriggerMask::EMPTY_HEAD) != 0 {
+            Some(RetainedKind::Unnamed)
+        } else {
+            None
+        }
+    }
 }
 
 /// Layer A tracker covering:
@@ -719,37 +737,15 @@ impl PassthroughUnknownTracker {
         minter: &ScopeMinter,
     ) -> Result<(Option<OrderKey>, Option<Arc<TrackedUnknownEntry>>), CodecError> {
         let triggers = self.triggers_of(slot);
-        let old = self.passthrough_entries.get(slot).cloned();
-        let Some(rec) = record.filter(|_| triggers.any()) else {
-            if let Some(prev) = self.passthrough_entries.remove(slot) {
-                self.trace_totals.remove_retained_bytes(prev.retained_bytes);
-                return Ok((Some(prev.order_key), None));
-            }
-            return Ok((None, None));
-        };
-        let span = rec.bytes_in(bytes)?;
-        let retained = ctx.retained_copy(span, "retain ASM unknown record")?;
-        let retained_bytes = u64_from_index(span.len());
-        let id = minter.unknown_record_id(rec)?;
-        let unknown = Arc::new(UnknownRecord::retained(
-            id,
-            u64_from_index(rec.offset),
-            retained,
-            Vec::new(),
-        ));
-        let order_key = OrderKey::new(OrderPass::Unknowns, slot, 0);
-        let entry = Arc::new(TrackedUnknownEntry {
-            order_key,
-            record: unknown,
-            retained_bytes,
-            triggers,
-        });
-        if let Some(prev) = old {
-            self.trace_totals.remove_retained_bytes(prev.retained_bytes);
-        }
-        self.trace_totals.add_retained_bytes(retained_bytes);
-        self.passthrough_entries.insert(slot, Arc::clone(&entry));
-        Ok((Some(order_key), Some(entry)))
+        sync_tracked_entry(
+            &mut self.passthrough_entries,
+            &mut self.trace_totals,
+            ctx,
+            (OrderPass::Unknowns, slot, triggers),
+            record.filter(|_| triggers.any()),
+            bytes,
+            minter,
+        )
     }
 
     /// Synchronize the independent `Pass::Shells` retained entry for `shell_slot`.
@@ -761,37 +757,15 @@ impl PassthroughUnknownTracker {
         bytes: &[u8],
         minter: &ScopeMinter,
     ) -> Result<(Option<OrderKey>, Option<Arc<TrackedUnknownEntry>>), CodecError> {
-        let old = self.shell_entries.get(shell_slot).cloned();
-        let Some(rec) = retain_record else {
-            if let Some(prev) = self.shell_entries.remove(shell_slot) {
-                self.trace_totals.remove_retained_bytes(prev.retained_bytes);
-                return Ok((Some(prev.order_key), None));
-            }
-            return Ok((None, None));
-        };
-        let span = rec.bytes_in(bytes)?;
-        let retained = ctx.retained_copy(span, "retain ASM unknown record")?;
-        let retained_bytes = u64_from_index(span.len());
-        let id = minter.unknown_record_id(rec)?;
-        let unknown = Arc::new(UnknownRecord::retained(
-            id,
-            u64_from_index(rec.offset),
-            retained,
-            Vec::new(),
-        ));
-        let order_key = OrderKey::new(OrderPass::Shells, shell_slot, 0);
-        let entry = Arc::new(TrackedUnknownEntry {
-            order_key,
-            record: unknown,
-            retained_bytes,
-            triggers: PassthroughTriggerMask(0),
-        });
-        if let Some(prev) = old {
-            self.trace_totals.remove_retained_bytes(prev.retained_bytes);
-        }
-        self.trace_totals.add_retained_bytes(retained_bytes);
-        self.shell_entries.insert(shell_slot, Arc::clone(&entry));
-        Ok((Some(order_key), Some(entry)))
+        sync_tracked_entry(
+            &mut self.shell_entries,
+            &mut self.trace_totals,
+            ctx,
+            (OrderPass::Shells, shell_slot, PassthroughTriggerMask(0)),
+            retain_record,
+            bytes,
+            minter,
+        )
     }
 
     /// Retained `Pass::Unknowns` entry for `slot`, if any.
@@ -829,8 +803,67 @@ impl PassthroughUnknownTracker {
         self.passthrough_entries.iter()
     }
 
+    /// Structural retention reasons across both `Pass::Shells` and `Pass::Unknowns`.
+    #[must_use]
+    pub fn retained_kinds(
+        &self,
+    ) -> std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, crate::brep::loss::RetainedKind>
+    {
+        self.shell_entries
+            .iter()
+            .chain(self.passthrough_entries.iter())
+            .filter_map(|(_, entry)| {
+                entry
+                    .retained_kind()
+                    .map(|kind| (entry.record().id().clone(), kind))
+            })
+            .collect()
+    }
+
     /// Iterate all `Pass::Shells` entries in ascending slot order.
     pub fn shell_entries(&self) -> impl Iterator<Item = (i64, &Arc<TrackedUnknownEntry>)> {
         self.shell_entries.iter()
     }
+}
+
+fn sync_tracked_entry(
+    entries: &mut SlotPagedMap<Arc<TrackedUnknownEntry>>,
+    trace_totals: &mut AdditiveTraceTotals,
+    ctx: &DecodeContext<'_>,
+    (pass, slot, triggers): (OrderPass, i64, PassthroughTriggerMask),
+    retain_record: Option<&Record>,
+    bytes: &[u8],
+    minter: &ScopeMinter,
+) -> Result<(Option<OrderKey>, Option<Arc<TrackedUnknownEntry>>), CodecError> {
+    let old = entries.get(slot).cloned();
+    let Some(rec) = retain_record else {
+        if let Some(prev) = entries.remove(slot) {
+            trace_totals.remove_retained_bytes(prev.retained_bytes);
+            return Ok((Some(prev.order_key), None));
+        }
+        return Ok((None, None));
+    };
+    let span = rec.bytes_in(bytes)?;
+    let retained = ctx.retained_copy(span, "retain ASM unknown record")?;
+    let retained_bytes = u64_from_index(span.len());
+    let id = minter.unknown_record_id(rec)?;
+    let unknown = Arc::new(UnknownRecord::retained(
+        id,
+        u64_from_index(rec.offset),
+        retained,
+        Vec::new(),
+    ));
+    let order_key = OrderKey::new(pass, slot, 0);
+    let entry = Arc::new(TrackedUnknownEntry {
+        order_key,
+        record: unknown,
+        retained_bytes,
+        triggers,
+    });
+    if let Some(prev) = old {
+        trace_totals.remove_retained_bytes(prev.retained_bytes);
+    }
+    trace_totals.add_retained_bytes(retained_bytes);
+    entries.insert(slot, Arc::clone(&entry));
+    Ok((Some(order_key), Some(entry)))
 }

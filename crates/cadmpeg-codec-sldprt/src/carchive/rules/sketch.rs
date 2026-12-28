@@ -184,11 +184,7 @@ fn compact_mirror_plane(reader: &mut Reader<'_>) -> Res<V> {
         reader.f64()?;
     }
     let plane = f64s(reader, 6)?;
-    reader.u8()?;
-    for _ in 0..12 {
-        reader.f64()?;
-    }
-    reader.f64()?;
+    super::frame::frame(reader, "compact mirror plane")?;
     reader.expect_zeros(21, "compact mirror plane trailer")?;
     Ok(plane)
 }
@@ -267,7 +263,7 @@ use super::super::reader::{
     WalkedCharacter, WalkedText, V,
 };
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
-use super::feature::ref_plane::bare_face_context_at;
+use super::feature::ref_plane::context_component_at;
 use super::feature::{
     before_named_string, class_ends_with, class_name_at, contour_group_at,
     FIRST_BLOCK_CONTAINER_VERSION, GROUP_ID_BASE,
@@ -480,11 +476,17 @@ fn zeros0(r: &Reader<'_>, p: usize, z: usize) -> bool {
 }
 
 fn f64s(r: &mut Reader<'_>, n: usize) -> Res<V> {
-    let mut out = Vec::with_capacity(n);
-    for _ in 0..n {
-        out.push(V::from(r.f64()?));
-    }
-    Ok(V::List(out))
+    super::feature::f64s(r, n).map(V::List)
+}
+
+fn close_curve_record(reader: &mut Reader<'_>, mut value: V) -> Res<V> {
+    let class = reader.u16()?;
+    let distance = reader.u32()?;
+    let id = reader.u32()?;
+    value.set("c", V::from(class));
+    value.set("d", V::from(distance));
+    value.set("id", V::from(id));
+    Ok(value)
 }
 
 const HANDLE_PLACEHOLDER: u16 = 0x777f;
@@ -911,13 +913,7 @@ pub(crate) fn line(reader: &mut Reader<'_>) -> Res<V> {
         if second == 1 && plain_spline_tail(reader)? {
             reader.skip(PLAIN_SPLINE_TAIL);
             value.set("spline", V::List(vec![V::from("plain")]));
-            let class = reader.u16()?;
-            let distance = reader.u32()?;
-            let id = reader.u32()?;
-            value.set("c", V::from(class));
-            value.set("d", V::from(distance));
-            value.set("id", V::from(id));
-            return Ok(value);
+            return close_curve_record(reader, value);
         }
         if !spline_flags(reader, reader.p) {
             return Err(bad(format!("spline 1 0 at +{}", reader.p)));
@@ -1024,13 +1020,7 @@ pub(crate) fn line(reader: &mut Reader<'_>) -> Res<V> {
                 reader.p = at;
                 value.set("spline", V::List(vec![V::from("bodyless")]));
             }
-            let class = reader.u16()?;
-            let distance = reader.u32()?;
-            let id = reader.u32()?;
-            value.set("c", V::from(class));
-            value.set("d", V::from(distance));
-            value.set("id", V::from(id));
-            return Ok(value);
+            return close_curve_record(reader, value);
         }
         if reader.eq(reader.p, &SPLINE_UNWEIGHTED_HEAD)
             && reader.zeros(
@@ -1041,23 +1031,11 @@ pub(crate) fn line(reader: &mut Reader<'_>) -> Res<V> {
             // No weights: u32 `0`, i32 `-1`, u32 `0`, u32 `1` and zero bytes.
             reader.skip(SPLINE_UNWEIGHTED_HEAD.len() + SPLINE_UNWEIGHTED_ZEROS);
             value.set("spline", V::List(vec![V::from("unweighted")]));
-            let class = reader.u16()?;
-            let distance = reader.u32()?;
-            let id = reader.u32()?;
-            value.set("c", V::from(class));
-            value.set("d", V::from(distance));
-            value.set("id", V::from(id));
-            return Ok(value);
+            return close_curve_record(reader, value);
         }
         if let Some(fit) = fit_point_tail(reader)? {
             value.set("fit", fit);
-            let class = reader.u16()?;
-            let distance = reader.u32()?;
-            let id = reader.u32()?;
-            value.set("c", V::from(class));
-            value.set("d", V::from(distance));
-            value.set("id", V::from(id));
-            return Ok(value);
+            return close_curve_record(reader, value);
         }
         reader.expect_bytes(
             &[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0, 1, 0, 0, 0],
@@ -1096,13 +1074,7 @@ pub(crate) fn line(reader: &mut Reader<'_>) -> Res<V> {
                 "spline",
                 V::List(vec![V::from(order), V::from(nk), V::from(nc)]),
             );
-            let class = reader.u16()?;
-            let distance = reader.u32()?;
-            let id = reader.u32()?;
-            value.set("c", V::from(class));
-            value.set("d", V::from(distance));
-            value.set("id", V::from(id));
-            return Ok(value);
+            return close_curve_record(reader, value);
         }
         reader.expect_zeros(8, "spline 8 zero")?;
         let sf = reader.u16()?;
@@ -1125,13 +1097,7 @@ pub(crate) fn line(reader: &mut Reader<'_>) -> Res<V> {
             "spline",
             V::List(vec![V::from(order), V::from(nk), V::from(nc)]),
         );
-        let class = reader.u16()?;
-        let distance = reader.u32()?;
-        let id = reader.u32()?;
-        value.set("c", V::from(class));
-        value.set("d", V::from(distance));
-        value.set("id", V::from(id));
-        return Ok(value);
+        return close_curve_record(reader, value);
     } else if second == 0x40 || bare_style {
         reader.expect_bytes(&[0, 0], "style spline u16 0")?;
         reader.u16()?;
@@ -1174,13 +1140,7 @@ pub(crate) fn line(reader: &mut Reader<'_>) -> Res<V> {
     } else if second != 0 {
         return Err(bad(format!("curve type {second} at +{}", reader.p)));
     }
-    let class = reader.u16()?;
-    let distance = reader.u32()?;
-    let id = reader.u32()?;
-    value.set("c", V::from(class));
-    value.set("d", V::from(distance));
-    value.set("id", V::from(id));
-    Ok(value)
+    close_curve_record(reader, value)
 }
 
 fn record(r: &mut Reader<'_>) -> Res<V> {
@@ -1624,7 +1584,6 @@ pub(crate) fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     Ok((gi, Rel::Polygon))
 }
 
-/// `linpatt` (inside `sketch`).
 /// The bytes before a linear pattern's directions at the reader's position: u32 `1` (or u16
 /// `1` twice), or u16 `0` and u32 `1`, then the first direction's object.
 fn pattern_directions_lead(r: &Reader<'_>) -> Option<usize> {
@@ -1634,6 +1593,7 @@ fn pattern_directions_lead(r: &Reader<'_>) -> Option<usize> {
     (r.zeros(r.p, 2) && r.eq(r.p + 2, &[1, 0, 0, 0]) && objat(r, r.p + 6)).then_some(6)
 }
 
+/// `linpatt` (inside `sketch`).
 fn linpatt(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     r.u32()?;
     r.u32()?;
@@ -3032,7 +2992,6 @@ pub(crate) fn vertex_block_tail(reader: &Reader<'_>, at: usize) -> Option<usize>
     }
 }
 
-/// `moSketchExtRef_w`, `moSingleFaceRef_w`, ... (`sketchextref`).
 /// Where a mate selection's trailer starts after its entry ends at `at`:
 /// past zero bytes and at most one version number, within
 /// [`MATE_SELECTION_GAP`] bytes.
@@ -3088,24 +3047,12 @@ fn line_direction(r: &mut Reader<'_>) -> Res<V> {
         return Ok(V::None);
     }
     let frame = 8 * LINE_FRAME_VALUES;
-    let transform = 2 + 8 * 3;
-    if r.zeros(r.p, frame + 2)
-        && r.pf64(r.p + frame + transform).is_ok_and(|v| v == 1.0)
-        && r.zeros(r.p + frame + transform + 8, 2)
-        && r.pf64(r.p + frame + 2 * transform + 8)
-            .is_ok_and(|v| v == 1.0)
-    {
+    if r.zeros(r.p, frame) && super::frame::transform_pair_at(r, r.p + frame) {
         // A box and a point and normal, two transforms (u16 `0`, three f64 and a scale f64 `1`),
         // an f64 and zero bytes before the next object.
-        let mut values = Vec::new();
-        for _ in 0..LINE_FRAME_VALUES {
-            values.push(V::from(r.f64()?));
-        }
-        for _ in 0..2 {
-            r.skip(2);
-            for _ in 0..4 {
-                values.push(V::from(r.f64()?));
-            }
+        let mut values = super::feature::f64s(r, LINE_FRAME_VALUES)?;
+        for transform in super::frame::read_transform_pair(r, true)? {
+            values.extend(transform);
         }
         values.push(V::from(r.f64()?));
         let Some(next) = object_after_zeros(r, r.p, LINE_FRAME_TAIL) else {
@@ -3551,6 +3498,7 @@ fn extent_face_box(r: &Reader<'_>, at: usize) -> Option<(usize, usize)> {
     })
 }
 
+/// `moSketchExtRef_w`, `moSingleFaceRef_w`, ... (`sketchextref`).
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
         .last_class()
@@ -3578,7 +3526,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if !reader.st.mate
         && me == "moCylinderRef_w"
         && entry.obj_class() == Some("moCompFace_c")
-        && bare_face_context_at(reader, at)
+        && context_component_at(reader, at, false)
     {
         // The in-context form of a cylinder: u16 `0`, u16 `1`, a context component, twelve zero
         // bytes, i32 `-1`, the box and the cylinder (eleven f64), seven zero bytes and u16 `3`.
@@ -3600,7 +3548,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if !reader.st.mate
         && me == "moSingleFaceRef_w"
         && entry.obj_class() == Some("moCompFace_c")
-        && bare_face_context_at(reader, at)
+        && context_component_at(reader, at, false)
     {
         // The in-context form: u16 `0`, u16 `1` and a context component (with the component
         // transforms and the face's handle block).
@@ -3634,11 +3582,12 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                     let solid = reader.ptr(None)?;
                     super::feature::body_selector(reader)?;
                     super::endspec::up_to_body_handle(reader)?;
-                    let context_lead = if bare_face_context_at(reader, reader.p) {
+                    let context_lead = if context_component_at(reader, reader.p, false) {
                         Some(4)
                     } else {
                         // The handle block can end with the form's u16 `0`.
-                        (reader.p >= 2 && bare_face_context_at(reader, reader.p - 2)).then_some(2)
+                        (reader.p >= 2 && context_component_at(reader, reader.p - 2, false))
+                            .then_some(2)
                     };
                     if let Some(lead) = context_lead {
                         // The body's own in-context form: its context component, zero bytes, u32 `1`
@@ -3899,6 +3848,11 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         }
     }
     if me == "moGeneralCurveRef_w" && eclass == Some("moCompEdge_c") {
+        let edge_scale_at = |scale: usize| {
+            reader.pf64(scale).is_ok_and(|v| v == 1.0)
+                && reader.byte(scale + 8).is_ok_and(|b| b <= 1)
+                && reader.ffs(scale + 9, 8)
+        };
         if let Some(run) = reader
             .find(&M12345[..8], at, at + FACE_HANDLE_REACH)
             .filter(|&run| {
@@ -3906,9 +3860,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                 !reader.eq(run + 8, &M12345[..4])
                     && reader.zeros(run + 8, 4)
                     && reader.zeros(run + 16, scale - run - 16)
-                    && reader.pf64(scale).is_ok_and(|v| v == 1.0)
-                    && reader.byte(scale + 8).is_ok_and(|b| b <= 1)
-                    && reader.ffs(scale + 9, 8)
+                    && edge_scale_at(scale)
                     && reader.zeros(scale + 17, CURVE_EDGE_TAIL_ZEROS)
                     && objat(reader, scale + 17 + CURVE_EDGE_TAIL_ZEROS)
             })
@@ -3928,8 +3880,6 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                 ("flag", V::from(flag)),
             ]));
         }
-    }
-    if me == "moGeneralCurveRef_w" && eclass == Some("moCompEdge_c") {
         let reach = (at..at + FACE_HANDLE_REACH)
             .find(|&q| objat(reader, q))
             .unwrap_or(at + FACE_HANDLE_REACH);
@@ -3937,9 +3887,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             let scale = run + CURVE_EDGE_LONG_SCALE_AT;
             three_sentinel_head_at(reader, run)
                 && reader.zeros(scale - 8, 8)
-                && reader.pf64(scale).is_ok_and(|v| v == 1.0)
-                && reader.byte(scale + 8).is_ok_and(|b| b <= 1)
-                && reader.ffs(scale + 9, 8)
+                && edge_scale_at(scale)
         }) {
             // The edge's handle block with three i32 -12345, u32 `0`, the version and zero bytes;
             // its owner reads the f64 `1` and what follows.
@@ -6893,13 +6841,7 @@ const SECTION_HANDLES: u16 = 4096;
 /// `sgPGMSectionHandles_c` objects.
 pub(crate) fn pgmsectioned(r: &mut Reader<'_>) -> Res<V> {
     let edge = r.u32()?;
-    let n = r.u16()?;
-    if n > SECTION_HANDLES {
-        return Err(bad("sectioned offset edge count"));
-    }
-    for _ in 0..n {
-        r.ptr(None)?;
-    }
+    super::feature::skip_counted_ptrs(r, SECTION_HANDLES, "sectioned offset edge count")?;
     Ok(V::from(edge))
 }
 
@@ -7308,15 +7250,7 @@ fn contours_boxed(r: &mut Reader<'_>, g: u16, cs: &mut usize) -> Res<V> {
     r.u16()?;
     if isclass(r, r.p, &["suObArray"])? {
         r.ptr(None)?;
-        while isclass(r, r.p, &["suObArray"])?
-            || (r.zeros(r.p, 2) && isclass(r, r.p + 2, &["suObArray"])?)
-        {
-            // A further array of chains, after an optional u16 `0`.
-            if !objat(r, r.p) {
-                r.skip(2);
-            }
-            r.ptr(Some(&["suObArray"]))?;
-        }
+        skip_ob_arrays(r)?;
         if r.pu16(r.p + 2)? == 0
             && (1..=CONTOUR_HOP_LIMIT).contains(&r.pu16(r.p + 4)?)
             && objat(r, r.p + 6)
@@ -7382,6 +7316,19 @@ fn contours_boxed(r: &mut Reader<'_>, g: u16, cs: &mut usize) -> Res<V> {
     ]))
 }
 
+fn skip_ob_arrays(r: &mut Reader<'_>) -> Res<()> {
+    while isclass(r, r.p, &["suObArray"])?
+        || (r.zeros(r.p, 2) && isclass(r, r.p + 2, &["suObArray"])?)
+    {
+        // A further array of chains, after an optional u16 `0`.
+        if !objat(r, r.p) {
+            r.skip(2);
+        }
+        r.ptr(Some(&["suObArray"]))?;
+    }
+    Ok(())
+}
+
 fn contour_boxes(r: &mut Reader<'_>, g: u16, cs: usize) -> Res<V> {
     let nb = r.u16()?;
     let mut out = Vec::new();
@@ -7396,15 +7343,7 @@ fn contour_boxes(r: &mut Reader<'_>, g: u16, cs: usize) -> Res<V> {
         r.u16()?;
         if isclass(r, r.p, &["suObArray"])? {
             r.ptr(None)?;
-            while isclass(r, r.p, &["suObArray"])?
-                || (r.zeros(r.p, 2) && isclass(r, r.p + 2, &["suObArray"])?)
-            {
-                // A further array of chains, after an optional u16 `0`.
-                if !objat(r, r.p) {
-                    r.skip(2);
-                }
-                r.ptr(Some(&["suObArray"]))?;
-            }
+            skip_ob_arrays(r)?;
             chooser_handle(r)?;
         } else {
             r.u16()?;
@@ -7449,15 +7388,7 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
         r.u32()?;
         r.u16()?;
         r.ptr(Some(&["suObArray"]))?;
-        while isclass(r, r.p, &["suObArray"])?
-            || (r.zeros(r.p, 2) && isclass(r, r.p + 2, &["suObArray"])?)
-        {
-            // A further array of chains, after an optional u16 `0`.
-            if !objat(r, r.p) {
-                r.skip(2);
-            }
-            r.ptr(Some(&["suObArray"]))?;
-        }
+        skip_ob_arrays(r)?;
         if r.pu16(r.p + 2)? == 0
             && (1..=CONTOUR_HOP_LIMIT).contains(&r.pu16(r.p + 4)?)
             && objat(r, r.p + 6)
@@ -8653,14 +8584,6 @@ const IN_CONTEXT_AXIS_LEAD: usize = 12;
 const IN_CONTEXT_AXIS_GAP: usize = 8;
 const IN_CONTEXT_AXIS_VALUES: usize = 7;
 
-/// Whether u16 `0`, u16 `0` or `1` and a context component stand at `at`.
-fn axis_context_at(r: &Reader<'_>, at: usize) -> bool {
-    r.zeros(at, 2)
-        && r.pu16(at + 2).is_ok_and(|w| w <= 1)
-        && r.tagged_class_at(at + 4)
-            .is_some_and(|c| &**c == "moContextChainComponent_c")
-}
-
 const NEXT_REFERENCES: &[&str] = &[
     "moLineRef_w",
     "moPlaneRef_w",
@@ -8697,7 +8620,7 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
             ("fid", V::from(fid)),
         ]));
     }
-    if !r.st.mate && axis_context_at(r, r.p) {
+    if !r.st.mate && context_component_at(r, r.p, true) {
         // The in-context form: u16 `0`, u16 `0` or `1` and a context component (with the
         // version), twelve zero bytes and i32 `-1`; then u16 `0` before the backed-up object of a
         // sketch's reference, or eight zero bytes, the line (seven f64) and a zero byte.

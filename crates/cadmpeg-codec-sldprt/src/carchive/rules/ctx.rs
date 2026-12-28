@@ -445,27 +445,16 @@ fn line_selection(
     }
     let block = 8 * LINE_SELECTION_FRAME_VALUES;
     let transform = 2 + 8 * 3;
-    if r.zeros(r.p + block, 2)
-        && r.pf64(r.p + block + transform).is_ok_and(|v| v == 1.0)
-        && r.zeros(r.p + block + transform + 8, 2)
-        && r.pf64(r.p + block + 2 * transform + 8)
-            .is_ok_and(|v| v == 1.0)
+    if super::frame::transform_pair_at(r, r.p + block)
         && r.eq(r.p + block + 2 * transform + 24, &[0, 1, 0, 0, 0])
     {
         // A box and a point and normal, then two transforms (u16 `0`, three f64 and a scale f64 `1`),
         // an f64, a zero byte, u32 `1` and a little-endian u32.
-        let frame = (0..LINE_SELECTION_FRAME_VALUES)
-            .map(|_| r.f64().map(V::from))
-            .collect::<Res<Vec<_>>>()?;
-        let mut transforms = Vec::new();
-        for _ in 0..2 {
-            r.expect_zeros(2, "line selection transform u16 0")?;
-            let values = (0..3)
-                .map(|_| r.f64().map(V::from))
-                .collect::<Res<Vec<_>>>()?;
-            r.f64()?;
-            transforms.push(V::List(values));
-        }
+        let frame = super::feature::f64s(r, LINE_SELECTION_FRAME_VALUES)?;
+        let transforms = super::frame::read_transform_pair(r, false)?
+            .into_iter()
+            .map(V::List)
+            .collect();
         let tail = r.f64()?;
         r.expect_bytes(&[0, 1, 0, 0, 0], "line selection transform tail")?;
         let word = r.u32()?;

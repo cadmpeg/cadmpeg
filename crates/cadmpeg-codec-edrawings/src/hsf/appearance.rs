@@ -20,8 +20,8 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureAssetId,
-    TextureMap2d, TextureRef,
+    decompose_uv_linear, Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget,
+    BumpMap, TextureAssetId, TextureMap2d, TextureRef,
 };
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::configuration::{ArrangementAppearance, InstanceAppearance};
@@ -39,9 +39,8 @@ use super::images::{ImageTable, ParsedImage};
 use super::mesh_decode::{dequantize_code, read_quantized_code};
 use super::structure::{is_numbered, Component, Structure};
 use super::tree::{
-    decode_colour_map, for_each_option, image_media_type, latin1, parse_rgb_floats,
-    parse_unit_float, segment_path, ClaimedSide, RecordKind, SegmentId, SegmentTree, SlotKind,
-    Span,
+    decode_colour_map, for_each_option, latin1, parse_rgb_floats, parse_unit_float, segment_path,
+    ClaimedSide, RecordKind, SegmentId, SegmentTree, SlotKind, Span,
 };
 use super::walk::{Material, MaterialValue, Record, RenderingOptions, Texture};
 use crate::loss::EdrawingsLossCode;
@@ -1611,13 +1610,9 @@ fn build_texture_mapping(
             && r5.abs() <= MATRIX_EPS
             && r6.abs() <= MATRIX_EPS
             && r7.abs() <= MATRIX_EPS;
-        let dot = r0 * r3 + r1 * r4;
-        let u_scale = (r0 * r0 + r1 * r1).sqrt();
-        let v_mag = (r3 * r3 + r4 * r4).sqrt();
-        let det = r0 * r4 - r1 * r3;
-        let v_scale = if det < 0.0 { -v_mag } else { v_mag };
-        let rotation = r1.atan2(r0);
-        if !planar || (u_scale > 0.0 && v_mag > 0.0 && dot.abs() > MATRIX_EPS * u_scale * v_mag) {
+        let ([u_scale, v_scale], rotation, orthogonal) =
+            decompose_uv_linear([r0, r1], [r3, r4], MATRIX_EPS);
+        if !planar || !orthogonal {
             *notes
                 .entry(
                     "non-planar or sheared texture matrices cannot be represented exactly in 2D mapping"
@@ -1970,7 +1965,8 @@ impl Emitter {
         if let Some(id) = self.asset_cache.get(&offset) {
             return Ok(Some(id.clone()));
         }
-        let media_type = image_media_type(image.data);
+        let media_type = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
+            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"));
         let name = latin1(image.name);
         let id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
