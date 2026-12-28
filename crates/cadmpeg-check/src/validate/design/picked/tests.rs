@@ -37,7 +37,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, SphereSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, PlacedCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -539,6 +539,36 @@ fn round_edge(ir: &mut CadIr, index: usize) {
     record.unwrap().geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
 }
 
+fn place_round_edge(ir: &mut CadIr, index: usize) {
+    round_edge(ir, index);
+    let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
+        ir.geometry.edges[index].carrier.clone()
+    else {
+        panic!("the fixture's edges lie on curves");
+    };
+    let record = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|record| record.id == curve)
+        .unwrap();
+    let CurveGeometry::Solved(basis) = record.geometry.clone() else {
+        panic!("a solved carrier");
+    };
+    record.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(
+            Box::new(basis),
+            Transform::affine([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ])
+            .unwrap(),
+        )
+        .unwrap(),
+    ));
+}
+
 fn free_edge(ir: &mut CadIr, index: usize) {
     let edge = &ir.geometry.edges[index];
     let ends: Vec<Point3> = edge.vertices().map(|end| place(ir, end)).collect();
@@ -840,6 +870,34 @@ fn a_thin_wall_side_and_corners_fit_whether_its_profile_closes() {
     let found = ruled(&ir, lines);
     assert_eq!(found.len(), 1);
     assert!(found[0].contains("picks edge "), "{found:?}");
+}
+
+#[test]
+fn a_round_corner_refuses_a_placed_conic() {
+    let lines = "design.round-corner-profile-not-lines";
+    let mut ir = cadmpeg_ir::test_support::design::document();
+    let three = &bottom_edges(&ir)[..3];
+    let round = Some(CornerRound::Round(positive(1.0)));
+    with(&mut ir, |ir| {
+        let wall = ThinWall {
+            corner_round: round,
+            ..ThinWall::new(Thickness::OneSide {
+                value: Some(positive(1.0)),
+                side: Some(WallSide::Left),
+            })
+        };
+        FeatureOperation::Revolve(Box::new(Revolve::new(
+            current(edges(ir, three)),
+            SolidOutput {
+                body: Some(BodyForm::Thin(wall)),
+                ..SolidOutput::new()
+            },
+        )))
+    });
+    assert!(ruled(&ir, lines).is_empty());
+    place_round_edge(&mut ir, three[0]);
+    let found = ruled(&ir, lines);
+    assert_eq!(found.len(), 1, "{found:?}");
 }
 
 fn spine_sweep(ir: &CadIr, path: &[usize], start: EntityRef) -> FeatureOperation {

@@ -346,14 +346,8 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
     may_fit(index, pick, &STRAIGHT_EDGE_FIT)
 }
 
-pub(super) const fn curved(carrier: &SolvedCurveGeometry) -> bool {
-    matches!(
-        carrier,
-        SolvedCurveGeometry::Circle(_)
-            | SolvedCurveGeometry::Ellipse(_)
-            | SolvedCurveGeometry::Parabola(_)
-            | SolvedCurveGeometry::Hyperbola(_)
-    )
+pub(super) fn curved(carrier: &SolvedCurveGeometry) -> bool {
+    carrier.stated_line() == Some(false)
 }
 
 #[cfg(test)]
