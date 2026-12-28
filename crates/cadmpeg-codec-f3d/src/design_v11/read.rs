@@ -50,6 +50,7 @@ use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_axis_entity,
     is_construction_plane_entity, sole_origin, OriginClassification, OriginEntity,
+    ORIGIN_POINT_TYPE_GUID,
 };
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
@@ -978,6 +979,10 @@ impl<'a> Read<'a> {
         }
     }
 
+    pub(super) fn scope_at(&self, stream: &str, record: u32) -> Option<&'a DesignParameterScope> {
+        *self.index.scopes.get(&(stream, record))?
+    }
+
     pub(super) fn scope(
         &self,
         scope: &'a DesignParameterScope,
@@ -1857,6 +1862,60 @@ impl<'a> Read<'a> {
             feature,
             part: None,
         })
+    }
+
+    /// The construction or origin entity at record `identity` of the stream of
+    /// `scope`, and its context where another component than `component`
+    /// holds it.
+    pub(super) fn datum_entity(
+        &self,
+        (holder, scope): (&FeatureId, &'a DesignParameterScope),
+        identity: u32,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<(PickTarget, Option<PickContext>)> {
+        let record = u64::from(identity);
+        let datum = [
+            DesignFeatureKind::WorkPlane,
+            DesignFeatureKind::WorkAxis,
+            DesignFeatureKind::WorkPoint,
+        ]
+        .iter()
+        .find_map(|kind| self.work_datum_for_identity(scope, record, kind));
+        if let Some(datum) = datum {
+            let feature = crate::record_ids::neutral_feature_id(datum);
+            if !self.precedes_if_ordered(&feature, holder) {
+                return None;
+            }
+            let context = if datum.product_owner == scope.product_owner {
+                None
+            } else {
+                Some(self.datum_context(datum, component)?)
+            };
+            return Some((self.datum(datum)?.target, context));
+        }
+        let origin = |record| {
+            self.origin_entity(scope, record)
+                .map(|entity| (entity, None))
+                .or_else(|| {
+                    let (entity, context) = self.origin_elsewhere(scope, record, component)?;
+                    Some((entity, Some(context)))
+                })
+        };
+        if let Some((entity, context)) = origin(record) {
+            return Some((principal(entity), context));
+        }
+        let stream =
+            native_stream(&scope.id).and_then(cadmpeg_f3d_native::ids::stream_entry_name)?;
+        self.sole_type(&stream, identity)
+            .filter(|held| held.version == 0 && held.is_type(ORIGIN_POINT_TYPE_GUID))?;
+        let (entity, context) = origin(record.checked_add(1)?)?;
+        (entity == OriginEntity::Axis(0)).then_some((
+            PickTarget::Principal {
+                entity: PrincipalEntity::Origin,
+                container: None,
+            },
+            context,
+        ))
     }
 
     pub(super) fn feature(&self, feature: &DesignParameterScope) -> Option<Picked> {

@@ -1572,6 +1572,22 @@ cadmpeg_core::named_optional_field!(
     "resolved_sketch_source"
 );
 
+cadmpeg_core::named_optional_field!(
+    deserialize_datum_source,
+    SketchDerivationDatumSource,
+    "datum_source"
+);
+
+/// The construction or origin entity that a direct persistent selection of a
+/// sketch derivation names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SketchDerivationDatumSource {
+    /// The member record index in the derivation's source selection group.
+    pub member_record_index: u32,
+    /// The record of the entity in the same Design stream.
+    pub entity_record_index: u32,
+}
+
 /// The B-rep entity kind proved for a sketch derivation recipe or body source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1679,6 +1695,14 @@ pub struct SketchDerivation {
         deserialize_with = "deserialize_resolved_sketch_source"
     )]
     pub resolved_sketch_source: Option<SketchDerivationSketchSource>,
+    /// The entity that the member names where its identity is a record of the
+    /// Design stream and no sketch entity.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_datum_source"
+    )]
+    pub datum_source: Option<SketchDerivationDatumSource>,
     /// Candidate B-rep entities matched across distinct preceding sibling
     /// histories when the primary entering state held no match and no
     /// auxiliary locator carries a transform placement. `state_picks` binds a
@@ -2835,6 +2859,7 @@ mod tests {
             results: vec![Some(50), None],
             resolved_source: Some(source(true)),
             resolved_sketch_source: None,
+            datum_source: None,
             sibling_candidates: vec![source(false), source(true)],
             sibling_occurrence_records: Vec::new(),
             assumed_source: Some(super::SketchDerivationAssumedSource {

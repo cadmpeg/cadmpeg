@@ -42,6 +42,7 @@ use crate::design::decode::operands::recipe_operands::{
 use crate::design::decode::operands::recipe_structure::{
     edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
+use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
 use crate::metastream::IndexedRecordOffsets;
@@ -62,8 +63,8 @@ use cadmpeg_f3d_native::records::feature::work_geometry::{
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchDerivation, SketchDerivationAssumedSource,
-    SketchDerivationEntityKind, SketchDerivationResolvedSource, SketchDerivationSketchEntityKind,
-    SketchDerivationSketchSource, SketchPoint,
+    SketchDerivationDatumSource, SketchDerivationEntityKind, SketchDerivationResolvedSource,
+    SketchDerivationSketchEntityKind, SketchDerivationSketchSource, SketchPoint,
 };
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -324,6 +325,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
     for (derivation_index, derivation) in derivations.iter_mut().enumerate() {
         derivation.resolved_source = None;
         derivation.resolved_sketch_source = None;
+        derivation.datum_source = None;
         derivation.sibling_candidates.clear();
         derivation.sibling_occurrence_records.clear();
         derivation.assumed_source = None;
@@ -435,6 +437,14 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
                     record_id,
                     owner_sketch_reference,
                 });
+            } else if group.frame.auxiliary_records.is_empty() {
+                derivation.datum_source =
+                    named_design_record(bytes, offsets, meta_types, member_header).map(
+                        |entity_record_index| SketchDerivationDatumSource {
+                            member_record_index: member_index,
+                            entity_record_index,
+                        },
+                    );
             }
             continue;
         }
@@ -1270,6 +1280,30 @@ fn resolve_direct_selection_member(
             resolve_selection_identity(ctx, &identity, sketch_reference, sketch_ordinal)
         },
     )
+}
+
+/// The record of the Design stream that the nested identity of a direct
+/// persistent selection names.
+fn named_design_record(
+    bytes: &[u8],
+    offsets: &IndexedRecordOffsets,
+    meta_types: &[(String, u32)],
+    member_header: &DesignRecordHeader,
+) -> Option<u32> {
+    let targets = parse_direct_selection_targets(bytes, member_header)?;
+    let (start, end) = unique_typed_frame(
+        offsets,
+        meta_types,
+        bytes.len(),
+        targets.identity,
+        TRACKED_ENTITY_IDENTITY_TYPE_GUID,
+        0,
+    )?;
+    let identity = empty_prologue_end(bytes, start)?;
+    if end.checked_sub(identity) != Some(size_of::<u64>()) {
+        return None;
+    }
+    u32::try_from(View::u64_le_at(bytes, identity)?).ok()
 }
 
 fn may_precede(
@@ -2599,6 +2633,7 @@ mod tests {
                 results: vec![Some(1)],
                 resolved_source: None,
                 resolved_sketch_source: None,
+                datum_source: None,
                 sibling_candidates: Vec::new(),
                 sibling_occurrence_records: Vec::new(),
                 assumed_source: None,

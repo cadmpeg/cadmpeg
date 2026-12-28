@@ -169,6 +169,7 @@ fn sketch_derivation(projected: bool, kind: u32, results: &[Option<u32>]) -> Ske
         results: results.to_vec(),
         resolved_source: None,
         resolved_sketch_source: None,
+        datum_source: None,
         sibling_candidates: Vec::new(),
         sibling_occurrence_records: Vec::new(),
         assumed_source: None,

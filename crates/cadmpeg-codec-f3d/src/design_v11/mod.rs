@@ -684,6 +684,7 @@ pub(crate) fn project(
     let mut projected_features = Vec::new();
     let mut bound_move_faces = BTreeSet::new();
     let mut absent_limits = BTreeMap::new();
+    let mut datum_sources_stated = false;
     for (prefix, (definition, mut projected)) in scopes {
         let Span {
             definitions: spanned,
@@ -823,6 +824,12 @@ pub(crate) fn project(
         native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
         absent_limits.extend(body_projected.absent_limits);
+        let datum_sources = sketch::datum_sources::DatumSources::new(
+            &records.sketch_derivations,
+            &read,
+            &components,
+        );
+        datum_sources_stated |= datum_sources.state(&mut scope_sketches);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
@@ -883,6 +890,9 @@ pub(crate) fn project(
     ir.design
         .spatial_sketch_constraints
         .extend(sketches.spatial_constraints);
+    if datum_sources_stated {
+        sketch::restate_derivation_sources(&ir.design, losses);
+    }
     let diameter = |measure: &RadialMeasure, value: &Dimension<_>| match (measure, value) {
         (
             RadialMeasure::Diameter,

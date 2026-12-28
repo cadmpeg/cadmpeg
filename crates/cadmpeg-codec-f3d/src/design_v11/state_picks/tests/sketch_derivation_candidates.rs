@@ -211,6 +211,7 @@ fn bind(
         results: vec![Some(1)],
         resolved_source: None,
         resolved_sketch_source: None,
+        datum_source: None,
         sibling_candidates: Vec::new(),
         sibling_occurrence_records: Vec::new(),
         assumed_source: None,
