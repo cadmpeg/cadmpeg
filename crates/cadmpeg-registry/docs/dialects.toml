@@ -2996,3 +2996,37 @@ unknown_kind = "recovered-residual"
 title = "QIF XML document with an unrecognized or absent versionQIF"
 discriminants = { root_element = "QIFDocument", version_qif = "any other or absent without recognized QIF namespace" }
 witness = "code:crates/cadmpeg-codec-qif/src/dialect.rs"
+
+
+# --------------------------------------------------------------------------
+# DIN 66301 VDA-FS 1.0 and 2.0 (.vda)
+# --------------------------------------------------------------------------
+# Fixed 80-column ASCII card format standardized by DIN 66301 for automotive
+# free-form curve and surface exchange:
+#   - VDA-FS 1.0 (`vda:v1`): HEADER, POINT, PSET, MDI, CURVE, SURF, GROUP, END.
+#   - VDA-FS 2.0 (`vda:v2`): adds CIRCLE, CONS, FACE, TOP, SET, TMAT, TLIST,
+#     TRANS, COPY, and BEGINSET/ENDSET scoping (or explicit 2.0 HEADER version).
+[format.vda]
+complete = false
+aliases = ["vdafs"]
+
+[[dialect]]
+id = "vda:v1"
+title = "DIN 66301 VDA-FS 1.0 ASCII"
+discriminants = { container = "fixed-ascii", entities = "HEADER, POINT, PSET, MDI, CURVE, SURF, GROUP, END" }
+witness = "spec:docs/formats/vda.md"
+
+[[dialect]]
+id = "vda:v2"
+title = "DIN 66301 VDA-FS 2.0 ASCII"
+discriminants = { container = "fixed-ascii", entities = "VDA-FS 2.0 header or CIRCLE/CONS/FACE/TOP/SET/TMAT/BEGINSET/ENDSET" }
+witness = "spec:docs/formats/vda.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and decode/inspect refuse) for inputs that
+# do not match the DIN 66301 VDA-FS ASCII statement grammar.
+id = "vda:unknown"
+title = "Unrecognized VDA-FS input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-vda/src/detect.rs"

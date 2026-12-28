@@ -89,7 +89,6 @@ writable!(
 reader!(IDF, cadmpeg_ir::format_id!("idf"), &["emn", "emp"], || {
     Box::new(cadmpeg_codec_idf::IdfCodec)
 });
-
 #[cfg(feature = "idx")]
 reader!(IDX, cadmpeg_ir::format_id!("idx"), &["idx"], || Box::new(
     cadmpeg_codec_idx::IdxCodec
@@ -230,6 +229,10 @@ reader!(
 reader!(U3D, cadmpeg_ir::format_id!("u3d"), &["u3d", "pdf"], || {
     Box::new(cadmpeg_codec_u3d::U3dCodec)
 });
+#[cfg(feature = "vda")]
+reader!(VDA, cadmpeg_ir::format_id!("vda"), &["vda"], || Box::new(
+    cadmpeg_codec_vda::VdaCodec
+));
 #[cfg(feature = "vwx")]
 reader!(VWX, cadmpeg_ir::format_id!("vwx"), &["vwx"], || Box::new(
     cadmpeg_codec_vwx::VwxCodec
@@ -346,6 +349,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &U3D,
     #[cfg(feature = "usd")]
     &super::USD,
+    #[cfg(feature = "vda")]
+    &VDA,
     #[cfg(feature = "vwx")]
     &VWX,
     #[cfg(feature = "wire")]

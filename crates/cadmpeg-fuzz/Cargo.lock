@@ -583,6 +583,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-vda"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-vwx"
 version = "0.7.18"
 dependencies = [
@@ -714,6 +722,7 @@ dependencies = [
  "cadmpeg-codec-step",
  "cadmpeg-codec-u3d",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-vda",
  "cadmpeg-codec-vwx",
  "cadmpeg-codec-wire",
  "cadmpeg-codec-xt",

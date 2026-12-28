@@ -65,6 +65,7 @@ default = [
   "step",
   "u3d",
   "usd",
+  "vda",
   "vwx",
   "wire",
   "xt",
@@ -118,6 +119,7 @@ solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
 u3d = ["cadmpeg-registry/u3d"]
 usd = ["cadmpeg-registry/usd"]
+vda = ["cadmpeg-registry/vda"]
 vwx = ["cadmpeg-registry/vwx"]
 wire = ["cadmpeg-registry/wire"]
 xt = ["cadmpeg-registry/xt"]

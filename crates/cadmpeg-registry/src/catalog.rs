@@ -728,6 +728,41 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "vda")]
+    #[test]
+    fn vda_sources_resolve_and_disambiguate_against_other_ascii_codecs() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "vda", &["vda"]);
+        assert!(crate::Format::from_name("vda")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::from_name("vdafs")
+            .expect("registry loads")
+            .is_none());
+
+        let vda_v1 = b"\
+H1      = HEADER / 2                                                    00000010\n\
+VDA-FS 1.0 REGISTRY TEST                                                00000020\n\
+AUTHOR = TEST                                                           00000030\n\
+P1      = POINT / 0.0, 0.0, 0.0                                         00000040\n\
+END                                                                     00000050\n";
+        assert_detected_as(&catalog, vda_v1, "vda");
+
+        #[cfg(feature = "iges")]
+        {
+            let iges = concat!(
+                "                                                                        S      1\n",
+                "1H,,1H;,4Htest,8Htest.igs,4Hnone,4Hnone,32,38,6,308,15,,1.0,2,2HMM,1,   G      1\n",
+                "0.01,100.0,4Hnone,4Hnone,11,0,15H20260101.000000;                       G      2\n",
+                "     116       1       0       0       0       0       0       000000000D      1\n",
+                "     116       0       0       1       0                               0D      2\n",
+                "116,0.0,0.0,0.0,0;                                                     1P      1\n",
+                "S      1G      2D      2P      1                                        T      1\n",
+            );
+            assert_detected_as(&catalog, iges.as_bytes(), "iges");
+        }
+    }
+
     #[cfg(feature = "skp")]
     #[test]
     fn skp_is_registered_as_a_read_only_codec() {

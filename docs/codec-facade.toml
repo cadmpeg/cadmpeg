@@ -301,3 +301,10 @@ id = "qif"
 names = ["QifCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls QifCodec directly"
+
+
+[[crate]]
+id = "vda"
+names = ["VdaCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls VdaCodec directly"
