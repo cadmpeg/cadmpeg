@@ -287,11 +287,21 @@ fn assert_part_with_assumed_bodies(ir: &CadIr) {
 
 /// A feature without a serializer that makes the first body, and an extrusion
 /// of one square after it.
-fn unsupported_and_a_square() -> CadIr {
+pub(super) fn unsupported_and_a_square() -> CadIr {
+    with_square(unsupported())
+}
+
+/// A feature without a serializer that makes the one body.
+fn unsupported() -> CadIr {
     let mut ir = design::cube();
     let first = ir.geometry.clone();
     super::assembly_unlock::add_native(&mut ir, "Unsupported", None);
     remember_records(&mut ir, "Unsupported", first);
+    ir
+}
+
+/// `ir` with a later extrusion of one square, which makes a body.
+fn with_square(mut ir: CadIr) -> CadIr {
     design::push_sketch(
         &mut ir,
         "Square",
@@ -425,6 +435,26 @@ fn a_count_above_the_bodies_of_a_cut_hides_no_body_beside_an_external_document()
     let plain = build(&joined).unwrap();
     assert_eq!(plain.document["features"].as_array().unwrap().len(), 3);
     assert_whole_import(&joined, &build(&with_source(&joined)).unwrap());
+}
+
+/// A Boolean cut can remove the one body that the writer counts. Without a
+/// stated state after it, the import of all bodies stays.
+#[test]
+fn a_boolean_cut_of_the_one_body_needs_a_stated_state_beside_an_external_document() {
+    let cut = Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: Some(Targets::All),
+    };
+    let unstated = with_square(with_later(unsupported(), Some(cut)));
+    let plain = build(&state_current(unstated.clone())).unwrap();
+    assert_eq!(plain.document["features"].as_array().unwrap().len(), 5);
+    let ir = state_current(unstated.clone());
+    assert_whole_import(&ir, &build(&with_source(&ir)).unwrap());
+
+    let mut stated = unstated;
+    remember_records(&mut stated, "Later", design::cube().geometry);
+    let built = build(&with_source(&state_current(stated))).unwrap();
+    assert_eq!(part(&built), part(&plain));
 }
 
 /// An import of all bodies cannot state a rollback. A cut that leaves a body

@@ -37,7 +37,7 @@ use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::PrimitiveShape;
-use cadmpeg_ir::design::options::{Boolean, NativeOptions, Targets};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
@@ -675,7 +675,7 @@ fn omit_marker(
                 "The writer omits feature {id} ({kind}). Every grounded occurrence is left out.{options}"
             )),
             TimelineMarker::Grounding => SolidcraftLossCode::WriterAssemblyMarkerOmitted.note(format!(
-                "The writer omits feature {id} ({kind}). The assembly records state each occurrence that the design grounds.{options}"
+                "The writer omits feature {id} ({kind}). The assembly records state the grounding that the design gives each written occurrence, and no other.{options}"
             )),
             TimelineMarker::ComponentCreation => SolidcraftLossCode::WriterAssemblyMarkerOmitted.note(format!(
                 "The assembly records replace feature {id} ({kind}).{options}"
@@ -742,7 +742,7 @@ struct BodyCount {
     /// than it counts.
     several: bool,
     /// Whether the feature can leave fewer bodies than the writer counts, as a
-    /// join of two bodies can.
+    /// join of two bodies or a cut of one can.
     can_lose: bool,
     /// Whether a later record states a feature that can make or change a body.
     followed: bool,
@@ -755,8 +755,15 @@ impl BodyCount {
             operation,
             FeatureOperation::Fillet(_) | FeatureOperation::Chamfer(_)
         ) || operation.boolean() == BooleanField::Stated(&Boolean::NewBody);
+        let is_join = matches!(
+            operation.boolean(),
+            BooleanField::Stated(Boolean::Apply {
+                op: BooleanOp::Join,
+                ..
+            })
+        );
         Self {
-            can_lose: bodies > 1 && !keeps_bodies,
+            can_lose: !keeps_bodies && (bodies > 1 || !is_join),
             feature: feature.id.clone(),
             bodies,
             several: matches!(
@@ -2814,7 +2821,7 @@ type HoldsBodies<'a> = dyn Fn(
 
 /// The [`prefix_cut`] of a design that is one part beside external documents,
 /// where the writer counts each body of the part or a stated state holds it.
-/// Only the first cut with a record for each feature behind it can hold them.
+/// It tries only the first cut with a record for each feature behind it.
 fn part_cut(
     ir: &CadIr,
     lowered: &LoweredDesign,
@@ -2886,6 +2893,8 @@ fn prefix_cut(
                 return Err(native_err);
             };
             let mut trial = built_on(base, names.len(), end, 1);
+            let omissions = assembly.omission_losses(ir, &lowered.features);
+            trial.lineage.losses.get_mut().extend(omissions);
             trial.lineage.active_bodies.clone_from(&names);
             for (body, name) in topology.bodies.iter().zip(&names) {
                 trial.lineage.body_ids.insert(body.id.clone(), name.clone());

@@ -354,9 +354,18 @@ fn an_occurrence_that_hides_an_unwritten_one_is_written_with_a_loss() {
     );
     placed.visible = Some(false);
     let mut hidden_root = base.clone();
-    hidden_root.model.occurrences.push(placed);
+    hidden_root.model.occurrences.push(placed.clone());
 
-    for (ir, at) in [(suppressed, 0), (unresolved, 0), (hidden_root, 3)] {
+    let mut hidden_behind_a_cut = super::external_documents::unsupported_and_a_square();
+    placed.prototype = hidden_behind_a_cut.model.product_definitions[0].id.clone();
+    hidden_behind_a_cut.model.occurrences.push(placed);
+
+    for (ir, at) in [
+        (suppressed, 0),
+        (unresolved, 0),
+        (hidden_root, 3),
+        (hidden_behind_a_cut, 0),
+    ] {
         let (visibility, losses) = hidden_losses(&ir);
         assert!(visibility.is_null());
         let [loss] = losses.as_slice() else {

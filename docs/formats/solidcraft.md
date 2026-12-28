@@ -414,9 +414,10 @@ bodies than the writer counts and a feature can make the others.
 the user's materials with a `density` in g/cm³ and an `appearance`. `visibility`
 lists the `hidden_bodies` by name and the `hidden_occurrences` by path of
 occurrence ids, with other hidden and shown sets. CADIR decision: the
-writer does not state the hidden state of an occurrence where a step of its path
-has no record or is not resolved, and reports
-`solidcraft/writer.hidden-occurrence-omitted`. A named view is an orbit
+writer does not state a hidden state where a step of its path has no record or
+is not resolved. It reports `solidcraft/writer.hidden-occurrence-omitted`, except
+where a suppressed occurrence, or one inside a component that only suppressed
+occurrences reach, gives the state. A named view is an orbit
 camera: its eye is `target` moved back by `distance` along `(-sin yaw cos
 pitch, -cos yaw cos pitch, sin pitch)`, and an `fov` of 0 is orthographic.
 The sections `metadata`, `plugin_data`, `render`, `favorites`,
