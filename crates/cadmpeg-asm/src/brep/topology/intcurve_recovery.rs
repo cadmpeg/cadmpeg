@@ -458,7 +458,7 @@ impl<'a> LiftedPcurve<'a> {
         negate: bool,
         domain: [f64; 2],
     ) -> Option<Self> {
-        let knots = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+        let knots = cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
             pcurve.degree(),
             pcurve.knots(),
             pcurve.pole_rows().count(),
@@ -1172,7 +1172,7 @@ fn verify_candidate(
         };
         let eval_pt = |t: f64| -> Result<Option<Point3>, CodecError> {
             let point = cadmpeg_ir::eval::decode::curve_point(ctx, solved, t);
-            Ok(settled(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
+            Ok(settled(point)?.map(cadmpeg_ir::scalar::FinitePoint3::get))
         };
         let (Some(at_start), Some(at_end)) = (eval_pt(range[0])?, eval_pt(range[1])?) else {
             return Ok(false);
@@ -1374,7 +1374,8 @@ mod tests {
             .map(|&angle| {
                 let p = crossing(angle, radii);
                 let u = (-p.x).atan2(p.y);
-                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, p.z)).unwrap()
+                cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, p.z))
+                    .unwrap()
             })
             .collect::<Vec<_>>();
         let mut knots = vec![angles[0]];

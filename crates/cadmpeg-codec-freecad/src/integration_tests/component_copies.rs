@@ -1236,7 +1236,8 @@ fn material_list_v2(diffuse_colors: &[u32]) -> Vec<u8> {
 #[test]
 fn a_path_array_binds_a_uniform_shape_appearance_to_its_copy_occurrences() {
     use cadmpeg_core::decode::DecodeDepth;
-    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    use cadmpeg_ir::design::configuration::AppearancePrecedence;
     use cadmpeg_test_support::decode::demanding;
 
     let base = at([0.0, 0.0, 0.0]);

@@ -6,7 +6,7 @@ use std::fmt::Display;
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 
 use super::{TextOrientation, TextShapeKind};
 

@@ -532,7 +532,7 @@ pub fn blend_on_offset_spine(with_face: bool) -> (CadIr, cadmpeg_ir::ids::CurveI
 pub fn blend_on_laned_offset_spine() -> (CadIr, cadmpeg_ir::ids::CurveId) {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::geometry::Surface;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     let (mut ir, spine) = blend_on_offset_spine(true);
     let curve = ir.geometry.edges[0]

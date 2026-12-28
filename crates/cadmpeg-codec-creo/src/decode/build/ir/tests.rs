@@ -12,8 +12,8 @@ use crate::surface::{LocalSystemClassification, PlaneLocalSystem};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::FiniteVector;
 
 fn inch_strip(positions: Vec<[f64; 3]>) -> ContainerScan<'static> {
     let mut scan = scan_bytes_ok(crate::test_support::build_prt("strip", &[]));
@@ -177,8 +177,8 @@ fn first_instance_prototype_chart_takes_precedence_over_a_neutral_outline_chart(
     scan.planes.outlines.push(crate::surface::OutlinePlane {
         surface_id: 17,
         origin: [0.0, 0.0, 2.0],
-        normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+        u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
         offset: 5,
     });
     let frame = |height: f64, axis: [f64; 3]| ([0.0, 0.0, height], axis, [-1.0, 0.0, 0.0]);
@@ -279,13 +279,13 @@ fn datum_planes_that_share_an_id_give_no_carrier() {
 fn a_small_circle_with_uneven_stored_ends_is_transferred() {
     let mut scan = crate::test_support::empty_container_scan();
     let point =
-        |point: [f64; 3]| cadmpeg_ir::units::FinitePoint3::new(point.into()).expect("point");
+        |point: [f64; 3]| cadmpeg_ir::scalar::FinitePoint3::new(point.into()).expect("point");
     scan.references.circles.push(
         crate::reference::ReferenceCircle::try_new(
             7,
             crate::reference::ReferenceCircleCenter::Diameter,
             cadmpeg_ir::scalar::PositiveLength::new(0.02).expect("radius"),
-            cadmpeg_ir::units::UnitVector3::Z_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
             [point([0.0, 0.0, 0.0]), point([0.04, 0.0, 1.0e-10])],
             8,
         )

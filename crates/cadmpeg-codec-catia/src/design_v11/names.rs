@@ -46,7 +46,14 @@ const SURFACE_SOLID: &str = "SurfaceSolid";
 const TOPO_STORAGE: &str = "CATSHM_FeatForTopoStorage";
 const SHEET_WALL: &str = "CATSmd_Wall";
 const WIRES: &str = "Skt2DWire";
-const BLENDS: [&str; 4] = ["EdgeFillet", "TritangentFillet", "FaceFillet", "Chamfer"];
+const BLENDS: [&str; 6] = [
+    "EdgeFillet",
+    "TritangentFillet",
+    "FaceFillet",
+    "Chamfer",
+    "CATSmCorner",
+    "CATSmChamfer",
+];
 const PATTERNS: [&str; 3] = ["RectPattern", "CircPattern", "UserPattern"];
 const KEEPS: [&str; 12] = [
     "GSMTranslate",
@@ -1145,6 +1152,13 @@ impl<'r, 'a> Names<'r, 'a> {
         if classes::is_sketch(class) || class == WIRES {
             return Some(Rc::new(self.sketch_element(entity, key, child_entities)));
         }
+        if projection_mode(class).is_some() {
+            return key
+                .is_empty()
+                .then(|| self.projected_sets.get(&entity).cloned())
+                .flatten()
+                .map(|element| Rc::new(Cell::Element(Some(element))));
+        }
         if class == classes::AXIS_SYSTEM {
             let plane = match key {
                 "1" => PrincipalEntity::XyPlane,
@@ -1727,12 +1741,14 @@ fn limited(label: &NamedRecord<'_>) -> bool {
 
 fn merges(class: &str) -> bool {
     classes::BODY_FEATURES.contains(&class)
+        || BLENDS.contains(&class)
         || PATTERNS.contains(&class)
         || classes::boolean(class).is_some()
 }
 
 fn generates(class: &str) -> bool {
     class == MULTI_PAD
+        || classes::SHEET_METAL.contains(&class)
         || matches!(
             classes::operation(class),
             Operation::Extrude { .. }
@@ -1755,9 +1771,16 @@ fn generates(class: &str) -> bool {
 
 fn selects(class: &str) -> bool {
     class.strip_prefix("Feature").is_some_and(|kind| {
-        ["REDGE", "FVERTEX", "FSUR", "RSUR", "IntersectionEdge"]
-            .iter()
-            .any(|end| kind.ends_with(end))
+        [
+            "REDGE",
+            "FEDGE",
+            "FVERTEX",
+            "FSUR",
+            "RSUR",
+            "IntersectionEdge",
+        ]
+        .iter()
+        .any(|end| kind.ends_with(end))
     })
 }
 

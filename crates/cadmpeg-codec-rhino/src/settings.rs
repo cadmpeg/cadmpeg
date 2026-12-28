@@ -7,10 +7,10 @@ use std::ops::Range;
 
 use cadmpeg_core::decode::{utf16le_units, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::scalar::{
     FiniteReal, NonNegativeReal, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use serde::Serialize;
 
 use crate::chunks::{

@@ -73,6 +73,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterSketchRelationOmitted,
     WriterSketchTextOmitted,
     WriterSketchJointAssumed,
+    /// A design has more bodies than the writer counts, and a record or a look names a body.
+    WriterBodyNameAssumed,
     WriterPresentationFeatureOmitted,
     WriterAssemblyMarkerOmitted,
     WriterProductMarkerOmitted,
@@ -153,6 +155,7 @@ impl SolidcraftLossCode {
         Self::WriterSketchRelationOmitted,
         Self::WriterSketchTextOmitted,
         Self::WriterSketchJointAssumed,
+        Self::WriterBodyNameAssumed,
         Self::WriterPresentationFeatureOmitted,
         Self::WriterAssemblyMarkerOmitted,
         Self::WriterProductMarkerOmitted,
@@ -228,6 +231,7 @@ impl SolidcraftLossCode {
             Self::WriterSketchRelationOmitted => "writer.sketch-relation-omitted",
             Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
             Self::WriterSketchJointAssumed => "writer.sketch-joint-assumed",
+            Self::WriterBodyNameAssumed => "writer.body-name-assumed",
             Self::WriterPresentationFeatureOmitted => "writer.presentation-feature-omitted",
             Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
@@ -304,6 +308,7 @@ impl SolidcraftLossCode {
             | Self::WriterSketchRelationOmitted
             | Self::WriterSketchTextOmitted
             | Self::WriterSketchJointAssumed
+            | Self::WriterBodyNameAssumed
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
             | Self::WriterSketchPlaneBaked
@@ -371,6 +376,7 @@ impl SolidcraftLossCode {
             Self::AssemblyLinksUndecoded
             | Self::PendingChangeUnread
             | Self::ParametersUndecoded
+            | Self::WriterBodyNameAssumed
             | Self::WriterTextParameterOmitted
             | Self::WriterSketchJointAssumed
             | Self::WriterFeatureBodiesAssumed
@@ -479,6 +485,7 @@ mod tests {
                 "writer.sketch-relation-omitted",
                 "writer.sketch-text-omitted",
                 "writer.sketch-joint-assumed",
+                "writer.body-name-assumed",
                 "writer.presentation-feature-omitted",
                 "writer.assembly-marker-omitted",
                 "writer.product-marker-omitted",

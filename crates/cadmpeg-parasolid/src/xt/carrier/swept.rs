@@ -7,9 +7,8 @@ use crate::precision::MM_PER_METRE;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::swept::{SweepMotion, SweptSurface};
-use cadmpeg_ir::eval::{
-    curve_derivative, finite_or_refusal, model_curve_point_by_id, nurbs_curve_parameter_domain,
-};
+use cadmpeg_ir::eval::{curve_derivative, finite_or_refusal, model_curve_point_by_id};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;

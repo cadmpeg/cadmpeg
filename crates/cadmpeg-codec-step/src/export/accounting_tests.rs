@@ -121,8 +121,9 @@ fn solid_and_sheet_shell_wire_members_have_counted_export_losses() {
 
 #[test]
 fn an_occurrence_of_a_missing_product_is_left_out_of_the_root_and_nested_definitions() {
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
     use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::ExternalDocument;
     for nested in [false, true] {
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         product(&mut ir);
@@ -184,8 +185,9 @@ fn an_occurrence_of_a_missing_product_is_left_out_of_the_root_and_nested_definit
 
 #[test]
 fn a_cage_body_and_an_occurrence_of_a_missing_product_are_both_left_out() {
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
+    use cadmpeg_ir::products::{Occurrence, Storage};
     use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::ExternalDocument;
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     product(&mut ir);
     let missing: cadmpeg_ir::ids::OccurrenceId =

@@ -249,6 +249,21 @@ pub(crate) fn neutral_sketch_id(
     cadmpeg_ir::design::ids::SketchId::compose(&namespace, key)
 }
 
+/// The sketch that an Extrude owns, in place of the Sketch that its profile
+/// names and the design does not hold.
+pub(crate) fn neutral_cap_sketch_id(
+    scope: &DesignParameterScope,
+) -> cadmpeg_ir::design::ids::SketchId {
+    let (namespace, stream) = derived(
+        native_stream(&scope.id).unwrap_or(DEFAULT_STREAM),
+        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch"),
+    );
+    let key = cadmpeg_ir::identity_key!("cap@")
+        .then(scope.record_index)
+        .with_prefix(&cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&stream));
+    cadmpeg_ir::design::ids::SketchId::compose(&namespace, key)
+}
+
 pub(crate) fn neutral_spatial_sketch_id(
     placement: &DesignSketchPlacement,
 ) -> cadmpeg_ir::design::ids::SpatialSketchId {

@@ -343,7 +343,7 @@ fn a_fin_curve_on_its_face_is_the_parameter_curve_of_the_coedge() {
         };
         assert_eq!(
             use_.parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
+                .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
             Some([0.0, 0.5])
         );
         let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =

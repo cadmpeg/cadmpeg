@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::dimensions::FeatureFacts;
 use crate::operation::{DirectedRun, Layout};

@@ -369,7 +369,7 @@ fn points_of(traced: &Traced) -> Vec<Point3> {
         .curve
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect()
 }
 

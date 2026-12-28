@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Finite affine transforms.
 
+use crate::scalar::checked_feature_geometry;
+use crate::scalar::{FiniteVector, OrthonormalFrame3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::math::sum::{finite_dot, ExactSignedSum, ScaledValue};
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::sum::{finite_dot, ExactSignedSum, ScaledValue};
+use crate::scalar::UnitVector3;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{FiniteReal, PositiveReal};
-use crate::units::UnitVector3;
-use crate::units::{FinitePoint3, FiniteVector3};
 
 /// A row-major affine transform applied to two-dimensional geometry.
 ///
@@ -184,7 +186,16 @@ pub enum TransformError {
 #[derive(cadmpeg_derive::Identities)]
 #[identities(none)]
 pub struct Transform {
-    rows: [[f64; 4]; 3],
+    #[serde(serialize_with = "serialize_rows")]
+    #[cfg_attr(feature = "schema", schemars(with = "[[f64; 4]; 3]"))]
+    rows: [FiniteVector<4>; 3],
+}
+
+fn serialize_rows<S: serde::Serializer>(
+    rows: &[FiniteVector<4>; 3],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    rows.map(FiniteVector::get).serialize(serializer)
 }
 
 impl Default for Transform {
@@ -196,13 +207,12 @@ impl Default for Transform {
 impl Transform {
     /// The identity transform.
     pub fn identity() -> Self {
-        Self {
-            rows: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ],
-        }
+        let (one, zero) = (FiniteReal::ONE, FiniteReal::ZERO);
+        Self::from_finite_rows([
+            [one, zero, zero, zero],
+            [zero, one, zero, zero],
+            [zero, zero, one, zero],
+        ])
     }
 
     /// Build an affine transform from the three linear rows and translation.
@@ -226,7 +236,7 @@ impl Transform {
     /// a check.
     pub fn from_finite_rows(rows: [[FiniteReal; 4]; 3]) -> Self {
         Self {
-            rows: rows.map(|row| row.map(FiniteReal::get)),
+            rows: rows.map(FiniteVector::from),
         }
     }
 
@@ -237,7 +247,7 @@ impl Transform {
     pub fn with_translation(self, translation: FiniteVector3) -> Self {
         let mut rows = self.rows;
         for (row, component) in rows.iter_mut().zip(translation.components()) {
-            row[3] = component.get();
+            *row = row.with_fourth(component);
         }
         Self { rows }
     }
@@ -246,7 +256,7 @@ impl Transform {
     /// The admitted linear rows are kept. A translation overflow is refused.
     #[must_use]
     pub fn scaled_translation(self, scale: PositiveReal) -> Option<Self> {
-        let [x, y, z] = self.rows.map(|row| row[3] * scale.get());
+        let [x, y, z] = self.affine_rows().map(|row| row[3] * scale.get());
         let translation = FiniteVector3::new(Vector3::new(x, y, z))?;
         Some(self.with_translation(translation))
     }
@@ -254,13 +264,14 @@ impl Transform {
     /// The affine rows, without the constant bottom row.
     #[must_use]
     pub fn affine_rows(self) -> [[f64; 4]; 3] {
-        self.rows
+        self.rows.map(FiniteVector::get)
     }
 
     /// Row-major 4×4 matrix, with the constant bottom row.
     #[must_use]
     pub fn rows(self) -> [[f64; 4]; 4] {
-        [self.rows[0], self.rows[1], self.rows[2], BOTTOM_ROW_4]
+        let [x, y, z] = self.affine_rows();
+        [x, y, z, BOTTOM_ROW_4]
     }
 
     /// The transform of a row-major 4×4 matrix, the inverse of [`Self::rows`].
@@ -325,7 +336,7 @@ impl Transform {
 
     pub(crate) fn apply_point_reaching(self, point: Point3) -> Result<FinitePoint3, Point3> {
         let components = [point.x, point.y, point.z, 1.0];
-        match self.rows.map(|row| finite_dot(row, components)) {
+        match self.affine_rows().map(|row| finite_dot(row, components)) {
             [Ok(x), Ok(y), Ok(z)] => Ok(FinitePoint3::from_coordinates(x, y, z)),
             coordinates => {
                 let [x, y, z] = coordinates
@@ -342,7 +353,7 @@ impl Transform {
     #[must_use]
     pub fn apply_vector(self, vector: Vector3) -> Option<FiniteVector3> {
         let components = [vector.x, vector.y, vector.z];
-        let linear = self.rows.map(|row| [row[0], row[1], row[2]]);
+        let linear = self.affine_rows().map(|row| [row[0], row[1], row[2]]);
         Some(FiniteVector3::from_components(
             finite_dot(linear[0], components).ok()?,
             finite_dot(linear[1], components).ok()?,
@@ -353,7 +364,7 @@ impl Transform {
     /// Sign of the linear determinant; absent for a singular map.
     /// Products retain their exponent range until cancellation is complete.
     pub fn orientation(self) -> Option<f64> {
-        let matrix = self.rows.map(|row| [row[0], row[1], row[2]]);
+        let matrix = self.affine_rows().map(|row| [row[0], row[1], row[2]]);
         let value = linear_determinant(&matrix)?;
         Some(value.rescale(value.exponent())?.get().signum())
     }
@@ -373,7 +384,7 @@ impl Transform {
     }
 
     fn apply_finite_normal(self, normal: Vector3) -> Option<UnitVector3> {
-        let matrix = self.rows.map(|row| [row[0], row[1], row[2]]);
+        let matrix = self.affine_rows().map(|row| [row[0], row[1], row[2]]);
         let determinant = linear_determinant(&matrix)?;
         let orientation = determinant.rescale(determinant.exponent())?.get().signum();
         let components = [normal.x, normal.y, normal.z];
@@ -389,7 +400,7 @@ impl Transform {
 
     /// Inverts a finite affine transform with a nonsingular linear component.
     pub fn try_inverse_affine(self) -> Result<Self, TransformError> {
-        let m = self.rows;
+        let m = self.affine_rows();
         let inverse_linear = self.inverse_linear()?;
         let translation = [m[0][3], m[1][3], m[2][3]];
         let mut rows = [[FiniteReal::ZERO; 4]; 3];
@@ -403,7 +414,7 @@ impl Transform {
     }
 
     fn inverse_linear(self) -> Result<[[FiniteReal; 3]; 3], TransformError> {
-        let matrix = self.rows.map(|row| [row[0], row[1], row[2]]);
+        let matrix = self.affine_rows().map(|row| [row[0], row[1], row[2]]);
         let determinant = linear_determinant(&matrix).ok_or(TransformError::Singular)?;
         let mut inverse = [[FiniteReal::ZERO; 3]; 3];
         for (row, entries) in inverse.iter_mut().enumerate() {
@@ -421,6 +432,66 @@ impl Transform {
     }
 }
 
+impl Transform {
+    /// Project a proper rigid transform's +Z and +X columns as a frame.
+    ///
+    /// A proper rigid transform bounds each column's squared-length error and
+    /// pairwise dot product by `1e-9`. Its length error is below the unit
+    /// tolerance, and the selected columns meet the frame tolerance.
+    pub fn proper_rigid_frame(self) -> Option<OrthonormalFrame3> {
+        if !self.is_proper_rigid() {
+            return None;
+        }
+        let [x, _, z] = self.linear_columns();
+        OrthonormalFrame3::new(z.get(), x.get())
+    }
+}
+
+impl Transform {
+    /// The translation column.
+    #[must_use]
+    pub fn translation(self) -> FiniteVector3 {
+        let [x, y, z] = self.rows.map(|row| row.finite_components()[3]);
+        FiniteVector3::from_components(x, y, z)
+    }
+
+    /// The columns of the linear part.
+    #[must_use]
+    pub fn linear_columns(self) -> [FiniteVector3; 3] {
+        let [first, second, third] = self.rows.map(FiniteVector::finite_components);
+        std::array::from_fn(|column| {
+            FiniteVector3::from_components(first[column], second[column], third[column])
+        })
+    }
+}
+
+checked_feature_geometry!(
+    /// A finite right-handed rigid feature placement.
+    ProperRigidTransform, Transform, value, value.is_proper_rigid(),
+    "ProperRigidTransform must be a finite right-handed rigid transform"
+);
+
+impl ProperRigidTransform {
+    /// Return the identity placement.
+    pub fn identity() -> Self {
+        Self(Transform::identity())
+    }
+
+    /// Replace the translation and keep the linear rows. Rigidity is a
+    /// condition on the linear rows alone, so the result keeps the admission
+    /// without a check.
+    #[must_use]
+    pub fn with_translation(self, translation: FiniteVector3) -> Self {
+        Self(self.0.with_translation(translation))
+    }
+
+    /// Scale the translation while keeping the admitted rigid linear rows.
+    #[must_use]
+    pub fn scaled_translation(self, scale: PositiveReal) -> Option<Self> {
+        Some(Self(self.0.scaled_translation(scale)?))
+    }
+}
+
 mod similarity;
 mod turn;
 
@@ -431,9 +502,10 @@ pub use turn::Turn;
 mod tests {
     use super::{PositiveReal, Transform, Transform2, TransformError};
     use crate::math::{Point3, Vector3};
-    use crate::units::{FinitePoint3, FiniteVector3};
+    use crate::scalar::{FinitePoint3, FiniteVector3};
     use cadmpeg_core::serde_erase::json;
 
+    mod admission;
     mod numeric;
 
     #[test]
@@ -528,7 +600,7 @@ mod tests {
         );
         assert_eq!(
             transform
-                .apply_unit_normal(crate::units::UnitVector3::X_AXIS)
+                .apply_unit_normal(crate::scalar::UnitVector3::X_AXIS)
                 .map(Vector3::from),
             transform
                 .apply_normal(Vector3::new(1.0, 0.0, 0.0))
@@ -543,7 +615,7 @@ mod tests {
 
     #[test]
     fn a_unit_normal_maps_to_an_admitted_unit_normal() {
-        use crate::units::UnitVector3;
+        use crate::scalar::UnitVector3;
         let transform = Transform::affine([
             [1.0e-300, 0.0, 0.0, 0.0],
             [0.0, 1.0e300, 0.0, 0.0],

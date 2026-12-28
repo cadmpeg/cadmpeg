@@ -14,12 +14,12 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Edge, Face, Loop, LoopBoundary, Sense, Shell, ShellMember,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_lower::joined_knots::{curve_direction, surface_direction, weighted_pole, Joined};
 use cadmpeg_lower::use_intervals::UseIntervals;
 

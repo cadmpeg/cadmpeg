@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 
 use cadmpeg_core::graph::follow;
 
-use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::ids::DrawingId;
 
 use crate::drawing_roles::{LinkTargets, Role};
 use crate::native::{AnnotationRuntimeType, DrawingRecord, SemanticAnnotationRecord};

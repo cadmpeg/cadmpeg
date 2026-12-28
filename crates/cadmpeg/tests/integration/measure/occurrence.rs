@@ -26,8 +26,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use serde_json::Value;
 use tempfile::tempdir;

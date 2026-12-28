@@ -4,7 +4,8 @@ use super::check_point_clouds;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
 
 const DEFINITION: &str = "test:model:definition#part";
 

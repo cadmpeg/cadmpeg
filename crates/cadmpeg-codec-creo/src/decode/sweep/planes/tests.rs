@@ -141,15 +141,15 @@ fn generated_table_cap_classes_use_placed_cap_planes() {
         crate::surface::OutlinePlane {
             surface_id: 31,
             origin: [4.0, -2.0, 2.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 31,
         },
         crate::surface::OutlinePlane {
             surface_id: 32,
             origin: [4.0, -2.0, 8.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 32,
         },
     ]);
@@ -539,6 +539,31 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
     );
     assert!(
         losses[0].message.contains("34") && losses[0].message.contains("36"),
+        "{}",
+        losses[0].message
+    );
+
+    // The end cap lies on the other side of the section plane: the caps state the
+    // direction, whichever way the cylinder's axis runs.
+    ir.geometry.surfaces[2] = cap(32, -30.0);
+    let travel = generated_extrusion_travel(
+        &scan,
+        &ir,
+        &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        7,
+        scan.features.definitions.first(),
+        SectionPlacement::Placed(&scan.features.section_transforms[0]),
+    )
+    .expect("admitted");
+    assert!(matches!(
+        travel,
+        Some(GeneratedTravel::Interval { span, normal })
+            if [span.lower(), span.upper()] == [-34.0, 0.0] && normal == [0.0, 1.0, 0.0]
+    ));
+    let losses = conflicts(&ir);
+    assert_eq!(losses.len(), 1);
+    assert!(
+        losses[0].message.contains("opposite direction"),
         "{}",
         losses[0].message
     );
