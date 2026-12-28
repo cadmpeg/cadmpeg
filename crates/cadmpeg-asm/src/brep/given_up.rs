@@ -12,8 +12,8 @@
 //! marked.
 
 use super::dense::{
-    IdCache, ReachableBits, RecordKind, RecordTableView, R_COEDGE, R_EDGE, R_EMITTED_ENTITY,
-    R_LOOP, R_POINT, R_VERTEX,
+    IdCache, ReachableBits, RecordKind, RecordTableView, R_COEDGE, R_COEDGE_OWNER_MISMATCH, R_EDGE,
+    R_EMITTED_ENTITY, R_LOOP, R_POINT, R_VERTEX,
 };
 use crate::fast_hash::{FastMap, FastSet};
 
@@ -105,7 +105,8 @@ pub(super) fn list_withheld_dense(
     inputs: WithheldDenseInputs<'_>,
     id_cache: &mut IdCache,
 ) -> Result<(), CodecError> {
-    const CANDIDATE_MASK: u32 = R_LOOP | R_COEDGE | R_EDGE | R_VERTEX | R_POINT;
+    const CANDIDATE_MASK: u32 =
+        R_LOOP | R_COEDGE | R_COEDGE_OWNER_MISMATCH | R_EDGE | R_VERTEX | R_POINT;
     let WithheldDenseInputs {
         source,
         view,
@@ -234,6 +235,20 @@ pub(super) fn withheld_cause(
                 "the loop record's coedge ring holds no coedge the loop owns",
             )
         }),
+        _ if kind.is_coedge()
+            && graph.has_reach(index, R_COEDGE_OWNER_MISMATCH)
+            && !graph.has_reach(index, R_COEDGE) =>
+        {
+            Some((
+                "coedge",
+                if r.ref_at(8).is_some_and(|at| graph.record(at).is_some()) {
+                    Undecoded
+                } else {
+                    Unreadable
+                },
+                "the coedge record's loop is no loop of a kept face",
+            ))
+        }
         _ if kind.is_coedge() && graph.has_reach(index, R_COEDGE) => {
             let held = |slot: usize, flag: u32| r.ref_at(slot).map(|at| graph.has_reach(at, flag));
             let (cause, reason) = match (
@@ -328,6 +343,7 @@ pub(super) fn face_children<'g>(
             super::topology::FaceLink::Loop(loop_index, lp) => {
                 Ok(children.first_reach(loop_index, lp))
             }
+            super::topology::FaceLink::MismatchedCoedge(..) => Ok(false),
             super::topology::FaceLink::Coedge(coedge_index, coedge) => {
                 if !children.first_reach(coedge_index, coedge) {
                     return Ok(false);

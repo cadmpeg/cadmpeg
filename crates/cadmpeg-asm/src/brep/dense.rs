@@ -385,6 +385,7 @@ pub(super) const R_EMITTED_PROC_CURVE: u32 = 1 << 20;
 pub(super) const R_KEPT_TRANSFORM: u32 = 1 << 21;
 pub(super) const R_PCURVE_INTCURVE: u32 = 1 << 22;
 pub(super) const R_RANGED_EDGE: u32 = 1 << 23;
+pub(super) const R_COEDGE_OWNER_MISMATCH: u32 = 1 << 24;
 
 #[derive(Default)]
 pub(super) struct ReachCounts {

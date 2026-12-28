@@ -5107,6 +5107,7 @@ pub(super) fn count_other_records_dense(
     const TRANSFERRED_OR_UNDECODED: u32 = R_FACE
         | R_LOOP
         | R_COEDGE
+        | super::dense::R_COEDGE_OWNER_MISMATCH
         | R_EDGE
         | R_VERTEX
         | R_POINT

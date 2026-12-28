@@ -242,6 +242,7 @@ struct FaceWalkState<'a> {
 pub(super) enum FaceLink<'r> {
     Loop(i64, &'r Record),
     Coedge(i64, &'r Record),
+    MismatchedCoedge(i64, &'r Record),
 }
 
 pub(super) fn walk_face_coedges<'r, E>(
@@ -268,10 +269,16 @@ pub(super) fn walk_face_coedges<'r, E>(
                 if !kind_of(ci).is_some_and(RecordKind::is_coedge) {
                     break;
                 }
-                let Some(ce) = record_of(ci).filter(|ce| ce.ref_at(8) == Some(li)) else {
+                let Some(ce) = record_of(ci) else {
                     break;
                 };
-                if !visit(FaceLink::Coedge(ci, ce))? {
+                let link = if ce.ref_at(8) == Some(li) {
+                    FaceLink::Coedge(ci, ce)
+                } else {
+                    FaceLink::MismatchedCoedge(ci, ce)
+                };
+                let stop = matches!(link, FaceLink::MismatchedCoedge(..));
+                if !visit(link)? || stop {
                     break;
                 }
                 ce_ref = ce.ref_at(3);
@@ -317,6 +324,17 @@ fn walk_single_face(
             FaceLink::Loop(li, _) => Ok(view
                 .pos_of(li)
                 .is_some_and(|lp_pos| reach.mark_loop(lp_pos))),
+            FaceLink::MismatchedCoedge(ci, _) => {
+                if purpose != DecodePurpose::History {
+                    if let Some(ce_pos) = view.pos_of(ci) {
+                        reach.insert(
+                            view.canon_pos(ce_pos),
+                            super::dense::R_COEDGE_OWNER_MISMATCH,
+                        );
+                    }
+                }
+                Ok(false)
+            }
             FaceLink::Coedge(ci, ce) => {
                 let Some(ce_pos) = view.pos_of(ci) else {
                     return Ok(false);

@@ -427,8 +427,8 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
         let refs = |values: &[i64]| values.iter().copied().map(Token::Ref).collect();
         let records = [
             record(0, "face", refs(&[-1, -1, -1, -1, 1])),
-            record(1, "loop", refs(&[-1, -1, -1, -1, 2])),
-            record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3])),
+            record(1, "loop", refs(&[-1, -1, -1, -1, 2, 0])),
+            record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3, -1, 1])),
             record(3, "edge", refs(&[-1, -1, -1, -1, -1, -1, -1, -1, 4])),
             record(4, "intcurve", curve_tokens),
         ];
@@ -551,8 +551,8 @@ fn decode_one_edge(curve_tokens: Vec<Token>) -> Result<AsmBrep, cadmpeg_core::Co
     let refs = |values: &[i64]| values.iter().copied().map(Token::Ref).collect();
     let records = [
         record(0, "face", refs(&[-1, -1, -1, -1, 1, 6, -1, 5])),
-        record(1, "loop", refs(&[-1, -1, -1, -1, 2])),
-        record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3])),
+        record(1, "loop", refs(&[-1, -1, -1, -1, 2, 0])),
+        record(2, "coedge", refs(&[-1, -1, -1, 2, -1, -1, 3, -1, 1])),
         record(3, "edge", refs(&[-1, -1, -1, -1, -1, -1, -1, -1, 4])),
         record(4, "intcurve", curve_tokens),
         record(5, "unknown-surface", vec![]),

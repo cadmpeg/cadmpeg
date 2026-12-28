@@ -658,7 +658,7 @@ fn history_pcurve_use_has_no_invented_parameter_interval() {
     };
     let records = [
         record(0, "face", &[-1, -1, -1, -1, 1]),
-        record(1, "loop", &[-1, -1, -1, -1, 2]),
+        record(1, "loop", &[-1, -1, -1, -1, 2, 0]),
         record(2, "coedge", &[-1, -1, -1, 2, 2, -1, 3, -1, 1, 4]),
         record(3, "edge", &[-1; 9]),
         record(4, "pcurve", &[]),
@@ -740,8 +740,8 @@ fn history_reaches_cacheless_helix_constructions_from_face_and_wire_edges() {
     };
     let records = [
         ref_record(0, "face", &[-1, -1, -1, -1, 1]),
-        ref_record(1, "loop", &[-1, -1, -1, -1, 2]),
-        ref_record(2, "coedge", &[-1, -1, -1, 2, 2, 2, 3]),
+        ref_record(1, "loop", &[-1, -1, -1, -1, 2, 0]),
+        ref_record(2, "coedge", &[-1, -1, -1, 2, 2, 2, 3, -1, 1]),
         edge,
         curve,
     ];
@@ -839,8 +839,8 @@ fn a_cacheless_helix_with_a_zero_axis_states_the_radial_plane_normal_and_counts_
         };
         let records = [
             ref_record(0, "face", &[-1, -1, -1, -1, 1]),
-            ref_record(1, "loop", &[-1, -1, -1, -1, 2]),
-            ref_record(2, "coedge", &[-1, -1, -1, 2, 2, 2, 3]),
+            ref_record(1, "loop", &[-1, -1, -1, -1, 2, 0]),
+            ref_record(2, "coedge", &[-1, -1, -1, 2, 2, 2, 3, -1, 1]),
             edge,
             curve,
         ];

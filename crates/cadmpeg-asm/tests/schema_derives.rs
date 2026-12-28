@@ -27,6 +27,7 @@ fn every_asm_brep_schema_position_has_one_spelling() {
         &mut populated.stats.procedural_curve_kinds,
         &mut populated.stats.undecoded_pcurve_kinds,
         &mut populated.stats.other_record_kinds,
+        &mut populated.stats.unread_record_kinds,
     ] {
         map.insert("synthetic".to_owned(), 1);
     }

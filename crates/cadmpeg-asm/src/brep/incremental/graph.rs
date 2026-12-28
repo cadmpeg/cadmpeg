@@ -1401,6 +1401,7 @@ impl LiveSlotGraph {
                     loops.push(li);
                     Ok(true)
                 }
+                crate::brep::topology::FaceLink::MismatchedCoedge(..) => Ok(false),
                 crate::brep::topology::FaceLink::Coedge(ci, ce_rec) => {
                     if !seen_coedges.insert(ci) {
                         return Ok(false);

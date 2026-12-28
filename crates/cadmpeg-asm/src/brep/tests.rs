@@ -1729,7 +1729,7 @@ fn out_of_domain_edge_interval_for_pcurve_reports_a_loss() {
                 Token::Ref(-1),
                 Token::Ref(-1),
                 Token::Ref(1),
-                Token::Ref(-1),
+                Token::Ref(6),
                 Token::Ref(-1),
                 Token::Ref(5),
                 Token::False,
@@ -1798,6 +1798,42 @@ fn out_of_domain_edge_interval_for_pcurve_reports_a_loss() {
             ],
         ),
         record(4, "pcurve", pcurve_tokens),
+        record(
+            6,
+            "shell",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(0),
+                Token::Ref(-1),
+                Token::Ref(7),
+            ],
+        ),
+        record(
+            7,
+            "lump",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(6),
+                Token::Ref(8),
+            ],
+        ),
+        record(
+            8,
+            "body",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(7),
+            ],
+        ),
     ];
     let brep = crate::test_support::with_service_context(&[], |ctx| {
         super::decode_with_header(
@@ -1814,7 +1850,11 @@ fn out_of_domain_edge_interval_for_pcurve_reports_a_loss() {
     .expect("service context");
     assert_eq!(brep.pcurves.len(), 1);
     assert!(
-        !brep.losses().is_empty(),
-        "out-of-domain edge range [12, 14] fell back to whole pcurve domain [2, 3] with no loss"
+        brep.losses().iter().any(|loss| matches!(
+            loss,
+            super::loss::AsmLoss::PcurveIntervalFallback { coedges: 1 }
+        )),
+        "expected PcurveIntervalFallback loss, got {:?}",
+        brep.losses()
     );
 }
