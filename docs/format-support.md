@@ -97,6 +97,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | SolveSpace `.slvs`                                 | L0    |
 | Industry Foundation Classes `.ifc` and `.ifczip`   | L0    |
 | Open CASCADE BRep `.brep` and `.brp`               | L3    |
+| Autodesk DWF `.dwf` and `.dwfx`                    | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1434,6 +1435,33 @@ Exact B-rep topology, analytic/NURBS/procedural curves and surfaces, parameter-s
 - **Native write (Partial):** Writes `CASCADE Topology V3` text files (`brep:text-v3`) with every shown placed body through the `cadmpeg-codec-freecad` shape writer supplied by `cadmpeg-registry`.
 
 See [`formats/brep.md`](formats/brep.md) and [`formats/brep-open-items.md`](formats/brep-open-items.md).
+
+## Autodesk DWF `.dwf` and `.dwfx`
+
+**Container and kernel:** Autodesk Design Web Format across three container forms: legacy Whip! streams opening with `(DWF V00.xx)` (`dwf:legacy`), DWF v6 ZIP packages with an optional 12-byte `(DWF V06.xx)` header prefix and `manifest.xml` (`dwf:v6`), and DWFx OPC/XPS ZIP packages (`dwf:dwfx`).
+
+<!-- generated: dialects dwf -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `dwf:legacy`  | detected | none  |
+| `dwf:v6`      | detected | none  |
+| `dwf:dwfx`    | detected | none  |
+| `dwf:unknown` | refused  | none  |
+
+<!-- /generated: dialects dwf -->
+
+Content detection distinguishing DWF and DWFx packages from `3DXML`, `F3D`, `FCStd`, `Shapr3D`, `SCDOC`, `PVZ`, and ordinary ZIP/OOXML archives, archive member classification, bounded `manifest.xml`, section `descriptor.xml`, and OPC metadata extraction, embedded `.w2d` and `.w3d` (`;; HSF V...`) header probing, and explicit pending losses establish L0. W2D 2D vector decoding, W3D HOOPS Stream Format 3D geometry decoding, XPS fixed-page vector decoding, and object-definition property transfer block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects legacy `(DWF V00.xx)` streams, DWF v6 ZIP packages (with or without the 12-byte `(DWF V06.xx)` prefix), and DWFx OPC ZIP packages carrying DWFx relationships or `dwf/` manifest/section members, recovering ZIP entries from local headers with `dwf/container.noncanonical` when the central directory is unreadable.
+- **Metadata and stream probes:** Parses legacy ASCII metadata opcodes, `manifest.xml` (`<dwf:Manifest>` version, interfaces, properties, `ePlot`/`eModel` sections, `<dwf:Toc>` resources), section `descriptor.xml` metadata and paper/model units, and DWFx OPC `[Content_Types].xml`, `_rels/.rels`, and `docProps/core.xml` under bounded `DecodeContext::parse_xml` limits. Probes embedded `.w2d` (`(W2D V...)` / `(DWF V...)`) and `.w3d` (`;; HSF V...`) headers and emits explicit pending losses (`dwf/w2d.decode-pending`, `dwf/w3d.decode-pending`, `dwf/xps.decode-pending`, `dwf/object-data.decode-pending`, `dwf/thumbnail.decode-pending`).
+- **Write:** None.
+
+See [`formats/dwf.md`](formats/dwf.md) and [`formats/dwf-open-items.md`](formats/dwf-open-items.md).
 
 
 ## Maintaining these profiles

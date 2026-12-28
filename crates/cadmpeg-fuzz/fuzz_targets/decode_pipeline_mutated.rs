@@ -25,6 +25,8 @@ use cadmpeg_codec_cgr::CgrCodec;
 use cadmpeg_codec_creo::CreoCodec;
 #[cfg(feature = "dgn")]
 use cadmpeg_codec_dgn::DgnCodec;
+#[cfg(feature = "dwf")]
+use cadmpeg_codec_dwf::DwfCodec;
 #[cfg(feature = "dwg")]
 use cadmpeg_codec_dwg::DwgCodec;
 #[cfg(feature = "dxf")]
@@ -181,6 +183,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(RvtCodec),
         #[cfg(feature = "dwg")]
         Box::new(DwgCodec),
+        #[cfg(feature = "dwf")]
+        Box::new(DwfCodec),
         #[cfg(feature = "zw3d")]
         Box::new(Zw3dCodec),
         #[cfg(feature = "plasticity")]
