@@ -1090,7 +1090,7 @@ fn invert_model_points_on_solved(
                     return Ok(None);
                 };
                 let Some(evaluated) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::surface_point_solved(
+                    cadmpeg_ir::eval::decode::surface_point(
                         ctx,
                         solved,
                         parameters.u,
@@ -1313,7 +1313,7 @@ fn eval_support_point(
 ) -> Result<Option<Point3>, CodecError> {
     let point = match support.geometry.solved() {
         Some(solved) => finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::surface_point_solved(ctx, solved, uv[0], uv[1]),
+            cadmpeg_ir::eval::decode::surface_point(ctx, solved, uv[0], uv[1]),
         )?)?,
         None => {
             let Some(evaluator) =
@@ -1539,7 +1539,7 @@ fn loop_bounds_one_region(
     for end in ends {
         let pole = common_point(isocurve(1 - closed, end, along), resolution, |[u, v]| {
             Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::surface_point_solved(ctx, support, u, v),
+                cadmpeg_ir::eval::decode::surface_point(ctx, support, u, v),
             )?)?
             .map(cadmpeg_ir::units::FinitePoint3::get))
         })?;
@@ -1584,12 +1584,7 @@ fn area_exceeds_distance(
             du.cross(dv.get()).norm()
         } else {
             let Some(partials) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::surface_partials_solved(
-                    EvaluationAdmission::Decode(ctx),
-                    support,
-                    u,
-                    v,
-                ),
+                cadmpeg_ir::eval::surface_partials(EvaluationAdmission::Decode(ctx), support, u, v),
             )?)?
             else {
                 return Ok(false);

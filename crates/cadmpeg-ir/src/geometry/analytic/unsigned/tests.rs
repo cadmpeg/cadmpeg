@@ -2,7 +2,7 @@
 use std::f64::consts::PI;
 
 use crate::eval::admission::EvaluationAdmission;
-use crate::eval::decode::surface_point_solved;
+use crate::eval::decode::surface_point;
 use crate::geometry::analytic::{ConeSurface, SphereSurface, TorusSurface};
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::{Point3, Vector3};
@@ -46,7 +46,7 @@ fn torus(minor: f64, reversed: bool) -> SolvedSurfaceGeometry {
 }
 
 fn point(surface: &SolvedSurfaceGeometry, u: f64, v: f64) -> Point3 {
-    surface_point_solved(EvaluationAdmission::Standard, surface, u, v)
+    surface_point(EvaluationAdmission::Standard, surface, u, v)
         .unwrap()
         .get()
 }

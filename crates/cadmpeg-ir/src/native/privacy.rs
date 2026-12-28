@@ -23,6 +23,109 @@ pub struct RecordFields {
 pub type NativeFields = BTreeMap<String, RecordFields>;
 
 const PROBE: &str = "__cadmpeg_repro_probe__";
+const PROBE_GUID: &str = "11111111-2222-4333-8444-555555555555";
+const PROBE_GUID_ALT: &str = "22222222-3333-4444-9555-666666666666";
+
+struct ProbeShape {
+    matches: fn(&str) -> bool,
+    probe: fn(&str) -> String,
+    /// When `true`, refusing both probes still does not classify the value as a token.
+    never_token: bool,
+}
+
+const PROBE_SHAPES: &[ProbeShape] = &[
+    ProbeShape {
+        matches: has_path_shape,
+        probe: |text| {
+            let ext = text.rsplit(['/', '\\']).next().and_then(extension_of);
+            let ext = ext.map(|e| format!(".{e}")).unwrap_or_default();
+            let sep = if text.contains('\\') {
+                '\\'
+            } else if text.contains('/') {
+                '/'
+            } else {
+                let name = format!("__repro_probe__{ext}");
+                return if name == text {
+                    format!("__repro_probe_alt__{ext}")
+                } else {
+                    name
+                };
+            };
+            let b = text.as_bytes();
+            let prefix = if b.get(1) == Some(&b':')
+                && b[0].is_ascii_alphabetic()
+                && matches!(b.get(2), Some(b'/' | b'\\'))
+            {
+                &text[..3]
+            } else if matches!(b.first(), Some(b'/' | b'\\')) {
+                &text[..1]
+            } else {
+                ""
+            };
+            let tail = if text.ends_with(sep) {
+                &text[text.len() - 1..]
+            } else {
+                ""
+            };
+            let probe = format!("{prefix}repro_probe{sep}file{ext}{tail}");
+            if probe == text {
+                format!("{prefix}repro_probe_alt{sep}file{ext}{tail}")
+            } else {
+                probe
+            }
+        },
+        never_token: true,
+    },
+    ProbeShape {
+        matches: has_guid_shape,
+        probe: |text| {
+            let p = match guid_span(text) {
+                Some((_, g)) if g.eq_ignore_ascii_case(PROBE_GUID) => PROBE_GUID_ALT,
+                _ => PROBE_GUID,
+            };
+            replace_guid(text, p).unwrap_or_else(|| p.to_owned())
+        },
+        never_token: false,
+    },
+];
+
+fn extension_of(name: &str) -> Option<&str> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    (!stem.is_empty()
+        && (1..=10).contains(&ext.len())
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        && ext.bytes().any(|b| b.is_ascii_alphabetic()))
+    .then_some(ext)
+}
+
+pub(crate) fn has_path_shape(text: &str) -> bool {
+    text.contains(['/', '\\']) || extension_of(text).is_some()
+}
+
+fn guid_span(text: &str) -> Option<(usize, &str)> {
+    (0..=text.len().checked_sub(36)?).find_map(|start| {
+        let slice = text.get(start..start + 36)?;
+        cadmpeg_core::text::is_guid_hyphenated(slice).then_some((start, slice))
+    })
+}
+
+pub(crate) fn has_guid_shape(text: &str) -> bool {
+    guid_span(text).is_some()
+}
+
+pub(crate) fn replace_guid(text: &str, replacement: &str) -> Option<String> {
+    let (start, guid) = guid_span(text)?;
+    let mut replacement = replacement.to_owned();
+    if guid.bytes().any(|b| b.is_ascii_uppercase()) && !guid.bytes().any(|b| b.is_ascii_lowercase())
+    {
+        replacement.make_ascii_uppercase();
+    }
+    Some(format!(
+        "{}{replacement}{}",
+        &text[..start],
+        &text[start + 36..]
+    ))
+}
 /// A number that neither a byte nor a UTF-16 code unit holds.
 const WIDE_NUMBER: u64 = 1 << 16;
 
@@ -165,11 +268,26 @@ pub(super) fn observe<T: DeserializeOwned>(id: &str, json: &str) {
         }
     }
     for (path, text) in string_paths {
-        match refusal::<T>(&mut value, &path, PROBE.into(), json.len()) {
+        let first = refusal::<T>(&mut value, &path, PROBE.into(), json.len());
+        let (result, never_token) = match first {
+            Some(Refusal::Value) => {
+                match PROBE_SHAPES.iter().find(|shape| (shape.matches)(&text)) {
+                    Some(shape) => (
+                        refusal::<T>(&mut value, &path, (shape.probe)(&text).into(), json.len()),
+                        shape.never_token,
+                    ),
+                    None => (Some(Refusal::Value), false),
+                }
+            }
+            other => (other, false),
+        };
+        match result {
             None => return,
             Some(Refusal::None) => {}
             Some(Refusal::Value) => {
-                fields.tokens.insert(path);
+                if !never_token {
+                    fields.tokens.insert(path);
+                }
             }
             Some(Refusal::Payload) => {
                 lanes.push(payload_bytes(&text));

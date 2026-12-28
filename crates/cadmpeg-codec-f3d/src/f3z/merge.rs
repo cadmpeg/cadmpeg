@@ -30,11 +30,11 @@ use crate::xref_compose::own_path::{
 use cadmpeg_f3d_native::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use cadmpeg_f3d_native::records::xref::XrefReference;
 
-fn member_message_name<'a>(
+fn member_message_name(
     archive: &super::archive::ArchiveSession,
     table: Option<&XrefTable>,
-    path: &'a str,
-) -> std::borrow::Cow<'a, str> {
+    path: &str,
+) -> String {
     let members = archive.members.keys().map(String::as_str);
     xref::message_name(
         path,
@@ -120,7 +120,6 @@ fn xref_table_from_ir(
 ) -> Result<XrefTable, CodecError> {
     fn map_arena_error(error: cadmpeg_ir::NativeConvertError) -> CodecError {
         match CodecError::from(error) {
-            error @ CodecError::ResourceLimit(_) => error,
             CodecError::Malformed(message) => {
                 CodecError::malformed(format_args!("invalid F3D native data: {message}"))
             }
@@ -365,7 +364,10 @@ impl MergeSession<'_, '_> {
             });
             let path_name =
                 member_message_name(self.archive, Some(table), reference.relative_path.as_str());
-            let message_label = design.map_or(&*path_name, |design| design.display_name.as_str());
+            let message_label = design.map_or_else(
+                || path_name.clone(),
+                |design| format!("{:?}", design.display_name),
+            );
             if self
                 .stack
                 .iter()
@@ -393,7 +395,7 @@ impl MergeSession<'_, '_> {
                     path: reference.relative_path.as_str(),
                     label,
                     path_name: &path_name,
-                    message: message_label,
+                    message: &message_label,
                 };
                 let Some((mut component, component_poses, sources, joints, walk)) =
                     self.open_member(parent_ir, parent_report, parent_fidelity, &names)?
@@ -405,7 +407,7 @@ impl MergeSession<'_, '_> {
                     (reference.relative_path.as_str().to_owned(), walk),
                 );
                 self.poses
-                    .merge(component_poses, message_label, &occurrence)?;
+                    .merge(component_poses, &message_label, &occurrence)?;
                 crate::cam::project::merge_native(
                     self.session.token,
                     &mut parent_ir.native,
@@ -605,7 +607,7 @@ impl MergeSession<'_, '_> {
                     .take_member(self.ctx, names.path, self.decoded, self.design)
                 {
                     Ok(member) => return Ok(Some(member)),
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) if error.is_fatal() => return Err(error),
                     Err(error) => self.scan.give_up_entry(
                         self.ctx,
                         names.path,

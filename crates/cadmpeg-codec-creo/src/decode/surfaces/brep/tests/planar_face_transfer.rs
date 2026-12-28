@@ -12,7 +12,7 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::super::{
-    transfer_native_brep, BrepTransferDiagnostics, NativeBrepCurveEvidence, NativeCurveEvidence,
+    transfer_native_brep, BrepTransferDiagnostics, NativeBrepInputs, NativeCurveEvidence,
 };
 use crate::container::ContainerScan;
 use crate::curve::{CurveTopologyRow, PcurveEndpoints};
@@ -187,13 +187,16 @@ impl PlanarFace {
         Vec<cadmpeg_ir::report::loss::LossNote>,
     ) {
         let mut losses = Vec::new();
+        let carrier_state = crate::decode::analytic::carriers::PlacedCarrierState::new(&self.scan)
+            .expect("carrier state");
         let counts = crate::decode::with_service_context(|ctx| {
             transfer_native_brep(
                 ctx,
                 &self.scan,
                 &mut self.ir,
                 &mut AnnotationBuilder::new(),
-                NativeBrepCurveEvidence {
+                NativeBrepInputs {
+                    carriers: &carrier_state,
                     derived_intersections: &BTreeSet::new(),
                     nurbs_endpoints: &BTreeSet::new(),
                 },

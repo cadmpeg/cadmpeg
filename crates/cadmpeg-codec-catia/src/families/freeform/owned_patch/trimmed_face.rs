@@ -3107,12 +3107,8 @@ fn fit_ring(
             points.push([u, v]);
         }
     }
-    let Some(area) = cadmpeg_ir::math::planar::polygon_area_twice(&points)
-        .map(cadmpeg_ir::scalar::FiniteReal::get)
-    else {
-        return None;
-    };
-    if area.abs() <= UV_AREA || !area.is_finite() || u_min >= u_max {
+    let area = cadmpeg_ir::math::planar::polygon_area_twice(&points)?.get();
+    if area.abs() <= UV_AREA || u_min >= u_max {
         return None;
     }
     let [[u_lo, u_hi], [v_lo, v_hi]] = carrier.bounds()?;
@@ -3144,10 +3140,9 @@ fn fit_ring(
     for (index, trim) in trims.iter().enumerate() {
         let evaluate = |t| {
             let [u, v] = chart(trim.uv(t)?)?;
-            let p =
-                eval::decode::surface_point_solved(EvaluationAdmission::Standard, &solved, u, v)
-                    .ok()?
-                    .get();
+            let p = eval::decode::surface_point(EvaluationAdmission::Standard, &solved, u, v)
+                .ok()?
+                .get();
             Some([p.x, p.y, p.z])
         };
         let curve_within_gap = |curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve| {
