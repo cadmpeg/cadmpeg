@@ -2293,6 +2293,7 @@ impl<'a> BlendStaticContext<'a> {
             use cadmpeg_ir::geometry::{
                 procedural_surfaces::ProceduralSurfaceDefinition, SurfaceGeometry,
             };
+            let largest_radius = largest_ball(procedural_surfaces);
             surfaces
                 .iter()
                 .filter_map(|surface| {
@@ -2324,7 +2325,7 @@ impl<'a> BlendStaticContext<'a> {
                         .collect();
                     let directrix = self.curves.get(sweep.directrix())?.solved()?;
                     let patch = linear_sweep_patch(
-                        directrix,
+                        &rolled_directrix(directrix, largest_radius),
                         sweep.direction().get(),
                         &face_vertices,
                         0.0,
@@ -2593,7 +2594,7 @@ where
                 };
                 let directrix = curves.get(sweep.directrix())?.solved()?;
                 linear_sweep_patch(
-                    directrix,
+                    &rolled_directrix(directrix, radius),
                     sweep.direction().get(),
                     &boundary_points,
                     2.0 * radius,
@@ -4074,33 +4075,25 @@ fn conic_full_turn_nurbs(
 /// A patch of each linear sweep of `brep` that has no solved cache. The sweep
 /// has no bounds along its direction; its patch passes the box round every
 /// vertex and every solved B-spline curve of `brep` by the diagonal of that box
-/// and the diameter of the largest ball. An open B-spline directrix goes on
-/// straight past its ends, here by the diameter of the largest ball: a ball that
-/// rolls to the end of a face touches the sweep there.
+/// and the diameter of the largest ball. See [`rolled_directrix`] for the ends of
+/// its directrix.
 fn swept_support_patches(
     brep: &ProjectedBrep,
 ) -> HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry> {
     use cadmpeg_ir::geometry::{
-        blends::BlendRadiusLaw, procedural_surfaces::ProceduralSurfaceDefinition,
-        SolvedCurveGeometry, SurfaceGeometry,
+        procedural_surfaces::ProceduralSurfaceDefinition, SolvedCurveGeometry, SurfaceGeometry,
     };
     use cadmpeg_ir::math::Point3;
 
-    let mut sweeps = HashMap::default();
-    let mut largest_radius: f64 = 0.0;
-    for procedural in &brep.procedural_surfaces {
-        match procedural.definition() {
-            ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-                sweeps.insert(&procedural.id, sweep);
-            }
-            ProceduralSurfaceDefinition::Blend(blend) => {
-                if let BlendRadiusLaw::Constant { signed_radius } = blend.radius() {
-                    largest_radius = largest_radius.max(signed_radius.magnitude().get());
-                }
-            }
-            _ => {}
-        }
-    }
+    let sweeps: HashMap<_, _> = brep
+        .procedural_surfaces
+        .iter()
+        .filter_map(|procedural| match procedural.definition() {
+            ProceduralSurfaceDefinition::LinearSweep(sweep) => Some((&procedural.id, sweep)),
+            _ => None,
+        })
+        .collect();
+    let largest_radius = largest_ball(&brep.procedural_surfaces);
     if sweeps.is_empty() {
         return HashMap::default();
     }
@@ -4149,15 +4142,8 @@ fn swept_support_patches(
                 return None;
             };
             let sweep = sweeps.get(construction)?;
-            let directrix = *curves.get(sweep.directrix())?;
-            let continued = match directrix {
-                SolvedCurveGeometry::Nurbs(curve) => {
-                    continued_straight(curve, 2.0 * largest_radius).map(SolvedCurveGeometry::Nurbs)
-                }
-                _ => None,
-            };
             let patch = linear_sweep_patch(
-                continued.as_ref().unwrap_or(directrix),
+                &rolled_directrix(curves.get(sweep.directrix())?, largest_radius),
                 sweep.direction().get(),
                 &corners,
                 margin,
@@ -4165,6 +4151,41 @@ fn swept_support_patches(
             Some((surface.id.clone(), SurfaceGeometry::Solved(patch)))
         })
         .collect()
+}
+
+/// The radius of the largest constant-radius ball of `surfaces`, or zero.
+fn largest_ball(surfaces: &[cadmpeg_ir::geometry::ProceduralSurface]) -> f64 {
+    use cadmpeg_ir::geometry::{
+        blends::BlendRadiusLaw, procedural_surfaces::ProceduralSurfaceDefinition,
+    };
+    surfaces
+        .iter()
+        .filter_map(|procedural| match procedural.definition() {
+            ProceduralSurfaceDefinition::Blend(blend) => match blend.radius() {
+                BlendRadiusLaw::Constant { signed_radius } => Some(signed_radius.magnitude().get()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .fold(0.0, f64::max)
+}
+
+/// The directrix of a linear sweep that a ball of `radius` rolls on. An open
+/// B-spline goes on straight past its ends, here by the ball's diameter: a ball
+/// that rolls to the end of a face touches the sweep there.
+fn rolled_directrix(
+    directrix: &cadmpeg_ir::geometry::SolvedCurveGeometry,
+    radius: f64,
+) -> std::borrow::Cow<'_, cadmpeg_ir::geometry::SolvedCurveGeometry> {
+    use cadmpeg_ir::geometry::SolvedCurveGeometry;
+    use std::borrow::Cow;
+    let continued = match directrix {
+        SolvedCurveGeometry::Nurbs(curve) => continued_straight(curve, 2.0 * radius),
+        _ => None,
+    };
+    continued.map_or(Cow::Borrowed(directrix), |curve| {
+        Cow::Owned(SolvedCurveGeometry::Nurbs(curve))
+    })
 }
 
 /// The clamped, open `curve` with a straight piece of `length` at each end along
