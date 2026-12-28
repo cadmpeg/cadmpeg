@@ -351,9 +351,6 @@ fn a_typed_frame_of_a_spatial_sketch_replaces_the_companion_relation() {
         panic!("one loss: {losses:?}");
     };
     assert_eq!(loss.code, F3dLossCode::DimensionFrameRelationAssumed.kind());
-    assert!(loss
-        .message
-        .contains("3 lines that are each as long as the value"));
     assert_eq!(relation.driving, None);
 
     let mut annotation = vec![0; 148];

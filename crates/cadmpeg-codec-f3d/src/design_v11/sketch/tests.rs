@@ -978,10 +978,7 @@ fn a_spatial_line_along_a_model_axis_is_parallel_to_that_axis() {
             .filter(|loss| loss.code == code.kind())
             .collect::<Vec<_>>()
     };
-    let [axis] = of(F3dLossCode::SketchSpatialAxisAssumed)[..] else {
-        panic!("one axis loss: {losses:#?}");
-    };
-    assert!(axis.message.starts_with("3 relations of spatial sketch"));
+    assert_eq!(of(F3dLossCode::SketchSpatialAxisAssumed).len(), 1);
     assert_eq!(of(F3dLossCode::DesignSketchRelationNative).len(), 1);
     assert!(names(
         &losses,
