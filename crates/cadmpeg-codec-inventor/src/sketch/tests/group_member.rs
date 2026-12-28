@@ -85,6 +85,7 @@ fn a_listed_group_member_does_not_keep_its_sketch_open() {
         record_ordinal: GROUP_ORDINAL,
         box_member: None,
         role_failures: Vec::new(),
+        parsed: None,
     });
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
