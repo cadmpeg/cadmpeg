@@ -18,7 +18,7 @@ use cadmpeg_f3d_native::records::feature::base_feature::{
 };
 use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
 
-pub(crate) mod consumed;
+pub(super) mod consumed;
 
 const UNREAD_BODIES: &str = "the bodies of the base feature";
 const UNREAD_DERIVE: &str = "the source and the frame of the derived bodies";

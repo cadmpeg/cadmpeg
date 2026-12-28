@@ -492,17 +492,15 @@ pub(super) fn apply(
                 else {
                     continue;
                 };
-                crate::design_v11::stored::consumed::rewrite_omitted_operands(
-                    losses,
-                    &feature_id,
-                    |operand| match operand {
+                crate::design_v11::rewrite_omitted_operands(losses, &feature_id, |operand| {
+                    match operand {
                         "the source of the derived bodies" => None,
                         "the source and the frame of the derived bodies" => {
                             Some("the frame of the derived bodies")
                         }
                         other => Some(other),
-                    },
-                );
+                    }
+                });
             }
             let others = other_elements(derive);
             if others > 0 && !linked.is_empty() {
