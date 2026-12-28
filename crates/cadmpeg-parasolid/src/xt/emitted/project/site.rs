@@ -4248,7 +4248,7 @@ pub(crate) fn continued_straight(
     let (mut before, low) = piece(0, 1, knots[degree + 1] - first)?;
     let (after, high) = piece(count - 1, count - 2, last - knots[count - 1])?;
     before.reverse();
-    let long_knots = knots[..=degree]
+    let long_knots: Vec<_> = knots[..=degree]
         .iter()
         .map(|knot| knot - low)
         .chain(knots[1..count + degree].iter().copied())
