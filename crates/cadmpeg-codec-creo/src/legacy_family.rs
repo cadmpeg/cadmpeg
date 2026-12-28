@@ -706,4 +706,36 @@ mod tests {
             Err("the model states no single table root")
         );
     }
+
+    #[test]
+    fn reads_family_table_outside_shared_object_offset() {
+        let mut persistence = complete_table();
+        persistence.objects.extend([
+            object("overlap_a", "other_a", None, ObjectPayload::Arrow, 99),
+            object("overlap_b", "other_b", None, ObjectPayload::Arrow, 99),
+        ]);
+        let parsed = parse(&persistence)
+            .expect("shared offset outside family table should not reject whole tree")
+            .expect("family table present");
+        assert_eq!(parsed.items[0].item_id, 17);
+    }
+
+    #[test]
+    fn ignores_incomplete_second_family_array() {
+        let mut persistence = complete_table();
+        persistence.objects.push(object(
+            "items-incomplete",
+            ITEMS_ARRAY,
+            Some("root"),
+            ObjectPayload::Array {
+                dimensions: vec![2],
+                elements: Vec::new(),
+            },
+            98,
+        ));
+        let parsed = parse(&persistence)
+            .expect("incomplete sibling array should not reject complete array")
+            .expect("family table present");
+        assert_eq!(parsed.items[0].item_id, 17);
+    }
 }

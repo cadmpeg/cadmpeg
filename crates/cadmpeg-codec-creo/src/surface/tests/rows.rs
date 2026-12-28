@@ -115,6 +115,24 @@ fn a_header_inside_a_prototype_parameter_does_not_repeat_the_id_of_a_row() {
 }
 
 #[test]
+fn empty_surface_table_ignores_header_shaped_bytes_in_curve_table() {
+    let mut payload = b"srf_array\0\xf8\x00crv_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    assert!(rows(&payload).is_empty());
+}
+
+#[test]
+fn curve_table_collision_does_not_drop_real_surface_row() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x01");
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    let found = rows(&payload);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, 7);
+}
+
+#[test]
 fn tabulated_cylinder_frame_rejects_nonfinite_coordinates() {
     let prefixes = [0x18; 6];
     for index in 0..6 {

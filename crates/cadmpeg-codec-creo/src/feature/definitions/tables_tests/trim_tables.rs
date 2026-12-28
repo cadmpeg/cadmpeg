@@ -508,3 +508,41 @@ fn segment_table_accepts_structural_trailers_between_rows() {
     damaged.extend_from_slice(b"\xe3\xe2\x00\xf6\xe2");
     assert!(!table(&damaged).is_complete());
 }
+
+#[test]
+fn trim_entry_field_and_segment_slots_accept_c0_to_ff_nulls() {
+    let payload = b"ent_tab\0\xf1\xf8\x01\xf7\x42\xfb\xe2\
+        chains\0\xf8\x01\xf7\x42\xfb\xe2\
+        bucket_index\0\x00bucket_xar\0\xf8\x02\xf7\x43\xfb\xe3\
+        entry_ptr(entity_entry)\0\xe3xid\0\x00ent_mode\0\x00\
+        start_vtx\0\xf6end_vtx\0\xf6center_vtx\0\xe1pers_attribs\0\x00\
+        \xf2\xf7\x45\xe2\xf7\x44\x00\xe3\
+        \x1b\x00\x51\x52\xe1\x00\xf4\x04\xf7\x42\xe2";
+    let table = crate::feature::definitions::trim_entity_table(payload, 0, payload.len())
+        .expect("trim entity table");
+    assert!(table.has_complete_bucket_frame());
+
+    let mut cursor = 0;
+    let slots = crate::feature::definitions::segment_slots(&[0xe1, 0x07], &mut cursor, 2)
+        .expect("segment slots should treat e1 as null");
+    assert_eq!(slots[0], None);
+    assert_eq!(slots[1], Some(7));
+}
+
+#[test]
+fn trim_entity_table_reads_named_prototype_with_nonzero_xid() {
+    let payload = b"ent_tab\0\xf1\xf8\x01\xf7\x42\xfb\xe2\
+        chains\0\xf8\x01\xf7\x42\xfb\xe2\
+        bucket_index\0\x00bucket_xar\0\xf8\x02\xf7\x43\xfb\xe3\
+        entry_ptr(entity_entry)\0\xe3xid\0\x2aent_mode\0\x00\
+        start_vtx\0\x01end_vtx\0\x02center_vtx\0\xf6pers_attribs\0\x00\
+        \xf2\xf7\x45\xe2\xf7\x44\x00\xe3\
+        \x1b\x00\x51\x52\xf6\x00\xf4\x04\xf7\x42\xe2";
+    let table = crate::feature::definitions::trim_entity_table(payload, 0, payload.len())
+        .expect("trim entity table");
+    assert!(table.has_complete_bucket_frame());
+    assert_eq!(table.rows.len(), 2);
+    assert_eq!(table.rows[0].external_id, 42);
+    assert_eq!(table.rows[0].vertices, [1, 2]);
+    assert_eq!(table.rows[1].external_id, 0x1b);
+}

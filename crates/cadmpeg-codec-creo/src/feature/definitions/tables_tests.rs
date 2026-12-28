@@ -105,3 +105,89 @@ fn positional_dimension_decodes_0x12_as_half_pi_for_radians_only() {
     assert_eq!(linear_row.dimension_type, 0x02);
     assert_eq!(linear_row.value.resolved(), None);
 }
+
+#[test]
+fn positional_relation_rows_decode_packed_solver_ids() {
+    // relation_id = 16384 (c0 40 00), used = 1, operand = 0, sign = f6, dimension_id = f6, type = 2
+    let payload = [0xc0, 0x40, 0x00, 0x01, 0x00, 0xf6, 0xf6, 0x02, 0xe2];
+    let (rows, _) = super::positional_relation_rows(
+        &payload,
+        0,
+        payload.len(),
+        super::RelationBodyRows::Count(1),
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].relation_id, 16_384);
+    assert_eq!(rows[0].dimension_id, None);
+    assert_eq!(rows[0].relation_type, 2);
+}
+
+#[test]
+fn named_dimension_decodes_unresolved_tokens_and_negative_half() {
+    let cache = scalar::ScalarCache::default();
+    let unresolved = b"type\0\x02value\0\x00\x11\x22direct\0\x00aux_value\0\x18ext_id\0\x05";
+    let row = super::labeled_dimension(unresolved, 0, unresolved.len(), &cache)
+        .expect("named unresolved dimension");
+    assert_eq!(
+        row.value.unresolved_token(),
+        Some([0x00, 0x11, 0x22].as_slice())
+    );
+
+    let negative_half = b"type\0\x02value\0\x0edirect\0\x00aux_value\0\x18ext_id\0\x05";
+    let row = super::labeled_dimension(negative_half, 0, negative_half.len(), &cache)
+        .expect("named -0.5 dimension");
+    assert_eq!(row.value.resolved(), Some(-0.5));
+}
+
+#[test]
+fn equation_table_keeps_prior_rows_when_f8_count_is_truncated() {
+    // One complete row (id=1, fn=2, explicit 1 arg [3], aux f6, close e2) followed by truncated f8.
+    let mut payload = b"eqtn_arr\0\xf8\x02\xf7\x42\xfb\xe2\xf1\xf7\x42\xe2".to_vec();
+    payload.extend_from_slice(&[0x01, 0x02, 0xf8, 0x01, 0x03, 0xf6, 0xe2]);
+    payload.extend_from_slice(&[0x02, 0x03, 0xf8]);
+    let table = super::equation_table(&payload, 0, payload.len()).expect("equation table");
+    assert_eq!(table.rows.len(), 1);
+    assert_eq!(table.rows[0].equation_id, 1);
+}
+
+#[test]
+fn depdb_definitions_sorts_gsec2d_starts_before_claiming_s2d_markers() {
+    let mut payload = b"gsec2d_ptr\0\xe0\x00name\0S2D5\0\xe3".to_vec();
+    payload.extend_from_slice(b"feat_defs_9\0\xe0\x01feat_id\0\x09\xe3S2D5\0\xe3");
+    let definitions = super::depdb_definitions(&payload).expect("depdb definitions");
+    assert!(
+        definitions.iter().all(|definition| definition.offset
+            != payload.iter().position(|&b| b == b'S').unwrap() - 1
+            || definition.offset < 10),
+        "S2D marker inside feat_defs_9 must not start a separate definition: {:?}",
+        definitions.iter().map(|d| d.offset).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn section_3d_stops_dim_id_tab_at_next_gsec3d_ptr() {
+    let mut payload = b"\xe0\x00gsec3d_ptr\0\xe0\x01plane_id\0\x01\xe3".to_vec();
+    payload.extend_from_slice(b"\xe0\x00gsec3d_ptr\0\xe0\x01plane_id\0\x02\xe0\x00dim_id_tab\0\xf1\xf8\x01\xf7\x42\xfb\xe2\x07\xe3");
+    let section = super::section_3d(&payload, 0, payload.len()).expect("first section_3d");
+    assert!(
+        section.dimension_ids.is_empty(),
+        "first gsec3d_ptr must not read dim_id_tab from second gsec3d_ptr"
+    );
+}
+
+#[test]
+fn placement_instructions_keeps_nonzero_scalar_offset_row() {
+    let mut payload = b"place_instruction_ptrs\0\xf8\x02\xf7\x42\xfb\xe2".to_vec();
+    // Row 1: kind 20127 (ea 9f 4e 00), offset 0x18 (0.0), dim f6, ref f6, g1 0x05, g2 f6, m1 0, m2 0
+    payload.extend_from_slice(&[
+        0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0x18, 0xf6, 0xf6, 0x05, 0xf6, 0x00, 0x00,
+    ]);
+    // Row 2: same except offset 0x0f (0.5)
+    payload.extend_from_slice(&[
+        0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0x0f, 0xf6, 0xf6, 0x05, 0xf6, 0x00, 0x00,
+    ]);
+    let rows: Vec<_> = super::placement_instruction_rows(&payload, 0).collect();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].zero_offset);
+    assert!(!rows[1].zero_offset);
+}

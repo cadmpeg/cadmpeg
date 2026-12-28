@@ -318,4 +318,41 @@ mod tests {
         let result = scan(&persistence(&[2.0]), &[topology(7), topology(7)]);
         assert_eq!(result.rounds[0].edge_ids, None);
     }
+
+    #[test]
+    fn reads_round_outside_shared_object_offset() {
+        let mut persistence = persistence(&[2.0]);
+        let mut first = object("overlap_a", "other_a", None, ObjectPayload::Arrow);
+        first.offset = 9_999;
+        let mut second = object("overlap_b", "other_b", None, ObjectPayload::Arrow);
+        second.offset = 9_999;
+        persistence.objects.extend([first, second]);
+        let result = scan(&persistence, &[topology(7)]);
+        assert_eq!(result.rounds.len(), 1);
+        assert_eq!(result.rounds[0].feature_id, 139);
+    }
+
+    #[test]
+    fn ignores_incomplete_second_dim_array() {
+        let mut persistence = persistence(&[2.0]);
+        let mut incomplete = object(
+            "dim_array_bad",
+            "dim_array",
+            Some("full_data"),
+            ObjectPayload::Array {
+                dimensions: vec![2],
+                elements: Vec::new(),
+            },
+        );
+        incomplete.offset = 8_888;
+        persistence.objects.push(incomplete);
+        let result = scan(&persistence, &[]);
+        assert_eq!(result.rounds.len(), 1);
+        assert_eq!(
+            result.rounds[0].radius,
+            RoundDimensionRadius::Constant(
+                cadmpeg_ir::scalar::PositiveReal::new(2.0).expect("positive radius")
+            )
+        );
+    }
 }

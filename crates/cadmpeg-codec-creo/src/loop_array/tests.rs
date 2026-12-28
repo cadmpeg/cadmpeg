@@ -91,3 +91,16 @@ fn compact_attributes_require_a_complete_prefix_within_its_bound() {
     let parsed = scan(&loop_array_frame(1, &rows));
     assert_eq!(u64::from(parsed.records[0].attributes), 16383);
 }
+
+#[test]
+fn nested_object_close_does_not_end_row_early() {
+    let body = [0xe2, 0x10, 0xe3, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17];
+    let payload = loop_array_frame(2, &row(1, &body));
+    let parsed = scan(&payload);
+
+    assert_eq!(parsed.records.len(), 1);
+    assert!(!parsed.frames[0].overfull);
+    let mut expected = body.to_vec();
+    expected.push(0xe3);
+    assert_eq!(parsed.records[0].body, expected);
+}
