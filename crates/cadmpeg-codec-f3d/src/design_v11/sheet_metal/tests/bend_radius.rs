@@ -75,3 +75,16 @@ fn a_bend_radius_without_an_unread_override_states_no_override() {
         }
     }
 }
+
+#[test]
+fn bend_with_rule_bend_radius_does_not_report_radius_unstated() {
+    let mut document = Document::new([referring(scope(DesignFeatureKind::Bend), &[SETTINGS])]);
+    document.records.design_sheet_metal_settings = vec![overriding(0xf0, [None; 7])];
+    let stated = document.stated();
+    assert_eq!(option(&stated, "f3d:bend_radius_overridden"), None);
+    assert!(
+        !stated.lost("the bend radius"),
+        "Bend with readable rule bend radius must not report 'the bend radius' unstated: {:?}",
+        stated.losses
+    );
+}

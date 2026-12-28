@@ -267,3 +267,184 @@ fn incomplete_element_result_items_do_not_allocate_or_project_values() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
+    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use std::io::Cursor;
+
+    let cases = [
+        (
+            "136-with-etyp",
+            "nodes",
+            Some("holds 1 in whole or in part"),
+            vec![OwnedTestEntity::new(
+                136,
+                0,
+                "ELEMENT",
+                "00000000",
+                "136,1,5,1,4HBEAM;",
+            )],
+        ),
+        (
+            "136-after-count",
+            "nodes",
+            Some("holds 0 in whole or in part"),
+            vec![OwnedTestEntity::new(
+                136, 0, "ELEMENT", "00000000", "136,1,2;",
+            )],
+        ),
+        (
+            "136-no-etyp",
+            "nodes",
+            Some("holds 1 in whole or in part"),
+            vec![OwnedTestEntity::new(
+                136,
+                0,
+                "ELEMENT",
+                "00000000",
+                "136,1,5,1;",
+            )],
+        ),
+        (
+            "138",
+            "nodes",
+            None,
+            vec![OwnedTestEntity::new(138, 0, "DISP", "00000000", "138,2,1;")],
+        ),
+        (
+            "146",
+            "nodes",
+            None,
+            vec![OwnedTestEntity::new(
+                146,
+                3,
+                "NRESULT",
+                "00000000",
+                "146,0,0,0.0,3,2,1,1,1.0;",
+            )],
+        ),
+        (
+            "148",
+            "elements",
+            None,
+            vec![OwnedTestEntity::new(
+                148,
+                3,
+                "ERESULT",
+                "00000000",
+                "148,0,0,0.0,3,0,2,1,1,3,1,1,0,1,0,3,4.0,5.0,6.0;",
+            )],
+        ),
+        (
+            "418",
+            "case_references",
+            None,
+            vec![
+                OwnedTestEntity::new(418, 0, "CONSTRNT", "00000000", "418,3,1,3,5;"),
+                OwnedTestEntity::new(134, 0, "NODE", "00000000", "134,1.0,2.0,3.0,0;"),
+                OwnedTestEntity::new(
+                    212,
+                    0,
+                    "CASE",
+                    "00000100",
+                    "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+                ),
+            ],
+        ),
+    ];
+    let overdeclared = crate::loss::IgesLossCode::ParameterCountOverdeclared.kind();
+    for (label, list_field, expected_present, entities) in cases {
+        let bytes = owned_test_file_with_global(&entities, GLOBAL_V5_0);
+        for depth in [DecodeDepth::Design, DecodeDepth::Container] {
+            let result = crate::IgesCodec
+                .decode(
+                    &mut Cursor::new(bytes.clone()),
+                    &DecodeOptions {
+                        demand: depth.into(),
+                        ..DecodeOptions::default()
+                    },
+                )
+                .unwrap();
+            let report = result.report();
+            let losses: Vec<_> = report
+                .losses
+                .iter()
+                .filter(|loss| loss.code == overdeclared)
+                .collect();
+            assert_eq!(
+                losses.len(),
+                1,
+                "type {label} depth {depth:?}: {:?}",
+                report.losses
+            );
+            if let Some(needle) = expected_present {
+                assert!(
+                    losses[0].message.contains(needle),
+                    "type {label}: expected {needle:?} in {:?}",
+                    losses[0].message
+                );
+            }
+            let charged = super::codes_charged_to(report, 1);
+            assert_eq!(
+                charged
+                    .iter()
+                    .filter(|code| **code == overdeclared.local_code())
+                    .count(),
+                1,
+                "type {label} depth {depth:?}: {charged:?}"
+            );
+            if depth == DecodeDepth::Design {
+                let record =
+                    &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+                assert!(
+                    record.fields().unwrap()[list_field]
+                        .as_array()
+                        .unwrap()
+                        .is_empty(),
+                    "type {label} field {list_field} should be empty"
+                );
+            }
+        }
+        let mut strict = DecodeOptions::default();
+        strict.strictness.pinned = true;
+        let rejection = super::strict_rejection(bytes, &strict);
+        assert_eq!(
+            rejection.loss().code,
+            overdeclared,
+            "type {label}: {:#?}",
+            rejection.loss()
+        );
+    }
+}
+
+#[test]
+fn element_results_unreadable_nested_count_does_not_charge_overdeclared() {
+    let bytes = owned_test_file_with_global(
+        &[OwnedTestEntity::new(
+            148,
+            3,
+            "ERESULT",
+            "00000000",
+            "148,0,0,0.0,3,0,1,1,3,1,1,0,-1,0,3,4.0,5.0,6.0;",
+        )],
+        GLOBAL_V5_0,
+    );
+    let result = decode(bytes);
+    let overdeclared = crate::loss::IgesLossCode::ParameterCountOverdeclared.kind();
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == overdeclared),
+        "unexpected overdeclared loss: {:?}",
+        result.report().losses
+    );
+    let record = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+    assert!(record.fields().unwrap()["elements"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}

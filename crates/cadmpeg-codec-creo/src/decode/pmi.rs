@@ -137,15 +137,32 @@ pub(super) fn transfer(
         let Some(section) = section(scan, name) else {
             continue;
         };
-        let Some(elements) = elements::elements(ctx, section)? else {
-            continue;
+        let elements = match elements::elements(ctx, section)? {
+            elements::ElementsTable::Absent => continue,
+            elements::ElementsTable::Read(elements) => elements,
+            elements::ElementsTable::Unread(unread) => {
+                losses.push(CreoLossCode::PmiRecordUnresolved.note(format!(
+                    "{name} annot_elems unread ({:?}): {}",
+                    unread.cause, unread.why
+                )));
+                continue;
+            }
         };
         for element in elements.iter().flatten().copied() {
             if element.annotation_type != Some(32) || element.annotation.is_none() {
                 continue;
             }
             let key = (element.owner, element.owner_type);
-            cadmpeg_core::decode::insert_unique(&mut owners, key, (element, name));
+            match owners.entry(key) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(Some((element, name)));
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    if entry.get().is_some_and(|(existing, _)| existing != element) {
+                        entry.insert(None);
+                    }
+                }
+            }
         }
         element_tables.push((name, elements));
     }

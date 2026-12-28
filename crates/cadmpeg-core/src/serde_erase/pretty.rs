@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Stack-based, concrete-buffer pretty JSON serializer for `cadmpeg-core`.
+//! Stack-based, generic-sink pretty JSON serializer for `cadmpeg-core`.
 //!
-//! Avoids per-container `Box<ConcreteCompound>` allocations and `&mut dyn Write`
-//! virtual dispatch while delegating float, integer, and string escaping
-//! directly to `serde_json::Serializer<&mut Vec<u8>>` for byte-exact parity.
+//! One serializer drives the erased `write_pretty_json_erased` writer
+//! (`IoSink` + `FiniteHooks`), the erased chunk renderer (`Vec<u8>`), the
+//! direct byte renderer (`Vec<u8>`), and the direct `String` renderer
+//! (`StrSink`) without per-container `Box<ConcreteCompound>` allocations or
+//! whole-buffer `String::from_utf8` re-validation.
 
-use std::convert::Infallible;
 use std::fmt;
 
 use serde::ser::{self, Error as _, Serialize, Serializer as _};
 
 use super::{SerAdapter, SerAdapterInner, SerError};
+
 const RAW_VALUE_TOKEN: &str = "$serde_json::private::RawValue";
 
 /// How a pretty-JSON walk writes floating-point numbers.
@@ -27,15 +29,6 @@ pub enum JsonFloats {
 
 /// Static separator, newline, and indentation string for `line_break_str`.
 const LINE_STR: &str = ",\n                                                                                                                                                                                                                                                                ";
-
-static LINE: [u8; 2 + 2 * 128] = {
-    let mut line = [b' '; 2 + 2 * 128];
-    line[0] = b',';
-    line[1] = b'\n';
-    line
-};
-
-const _: () = assert!(LINE_STR.len() == LINE.len());
 
 /// Emits a line break and the indent of `level` as `&'static str`, after a
 /// comma where `comma`.
@@ -56,41 +49,6 @@ pub fn line_break_str<E>(
         spaces -= part;
     }
     Ok(())
-}
-
-#[inline]
-pub(crate) fn line_break<E>(
-    level: usize,
-    comma: bool,
-    mut emit: impl FnMut(&'static [u8]) -> Result<(), E>,
-) -> Result<(), E> {
-    let start = usize::from(!comma);
-    let mut spaces = 2 * level;
-    let first = spaces.min(LINE.len() - 2);
-    emit(&LINE[start..2 + first])?;
-    spaces -= first;
-    while spaces > 0 {
-        let part = spaces.min(LINE.len() - 2);
-        emit(&LINE[2..2 + part])?;
-        spaces -= part;
-    }
-    Ok(())
-}
-
-#[inline]
-fn write_line(out: &mut Vec<u8>, level: usize, comma: bool) {
-    let Ok(()) = line_break(level, comma, |part| {
-        out.extend_from_slice(part);
-        Ok::<(), Infallible>(())
-    });
-}
-
-#[inline]
-fn write_line_str(out: &mut String, level: usize, comma: bool) {
-    let Ok(()) = line_break_str(level, comma, |part| {
-        out.push_str(part);
-        Ok::<(), Infallible>(())
-    });
 }
 
 /// Lookup table marking bytes that require JSON string escaping
@@ -114,20 +72,6 @@ fn needs_json_escape(bytes: &[u8]) -> bool {
         any |= JSON_NEEDS_ESCAPE[usize::from(b)];
     }
     any
-}
-
-/// Writes `value` as a JSON string literal into `out`, skipping
-/// `serde_json::Serializer` entirely when no escaping is needed.
-#[inline]
-fn write_json_str_bytes(out: &mut Vec<u8>, value: &str) -> Result<(), serde_json::Error> {
-    if !needs_json_escape(value.as_bytes()) {
-        out.reserve(value.len() + 2);
-        out.push(b'"');
-        out.extend_from_slice(value.as_bytes());
-        out.push(b'"');
-        return Ok(());
-    }
-    serde_json::Serializer::new(out).serialize_str(value)
 }
 
 /// Writes `value` as a JSON string literal directly into a `String`, keeping
@@ -193,15 +137,162 @@ fn write_json_str_utf8_escaped(out: &mut String, value: &str) {
     out.push('"');
 }
 
+pub(crate) trait PrettySink {
+    fn push_str(&mut self, text: &str) -> Result<(), serde_json::Error>;
+    fn write_scalar<T: Serialize>(&mut self, value: T) -> Result<(), serde_json::Error>;
+    fn write_json_str(&mut self, value: &str) -> Result<(), serde_json::Error>;
+    fn write_collect_str<T: ?Sized + fmt::Display>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), serde_json::Error>;
+}
+
+impl PrettySink for Vec<u8> {
+    #[inline]
+    fn push_str(&mut self, text: &str) -> Result<(), serde_json::Error> {
+        self.extend_from_slice(text.as_bytes());
+        Ok(())
+    }
+
+    #[inline]
+    fn write_scalar<T: Serialize>(&mut self, value: T) -> Result<(), serde_json::Error> {
+        value.serialize(&mut serde_json::Serializer::new(self))
+    }
+
+    #[inline]
+    fn write_json_str(&mut self, value: &str) -> Result<(), serde_json::Error> {
+        if !needs_json_escape(value.as_bytes()) {
+            self.reserve(value.len() + 2);
+            self.push(b'"');
+            self.extend_from_slice(value.as_bytes());
+            self.push(b'"');
+            return Ok(());
+        }
+        serde_json::Serializer::new(self).serialize_str(value)
+    }
+
+    #[inline]
+    fn write_collect_str<T: ?Sized + fmt::Display>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), serde_json::Error> {
+        serde_json::Serializer::new(self).collect_str(value)
+    }
+}
+
+struct StrSink<'a> {
+    out: &'a mut String,
+    scratch: &'a mut Vec<u8>,
+}
+
+impl PrettySink for StrSink<'_> {
+    #[inline]
+    fn push_str(&mut self, text: &str) -> Result<(), serde_json::Error> {
+        self.out.push_str(text);
+        Ok(())
+    }
+
+    #[inline]
+    fn write_scalar<T: Serialize>(&mut self, value: T) -> Result<(), serde_json::Error> {
+        self.scratch.clear();
+        value.serialize(&mut serde_json::Serializer::new(&mut *self.scratch))?;
+        let text = std::str::from_utf8(self.scratch)
+            .map_err(|_| ser::Error::custom("serde_json emitted non-UTF-8 scalar"))?;
+        self.out.push_str(text);
+        Ok(())
+    }
+
+    #[inline]
+    fn write_json_str(&mut self, value: &str) -> Result<(), serde_json::Error> {
+        write_json_str_utf8(self.out, value);
+        Ok(())
+    }
+
+    #[inline]
+    fn write_collect_str<T: ?Sized + fmt::Display>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), serde_json::Error> {
+        self.scratch.clear();
+        serde_json::Serializer::new(&mut *self.scratch).collect_str(value)?;
+        let text = std::str::from_utf8(self.scratch)
+            .map_err(|_| ser::Error::custom("serde_json emitted non-UTF-8 display text"))?;
+        self.out.push_str(text);
+        Ok(())
+    }
+}
+
+pub(crate) struct IoSink<'a> {
+    pub(crate) writer: &'a mut dyn std::io::Write,
+}
+
+impl PrettySink for IoSink<'_> {
+    #[inline]
+    fn push_str(&mut self, text: &str) -> Result<(), serde_json::Error> {
+        self.writer
+            .write_all(text.as_bytes())
+            .map_err(serde_json::Error::io)
+    }
+
+    #[inline]
+    fn write_scalar<T: Serialize>(&mut self, value: T) -> Result<(), serde_json::Error> {
+        value.serialize(&mut serde_json::Serializer::new(&mut *self.writer))
+    }
+
+    #[inline]
+    fn write_json_str(&mut self, value: &str) -> Result<(), serde_json::Error> {
+        if !needs_json_escape(value.as_bytes()) {
+            self.push_str("\"")?;
+            self.push_str(value)?;
+            return self.push_str("\"");
+        }
+        serde_json::Serializer::new(&mut *self.writer).serialize_str(value)
+    }
+
+    #[inline]
+    fn write_collect_str<T: ?Sized + fmt::Display>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), serde_json::Error> {
+        serde_json::Serializer::new(&mut *self.writer).collect_str(value)
+    }
+}
+
+pub(crate) trait PrettyHooks {
+    fn enter(&mut self) -> Result<(), SerError> {
+        Ok(())
+    }
+    fn leave(&mut self) {}
+    fn set_level(&mut self, _level: usize) {}
+    fn begin_map(&mut self) {}
+    fn begin_struct(&mut self, _name: &'static str) {}
+    fn end_struct(&mut self) {}
+}
+
+impl PrettyHooks for () {}
+
 #[derive(Clone, Copy)]
 enum CompoundState {
     Container { has_value: bool },
+    Struct { has_value: bool },
     RawValue,
     Variant { has_value: bool },
 }
 
-pub(crate) struct PrettyVecRenderer {
-    out: Vec<u8>,
+#[derive(Clone, Copy)]
+enum Float {
+    F32(f32),
+    F64(f64),
+}
+
+pub(crate) enum RenderError {
+    NonFinite(f64),
+    Serialize(serde_json::Error),
+}
+
+pub(crate) struct PrettyRenderer<S, H = ()> {
+    pub(crate) sink: S,
+    pub(crate) hooks: H,
     floats: JsonFloats,
     level: usize,
     depth: usize,
@@ -213,12 +304,15 @@ pub(crate) struct PrettyVecRenderer {
     scratch: Vec<u8>,
 }
 
-impl PrettyVecRenderer {
-    pub(crate) fn new(floats: JsonFloats) -> Self {
+pub(crate) type PrettyVecRenderer = PrettyRenderer<Vec<u8>, ()>;
+
+impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
+    pub(crate) fn with_sink(sink: S, floats: JsonFloats, hooks: H, level: usize) -> Self {
         Self {
-            out: Vec::new(),
+            sink,
+            hooks,
             floats,
-            level: 0,
+            level,
             depth: 0,
             peak: 0,
             refused: None,
@@ -229,117 +323,41 @@ impl PrettyVecRenderer {
         }
     }
 
-    pub(crate) fn render_into(
-        &mut self,
-        level: usize,
-        out: &mut Vec<u8>,
-        write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
-    ) -> Result<usize, RenderError> {
-        std::mem::swap(&mut self.out, out);
-        self.level = level;
-        self.depth = 0;
-        self.peak = 0;
-        self.refused = None;
-        self.json_error = None;
-        self.state_stack.clear();
-        self.raw_value = false;
-
-        let outcome = write(SerAdapter(SerAdapterInner::Pretty(self)));
-        std::mem::swap(&mut self.out, out);
-
+    pub(crate) fn finish_error(&mut self, ser_error: &SerError) -> RenderError {
         if let Some(value) = self.refused {
-            return Err(RenderError::NonFinite(value));
+            return RenderError::NonFinite(value);
         }
-        if let Err(ser_error) = outcome {
-            let err = self
-                .json_error
-                .take()
-                .unwrap_or_else(|| ser::Error::custom(ser_error.to_string()));
-            return Err(RenderError::Serialize(err));
-        }
-        Ok(self.peak)
+        let err = self
+            .json_error
+            .take()
+            .unwrap_or_else(|| ser::Error::custom(ser_error.to_string()));
+        RenderError::Serialize(err)
     }
 
-    pub(crate) fn render_serialize_into<T: Serialize + ?Sized>(
-        &mut self,
-        level: usize,
-        out: &mut Vec<u8>,
-        value: &T,
-    ) -> Result<usize, RenderError> {
-        std::mem::swap(&mut self.out, out);
-        self.level = level;
-        self.depth = 0;
-        self.peak = 0;
-        self.refused = None;
-        self.json_error = None;
-        self.state_stack.clear();
-        self.raw_value = false;
-
-        let outcome = value.serialize(PrettyDirectSerializer { renderer: self });
-        std::mem::swap(&mut self.out, out);
-
-        if let Some(value) = self.refused {
-            return Err(RenderError::NonFinite(value));
-        }
-        if let Err(ser_error) = outcome {
-            let err = self
-                .json_error
-                .take()
-                .unwrap_or_else(|| ser::Error::custom(ser_error.to_string()));
-            return Err(RenderError::Serialize(err));
-        }
-        Ok(self.peak)
-    }
-
-    pub(crate) fn render_serialize_str_into<T: Serialize + ?Sized>(
-        &mut self,
-        level: usize,
-        out: &mut String,
-        value: &T,
-    ) -> Result<usize, RenderError> {
-        let mut renderer = PrettyStrRenderer {
-            out,
-            floats: self.floats,
-            level,
-            depth: 0,
-            peak: 0,
-            refused: None,
-            json_error: None,
-            state_stack: std::mem::take(&mut self.state_stack),
-            raw_value: false,
-            scratch: std::mem::take(&mut self.scratch),
-        };
-        renderer.state_stack.clear();
-        let outcome = value.serialize(PrettyDirectStrSerializer {
-            renderer: &mut renderer,
-        });
-        let refused = renderer.refused;
-        let json_error = renderer.json_error.take();
-        let peak = renderer.peak;
-        self.state_stack = renderer.state_stack;
-        self.scratch = renderer.scratch;
-
-        if let Some(value) = refused {
-            return Err(RenderError::NonFinite(value));
-        }
-        if let Err(ser_error) = outcome {
-            let err = json_error.unwrap_or_else(|| ser::Error::custom(ser_error.to_string()));
-            return Err(RenderError::Serialize(err));
-        }
-        Ok(peak)
+    pub(crate) fn refused(&self) -> Option<f64> {
+        self.refused
     }
 
     #[inline]
-    fn enter_depth(&mut self) {
+    fn enter_depth(&mut self) -> Result<(), SerError> {
+        self.hooks.enter()?;
         self.depth += 1;
         if self.depth > self.peak {
             self.peak = self.depth;
         }
+        Ok(())
     }
 
     #[inline]
     fn leave_depth(&mut self) {
         self.depth -= 1;
+        self.hooks.leave();
+    }
+
+    #[inline]
+    fn set_level(&mut self, level: usize) {
+        self.level = level;
+        self.hooks.set_level(level);
     }
 
     #[inline]
@@ -358,62 +376,418 @@ impl PrettyVecRenderer {
     }
 
     #[inline]
-    fn begin_element(&mut self) {
+    fn push_str(&mut self, text: &str) -> Result<(), SerError> {
+        self.sink
+            .push_str(text)
+            .map_err(|e| self.record_json_error(e))
+    }
+
+    #[inline]
+    fn write_line(&mut self, level: usize, comma: bool) -> Result<(), SerError> {
+        line_break_str(level, comma, |part| self.sink.push_str(part))
+            .map_err(|e| self.record_json_error(e))
+    }
+
+    #[inline]
+    fn begin_element(&mut self) -> Result<(), SerError> {
         let first = match self.state_stack.last() {
-            Some(CompoundState::Container { has_value } | CompoundState::Variant { has_value }) => {
-                !*has_value
-            }
+            Some(
+                CompoundState::Container { has_value }
+                | CompoundState::Struct { has_value }
+                | CompoundState::Variant { has_value },
+            ) => !*has_value,
             Some(CompoundState::RawValue) | None => true,
         };
-        write_line(&mut self.out, self.level, !first);
+        self.write_line(self.level, !first)
     }
 
     #[inline]
     fn end_element(&mut self) {
-        if let Some(CompoundState::Container { has_value } | CompoundState::Variant { has_value }) =
-            self.state_stack.last_mut()
+        if let Some(
+            CompoundState::Container { has_value }
+            | CompoundState::Struct { has_value }
+            | CompoundState::Variant { has_value },
+        ) = self.state_stack.last_mut()
         {
             *has_value = true;
         }
     }
 
     #[inline]
-    fn open_container(&mut self, bracket: u8) {
-        self.out.push(bracket);
-        self.level += 1;
-        self.state_stack
-            .push(CompoundState::Container { has_value: false });
+    fn open_container(&mut self, bracket: &str, state: CompoundState) -> Result<(), SerError> {
+        self.push_str(bracket)?;
+        self.set_level(self.level + 1);
+        self.state_stack.push(state);
+        Ok(())
     }
 
     #[inline]
-    fn close_container(&mut self, bracket: u8) {
+    fn close_container(&mut self, bracket: &str) -> Result<(), SerError> {
         let state = self.state_stack.pop();
         match state {
             Some(CompoundState::Container { has_value }) => {
-                self.level -= 1;
+                self.set_level(self.level - 1);
                 if has_value {
-                    write_line(&mut self.out, self.level, false);
+                    self.write_line(self.level, false)?;
                 }
-                self.out.push(bracket);
+                self.push_str(bracket)?;
+                self.leave_depth();
+            }
+            Some(CompoundState::Struct { has_value }) => {
+                self.set_level(self.level - 1);
+                if has_value {
+                    self.write_line(self.level, false)?;
+                }
+                self.push_str(bracket)?;
+                self.hooks.end_struct();
                 self.leave_depth();
             }
             Some(CompoundState::Variant { has_value }) => {
-                self.level -= 1;
+                self.set_level(self.level - 1);
                 if has_value {
-                    write_line(&mut self.out, self.level, false);
+                    self.write_line(self.level, false)?;
                 }
-                self.out.push(bracket);
-                self.level -= 1;
-                write_line(&mut self.out, self.level, false);
-                self.out.push(b'}');
+                self.push_str(bracket)?;
+                self.set_level(self.level - 1);
+                self.write_line(self.level, false)?;
+                self.push_str("}")?;
                 self.leave_depth();
                 self.leave_depth();
             }
             Some(CompoundState::RawValue) => {
+                self.hooks.end_struct();
                 self.leave_depth();
             }
             None => {}
         }
+        Ok(())
+    }
+
+    #[inline]
+    fn write_scalar_checked<T: Serialize>(&mut self, value: T) -> Result<(), SerError> {
+        self.enter_depth()?;
+        let res = self
+            .sink
+            .write_scalar(value)
+            .map_err(|e| self.record_json_error(e));
+        self.leave_depth();
+        res
+    }
+
+    #[inline]
+    fn write_float(&mut self, value: Float) -> Result<(), SerError> {
+        let wide = match value {
+            Float::F32(v) => f64::from(v),
+            Float::F64(v) => v,
+        };
+        match self.floats {
+            JsonFloats::Canonical if !wide.is_finite() => {
+                self.enter_depth()?;
+                let err = self.refuse_float(wide);
+                self.leave_depth();
+                Err(err)
+            }
+            JsonFloats::Value => self.write_scalar_checked(wide + 0.0),
+            JsonFloats::Canonical | JsonFloats::SerdeJson => match value {
+                Float::F32(v) => self.write_scalar_checked(v + 0.0),
+                Float::F64(v) => self.write_scalar_checked(v + 0.0),
+            },
+        }
+    }
+
+    #[inline]
+    fn write_bool_checked(&mut self, value: bool) -> Result<(), SerError> {
+        self.enter_depth()?;
+        let res = self.push_str(if value { "true" } else { "false" });
+        self.leave_depth();
+        res
+    }
+
+    #[inline]
+    fn write_null_checked(&mut self) -> Result<(), SerError> {
+        self.enter_depth()?;
+        let res = self.push_str("null");
+        self.leave_depth();
+        res
+    }
+
+    #[inline]
+    fn write_str_checked(&mut self, value: &str) -> Result<(), SerError> {
+        self.enter_depth()?;
+        let res = if self.raw_value {
+            self.push_str(value)
+        } else {
+            self.sink
+                .write_json_str(value)
+                .map_err(|e| self.record_json_error(e))
+        };
+        self.leave_depth();
+        res
+    }
+
+    fn abort_container(&mut self, bracket: &str, err: SerError) -> SerError {
+        match self.close_container(bracket) {
+            Ok(()) | Err(_) => err,
+        }
+    }
+
+    #[inline]
+    fn write_bytes_checked(&mut self, value: &[u8]) -> Result<(), SerError> {
+        self.enter_depth()?;
+        self.open_container("[", CompoundState::Container { has_value: false })?;
+        for &byte in value {
+            self.begin_element()?;
+            if let Err(err) = self
+                .sink
+                .write_scalar(byte)
+                .map_err(|e| self.record_json_error(e))
+            {
+                return Err(self.abort_container("]", err));
+            }
+            self.end_element();
+        }
+        self.close_container("]")
+    }
+
+    #[inline]
+    fn write_collect_str_checked<T: ?Sized + fmt::Display>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), SerError> {
+        self.enter_depth()?;
+        let res = self
+            .sink
+            .write_collect_str(value)
+            .map_err(|e| self.record_json_error(e));
+        self.leave_depth();
+        res
+    }
+
+    #[inline]
+    fn write_newtype_variant_checked<T: ?Sized + Serialize>(
+        &mut self,
+        variant: &'static str,
+        value: &T,
+        serialize: impl FnOnce(&mut Self, &T) -> Result<(), SerError>,
+    ) -> Result<(), SerError> {
+        self.enter_depth()?;
+        self.open_container("{", CompoundState::Container { has_value: false })?;
+        self.begin_element()?;
+        if let Err(err) = self
+            .sink
+            .write_json_str(variant)
+            .map_err(|e| self.record_json_error(e))
+        {
+            return Err(self.abort_container("}", err));
+        }
+        if let Err(err) = self.push_str(": ") {
+            return Err(self.abort_container("}", err));
+        }
+        let res = serialize(self, value);
+        if res.is_ok() {
+            self.end_element();
+        }
+        self.close_container("}")?;
+        res
+    }
+
+    #[inline]
+    fn begin_seq_checked(&mut self) -> Result<(), SerError> {
+        self.enter_depth()?;
+        self.open_container("[", CompoundState::Container { has_value: false })
+    }
+
+    #[inline]
+    fn begin_map_checked(&mut self) -> Result<(), SerError> {
+        self.enter_depth()?;
+        self.hooks.begin_map();
+        self.open_container("{", CompoundState::Container { has_value: false })
+    }
+
+    #[inline]
+    fn begin_struct_checked(&mut self, name: &'static str) -> Result<(), SerError> {
+        self.enter_depth()?;
+        self.hooks.begin_struct(name);
+        if name == RAW_VALUE_TOKEN {
+            self.state_stack.push(CompoundState::RawValue);
+            Ok(())
+        } else {
+            self.open_container("{", CompoundState::Struct { has_value: false })
+        }
+    }
+
+    #[inline]
+    fn begin_variant_compound_checked(
+        &mut self,
+        variant: &'static str,
+        open: &str,
+    ) -> Result<(), SerError> {
+        self.enter_depth()?;
+        if let Err(err) = self.enter_depth() {
+            self.leave_depth();
+            return Err(err);
+        }
+        if let Err(err) = self.push_str("{") {
+            self.leave_depth();
+            self.leave_depth();
+            return Err(err);
+        }
+        self.set_level(self.level + 1);
+        let level = self.level;
+        if let Err(err) = self
+            .write_line(level, false)
+            .and_then(|()| {
+                self.sink
+                    .write_json_str(variant)
+                    .map_err(|e| self.record_json_error(e))
+            })
+            .and_then(|()| self.push_str(": "))
+            .and_then(|()| self.push_str(open))
+        {
+            self.set_level(self.level - 1);
+            self.leave_depth();
+            self.leave_depth();
+            return Err(err);
+        }
+        self.set_level(self.level + 1);
+        self.state_stack
+            .push(CompoundState::Variant { has_value: false });
+        Ok(())
+    }
+
+    #[inline]
+    fn struct_field_checked<T: ?Sized + Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+        serialize: impl FnOnce(&mut Self, &T) -> Result<(), SerError>,
+    ) -> Result<(), SerError> {
+        if matches!(self.state_stack.last(), Some(CompoundState::RawValue)) {
+            if key != RAW_VALUE_TOKEN {
+                let err = ser::Error::custom("raw value expected");
+                return Err(self.record_json_error(err));
+            }
+            let prev = self.raw_value;
+            self.raw_value = true;
+            let res = serialize(self, value);
+            self.raw_value = prev;
+            return res;
+        }
+        self.begin_element()?;
+        self.sink
+            .write_json_str(key)
+            .map_err(|e| self.record_json_error(e))?;
+        self.push_str(": ")?;
+        serialize(self, value)?;
+        self.end_element();
+        Ok(())
+    }
+
+    #[inline]
+    fn map_key_checked<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), SerError> {
+        self.begin_element()?;
+        key.serialize(PrettyMapKeySerializer { renderer: self })?;
+        self.push_str(": ")
+    }
+}
+
+impl PrettyVecRenderer {
+    pub(crate) fn new(floats: JsonFloats) -> Self {
+        Self::with_sink(Vec::new(), floats, (), 0)
+    }
+
+    fn reset(&mut self, level: usize) {
+        self.level = level;
+        self.depth = 0;
+        self.peak = 0;
+        self.refused = None;
+        self.json_error = None;
+        self.state_stack.clear();
+        self.raw_value = false;
+    }
+
+    fn finish_vec(
+        &mut self,
+        out: &mut Vec<u8>,
+        outcome: Result<(), SerError>,
+    ) -> Result<usize, RenderError> {
+        std::mem::swap(&mut self.sink, out);
+        if let Some(value) = self.refused {
+            return Err(RenderError::NonFinite(value));
+        }
+        if let Err(ser_error) = outcome {
+            return Err(self.finish_error(&ser_error));
+        }
+        Ok(self.peak)
+    }
+
+    fn expect_infallible(result: &Result<(), SerError>) {
+        debug_assert!(
+            result.is_ok(),
+            "Vec<u8> sink and () hooks are infallible: {result:?}"
+        );
+    }
+
+    pub(crate) fn render_into(
+        &mut self,
+        level: usize,
+        out: &mut Vec<u8>,
+        write: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
+    ) -> Result<usize, RenderError> {
+        std::mem::swap(&mut self.sink, out);
+        self.reset(level);
+        let outcome = write(SerAdapter(SerAdapterInner::Pretty(self)));
+        self.finish_vec(out, outcome)
+    }
+
+    pub(crate) fn render_serialize_into<T: Serialize + ?Sized>(
+        &mut self,
+        level: usize,
+        out: &mut Vec<u8>,
+        value: &T,
+    ) -> Result<usize, RenderError> {
+        std::mem::swap(&mut self.sink, out);
+        self.reset(level);
+        let outcome = value.serialize(PrettyDirectSerializer::new(self));
+        self.finish_vec(out, outcome)
+    }
+
+    pub(crate) fn render_serialize_str_into<T: Serialize + ?Sized>(
+        &mut self,
+        level: usize,
+        out: &mut String,
+        value: &T,
+    ) -> Result<usize, RenderError> {
+        let mut renderer = PrettyRenderer {
+            sink: StrSink {
+                out,
+                scratch: &mut self.scratch,
+            },
+            hooks: (),
+            floats: self.floats,
+            level,
+            depth: 0,
+            peak: 0,
+            refused: None,
+            json_error: None,
+            state_stack: std::mem::take(&mut self.state_stack),
+            raw_value: false,
+            scratch: Vec::new(),
+        };
+        renderer.state_stack.clear();
+        let outcome = value.serialize(PrettyDirectSerializer::new(&mut renderer));
+        let refused = renderer.refused;
+        let json_error = renderer.json_error.take();
+        let peak = renderer.peak;
+        self.state_stack = renderer.state_stack;
+        if let Some(value) = refused {
+            return Err(RenderError::NonFinite(value));
+        }
+        if let Err(ser_error) = outcome {
+            let err = json_error.unwrap_or_else(|| ser::Error::custom(ser_error.to_string()));
+            return Err(RenderError::Serialize(err));
+        }
+        Ok(peak)
     }
 
     #[inline]
@@ -423,80 +797,42 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn write_bool(&mut self, value: bool) {
-        self.enter_depth();
-        self.out
-            .extend_from_slice(if value { b"true" } else { b"false" });
-        self.leave_depth();
+        Self::expect_infallible(&self.write_bool_checked(value));
     }
 
     #[inline]
     pub(crate) fn write_scalar<T: Serialize>(&mut self, value: T) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = value
-            .serialize(&mut serde_json::Serializer::new(&mut self.out))
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
+        self.write_scalar_checked(value)
     }
 
     #[inline]
     pub(crate) fn write_f32(&mut self, value: f32) -> Result<(), SerError> {
-        match self.floats {
-            JsonFloats::Value => self.write_scalar(f64::from(value) + 0.0),
-            JsonFloats::Canonical if !value.is_finite() => Err(self.refuse_float(f64::from(value))),
-            JsonFloats::SerdeJson | JsonFloats::Canonical => self.write_scalar(value + 0.0),
-        }
+        self.write_float(Float::F32(value))
     }
 
     #[inline]
     pub(crate) fn write_f64(&mut self, value: f64) -> Result<(), SerError> {
-        match self.floats {
-            JsonFloats::Canonical if !value.is_finite() => Err(self.refuse_float(value)),
-            JsonFloats::SerdeJson | JsonFloats::Value | JsonFloats::Canonical => {
-                self.write_scalar(value + 0.0)
-            }
-        }
+        self.write_float(Float::F64(value))
     }
 
     #[inline]
     pub(crate) fn write_str(&mut self, value: &str) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = if self.raw_value {
-            self.out.extend_from_slice(value.as_bytes());
-            Ok(())
-        } else {
-            write_json_str_bytes(&mut self.out, value).map_err(|e| self.record_json_error(e))
-        };
-        self.leave_depth();
-        res
+        self.write_str_checked(value)
     }
 
     #[inline]
     pub(crate) fn write_bytes(&mut self, value: &[u8]) -> Result<(), SerError> {
-        self.enter_depth();
-        self.open_container(b'[');
-        for &byte in value {
-            self.begin_element();
-            if let Err(err) = self.write_scalar(byte) {
-                self.close_container(b']');
-                return Err(err);
-            }
-            self.end_element();
-        }
-        self.close_container(b']');
-        Ok(())
+        self.write_bytes_checked(value)
     }
 
     #[inline]
     pub(crate) fn write_null(&mut self) {
-        self.enter_depth();
-        self.out.extend_from_slice(b"null");
-        self.leave_depth();
+        Self::expect_infallible(&self.write_null_checked());
     }
 
     #[inline]
     pub(crate) fn write_some<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.enter_depth();
+        self.enter_depth()?;
         let res = self.serialize_nested(value);
         self.leave_depth();
         res
@@ -508,7 +844,7 @@ impl PrettyVecRenderer {
         name: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        self.enter_depth();
+        self.enter_depth()?;
         let res = if name == RAW_VALUE_TOKEN {
             let prev = self.raw_value;
             self.raw_value = true;
@@ -528,45 +864,22 @@ impl PrettyVecRenderer {
         variant: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        self.enter_depth();
-        self.open_container(b'{');
-        self.begin_element();
-        if let Err(err) = serde_json::Serializer::new(&mut self.out)
-            .serialize_str(variant)
-            .map_err(|e| self.record_json_error(e))
-        {
-            self.close_container(b'}');
-            return Err(err);
-        }
-        self.out.extend_from_slice(b": ");
-        let res = self.serialize_nested(value);
-        if res.is_ok() {
-            self.end_element();
-        }
-        self.close_container(b'}');
-        res
+        self.write_newtype_variant_checked(variant, value, Self::serialize_nested)
     }
 
     #[inline]
     pub(crate) fn begin_seq(&mut self) {
-        self.enter_depth();
-        self.open_container(b'[');
+        Self::expect_infallible(&self.begin_seq_checked());
     }
 
     #[inline]
     pub(crate) fn begin_map(&mut self) {
-        self.enter_depth();
-        self.open_container(b'{');
+        Self::expect_infallible(&self.begin_map_checked());
     }
 
     #[inline]
     pub(crate) fn begin_struct(&mut self, name: &'static str) {
-        self.enter_depth();
-        if name == RAW_VALUE_TOKEN {
-            self.state_stack.push(CompoundState::RawValue);
-        } else {
-            self.open_container(b'{');
-        }
+        Self::expect_infallible(&self.begin_struct_checked(name));
     }
 
     #[inline]
@@ -575,31 +888,12 @@ impl PrettyVecRenderer {
         variant: &'static str,
         open: u8,
     ) -> Result<(), SerError> {
-        self.enter_depth();
-        self.enter_depth();
-        self.out.push(b'{');
-        self.level += 1;
-        write_line(&mut self.out, self.level, false);
-        if let Err(err) = serde_json::Serializer::new(&mut self.out)
-            .serialize_str(variant)
-            .map_err(|e| self.record_json_error(e))
-        {
-            self.level -= 1;
-            self.leave_depth();
-            self.leave_depth();
-            return Err(err);
-        }
-        self.out.extend_from_slice(b": ");
-        self.out.push(open);
-        self.level += 1;
-        self.state_stack
-            .push(CompoundState::Variant { has_value: false });
-        Ok(())
+        self.begin_variant_compound_checked(variant, if open == b'[' { "[" } else { "{" })
     }
 
     #[inline]
     pub(crate) fn seq_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.begin_element();
+        self.begin_element()?;
         self.serialize_nested(value)?;
         self.end_element();
         Ok(())
@@ -607,10 +901,7 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn map_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), SerError> {
-        self.begin_element();
-        key.serialize(PrettyMapKeySerializer { renderer: self })?;
-        self.out.extend_from_slice(b": ");
-        Ok(())
+        self.map_key_checked(key)
     }
 
     #[inline]
@@ -626,33 +917,17 @@ impl PrettyVecRenderer {
         key: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        if matches!(self.state_stack.last(), Some(CompoundState::RawValue)) {
-            if key != RAW_VALUE_TOKEN {
-                let err = ser::Error::custom("raw value expected");
-                return Err(self.record_json_error(err));
-            }
-            let prev = self.raw_value;
-            self.raw_value = true;
-            let res = self.serialize_nested(value);
-            self.raw_value = prev;
-            return res;
-        }
-        self.begin_element();
-        write_json_str_bytes(&mut self.out, key).map_err(|e| self.record_json_error(e))?;
-        self.out.extend_from_slice(b": ");
-        self.serialize_nested(value)?;
-        self.end_element();
-        Ok(())
+        self.struct_field_checked(key, value, Self::serialize_nested)
     }
 
     #[inline]
     pub(crate) fn end_seq(&mut self) {
-        self.close_container(b']');
+        Self::expect_infallible(&self.close_container("]"));
     }
 
     #[inline]
     pub(crate) fn end_object(&mut self) {
-        self.close_container(b'}');
+        Self::expect_infallible(&self.close_container("}"));
     }
 
     #[inline]
@@ -660,191 +935,18 @@ impl PrettyVecRenderer {
         &mut self,
         value: &T,
     ) -> Result<(), SerError> {
-        self.enter_depth();
-        let res = serde_json::Serializer::new(&mut self.out)
-            .collect_str(value)
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
+        self.write_collect_str_checked(value)
     }
 }
 
-pub(crate) enum RenderError {
-    NonFinite(f64),
-    Serialize(serde_json::Error),
+pub(crate) struct PrettyDirectSerializer<'a, S, H> {
+    renderer: &'a mut PrettyRenderer<S, H>,
 }
 
-struct PrettyMapKeySerializer<'a> {
-    renderer: &'a mut PrettyVecRenderer,
-}
-
-impl PrettyMapKeySerializer<'_> {
-    fn key_must_be_string(&mut self) -> SerError {
-        let err: serde_json::Error = ser::Error::custom("key must be a string");
-        self.renderer.record_json_error(err)
+impl<'a, S, H> PrettyDirectSerializer<'a, S, H> {
+    pub(crate) fn new(renderer: &'a mut PrettyRenderer<S, H>) -> Self {
+        Self { renderer }
     }
-}
-
-impl ser::Serializer for PrettyMapKeySerializer<'_> {
-    type Ok = ();
-    type Error = SerError;
-    type SerializeSeq = ser::Impossible<(), SerError>;
-    type SerializeTuple = ser::Impossible<(), SerError>;
-    type SerializeTupleStruct = ser::Impossible<(), SerError>;
-    type SerializeTupleVariant = ser::Impossible<(), SerError>;
-    type SerializeMap = ser::Impossible<(), SerError>;
-    type SerializeStruct = ser::Impossible<(), SerError>;
-    type SerializeStructVariant = ser::Impossible<(), SerError>;
-
-    fn serialize_bool(self, value: bool) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_i8(self, value: i8) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_i16(self, value: i16) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_i32(self, value: i32) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_i64(self, value: i64) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_i128(self, value: i128) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_u8(self, value: u8) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_u16(self, value: u16) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_u32(self, value: u32) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_u64(self, value: u64) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_u128(self, value: u128) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_f32(self, value: f32) -> Result<(), SerError> {
-        self.serialize_f64(f64::from(value))
-    }
-    fn serialize_f64(mut self, value: f64) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let err = if self.renderer.floats == JsonFloats::Canonical && !value.is_finite() {
-            self.renderer.refuse_float(value)
-        } else {
-            self.key_must_be_string()
-        };
-        self.renderer.leave_depth();
-        Err(err)
-    }
-    fn serialize_char(self, value: char) -> Result<(), SerError> {
-        self.renderer.write_scalar(value)
-    }
-    fn serialize_str(self, value: &str) -> Result<(), SerError> {
-        self.renderer.write_scalar(value)
-    }
-    fn serialize_bytes(mut self, _value: &[u8]) -> Result<(), SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_none(mut self) -> Result<(), SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let res = value.serialize(PrettyMapKeySerializer {
-            renderer: &mut *self.renderer,
-        });
-        self.renderer.leave_depth();
-        res
-    }
-    fn serialize_unit(mut self) -> Result<(), SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_unit_struct(mut self, _name: &'static str) -> Result<(), SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_unit_variant(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        variant: &'static str,
-    ) -> Result<(), SerError> {
-        self.renderer.write_scalar(variant)
-    }
-    fn serialize_newtype_struct<T: ?Sized + Serialize>(
-        self,
-        _name: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.serialize_some(value)
-    }
-    fn serialize_newtype_variant<T: ?Sized + Serialize>(
-        mut self,
-        _name: &'static str,
-        _variant_index: u32,
-        _variant: &'static str,
-        _value: &T,
-    ) -> Result<(), SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_seq(mut self, _len: Option<usize>) -> Result<Self::SerializeSeq, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_tuple(mut self, _len: usize) -> Result<Self::SerializeTuple, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_tuple_struct(
-        mut self,
-        _name: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeTupleStruct, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_tuple_variant(
-        mut self,
-        _name: &'static str,
-        _variant_index: u32,
-        _variant: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeTupleVariant, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_map(mut self, _len: Option<usize>) -> Result<Self::SerializeMap, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_struct(
-        mut self,
-        _name: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeStruct, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_struct_variant(
-        mut self,
-        _name: &'static str,
-        _variant_index: u32,
-        _variant: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeStructVariant, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn collect_str<T: ?Sized + fmt::Display>(self, value: &T) -> Result<(), SerError> {
-        self.renderer.write_collect_str(value)
-    }
-    fn is_human_readable(&self) -> bool {
-        true
-    }
-}
-
-/// Direct monomorphized serializer driving [`PrettyVecRenderer`] without
-/// `SerAdapterInner` / `CompoundInner` enum dispatch.
-struct PrettyDirectSerializer<'a> {
-    renderer: &'a mut PrettyVecRenderer,
 }
 
 macro_rules! forward_direct_scalar {
@@ -856,62 +958,62 @@ macro_rules! forward_direct_scalar {
     )*};
 }
 
-impl<'a> ser::Serializer for PrettyDirectSerializer<'a> {
+impl<'a, S: PrettySink, H: PrettyHooks> ser::Serializer for PrettyDirectSerializer<'a, S, H> {
     type Ok = ();
     type Error = SerError;
-    type SerializeSeq = PrettyDirectCompound<'a>;
-    type SerializeTuple = PrettyDirectCompound<'a>;
-    type SerializeTupleStruct = PrettyDirectCompound<'a>;
-    type SerializeTupleVariant = PrettyDirectCompound<'a>;
-    type SerializeMap = PrettyDirectCompound<'a>;
-    type SerializeStruct = PrettyDirectCompound<'a>;
-    type SerializeStructVariant = PrettyDirectCompound<'a>;
+    type SerializeSeq = PrettyDirectCompound<'a, S, H>;
+    type SerializeTuple = PrettyDirectCompound<'a, S, H>;
+    type SerializeTupleStruct = PrettyDirectCompound<'a, S, H>;
+    type SerializeTupleVariant = PrettyDirectCompound<'a, S, H>;
+    type SerializeMap = PrettyDirectCompound<'a, S, H>;
+    type SerializeStruct = PrettyDirectCompound<'a, S, H>;
+    type SerializeStructVariant = PrettyDirectCompound<'a, S, H>;
 
     #[inline]
     fn serialize_bool(self, value: bool) -> Result<(), SerError> {
-        self.renderer.write_bool(value);
-        Ok(())
+        self.renderer.write_bool_checked(value)
     }
     forward_direct_scalar! {
-        serialize_i8(i8) => write_scalar;
-        serialize_i16(i16) => write_scalar;
-        serialize_i32(i32) => write_scalar;
-        serialize_i64(i64) => write_scalar;
-        serialize_i128(i128) => write_scalar;
-        serialize_u8(u8) => write_scalar;
-        serialize_u16(u16) => write_scalar;
-        serialize_u32(u32) => write_scalar;
-        serialize_u64(u64) => write_scalar;
-        serialize_u128(u128) => write_scalar;
-        serialize_f32(f32) => write_f32;
-        serialize_f64(f64) => write_f64;
-        serialize_char(char) => write_scalar;
-        serialize_str(&str) => write_str;
-        serialize_bytes(&[u8]) => write_bytes;
+        serialize_i8(i8) => write_scalar_checked;
+        serialize_i16(i16) => write_scalar_checked;
+        serialize_i32(i32) => write_scalar_checked;
+        serialize_i64(i64) => write_scalar_checked;
+        serialize_i128(i128) => write_scalar_checked;
+        serialize_u8(u8) => write_scalar_checked;
+        serialize_u16(u16) => write_scalar_checked;
+        serialize_u32(u32) => write_scalar_checked;
+        serialize_u64(u64) => write_scalar_checked;
+        serialize_u128(u128) => write_scalar_checked;
+        serialize_char(char) => write_scalar_checked;
+        serialize_str(&str) => write_str_checked;
+        serialize_bytes(&[u8]) => write_bytes_checked;
+    }
+    #[inline]
+    fn serialize_f32(self, value: f32) -> Result<(), SerError> {
+        self.renderer.write_float(Float::F32(value))
+    }
+    #[inline]
+    fn serialize_f64(self, value: f64) -> Result<(), SerError> {
+        self.renderer.write_float(Float::F64(value))
     }
     #[inline]
     fn serialize_none(self) -> Result<(), SerError> {
-        self.renderer.write_null();
-        Ok(())
+        self.renderer.write_null_checked()
     }
     #[inline]
     fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let res = value.serialize(PrettyDirectSerializer {
-            renderer: self.renderer,
-        });
+        self.renderer.enter_depth()?;
+        let res = value.serialize(PrettyDirectSerializer::new(self.renderer));
         self.renderer.leave_depth();
         res
     }
     #[inline]
     fn serialize_unit(self) -> Result<(), SerError> {
-        self.renderer.write_null();
-        Ok(())
+        self.renderer.write_null_checked()
     }
     #[inline]
     fn serialize_unit_struct(self, _name: &'static str) -> Result<(), SerError> {
-        self.renderer.write_null();
-        Ok(())
+        self.renderer.write_null_checked()
     }
     #[inline]
     fn serialize_unit_variant(
@@ -920,28 +1022,16 @@ impl<'a> ser::Serializer for PrettyDirectSerializer<'a> {
         _variant_index: u32,
         variant: &'static str,
     ) -> Result<(), SerError> {
-        self.renderer.write_str(variant)
+        self.renderer.write_str_checked(variant)
     }
     #[inline]
     fn serialize_newtype_struct<T: ?Sized + Serialize>(
         self,
-        name: &'static str,
+        _name: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let res = if name == RAW_VALUE_TOKEN {
-            let prev = self.renderer.raw_value;
-            self.renderer.raw_value = true;
-            let inner = value.serialize(PrettyDirectSerializer {
-                renderer: self.renderer,
-            });
-            self.renderer.raw_value = prev;
-            inner
-        } else {
-            value.serialize(PrettyDirectSerializer {
-                renderer: self.renderer,
-            })
-        };
+        self.renderer.enter_depth()?;
+        let res = value.serialize(PrettyDirectSerializer::new(self.renderer));
         self.renderer.leave_depth();
         res
     }
@@ -953,595 +1043,15 @@ impl<'a> ser::Serializer for PrettyDirectSerializer<'a> {
         variant: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        self.renderer.open_container(b'{');
-        self.renderer.begin_element();
-        if let Err(err) = write_json_str_bytes(&mut self.renderer.out, variant)
-            .map_err(|e| self.renderer.record_json_error(e))
-        {
-            self.renderer.close_container(b'}');
-            return Err(err);
-        }
-        self.renderer.out.extend_from_slice(b": ");
-        let res = value.serialize(PrettyDirectSerializer {
-            renderer: self.renderer,
-        });
-        if res.is_ok() {
-            self.renderer.end_element();
-        }
-        self.renderer.close_container(b'}');
-        res
-    }
-    #[inline]
-    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, SerError> {
-        self.renderer.begin_seq();
-        Ok(PrettyDirectCompound {
-            renderer: self.renderer,
-        })
-    }
-    #[inline]
-    fn serialize_tuple(self, _len: usize) -> Result<Self::SerializeTuple, SerError> {
-        self.renderer.begin_seq();
-        Ok(PrettyDirectCompound {
-            renderer: self.renderer,
-        })
-    }
-    #[inline]
-    fn serialize_tuple_struct(
-        self,
-        _name: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeTupleStruct, SerError> {
-        self.renderer.begin_seq();
-        Ok(PrettyDirectCompound {
-            renderer: self.renderer,
-        })
-    }
-    #[inline]
-    fn serialize_tuple_variant(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        variant: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeTupleVariant, SerError> {
-        self.renderer.begin_variant_compound(variant, b'[')?;
-        Ok(PrettyDirectCompound {
-            renderer: self.renderer,
-        })
-    }
-    #[inline]
-    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, SerError> {
-        self.renderer.begin_map();
-        Ok(PrettyDirectCompound {
-            renderer: self.renderer,
-        })
-    }
-    #[inline]
-    fn serialize_struct(
-        self,
-        name: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeStruct, SerError> {
-        self.renderer.begin_struct(name);
-        Ok(PrettyDirectCompound {
-            renderer: self.renderer,
-        })
-    }
-    #[inline]
-    fn serialize_struct_variant(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        variant: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeStructVariant, SerError> {
-        self.renderer.begin_variant_compound(variant, b'{')?;
-        Ok(PrettyDirectCompound {
-            renderer: self.renderer,
-        })
-    }
-    #[inline]
-    fn collect_str<T: ?Sized + fmt::Display>(self, value: &T) -> Result<(), SerError> {
-        self.renderer.write_collect_str(value)
-    }
-    #[inline]
-    fn is_human_readable(&self) -> bool {
-        true
-    }
-}
-
-struct PrettyDirectCompound<'a> {
-    renderer: &'a mut PrettyVecRenderer,
-}
-
-impl PrettyDirectCompound<'_> {
-    #[inline]
-    fn direct_seq_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.renderer.begin_element();
-        value.serialize(PrettyDirectSerializer {
-            renderer: self.renderer,
-        })?;
-        self.renderer.end_element();
-        Ok(())
-    }
-
-    #[inline]
-    fn direct_struct_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        if matches!(
-            self.renderer.state_stack.last(),
-            Some(CompoundState::RawValue)
-        ) {
-            if key != RAW_VALUE_TOKEN {
-                let err = ser::Error::custom("raw value expected");
-                return Err(self.renderer.record_json_error(err));
-            }
-            let prev = self.renderer.raw_value;
-            self.renderer.raw_value = true;
-            let res = value.serialize(PrettyDirectSerializer {
-                renderer: self.renderer,
-            });
-            self.renderer.raw_value = prev;
-            return res;
-        }
-        self.renderer.begin_element();
-        write_json_str_bytes(&mut self.renderer.out, key)
-            .map_err(|e| self.renderer.record_json_error(e))?;
-        self.renderer.out.extend_from_slice(b": ");
-        value.serialize(PrettyDirectSerializer {
-            renderer: self.renderer,
-        })?;
-        self.renderer.end_element();
-        Ok(())
-    }
-}
-
-impl ser::SerializeSeq for PrettyDirectCompound<'_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.direct_seq_element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.end_seq();
-        Ok(())
-    }
-}
-
-impl ser::SerializeTuple for PrettyDirectCompound<'_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.direct_seq_element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.end_seq();
-        Ok(())
-    }
-}
-
-impl ser::SerializeTupleStruct for PrettyDirectCompound<'_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.direct_seq_element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.end_seq();
-        Ok(())
-    }
-}
-
-impl ser::SerializeTupleVariant for PrettyDirectCompound<'_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.direct_seq_element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.end_seq();
-        Ok(())
-    }
-}
-
-impl ser::SerializeMap for PrettyDirectCompound<'_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), SerError> {
-        self.renderer.map_key(key)
-    }
-    #[inline]
-    fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        value.serialize(PrettyDirectSerializer {
-            renderer: self.renderer,
-        })?;
-        self.renderer.end_element();
-        Ok(())
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.end_object();
-        Ok(())
-    }
-}
-
-impl ser::SerializeStruct for PrettyDirectCompound<'_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.direct_struct_field(key, value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.end_object();
-        Ok(())
-    }
-}
-
-impl ser::SerializeStructVariant for PrettyDirectCompound<'_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.direct_struct_field(key, value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.end_object();
-        Ok(())
-    }
-}
-
-/// Direct-to-`String` pretty JSON renderer avoiding both `serde_erase` enum
-/// dispatch and whole-buffer `String::from_utf8` re-validation.
-struct PrettyStrRenderer<'o> {
-    out: &'o mut String,
-    floats: JsonFloats,
-    level: usize,
-    depth: usize,
-    peak: usize,
-    refused: Option<f64>,
-    json_error: Option<serde_json::Error>,
-    state_stack: Vec<CompoundState>,
-    raw_value: bool,
-    scratch: Vec<u8>,
-}
-
-impl PrettyStrRenderer<'_> {
-    #[inline]
-    fn enter_depth(&mut self) {
-        self.depth += 1;
-        if self.depth > self.peak {
-            self.peak = self.depth;
-        }
-    }
-
-    #[inline]
-    fn leave_depth(&mut self) {
-        self.depth -= 1;
-    }
-
-    #[inline]
-    fn record_json_error(&mut self, error: serde_json::Error) -> SerError {
-        let ser_error = SerError::inner(&error);
-        if self.json_error.is_none() {
-            self.json_error = Some(error);
-        }
-        ser_error
-    }
-
-    #[inline]
-    fn refuse_float(&mut self, value: f64) -> SerError {
-        self.refused = Some(value);
-        SerError::custom(format_args!("non-finite float {value}"))
-    }
-
-    #[inline]
-    fn begin_element(&mut self) {
-        let first = match self.state_stack.last() {
-            Some(CompoundState::Container { has_value } | CompoundState::Variant { has_value }) => {
-                !*has_value
-            }
-            Some(CompoundState::RawValue) | None => true,
-        };
-        write_line_str(self.out, self.level, !first);
-    }
-
-    #[inline]
-    fn end_element(&mut self) {
-        if let Some(CompoundState::Container { has_value } | CompoundState::Variant { has_value }) =
-            self.state_stack.last_mut()
-        {
-            *has_value = true;
-        }
-    }
-
-    #[inline]
-    fn open_container(&mut self, bracket: char) {
-        self.out.push(bracket);
-        self.level += 1;
-        self.state_stack
-            .push(CompoundState::Container { has_value: false });
-    }
-
-    #[inline]
-    fn close_container(&mut self, bracket: char) {
-        let state = self.state_stack.pop();
-        match state {
-            Some(CompoundState::Container { has_value }) => {
-                self.level -= 1;
-                if has_value {
-                    write_line_str(self.out, self.level, false);
-                }
-                self.out.push(bracket);
-                self.leave_depth();
-            }
-            Some(CompoundState::Variant { has_value }) => {
-                self.level -= 1;
-                if has_value {
-                    write_line_str(self.out, self.level, false);
-                }
-                self.out.push(bracket);
-                self.level -= 1;
-                write_line_str(self.out, self.level, false);
-                self.out.push('}');
-                self.leave_depth();
-                self.leave_depth();
-            }
-            Some(CompoundState::RawValue) => {
-                self.leave_depth();
-            }
-            None => {}
-        }
-    }
-
-    #[inline]
-    fn write_scalar<T: Serialize>(&mut self, value: T) -> Result<(), SerError> {
-        self.enter_depth();
-        self.scratch.clear();
-        let res = value
-            .serialize(&mut serde_json::Serializer::new(&mut self.scratch))
-            .and_then(|()| {
-                let text = std::str::from_utf8(&self.scratch)
-                    .map_err(|_| ser::Error::custom("serde_json emitted non-UTF-8 scalar"))?;
-                self.out.push_str(text);
-                Ok(())
-            })
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    fn write_f32(&mut self, value: f32) -> Result<(), SerError> {
-        match self.floats {
-            JsonFloats::Value => self.write_scalar(f64::from(value) + 0.0),
-            JsonFloats::Canonical if !value.is_finite() => Err(self.refuse_float(f64::from(value))),
-            JsonFloats::SerdeJson | JsonFloats::Canonical => self.write_scalar(value + 0.0),
-        }
-    }
-
-    #[inline]
-    fn write_f64(&mut self, value: f64) -> Result<(), SerError> {
-        match self.floats {
-            JsonFloats::Canonical if !value.is_finite() => Err(self.refuse_float(value)),
-            JsonFloats::SerdeJson | JsonFloats::Value | JsonFloats::Canonical => {
-                self.write_scalar(value + 0.0)
-            }
-        }
-    }
-
-    #[inline]
-    fn write_str(&mut self, value: &str) {
-        self.enter_depth();
-        if self.raw_value {
-            self.out.push_str(value);
-        } else {
-            write_json_str_utf8(self.out, value);
-        }
-        self.leave_depth();
-    }
-
-    #[inline]
-    fn write_bytes(&mut self, value: &[u8]) -> Result<(), SerError> {
-        self.enter_depth();
-        self.open_container('[');
-        for &byte in value {
-            self.begin_element();
-            if let Err(err) = self.write_scalar(byte) {
-                self.close_container(']');
-                return Err(err);
-            }
-            self.end_element();
-        }
-        self.close_container(']');
-        Ok(())
-    }
-
-    #[inline]
-    fn write_collect_str<T: ?Sized + fmt::Display>(&mut self, value: &T) -> Result<(), SerError> {
-        self.enter_depth();
-        self.scratch.clear();
-        let res = serde_json::Serializer::new(&mut self.scratch)
-            .collect_str(value)
-            .and_then(|()| {
-                let text = std::str::from_utf8(&self.scratch)
-                    .map_err(|_| ser::Error::custom("serde_json emitted non-UTF-8 display text"))?;
-                self.out.push_str(text);
-                Ok(())
-            })
-            .map_err(|e| self.record_json_error(e));
-        self.leave_depth();
-        res
-    }
-
-    #[inline]
-    fn begin_variant_compound(&mut self, variant: &'static str, open: char) {
-        self.enter_depth();
-        self.enter_depth();
-        self.out.push('{');
-        self.level += 1;
-        write_line_str(self.out, self.level, false);
-        write_json_str_utf8(self.out, variant);
-        self.out.push_str(": ");
-        self.out.push(open);
-        self.level += 1;
-        self.state_stack
-            .push(CompoundState::Variant { has_value: false });
-    }
-}
-
-struct PrettyDirectStrSerializer<'a, 'o> {
-    renderer: &'a mut PrettyStrRenderer<'o>,
-}
-
-impl<'a, 'o> ser::Serializer for PrettyDirectStrSerializer<'a, 'o> {
-    type Ok = ();
-    type Error = SerError;
-    type SerializeSeq = PrettyDirectStrCompound<'a, 'o>;
-    type SerializeTuple = PrettyDirectStrCompound<'a, 'o>;
-    type SerializeTupleStruct = PrettyDirectStrCompound<'a, 'o>;
-    type SerializeTupleVariant = PrettyDirectStrCompound<'a, 'o>;
-    type SerializeMap = PrettyDirectStrCompound<'a, 'o>;
-    type SerializeStruct = PrettyDirectStrCompound<'a, 'o>;
-    type SerializeStructVariant = PrettyDirectStrCompound<'a, 'o>;
-
-    #[inline]
-    fn serialize_bool(self, value: bool) -> Result<(), SerError> {
-        self.renderer.enter_depth();
         self.renderer
-            .out
-            .push_str(if value { "true" } else { "false" });
-        self.renderer.leave_depth();
-        Ok(())
-    }
-    forward_direct_scalar! {
-        serialize_i8(i8) => write_scalar;
-        serialize_i16(i16) => write_scalar;
-        serialize_i32(i32) => write_scalar;
-        serialize_i64(i64) => write_scalar;
-        serialize_i128(i128) => write_scalar;
-        serialize_u8(u8) => write_scalar;
-        serialize_u16(u16) => write_scalar;
-        serialize_u32(u32) => write_scalar;
-        serialize_u64(u64) => write_scalar;
-        serialize_u128(u128) => write_scalar;
-        serialize_f32(f32) => write_f32;
-        serialize_f64(f64) => write_f64;
-        serialize_char(char) => write_scalar;
-        serialize_bytes(&[u8]) => write_bytes;
-    }
-    #[inline]
-    fn serialize_str(self, value: &str) -> Result<(), SerError> {
-        self.renderer.write_str(value);
-        Ok(())
-    }
-    #[inline]
-    fn serialize_none(self) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        self.renderer.out.push_str("null");
-        self.renderer.leave_depth();
-        Ok(())
-    }
-    #[inline]
-    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let res = value.serialize(PrettyDirectStrSerializer {
-            renderer: self.renderer,
-        });
-        self.renderer.leave_depth();
-        res
-    }
-    #[inline]
-    fn serialize_unit(self) -> Result<(), SerError> {
-        self.serialize_none()
-    }
-    #[inline]
-    fn serialize_unit_struct(self, _name: &'static str) -> Result<(), SerError> {
-        self.serialize_none()
-    }
-    #[inline]
-    fn serialize_unit_variant(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        variant: &'static str,
-    ) -> Result<(), SerError> {
-        self.renderer.write_str(variant);
-        Ok(())
-    }
-    #[inline]
-    fn serialize_newtype_struct<T: ?Sized + Serialize>(
-        self,
-        name: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let res = if name == RAW_VALUE_TOKEN {
-            let prev = self.renderer.raw_value;
-            self.renderer.raw_value = true;
-            let inner = value.serialize(PrettyDirectStrSerializer {
-                renderer: self.renderer,
-            });
-            self.renderer.raw_value = prev;
-            inner
-        } else {
-            value.serialize(PrettyDirectStrSerializer {
-                renderer: self.renderer,
+            .write_newtype_variant_checked(variant, value, |renderer, value| {
+                value.serialize(PrettyDirectSerializer::new(renderer))
             })
-        };
-        self.renderer.leave_depth();
-        res
-    }
-    #[inline]
-    fn serialize_newtype_variant<T: ?Sized + Serialize>(
-        self,
-        _name: &'static str,
-        _variant_index: u32,
-        variant: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        self.renderer.open_container('{');
-        self.renderer.begin_element();
-        write_json_str_utf8(self.renderer.out, variant);
-        self.renderer.out.push_str(": ");
-        let res = value.serialize(PrettyDirectStrSerializer {
-            renderer: self.renderer,
-        });
-        if res.is_ok() {
-            self.renderer.end_element();
-        }
-        self.renderer.close_container('}');
-        res
     }
     #[inline]
     fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, SerError> {
-        self.renderer.enter_depth();
-        self.renderer.open_container('[');
-        Ok(PrettyDirectStrCompound {
+        self.renderer.begin_seq_checked()?;
+        Ok(PrettyDirectCompound {
             renderer: self.renderer,
         })
     }
@@ -1565,16 +1075,15 @@ impl<'a, 'o> ser::Serializer for PrettyDirectStrSerializer<'a, 'o> {
         variant: &'static str,
         _len: usize,
     ) -> Result<Self::SerializeTupleVariant, SerError> {
-        self.renderer.begin_variant_compound(variant, '[');
-        Ok(PrettyDirectStrCompound {
+        self.renderer.begin_variant_compound_checked(variant, "[")?;
+        Ok(PrettyDirectCompound {
             renderer: self.renderer,
         })
     }
     #[inline]
     fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, SerError> {
-        self.renderer.enter_depth();
-        self.renderer.open_container('{');
-        Ok(PrettyDirectStrCompound {
+        self.renderer.begin_map_checked()?;
+        Ok(PrettyDirectCompound {
             renderer: self.renderer,
         })
     }
@@ -1584,13 +1093,8 @@ impl<'a, 'o> ser::Serializer for PrettyDirectStrSerializer<'a, 'o> {
         name: &'static str,
         _len: usize,
     ) -> Result<Self::SerializeStruct, SerError> {
-        self.renderer.enter_depth();
-        if name == RAW_VALUE_TOKEN {
-            self.renderer.state_stack.push(CompoundState::RawValue);
-        } else {
-            self.renderer.open_container('{');
-        }
-        Ok(PrettyDirectStrCompound {
+        self.renderer.begin_struct_checked(name)?;
+        Ok(PrettyDirectCompound {
             renderer: self.renderer,
         })
     }
@@ -1602,14 +1106,14 @@ impl<'a, 'o> ser::Serializer for PrettyDirectStrSerializer<'a, 'o> {
         variant: &'static str,
         _len: usize,
     ) -> Result<Self::SerializeStructVariant, SerError> {
-        self.renderer.begin_variant_compound(variant, '{');
-        Ok(PrettyDirectStrCompound {
+        self.renderer.begin_variant_compound_checked(variant, "{")?;
+        Ok(PrettyDirectCompound {
             renderer: self.renderer,
         })
     }
     #[inline]
     fn collect_str<T: ?Sized + fmt::Display>(self, value: &T) -> Result<(), SerError> {
-        self.renderer.write_collect_str(value)
+        self.renderer.write_collect_str_checked(value)
     }
     #[inline]
     fn is_human_readable(&self) -> bool {
@@ -1617,185 +1121,124 @@ impl<'a, 'o> ser::Serializer for PrettyDirectStrSerializer<'a, 'o> {
     }
 }
 
-struct PrettyDirectStrCompound<'a, 'o> {
-    renderer: &'a mut PrettyStrRenderer<'o>,
+pub(crate) struct PrettyDirectCompound<'a, S, H> {
+    renderer: &'a mut PrettyRenderer<S, H>,
 }
 
-impl PrettyDirectStrCompound<'_, '_> {
+impl<S: PrettySink, H: PrettyHooks> PrettyDirectCompound<'_, S, H> {
     #[inline]
-    fn direct_seq_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.renderer.begin_element();
-        value.serialize(PrettyDirectStrSerializer {
-            renderer: self.renderer,
-        })?;
+    fn seq_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
+        self.renderer.begin_element()?;
+        value.serialize(PrettyDirectSerializer::new(self.renderer))?;
         self.renderer.end_element();
         Ok(())
     }
 
     #[inline]
-    fn direct_struct_field<T: ?Sized + Serialize>(
+    fn struct_field<T: ?Sized + Serialize>(
         &mut self,
         key: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        if matches!(
-            self.renderer.state_stack.last(),
-            Some(CompoundState::RawValue)
-        ) {
-            if key != RAW_VALUE_TOKEN {
-                let err = ser::Error::custom("raw value expected");
-                return Err(self.renderer.record_json_error(err));
+        self.renderer
+            .struct_field_checked(key, value, |renderer, value| {
+                value.serialize(PrettyDirectSerializer::new(renderer))
+            })
+    }
+}
+
+macro_rules! seq_compound {
+    ($trait:ident :: $method:ident) => {
+        impl<S: PrettySink, H: PrettyHooks> ser::$trait for PrettyDirectCompound<'_, S, H> {
+            type Ok = ();
+            type Error = SerError;
+            #[inline]
+            fn $method<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
+                self.seq_element(value)
             }
-            let prev = self.renderer.raw_value;
-            self.renderer.raw_value = true;
-            let res = value.serialize(PrettyDirectStrSerializer {
-                renderer: self.renderer,
-            });
-            self.renderer.raw_value = prev;
-            return res;
+            #[inline]
+            fn end(self) -> Result<(), SerError> {
+                self.renderer.close_container("]")
+            }
         }
-        self.renderer.begin_element();
-        write_json_str_utf8(self.renderer.out, key);
-        self.renderer.out.push_str(": ");
-        value.serialize(PrettyDirectStrSerializer {
-            renderer: self.renderer,
-        })?;
-        self.renderer.end_element();
-        Ok(())
-    }
+    };
 }
 
-impl ser::SerializeSeq for PrettyDirectStrCompound<'_, '_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.direct_seq_element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.close_container(']');
-        Ok(())
-    }
+macro_rules! struct_compound {
+    ($trait:ident) => {
+        impl<S: PrettySink, H: PrettyHooks> ser::$trait for PrettyDirectCompound<'_, S, H> {
+            type Ok = ();
+            type Error = SerError;
+            #[inline]
+            fn serialize_field<T: ?Sized + Serialize>(
+                &mut self,
+                key: &'static str,
+                value: &T,
+            ) -> Result<(), SerError> {
+                self.struct_field(key, value)
+            }
+            #[inline]
+            fn end(self) -> Result<(), SerError> {
+                self.renderer.close_container("}")
+            }
+        }
+    };
 }
 
-impl ser::SerializeTuple for PrettyDirectStrCompound<'_, '_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.direct_seq_element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.close_container(']');
-        Ok(())
-    }
-}
+seq_compound!(SerializeSeq::serialize_element);
+seq_compound!(SerializeTuple::serialize_element);
+seq_compound!(SerializeTupleStruct::serialize_field);
+seq_compound!(SerializeTupleVariant::serialize_field);
+struct_compound!(SerializeStruct);
+struct_compound!(SerializeStructVariant);
 
-impl ser::SerializeTupleStruct for PrettyDirectStrCompound<'_, '_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.direct_seq_element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.close_container(']');
-        Ok(())
-    }
-}
-
-impl ser::SerializeTupleVariant for PrettyDirectStrCompound<'_, '_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        self.direct_seq_element(value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.close_container(']');
-        Ok(())
-    }
-}
-
-impl ser::SerializeMap for PrettyDirectStrCompound<'_, '_> {
+impl<S: PrettySink, H: PrettyHooks> ser::SerializeMap for PrettyDirectCompound<'_, S, H> {
     type Ok = ();
     type Error = SerError;
     #[inline]
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), SerError> {
-        self.renderer.begin_element();
-        key.serialize(PrettyStrMapKeySerializer {
-            renderer: self.renderer,
-        })?;
-        self.renderer.out.push_str(": ");
-        Ok(())
+        self.renderer.map_key_checked(key)
     }
     #[inline]
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        value.serialize(PrettyDirectStrSerializer {
-            renderer: self.renderer,
-        })?;
+        value.serialize(PrettyDirectSerializer::new(self.renderer))?;
         self.renderer.end_element();
         Ok(())
     }
     #[inline]
     fn end(self) -> Result<(), SerError> {
-        self.renderer.close_container('}');
-        Ok(())
+        self.renderer.close_container("}")
     }
 }
 
-impl ser::SerializeStruct for PrettyDirectStrCompound<'_, '_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.direct_struct_field(key, value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.close_container('}');
-        Ok(())
-    }
+struct PrettyMapKeySerializer<'a, S, H> {
+    renderer: &'a mut PrettyRenderer<S, H>,
 }
 
-impl ser::SerializeStructVariant for PrettyDirectStrCompound<'_, '_> {
-    type Ok = ();
-    type Error = SerError;
-    #[inline]
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.direct_struct_field(key, value)
-    }
-    #[inline]
-    fn end(self) -> Result<(), SerError> {
-        self.renderer.close_container('}');
-        Ok(())
-    }
-}
-
-struct PrettyStrMapKeySerializer<'a, 'o> {
-    renderer: &'a mut PrettyStrRenderer<'o>,
-}
-
-impl PrettyStrMapKeySerializer<'_, '_> {
+impl<S: PrettySink, H: PrettyHooks> PrettyMapKeySerializer<'_, S, H> {
     fn key_must_be_string(&mut self) -> SerError {
         let err: serde_json::Error = ser::Error::custom("key must be a string");
         self.renderer.record_json_error(err)
     }
 }
 
-impl ser::Serializer for PrettyStrMapKeySerializer<'_, '_> {
+macro_rules! forward_key_display {
+    ($($method:ident($ty:ty);)*) => {$(
+        fn $method(self, value: $ty) -> Result<(), SerError> {
+            self.renderer.write_collect_str_checked(&value)
+        }
+    )*};
+}
+
+macro_rules! reject_key {
+    ($($method:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
+        fn $method(mut self $(, $arg: $ty)*) -> Result<$ret, SerError> {
+            Err(self.key_must_be_string())
+        }
+    )*};
+}
+
+impl<S: PrettySink, H: PrettyHooks> ser::Serializer for PrettyMapKeySerializer<'_, S, H> {
     type Ok = ();
     type Error = SerError;
     type SerializeSeq = ser::Impossible<(), SerError>;
@@ -1806,44 +1249,24 @@ impl ser::Serializer for PrettyStrMapKeySerializer<'_, '_> {
     type SerializeStruct = ser::Impossible<(), SerError>;
     type SerializeStructVariant = ser::Impossible<(), SerError>;
 
-    fn serialize_bool(self, value: bool) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_i8(self, value: i8) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_i16(self, value: i16) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_i32(self, value: i32) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_i64(self, value: i64) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_i128(self, value: i128) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_u8(self, value: u8) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_u16(self, value: u16) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_u32(self, value: u32) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_u64(self, value: u64) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
-    }
-    fn serialize_u128(self, value: u128) -> Result<(), SerError> {
-        self.renderer.write_collect_str(&value)
+    forward_key_display! {
+        serialize_bool(bool);
+        serialize_i8(i8);
+        serialize_i16(i16);
+        serialize_i32(i32);
+        serialize_i64(i64);
+        serialize_i128(i128);
+        serialize_u8(u8);
+        serialize_u16(u16);
+        serialize_u32(u32);
+        serialize_u64(u64);
+        serialize_u128(u128);
     }
     fn serialize_f32(self, value: f32) -> Result<(), SerError> {
         self.serialize_f64(f64::from(value))
     }
     fn serialize_f64(mut self, value: f64) -> Result<(), SerError> {
-        self.renderer.enter_depth();
+        self.renderer.enter_depth()?;
         let err = if self.renderer.floats == JsonFloats::Canonical && !value.is_finite() {
             self.renderer.refuse_float(value)
         } else {
@@ -1853,31 +1276,18 @@ impl ser::Serializer for PrettyStrMapKeySerializer<'_, '_> {
         Err(err)
     }
     fn serialize_char(self, value: char) -> Result<(), SerError> {
-        self.renderer.write_scalar(value)
+        self.renderer.write_scalar_checked(value)
     }
     fn serialize_str(self, value: &str) -> Result<(), SerError> {
-        self.renderer.write_str(value);
-        Ok(())
-    }
-    fn serialize_bytes(mut self, _value: &[u8]) -> Result<(), SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_none(mut self) -> Result<(), SerError> {
-        Err(self.key_must_be_string())
+        self.renderer.write_str_checked(value)
     }
     fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), SerError> {
-        self.renderer.enter_depth();
-        let res = value.serialize(PrettyStrMapKeySerializer {
+        self.renderer.enter_depth()?;
+        let res = value.serialize(PrettyMapKeySerializer {
             renderer: &mut *self.renderer,
         });
         self.renderer.leave_depth();
         res
-    }
-    fn serialize_unit(mut self) -> Result<(), SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_unit_struct(mut self, _name: &'static str) -> Result<(), SerError> {
-        Err(self.key_must_be_string())
     }
     fn serialize_unit_variant(
         self,
@@ -1885,8 +1295,7 @@ impl ser::Serializer for PrettyStrMapKeySerializer<'_, '_> {
         _variant_index: u32,
         variant: &'static str,
     ) -> Result<(), SerError> {
-        self.renderer.write_str(variant);
-        Ok(())
+        self.renderer.write_str_checked(variant)
     }
     fn serialize_newtype_struct<T: ?Sized + Serialize>(
         self,
@@ -1894,6 +1303,17 @@ impl ser::Serializer for PrettyStrMapKeySerializer<'_, '_> {
         value: &T,
     ) -> Result<(), SerError> {
         self.serialize_some(value)
+    }
+    reject_key! {
+        serialize_bytes(_value: &[u8]) -> ();
+        serialize_none() -> ();
+        serialize_unit() -> ();
+        serialize_unit_struct(_name: &'static str) -> ();
+        serialize_seq(_len: Option<usize>) -> Self::SerializeSeq;
+        serialize_tuple(_len: usize) -> Self::SerializeTuple;
+        serialize_tuple_struct(_name: &'static str, _len: usize) -> Self::SerializeTupleStruct;
+        serialize_map(_len: Option<usize>) -> Self::SerializeMap;
+        serialize_struct(_name: &'static str, _len: usize) -> Self::SerializeStruct;
     }
     fn serialize_newtype_variant<T: ?Sized + Serialize>(
         mut self,
@@ -1904,19 +1324,6 @@ impl ser::Serializer for PrettyStrMapKeySerializer<'_, '_> {
     ) -> Result<(), SerError> {
         Err(self.key_must_be_string())
     }
-    fn serialize_seq(mut self, _len: Option<usize>) -> Result<Self::SerializeSeq, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_tuple(mut self, _len: usize) -> Result<Self::SerializeTuple, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_tuple_struct(
-        mut self,
-        _name: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeTupleStruct, SerError> {
-        Err(self.key_must_be_string())
-    }
     fn serialize_tuple_variant(
         mut self,
         _name: &'static str,
@@ -1924,16 +1331,6 @@ impl ser::Serializer for PrettyStrMapKeySerializer<'_, '_> {
         _variant: &'static str,
         _len: usize,
     ) -> Result<Self::SerializeTupleVariant, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_map(mut self, _len: Option<usize>) -> Result<Self::SerializeMap, SerError> {
-        Err(self.key_must_be_string())
-    }
-    fn serialize_struct(
-        mut self,
-        _name: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeStruct, SerError> {
         Err(self.key_must_be_string())
     }
     fn serialize_struct_variant(
@@ -1946,7 +1343,7 @@ impl ser::Serializer for PrettyStrMapKeySerializer<'_, '_> {
         Err(self.key_must_be_string())
     }
     fn collect_str<T: ?Sized + fmt::Display>(self, value: &T) -> Result<(), SerError> {
-        self.renderer.write_collect_str(value)
+        self.renderer.write_collect_str_checked(value)
     }
     fn is_human_readable(&self) -> bool {
         true

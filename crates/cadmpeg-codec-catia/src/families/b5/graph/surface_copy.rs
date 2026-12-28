@@ -75,6 +75,31 @@ impl CopyTail {
                 .with_translation(FiniteVector3::new(vector(tail::TRANSLATION)?)?),
         })
     }
+
+    pub(in crate::families) fn read_rigid_3d(
+        bytes: &[u8],
+        ordinal: impl Fn(&[u8], &mut usize) -> Option<u32>,
+    ) -> Option<Transform> {
+        const ORTHOGONALITY_TOLERANCE: f64 = 1.0e-9;
+        let Self {
+            bounds: [u0, v0, u1, v1],
+            ordinals,
+            map,
+        } = Self::read(bytes, ordinal)?;
+        if u0 >= u1 || v0 >= v1 || ordinals.contains(&0) {
+            return None;
+        }
+        let [Some(x), Some(y), Some(z)] = [
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ]
+        .map(|axis| map.apply_vector(axis)?.unit_nonzero()) else {
+            return None;
+        };
+        Transform::from_columns([x, y, z])?.rigid_mirrored(ORTHOGONALITY_TOLERANCE)?;
+        Some(map)
+    }
 }
 
 /// The copies that `records` state, by the id of the result surface. The

@@ -445,6 +445,35 @@ fn malformed_reference_identity_returns_decode_loss() {
 }
 
 #[test]
+fn container_only_decode_retains_unsupported_swift_annotation_loss() {
+    let mut root = semantic_root();
+    root.annotations.references.first_mut().unwrap().id = "bad id".into();
+    let mut payload = Vec::new();
+    encode_entity(&root, &mut payload);
+    let mut bytes = crate::test_support::container::synthetic_sldprt();
+    bytes.extend(crate::test_support::container::make_block(
+        0x40,
+        "SWIFT/Schema",
+        &payload,
+    ));
+    let options = cadmpeg_ir::codec::DecodeOptions {
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
+        ..Default::default()
+    };
+    let decoded = crate::SldprtCodec
+        .decode(&mut std::io::Cursor::new(bytes), &options)
+        .unwrap();
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::SldprtLossCode::PmiSwiftAnnotationUnsupported.kind())
+    );
+}
+
+#[test]
 fn swift_serialized_entity_depth_cap_leaves_the_root_unresolved() {
     let mut nested = Entity {
         class: "Leaf".into(),

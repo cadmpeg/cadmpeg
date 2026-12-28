@@ -114,3 +114,35 @@ fn effective_frame_cancels_large_translations_without_overflow() {
     let [[_, _, _, x], ..] = record.effective_frame();
     assert!((x / 1.6e306 - 1.0).abs() < 1.0e-10, "got {x}");
 }
+
+#[test]
+fn a_script_object_with_a_string_map_mode_does_not_refuse_the_document() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Box" name="Box" id="1"/>
+ <Object type="Part::FeaturePython" name="Script" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Box"><Properties Count="3">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="Script"><Properties Count="2">
+  <Property name="MapMode" type="App::PropertyString"><String value="custom"/></Property>
+  <Property name="AttachmentSupport" type="App::PropertyString"><String value="custom"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("document must still decode");
+    assert!(result
+        .ir()
+        .design
+        .features
+        .iter()
+        .any(|feature| crate::test_support::of_object(feature, "Box")));
+}

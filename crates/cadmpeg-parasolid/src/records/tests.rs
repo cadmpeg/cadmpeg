@@ -296,3 +296,66 @@ fn a_schema_token_names_an_established_or_unestablished_base() {
     assert_eq!(SchemaBase::Unestablished { base: 12006 }.number(), 12006);
     assert_eq!(SchemaBase::Known(BaseVersion::V13006).number(), 13006);
 }
+
+#[test]
+fn pre11004_direct_schemas_map_to_their_field_lists_and_reject_unknown_ones() {
+    use super::AssumedFieldLists;
+
+    for (schema, expected) in [
+        (7007_u32, AssumedFieldLists::V7007),
+        (9003, AssumedFieldLists::V9003),
+        (9008, AssumedFieldLists::V9008),
+        (10004, AssumedFieldLists::V10004),
+    ] {
+        assert_eq!(AssumedFieldLists::for_schema(schema), Some(expected));
+        assert_eq!(expected.base(), BaseVersion::V11004);
+        assert_eq!(super::base::assumed_maximum(expected), 183);
+        assert!(super::base::assumes_any(expected, [17_u16].into_iter()));
+        assert!(super::base::assumes_any(expected, [80_u16].into_iter()));
+        assert!(!super::base::assumes_any(expected, [14_u16].into_iter()));
+    }
+    for unknown in [1012_u32, 3000, 4035, 4039, 5054, 5059, 9999, 18007, 19008] {
+        assert_eq!(AssumedFieldLists::for_schema(unknown), None);
+    }
+
+    let names = |lists, kind| {
+        super::base::assumed_fields(lists, kind)
+            .expect("field list present")
+            .iter()
+            .map(|field| (field.name, field.n_elements))
+            .collect::<Vec<_>>()
+    };
+
+    let fin_10004 = names(AssumedFieldLists::V10004, 17);
+    assert_eq!(fin_10004.len(), 9);
+    assert!(!fin_10004
+        .iter()
+        .any(|(name, _)| *name == "attributes_features"));
+    assert_eq!(fin_10004[0].0, "loop");
+    assert_eq!(fin_10004[8].0, "sense");
+
+    let attrib_10004 = names(AssumedFieldLists::V10004, 80);
+    assert!(attrib_10004.contains(&("legal_owners", 13)));
+
+    let body_9008 = names(AssumedFieldLists::V9008, 12);
+    assert_eq!(body_9008.len(), 22);
+    assert!(body_9008.iter().any(|(name, _)| *name == "owner"));
+    assert!(!body_9008.iter().any(|(name, _)| *name == "nom_geom_state"));
+
+    let body_7007 = names(AssumedFieldLists::V7007, 12);
+    assert_eq!(body_7007.len(), 21);
+    assert!(!body_7007.iter().any(|(name, _)| *name == "owner"));
+    assert!(!body_7007.iter().any(|(name, _)| *name == "nom_geom_state"));
+
+    let list_9003 = names(AssumedFieldLists::V9003, 70);
+    assert_eq!(list_9003.len(), 11);
+    assert!(!list_9003.iter().any(|(name, _)| *name == "notransmit"));
+    assert!(super::base::assumes_any(
+        AssumedFieldLists::V9003,
+        [70_u16].into_iter()
+    ));
+    assert!(!super::base::assumes_any(
+        AssumedFieldLists::V9008,
+        [70_u16].into_iter()
+    ));
+}

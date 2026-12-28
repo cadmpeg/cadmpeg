@@ -36,8 +36,8 @@ use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLen
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::extents::{
-    named_of_class, nonnegative_length, positive_length, profile_side, simple_limit, slot,
-    FeatureSlots, KIND_AFTER_NAME_HOLE, SIDE_AFTER_NAME_HOLE,
+    named_of_class, nonnegative_length, positive_length, simple_limit, slot, FeatureSlots,
+    KIND_AFTER_NAME_HOLE, SIDE_AFTER_NAME_HOLE,
 };
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{
@@ -53,7 +53,7 @@ use crate::sketches::{
     profile_members, profiles_selection, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT,
 };
 use crate::slots::ScalarSlot::{Double, JDim, Measure};
-use crate::slots::{is, named, real_at, DOUBLE_CLASS, SIDE_BOTH};
+use crate::slots::{is, is_double_class, named, profile_side, real_at, SIDE_BOTH};
 
 mod edge_run;
 
@@ -633,7 +633,7 @@ fn set_radius(
         return Ok(None);
     }
     let (_, class) = named(cluster, types, id, "radius")?;
-    let assumed = class == DOUBLE_CLASS;
+    let assumed = is_double_class(class);
     let value = FeatureSlots::new(cluster, types, object, end).scalar(after, "radius", Measure)?;
     Ok(Some((value, assumed)))
 }

@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::property_block::{Property, PropertyBlock, PropertyValue};
-use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureEntry;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignLegacyBaseFeatureBody;
@@ -809,6 +809,7 @@ fn owner_timeline_name(
             bytes,
             key_at,
             GUID_CODE_UNITS..=GUID_CODE_UNITS,
+            Utf16Controls::Allow,
         )?;
         name_after_key(bytes, after_key)
     }))

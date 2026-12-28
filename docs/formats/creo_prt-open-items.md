@@ -709,9 +709,12 @@ prototype fields?
 **Known.** Named surface-prototype scalar fields retain their bounded payload
 opaque when a slot starts with a byte that the field's scalar lane does not
 define (`geometry.surface-prototype-field-retained`). Undefined lead bytes
-include `0x4f`, `0x53`, and `0x58` in `fillet_srf.end_tangts`; `0x1b`, `0x3b`,
-and `0x52` in `torus.local_sys`; `0x18`, `0x19`, and `0x32` in
-`plane.local_sys`; and `0x00` in `splsrf.v_params`.
+include `0x4f`, `0x53`, and `0x58` in `fillet_srf.end_tangts`; `0x1b` and
+`0x3b` in `torus.local_sys`; `0x18`, `0x19`, and `0x32` in
+`plane.local_sys`; and `0x00` in `splsrf.v_params`. Lead byte `0x52` in named
+`local_sys` bodies is the seven-byte positive dictionary form with high bytes
+`0x3fc4`, matching `positive_dict_head(0x52)`, and `[0x18, 0xe5, 0x0f]` at
+slot five fills the remaining four matrix slots with `[0, 0, 0, 1]`.
 
 **Need.** Controlled saves that produce each lead byte in the named field with
 an independently known tangent, frame entry, or knot value, compared byte for

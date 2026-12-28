@@ -91,13 +91,7 @@ pub struct DesignGeometricRelationship {
 
 impl DesignGeometricRelationship {
     pub fn moved_operand(&self) -> Option<usize> {
-        let mut moved = self
-            .operands
-            .iter()
-            .enumerate()
-            .filter(|(_, operand)| operand.pose.is_some());
-        let (index, _) = moved.next()?;
-        moved.next().is_none().then_some(index)
+        crate::sole_position(&self.operands, |operand| operand.pose.is_some())
     }
 
     pub fn is_valid(&self) -> bool {

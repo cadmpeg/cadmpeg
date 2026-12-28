@@ -518,12 +518,7 @@ fn one_start_card_decodes_to_an_empty_unverified_model() {
             scan.source_end,
             crate::card::SourceEnd::EndsIn(crate::card::OpenSection::Start)
         );
-        let summary = IgesCodec
-            .inspect(
-                &mut Cursor::new(bytes),
-                &cadmpeg_core::decode::InspectOptions::default(),
-            )
-            .expect("one Start card inspects");
+        let summary = crate::test_support::inspect_default(&bytes);
         assert_eq!(
             only_match(summary.dialects()).dialect().as_str(),
             "iges:unknown"
@@ -649,12 +644,7 @@ fn a_file_that_ends_inside_global_publishes_no_global_value() {
         decoded.ir().tolerances,
         cadmpeg_ir::units::Tolerances::default()
     );
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .expect("a cut Global record inspects");
+    let summary = crate::test_support::inspect_default(&bytes);
     let declared = only_match(summary.dialects()).declared();
     for key in [
         "version_flag",
