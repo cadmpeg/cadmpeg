@@ -211,7 +211,15 @@ pub(crate) fn measure(
         }
         Ok(ExitCode::SUCCESS)
     })();
-    report_failure(result, command.path, command.report, "measure", json, false)
+    report_failure(
+        result,
+        command.path,
+        command.report,
+        "measure",
+        json,
+        false,
+        None,
+    )
 }
 
 #[derive(Clone, Copy)]

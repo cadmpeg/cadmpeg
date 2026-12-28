@@ -81,16 +81,13 @@ fn parse_shrink_budget(text: &str) -> Result<f64, String> {
     )
 }
 
-fn replay_decode_options(
+pub(super) fn replay_decode_options(
     report: &serde_json::Value,
 ) -> Result<(
     cadmpeg_ir::codec::DecodeOptions,
     Option<cadmpeg_registry::ForcedInput>,
 )> {
-    let Some(value) = report
-        .get("decode_options")
-        .filter(|value| !value.is_null())
-    else {
+    let Some(value) = report.get("decode_options") else {
         return Ok((cadmpeg_ir::codec::DecodeOptions::default(), None));
     };
     let replay: crate::reporting::CheckReplay =
@@ -139,7 +136,7 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
     )?;
     let input_path = Path::new(input);
     let (decode_options, forced) = replay_decode_options(&report)?;
-    if let Some(expected) = report.get("input_sha256").filter(|value| !value.is_null()) {
+    if let Some(expected) = report.get("input_sha256") {
         let expected: cadmpeg_ir::hash::digest::Sha256Digest =
             json::from_value(expected.clone()).context("parsing report input_sha256")?;
         let actual = crate::application::artifact_store::hash_file(input_path)?;
@@ -356,7 +353,7 @@ pub(crate) fn check_fragment(
         Some(refusal) => Payload::Refused(body, refusal),
         None => Payload::Ok(body),
     };
-    write_payload_report(path, output, "check", &payload)?;
+    write_payload_report(path, output, "check", &payload, None)?;
     if json {
         println!("{}", payload_report_json("check", &payload)?);
     } else {

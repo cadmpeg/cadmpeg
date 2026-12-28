@@ -2,7 +2,6 @@
 //! Command execution, artifact writing, and human-readable reports.
 
 use crate::reporting::admit_report_destination;
-use crate::reporting::report_check_failure;
 use crate::reporting::report_destination_refused;
 use crate::reporting::report_failure;
 use crate::reporting::write_refusal;
@@ -11,8 +10,8 @@ use crate::reporting::REPORT_ON_STDOUT_ADVICE;
 use crate::reporting::{
     command_report_json, fidelity_diff, fidelity_differs, listing::FullReport, print_check_report,
     print_decode_report, print_dry_run, print_export_emission, print_fidelity_summary,
-    print_id_delta, print_source_diff, write_check_report, write_command_report, write_json_report,
-    CommandReportBody, Outputs, Payload, WrittenOutput,
+    print_id_delta, print_source_diff, write_command_report, write_json_report, CommandReportBody,
+    Outputs, Payload, WrittenOutput,
 };
 
 use std::fs::File;
@@ -264,6 +263,7 @@ pub(crate) fn inspect(
                     "inspect",
                     &Payload::Refused(&payload, refusal),
                     json,
+                    None,
                 );
             } else {
                 write_refusal(
@@ -272,6 +272,7 @@ pub(crate) fn inspect(
                     "inspect",
                     &Payload::Refused(cadmpeg_core::json!({ "summary": null }), refusal),
                     json,
+                    None,
                 );
             }
         }
@@ -394,10 +395,11 @@ pub(crate) fn dump(
                 outputs: Outputs::Written(&WrittenOutput::of(&emission.artifact)),
                 edit: None,
             },
+            None,
         )?;
         Ok(())
     })();
-    report_failure(result, path, report_path, "dump", false, false)
+    report_failure(result, path, report_path, "dump", false, false, None)
 }
 
 pub(crate) fn check_cmd(
@@ -408,6 +410,7 @@ pub(crate) fn check_cmd(
     json: bool,
     report_path: Option<&ReportDestination>,
 ) -> CommandResult<()> {
+    let replay = args.replay_options(forced);
     let result = (|| {
         admit_report_destination(report_path, Some(REPORT_ON_STDOUT_ADVICE))?;
         if let Some(report_file) = report_path.and_then(ReportDestination::file) {
@@ -450,8 +453,7 @@ pub(crate) fn check_cmd(
             outputs: Outputs::None,
             edit: None,
         };
-        let replay = args.replay_options(forced);
-        write_check_report(path, report_path, body, &replay)?;
+        write_command_report(path, report_path, "check", body, Some(&replay))?;
         if json {
             writeln!(
                 stdout,
@@ -463,8 +465,15 @@ pub(crate) fn check_cmd(
         }
         Ok(())
     })();
-    let replay = args.replay_options(forced);
-    report_check_failure(result, path, report_path, json, &replay)
+    report_failure(
+        result,
+        path,
+        report_path,
+        "check",
+        json,
+        false,
+        Some(&replay),
+    )
 }
 
 pub(crate) fn convert(
@@ -619,6 +628,7 @@ pub(crate) fn convert(
                         outputs: Outputs::Planned(&planned_outputs),
                         edit: edit_report,
                     },
+                    None,
                 )?;
             }
             return Ok(());
@@ -641,6 +651,7 @@ pub(crate) fn convert(
                     outputs: Outputs::Written(&written),
                     edit: edit_report,
                 },
+                None,
             ) {
                 eprintln!(
                     "warning: CAD output was written, but the {command} report could not be written: {error:#}"
@@ -656,6 +667,7 @@ pub(crate) fn convert(
         command,
         false,
         conversion.dry_run,
+        None,
     )
 }
 
@@ -810,7 +822,7 @@ pub(crate) fn diff(
             Ok(ExitCode::SUCCESS)
         }
     })();
-    report_failure(result, a.path, report_path, "diff", json, false)
+    report_failure(result, a.path, report_path, "diff", json, false, None)
 }
 
 impl crate::reporting::ReportBody for InspectPayload<'_> {}

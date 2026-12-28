@@ -20,7 +20,7 @@ use serde::de::{Error as _, IgnoredAny, SeqAccess};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use super::document::{visit_arenas, ArenaSelection, ArenaSink, CadirDocument, RecordSelection};
+use super::document::{visit_arenas, ArenaSelection, ArenaSink, RecordSelection};
 use super::field_path::{
     collect_parent_keys, finish_missing_paths, missing_path_message, numbers_equal, reach,
     FieldPath, PathCheck, Reached,
@@ -359,8 +359,8 @@ pub(super) fn run(
     inputs: &cadmpeg_registry::InputCatalog,
     args: &ItemArgs,
 ) -> Result<(), crate::application::refusal::ApplicationError> {
-    let input = super::load::load_cadir(inputs, &args.file, &args.decode, "item")?;
-    Ok(project(args, input)?)
+    let bytes = super::load::load_cadir_bytes(inputs, &args.file, &args.decode, "item")?;
+    Ok(project(args, &bytes)?)
 }
 
 pub(super) fn finish_emit(emit_result: Result<()>, errors: &[String]) -> Result<()> {
@@ -379,12 +379,9 @@ struct SelectOutcome {
     skipped: u64,
 }
 
-fn project(args: &ItemArgs, input: super::load::CadirInput) -> Result<()> {
+fn project(args: &ItemArgs, bytes: &[u8]) -> Result<()> {
     let output = args.output.mode();
-    let outcome = match input {
-        super::load::CadirInput::Bytes(bytes) => select(args, &bytes)?,
-        super::load::CadirInput::Value(value) => select_from_value(args, value)?,
-    };
+    let outcome = select(args, bytes)?;
     if !outcome.errors.is_empty() && (output == Output::Json || outcome.values.is_empty()) {
         bail!("{}", outcome.errors.join("\n"));
     }
@@ -404,74 +401,6 @@ fn project(args: &ItemArgs, input: super::load::CadirInput) -> Result<()> {
         );
     }
     finish_emit(emit_result, &outcome.errors)
-}
-
-fn select_from_value(args: &ItemArgs, value: serde_json::Value) -> Result<SelectOutcome> {
-    let document = CadirDocument::from_value(value)
-        .with_context(|| format!("walking the CADIR document {}", args.file.display()))?;
-    let target = document.resolve_target(&args.selection.arena.arena)?;
-    let arena = document.require_arena(&target)?;
-    let requested = target.dotted();
-    let default_head = if args.selection.all || !args.where_clauses.is_empty() {
-        usize::MAX
-    } else {
-        1
-    };
-    let mut paths = PathCheck::new(args.where_clauses.iter().map(WhereClause::path));
-    match args.selection.arena.selection(default_head) {
-        RecordSelection::Head(limit) => {
-            let mut values = Vec::new();
-            let mut skipped = 0u64;
-            for record in &arena.records {
-                if values.len() >= limit {
-                    skipped += 1;
-                    continue;
-                }
-                if !args.where_clauses.is_empty() {
-                    paths.observe(record);
-                }
-                if record_matches(record, &args.where_clauses) {
-                    values.push(record.clone());
-                }
-            }
-            paths.finish(&requested)?;
-            Ok(SelectOutcome {
-                values,
-                errors: Vec::new(),
-                arena: requested,
-                skipped,
-            })
-        }
-        RecordSelection::Ids(requests) => {
-            if !args.where_clauses.is_empty() {
-                for record in &arena.records {
-                    paths.observe(record);
-                }
-            }
-            paths.finish(&requested)?;
-            let (refs, mut errors) =
-                document.select_records(&target, RecordSelection::Ids(requests))?;
-            let mut values = Vec::new();
-            for record_ref in refs {
-                let record = document.record(record_ref);
-                if record_matches(record, &args.where_clauses) {
-                    values.push(record.clone());
-                } else {
-                    let id = record
-                        .get("id")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("");
-                    errors.push(where_rejected_message(&requested, id));
-                }
-            }
-            Ok(SelectOutcome {
-                values,
-                errors,
-                arena: requested,
-                skipped: 0,
-            })
-        }
-    }
 }
 
 fn select(args: &ItemArgs, bytes: &[u8]) -> Result<SelectOutcome> {
@@ -676,18 +605,16 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<
     super::write_tsv_row(&mut out, paths)?;
     let mut empty_counts = ctx.alloc_filled(paths.len(), 0usize, "cli query field counts")?;
     let row_count = values.len();
+    let mut row = Vec::with_capacity(paths.len());
     for value in values {
+        row.clear();
         for (i, path) in paths.iter().enumerate() {
-            if i > 0 {
-                out.write_all(b"\t")?;
-            }
-            let cell = raw_path_cell(value, path).unwrap_or_else(|| {
+            row.push(raw_path_cell(value, path).unwrap_or_else(|| {
                 empty_counts[i] += 1;
                 String::new()
-            });
-            super::write_cell(&mut out, &cell)?;
+            }));
         }
-        out.write_all(b"\n")?;
+        super::write_tsv_row(&mut out, &row)?;
     }
 
     let empty_paths = if row_count == 0 {

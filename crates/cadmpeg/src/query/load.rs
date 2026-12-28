@@ -10,8 +10,8 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::DecodeOptions;
+use cadmpeg_ir::hash::finite_json::CanonicalJsonError;
+use cadmpeg_ir::{CadIr, DecodeOptions};
 use cadmpeg_registry::{
     ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, DETECTION_PREFIX_LEN,
 };
@@ -60,11 +60,6 @@ impl QueryDecodeArgs {
 pub(super) enum QueryInput {
     Json(Vec<u8>),
     Native(Box<LoadedDocument>),
-}
-
-pub(super) enum CadirInput {
-    Bytes(Vec<u8>),
-    Value(serde_json::Value),
 }
 
 pub(super) fn load_query_input(
@@ -166,25 +161,26 @@ fn classify<'a>(
     })
 }
 
-pub(super) fn load_cadir(
+pub(super) fn load_cadir_bytes(
     inputs: &InputCatalog,
     path: &Path,
     decode: &QueryDecodeArgs,
     view: &str,
-) -> Result<CadirInput, ApplicationError> {
+) -> Result<Vec<u8>, ApplicationError> {
     match load_query_input(inputs, path, decode)? {
         QueryInput::Json(bytes) => {
             reject_non_cadir(&bytes, path, view).map_err(ApplicationError::from)?;
-            Ok(CadirInput::Bytes(bytes))
+            Ok(bytes)
         }
-        QueryInput::Native(document) => {
-            let mut ir = document.ir;
-            ir.finalize();
-            let value = json::to_value(&ir)
-                .with_context(|| format!("serializing decoded {} for query {view}", path.display()))
-                .map_err(ApplicationError::from)?;
-            Ok(CadirInput::Value(value))
-        }
+        QueryInput::Native(document) => canonical_json(&document.ir),
+    }
+}
+
+fn canonical_json(ir: &CadIr) -> Result<Vec<u8>, ApplicationError> {
+    match ir.to_canonical_json() {
+        Ok(text) => Ok(text.into_bytes()),
+        Err(CanonicalJsonError::Resource(error)) => Err(ApplicationError::from(error)),
+        Err(error) => Err(ApplicationError::from(anyhow::Error::from(error))),
     }
 }
 
@@ -299,6 +295,29 @@ mod tests {
                 .map(|row| row.2),
             Some(1)
         );
+    }
+
+    #[test]
+    fn canonical_json_preserves_past_bound_exit_code() {
+        let mut ir = CadIr::empty();
+        let mut nested = serde_json::Value::Null;
+        for _ in 0..=cadmpeg_ir::bounds::MAX_DOCUMENT_DEPTH {
+            nested = serde_json::Value::Array(vec![nested]);
+        }
+        let mut fields = serde_json::Map::new();
+        fields.insert("deep".to_owned(), nested);
+        ir.native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("step"))
+            .arenas_mut()
+            .insert(
+                cadmpeg_core::nonblank_literal!("records"),
+                vec![
+                    NativeRecord::new(Identity::new("test:native:deep#1").unwrap(), fields)
+                        .unwrap(),
+                ],
+            );
+        let err = super::canonical_json(&ir).unwrap_err();
+        assert_eq!(err.exit_code(), 2);
     }
 
     fn design_entities(rows: &[(String, String, u64)]) -> u64 {

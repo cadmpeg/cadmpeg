@@ -357,17 +357,9 @@ pub(crate) fn write_command_report(
     output: Option<&ReportDestination>,
     command: &'static str,
     body: CommandReportBody<'_>,
+    replay: Option<&CheckReplay>,
 ) -> Result<()> {
-    write_payload_report_with_replay(input, output, command, &body.payload(), None)
-}
-
-pub(crate) fn write_check_report(
-    input: &Path,
-    output: Option<&ReportDestination>,
-    body: CommandReportBody<'_>,
-    replay: &CheckReplay,
-) -> Result<()> {
-    write_payload_report_with_replay(input, output, "check", &body.payload(), Some(replay))
+    write_payload_report(input, output, command, &body.payload(), replay)
 }
 
 fn generator() -> String {
@@ -599,19 +591,10 @@ pub(crate) fn write_json_report<P: ReportBody>(
     command: &'static str,
     payload: &P,
 ) -> Result<()> {
-    write_payload_report(input, output, command, &Payload::Ok(payload))
+    write_payload_report(input, output, command, &Payload::Ok(payload), None)
 }
 
 pub(crate) fn write_payload_report<P: ReportBody>(
-    input: &Path,
-    output: Option<&ReportDestination>,
-    command: &'static str,
-    payload: &Payload<'_, P>,
-) -> Result<()> {
-    write_payload_report_with_replay(input, output, command, payload, None)
-}
-
-fn write_payload_report_with_replay<P: ReportBody>(
     input: &Path,
     output: Option<&ReportDestination>,
     command: &'static str,
@@ -820,27 +803,6 @@ pub(crate) fn report_failure<T>(
     command: &'static str,
     json: bool,
     dry_run: bool,
-) -> CommandResult<T> {
-    report_failure_with_replay(result, input, output, command, json, dry_run, None)
-}
-
-pub(crate) fn report_check_failure<T>(
-    result: CommandResult<T>,
-    input: &Path,
-    output: Option<&ReportDestination>,
-    json: bool,
-    replay: &CheckReplay,
-) -> CommandResult<T> {
-    report_failure_with_replay(result, input, output, "check", json, false, Some(replay))
-}
-
-fn report_failure_with_replay<T>(
-    result: CommandResult<T>,
-    input: &Path,
-    output: Option<&ReportDestination>,
-    command: &'static str,
-    json: bool,
-    dry_run: bool,
     replay: Option<&CheckReplay>,
 ) -> CommandResult<T> {
     result.inspect_err(|error| {
@@ -851,7 +813,7 @@ fn report_failure_with_replay<T>(
                     .is_none()
                 {
                     let message = format!("{operational:#}");
-                    write_refusal_with_replay(
+                    write_refusal(
                         input,
                         output,
                         command,
@@ -888,7 +850,7 @@ fn report_failure_with_replay<T>(
                 }
             }
         }
-        write_refusal_with_replay(
+        write_refusal(
             input,
             output,
             command,
@@ -989,20 +951,10 @@ pub(crate) fn write_refusal<P: crate::reporting::ReportBody>(
     command: &'static str,
     payload: &Payload<'_, P>,
     json: bool,
-) {
-    write_refusal_with_replay(input, output, command, payload, json, None);
-}
-
-fn write_refusal_with_replay<P: crate::reporting::ReportBody>(
-    input: &Path,
-    output: Option<&ReportDestination>,
-    command: &'static str,
-    payload: &Payload<'_, P>,
-    json: bool,
     replay: Option<&CheckReplay>,
 ) {
     if let Err(error) =
-        crate::reporting::write_payload_report_with_replay(input, output, command, payload, replay)
+        crate::reporting::write_payload_report(input, output, command, payload, replay)
     {
         eprintln!("warning: could not write {command} refusal report: {error:#}; preserving the original refusal");
     }

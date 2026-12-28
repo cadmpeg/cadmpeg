@@ -173,19 +173,8 @@ impl DecodeArgs {
         &self,
         input_format: Option<ForcedInput>,
     ) -> crate::reporting::CheckReplay {
-        let input_format = input_format.and_then(|forced| match forced {
-            ForcedInput::Cadir => Some("cadir".to_owned()),
-            ForcedInput::Codec(_) => cadmpeg_registry::input_names().ok().and_then(|names| {
-                names
-                    .into_iter()
-                    .find(|name| {
-                        cadmpeg_registry::forced_input(name).ok().flatten() == Some(forced)
-                    })
-                    .map(str::to_owned)
-            }),
-        });
         crate::reporting::CheckReplay {
-            input_format,
+            input_format: input_format.map(|forced| forced.name().to_owned()),
             container_only: self.container_only,
             no_salvage: self.policy.no_salvage,
             limits: self.policy.limits.profile.as_str().to_owned(),

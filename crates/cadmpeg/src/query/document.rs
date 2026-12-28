@@ -161,21 +161,12 @@ impl CadirDocument {
         decode: &super::load::QueryDecodeArgs,
         view: &str,
     ) -> Result<Self, crate::application::refusal::ApplicationError> {
-        let arenas = match super::load::load_cadir(inputs, path, decode, view)? {
-            super::load::CadirInput::Bytes(bytes) => {
-                let text = std::str::from_utf8(&bytes)
-                    .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
-                let mut collector = Vec::new();
-                visit_arenas(
-                    &mut serde_json::Deserializer::from_str(text),
-                    &mut collector,
-                )
-                .with_context(|| format!("parsing the CADIR document {}", path.display()))?;
-                collector
-            }
-            super::load::CadirInput::Value(root) => Self::collect_value(root)
-                .with_context(|| format!("walking the CADIR document {}", path.display()))?,
-        };
+        let bytes = super::load::load_cadir_bytes(inputs, path, decode, view)?;
+        let text = std::str::from_utf8(&bytes)
+            .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
+        let mut arenas = Vec::new();
+        visit_arenas(&mut serde_json::Deserializer::from_str(text), &mut arenas)
+            .with_context(|| format!("parsing the CADIR document {}", path.display()))?;
         Ok(Self {
             arenas,
             by_id: BTreeMap::new(),
@@ -183,16 +174,12 @@ impl CadirDocument {
     }
 
     pub(super) fn from_value(root: Value) -> Result<Self> {
+        let mut arenas = Vec::new();
+        visit_arenas(root, &mut arenas)?;
         Ok(Self {
-            arenas: Self::collect_value(root)?,
+            arenas,
             by_id: BTreeMap::new(),
         })
-    }
-
-    fn collect_value(root: Value) -> Result<Vec<Arena>, serde_json::Error> {
-        let mut collector = Vec::new();
-        visit_arenas(root, &mut collector)?;
-        Ok(collector)
     }
 
     pub(super) fn index_ids(&mut self) {

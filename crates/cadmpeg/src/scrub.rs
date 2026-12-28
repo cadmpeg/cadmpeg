@@ -38,11 +38,22 @@ pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
     let after = SldprtCodec.decode(&mut Cursor::new(&output), &DecodeOptions::default())?;
     let geometry_equal = to_value(&before.ir().geometry)? == to_value(&after.ir().geometry)?;
     let history_equal = to_value(&before.ir().design)? == to_value(&after.ir().design)?;
+    finish_scrub(args, &output, &report, geometry_equal, history_equal)?;
+    Ok(ExitCode::from(u8::from(!report.clean)))
+}
+
+fn finish_scrub(
+    args: &ScrubArgs,
+    output: &[u8],
+    report: &impl serde::Serialize,
+    geometry_equal: bool,
+    history_equal: bool,
+) -> anyhow::Result<()> {
     anyhow::ensure!(
         geometry_equal && history_equal,
         "decoded geometry or design changed; copy refused"
     );
-    let scrub = to_value(&report)?;
+    let scrub = to_value(report)?;
     let audit = cadmpeg_core::json!({
         "scrub": scrub,
         "round_trip": {
@@ -51,18 +62,28 @@ pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
             "design_equal": history_equal
         }
     });
-    output_dest.write(&args.file, &output)?;
-    report_dest.write_with(&args.file, |writer| {
+    let output_dest = FileDestination::new(args.output.clone(), false);
+    let report_dest = FileDestination::new(args.report.clone(), false);
+    output_dest.write(&args.file, output)?;
+    if let Err(err) = report_dest.write_with(&args.file, |writer| {
         serde_json::to_writer_pretty(&mut *writer, &audit)?;
         writer.write_all(b"\n")?;
         Ok(())
-    })?;
-    Ok(ExitCode::from(u8::from(!report.clean)))
+    }) {
+        if let Err(remove_err) = std::fs::remove_file(&args.output) {
+            return Err(err.context(format!(
+                "also failed to remove {} after report write failed: {remove_err}",
+                args.output.display()
+            )));
+        }
+        return Err(err);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{run, ScrubArgs};
+    use super::{finish_scrub, run, ScrubArgs};
 
     #[test]
     fn scrub_rejects_aliased_paths_before_reading() {
@@ -106,5 +127,43 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("exists"), "{err:#}");
         assert_eq!(std::fs::read(&out).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn scrub_failed_report_write_removes_output_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.sldprt");
+        let output = dir.path().join("out.sldprt");
+        let report = dir.path().join("missing").join("report.json");
+        std::fs::write(&input, b"source").unwrap();
+        let args = ScrubArgs {
+            file: input,
+            output: output.clone(),
+            report: report.clone(),
+        };
+        let err =
+            finish_scrub(&args, b"scrubbed", &cadmpeg_core::json!({}), true, true).unwrap_err();
+        assert!(format!("{err:#}").contains("cannot be opened"), "{err:#}");
+        assert!(!output.exists());
+        assert!(!report.exists());
+    }
+
+    #[test]
+    fn scrub_failed_round_trip_writes_neither_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.sldprt");
+        let output = dir.path().join("out.sldprt");
+        let report = dir.path().join("report.json");
+        std::fs::write(&input, b"source").unwrap();
+        let args = ScrubArgs {
+            file: input,
+            output: output.clone(),
+            report: report.clone(),
+        };
+        let err =
+            finish_scrub(&args, b"scrubbed", &cadmpeg_core::json!({}), false, true).unwrap_err();
+        assert!(err.to_string().contains("copy refused"), "{err:#}");
+        assert!(!output.exists());
+        assert!(!report.exists());
     }
 }
