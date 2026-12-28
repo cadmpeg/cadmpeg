@@ -672,6 +672,34 @@ mod tests {
         }
     }
 
+    /// The first half of `u` repeats one row of poles, so the partials there
+    /// are zero until the search steps off that span.
+    #[test]
+    fn an_offset_carrier_holds_a_point_over_a_still_span() {
+        let along = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.5, 1.0, 1.0], false);
+        let across = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let row = |x: f64| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 10.0, 0.0)];
+        let support = NurbsSurface::new(
+            along,
+            across,
+            NurbsPoleGrid::Polynomial {
+                rows: vec![row(0.0), row(0.0), row(10.0)],
+            },
+            false,
+        )
+        .expect("surface");
+        let carrier = FaceCarrier(Shape::offset(&support, 2.0));
+        crate::test_support::with_service_context(|ctx| {
+            assert!(carrier.is_known());
+            assert!(carrier
+                .holds(ctx, Point3::new(0.0, 3.0, 2.0), 1.0e-6, &mut None)
+                .expect("search"));
+            assert!(!carrier
+                .holds(ctx, Point3::new(0.0, 3.0, 0.0), 1.0e-6, &mut None)
+                .expect("search"));
+        });
+    }
+
     #[test]
     fn an_offset_of_an_offset_lies_at_the_sum_of_the_distances() {
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
