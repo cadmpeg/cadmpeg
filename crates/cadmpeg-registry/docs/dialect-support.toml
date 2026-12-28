@@ -589,20 +589,22 @@ returns UnsupportedDialect with that classified row"""
 [[support]]
 dialect = "step:ap242-bo-model-xml"
 read = "detected"
-write = "none"
+write = "emitted"
 reason = """
-`step:ap242-bo-model-xml` decodes header metadata, product definitions,
-assembly occurrences, placements, and external part references (no golden
-snapshot yet)"""
+`step:ap242-bo-model-xml` decodes and emits header metadata, product
+definitions, assembly occurrences, placements, and external part references
+(no golden snapshot yet). Domain Model semantic PMI is omitted on write and
+reported as `step/pmi.annotation-not-written`"""
 
 [[support]]
 dialect = "step:ap242-domain-model-xml"
 read = "detected"
-write = "none"
+write = "emitted"
 reason = """
-`step:ap242-domain-model-xml` decodes header metadata, product definitions,
-assembly occurrences, placements, and external part references (no golden
-snapshot yet)"""
+`step:ap242-domain-model-xml` decodes and emits header metadata, product
+definitions, assembly occurrences, placements, external part references, and
+selected semantic PMI (`DiameterSize`, `PositionTolerance`, `Datum`,
+`DatumSystem`) anchored to linked Part 21 members (no golden snapshot yet)"""
 
 [[support]]
 dialect = "step:part26-hdf5"

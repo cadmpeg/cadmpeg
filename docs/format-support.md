@@ -687,8 +687,8 @@ See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-cover
 | `step:ap242-e3`               | L3                     | verified |
 | `step:ap242-e4`               | detected               | none     |
 | `step:part28-xml`             | refused                | none     |
-| `step:ap242-bo-model-xml`     | detected               | none     |
-| `step:ap242-domain-model-xml` | detected               | none     |
+| `step:ap242-bo-model-xml`     | detected               | emitted  |
+| `step:ap242-domain-model-xml` | detected               | emitted  |
 | `step:part26-hdf5`            | refused                | none     |
 | `step:unknown`                | unclassified-recovered | none     |
 
