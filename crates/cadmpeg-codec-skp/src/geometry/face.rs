@@ -3,10 +3,10 @@
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::derive_reference_direction;
-use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
 
 use crate::loss::SkpLossCode;
 use crate::model::{Definition, EdgeIdx, EdgeUse, Face, VertexIdx, MM_PER_INCH};

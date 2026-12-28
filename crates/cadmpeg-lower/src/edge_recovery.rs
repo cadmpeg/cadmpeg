@@ -14,15 +14,14 @@ use cadmpeg_ir::eval::composition_bounds::CompositionBound;
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::{
     decode, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
-    nurbs_curve_parameter_domain, surface_isocurve, EvaluationFailure,
+    surface_isocurve, EvaluationFailure,
 };
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::{
-    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-};
+use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -32,6 +31,7 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
 
 // resource-cap: MAX_RECOVERY_WORK = N
@@ -526,7 +526,7 @@ fn existing_curve(
     let range = first_use.parameter_range.endpoints();
     let at = |t| {
         work.evaluate(|admission| model_curve_point_by_id(admission, index, &curve.id, t))
-            .map(cadmpeg_ir::units::FinitePoint3::get)
+            .map(cadmpeg_ir::scalar::FinitePoint3::get)
     };
     let (first, last) = (at(range[0])?, at(range[1])?);
     match edge_direction([first, last], [start, end], tolerance)? {
@@ -568,7 +568,7 @@ fn candidate_point(
     work.evaluate(|admission| {
         model_surface_point_by_id(admission, index, &candidate.surface, uv.u, uv.v)
     })
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
 }
 
 fn coedge_curves_agree(
@@ -590,7 +590,7 @@ fn coedge_curves_agree(
         let mut range = use_.parameter_range.endpoints();
         let at = |t| {
             work.evaluate(|admission| model_curve_point_by_id(admission, index, &curve.id, t))
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
         };
         let (Some(first), Some(last)) = (at(range[0]), at(range[1])) else {
             return false;
@@ -757,7 +757,7 @@ fn certified_composition(
         work.evaluate(|admission| {
             decode::pcurve_uv(admission, candidate.geometry, parameter(fraction))
         })
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
     };
     let mut breaks = vec![0.0];
     if let Some(bound) = &bound {

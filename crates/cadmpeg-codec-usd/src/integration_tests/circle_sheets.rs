@@ -60,7 +60,7 @@ pub(super) fn circle_sheet(
         );
         ir.geometry.points.push(Point::new(
             id(PointId::mint, scope, key),
-            cadmpeg_ir::units::FinitePoint3::new(start).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(start).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex::new(

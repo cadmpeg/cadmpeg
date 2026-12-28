@@ -777,7 +777,7 @@ fn a_body_placement_is_its_container_placement() {
     };
     let origin = frame.origin.get();
     assert!(near([origin.x, origin.y, origin.z], [10.0, 0.0, 5.0]));
-    let axis = |axis: cadmpeg_ir::units::UnitVector3| {
+    let axis = |axis: cadmpeg_ir::scalar::UnitVector3| {
         let axis = cadmpeg_ir::math::Vector3::from(axis);
         [axis.x, axis.y, axis.z]
     };

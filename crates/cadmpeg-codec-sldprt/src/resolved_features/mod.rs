@@ -120,6 +120,8 @@ mod lane_objects;
 
 pub(crate) mod lofts;
 
+pub(crate) mod macro_meshes;
+
 pub(crate) mod markers;
 
 mod measure;

@@ -58,7 +58,7 @@ impl RevolutionChart {
             }
             _ => return None,
         };
-        let reference = cadmpeg_ir::geometry::derive_reference_direction(axis);
+        let reference = cadmpeg_ir::scalar::reference::derive_reference_direction(axis);
         Some(Self {
             origin,
             axis,
@@ -194,9 +194,7 @@ pub(super) fn loop_edge(
     let range = match (arc.range, arcs, solved) {
         (Some(range), ..) => range,
         (None, Some(arcs), _) => shorter_arc(arcs),
-        (None, None, Some(SolvedCurveGeometry::Nurbs(nurbs))) => {
-            nurbs.full_knot_endpoints().endpoints()
-        }
+        (None, None, Some(SolvedCurveGeometry::Nurbs(nurbs))) => nurbs.full_knot_endpoints(),
         _ => return Ok(None),
     };
     let other = arcs

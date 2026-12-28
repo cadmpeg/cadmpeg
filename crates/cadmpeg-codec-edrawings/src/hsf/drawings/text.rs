@@ -15,7 +15,7 @@ const SLOT_LINE: u32 = 0x02;
 const SLOT_EDGE: u32 = 0x04;
 const SLOT_TEXT: u32 = 0x08;
 
-pub(super) fn decode_alignment(byte: u8) -> Option<TextAnchor> {
+pub(in crate::hsf) fn decode_alignment(byte: u8) -> Option<TextAnchor> {
     if byte == ALIGN_LEFT_BASELINE {
         return Some(TextAnchor {
             horizontal: HorizontalAnchor::Left,
@@ -74,7 +74,7 @@ pub(super) fn format_named_style(style: NamedStyle<'_>) -> String {
     }
 }
 
-pub(super) fn apply_colour(
+pub(in crate::hsf) fn apply_colour(
     mask: u32,
     rgb: [u8; 3],
     line_rgb: &mut Option<[u8; 3]>,

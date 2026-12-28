@@ -119,6 +119,41 @@ fn loops_and_faces_join_a_chain_of_near_ends_in_one_node() {
     assert_eq!(face_count(&entities, &local_profile_work()), Some(2));
 }
 
+/// An arch over a base, and a stem from the base to the knot in the middle of
+/// the arch. The stem ends a rounding error before or after the knot.
+#[test]
+fn a_line_that_ends_beside_a_knot_of_a_spline_divides_the_region_under_it() {
+    let arch = || {
+        entity(
+            "arch",
+            SketchGeometry::Curve(PlanarCurve::Nurbs(
+                PcurveNurbs::from_lanes(
+                    2,
+                    vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+                    [(1.0, 0.0), (4.0, 5.0), (9.0, 5.0), (12.0, 0.0)]
+                        .map(|(u, v)| Point2::new(u, v))
+                        .to_vec(),
+                    None,
+                    false,
+                )
+                .unwrap(),
+            )),
+        )
+    };
+    for middle in [6.5, 6.5 - 8.0e-15, 6.5 + 8.0e-15] {
+        let entities = [
+            arch(),
+            line("base", (1.0, 0.0), (12.0, 0.0)),
+            line("stem", (middle, 0.0), (middle, 5.0)),
+        ];
+        assert_eq!(
+            face_count(&entities, &local_profile_work()),
+            Some(2),
+            "{middle:?}"
+        );
+    }
+}
+
 #[test]
 fn far_apart_curves_cost_no_pair_work() {
     let entities = (0..300)

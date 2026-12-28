@@ -22,6 +22,7 @@ use crate::design::sketches::{
 };
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
 
 pub(super) struct Layouts<'a> {
@@ -168,21 +169,29 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         SketchTextLayout::TextexTag {
             second_reference: Some(index),
             ..
-        } => return Err(format!("has content driven by parameter record {index}")),
+        } => {
+            return Err(format!(
+                "has content driven by the parameter of owner record {index}"
+            ))
+        }
         SketchTextLayout::TextexTag {
             first_reference: Some(index),
             ..
         } => {
-            let parameter = cadmpeg_f3d_native::ids::neutral_parameter_id_of(&stored.id, index);
-            let value = scope.records.stored_value(&parameter, Quantity::LENGTH);
+            let parameter = native_stream(&stored.id)
+                .and_then(|stream| scope.records.owned_by(stream, index))
+                .ok_or_else(|| {
+                    format!("names the height owner {index}, which owns no single parameter")
+                })?;
+            let value = scope.records.stored_value(parameter, Quantity::LENGTH);
             if !value.is_some_and(|v| scalar_close(v.get(), stored.height.get()))
                 || !scope.parameters.iter().any(|p| {
-                    p.id == parameter && p.kind == Some(ValueKind::Quantity(Quantity::LENGTH))
+                    p.id == *parameter && p.kind == Some(ValueKind::Quantity(Quantity::LENGTH))
                 })
             {
                 return Err(format!("cannot bind its height to {parameter}"));
             }
-            Dimension::Parameter(parameter)
+            Dimension::Parameter(parameter.clone())
         }
         _ => Dimension::Literal(Length::new(stored.height.get()).ok_or("has invalid height")?),
     };

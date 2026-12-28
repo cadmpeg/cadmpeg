@@ -4,9 +4,11 @@
 
 use super::{Transform, Transform2};
 use crate::math::portable::Portable;
-use crate::math::{power_of_two_bound, power_of_two_product, scale_power_of_two, Vector3};
+use crate::math::{power_of_two_product, Vector3};
+use crate::scalar::FiniteVector3;
 use crate::scalar::PositiveReal;
-use crate::units::{FiniteVector3, ProperRigidTransform};
+use crate::scalar::{power_of_two_bound, scale_power_of_two};
+use crate::transform::ProperRigidTransform;
 
 pub(super) const EPS_RIGID: f64 = 1.0e-9;
 
@@ -145,7 +147,7 @@ impl Transform {
         for _ in 0..STEPS {
             columns = closer_to_rotation(columns);
         }
-        let mut rows = self.rows;
+        let mut rows = self.affine_rows();
         for (column, vector) in columns.into_iter().enumerate() {
             for (row, component) in rows.iter_mut().zip([vector.x, vector.y, vector.z]) {
                 row[column] = component;
@@ -166,7 +168,7 @@ impl Transform {
             return Some((rigid, PositiveReal::ONE));
         }
         let scale = self.similarity(tolerance)?.scale;
-        let mut rows = self.rows;
+        let mut rows = self.affine_rows();
         for row in &mut rows {
             for value in &mut row[..3] {
                 *value /= scale.get();
@@ -191,7 +193,7 @@ impl Transform {
 
     fn scaled_gram(self) -> Option<(Gram, i32)> {
         let largest = self
-            .rows
+            .affine_rows()
             .iter()
             .flat_map(|row| &row[..3])
             .fold(0.0_f64, |largest, value| largest.max(value.abs()));

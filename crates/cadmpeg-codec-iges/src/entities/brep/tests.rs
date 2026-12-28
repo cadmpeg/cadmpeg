@@ -1273,3 +1273,69 @@ fn discarded_face_rolls_back_vertex_gaps_and_pcurve_domain_loss() {
         result.report().losses
     );
 }
+
+#[test]
+fn type508_pcurve_uses_source_control_interval_bounds() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,15H20260714.000000,0.00001,2000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
+    let build = |mid_v: &str| {
+        crate::test_support::test_owned::owned_test_file_with_global(
+            &[
+                OwnedTestEntity::new(502, 1, "V", "00010001", "502,3,0,1000,0,1000,1000,0,0,0,0;"),
+                OwnedTestEntity::new(110, 0, "E1", "00010000", "110,0,1000,0,1000,1000,0;"),
+                OwnedTestEntity::new(110, 0, "E2", "00010000", "110,1000,1000,0,0,0,0;"),
+                OwnedTestEntity::new(110, 0, "E3", "00010000", "110,0,0,0,0,1000,0;"),
+                OwnedTestEntity::new(
+                    504,
+                    1,
+                    "E",
+                    "00010001",
+                    "504,3,3,1,1,1,2,5,1,2,1,3,7,1,3,1,1;",
+                ),
+                OwnedTestEntity::new(
+                    128,
+                    0,
+                    "SURF",
+                    "00010000",
+                    "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1000,0,0,0,1000,0,1000,1000,0,0,1,0,1;",
+                ),
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "PC1",
+                    "00010500",
+                    format!("126,2,2,0,0,1,0,0,0,0,1,1,1,1,1,1,0,1,0,0.5,{mid_v},0,1,1,0,0,1,0,0,1;"),
+                ),
+                OwnedTestEntity::new(
+                    508,
+                    1,
+                    "L1",
+                    "00010000",
+                    "508,3,0,9,1,1,1,0,13,0,9,2,1,0,0,9,3,1,0;",
+                ),
+                OwnedTestEntity::new(510, 1, "F1", "00010000", "510,11,1,1,15;"),
+                OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,17,1;"),
+            ],
+            global,
+        )
+    };
+    let admitted = decode(build("1.000004"));
+    assert_eq!(
+        code_count(
+            admitted.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0,
+        "within source control interval must be admitted, losses={:#?}",
+        admitted.report().losses
+    );
+
+    let rejected = decode(build("1.00002"));
+    assert!(
+        code_count(
+            rejected.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0,
+        "beyond source control interval must charge loss, losses={:#?}",
+        rejected.report().losses
+    );
+}

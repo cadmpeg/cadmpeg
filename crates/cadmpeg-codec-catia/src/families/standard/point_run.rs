@@ -16,12 +16,13 @@ use cadmpeg_core::decode::{DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::{derive_reference_direction, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
 use cadmpeg_ir::{AnnotationBuilder, CadIr, Exactness};
 
 use crate::closed_shell::Triangle;

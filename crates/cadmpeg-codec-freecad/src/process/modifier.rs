@@ -15,8 +15,8 @@ use cadmpeg_ir::process::settings::{
 };
 use cadmpeg_ir::process::technology::{FeedRate, FeedRole, TabPlacement, TabShape, Tabs};
 use cadmpeg_ir::process::{Choice, ProcessDimension};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::operation::blank_linking;
 use super::parameter::Fields;

@@ -187,8 +187,8 @@ pub fn frame_alignment(
     if !raw_a.dot(raw_b).is_finite() {
         return None;
     }
-    let [a, b] = [raw_a, raw_b].map(crate::units::UnitVector3::normalized);
-    match crate::geometry::parallel::directions(a?, b?, PARALLEL_AXIS_SINE)? {
+    let [a, b] = [raw_a, raw_b].map(crate::scalar::UnitVector3::normalized);
+    match crate::topology::parallel::directions(a?, b?, PARALLEL_AXIS_SINE)? {
         crate::topology::Sense::Reversed => Some(Alignment::Opposed),
         crate::topology::Sense::Forward => Some(Alignment::Aligned),
     }

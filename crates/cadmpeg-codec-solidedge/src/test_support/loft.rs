@@ -149,3 +149,45 @@ pub(super) fn loft_document_with_classes(
     }
     feature_with_groups(body, extra, classes)
 }
+
+/// The first slot object of [`lofted_flange_document`].
+const FLANGE_SLOT_OBJECT: u32 = 400;
+
+/// A document with one `JMLoftedFlangeAssocFunc` feature, object 10, whose
+/// section profiles are the groups given, in loft order. `slots` holds each
+/// `Double Value Object` slot by its offset after the name without the section
+/// list (§15.8).
+pub(crate) fn lofted_flange_document(
+    sections: &[(ProfileFrame, Vec<Member2d>)],
+    slots: &[(usize, f64)],
+    legacy: bool,
+) -> Vec<u8> {
+    let span = 20 * sections.len();
+    let mut body = part_body("JMLoftedFlangeAssocFunc");
+    let end = body.len();
+    body.resize(end + span + 400, 0);
+    let mut put = |after: usize, word: u32| {
+        body[end + after..end + after + 4].copy_from_slice(&word.to_le_bytes());
+    };
+    put(60, 0x8000_0010);
+    put(64, u32::try_from(sections.len()).unwrap());
+    put(68, 0x8000_0000);
+    put(72 + span, 0x8000_0010);
+    let mut extra = Vec::new();
+    for (index, (frame, members)) in sections.iter().enumerate() {
+        let step = u32::try_from(index).unwrap();
+        let set = LOFT_SET + 10 * step;
+        put(72 + 20 * index, set + 1);
+        extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
+    }
+    for (index, (after, value)) in slots.iter().enumerate() {
+        let id = FLANGE_SLOT_OBJECT + u32::try_from(index).unwrap();
+        put(after + span, id);
+        extra.push(slot_object(id, Slot::Double(*value)).unwrap());
+    }
+    if legacy {
+        feature_with_groups(body, extra, &super::legacy::classes(&LOFT_CLASSES))
+    } else {
+        feature_with_groups(body, extra, &LOFT_CLASSES)
+    }
+}
