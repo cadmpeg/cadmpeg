@@ -712,8 +712,9 @@ fn distribution_block(
 
 /// The distribution blocks that the bytes after the body references can state.
 /// The references end at `at` plus the offset of the zero run. The run has
-/// eight bytes, or four in the short form; the sentinel after the seed kind
-/// admits at most one of the two. The older payload form has no run.
+/// eight bytes, or four in the short form. The sentinel and the distance type
+/// after the seed kind admit at most one of the two. The older payload form has
+/// no run.
 fn distribution_blocks(
     bytes: &[u8],
     at: usize,
