@@ -8,6 +8,7 @@ use std::ops::Range;
 
 use super::scalars::LaneObjects;
 use crate::carchive::rules::feature::opens_with_tail_marker;
+use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::layout::feature_object_block_tail as tail;
 use crate::layout::net_blend_controls as controls;
 use crate::layout::net_blend_reference_prefix as prefix;
@@ -75,12 +76,10 @@ fn inputs_after_tail(bytes: &[u8], end: usize, preferred: usize) -> Option<(Inpu
 
 fn object_inputs(bytes: &[u8], preferred: usize) -> Option<(Inputs, usize)> {
     let mut found = None;
-    for at in memchr::memmem::find_iter(bytes, &[0xff, 0xfe, 0xff]) {
-        let Some(&length) = bytes.get(at + 3) else {
+    for at in memchr::memmem::find_iter(bytes, &STRING_MARKER) {
+        let Some(end) = text_range(bytes, at).map(|text| text.end) else {
             continue;
         };
-        let length = usize::from(length);
-        let end = at.checked_add(4 + length * 2)?;
         if !bytes.get(end..).is_some_and(opens_with_tail_marker)
             || View::u16_le_at(bytes, end.checked_add(tail::TWO)?) != Some(2)
         {

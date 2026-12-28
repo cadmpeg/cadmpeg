@@ -631,3 +631,57 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
 pub(crate) fn expression_identifiers(expression: &str) -> impl Iterator<Item = &str> {
     lex::lex(expression).filter_map(|(_, word, kind)| (kind == lex::Kind::Name).then_some(word))
 }
+
+const FUSION_UNITS: [cadmpeg_ir::design::units::UnitSymbol; 7] = [
+    cadmpeg_ir::design::units::UnitSymbol::Mm,
+    cadmpeg_ir::design::units::UnitSymbol::Cm,
+    cadmpeg_ir::design::units::UnitSymbol::M,
+    cadmpeg_ir::design::units::UnitSymbol::In,
+    cadmpeg_ir::design::units::UnitSymbol::Ft,
+    cadmpeg_ir::design::units::UnitSymbol::Deg,
+    cadmpeg_ir::design::units::UnitSymbol::Rad,
+];
+
+pub(crate) fn fusion_unit(
+    unit: &cadmpeg_ir::design::units::Unit,
+    quantity: Quantity,
+) -> Option<cadmpeg_ir::design::units::UnitSymbol> {
+    unit.symbol()
+        .filter(|symbol| FUSION_UNITS.contains(symbol) && symbol.canonical().1 == quantity)
+}
+
+pub(crate) fn quantity_literal(
+    value: f64,
+    unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+) -> Option<String> {
+    let factor = unit.map_or(1.0, |unit| unit.canonical().0);
+    let number = value / factor;
+    let text = cadmpeg_ir::design::expr::format_number(number.abs()).ok()?;
+    let sign = if number < 0.0 { "-" } else { "" };
+    Some(match unit {
+        Some(unit) => format!("{sign}{text} {}", unit.name()),
+        None => format!("{sign}{text}"),
+    })
+}
+
+pub(crate) fn fusion_literal(value: f64, unit: &cadmpeg_ir::design::units::Unit) -> Option<String> {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    if unit.0.is_empty() {
+        return cadmpeg_ir::design::expr::format_number(value).ok();
+    }
+    let symbol = unit.symbol()?;
+    if FUSION_UNITS.contains(&symbol) {
+        return Some(format!(
+            "{} {}",
+            cadmpeg_ir::design::expr::format_number(value).ok()?,
+            symbol.name()
+        ));
+    }
+    let (scale, quantity) = symbol.canonical();
+    let written = match quantity {
+        Quantity::LENGTH => UnitSymbol::Mm,
+        Quantity::ANGLE => UnitSymbol::Rad,
+        _ => return None,
+    };
+    quantity_literal(value * scale, Some(written))
+}

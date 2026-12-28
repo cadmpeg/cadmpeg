@@ -125,23 +125,10 @@ fn split_lines(source: &[u8]) -> Result<Vec<&[u8]>, CodecError> {
         return Err(malformed("source is empty"));
     }
     let mut lines = Vec::new();
-    let mut start = 0_usize;
-    while start < source.len() {
-        let relative_end = memchr::memchr2(b'\r', b'\n', &source[start..]);
-        let (end, next) = match relative_end {
-            Some(relative) => {
-                let end = start
-                    .checked_add(relative)
-                    .ok_or_else(|| malformed("line offset overflows"))?;
-                let ending =
-                    usize::from(source[end] == b'\r' && source.get(end + 1) == Some(&b'\n'));
-                (end, end + ending + 1)
-            }
-            None => (source.len(), source.len()),
-        };
-
-        lines.push(&source[start..end]);
-        start = next;
+    let mut rest = source;
+    while let Some((payload, _, next)) = crate::card::next_line(rest) {
+        lines.push(payload);
+        rest = next;
     }
     Ok(lines)
 }

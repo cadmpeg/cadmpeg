@@ -2,9 +2,10 @@
 
 use super::{
     Codec, CodecBackend, Confidence, ContentDigest, DecodeFailure, DecodeOptions, DecodeResult,
-    Decoded, FormatId,
+    Decoded,
 };
 use crate::examples::unit_cube;
+use crate::ids::FormatId;
 use crate::report::loss::{LossKind, LossNote, LossTaxonomy};
 use crate::report::strictness::{code_name, Strictness};
 use crate::test_support::codec::{add_procedural_curve, decode_result, decoded, deep_line};
@@ -266,7 +267,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
         let mut decoded = decoded(with_parameter(
             unit_cube().expect("valid unit cube fixture"),
         ));
-        crate::design::projection::project_layer(
+        crate::changes::projection::project_layer(
             ctx,
             &cadmpeg_core::codec_id!("test"),
             &mut decoded.ir,
@@ -680,12 +681,9 @@ fn a_reloaded_document_reports_the_transfer_that_wrote_it() {
         .ir()
         .to_canonical_json()
         .expect("the document writes");
-    let (document, report, _) = CadIr::read(
-        text.as_bytes(),
-        &crate::document::read::ReadOptions::default(),
-    )
-    .expect("the written document reads")
-    .without_sidecar();
+    let (document, report, _) = CadIr::read(text.as_bytes(), &crate::read::ReadOptions::default())
+        .expect("the written document reads")
+        .without_sidecar();
     let reloaded =
         crate::report::decode::DecodeReport::of_cadir_read(report, document.scope().depth());
     assert_eq!(document.scope(), written.ir().scope());
@@ -729,7 +727,7 @@ impl CodecBackend for RepeatedIdentityCodec {
             let mut point = ir.geometry.points[0].clone();
             if self.differ {
                 point.set_position(
-                    crate::units::FinitePoint3::new(crate::math::Point3::new(at, 0.0, 0.0))
+                    crate::scalar::FinitePoint3::new(crate::math::Point3::new(at, 0.0, 0.0))
                         .expect("finite"),
                 );
             }
@@ -750,7 +748,12 @@ fn the_sealed_wrapper_states_no_copy_of_a_repeated_id_whose_copies_differ_and_ch
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == super::loss::DecodeLossCode::IdRepeated.note("").code)
+        .filter(|loss| {
+            loss.code
+                == crate::report::loss::decode::DecodeLossCode::IdRepeated
+                    .note("")
+                    .code
+        })
         .collect::<Vec<_>>();
     let [loss] = repeated.as_slice() else {
         panic!("one loss for the one repeated id: {repeated:?}");
@@ -790,7 +793,9 @@ fn the_sealed_wrapper_states_no_copy_of_a_repeated_id_whose_copies_differ_and_ch
 
 #[test]
 fn a_pinned_decode_refuses_a_given_up_repeated_id_and_an_unpinned_decode_admits_it() {
-    let id_repeated = super::loss::DecodeLossCode::IdRepeated.note("").code;
+    let id_repeated = crate::report::loss::decode::DecodeLossCode::IdRepeated
+        .note("")
+        .code;
     let error = RepeatedIdentityCodec { differ: true }
         .decode(
             &mut Cursor::new(Vec::new()),
@@ -822,11 +827,10 @@ fn the_sealed_wrapper_states_one_record_for_equal_copies_of_an_id_and_charges_no
         .expect("a decoder's repeated id does not refuse the file");
     let cube = unit_cube().expect("valid unit cube fixture");
     assert_eq!(result.ir().geometry.points, cube.geometry.points);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == super::loss::DecodeLossCode::IdRepeated.note("").code));
+    assert!(!result.report().losses.iter().any(|loss| loss.code
+        == crate::report::loss::decode::DecodeLossCode::IdRepeated
+            .note("")
+            .code));
 }
 
 #[test]
@@ -837,7 +841,7 @@ fn the_sealed_wrapper_records_the_digest_of_the_document_it_returns() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     assert_eq!(
         result.source_fidelity().content_digest,
-        Some(crate::hash::content_digest(&ctx, result.ir()).unwrap())
+        Some(crate::document_digest::content_digest(&ctx, result.ir()).unwrap())
     );
     assert!(!result.source_fidelity().edited(&ctx, result.ir()).unwrap());
 
@@ -970,7 +974,7 @@ fn the_sealed_wrapper_gives_up_a_record_past_the_document_bound() {
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).unwrap();
         assert_eq!(
             result.source_fidelity().content_digest,
-            Some(crate::hash::content_digest(&ctx, result.ir()).unwrap())
+            Some(crate::document_digest::content_digest(&ctx, result.ir()).unwrap())
         );
         let text = json::to_string(result.ir()).unwrap();
         assert!(CadIr::from_json(&text).is_ok());
@@ -1189,7 +1193,7 @@ fn the_sealed_wrapper_names_each_record_dropped_with_a_given_up_record_in_its_on
         "record test:file:instance#7 given up: it needs test:file:instance#8, which no give-up \
          of the decode names; dropped=[test:file:instance#6]"
     );
-    let with = super::loss::DecodeLossCode::RecordDroppedWith.kind();
+    let with = crate::report::loss::decode::DecodeLossCode::RecordDroppedWith.kind();
     assert!(!result.report().losses.iter().any(|loss| loss.code == with));
 }
 

@@ -17,8 +17,8 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::{charge_product, identity_point, SurfaceCandidate};
 
@@ -344,14 +344,7 @@ impl OwnerIndex {
             let finite_p0 = p0_world.is_finite()
                 && p0_world.x.abs().max(p0_world.y.abs()).max(p0_world.z.abs())
                     < INDEXED_SCALE_LIMIT;
-            if !finite_p0 {
-                out.extend(
-                    self.bounded_3d
-                        .items
-                        .iter()
-                        .map(|item| item.candidate_index),
-                );
-            } else {
+            if finite_p0 {
                 stack.clear();
                 stack.push(0_usize);
                 while let Some(node_idx) = stack.pop() {
@@ -398,6 +391,13 @@ impl OwnerIndex {
                         }
                     }
                 }
+            } else {
+                out.extend(
+                    self.bounded_3d
+                        .items
+                        .iter()
+                        .map(|item| item.candidate_index),
+                );
             }
         }
 
@@ -989,48 +989,70 @@ fn transform_box(
     Some((out_min, out_max, pre_scale.max(t_scale).max(post_scale)))
 }
 
-fn local_bounds_3d(surface: &SolvedSurfaceGeometry) -> Option<([f64; 3], [f64; 3], f64, f64, f64)> {
+/// A box around a surface, and what the rounding of its construction asks of a
+/// query against it.
+struct LocalBounds {
+    min: [f64; 3],
+    max: [f64; 3],
+    /// Relative widening of the box.
+    margin: f64,
+    /// The largest scale that the box had on its way.
+    max_scale: f64,
+    /// Factor on the tolerance of a query.
+    tol_scale: f64,
+}
+
+impl LocalBounds {
+    /// The bounds after `transform`, which moves the surface rigidly.
+    fn moved(self, transform: Transform) -> Option<Self> {
+        let (min, max, step_scale) = transform_box(self.min, self.max, transform)?;
+        let tol_scale = self.tol_scale * RIGID_TOL_STRETCH;
+        tol_scale.is_finite().then_some(Self {
+            min,
+            max,
+            margin: self.margin + ROUNDING_ULPS * f64::EPSILON,
+            max_scale: self.max_scale.max(step_scale),
+            tol_scale,
+        })
+    }
+}
+
+fn local_bounds_3d(surface: &SolvedSurfaceGeometry) -> Option<LocalBounds> {
+    let stated = |min, max, margin| {
+        Some(LocalBounds {
+            min,
+            max,
+            margin,
+            max_scale: box_scale(min, max)?,
+            tol_scale: 1.0,
+        })
+    };
     match surface {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             let b = PoleBox::of_surface(nurbs)?.bounds();
             let min = [b[0][0], b[1][0], b[2][0]];
             let max = [b[0][1], b[1][1], b[2][1]];
-            let scale = box_scale(min, max)?;
-            Some((min, max, EPS_HULL_ROUNDING, scale, 1.0))
+            stated(min, max, EPS_HULL_ROUNDING)
         }
         SolvedSurfaceGeometry::Sphere(sphere) => {
             let c = sphere.center().get();
             let r = sphere.radius().get().abs();
             let min = [c.x - r, c.y - r, c.z - r];
             let max = [c.x + r, c.y + r, c.z + r];
-            let scale = box_scale(min, max)?;
-            Some((min, max, ROUNDING_ULPS * f64::EPSILON, scale, 1.0))
+            stated(min, max, ROUNDING_ULPS * f64::EPSILON)
         }
         SolvedSurfaceGeometry::Torus(torus) => {
             let c = torus.center().get();
             let r = torus.major_radius().get().abs() + torus.minor_radius().get().abs();
             let min = [c.x - r, c.y - r, c.z - r];
             let max = [c.x + r, c.y + r, c.z + r];
-            let scale = box_scale(min, max)?;
-            Some((min, max, ROUNDING_ULPS * f64::EPSILON, scale, 1.0))
+            stated(min, max, ROUNDING_ULPS * f64::EPSILON)
         }
         SolvedSurfaceGeometry::Transformed(placed) => {
             if !placed.transform().is_proper_rigid() {
                 return None;
             }
-            let (min, max, margin, prev_scale, tol_scale) = local_bounds_3d(placed.basis())?;
-            let (min, max, step_scale) = transform_box(min, max, *placed.transform())?;
-            let next_tol_scale = tol_scale * RIGID_TOL_STRETCH;
-            if !next_tol_scale.is_finite() {
-                return None;
-            }
-            Some((
-                min,
-                max,
-                margin + ROUNDING_ULPS * f64::EPSILON,
-                prev_scale.max(step_scale),
-                next_tol_scale,
-            ))
+            local_bounds_3d(placed.basis())?.moved(*placed.transform())
         }
         _ => None,
     }
@@ -1040,26 +1062,12 @@ fn world_bounds_3d(
     surface: &SolvedSurfaceGeometry,
     body_transform: Option<Transform>,
 ) -> Option<([f64; 3], [f64; 3], f64)> {
-    let (min, max, margin, max_scale, tol_scale) = local_bounds_3d(surface)?;
-    let (min, max, margin, max_scale, tol_scale) = match body_transform {
-        Some(transform) => {
-            let (min, max, step_scale) = transform_box(min, max, transform)?;
-            let next_tol_scale = tol_scale * RIGID_TOL_STRETCH;
-            if !next_tol_scale.is_finite() {
-                return None;
-            }
-            (
-                min,
-                max,
-                margin + ROUNDING_ULPS * f64::EPSILON,
-                max_scale.max(step_scale),
-                next_tol_scale,
-            )
-        }
-        None => (min, max, margin, max_scale, tol_scale),
-    };
-    let (min, max) = inflate_bounds(min, max, margin, max_scale)?;
-    Some((min, max, tol_scale))
+    let mut bounds = local_bounds_3d(surface)?;
+    if let Some(transform) = body_transform {
+        bounds = bounds.moved(transform)?;
+    }
+    let (min, max) = inflate_bounds(bounds.min, bounds.max, bounds.margin, bounds.max_scale)?;
+    Some((min, max, bounds.tol_scale))
 }
 
 #[cfg(test)]
@@ -1068,7 +1076,7 @@ mod tests {
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface, TorusSurface};
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::ids::{BodyId, FaceId, Identity};
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     #[test]
     fn cylinder_cluster_prunes_far_struts_and_preserves_signed_jittered_hits() {
@@ -1114,9 +1122,8 @@ mod tests {
         assert!(index.fallback.is_empty());
 
         // Query a point on cylinder #17 (x=170, offset perpendicular by radius=1.0).
-        let base_cyl = match geometries[17].solved() {
-            Some(SolvedSurfaceGeometry::Cylinder(c)) => c,
-            _ => unreachable!(),
+        let Some(SolvedSurfaceGeometry::Cylinder(base_cyl)) = geometries[17].solved() else {
+            panic!("the row holds cylinders");
         };
         let radial = *base_cyl.frame().reference().as_raw();
         let on_17 = FinitePoint3::new(Point3::new(170.0 + radial.x, radial.y, radial.z))
@@ -1223,7 +1230,7 @@ mod tests {
             .expect("torus"),
         );
         let shift = Transform::identity().with_translation(
-            cadmpeg_ir::units::FiniteVector3::new(Vector3::new(20.0, -30.0, 40.0))
+            cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(20.0, -30.0, 40.0))
                 .expect("finite translation"),
         );
         let (s_min, s_max, _) = world_bounds_3d(&sphere, Some(shift)).expect("sphere bounds");
@@ -1241,7 +1248,7 @@ mod tests {
     fn mixed_surfaces_preserve_linear_scan_hits_including_large_axial_offsets() {
         use cadmpeg_ir::geometry::analytic::PlaneSurface;
         use cadmpeg_ir::geometry::PlacedSurface;
-        use cadmpeg_ir::units::FiniteVector3;
+        use cadmpeg_ir::scalar::FiniteVector3;
 
         let face_id: FaceId = Identity::new("test:bvh:mix#0").expect("face id").into();
         let body_id: BodyId = Identity::new("test:bvh:body#0").expect("body id").into();
@@ -1283,7 +1290,7 @@ mod tests {
         )
         .expect("sphere");
         geometries.push(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            sphere.clone(),
+            sphere,
         )));
         transforms.push(None);
 
@@ -1501,7 +1508,7 @@ mod tests {
     #[test]
     fn pre_transform_cancellation_and_extreme_scale_stay_conservative() {
         use cadmpeg_ir::geometry::PlacedSurface;
-        use cadmpeg_ir::units::FiniteVector3;
+        use cadmpeg_ir::scalar::FiniteVector3;
 
         let big_sphere = SphereSurface::try_new(
             Point3::new(1.0e12, 1.0e12, 0.0),

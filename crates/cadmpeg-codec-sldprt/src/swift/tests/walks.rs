@@ -214,7 +214,7 @@ fn measurement_walk_matches_the_per_path_walk() {
         let index = FeatureIndex::new(map(&features));
         for root in ["a0", "b1", "loop"] {
             assert_eq!(
-                crate::swift::measurement_for_feature(&ctx, root, &index, diameter).unwrap(),
+                crate::swift::measure_feature_with(&ctx, root, &index, diameter).unwrap(),
                 Walk::Done(per_path_measurement(
                     &map(&features),
                     root,
@@ -233,7 +233,7 @@ fn measurement_walk_over_doubling_paths_stays_linear() {
     let features = layered(DEEP_LAYERS, 1.0, 0.0, false);
     let index = FeatureIndex::new(map(&features));
     assert_eq!(
-        crate::swift::measurement_for_feature(&ctx, "a0", &index, diameter).unwrap(),
+        crate::swift::measure_feature_with(&ctx, "a0", &index, diameter).unwrap(),
         Walk::Done(PositiveReal::new(2.0))
     );
     assert!(index.work.consumed() < LINEAR_WORK);
@@ -276,9 +276,16 @@ fn pattern_expansion_over_doubling_paths_stays_linear() {
         .features
         .references
         .push(reference("a0", "GdtPattern"));
-    let targets = crate::swift::targets(&ctx, &annotation, &index, None)
-        .unwrap()
-        .unwrap();
+    let targets = crate::swift::target_walk(
+        &ctx,
+        &annotation,
+        &index,
+        None,
+        crate::swift::TargetWalkMode::Standard,
+    )
+    .unwrap()
+    .unwrap()
+    .targets;
     let expected = [format!("a{DEEP_LAYERS}"), format!("b{DEEP_LAYERS}")]
         .map(|id| crate::swift::shape_aspect_target(&id).unwrap());
     assert_eq!(targets, expected);
@@ -291,7 +298,7 @@ fn walk_work_cap_reports_the_unknown() {
     let features = layered(DEEP_LAYERS, 1.0, 0.0, false);
     let index = FeatureIndex::with_work_limit(map(&features), 4);
     assert_eq!(
-        crate::swift::measurement_for_feature(&ctx, "a0", &index, diameter).unwrap(),
+        crate::swift::measure_feature_with(&ctx, "a0", &index, diameter).unwrap(),
         Walk::Capped
     );
     assert_eq!(index.caps(), WalkCaps { depth: 0, work: 1 });

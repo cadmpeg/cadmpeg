@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::design::refs::StateRef;
 use crate::ids::{BodyId, DeclaredMeasureId, Identity, ProductDefinitionId};
+use crate::scalar::FinitePoint3;
 use crate::scalar::{FiniteReal, NonNegativeReal};
-use crate::units::FinitePoint3;
 
 /// The bodies that a declared measure describes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]

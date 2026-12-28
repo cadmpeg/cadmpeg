@@ -5,38 +5,40 @@
 //! that no input may panic.
 #![doc(hidden)]
 
-/// Exercise STEP lexical scanning.
-pub fn lex(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
+fn with_default_context<T>(
+    data: &[u8],
+    run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
+) -> Result<T, cadmpeg_core::CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)?;
-    let mut lexer = crate::parse::exchange_lexer(data, &ctx);
-    while lexer
-        .next_token()
-        .map_err(cadmpeg_ir::part21::lex::LexError::into_codec_error)?
-        .is_some()
-    {}
-    Ok(())
+    run(&ctx)
+}
+
+/// Exercise STEP lexical scanning.
+pub fn lex(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
+    with_default_context(data, |ctx| {
+        let mut lexer = crate::parse::exchange_lexer(data, ctx);
+        while lexer
+            .next_token()
+            .map_err(cadmpeg_ir::part21::lex::LexError::into_codec_error)?
+            .is_some()
+        {}
+        Ok(())
+    })
 }
 
 /// Exercise STEP entity parsing.
 pub fn parse(data: &[u8]) {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
-    else {
-        return;
-    };
-    let _probe = crate::parse::parse(data, &ctx);
+    let _probe = with_default_context(data, |ctx| crate::parse::parse(data, ctx));
 }
 
 /// Entity count for the parse benchmark; hides the typed exchange.
 #[doc(hidden)]
 pub fn parse_entity_count(data: &[u8]) -> Result<usize, cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)?;
-    crate::parse::parse(data, &ctx).map(|(exchange, _)| exchange.records().len())
+    with_default_context(data, |ctx| {
+        crate::parse::parse(data, ctx).map(|(exchange, _)| exchange.records().len())
+    })
 }
 
 #[cfg(test)]

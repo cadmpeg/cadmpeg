@@ -1030,32 +1030,3 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
         },
     }
 }
-
-impl crate::document::Design {
-    #[doc(hidden)]
-    pub fn feature_definitions(&self) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
-        let overrides = self
-            .configurations
-            .iter()
-            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
-            .chain(
-                self.arrangements
-                    .iter()
-                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
-            );
-        self.features
-            .iter()
-            .map(|feature| {
-                let id = feature.id.as_str();
-                (id, id, &feature.definition)
-            })
-            .chain(overrides.flat_map(|(holder, overrides)| {
-                overrides
-                    .features
-                    .iter()
-                    .filter_map(move |(feature, state)| {
-                        Some((holder, feature.as_str(), state.definition.as_ref()?))
-                    })
-            }))
-    }
-}

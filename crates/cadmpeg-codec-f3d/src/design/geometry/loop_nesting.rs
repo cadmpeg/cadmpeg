@@ -7,7 +7,7 @@ use super::{
     ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileRegion;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 pub(in crate::design) fn atomic_loop_regions(
     sketch: &crate::design::sketches::Sketch,
@@ -98,6 +98,54 @@ pub(in crate::design) fn loops_lie_apart(loops: Vec<Vec<PlanarSegment>>, toleran
 
 fn index(profile: u32, len: usize) -> Option<usize> {
     usize::try_from(profile).ok().filter(|index| *index < len)
+}
+
+/// Arrange one multi-curve `outer` loop with the circle loops `cyl_loops`:
+/// circles strictly inside `outer` become its holes, and if a circle strictly
+/// contains `outer` then that circle becomes the exterior with `outer` as its
+/// hole.
+pub(in crate::design) fn region_with_cylinder_loops(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    outer: u32,
+    cyl_loops: &[u32],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<SketchProfileRegion> {
+    let boundaries = profile_boundaries(sketch, entities, tolerance, work)?;
+    let nesting = strict_nesting(&boundaries);
+    let outer_idx = index(outer, boundaries.len())?;
+    let direct_children = nesting.inside(outer_idx);
+    let mut holes = Vec::new();
+    let mut enclosing = Vec::new();
+    for &cyl in cyl_loops {
+        if cyl == outer {
+            continue;
+        }
+        let cyl_idx = index(cyl, boundaries.len())?;
+        if direct_children.contains(&cyl_idx) {
+            holes.push(cyl);
+        } else if nesting.contains(cyl_idx, outer_idx) {
+            enclosing.push(cyl_idx);
+        }
+    }
+    if let Some(&ext_idx) = enclosing.iter().find(|&&cand| {
+        !enclosing
+            .iter()
+            .any(|&other| other != cand && nesting.contains(cand, other))
+    }) {
+        if enclosing.len() == 1
+            || enclosing
+                .iter()
+                .all(|&other| other == ext_idx || nesting.contains(other, ext_idx))
+        {
+            let ext = u32::try_from(ext_idx).ok()?;
+            return SketchProfileRegion::loops(ext, vec![outer]).ok();
+        }
+    }
+    (!holes.is_empty())
+        .then(|| SketchProfileRegion::loops(outer, holes).ok())
+        .flatten()
 }
 
 fn push_distinct(regions: &mut Vec<SketchProfileRegion>, region: SketchProfileRegion) {

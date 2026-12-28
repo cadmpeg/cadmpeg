@@ -673,6 +673,7 @@ pub(crate) struct Decoded {
     pub(crate) breps: Vec<Brep>,
     pub(crate) faces: Vec<Vec<usize>>,
     pub(crate) untransferred: usize,
+    pub(crate) underived_pcurves: usize,
 }
 
 fn ranges(counts: &[u32]) -> Vec<std::ops::Range<usize>> {
@@ -762,7 +763,12 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
     let trims = match &packed.trim_curves {
         Some(trims) => {
             let unpacked = trims.unpack("BrepCurveUvNurbAPI")?;
-            (unpacked.len() == packed.edgeuse_edge.len()).then_some(unpacked)
+            if unpacked.len() != packed.edgeuse_edge.len() {
+                return Err(Fault::broken(
+                    "BrepCurveUvNurbAPI does not have one curve for each edgeuse",
+                ));
+            }
+            Some(unpacked)
         }
         None => None,
     };
@@ -977,7 +983,7 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
             }
         }
         if trims.is_none() {
-            super::convert::derive_pcurves(&mut brep);
+            out.underived_pcurves += super::convert::derive_pcurves(&mut brep);
         }
         out.faces.push(faces_in_order);
         out.breps.push(brep);

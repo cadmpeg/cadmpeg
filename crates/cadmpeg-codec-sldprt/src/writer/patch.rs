@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
@@ -449,7 +449,7 @@ impl Patcher<'_> {
         dropped.retain(|edit| !self.refused.iter().any(|refused| edit.is_part_of(refused)));
         dropped.append(&mut self.refused);
         self.losses.extend(dropped_edits("SLDPRT", &dropped));
-        self.losses.extend(value_unwritable(
+        self.losses.extend(ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",
             "writes the new values of these parameters into the stored history alone: the stored \
              streams hold more than one number under the name of each, or none with its old \

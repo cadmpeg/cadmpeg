@@ -433,7 +433,7 @@ pub(crate) fn summary(
         parsed.curves.len(),
     )];
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(parsed.revision, declared_entries(parsed.revision)),
         ContainerKind::Flat,
         entries,

@@ -119,3 +119,19 @@ fn a_repeated_identity_names_no_record() {
     append_e5_record(&mut records, 0x00, 22, &[0x81, 0x80 + 10]);
     assert_eq!(Store::e5(&records).element(20), None);
 }
+
+#[test]
+fn a_curve_incidence_whose_stations_disagree_yields_no_vertex() {
+    let mut incidence = vec![0x82, ahead(1), ahead(2), 0x82];
+    for ordinal in [1_u32, 2] {
+        incidence.extend(0.0_f64.to_le_bytes());
+        incidence.extend(ordinal.to_le_bytes());
+    }
+    let records = vec![
+        (0x5d, vec![0x81, ahead(1)]),
+        (0x06, incidence),
+        (0x0e, line([0.0, 0.0, 0.0], X)),
+        (0x0e, line([10.0, 0.0, 0.0], X)),
+    ];
+    assert_eq!(element(&addressed(&records), 1), None);
+}

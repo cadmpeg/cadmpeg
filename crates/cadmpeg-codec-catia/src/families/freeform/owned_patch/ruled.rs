@@ -6,8 +6,8 @@ use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::families::a5a8::records::A5GuideCurve;
 use crate::wire::bytes::{allocation_reference, AllocationReference};
@@ -51,9 +51,9 @@ impl Ruled {
 
     pub(super) fn point(&self, u: f64, v: f64) -> Option<Point3> {
         let evaluate = |curve| {
-            eval::decode::curve_point_solved(EvaluationAdmission::Standard, curve, u)
+            eval::decode::curve_point(EvaluationAdmission::Standard, curve, u)
                 .ok()
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
         };
         let p = evaluate(&self.guides[0])?;
         let q = evaluate(&self.guides[1])?;
@@ -65,9 +65,14 @@ impl Ruled {
             return Some(point);
         }
         let tangent = |guide| {
-            eval::curve_tangent_solved(EvaluationAdmission::Standard, guide, u)
-                .ok()
-                .map(cadmpeg_ir::units::FiniteVector3::get)
+            eval::curve_derivative(
+                EvaluationAdmission::Standard,
+                guide,
+                u,
+                cadmpeg_ir::eval::CurveDerivative::First,
+            )
+            .ok()
+            .map(cadmpeg_ir::scalar::FiniteVector3::get)
         };
         let p_tangent = tangent(&self.guides[0])?;
         let q_tangent = tangent(&self.guides[1])?;

@@ -12,7 +12,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::UnitVector2;
+use cadmpeg_ir::scalar::UnitVector2;
 
 use super::super::sketch::{entity_id, point2, sketch_id, Source};
 use super::super::{loss, write, write_bytes_as, EXTRUDE};

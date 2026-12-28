@@ -587,7 +587,8 @@ The four-byte form is not binary32. It is lossless: it states a binary64 whose
 third to seventh bytes are equal. Every decoded entry is finite and `w` is
 positive. The rotation block is a right-handed rotation. The decoder refuses a
 frame where an entry of `RᵀR − I` is larger than `1e-4` or the determinant is
-not positive.
+not positive, and charges `assembly.placement-frame-unresolved` with the
+frame offset.
 
 The matrix is followed by the trailer
 `lead:compact_index, part_reference, compact_index, u8`, a label frame,
@@ -1895,21 +1896,27 @@ has an assigned start, hand, or length role.
 
 For an admitted witness, the second complete type-`03` text frame supplies the
 nominal diameter when it is `M<diameter>_x_<pitch>` (also uppercase `X`), or
-`<numerator>/<denominator>-<threads>_UNC` or `_UNF`. Decimal components must be
-positive and finite; fraction components and threads are positive integers.
-Metric diameter is in millimetres; fractional-inch diameter is multiplied by
+`<size>-<threads>_UNC` or `_UNF` where `<size>` is a fraction
+`<numerator>/<denominator>`, a decimal inch size, or a Unified number size
+`#<n>` (`0.060 + 0.013 * n` in). Decimal components must be positive and
+finite; fraction components and threads are positive integers.
+Metric diameter is in millimetres; Unified inch diameter is multiplied by
 25.4. This is the nominal thread diameter, independent of the cylindrical BRep
 diameter.
 The thread pitch is the metric `<pitch>` in millimetres, or 25.4 divided by
 `<threads>`. The first frame is the name of the thread profile, and the pair of
-frames is the thread's standard size.
+frames is the thread's standard size; when the designation does not yield a
+nominal diameter, the thread keeps its standard size and mode with no diameter,
+pitch, or selected face.
 
 The point selects a cylindrical face group only when exactly one candidate
 has its axis within 1e-6 mm of the point, includes the point in its boundary
 vertices' axial interval within 1e-6 mm, and has radius no greater than half the
 nominal diameter plus 1e-7 mm. Seam faces group only within one shell when their
-canonical axis directions agree within 1e-10 and their axis lines, radii, and
-vertex intervals agree within those distance tolerances. Ownership must be
+axis directions agree within 1e-10 (up to sign, orienting intervals to match)
+and their axis lines, radii, and vertex intervals agree within those distance
+tolerances. A face that matches more than one group marks those groups
+ambiguous without discarding unrelated groups. Ownership must be
 unique and reciprocal through shell, region, and body; placed bodies and
 incomplete geometry remain unassigned. Zero or multiple candidates leave face
 selection unresolved. Boundary vertex intervals do not establish general
@@ -2538,7 +2545,7 @@ in different partition namespaces do not identify one GROUP.
 
 ### 9.1 `EXTREFSTREAM`
 
-An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by little-endian `(record_id, record_offset)` pairs terminated by a single `record_id == 0`. Bytes 20..24 are unassigned. Record IDs are nonzero and unique, offsets are strictly increasing, the directory ends no later than the first record, and the last record ends at the trailing string table. Every indexed record transfers with its ID, exact byte boundary and digest. An empty indexed record is exactly `01 00 00 00 00 01`, optionally followed by a closing `01`; the form retains whether that marker is present. A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, and a closing byte equal to `count`. The bytes after `n` start the first of `n - 1` entries, and one optional `01` byte ends the record. An entry is `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, a closing byte equal to `count`, and a token tail. A tail token starts with a byte in `80..9f`, `a0..bf`, `c0..df`, or `e0` and has a length of two, three, four, or five bytes. The tail ends before the next byte below `80` or at the record end. Handles are non-decreasing. The final occurrence may repeat the preceding handle as a closing duplicate; transfer records whether that closing duplicate is present and omits only that final duplicate from the normalized handle list. Earlier repeated handles remain separate serialized occurrences. Within the remaining bounded tail, an adjacent pair `e0 + handle:u32 BE + tagged:u32 BE` is retained when the high nibble of `tagged` is `0xC`; the normalized tagged reference is its low 28 bits. Unpaired tokens and other tail structure remain opaque. Other indexed record layouts remain opaque. The trailing string table is `01 + count:u32 LE + count × (len:u16 LE + control-free UTF-8)`. A string can have zero length and occupies its table ordinal. The final string ends at the stream boundary. The nominal `16 + payload_size` boundary can fall inside a string record. Each string transfers with its table ordinal and absolute byte offset.
+An `EXTREFSTREAM` record region begins at byte 24 with `0x00`, followed by little-endian `(record_id, record_offset)` pairs terminated by a single `record_id == 0`. Bytes 20..24 are unassigned. Record IDs are nonzero and unique, offsets are strictly increasing, the directory ends no later than the first record, and the last record ends at the trailing string table. Every indexed record transfers with its ID, exact byte boundary and digest. An empty indexed record is exactly `01 00 00 00 00 01`, optionally followed by a closing `01`; the form retains whether that marker is present. A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, and a closing byte equal to `count`. The bytes after `n` start the first of `n - 1` entries, and one optional `01` byte ends the record. An entry is `01`, four `u32 LE` ID slots, `01`, `count:u8`, `count - 1` occurrences of `e0 + handle:u32 BE`, a closing byte equal to `count`, and a token tail. A tail token starts with a byte in `80..9f`, `a0..bf`, or `c0..df`, and then has a length of two, three, or four bytes, or it is `e0` or `ff` and four bytes more. The tail ends before the next byte below `80` or at the record end. Where an entry or a tail holds bytes of another form, the entries before them transfer, and the bytes are part of the tail of the last one. Handles are non-decreasing. The final occurrence may repeat the preceding handle as a closing duplicate; transfer records whether that closing duplicate is present and omits only that final duplicate from the normalized handle list. Earlier repeated handles remain separate serialized occurrences. Within the remaining bounded tail, an adjacent pair `e0 + handle:u32 BE + tagged:u32 BE` is retained when the high nibble of `tagged` is `0xC`; the normalized tagged reference is its low 28 bits. Unpaired tokens and other tail structure remain opaque. Other indexed record layouts remain opaque. The trailing string table is `01 + count:u32 LE + count × (len:u16 LE + control-free UTF-8)`. A string can have zero length and occupies its table ordinal. The final string ends at the stream boundary. The nominal `16 + payload_size` boundary can fall inside a string record. Each string transfers with its table ordinal and absolute byte offset.
 
 Each of the four ID slots indexes the trailing string table in the same `EXTREFSTREAM`. A complete record-to-string relation retains the record, slot, serialized index and byte offset, and target string identity. If any slot is out of range or its `(stream, ordinal)` target is not unique, none of the record's four relations transfer.
 

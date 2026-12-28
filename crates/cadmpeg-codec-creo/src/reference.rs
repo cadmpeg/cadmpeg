@@ -7,9 +7,9 @@ use cadmpeg_core::CodecError;
 use crate::scalar::{self, ScalarCache};
 use crate::vecmath::{dot, normalize_with_length};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 const EPS_ELLIPSE_FRAME_ORTHONORMAL: f64 = 1.0e-9;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-9;
@@ -227,7 +227,7 @@ pub(crate) struct ReferenceConic {
     pub(crate) parameter_end: Option<FiniteReal>,
     pub(crate) coefficient_1: FiniteReal,
     pub(crate) coefficient_2: FiniteReal,
-    pub(crate) local_system: Option<cadmpeg_ir::units::FiniteVector<12>>,
+    pub(crate) local_system: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
     pub(crate) body: Vec<u8>,
     pub(crate) offset: usize,
 }
@@ -582,7 +582,7 @@ fn conic_frame_run(
 fn conic_local_system(
     body: &[u8],
     cache: &ScalarCache,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     if let Some(slots) = scalar::decode_explicit_local_system_slots(body, cache) {
         return Some(slots);
     }
@@ -598,7 +598,7 @@ fn conic_local_system(
     if cursor.pos() != body.len() || count != values.len() {
         return None;
     }
-    cadmpeg_ir::units::FiniteVector::new(values)
+    cadmpeg_ir::scalar::FiniteVector::new(values)
 }
 
 fn named_conic_local_system(
@@ -606,7 +606,7 @@ fn named_conic_local_system(
     start: usize,
     end: usize,
     cache: &ScalarCache,
-) -> Option<(usize, Option<cadmpeg_ir::units::FiniteVector<12>>)> {
+) -> Option<(usize, Option<cadmpeg_ir::scalar::FiniteVector<12>>)> {
     const TERMINATOR: &[u8] = &[0xf2, crate::psb::token::ENTITY_REF];
     // resource-cap: MAX_FRAME_BYTES = 1
     const MAX_FRAME_BYTES: usize = 12 * 9;
@@ -838,7 +838,7 @@ fn positional_conic_local_system(
     body: &[u8],
     local_start: usize,
     cache: &ScalarCache,
-) -> Option<(usize, cadmpeg_ir::units::FiniteVector<12>)> {
+) -> Option<(usize, cadmpeg_ir::scalar::FiniteVector<12>)> {
     // resource-cap: MAX_FRAME_BYTES = 1
     const MAX_FRAME_BYTES: usize = 12 * 9;
     let first_end = local_start.checked_add(1)?;

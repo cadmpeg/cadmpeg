@@ -198,7 +198,7 @@ pub(crate) fn nurbs_surface_at(
         u,
         v,
     )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
 }
 
 pub(crate) fn nurbs_curve_at(
@@ -211,7 +211,7 @@ pub(crate) fn nurbs_curve_at(
         curve,
         parameter,
     )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
 }
 
 #[track_caller]
@@ -384,6 +384,16 @@ pub(crate) fn code_has_text(
 
 pub(crate) fn mentions(report: &cadmpeg_ir::report::decode::DecodeReport, text: &str) -> bool {
     report.losses.iter().any(|loss| loss.message.contains(text))
+}
+
+pub(crate) fn inspect_default(bytes: &[u8]) -> cadmpeg_ir::ContainerSummary {
+    use cadmpeg_ir::codec::Codec;
+    crate::IgesCodec
+        .inspect(
+            &mut std::io::Cursor::new(bytes),
+            &cadmpeg_core::decode::InspectOptions::default(),
+        )
+        .unwrap()
 }
 
 #[track_caller]

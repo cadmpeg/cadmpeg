@@ -3,10 +3,10 @@
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::segments_intersect;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::{segments_intersect, strictly_inside_polygon};
 
-use crate::boundary_roles::{strictly_inside_planar_polygon, MAX_PLANAR_BOUNDARY_POINTS};
+use crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::paired_records::pair_in_graph;
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph};
@@ -609,17 +609,9 @@ fn valid_components(
     let coordinate_tolerance = CONTOUR_TOLERANCE * scale;
     let area_tolerance = coordinate_tolerance * scale;
     for (outer, component) in components.iter().enumerate() {
-        let area = component
-            .iter()
-            .zip(component.iter().cycle().skip(1))
-            .take(component.len())
-            .map(|(a, b)| {
-                let a = vertex(a);
-                let b = vertex(b);
-                a.u * b.v - a.v * b.u
-            })
-            .sum::<f64>();
-        if !area.is_finite() || area.abs() <= area_tolerance {
+        if cadmpeg_ir::numeric::planar::polygon_area_twice(&polygons[outer])
+            .is_none_or(|area| area.get().abs() <= area_tolerance)
+        {
             return Ok(false);
         }
         for (left, a) in component.iter().enumerate() {
@@ -648,8 +640,8 @@ fn valid_components(
         for (index, other) in components.iter().enumerate().skip(outer + 1) {
             let polygon = &polygons[index];
             let reverse = &polygons[outer];
-            if strictly_inside_planar_polygon(vertex(&component[0]), polygon, coordinate_tolerance)
-                || strictly_inside_planar_polygon(vertex(&other[0]), reverse, coordinate_tolerance)
+            if strictly_inside_polygon(vertex(&component[0]), polygon, coordinate_tolerance)
+                || strictly_inside_polygon(vertex(&other[0]), reverse, coordinate_tolerance)
             {
                 return Ok(false);
             }

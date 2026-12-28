@@ -16,12 +16,16 @@ use crate::ids::{
     PhysicsSceneId, ProductDefinitionId, RigidBodyId,
 };
 use crate::references::InstanceTarget;
+use crate::scalar::UnitVector3;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{NonNegativeReal, PositiveReal};
 use crate::transform::Transform;
-use crate::units::UnitVector3;
-use crate::units::{FinitePoint3, FiniteVector3};
 
 pub mod solver;
+
+/// Conversion factor from kilograms per cubic metre (`kg/m^3`) to CADIR's
+/// kilograms per cubic millimetre (`kg/mm^3`).
+pub const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
 /// The model entity that a physical record describes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
