@@ -10,8 +10,7 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity, SketchPlane};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteReal, PositiveAngle};
 
 use super::operand_places::of_root_sketch;
 use super::*;
