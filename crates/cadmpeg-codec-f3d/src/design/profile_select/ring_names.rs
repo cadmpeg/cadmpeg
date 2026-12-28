@@ -6,7 +6,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
-use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
@@ -14,6 +14,7 @@ use super::stored_rings::{member_selections, Loop, Ring, StoredRegion};
 use super::transition_check::{lies_on, profile_groups};
 use super::{ScopedExtrudeProfileResolution, SketchCurveSelectionResolution};
 use crate::design::geometry::counted_incidence::named_pieces::{parts_of_ring, NamedPart};
+use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{Sketch, SketchEntityUse};
 
 pub(super) struct RingNames {
@@ -21,6 +22,8 @@ pub(super) struct RingNames {
     omitted: FastSet<SketchEntityId>,
     /// The rings of the picked parts, with every curve that they name.
     parts: Vec<Ring>,
+    /// The curves of names in `parts` that several curves share.
+    shared: FastSet<SketchEntityId>,
 }
 
 impl RingNames {
@@ -33,6 +36,7 @@ impl RingNames {
             named,
             omitted,
             parts: Vec::new(),
+            shared: FastSet::default(),
         }
     }
 
@@ -55,13 +59,14 @@ impl RingNames {
         let stream = native_stream(&scope.id)?;
         let (owner, names) = operand_names(scope).or_else(|| group_names(scope, selection))?;
         let highest = names.iter().copied().max()?;
+        let index = SketchCurveIndex::new(selection.paths.curve_identities);
         let mut named = Vec::new();
         let mut omitted = FastSet::default();
         for curve in selection.paths.curve_identities.iter().filter(|curve| {
             native_stream(&curve.id) == Some(stream) && curve.owner_reference == Some(owner)
         }) {
             let primary = curve.primary_id.get();
-            let id = neutral_sketch_curve_id(&sketch.id, primary, curve.secondary_id);
+            let id = index.entity_id(&sketch.id, curve);
             let entity = resolution
                 .profile_work
                 .find_entity(resolution.entities, &id)
@@ -76,23 +81,12 @@ impl RingNames {
             }
         }
         let stored = stored_regions(scope, selection).unwrap_or_default();
-        let parts = rings_of_parts(&stored)
-            .map(|ring| {
-                let entries = ring.entries.iter().map(|entry| {
-                    let (primary, secondary) = entry.identity();
-                    let use_ = SketchEntityUse {
-                        entity: neutral_sketch_curve_id(&sketch.id, primary, secondary),
-                        reversed: entry.reversed,
-                    };
-                    (use_, entry.piece)
-                });
-                entries.collect::<Ring>()
-            })
-            .collect();
+        let (parts, shared) = resolved_rings(&stored, &sketch.id, &index, (stream, owner));
         (!named.is_empty()).then_some(Self {
             named,
             omitted,
             parts,
+            shared,
         })
     }
 
@@ -103,7 +97,7 @@ impl RingNames {
         resolution: ScopedExtrudeProfileResolution<'_>,
     ) -> Option<NamedSides<'_>> {
         let mut parts = FastMap::<_, Vec<_>>::default();
-        let mut unread = FastSet::default();
+        let mut unread = self.shared.clone();
         for ring in &self.parts {
             let read = parts_of_ring(
                 ring,
@@ -112,7 +106,9 @@ impl RingNames {
                 resolution.profile_work,
             )?;
             for part in read.parts {
-                parts.entry(part.curve.clone()).or_default().push(part);
+                if !self.shared.contains(&part.curve) {
+                    parts.entry(part.curve.clone()).or_default().push(part);
+                }
             }
             unread.extend(read.unread);
         }
@@ -235,6 +231,40 @@ fn rings_of_parts(regions: &[StoredRegion]) -> impl Iterator<Item = &Loop> {
         };
         parts.iter().flatten()
     })
+}
+
+/// The rings of the picked parts with the curves that their entries name, and
+/// the curves of each name that several curves share. Such an entry does not
+/// show which of them it names.
+fn resolved_rings(
+    regions: &[StoredRegion],
+    sketch: &SketchId,
+    index: &SketchCurveIndex<'_>,
+    (stream, owner): (&str, u32),
+) -> (Vec<Ring>, FastSet<SketchEntityId>) {
+    let mut shared = FastSet::default();
+    let mut rings = Vec::new();
+    for ring in rings_of_parts(regions) {
+        let mut resolved = Ring::new();
+        for entry in &ring.entries {
+            let (primary, secondary) = entry.identity();
+            let name = CurveName::of_entry(stream, owner, primary, secondary);
+            let entity = if let Some(curve) = index.sole(name) {
+                index.entity_id(sketch, curve)
+            } else {
+                let curves = index.named(name);
+                shared.extend(curves.map(|curve| index.entity_id(sketch, curve)));
+                neutral_sketch_curve_id(sketch, primary, secondary)
+            };
+            let use_ = SketchEntityUse {
+                entity,
+                reversed: entry.reversed,
+            };
+            resolved.push((use_, entry.piece));
+        }
+        rings.push(resolved);
+    }
+    (rings, shared)
 }
 
 /// The owner of the curves and the primary identities that the rings name.
