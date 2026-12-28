@@ -363,9 +363,18 @@ fn nurbs_curve_surface_deviation(
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     range: [f64; 2],
 ) -> Result<Option<f64>, NurbsPcurveFailure> {
-    let Some(parameters) = nurbs_curve_sample_parameters(curve, range) else {
+    let Some(mut parameters) = nurbs_curve_sample_parameters(curve, range) else {
         return Ok(None);
     };
+    let count = parameters.len();
+    for index in 0..count.saturating_sub(1) {
+        if let Some(mid) =
+            cadmpeg_ir::math::interpolate(parameters[index], parameters[index + 1], 0.5)
+        {
+            parameters.push(mid.get());
+        }
+    }
+    parameters.sort_by(f64::total_cmp);
     let mut seed = None;
     let mut maximum = 0.0_f64;
     for parameter in parameters {
@@ -539,9 +548,14 @@ pub(crate) fn derive_nurbs_edge_pcurve(
         return Ok(NurbsPcurveResolution::OffSurface);
     };
     // A caller that measures the pcurve itself needs no foot of each sample.
-    if !measured && nurbs_curve_surface_deviation(ctx, surface, curve, range)?.is_none() {
-        return Ok(NurbsPcurveResolution::NoMatch);
-    }
+    let deviation = if measured {
+        0.0
+    } else {
+        let Some(deviation) = nurbs_curve_surface_deviation(ctx, surface, curve, range)? else {
+            return Ok(NurbsPcurveResolution::NoMatch);
+        };
+        deviation
+    };
     let isocurve = match nurbs_isocurve_pcurve(ctx, surface, curve)? {
         InverseResolution::Unique(geometry) => {
             if endpoints.reproduced_by(ctx, surface, &geometry)? {
@@ -559,7 +573,7 @@ pub(crate) fn derive_nurbs_edge_pcurve(
             match nurbs_degree_one_cache_pcurve(ctx, surface, curve, range)? {
                 Some((geometry, fit_tolerance)) => NurbsPcurveResolution::Cache {
                     geometry,
-                    fit_tolerance,
+                    fit_tolerance: fit_tolerance.max(deviation),
                 },
                 None => NurbsPcurveResolution::NoMatch,
             }

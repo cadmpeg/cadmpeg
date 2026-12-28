@@ -1163,37 +1163,6 @@ impl HoistedFoot {
                     (p.u, p.v)
                 }
             }
-            Self::Cone {
-                base,
-                axis,
-                reference,
-                transverse,
-                radius,
-                ratio,
-                init_tan,
-                ..
-            } => {
-                if let (Some(x), Some(y), Some(v)) = (
-                    plain_dot6(base, reference, point),
-                    plain_dot6(base, transverse, point),
-                    plain_dot6(base, axis, point),
-                ) {
-                    let local_radius = radius + v * init_tan;
-                    if local_radius == 0.0 {
-                        return None;
-                    }
-                    let angle = (y / (local_radius * ratio)).portable_atan2(x / local_radius);
-                    if angle.is_finite() {
-                        (angle, v)
-                    } else {
-                        return None;
-                    }
-                } else {
-                    let p =
-                        cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
-                    (p.u, p.v)
-                }
-            }
             Self::Sphere {
                 base,
                 axis,
@@ -1300,39 +1269,6 @@ impl HoistedFoot {
                         ),
                         combine2(-radius * sine, reference, radius * cosine, transverse),
                         axis,
-                    )
-                }
-                Self::Cone {
-                    base,
-                    axis,
-                    reference,
-                    transverse,
-                    radius,
-                    ratio,
-                    slope,
-                    ..
-                } => {
-                    let local = slope * v + radius;
-                    let (sine, cosine) = u.sin_cos();
-                    (
-                        base,
-                        combine3(
-                            local * cosine,
-                            reference,
-                            local * ratio * sine,
-                            transverse,
-                            v,
-                            axis,
-                        ),
-                        combine2(-local * sine, reference, local * ratio * cosine, transverse),
-                        combine3(
-                            slope * cosine,
-                            reference,
-                            slope * ratio * sine,
-                            transverse,
-                            1.0,
-                            axis,
-                        ),
                     )
                 }
                 Self::Sphere {

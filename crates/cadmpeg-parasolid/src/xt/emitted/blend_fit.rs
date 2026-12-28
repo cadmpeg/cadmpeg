@@ -1308,22 +1308,29 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 while let Some((end, depth)) = stack.pop() {
                     let start = *run.last()?;
                     let middle = start.0.midpoint(end.0);
-                    let Some(exact) = contact_s(middle) else {
+                    let rejected = (|| {
+                        let exact = contact_s(middle)?;
+                        let err = hermite_spine_point(&[start, end], middle)?.distance(exact);
+                        if err <= SPINE_CACHE_TOLERANCE_MM
+                            || (depth >= MAX_SPINE_CACHE_DEPTH && err <= SPINE_CACHE_LIMIT_MM)
+                        {
+                            run.push(end);
+                        } else if depth >= MAX_SPINE_CACHE_DEPTH {
+                            return None;
+                        } else {
+                            let mid_node = node(middle)?;
+                            stack.push((end, depth + 1));
+                            stack.push((mid_node, depth + 1));
+                        }
+                        Some(())
+                    })()
+                    .is_none();
+                    if rejected {
+                        if run.len() > 1 {
+                            runs.push(std::mem::take(&mut run));
+                        }
+                        run.clear();
                         break;
-                    };
-                    let err = hermite_spine_point(&[start, end], middle)?.distance(exact);
-                    if err <= SPINE_CACHE_TOLERANCE_MM
-                        || (depth >= MAX_SPINE_CACHE_DEPTH && err <= SPINE_CACHE_LIMIT_MM)
-                    {
-                        run.push(end);
-                    } else if depth >= MAX_SPINE_CACHE_DEPTH {
-                        break;
-                    } else {
-                        let Some(mid_node) = node(middle) else {
-                            break;
-                        };
-                        stack.push((end, depth + 1));
-                        stack.push((mid_node, depth + 1));
                     }
                 }
             }
@@ -4401,30 +4408,18 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        // A sharp degree-1 ridge surface whose contact point jumps across x = 3.0
-        // (irrational position inside the [0, 10] spine interval) so binary
-        // subdivision hits MAX_SPINE_CACHE_DEPTH with error far above 1e-5 mm.
-        let ridge = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-            cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 3.0, 10.0, 10.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                    vec![
-                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0)],
-                        vec![Point3::new(3.0, 0.0, 0.0), Point3::new(3.0, 10.0, 0.0)],
-                        vec![Point3::new(10.0, 0.0, 5.0), Point3::new(10.0, 10.0, 5.0)],
-                    ],
-                    None,
-                ),
-                false,
+        // A ball of radius 2.0 rolling inside a cylinder of radius 2.000001
+        // keeps every center within 1e-6 mm of the cylinder axis (well under
+        // SPINE_CACHE_LIMIT_MM = 1e-5 mm), so exact_spine succeeds in one run.
+        // As the straight spine sweeps past x = 0 (at non-dyadic s = 0.3) at
+        // y = 1e-4, the contact point swings across the cylinder by ~4.0 mm,
+        // so exact_track hits MAX_SPINE_CACHE_DEPTH with error far above 1e-5 mm.
+        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                2.0 + 1.0e-6,
             )
             .unwrap(),
         ));
@@ -4432,8 +4427,11 @@ mod tests {
         let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                 1,
-                vec![0.0, 0.0, 10.0, 10.0],
-                vec![Point3::new(0.0, 2.0, 2.0), Point3::new(10.0, 2.0, 2.0)],
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![
+                    Point3::new(-0.3, 1.0e-4, 2.0),
+                    Point3::new(0.7, 1.0e-4, 2.0),
+                ],
                 None,
                 false,
             )
@@ -4443,34 +4441,37 @@ mod tests {
         let geometry = super::BlendGeometry::new(
             &ctx,
             &spine,
-            [vec![Side::Surface(&ridge)], vec![Side::Surface(&floor)]],
+            [vec![Side::Surface(&cylinder)], vec![Side::Surface(&floor)]],
             2.0,
             &solved_spines,
         )
         .unwrap();
         let spine_cache = geometry.exact_spine([0, 0]).expect("exact spine");
-        let track = geometry.exact_track([0, 0], 0);
-        if let Some(track) = track {
-            let mut max_err = 0.0_f64;
-            for run in &track.runs {
-                for pair in run.nodes.windows(2) {
-                    let mid = pair[0].0.midpoint(pair[1].0);
-                    let (Some(approx), Some(center)) = (
-                        super::hermite_spine_point(pair, mid),
-                        spine_cache.point(mid),
-                    ) else {
-                        continue;
-                    };
-                    if let Some((exact, _)) = geometry.side_normal(&geometry.sides[0][0], center) {
-                        max_err = max_err.max(approx.distance(exact));
-                    }
+        assert_eq!(spine_cache.runs.len(), 1, "exact_spine should stay intact");
+        let track = geometry.exact_track([0, 0], 0).expect("exact track");
+        assert!(
+            track.runs.len() >= 2,
+            "exact_track must split and flush the run when rejecting a piece at MAX_SPINE_CACHE_DEPTH"
+        );
+        let mut max_err = 0.0_f64;
+        for run in &track.runs {
+            for pair in run.nodes.windows(2) {
+                let mid = pair[0].0.midpoint(pair[1].0);
+                let (Some(approx), Some(center)) = (
+                    super::hermite_spine_point(pair, mid),
+                    spine_cache.point(mid),
+                ) else {
+                    continue;
+                };
+                if let Some((exact, _)) = geometry.side_normal(&geometry.sides[0][0], center) {
+                    max_err = max_err.max(approx.distance(exact));
                 }
             }
-            assert!(
-                max_err <= super::SPINE_CACHE_LIMIT_MM,
-                "exact_track accepted piece with error {max_err} mm > SPINE_CACHE_LIMIT_MM ({})",
-                super::SPINE_CACHE_LIMIT_MM
-            );
         }
+        assert!(
+            max_err <= super::SPINE_CACHE_LIMIT_MM,
+            "exact_track accepted piece with error {max_err} mm > SPINE_CACHE_LIMIT_MM ({})",
+            super::SPINE_CACHE_LIMIT_MM
+        );
     }
 }

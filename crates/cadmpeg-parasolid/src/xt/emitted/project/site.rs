@@ -3513,10 +3513,7 @@ impl<'a> RollingIndex<'a> {
                         if let Some(patch) = sweep_patches.get(surface_id) {
                             key.add([1].into_iter())?;
                             key.surface(patch)?;
-                        } else if let Some((base, distance)) = self.offset_lineage(surface_id) {
-                            key.add([2].into_iter())?;
-                            key.surface_geometry(base)?;
-                            key.numbers(&[distance])?;
+                        } else if self.hash_offset_lineage(key, surface_id)? {
                         } else {
                             key.add([0].into_iter())?;
                             let surface_edges = static_ctx.surface_edges(faces);
@@ -3545,18 +3542,202 @@ impl<'a> RollingIndex<'a> {
         Some(())
     }
 
-    fn non_blend_procedural_inputs(
+    fn hash_offset_lineage(
         &self,
         key: &mut CompactInputKey,
         surface_id: &cadmpeg_ir::ids::SurfaceId,
+    ) -> Option<bool> {
+        let Some((base, distance)) = self.offset_lineage(surface_id) else {
+            return Some(false);
+        };
+        key.add([2].into_iter())?;
+        key.surface_geometry(base)?;
+        key.numbers(&[distance])?;
+        Some(true)
+    }
+
+    fn walk_surface_side<'s>(
+        &self,
+        key: &mut CompactInputKey,
+        surface_id: &cadmpeg_ir::ids::SurfaceId,
+        depth: usize,
+        policy: SideWalkPolicy<'_, 's>,
     ) -> Option<()> {
-        if let Some((base, distance)) = self.offset_lineage(surface_id) {
-            key.add([2].into_iter())?;
-            key.surface_geometry(base)?;
-            key.numbers(&[distance])
-        } else {
-            key.add([0].into_iter())
+        use cadmpeg_ir::geometry::SurfaceGeometry;
+        let allow_uncached = match policy {
+            SideWalkPolicy::Face { .. } => true,
+            SideWalkPolicy::Fit {
+                allow_uncached_non_blend,
+                ..
+            } => allow_uncached_non_blend,
+        };
+        match self.surfaces.get(surface_id) {
+            None => match policy {
+                SideWalkPolicy::Face { .. } => key.add([0].into_iter()),
+                SideWalkPolicy::Fit { .. } => None,
+            },
+            Some(SurfaceGeometry::Solved(solved)) => {
+                key.add([1].into_iter())?;
+                key.surface(solved)
+            }
+            Some(SurfaceGeometry::Procedural {
+                construction,
+                cache,
+            }) => {
+                if !self.blends.contains_key(construction) {
+                    return match cache {
+                        Some(cache) => {
+                            key.add([2, 1].into_iter())?;
+                            key.surface(cache)
+                        }
+                        None if allow_uncached => {
+                            key.add([2].into_iter())?;
+                            if !self.hash_offset_lineage(key, surface_id)? {
+                                key.add([0].into_iter())?;
+                            }
+                            Some(())
+                        }
+                        None => None,
+                    };
+                }
+                key.add([2, u64::from(cache.is_some()), 1].into_iter())?;
+                if let Some(cache) = cache {
+                    key.surface(cache)?;
+                }
+                self.walk_blend_inputs(key, construction, depth, policy)
+            }
         }
+    }
+
+    fn walk_blend_inputs<'s>(
+        &self,
+        key: &mut CompactInputKey,
+        id: &cadmpeg_ir::ids::ProceduralSurfaceId,
+        depth: usize,
+        policy: SideWalkPolicy<'_, 's>,
+    ) -> Option<()> {
+        use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
+        if depth > MAX_BLEND_NESTING {
+            return None;
+        }
+        let blend = self.blends.get(id)?;
+        let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
+            return None;
+        };
+        if signed_radius.magnitude().get() == 0.0 {
+            let allow_zero = match policy {
+                SideWalkPolicy::Face {
+                    allow_zero_radius_pair,
+                    ..
+                }
+                | SideWalkPolicy::Fit {
+                    allow_zero_radius_pair,
+                    ..
+                } => allow_zero_radius_pair,
+            };
+            if !allow_zero {
+                return None;
+            }
+            if let Some([first, second]) = self.solved_support_pair(id) {
+                key.add([3].into_iter())?;
+                key.surface_geometry(first)?;
+                return key.surface_geometry(second);
+            }
+            key.add([4].into_iter())?;
+            let child_policy = match policy {
+                SideWalkPolicy::Face {
+                    surface_edges,
+                    face_edges,
+                    ..
+                } => SideWalkPolicy::Face {
+                    surface_edges,
+                    face_edges,
+                    allow_adjacent: false,
+                    allow_zero_radius_pair: false,
+                },
+                SideWalkPolicy::Fit {
+                    allow_uncached_non_blend,
+                    ..
+                } => SideWalkPolicy::Fit {
+                    allow_zero_radius_pair: false,
+                    allow_uncached_non_blend,
+                },
+            };
+            for support in blend.supports() {
+                let Some(support) = support.as_ref() else {
+                    key.add([0].into_iter())?;
+                    continue;
+                };
+                key.add([1].into_iter())?;
+                if let SideWalkPolicy::Face {
+                    surface_edges,
+                    face_edges,
+                    allow_adjacent: true,
+                    ..
+                } = policy
+                {
+                    let is_adj = surface_edges
+                        .get(&support.surface)
+                        .is_some_and(|edges| !edges.is_disjoint(face_edges));
+                    key.add([u64::from(is_adj)].into_iter())?;
+                }
+                self.walk_surface_side(key, &support.surface, depth, child_policy)?;
+            }
+            return Some(());
+        }
+        key.add([7].into_iter())?;
+        key.numbers(&[signed_radius.get()])?;
+        match policy {
+            SideWalkPolicy::Face { .. } => {
+                let Some(spine) = self
+                    .nested_spines
+                    .get(id)
+                    .filter(|spine| spine.solved().is_some())
+                else {
+                    return key.add([0].into_iter());
+                };
+                key.add([1].into_iter())?;
+                key.curve(spine)?;
+            }
+            SideWalkPolicy::Fit { .. } => {
+                let Some(spine) = self.spines.get(id) else {
+                    return key.add([8].into_iter());
+                };
+                key.curve(spine)?;
+                let Some(nested) = self.nested_spines.get(id) else {
+                    return key.add([9].into_iter());
+                };
+                if std::ptr::eq(spine.as_ref(), nested.as_ref()) {
+                    key.add([0].into_iter())?;
+                } else {
+                    key.add([1].into_iter())?;
+                    key.curve(nested)?;
+                }
+            }
+        }
+        let child_policy = match policy {
+            SideWalkPolicy::Face {
+                surface_edges,
+                face_edges,
+                allow_zero_radius_pair,
+                ..
+            } => SideWalkPolicy::Face {
+                surface_edges,
+                face_edges,
+                allow_adjacent: false,
+                allow_zero_radius_pair,
+            },
+            SideWalkPolicy::Fit { .. } => policy,
+        };
+        for support in blend.supports() {
+            let Some(support) = support.as_ref() else {
+                key.add([0].into_iter())?;
+                continue;
+            };
+            key.add([1].into_iter())?;
+            self.walk_surface_side(key, &support.surface, depth + 1, child_policy)?;
+        }
+        Some(())
     }
 
     fn face_rolling_side_inputs<'s>(
@@ -3571,91 +3752,13 @@ impl<'a> RollingIndex<'a> {
         >,
         face_edges: &HashSet<&'s cadmpeg_ir::ids::EdgeId>,
     ) -> Option<()> {
-        use cadmpeg_ir::geometry::{blends::BlendRadiusLaw, SurfaceGeometry};
-        match self.surfaces.get(surface_id) {
-            None => key.add([0].into_iter()),
-            Some(SurfaceGeometry::Solved(solved)) => {
-                key.add([1].into_iter())?;
-                key.surface(solved)
-            }
-            Some(SurfaceGeometry::Procedural {
-                construction,
-                cache,
-            }) => {
-                key.add([2, u64::from(cache.is_some())].into_iter())?;
-                if let Some(cache) = cache {
-                    key.surface(cache)?;
-                }
-                if depth > MAX_BLEND_NESTING {
-                    return key.add([3].into_iter());
-                }
-                let Some(blend) = self.blends.get(construction) else {
-                    key.add([4].into_iter())?;
-                    return self.non_blend_procedural_inputs(key, surface_id);
-                };
-                let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
-                    return key.add([5].into_iter());
-                };
-                if signed_radius.magnitude().get() == 0.0 {
-                    key.add([6].into_iter())?;
-                    if let Some([first, second]) = self.solved_support_pair(construction) {
-                        key.add([2].into_iter())?;
-                        key.surface_geometry(first)?;
-                        return key.surface_geometry(second);
-                    }
-                    key.add([3].into_iter())?;
-                    for support in blend.supports() {
-                        let Some(support) = support.as_ref() else {
-                            key.add([0].into_iter())?;
-                            continue;
-                        };
-                        key.add([1].into_iter())?;
-                        if allow_adjacent {
-                            let is_adj = surface_edges
-                                .get(&support.surface)
-                                .is_some_and(|edges| !edges.is_disjoint(face_edges));
-                            key.add([u64::from(is_adj)].into_iter())?;
-                        }
-                        self.face_rolling_side_inputs(
-                            key,
-                            &support.surface,
-                            depth,
-                            false,
-                            surface_edges,
-                            face_edges,
-                        )?;
-                    }
-                    return Some(());
-                }
-                key.add([7].into_iter())?;
-                key.numbers(&[signed_radius.get()])?;
-                let Some(spine) = self
-                    .nested_spines
-                    .get(construction)
-                    .filter(|spine| spine.solved().is_some())
-                else {
-                    return key.add([0].into_iter());
-                };
-                key.add([1].into_iter())?;
-                key.curve(spine)?;
-                for support in blend.supports() {
-                    let Some(support) = support.as_ref() else {
-                        key.add([0].into_iter())?;
-                        continue;
-                    };
-                    key.add([1].into_iter())?;
-                    self.face_rolling_side_inputs(
-                        key,
-                        &support.surface,
-                        depth + 1,
-                        false,
-                        surface_edges,
-                        face_edges,
-                    )?;
-                }
-                Some(())
-            }
-        }
+        let policy = SideWalkPolicy::Face {
+            surface_edges,
+            face_edges,
+            allow_adjacent,
+            allow_zero_radius_pair: true,
+        };
+        self.walk_surface_side(key, surface_id, depth, policy)
     }
 
     fn blend_inputs(
@@ -3666,121 +3769,11 @@ impl<'a> RollingIndex<'a> {
         allow_zero_radius_pair: bool,
         allow_uncached_non_blend: bool,
     ) -> Option<()> {
-        use cadmpeg_ir::geometry::{blends::BlendRadiusLaw, SurfaceGeometry};
-        if depth > MAX_BLEND_NESTING {
-            return None;
-        }
-        let blend = self.blends.get(id)?;
-        let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
-            return None;
+        let policy = SideWalkPolicy::Fit {
+            allow_zero_radius_pair,
+            allow_uncached_non_blend,
         };
-        if signed_radius.get() == 0.0 {
-            if !allow_zero_radius_pair {
-                return None;
-            }
-            if let Some([first, second]) = self.solved_support_pair(id) {
-                key.add([3].into_iter())?;
-                key.surface_geometry(first)?;
-                key.surface_geometry(second)?;
-                return Some(());
-            }
-            key.add([4].into_iter())?;
-            for support in blend.supports() {
-                let Some(support) = support.as_ref() else {
-                    key.add([0].into_iter())?;
-                    return Some(());
-                };
-                match self.surfaces.get(&support.surface) {
-                    Some(SurfaceGeometry::Solved(solved)) => {
-                        key.add([1].into_iter())?;
-                        key.surface(solved)?;
-                    }
-                    Some(SurfaceGeometry::Procedural {
-                        construction,
-                        cache,
-                    }) => {
-                        key.add([2, u64::from(cache.is_some())].into_iter())?;
-                        if let Some(cache) = cache {
-                            key.surface(cache)?;
-                        }
-                        if self.blends.contains_key(construction) {
-                            key.add([1].into_iter())?;
-                            self.blend_inputs(
-                                key,
-                                construction,
-                                depth,
-                                false,
-                                allow_uncached_non_blend,
-                            )?;
-                        } else {
-                            self.non_blend_procedural_inputs(key, &support.surface)?;
-                        }
-                    }
-                    None => key.add([0].into_iter())?,
-                }
-            }
-            return Some(());
-        }
-        key.numbers(&[signed_radius.get()])?;
-        let Some(spine) = self.spines.get(id) else {
-            key.add([8].into_iter())?;
-            return Some(());
-        };
-        key.curve(spine)?;
-        let Some(nested) = self.nested_spines.get(id) else {
-            key.add([9].into_iter())?;
-            return Some(());
-        };
-        if std::ptr::eq(spine.as_ref(), nested.as_ref()) {
-            key.add([0].into_iter())?;
-        } else {
-            key.add([1].into_iter())?;
-            key.curve(nested)?;
-        }
-        for support in blend.supports() {
-            let Some(support) = support.as_ref() else {
-                key.add([10].into_iter())?;
-                return Some(());
-            };
-            let surface = &support.surface;
-            match self.surfaces.get(surface)? {
-                SurfaceGeometry::Solved(solved) => {
-                    key.add([0].into_iter())?;
-                    key.surface(solved)?;
-                }
-                SurfaceGeometry::Procedural {
-                    construction,
-                    cache,
-                } => {
-                    if !self.blends.contains_key(construction) {
-                        match cache {
-                            Some(cache) => {
-                                key.add([2, 1].into_iter())?;
-                                key.surface(cache)?;
-                            }
-                            None if allow_uncached_non_blend => {
-                                key.add([2].into_iter())?;
-                                self.non_blend_procedural_inputs(key, surface)?;
-                            }
-                            None => return None,
-                        }
-                        continue;
-                    }
-                    key.add([1, u64::from(cache.is_some())].into_iter())?;
-                    if let Some(cache) = cache {
-                        key.surface(cache)?;
-                    }
-                    self.blend_inputs(
-                        key,
-                        construction,
-                        depth + 1,
-                        allow_zero_radius_pair,
-                        allow_uncached_non_blend,
-                    )?;
-                }
-            }
-        }
-        Some(())
+        self.walk_blend_inputs(key, id, depth, policy)
     }
 
     fn with_stored_spines(mut self, stored: &'a StoredSpineCharts) -> Self {
@@ -3792,6 +3785,22 @@ impl<'a> RollingIndex<'a> {
         }
         self
     }
+}
+
+/// Selects the key-shape options for [`RollingIndex::walk_blend_inputs`].
+#[derive(Clone, Copy)]
+enum SideWalkPolicy<'a, 's> {
+    Face {
+        surface_edges:
+            &'a HashMap<&'s cadmpeg_ir::ids::SurfaceId, HashSet<&'s cadmpeg_ir::ids::EdgeId>>,
+        face_edges: &'a HashSet<&'s cadmpeg_ir::ids::EdgeId>,
+        allow_adjacent: bool,
+        allow_zero_radius_pair: bool,
+    },
+    Fit {
+        allow_zero_radius_pair: bool,
+        allow_uncached_non_blend: bool,
+    },
 }
 
 pub(super) struct RollingSides<'a, 'ctx> {
@@ -4159,21 +4168,28 @@ pub fn derive_boundary_geometry(
     Ok(out)
 }
 
+enum StageMode {
+    /// Leave ranges untouched, drop malformed ranges, and extend `coedge.pcurves`.
+    Append,
+    /// Reverse ranges on reversed coedges, return `Malformed` on invalid ranges,
+    /// and replace `coedge.pcurves`.
+    ReplaceReversed,
+}
+
 fn stage_derived_pcurves(
     pcurves: &mut Vec<super::Pcurve>,
     coedges: &mut [cadmpeg_ir::topology::Coedge],
     annotations: &mut AnnotationBuilder,
     hooks: &mut dyn super::EdgeAdmission,
     items: Vec<(usize, super::Pcurve, Option<[f64; 2]>)>,
-    replace: bool,
-    orient_reversed: bool,
+    mode: StageMode,
 ) -> Result<(), CodecError> {
     if items.is_empty() {
         return Ok(());
     }
     let mut uses = Vec::with_capacity(items.len());
     for (index, pcurve, range) in items {
-        let against = orient_reversed
+        let against = matches!(mode, StageMode::ReplaceReversed)
             && coedges
                 .get(index)
                 .is_some_and(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Reversed);
@@ -4183,10 +4199,9 @@ fn stage_derived_pcurves(
                 cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(ordered)
             })
             .transpose();
-        let parameter_range = if orient_reversed {
-            parameter_range.map_err(CodecError::malformed)?
-        } else {
-            parameter_range.ok().flatten()
+        let parameter_range = match mode {
+            StageMode::ReplaceReversed => parameter_range.map_err(CodecError::malformed)?,
+            StageMode::Append => parameter_range.ok().flatten(),
         };
         uses.push(super::stage_derived_pcurve_arenas(
             pcurves,
@@ -4199,10 +4214,9 @@ fn stage_derived_pcurves(
     }
     for use_ in uses {
         if let Some(coedge) = coedges.get_mut(use_.coedge) {
-            if replace {
-                coedge.pcurves = use_.uses;
-            } else {
-                coedge.pcurves.extend(use_.uses);
+            match mode {
+                StageMode::ReplaceReversed => coedge.pcurves = use_.uses,
+                StageMode::Append => coedge.pcurves.extend(use_.uses),
             }
         }
     }
@@ -4216,7 +4230,14 @@ fn stage_derived_uses(
     hooks: &mut dyn super::EdgeAdmission,
     derived: Vec<(usize, super::Pcurve, Option<[f64; 2]>)>,
 ) -> Result<(), CodecError> {
-    stage_derived_pcurves(pcurves, coedges, annotations, hooks, derived, false, false)
+    stage_derived_pcurves(
+        pcurves,
+        coedges,
+        annotations,
+        hooks,
+        derived,
+        StageMode::Append,
+    )
 }
 
 fn stage_nurbs_derived(
@@ -4236,7 +4257,14 @@ fn stage_nurbs_derived(
             (record.coedge, record.pcurve, range)
         })
         .collect();
-    stage_derived_pcurves(pcurves, coedges, annotations, hooks, items, true, true)
+    stage_derived_pcurves(
+        pcurves,
+        coedges,
+        annotations,
+        hooks,
+        items,
+        StageMode::ReplaceReversed,
+    )
 }
 
 /// Clear each intersection support-side pcurve whose endpoint images miss
