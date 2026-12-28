@@ -1335,7 +1335,7 @@ pub(crate) fn admit_weight(
     index: usize,
     weight: f64,
 ) -> Result<NonZeroReal, NurbsError> {
-    weight.admit(field, index)
+    WeightValue::admit(weight, field, index)
 }
 
 fn require_finite_scalars(prefix: &str, values: &[f64]) -> Result<(), NurbsError> {
@@ -1818,7 +1818,16 @@ pub trait MaybeJsonSchema {}
 impl<T> MaybeJsonSchema for T {}
 
 /// Space-specific contract for a unified [`SplineCurve`].
-pub trait CurvePole: PoleSpace + PoleValue<Self> + std::fmt::Debug + PartialEq + 'static {
+pub trait CurvePole:
+    PoleSpace
+    + PoleValue<Self>
+    + std::fmt::Debug
+    + PartialEq
+    + Serialize
+    + crate::structural_order::StructuralOrd
+    + crate::one_zero::OneZero
+    + 'static
+{
     /// Raw coordinate type used on the wire.
     type Raw: PoleSpace + PoleValue<Self> + Serialize + MaybeJsonSchema;
     /// Name used in `Debug` and JSON Schema.
@@ -2192,6 +2201,7 @@ where
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "P: ::serde::de::DeserializeOwned"))]
 struct SplineWire<P> {
     degree: u32,
     knots: Vec<f64>,
@@ -2201,8 +2211,7 @@ struct SplineWire<P> {
 
 impl<'de, P: CurvePole> Deserialize<'de> for SplineCurve<P>
 where
-    P: Serialize + crate::structural_order::StructuralOrd,
-    P::Raw: Deserialize<'de>,
+    P::Raw: ::serde::de::DeserializeOwned,
 {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where

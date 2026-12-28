@@ -87,7 +87,7 @@ macro_rules! dispatch_legacy_cache {
         optional: [$($opt:ident),* $(,)?];
         inline: [$($inline:ident),* $(,)?];
         write_none: [$($wf_pat:pat),* $(,)?];
-        read_only: [$($ro_pat:pat => $ro_expr:expr),* $(,)?];
+        read_only: [$($ro_variant:ident { $ro_field:ident, .. } => $ro_expr:expr),* $(,)?];
         none: [$($none:pat),* $(,)?];
     ) => {
         /// Solved-cache fit contract this construction states outside a
@@ -98,7 +98,7 @@ macro_rules! dispatch_legacy_cache {
                 $(Self::$direct(payload) => payload.legacy_cache(),)*
                 $(Self::$opt(payload) => payload.legacy_cache(),)*
                 $(Self::$inline { cache, .. } => *cache,)*
-                $($ro_pat => $ro_expr,)*
+                $(Self::$ro_variant { $ro_field, .. } => $ro_expr,)*
                 $($none => None,)*
             }
         }
@@ -109,7 +109,7 @@ macro_rules! dispatch_legacy_cache {
                 $(Self::$opt(payload) => payload.legacy_cache_slot_mut(),)*
                 $($wf_pat => None,)*
                 $(Self::$inline { cache, .. } => Some(cache),)*
-                $($ro_pat => None,)*
+                $(Self::$ro_variant { .. } => None,)*
                 $($none => None,)*
             }
         }

@@ -60,11 +60,25 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
         .map(|p| p.name.as_str())
         .collect();
 
+    let raw_args = format_args(params.iter().map(|p| p.raw.as_str()));
+    let admitted_args = format_args(params.iter().map(|p| p.admitted.as_str()));
+    let raw_turbofish = if raw_args.is_empty() {
+        String::new()
+    } else {
+        format!("::{raw_args}")
+    };
+    let admitted_turbofish = if admitted_args.is_empty() {
+        String::new()
+    } else {
+        format!("::{admitted_args}")
+    };
+
     let (admit_body, raw_body) = if is_enum {
         let mut admit_arms = Vec::new();
         let mut raw_arms = Vec::new();
         for part in split(&inside, false) {
-            let (admit_arm, raw_arm) = enum_variant(&name, part, &kept)?;
+            let (admit_arm, raw_arm) =
+                enum_variant(&name, &admitted_turbofish, &raw_turbofish, part, &kept)?;
             admit_arms.push(admit_arm);
             raw_arms.push(raw_arm);
         }
@@ -99,10 +113,10 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
             .collect();
         (
             format!(
-                "::core::option::Option::Some({name} {{ {} }})",
+                "::core::option::Option::Some({name}{admitted_turbofish} {{ {} }})",
                 admit_fields.join(" ")
             ),
-            format!("{name} {{ {} }}", raw_fields.join(" ")),
+            format!("{name}{raw_turbofish} {{ {} }}", raw_fields.join(" ")),
         )
     };
 
@@ -124,18 +138,6 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
     } else {
         format!("<{}>", impl_params.join(", "))
     };
-    let raw_args = format_args(params.iter().map(|p| p.raw.as_str()));
-    let admitted_args = format_args(params.iter().map(|p| p.admitted.as_str()));
-    let impl_raw_params: Vec<String> = params
-        .iter()
-        .filter(|p| !p.is_lane)
-        .map(|p| p.declaration.clone())
-        .collect();
-    let impl_raw_header = if impl_raw_params.is_empty() {
-        String::new()
-    } else {
-        format!("<{}>", impl_raw_params.join(", "))
-    };
 
     Ok(format!(
         r"
@@ -153,7 +155,7 @@ impl{impl_header} crate::geometry::lanes::LaneValue for {name}{raw_args} {{
 }}
 
 #[automatically_derived]
-impl{impl_raw_header} {name}{raw_args} {{
+impl{impl_header} {name}{raw_args} {{
     #[allow(dead_code)]
     pub(crate) fn admit(self) -> ::core::option::Option<{name}{admitted_args}> {{
         crate::geometry::lanes::LaneValue::admit_lane(self)
@@ -280,6 +282,8 @@ fn struct_fields(
 
 fn enum_variant(
     owner: &str,
+    admitted_turbofish: &str,
+    raw_turbofish: &str,
     tokens: &[TokenTree],
     kept: &[&str],
 ) -> Result<(String, String), String> {
@@ -291,8 +295,8 @@ fn enum_variant(
     let name = name.to_string();
     let Some(TokenTree::Group(group)) = tokens.get(at + 1) else {
         return Ok((
-            format!("Self::{name} => {owner}::{name},"),
-            format!("Self::{name} => {owner}::{name},"),
+            format!("Self::{name} => {owner}{admitted_turbofish}::{name},"),
+            format!("Self::{name} => {owner}{raw_turbofish}::{name},"),
         ));
     };
     let inside: Vec<TokenTree> = group.stream().into_iter().collect();
@@ -336,8 +340,8 @@ fn enum_variant(
             .collect::<Vec<_>>()
             .join(", ");
         return Ok((
-            format!("Self::{name}({pat}) => {owner}::{name}({admit_vals}),"),
-            format!("Self::{name}({pat}) => {owner}::{name}({raw_vals}),"),
+            format!("Self::{name}({pat}) => {owner}{admitted_turbofish}::{name}({admit_vals}),"),
+            format!("Self::{name}({pat}) => {owner}{raw_turbofish}::{name}({raw_vals}),"),
         ));
     }
     let fields = struct_fields(owner, &inside, kept)?;
@@ -369,7 +373,9 @@ fn enum_variant(
         .collect::<Vec<_>>()
         .join(" ");
     Ok((
-        format!("Self::{name} {{ {pat} }} => {owner}::{name} {{ {admit_vals} }},"),
-        format!("Self::{name} {{ {pat} }} => {owner}::{name} {{ {raw_vals} }},"),
+        format!(
+            "Self::{name} {{ {pat} }} => {owner}{admitted_turbofish}::{name} {{ {admit_vals} }},"
+        ),
+        format!("Self::{name} {{ {pat} }} => {owner}{raw_turbofish}::{name} {{ {raw_vals} }},"),
     ))
 }

@@ -152,7 +152,7 @@ impl ProceduralCurveDefinition {
         optional: [Spring, SurfaceOffset];
         inline: [Exact, Law, Intersection, TolerantIntersection, Unknown];
         write_none: [Self::Intersection { asm: Some(IntersectionAsm::CacheFirst(_)), .. }];
-        read_only: [Self::SurfaceCurve { fit_tolerance, .. } => fit_tolerance.map(LegacyCache::new)];
+        read_only: [SurfaceCurve { fit_tolerance, .. } => fit_tolerance.map(LegacyCache::new)];
         none: [Self::Deformable(_) | Self::Offset(_) | Self::Replica { .. } | Self::BlendSpine { .. }];
     );
 

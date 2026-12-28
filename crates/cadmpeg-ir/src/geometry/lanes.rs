@@ -123,13 +123,17 @@ pass_through!(
     VariableBlendRenderMode,
     VariableBlendSupportKind,
     VariableBlendSurfaceSubtype,
+    cadmpeg_core::text::NonBlankString,
 );
 
 impl<T: LaneValue> LaneValue for Option<T> {
     type Admitted = Option<T::Admitted>;
 
     fn admit_lane(self) -> Option<Self::Admitted> {
-        self.map(LaneValue::admit_lane).transpose()
+        match self {
+            Some(value) => Some(Some(value.admit_lane()?)),
+            None => Some(None),
+        }
     }
 
     fn to_raw_lane(admitted: &Self::Admitted) -> Self {
