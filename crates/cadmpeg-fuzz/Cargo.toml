@@ -24,7 +24,7 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "dwf", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "idf", "idx", "openscad", "u3d", "vda", "svg", "nwd", "fbx", "cocreate", "ckd", "kompas", "xt", "3dxml", "jt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "dwf", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "idf", "idx", "openscad", "u3d", "vda", "svg", "nwd", "fbx", "cocreate", "ckd", "kompas", "c3d", "topsolid", "xt", "3dxml", "jt",
   "onshape",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "cgr", "xt", "3dxml", "jt",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "brep", "qif", "brlcad", "xt", "3dxml", "jt",
@@ -61,6 +61,10 @@ nwd = ["dep:cadmpeg-codec-nwd"]
 ckd = ["dep:cadmpeg-codec-ckd"]
 
 kompas = ["dep:cadmpeg-codec-kompas"]
+
+c3d = ["dep:cadmpeg-codec-c3d"]
+
+topsolid = ["dep:cadmpeg-codec-topsolid"]
 zw3d = ["dep:cadmpeg-codec-zw3d"]
 plasticity = ["dep:cadmpeg-codec-plasticity"]
 dgn = ["dep:cadmpeg-codec-dgn"]
@@ -130,6 +134,10 @@ cadmpeg-codec-nwd = { path = "../cadmpeg-codec-nwd", optional = true }
 cadmpeg-codec-ckd = { path = "../cadmpeg-codec-ckd", optional = true }
 
 cadmpeg-codec-kompas = { path = "../cadmpeg-codec-kompas", optional = true }
+
+cadmpeg-codec-c3d = { path = "../cadmpeg-codec-c3d", optional = true }
+
+cadmpeg-codec-topsolid = { path = "../cadmpeg-codec-topsolid", optional = true }
 cadmpeg-codec-zw3d = { path = "../cadmpeg-codec-zw3d", optional = true }
 cadmpeg-codec-plasticity = { path = "../cadmpeg-codec-plasticity", optional = true }
 cadmpeg-codec-dgn = { path = "../cadmpeg-codec-dgn", optional = true }
@@ -1322,3 +1330,19 @@ test = false
 doc = false
 bench = false
 required-features = ["kompas"]
+
+[[bin]]
+name = "c3d_codec"
+path = "fuzz_targets/c3d_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["c3d"]
+
+[[bin]]
+name = "topsolid_codec"
+path = "fuzz_targets/topsolid_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["topsolid"]

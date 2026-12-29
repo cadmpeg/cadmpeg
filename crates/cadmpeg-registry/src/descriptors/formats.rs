@@ -19,6 +19,10 @@ reader!(
 reader!(BRLCAD, cadmpeg_ir::format_id!("brlcad"), &["g"], || {
     Box::new(cadmpeg_codec_brlcad::BrlcadCodec)
 });
+#[cfg(feature = "c3d")]
+reader!(C3D, cadmpeg_ir::format_id!("c3d"), &["c3d"], || Box::new(
+    cadmpeg_codec_c3d::C3dCodec
+));
 #[cfg(feature = "catia")]
 reader!(
     CATIA,
@@ -262,6 +266,13 @@ reader!(
 reader!(SVG, cadmpeg_ir::format_id!("svg"), &["svg"], || Box::new(
     cadmpeg_codec_svg::SvgCodec
 ));
+#[cfg(feature = "topsolid")]
+reader!(
+    TOPSOLID,
+    cadmpeg_ir::format_id!("topsolid"),
+    &["topprt", "topasm", "top"],
+    || Box::new(cadmpeg_codec_topsolid::TopSolidCodec)
+);
 #[cfg(feature = "u3d")]
 reader!(U3D, cadmpeg_ir::format_id!("u3d"), &["u3d", "pdf"], || {
     Box::new(cadmpeg_codec_u3d::U3dCodec)
@@ -310,6 +321,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &super::BREP,
     #[cfg(feature = "brlcad")]
     &BRLCAD,
+    #[cfg(feature = "c3d")]
+    &C3D,
     #[cfg(feature = "catia")]
     &CATIA,
     #[cfg(feature = "catiav4")]
@@ -396,6 +409,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &super::STEP,
     #[cfg(feature = "svg")]
     &SVG,
+    #[cfg(feature = "topsolid")]
+    &TOPSOLID,
     #[cfg(feature = "u3d")]
     &U3D,
     #[cfg(feature = "usd")]
