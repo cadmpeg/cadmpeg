@@ -2533,11 +2533,8 @@ mod tests {
                 && n.message.contains("offset 200")
         }));
         assert_eq!(
-            annotations
-                .annotations()
-                .exactness
-                .get(ir.geometry.pcurves[1].id.as_str()),
-            Some(&cadmpeg_ir::Exactness::Derived)
+            annotations.annotations().exactness()[ir.geometry.pcurves[1].id.as_str()].entity(),
+            cadmpeg_ir::Exactness::Derived
         );
         // Unprojected class-25 plane pcurve still emits GeometryParameterMapAccuracyInferred.
         let mut ir = make_ir();
