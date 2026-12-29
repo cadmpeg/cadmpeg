@@ -774,6 +774,10 @@ impl ExternalReferenceRecord {
         }
     }
 
+    pub(crate) fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
     pub(crate) fn ordinal(&self) -> u32 {
         self.ordinal
     }

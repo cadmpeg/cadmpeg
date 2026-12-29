@@ -8,17 +8,11 @@
 #![deny(clippy::disallowed_methods)]
 
 use cadmpeg_core::bytes::find_from as find;
-use cadmpeg_core::decode::bounded_len;
+use cadmpeg_core::decode::{bounded_len, View};
 
 use crate::psb;
 
 const LO_ARRAY_LABEL: &[u8] = b"lo_array\0";
-const ARRAY_BOUNDARY_LABELS: [&[u8]; 4] = [
-    b"crv_array\0",
-    b"lo_array\0",
-    b"qlt_array\0",
-    b"srf_array\0",
-];
 const PROTOTYPE_FIELDS: [&[u8]; 8] = [
     b"lo_id",
     b"lo_type",
@@ -93,16 +87,7 @@ fn find_named_field(data: &[u8], start: usize, end: usize, name: &[u8]) -> Optio
 }
 
 fn compact_at(data: &[u8], offset: usize, end: usize) -> Option<(u32, usize)> {
-    crate::psb::complete_compact_int(data, offset)
-        .filter(|&(_, next)| next == offset + 1 || next <= end)
-}
-
-fn frame_end(data: &[u8], start: usize, end: usize) -> usize {
-    ARRAY_BOUNDARY_LABELS
-        .iter()
-        .filter_map(|label| find(data, label, start).filter(|offset| *offset < end))
-        .min()
-        .unwrap_or(end)
+    crate::psb::compact_int(data, offset).filter(|&(_, next)| next == offset + 1 || next <= end)
 }
 
 fn prototype_close(data: &[u8], start: usize, end: usize, class_id: u32) -> Option<usize> {
@@ -175,36 +160,22 @@ fn row_end(data: &[u8], body_start: usize, end: usize) -> Option<usize> {
     None
 }
 
-fn parse_frame(
-    data: &[u8],
-    offset: usize,
-    section_end: usize,
-) -> Option<(LoopArrayFrame, Vec<LoopArrayRecord>)> {
-    let mut cursor = offset.checked_add(LO_ARRAY_LABEL.len())?;
-    let &marker = data.get(cursor)?;
-    let variant = match marker {
-        0xf2 => Some(LayoutMarker::F2),
-        0xf3 => Some(LayoutMarker::F3),
-        0xf8 => None,
-        _ => return None,
+fn parse_frame(data: &[u8], offset: usize) -> Option<(LoopArrayFrame, Vec<LoopArrayRecord>)> {
+    let mut view = View::over_retained(data);
+    view.seek(offset.checked_add(LO_ARRAY_LABEL.len())?)?;
+    let variant = if psb::consume_if(&mut view, 0xf2)? {
+        Some(LayoutMarker::F2)
+    } else if psb::consume_if(&mut view, 0xf3)? {
+        Some(LayoutMarker::F3)
+    } else {
+        None
     };
-    cursor += usize::from(variant.is_some());
-    if data.get(cursor) != Some(&0xf8) {
-        return None;
-    }
-    let (declared_count, after_count) = compact_at(data, cursor + 1, section_end)?;
-    cursor = after_count;
-    if data.get(cursor) != Some(&0xf7) {
-        return None;
-    }
-    let Ok((class_id, after_class)) = psb::reference_id(data, cursor + 1) else {
-        return None;
-    };
-    if class_id == 0 || data.get(after_class..after_class + 2) != Some(&[0xfb, 0xe3]) {
-        return None;
-    }
-    let header_end = after_class + 2;
-    let end = frame_end(data, header_end, section_end);
+    let header = psb::raw_array_header(&mut view, psb::complete_compact, psb::reference)?;
+    let (declared_count, class_id) = (header.count, header.class);
+    (class_id != 0).then_some(())?;
+    psb::expect(&mut view, &[0xe3])?;
+    let header_end = view.position();
+    let end = psb::first_label_in(data, &psb::GEOMETRY_ARRAY_LABELS, header_end, data.len());
 
     let prototype_end = named_prototype_end(data, header_end, end, class_id)?;
     let remaining = end.checked_sub(prototype_end)?;
@@ -273,7 +244,7 @@ pub(crate) fn scan(data: &[u8]) -> LoopArrayScan {
             break;
         };
         search = next_search;
-        let Some((frame, records)) = parse_frame(data, offset, data.len()) else {
+        let Some((frame, records)) = parse_frame(data, offset) else {
             continue;
         };
         result.frames.push(frame);

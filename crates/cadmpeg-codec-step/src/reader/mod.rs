@@ -36,6 +36,7 @@ use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::Claims;
 use self::closure_ids::ClosureIds;
 
+mod anchors;
 mod byte_classes;
 mod claims;
 mod closure_ids;
@@ -355,6 +356,7 @@ fn decode_exchange_mode(
     if ctx.container_only() {
         return Ok(session.into_result(SourceFidelity::new(decode_digest), BTreeSet::new()));
     }
+    session.body.losses.extend(anchors::losses(exchange));
 
     let mut header_spans = Vec::new();
     if diagnostics.iter().any(|diagnostic| {

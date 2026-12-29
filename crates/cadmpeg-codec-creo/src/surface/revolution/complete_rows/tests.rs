@@ -251,3 +251,38 @@ fn wholly_named_type26_requires_one_complete_frame_and_each_suffix_field() {
     duplicate.parameters.push(field("radius1", scalars([2.0])));
     assert!(named_torus(None, &duplicate).is_none());
 }
+
+#[test]
+fn an_envelope_ends_at_the_prototype_of_its_own_family() {
+    let label = |family: &str| format!("\0srf_prim_ptr({family})\0").into_bytes();
+    let row = |values: &[f64], family: &str| {
+        let mut bytes = scalars(values.iter().copied());
+        let end = bytes.len();
+        bytes.push(0xe0);
+        bytes.extend(label(family));
+        (bytes, end)
+    };
+    let cone = cone_envelope(false);
+    let torus = torus_envelope(2.0);
+    for (kind, values, family) in [
+        (SurfaceKind::Cone, cone, "cone"),
+        (SurfaceKind::TorusOrSphere, torus, "torus"),
+        (SurfaceKind::TorusOrSphere, torus, "sphere"),
+    ] {
+        let (bytes, end) = row(&values, family);
+        assert_eq!(envelope_len_before_prototype(kind, &bytes), Some(end));
+    }
+    for (kind, values, family) in [
+        (SurfaceKind::Cone, cone.as_slice(), "torus"),
+        (SurfaceKind::TorusOrSphere, torus.as_slice(), "cone"),
+        (SurfaceKind::Cylinder, cone.as_slice(), "cylinder"),
+        (
+            SurfaceKind::Cone,
+            cone.get(..9).expect("nine slots"),
+            "cone",
+        ),
+    ] {
+        let (bytes, _) = row(values, family);
+        assert_eq!(envelope_len_before_prototype(kind, &bytes), None);
+    }
+}
