@@ -354,3 +354,11 @@ fn nesting_stops_when_the_work_budget_runs_out() {
         None
     );
 }
+
+#[test]
+fn encloses_checks_all_overlapping_periods_on_a_helical_patch() {
+    let ribbon = [[0.0, 0.0], [2.0, 0.0], [7.0, 5.0], [5.0, 5.0]];
+    assert!(encloses(&ribbon, [0.2, 0.1], [Some(TAU), None]));
+    assert!(encloses(&ribbon, [0.2 + 3.0 * TAU, 0.1], [Some(TAU), None]));
+    assert!(!encloses(&ribbon, [0.2, 4.5], [Some(TAU), None]));
+}

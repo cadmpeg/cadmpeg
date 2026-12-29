@@ -820,3 +820,33 @@ fn inner_vertices_inside_a_concave_loop_do_not_prove_enclosure() {
         .any(|loss| loss.code == StepLossCode::FaceMultipleOuterBounds.kind()));
     assert_valid(decoded.ir());
 }
+
+#[test]
+fn nested_hole_and_island_among_multiple_outer_bounds_stay_unspecified() {
+    let source = include_str!("data/tp10_duplicate_outer_first.p21")
+        .replace(
+            "#3=CARTESIAN_POINT('first',(0.,0.,0.));\n#4=CARTESIAN_POINT('second',(10.,0.,0.));\n#5=CARTESIAN_POINT('third',(0.,10.,0.));",
+            "#3=CARTESIAN_POINT('first',(0.,0.,0.));\n#4=CARTESIAN_POINT('second',(20.,0.,0.));\n#5=CARTESIAN_POINT('third',(0.,20.,0.));",
+        )
+        .replace(
+            "#8=POLY_LOOP('outer loop two',(#3,#4,#5));",
+            "#20=CARTESIAN_POINT('',(1.,1.,0.));\n#21=CARTESIAN_POINT('',(10.,1.,0.));\n#22=CARTESIAN_POINT('',(1.,10.,0.));\n#8=POLY_LOOP('outer loop two',(#20,#21,#22));\n#30=CARTESIAN_POINT('',(2.,2.,0.));\n#31=CARTESIAN_POINT('',(4.,2.,0.));\n#32=CARTESIAN_POINT('',(2.,4.,0.));\n#33=POLY_LOOP('outer loop three',(#30,#31,#32));\n#34=FACE_OUTER_BOUND('outer three',#33,.T.);",
+        )
+        .replace(
+            "#10=FACE('duplicate outer',(#7,#9));",
+            "#10=FACE('duplicate outer',(#7,#9,#34));",
+        );
+    let decoded = decode_source(source);
+    let [face] = decoded.ir().geometry.faces.as_slice() else {
+        panic!("one face")
+    };
+    assert!(
+        matches!(
+            face.loops,
+            cadmpeg_ir::topology::FaceLoops::Unspecified { .. }
+        ),
+        "expected Unspecified for nested hole+island, got {:?}",
+        face.loops
+    );
+    assert_eq!(face.loops.stated().count(), 3);
+}

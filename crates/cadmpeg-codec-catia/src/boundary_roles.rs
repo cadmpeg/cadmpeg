@@ -626,4 +626,32 @@ mod tests {
             "got {reversed}"
         );
     }
+
+    #[test]
+    fn holes_lie_inside_checks_helical_and_dense_tail_periodic_loops() {
+        const TAU: f64 = std::f64::consts::TAU;
+        let p = |[u, v]: [f64; 2]| super::Point2::new(u, v);
+        let ribbon = vec![p([0.0, 0.0]), p([2.0, 0.0]), p([7.0, 5.0]), p([5.0, 5.0])];
+        let hole = vec![
+            p([0.2, 0.05]),
+            p([0.4, 0.05]),
+            p([0.4, 0.15]),
+            p([0.2, 0.15]),
+        ];
+        assert!(super::holes_lie_inside(
+            vec![ribbon, hole],
+            [Some(TAU), None]
+        ));
+
+        let mut dense = vec![p([0.0, 0.0]), p([5.0, 0.0]), p([5.0, 5.0])];
+        for i in 0..20 {
+            dense.push(p([4.9 + f64::from(i) * 0.001, 4.9]));
+        }
+        dense.push(p([0.0, 5.0]));
+        let tail_hole = vec![p([0.2, 0.2]), p([0.5, 0.2]), p([0.5, 0.5]), p([0.2, 0.5])];
+        assert!(super::holes_lie_inside(
+            vec![dense, tail_hole],
+            [Some(TAU), None]
+        ));
+    }
 }
