@@ -602,8 +602,7 @@ fn header_token_table(
     records: &[impl AsRef<Record>],
     header: Option<&crate::kernel_header::KernelHeader>,
 ) -> nurbs::toks::SubtypeTable {
-    let refs: Vec<&Record> = records.iter().map(AsRef::as_ref).collect();
-    nurbs::toks::SubtypeTable::from_record_refs(&refs)
+    nurbs::toks::SubtypeTable::from_record_iter(records.iter().map(AsRef::as_ref))
         .with_save_format_version(header.and_then(|header| header.save_format_version))
 }
 

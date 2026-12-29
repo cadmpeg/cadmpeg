@@ -1156,6 +1156,11 @@ impl SubtypeTable {
         Self::collect(records.iter().copied())
     }
 
+    /// Build the table over an iterator of borrowed records without allocating.
+    pub fn from_record_iter<'r>(records: impl IntoIterator<Item = &'r crate::sab::Record>) -> Self {
+        Self::collect(records)
+    }
+
     fn collect<'r>(records: impl IntoIterator<Item = &'r crate::sab::Record>) -> Self {
         let mut defs = Vec::new();
         let mut open_stack = Vec::new();
