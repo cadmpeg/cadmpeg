@@ -847,7 +847,7 @@ impl RawIndexedRecordHeader {
     }
 }
 
-/// BulkStream offsets the primary index names, by entity id.
+/// `BulkStream` offsets the primary index names, by entity id.
 pub(crate) fn primary_header_offsets(primary: &[RecordIndexEntry]) -> FastMap<u64, usize> {
     primary
         .iter()
@@ -917,7 +917,7 @@ impl IndexedRecordOffsets {
 
     /// Offset of the live sibling of `record_index`.
     ///
-    /// `primary` maps an entity id to the BulkStream offset the primary index
+    /// `primary` maps an entity id to the `BulkStream` offset the primary index
     /// names. That offset is the sibling. A header-shaped run at another offset
     /// is payload. An entity the index does not name, or an empty index, keeps
     /// the earliest header-shaped offset.

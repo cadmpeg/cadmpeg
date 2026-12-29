@@ -1663,7 +1663,7 @@ mod tests {
         let mut bytes = named_frame(256, good);
         push_node_material(&mut bytes, node_guid, visual_guid, good + 1, "Good");
         let bad_start = bytes.len();
-        bytes.extend_from_slice(&named_frame(256, bad + 1));
+        bytes.extend_from_slice(&named_frame(259, bad + 1));
         push_node_material(&mut bytes, node_guid, visual_guid, bad + 1, "Bad");
         let mut meta = presentation_meta(good, good + 1);
         meta.types.push(presentation_type(bad));
