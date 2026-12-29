@@ -36,58 +36,66 @@ pub(super) fn decode(
     let Some(rows) = frame(stream, scope, owner.body_count) else {
         return Ok(None);
     };
-    let form = if owner.paired && typed_body_run_entry(rows.window(), &mut 0).is_some() {
-        BodyRunForm::Typed55
-    } else if inline_body_reference_entry(rows.window(), &mut 0).is_some() {
-        BodyRunForm::Inline51
-    } else {
-        BodyRunForm::Fixed15
+    let try_form = |form: BodyRunForm| -> Result<Option<OwnedBodyRuns>, CodecError> {
+        let width = match form {
+            BodyRunForm::Typed55 => typed_row::LEN,
+            BodyRunForm::Inline51 => TYPED_LOCAL_REFERENCE_LEN,
+            BodyRunForm::Fixed15 => fixed_row::LEN,
+        };
+        let Some(count) = rows.counted(u64_from_index(owner.body_count), 2 * width) else {
+            return Ok(None);
+        };
+        let mut cursor = 0;
+        let mut run = || -> Result<Option<Vec<DesignBaseFeatureEntry<u64>>>, CodecError> {
+            let mut entries = ctx.alloc_filled_bounded(
+                count,
+                DesignBaseFeatureEntry {
+                    value: 0,
+                    offset: 0,
+                    field: [0; 6],
+                },
+                "decode F3D timeline-owned Base Feature body run",
+            )?;
+            for entry in &mut entries {
+                let decoded = match form {
+                    BodyRunForm::Typed55 => typed_body_run_entry(rows.window(), &mut cursor),
+                    BodyRunForm::Inline51 => {
+                        inline_body_reference_entry(rows.window(), &mut cursor)
+                    }
+                    BodyRunForm::Fixed15 => read_base_feature_entry_at(rows.window(), &mut cursor),
+                };
+                let Some(mut decoded) = decoded else {
+                    return Ok(None);
+                };
+                decoded.offset += u64_from_index(rows.position());
+                *entry = decoded;
+            }
+            Ok(Some(entries))
+        };
+        let Some(parameter_bodies) = run()? else {
+            return Ok(None);
+        };
+        let Some(bodies) = run()? else {
+            return Ok(None);
+        };
+        Ok(Some(OwnedBodyRuns {
+            parameter_bodies,
+            bodies,
+            end: rows.position() + cursor,
+            typed: form != BodyRunForm::Fixed15,
+        }))
     };
-    let width = match form {
-        BodyRunForm::Typed55 => typed_row::LEN,
-        BodyRunForm::Inline51 => TYPED_LOCAL_REFERENCE_LEN,
-        BodyRunForm::Fixed15 => fixed_row::LEN,
-    };
-    let Some(count) = rows.counted(u64_from_index(owner.body_count), 2 * width) else {
-        return Ok(None);
-    };
-    let mut cursor = 0;
-    let mut run = || -> Result<Option<Vec<DesignBaseFeatureEntry<u64>>>, CodecError> {
-        let mut entries = ctx.alloc_filled_bounded(
-            count,
-            DesignBaseFeatureEntry {
-                value: 0,
-                offset: 0,
-                field: [0; 6],
-            },
-            "decode F3D timeline-owned Base Feature body run",
-        )?;
-        for entry in &mut entries {
-            let decoded = match form {
-                BodyRunForm::Typed55 => typed_body_run_entry(rows.window(), &mut cursor),
-                BodyRunForm::Inline51 => inline_body_reference_entry(rows.window(), &mut cursor),
-                BodyRunForm::Fixed15 => read_base_feature_entry_at(rows.window(), &mut cursor),
-            };
-            let Some(mut decoded) = decoded else {
-                return Ok(None);
-            };
-            decoded.offset += u64_from_index(rows.position());
-            *entry = decoded;
+    if owner.paired && owner.body_count > 0 {
+        if let Some(runs) = try_form(BodyRunForm::Typed55)? {
+            return Ok(Some(runs));
         }
-        Ok(Some(entries))
-    };
-    let Some(parameter_bodies) = run()? else {
-        return Ok(None);
-    };
-    let Some(bodies) = run()? else {
-        return Ok(None);
-    };
-    Ok(Some(OwnedBodyRuns {
-        parameter_bodies,
-        bodies,
-        end: rows.position() + cursor,
-        typed: form != BodyRunForm::Fixed15,
-    }))
+    }
+    if owner.body_count > 0 {
+        if let Some(runs) = try_form(BodyRunForm::Inline51)? {
+            return Ok(Some(runs));
+        }
+    }
+    try_form(BodyRunForm::Fixed15)
 }
 
 fn frame<'a>(

@@ -427,3 +427,47 @@ fn owned_body_runs_reads_inline_typed_body_references() {
         [61]
     );
 }
+
+#[test]
+fn owned_body_runs_reads_paired_inline_typed_body_references() {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"301", SCOPE);
+    bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    for body in [71u64, 61] {
+        typed_local_reference(&mut bytes, body, BODY_PRESENTATION_TYPE_GUID);
+    }
+    let reference_count = bytes.len();
+    bytes.resize(reference_count + 128, 0);
+    let scope = owned_scope(0, reference_count);
+    let owner = super::TimelineBodyOwner {
+        record: OWNER,
+        body_count: 1,
+        groups_at: 0,
+        reference_offset: 0,
+        paired: true,
+        pastes: true,
+        keeps_sources: true,
+        tail: None,
+    };
+    let decoded = crate::test_support::with_decode_context(|ctx| {
+        super::owned_body_runs::decode(ctx, View::over_retained(&bytes), &scope, owner).unwrap()
+    });
+    let runs = decoded.expect("paired inline-typed body runs");
+    assert!(runs.typed);
+    assert_eq!(runs.end, reference_count);
+    assert_eq!(
+        runs.parameter_bodies
+            .iter()
+            .map(|entry| entry.value)
+            .collect::<Vec<_>>(),
+        [71]
+    );
+    assert_eq!(
+        runs.bodies
+            .iter()
+            .map(|entry| entry.value)
+            .collect::<Vec<_>>(),
+        [61]
+    );
+}
