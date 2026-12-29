@@ -23,7 +23,7 @@ use cadmpeg_ir::process::state::ProcessStateOf;
 use cadmpeg_ir::queries::process::{OwnerKey, ProcessRecords};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct At(pub(super) Vec<String>);
+pub(in crate::validate) struct At(pub(super) Vec<String>);
 
 impl fmt::Display for At {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
