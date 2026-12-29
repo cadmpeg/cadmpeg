@@ -143,4 +143,21 @@ mod tests {
         }
         assert!(SupportUvPacking::try_from(1).is_err());
     }
+
+    #[test]
+    fn seam_wrapped_values_array_keeps_chart_rows() {
+        let values = SupportUvValues::new(
+            SupportUvPacking::Form2,
+            vec![0.0, 1.0, 2.0, 3.0, 6.283185307179586, 1.0],
+        )
+        .unwrap();
+        let lane = values.support_uv(2)[0]
+            .as_ref()
+            .expect("n + 1 rows should keep the n chart rows");
+        assert_eq!(lane.as_slice().len(), 2);
+        assert_eq!(lane.as_slice()[0].get(), [0.0, 1.0]);
+        assert_eq!(lane.as_slice()[1].get(), [2.0, 3.0]);
+        assert!(values.support_uv(1)[0].is_none());
+        assert!(values.support_uv(4)[0].is_none());
+    }
 }
