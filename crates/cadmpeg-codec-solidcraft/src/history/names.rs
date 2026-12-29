@@ -110,6 +110,7 @@ pub(super) fn extrude_face(record: &Value, operation: &FeatureOperation) -> Opti
 pub(super) struct FaceCatalog<'a> {
     pub(super) faces: &'a BTreeMap<u64, ExtrudeFace>,
     pub(super) order: &'a BTreeMap<u64, usize>,
+    pub(super) bodies: &'a super::bind::BodyNames,
 }
 
 /// How a stored name of one kind of element reads.
@@ -147,7 +148,7 @@ pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoNam
         }
         return Some(parsed);
     }
-    generated(body, catalog.faces)
+    generated(body, catalog.faces).or_else(|| body_face(body, catalog.bodies))
 }
 
 pub(super) fn face_selection(
@@ -248,6 +249,24 @@ fn generated(name: &str, faces: &BTreeMap<u64, ExtrudeFace>) -> Option<TopoName>
     })
 }
 
+/// A face name of the form `<body_name>:face:<n>`, resolved through the unique
+/// unsplit maker feature of `<body_name>`.
+fn body_face(name: &str, bodies: &super::bind::BodyNames) -> Option<TopoName> {
+    let (body_name, index) = name.rsplit_once(":face:")?;
+    if body_name.is_empty() || index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let index: u32 = index.parse().ok()?;
+    let feature = bodies.maker(body_name)?;
+    Some(TopoName::Generated {
+        kind: NameKind::Face,
+        feature: make::feature_id(&feature.to_string()),
+        role: None,
+        generator: None,
+        index: Some(index),
+    })
+}
+
 fn split_marker(item: &str) -> Option<(u64, SplitSide)> {
     let rest = item.strip_prefix('F')?;
     let (id, role) = rest.split_once(":split:")?;
@@ -328,8 +347,13 @@ mod tests {
     fn face_catalog<'a>(
         faces: &'a BTreeMap<u64, ExtrudeFace>,
         order: &'a BTreeMap<u64, usize>,
+        bodies: &'a crate::history::bind::BodyNames,
     ) -> FaceCatalog<'a> {
-        FaceCatalog { faces, order }
+        FaceCatalog {
+            faces,
+            order,
+            bodies,
+        }
     }
 
     fn timeline(ids: &[u64]) -> BTreeMap<u64, usize> {
@@ -345,7 +369,8 @@ mod tests {
         let mut faces = BTreeMap::new();
         faces.insert(2, face((false, false, false, false)));
         let order = timeline(&[2, 4, 6]);
-        let catalog = face_catalog(&faces, &order);
+        let bodies = crate::history::bind::BodyNames::default();
+        let catalog = face_catalog(&faces, &order, &bodies);
         let name = parse_face("F2:top#[F4:split:+,F6:split:-]#2", catalog).unwrap();
         let TopoName::Split {
             feature,
@@ -393,7 +418,7 @@ mod tests {
         let later = timeline(&[4, 10]);
         let lexical = parse_face(
             "F2:top#[F10:split:-,F4:split:+]",
-            face_catalog(&faces, &later),
+            face_catalog(&faces, &later, &bodies),
         )
         .unwrap();
         let TopoName::Split {

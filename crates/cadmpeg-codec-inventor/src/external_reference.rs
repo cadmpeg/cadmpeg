@@ -6,6 +6,16 @@ use cadmpeg_container::compound::{CompoundSnapshot, CompoundStreamId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use crate::layout::{
+    ufrx_model_state_suffix_head as suffix_head, ufrx_model_state_suffix_tail as suffix_tail,
+    ufrx_occurrence_pattern as pattern, ufrx_occurrence_pattern_copy as pattern_copy,
+    ufrx_occurrence_pattern_source as pattern_source,
+    ufrx_occurrence_pattern_table as pattern_table,
+};
+use crate::native::ufrx::{
+    UfrxOccurrencePatternCopyRecord, UfrxOccurrencePatternRecord,
+    UfrxOccurrencePatternSourceRecord, MAX_OCCURRENCES,
+};
 use crate::reader::Cursor;
 use crate::rse::DocumentKind;
 use crate::streams::stream_part;
@@ -35,9 +45,15 @@ pub(crate) struct UfrxDocument<'a> {
     pub(crate) original_file_name: String,
     pub(crate) caption: String,
     pub(crate) extended_lod_table_entries: usize,
+    /// The model-state count does not settle the form of the level-of-detail
+    /// table.
+    pub(crate) lod_table_form_assumed: bool,
     pub(crate) representation: Option<UfrxRepresentationState>,
     pub(crate) legacy_active_design_view: Option<String>,
     pub(crate) model_states: Vec<UfrxModelState<'a>>,
+    /// Model states with an occurrence-pattern count that is not zero, in a
+    /// stream that is read without the tables.
+    pub(crate) pattern_counts_without_table: usize,
     pub(crate) levels_of_detail: Vec<UfrxLevelOfDetail>,
     pub(crate) references: Vec<InventorExternalReference>,
     pub(crate) embedded_references: Vec<InventorEmbeddedReference<'a>>,
@@ -114,6 +130,7 @@ pub(crate) struct UfrxModelState<'a> {
     pub(crate) state: [u16; 2],
     pub(crate) prefix_count: u32,
     pub(crate) parameters: Vec<UfrxModelStateParameter>,
+    pub(crate) occurrence_patterns: Vec<UfrxOccurrencePatternRecord>,
     pub(crate) suffix: View<'a>,
 }
 
@@ -253,7 +270,7 @@ fn parse_stream<'a>(
 ) -> Result<UfrxDocument<'a>, CodecError> {
     let mut declaration = Cursor::scoped("UFRxDoc", source);
     let schema = declaration.u16("schema")?;
-    match parse_stream_grammar(ctx, source, stream, document_kind) {
+    match parse_stream_with_patterns(ctx, source, stream, document_kind) {
         Ok(document) => Ok(document),
         Err(error) if !matches!(schema, 9 | 11..=15) => match error {
             CodecError::ResourceLimit(_) => Err(error),
@@ -265,13 +282,217 @@ fn parse_stream<'a>(
     }
 }
 
-fn parse_stream_grammar<'a>(
+/// How a nonzero occurrence-pattern count is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PatternTableForm {
+    /// The counted patterns follow.
+    Counted,
+    /// No pattern follows.
+    Absent,
+}
+
+/// The form of the occurrence-pattern tables in one reading of a stream.
+struct PatternTables {
+    form: PatternTableForm,
+    /// The counts met that are not zero.
+    nonzero_counts: usize,
+}
+
+/// Reads the stream with the occurrence-pattern tables that its counts state.
+/// Unless every count is zero, the stream is read once more without tables.
+/// That reading is taken when it is the only one, or when it has more
+/// occurrences, or as many and more external references; when both numbers are
+/// equal, it is taken if the patterns name no occurrence. When both fail, the
+/// error is that of the first, unless the second stops the decode.
+fn parse_stream_with_patterns<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
     stream: CompoundStreamId,
     document_kind: &DocumentKind,
 ) -> Result<UfrxDocument<'a>, CodecError> {
+    let read = |form| {
+        let mut tables = PatternTables {
+            form,
+            nonzero_counts: 0,
+        };
+        let document = parse_stream_grammar(ctx, source, stream, document_kind, &mut tables);
+        (document, tables.nonzero_counts)
+    };
+    let (counted, nonzero_counts) = read(PatternTableForm::Counted);
+    if nonzero_counts == 0 {
+        return counted;
+    }
+    let size =
+        |document: &UfrxDocument<'_>| (document.occurrences.len(), document.references.len());
+    // The least size of a reading without tables that is taken.
+    let least = match &counted {
+        Ok(document) => {
+            let (occurrences, references) = size(document);
+            let names_occurrences = document
+                .model_states
+                .iter()
+                .flat_map(|state| &state.occurrence_patterns)
+                .any(|pattern| !pattern.sources.is_empty());
+            (occurrences, references + usize::from(names_occurrences))
+        }
+        Err(error) if stops_the_decode(error) => return counted,
+        Err(_) => (0, 0),
+    };
+    let (absent, pattern_counts_without_table) = read(PatternTableForm::Absent);
+    match absent {
+        Ok(document) if size(&document) >= least => Ok(UfrxDocument {
+            pattern_counts_without_table,
+            ..document
+        }),
+        Err(error) if stops_the_decode(&error) => Err(error),
+        Ok(_) | Err(_) => counted,
+    }
+}
+
+fn stops_the_decode(error: &CodecError) -> bool {
+    matches!(error, CodecError::ResourceLimit(_) | CodecError::Io(_))
+}
+
+/// The fields before the level-of-detail table.
+struct Prologue {
+    schema: u16,
+    section_versions: Vec<u16>,
+    save_version: [u8; 8],
+    original_file_name: String,
+    file_name_state: u16,
+}
+
+/// The two layouts of a level-of-detail table entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LodTableForm {
+    /// A header-pair table and the active state follow the entries.
+    Short,
+    /// Each entry has a second state and an identifier.
+    Extended,
+}
+
+/// The fields from the level-of-detail table to the model-state count.
+struct Header<'a> {
+    form: LodTableForm,
+    lod_entry_count: usize,
+    lod_table_end: usize,
+    representation: Option<UfrxRepresentationState>,
+    legacy_active_design_view: Option<String>,
+    lod_count: usize,
+    /// The fields after the model-state count.
+    rest: Cursor<'a>,
+}
+
+impl Header<'_> {
+    /// The model-state count includes every entry of the level-of-detail table.
+    fn count_agrees(&self) -> bool {
+        self.lod_count == self.lod_entry_count
+    }
+
+    /// The count speaks for the form. The extended form of a table without
+    /// entries has no field that the other form lacks, so its zero count does not.
+    fn count_selects(&self) -> bool {
+        self.count_agrees() && (self.form == LodTableForm::Short || self.lod_entry_count > 0)
+    }
+}
+
+fn parse_stream_grammar<'a>(
+    ctx: &DecodeContext<'a>,
+    source: View<'a>,
+    stream: CompoundStreamId,
+    document_kind: &DocumentKind,
+    pattern_tables: &mut PatternTables,
+) -> Result<UfrxDocument<'a>, CodecError> {
     let mut cursor = Cursor::scoped("UFRxDoc", source);
+    let prologue = parse_prologue(ctx, &mut cursor)?;
+    let stores_file_name_state = prologue.schema == 15
+        && matches!(document_kind, DocumentKind::Assembly)
+        && prologue.file_name_state == 0x0100;
+    let header = |form| {
+        let mut end = cursor;
+        let header = parse_header(ctx, &mut end, document_kind, &prologue, form);
+        (header, end.position())
+    };
+    let mut body = |header| {
+        parse_body(
+            ctx,
+            source,
+            stream,
+            document_kind,
+            &prologue,
+            header,
+            pattern_tables,
+        )
+    };
+    let form = match prologue.section_versions[2] {
+        17 => LodTableForm::Extended,
+        16 if stores_file_name_state => LodTableForm::Extended,
+        15 if stores_file_name_state => {
+            let short = header(LodTableForm::Short);
+            let extended = header(LodTableForm::Extended);
+            return parse_counted_form(short, extended, body);
+        }
+        _ => LodTableForm::Short,
+    };
+    body(header(form).0?)
+}
+
+/// One reading of the header, and the offset where it ended.
+type HeaderRead<'a> = (Result<Header<'a>, CodecError>, usize);
+
+/// Reads on in the form of the level-of-detail table whose entry count equals
+/// the model-state count. A form is assumed when the count speaks for both or
+/// for neither, and when the stream does not fit the extended form after its
+/// header: the short form where the header fits it, else the extended form. Two
+/// forms that read the same bytes of one entry with a model-state count of 1
+/// are the extended form.
+fn parse_counted_form<'a>(
+    (short, short_end): HeaderRead<'a>,
+    (extended, extended_end): HeaderRead<'a>,
+    mut body: impl FnMut(Header<'a>) -> Result<UfrxDocument<'a>, CodecError>,
+) -> Result<UfrxDocument<'a>, CodecError> {
+    let assumed = |document| UfrxDocument {
+        lod_table_form_assumed: true,
+        ..document
+    };
+    match (short, extended) {
+        (Err(error @ CodecError::ResourceLimit(_)), _)
+        | (_, Err(error @ CodecError::ResourceLimit(_))) => Err(error),
+        (Ok(short), Ok(extended))
+            if short.lod_table_end == extended.lod_table_end && short.lod_count == 1 =>
+        {
+            body(extended)
+        }
+        (Ok(short), Ok(extended)) if extended.count_selects() && !short.count_agrees() => {
+            match body(extended) {
+                Err(error) if !matches!(error, CodecError::ResourceLimit(_)) => {
+                    match body(short).map(assumed) {
+                        Err(CodecError::ResourceLimit(limit)) => {
+                            Err(CodecError::ResourceLimit(limit))
+                        }
+                        read => read.or(Err(error)),
+                    }
+                }
+                read => read,
+            }
+        }
+        (Err(_), Ok(extended)) if extended.count_selects() => body(extended),
+        (Err(_), Ok(extended)) => body(extended).map(assumed),
+        (Ok(short), Ok(extended)) if extended.count_agrees() || !short.count_agrees() => {
+            body(short).map(assumed)
+        }
+        (Ok(short), Ok(_)) => body(short),
+        (Ok(short), Err(_)) if short.count_agrees() => body(short),
+        (Ok(short), Err(_)) => body(short).map(assumed),
+        (Err(_), Err(extended)) if extended_end > short_end => Err(extended),
+        (Err(short), Err(_)) => Err(short),
+    }
+}
+
+fn parse_prologue(
+    ctx: &DecodeContext<'_>,
+    cursor: &mut Cursor<'_>,
+) -> Result<Prologue, CodecError> {
     let schema = cursor.u16("schema")?;
     let section_count = cursor.count16("section-version count", 256)?;
     if section_count < 5 {
@@ -297,12 +518,30 @@ fn parse_stream_grammar<'a>(
     cursor.take(16, "internal document id")?;
     let original_file_name = cursor.utf16_max(ctx, "original file name", 65_536)?;
     let file_name_state = cursor.u16("original file-name state")?;
+    Ok(Prologue {
+        schema,
+        section_versions,
+        save_version,
+        original_file_name,
+        file_name_state,
+    })
+}
 
-    let extended_lod_table = schema == 15
-        && matches!(document_kind, DocumentKind::Assembly)
-        && section_versions[2] == 16
-        && file_name_state == 0x0100;
-    let model_state_toc = section_versions[2] == 17 || extended_lod_table;
+fn parse_header<'a>(
+    ctx: &DecodeContext<'a>,
+    cursor: &mut Cursor<'a>,
+    document_kind: &DocumentKind,
+    prologue: &Prologue,
+    form: LodTableForm,
+) -> Result<Header<'a>, CodecError> {
+    let Prologue {
+        schema,
+        section_versions,
+        save_version,
+        ..
+    } = prologue;
+    let schema = *schema;
+    let model_state_toc = form == LodTableForm::Extended;
     let lod_toc_count = cursor.count("LOD table count", 65_536)?;
     for _ in 0..lod_toc_count {
         cursor.u16("LOD entry kind")?;
@@ -323,6 +562,7 @@ fn parse_stream_grammar<'a>(
         }
         cursor.u16("active LOD state")?;
     }
+    let lod_table_end = cursor.position();
     let design_view_count = usize::from(cursor.u16("design-view count")?);
     if schema == 15 {
         match document_kind {
@@ -392,19 +632,56 @@ fn parse_stream_grammar<'a>(
     }
 
     let lod_count = cursor.count("LOD count", 65_536)?;
+    Ok(Header {
+        form,
+        lod_entry_count: lod_toc_count,
+        lod_table_end,
+        representation,
+        legacy_active_design_view,
+        lod_count,
+        rest: *cursor,
+    })
+}
+
+fn parse_body<'a>(
+    ctx: &DecodeContext<'a>,
+    source: View<'a>,
+    stream: CompoundStreamId,
+    document_kind: &DocumentKind,
+    prologue: &Prologue,
+    header: Header<'a>,
+    pattern_tables: &mut PatternTables,
+) -> Result<UfrxDocument<'a>, CodecError> {
+    let Prologue {
+        schema,
+        section_versions,
+        save_version,
+        original_file_name,
+        ..
+    } = prologue;
+    let schema = *schema;
+    let Header {
+        form,
+        lod_entry_count,
+        representation,
+        legacy_active_design_view,
+        lod_count,
+        rest: mut cursor,
+        ..
+    } = header;
     let (model_states, levels_of_detail) = if schema == 15 {
         (
             parse_model_states(
                 ctx,
                 source,
                 &mut cursor,
-                if model_state_toc {
-                    lod_count.min(1)
-                } else {
-                    lod_count
+                match form {
+                    LodTableForm::Extended => lod_count.min(1),
+                    LodTableForm::Short => lod_count,
                 },
                 section_versions[2],
                 matches!(document_kind, DocumentKind::Assembly),
+                pattern_tables,
             )?,
             Vec::new(),
         )
@@ -502,13 +779,18 @@ fn parse_stream_grammar<'a>(
     Ok(UfrxDocument {
         stream,
         schema,
-        section_versions,
-        original_file_name,
+        section_versions: section_versions.clone(),
+        original_file_name: original_file_name.clone(),
         caption,
-        extended_lod_table_entries: if extended_lod_table { lod_toc_count } else { 0 },
+        extended_lod_table_entries: match form {
+            LodTableForm::Extended if section_versions[2] != 17 => lod_entry_count,
+            LodTableForm::Extended | LodTableForm::Short => 0,
+        },
+        lod_table_form_assumed: false,
         representation,
         legacy_active_design_view,
         model_states,
+        pattern_counts_without_table: 0,
         levels_of_detail,
         references,
         embedded_references,
@@ -587,7 +869,7 @@ fn parse_occurrences<'a>(
     save_year: u16,
     schema: u16,
 ) -> Result<OccurrenceTable<'a>, CodecError> {
-    let count = cursor.count("occurrence count", 1_000_000)?;
+    let count = cursor.count("occurrence count", MAX_OCCURRENCES)?;
     let mut occurrences = Vec::new();
     // Before section version 28 the word after the count is the first block's
     // kind, and each later block repeats it. The reserved word exists only
@@ -624,17 +906,18 @@ fn parse_occurrences<'a>(
             });
         match read {
             Ok(occurrence) => {
-                index += 1 + usize::from(occurrence.header_name.is_some());
-                if index > count {
+                let entries = 1 + usize::from(occurrence.header_name.is_some());
+                if entries > count - index {
                     cursor.view = checkpoint;
                     stop = Some(UfrxOccurrenceStop {
-                        index: index - 1,
+                        index,
                         count,
                         offset: start,
                         detail: "UFRxDoc occurrence name block exceeds the occurrence count".into(),
                     });
                     break;
                 }
+                index += entries;
                 occurrences.push(occurrence);
             }
             Err(error) => {
@@ -677,7 +960,7 @@ struct ExtendedHeader {
 
 fn parse_extended_header(
     cursor: &mut Cursor<'_>,
-    save_year: u16,
+    admits_state_bit_1: bool,
 ) -> Result<ExtendedHeader, CodecError> {
     let mut padding_words = 0_u8;
     while cursor.peek_u16("occurrence extended-header padding")? == 0 {
@@ -696,7 +979,7 @@ fn parse_extended_header(
             "UFRxDoc occurrence extended-header marker at offset {marker_offset} is {marker:#06x}, expected 0x2080"
         )));
     }
-    let first_state_mask = if save_year >= 2026 { !2 } else { !0 };
+    let first_state_mask = if admits_state_bit_1 { !2 } else { !0 };
     let state = [
         cursor.u32("occurrence extended-header state")?,
         cursor.u32("occurrence extended-header state")?,
@@ -810,16 +1093,22 @@ fn parse_occurrence_record<'a>(
     };
     let mut header_name = None;
     let mut closed_without_sections = false;
+    let mut stores_document_state = false;
     let mut name_block_error = None;
     let header_padding_words = if section_version >= 28 {
-        let mut header = parse_extended_header(cursor, save_year)?;
+        // From 2026 any record can set bit 1. In saves from 2022 to 2025 only a
+        // record that names no reference can, and the bit then says that a
+        // document state ends the record.
+        let states_the_bit = reference_id == 0 && (2022..2026).contains(&save_year);
+        let mut header = parse_extended_header(cursor, save_year >= 2026 || states_the_bit)?;
+        stores_document_state = reference_id == 0 && (save_year >= 2026 || header.state[0] != 0);
         if header.state[1] == 0 {
             let checkpoint = cursor.view;
             // A name block is followed by an extended header whose second
             // state word is 1. Other bytes can be the no-section trailer, whose
             // prefix also reads as a name block's first words.
             match parse_name_block(ctx, cursor).and_then(|name| {
-                let next = parse_extended_header(cursor, save_year)?;
+                let next = parse_extended_header(cursor, save_year >= 2026)?;
                 Ok((name, next))
             }) {
                 Ok((name, next)) if next.state[1] == 1 => {
@@ -838,6 +1127,12 @@ fn parse_occurrence_record<'a>(
                     cursor.view = checkpoint;
                     if parse_no_section_trailer(ctx, cursor).is_err() {
                         return Err(name_error);
+                    }
+                    if states_the_bit && stores_document_state {
+                        return Err(CodecError::Malformed(
+                            "UFRxDoc occurrence without property sections sets extended-header state bit 1"
+                                .into(),
+                        ));
                     }
                     closed_without_sections = true;
                     if matched_prefix {
@@ -865,7 +1160,7 @@ fn parse_occurrence_record<'a>(
         parse_occurrence_section(ctx, cursor, Some(&mut join))?;
         parse_occurrence_section(ctx, cursor, None)?;
         parse_occurrence_settings(ctx, cursor)?;
-        parse_occurrence_export(ctx, cursor, save_year, schema, reference_id)?;
+        parse_occurrence_export(ctx, cursor, save_year, schema, stores_document_state)?;
     }
     let record = source
         .child(source.start() + start, source.start() + cursor.position())
@@ -1010,7 +1305,7 @@ fn parse_occurrence_export(
     cursor: &mut Cursor<'_>,
     save_year: u16,
     schema: u16,
-    reference_id: u32,
+    stores_document_state: bool,
 ) -> Result<(), CodecError> {
     cursor.take(10, "occurrence export state")?;
     if (2015..2022).contains(&save_year) {
@@ -1055,7 +1350,7 @@ fn parse_occurrence_export(
     if save_year >= 2022 {
         cursor.u8("occurrence export padding")?;
         cursor.u32("occurrence export trailer")?;
-        if save_year >= 2026 && reference_id == 0 {
+        if stores_document_state {
             cursor.take(16, "occurrence export document id")?;
             cursor.u32("occurrence export document state")?;
         }
@@ -1180,13 +1475,9 @@ fn parse_model_states<'a>(
     count: usize,
     header_section_version: u16,
     assembly: bool,
+    pattern_tables: &mut PatternTables,
 ) -> Result<Vec<UfrxModelState<'a>>, CodecError> {
-    let suffix_len = match header_section_version {
-        _ if count == 0 => 0,
-        _ if !assembly => 77,
-        0..=16 => 77,
-        _ => 81,
-    };
+    let stores_patterns = assembly && header_section_version >= 17;
     // Header section version 17 counts every model state but stores a record
     // only for the primary one; the others live in the table entries.
     let version_17 = header_section_version == 17;
@@ -1226,7 +1517,22 @@ fn parse_model_states<'a>(
             });
         }
         let suffix_start = cursor.position();
-        cursor.take(suffix_len, "model-state suffix")?;
+        cursor.skip(suffix_head::LEN, "model-state suffix")?;
+        let occurrence_patterns = if stores_patterns {
+            if cursor.peek_u32("occurrence pattern count")? != 0 {
+                pattern_tables.nonzero_counts += 1;
+            }
+            match pattern_tables.form {
+                PatternTableForm::Counted => parse_occurrence_patterns(ctx, cursor)?,
+                PatternTableForm::Absent => {
+                    cursor.skip(pattern_table::LEN, "occurrence pattern count")?;
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        cursor.skip(suffix_tail::LEN, "model-state suffix")?;
         let suffix = source
             .child(
                 source.start() + suffix_start,
@@ -1241,10 +1547,66 @@ fn parse_model_states<'a>(
             state,
             prefix_count,
             parameters,
+            occurrence_patterns,
             suffix,
         });
     }
     Ok(states)
+}
+
+fn parse_occurrence_patterns(
+    ctx: &DecodeContext<'_>,
+    cursor: &mut Cursor<'_>,
+) -> Result<Vec<UfrxOccurrencePatternRecord>, CodecError> {
+    const ADMIT: &str = "admit Inventor UFRx occurrence pattern";
+    let mut patterns = Vec::new();
+    for _ in 0..entry_count(cursor, pattern::LEN, "occurrence pattern count")? {
+        ctx.charge_entities(1, ADMIT)?;
+        let number = cursor.u32("occurrence pattern number")?;
+        let extents = cursor.u32_array("occurrence pattern extents")?;
+        let mut sources = Vec::new();
+        for _ in 0..entry_count(
+            cursor,
+            pattern_source::LEN,
+            "occurrence pattern source count",
+        )? {
+            ctx.charge_entities(1, ADMIT)?;
+            let occurrence_id = cursor.u32("occurrence pattern source")?;
+            let mut copies = Vec::new();
+            for _ in 0..entry_count(cursor, pattern_copy::LEN, "occurrence pattern copy count")? {
+                ctx.charge_entities(1, ADMIT)?;
+                copies.push(UfrxOccurrencePatternCopyRecord {
+                    state: cursor.u32("occurrence pattern copy state")?,
+                    position: cursor.u32_array("occurrence pattern copy position")?,
+                    occurrence_id: cursor.u32("occurrence pattern copy")?,
+                });
+            }
+            sources.push(UfrxOccurrencePatternSourceRecord {
+                occurrence_id,
+                copies,
+            });
+        }
+        patterns.push(UfrxOccurrencePatternRecord {
+            number,
+            extents,
+            sources,
+        });
+    }
+    Ok(patterns)
+}
+
+/// A u32 count of entries that take `entry_len` bytes or more, refused when
+/// the bytes left cannot hold them.
+fn entry_count(
+    cursor: &mut Cursor<'_>,
+    entry_len: usize,
+    field: &'static str,
+) -> Result<usize, CodecError> {
+    let count = cursor.u32(field)?;
+    match cursor.view.counted(u64::from(count), entry_len) {
+        Some(count) => Ok(count.get()),
+        None => Err(CodecError::truncated(cursor.view.location(), field)),
+    }
 }
 
 fn parse_levels_of_detail(
@@ -1342,8 +1704,14 @@ pub(crate) mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_test_support::bytes::push_fields;
 
+    use crate::native::ufrx::{
+        UfrxOccurrencePatternCopyRecord, UfrxOccurrencePatternRecord,
+        UfrxOccurrencePatternSourceRecord,
+    };
+
     use super::{
-        parse_occurrences, parse_stream, Cursor, UfrxLevelOfDetail, UfrxLevelOfDetailMember,
+        parse_occurrences, parse_stream, parse_stream_grammar, Cursor, PatternTableForm,
+        PatternTables, UfrxDocument, UfrxLevelOfDetail, UfrxLevelOfDetailMember,
         UfrxLevelOfDetailMemberKind, UfrxOccurrenceStop, UfrxState,
     };
     use crate::rse::DocumentKind;
@@ -1527,74 +1895,100 @@ pub(crate) mod tests {
         }
     }
 
+    /// A schema-15 assembly stream whose model states are in the level-of-detail
+    /// table, up to the end of the first model state, which ends with `suffix`.
+    fn model_state_head(header_version: u16, file_state: u16, suffix: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_u16(&mut bytes, 15);
+        push_u16(&mut bytes, 27);
+        for value in [
+            31,
+            19,
+            header_version,
+            18,
+            1,
+            2,
+            4,
+            2,
+            1,
+            3,
+            1,
+            2,
+            6,
+            2,
+            2,
+            5,
+            0,
+            1,
+            2,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ] {
+            push_u16(&mut bytes, value);
+        }
+        bytes.extend_from_slice(&[0; 32]);
+        push_utf16(&mut bytes, "comment");
+        push_fields(&mut bytes, "00*32 10*16 u32:0 20*16");
+        push_utf16(&mut bytes, "synthetic.iam");
+        push_u16(&mut bytes, file_state);
+        push_u32(&mut bytes, 2);
+        for (kind, name, id) in [(2, "", ""), (0, "State1", "xAaaa")] {
+            push_u16(&mut bytes, kind);
+            push_u16(&mut bytes, 1);
+            push_utf16(&mut bytes, name);
+            push_u16(&mut bytes, 0x0101);
+            push_u16(&mut bytes, 0);
+            push_utf16(&mut bytes, id);
+        }
+        push_u16(&mut bytes, 1);
+        push_u16(&mut bytes, 0);
+        push_utf16(&mut bytes, "Default");
+        push_utf16(&mut bytes, "DesignView");
+        bytes.extend_from_slice(&[0; 4]);
+        push_utf16(&mut bytes, "Default");
+        push_fields(
+            &mut bytes,
+            "00*4 u32:3 u16:0 u32:0 u16:1 u32:1 u32:0 00*32 u32:2",
+        );
+        bytes.push(0);
+        push_utf16(&mut bytes, "[Primary]");
+        push_fields(&mut bytes, "u16:2 u16:0 u32:0 u32:1");
+        push_utf16(&mut bytes, "4");
+        bytes.push(1);
+        push_fields(&mut bytes, "u16:0 u16:0 u16:1");
+        bytes.extend_from_slice(suffix);
+        bytes
+    }
+
+    /// An assembly stream at section-version entry 2 of 17 with `patterns` as
+    /// its occurrence-pattern table, one external reference, and one occurrence.
+    pub(crate) fn fixture_with_occurrence_patterns(patterns: &[u8]) -> Vec<u8> {
+        fixture_with_suffix_tail(patterns, &[0x5a; 67])
+    }
+
+    pub(crate) fn fixture_with_suffix_tail(patterns: &[u8], tail: &[u8; 67]) -> Vec<u8> {
+        let suffix = [&[0x5a; 10], patterns, tail].concat();
+        let mut bytes = model_state_head(17, 0, &suffix);
+        push_reference_and_occurrence(&mut bytes);
+        bytes
+    }
+
     #[test]
     fn header_section_version_17_frames_model_state_ids_and_primary_record() {
         for (header_version, file_state, suffix_len) in [(16, 0x0100, 77), (17, 0, 81)] {
-            let mut bytes = Vec::new();
-            push_u16(&mut bytes, 15);
-            push_u16(&mut bytes, 27);
-            for value in [
-                31,
-                19,
-                header_version,
-                18,
-                1,
-                2,
-                4,
-                2,
-                1,
-                3,
-                1,
-                2,
-                6,
-                2,
-                2,
-                5,
-                0,
-                1,
-                2,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ] {
-                push_u16(&mut bytes, value);
-            }
-            bytes.extend_from_slice(&[0; 32]);
-            push_utf16(&mut bytes, "comment");
-            push_fields(&mut bytes, "00*32 10*16 u32:0 20*16");
-            push_utf16(&mut bytes, "synthetic.iam");
-            push_u16(&mut bytes, file_state);
-            push_u32(&mut bytes, 2);
-            for (kind, name, id) in [(2, "", ""), (0, "State1", "xAaaa")] {
-                push_u16(&mut bytes, kind);
-                push_u16(&mut bytes, 1);
-                push_utf16(&mut bytes, name);
-                push_u16(&mut bytes, 0x0101);
-                push_u16(&mut bytes, 0);
-                push_utf16(&mut bytes, id);
-            }
-            push_u16(&mut bytes, 1);
-            push_u16(&mut bytes, 0);
-            push_utf16(&mut bytes, "Default");
-            push_utf16(&mut bytes, "DesignView");
-            bytes.extend_from_slice(&[0; 4]);
-            push_utf16(&mut bytes, "Default");
-            push_fields(
-                &mut bytes,
-                "00*4 u32:3 u16:0 u32:0 u16:1 u32:1 u32:0 00*32 u32:2",
-            );
-            bytes.push(0);
-            push_utf16(&mut bytes, "[Primary]");
-            push_fields(&mut bytes, "u16:2 u16:0 u32:0 u32:1");
-            push_utf16(&mut bytes, "4");
-            bytes.push(1);
-            push_fields(&mut bytes, "u16:0 u16:0 u16:1");
-            bytes.extend(std::iter::repeat_n(0x5a, suffix_len));
+            let suffix = [
+                &[0x5a; 10],
+                vec![0; suffix_len - 77].as_slice(),
+                &[0x5a; 67],
+            ]
+            .concat();
+            let mut bytes = model_state_head(header_version, file_state, &suffix);
             push_u32(&mut bytes, 0);
             push_utf16(&mut bytes, "References");
             push_u32(&mut bytes, 0);
@@ -1609,13 +2003,11 @@ pub(crate) mod tests {
                 .expect("header section version 17 UFRxDoc parses");
             assert_eq!(document.model_states.len(), 1);
             assert_eq!(document.model_states[0].name, "[Primary]");
+            assert!(document.model_states[0].occurrence_patterns.is_empty());
             assert_eq!(document.model_states[0].parameters[0].name, "4");
             assert_eq!(document.model_states[0].parameters[0].tag, 1);
             assert_eq!(document.model_states[0].parameters[0].trailer, 1);
-            assert_eq!(
-                document.model_states[0].suffix.window(),
-                vec![0x5a; suffix_len]
-            );
+            assert_eq!(document.model_states[0].suffix.window(), suffix);
             assert_eq!(
                 document.extended_lod_table_entries,
                 if header_version == 16 { 2 } else { 0 }
@@ -1623,6 +2015,413 @@ pub(crate) mod tests {
             assert_eq!(document.caption, "References");
             assert_eq!(document.unparsed_tail.window(), b"tail");
         }
+    }
+
+    #[test]
+    fn occurrence_patterns_are_framed_by_their_counts() {
+        // Extents 2 by 3 with the copies of two sources, extents 4 by 1 with
+        // two copies, and a pattern without a source.
+        let mut patterns = Vec::new();
+        push_fields(&mut patterns, "u32:3 u32:1 u32:2 u32:3 u32:2");
+        for source in [7, 20] {
+            push_u32(&mut patterns, source);
+            push_u32(&mut patterns, 5);
+            for copy in 1..6 {
+                push_u32(&mut patterns, 1);
+                push_u32(&mut patterns, copy / 3);
+                push_u32(&mut patterns, copy % 3);
+                push_u32(&mut patterns, source + copy);
+            }
+        }
+        push_fields(&mut patterns, "u32:2 u32:4 u32:1 u32:1 u32:30 u32:2");
+        push_fields(&mut patterns, "u32:1 u32:1 u32:0 u32:31 u32:0 u32:3");
+        push_fields(&mut patterns, "u32:0 u32:33 u32:5 u32:1 u32:1 u32:0");
+        let bytes = fixture_with_occurrence_patterns(&patterns);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+            .expect("the counts frame the table");
+        let copies = |source: u32| {
+            (1..6)
+                .map(|copy| UfrxOccurrencePatternCopyRecord {
+                    state: 1,
+                    position: [copy / 3, copy % 3],
+                    occurrence_id: source + copy,
+                })
+                .collect()
+        };
+        let read = &document.model_states[0].occurrence_patterns;
+        assert_eq!(read.len(), 3);
+        assert_eq!(
+            read[0],
+            UfrxOccurrencePatternRecord {
+                number: 1,
+                extents: [2, 3],
+                sources: [7, 20]
+                    .map(|occurrence_id| UfrxOccurrencePatternSourceRecord {
+                        occurrence_id,
+                        copies: copies(occurrence_id),
+                    })
+                    .into(),
+            }
+        );
+        assert_eq!((read[1].number, read[1].extents), (2, [4, 1]));
+        assert_eq!(read[1].sources[0].occurrence_id, 30);
+        assert_eq!(read[1].sources[0].copies[1].state, 0);
+        assert_eq!(read[1].sources[0].copies[1].position, [3, 0]);
+        assert_eq!(read[1].sources[0].copies[1].occurrence_id, 33);
+        assert_eq!((read[2].number, read[2].sources.len()), (5, 0));
+        assert_eq!(
+            document.model_states[0].suffix.window(),
+            [&[0x5a; 10], patterns.as_slice(), &[0x5a; 67]].concat()
+        );
+        assert_eq!(document.references[0].path, "relative/component.ipt");
+        assert_eq!(document.occurrences[0].occurrence_id, 7);
+        assert!(document.unparsed_tail.window().is_empty());
+
+        // The stream cut anywhere in the suffix.
+        let suffix = document.model_states[0].suffix;
+        for end in suffix.start()..suffix.end() {
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes[..end], &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            assert!(
+                matches!(
+                    parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly),
+                    Err(CodecError::Truncated { .. })
+                ),
+                "{end}"
+            );
+        }
+    }
+
+    /// An assembly stream at section-version entry 2 of 18 with one model
+    /// state for each of `tables`, the external references 7 and 8, and the
+    /// occurrences `ids`, which name `references`.
+    pub(crate) fn fixture_with_pattern_states(
+        tables: &[Vec<u8>],
+        ids: [u32; 3],
+        references: [u32; 3],
+    ) -> Vec<u8> {
+        let (mut bytes, invariant_offset) = fixture_with_header_version(15, 18, true);
+        let mut replaced = Vec::new();
+        push_reference_and_occurrence(&mut replaced);
+        bytes.truncate(bytes.len() - b"tail".len() - replaced.len());
+        push_u32(&mut bytes, 2);
+        push_utf16(&mut bytes, "References");
+        push_u32(&mut bytes, 0);
+        push_external_reference(&mut bytes, 7);
+        push_external_reference(&mut bytes, 8);
+        push_fields(&mut bytes, "u32:0 u32:3");
+        for (id, reference) in ids.into_iter().zip(references) {
+            push_u32(&mut bytes, 0);
+            let start = bytes.len();
+            push_occurrence(&mut bytes, 18, 0, id, id + 35, "placed");
+            bytes[start..start + 4].copy_from_slice(&reference.to_le_bytes());
+        }
+        let count = invariant_offset + 2 + 4 + 4 + 32;
+        let suffix = bytes
+            .windows(77)
+            .position(|window| window == [0x5a; 77])
+            .expect("the suffix of the fixture");
+        let record = bytes[count + 4..suffix].to_vec();
+        let mut states = Vec::new();
+        push_u32(
+            &mut states,
+            u32::try_from(tables.len()).expect("few model states"),
+        );
+        for table in tables {
+            states.extend([&record, &[0x5a; 10][..], table, &[0x5a; 67]].concat());
+        }
+        bytes.splice(count..suffix + 77, states);
+        bytes
+    }
+
+    #[test]
+    fn each_model_state_of_section_version_18_stores_its_occurrence_patterns() {
+        let bytes = fixture_with_pattern_states(
+            &[4, 5].map(|number| {
+                let mut table = Vec::new();
+                push_fields(&mut table, "u32:1");
+                push_u32(&mut table, number);
+                push_fields(
+                    &mut table,
+                    "u32:2 u32:1 u32:1 u32:7 u32:1 u32:1 u32:1 u32:0 u32:8",
+                );
+                table
+            }),
+            [7, 8, 9],
+            [7; 3],
+        );
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+            .expect("both model states frame");
+        let numbers = document
+            .model_states
+            .iter()
+            .flat_map(|state| &state.occurrence_patterns)
+            .map(|pattern| pattern.number)
+            .collect::<Vec<_>>();
+        assert_eq!(numbers, [4, 5]);
+        assert_eq!(document.occurrences.len(), 3);
+        assert!(document.unparsed_tail.window().is_empty());
+    }
+
+    /// A suffix tail that, read as a pattern table of one pattern, names the
+    /// occurrence 99.
+    fn tail_naming_99() -> [u8; 67] {
+        let mut tail = [0; 67];
+        tail[12] = 1;
+        tail[16] = 99;
+        tail
+    }
+
+    /// A stream that reads in both forms. With a table, a pattern names the
+    /// occurrence 7, which is the only one. Without a table, the bytes of that
+    /// reading are the caption, and the occurrences 7 and 8 follow.
+    pub(crate) fn stream_with_more_occurrences_without_a_table() -> Vec<u8> {
+        let tables = |caption: &str, ids: &[u32]| {
+            let mut bytes = Vec::new();
+            push_u32(&mut bytes, 0);
+            push_utf16(&mut bytes, caption);
+            push_fields(&mut bytes, "u32:0 u32:0");
+            push_u32(
+                &mut bytes,
+                u32::try_from(ids.len()).expect("few occurrences"),
+            );
+            for &id in ids {
+                push_fields(&mut bytes, "u32:0 u32:0");
+                push_u32(&mut bytes, id);
+                push_fields(&mut bytes, "u32:42 u32:0");
+                push_utf16(&mut bytes, "placed");
+                push_fields(&mut bytes, "u32:0 01 u32:0 u32:0 u32:5 00*2");
+            }
+            bytes
+        };
+        let mut tail = Vec::new();
+        push_fields(&mut tail, "u32:1 u32:1 u32:1 u32:1 u32:7 u32:0");
+        let pattern_len = tail.len();
+        tail.resize(67, 0);
+        let mut caption = vec![0; pattern_len - 8];
+        caption.extend(tables("", &[7]));
+        caption.resize(caption.len().next_multiple_of(2), 0);
+        let units = caption
+            .chunks_exact(2)
+            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+            .collect::<Vec<_>>();
+        let caption = String::from_utf16(&units).expect("the caption has no surrogate");
+        let suffix = [&[0; 10], &[1, 0, 0, 0][..], &tail].concat();
+        let mut bytes = model_state_head(17, 0, &suffix);
+        bytes.extend(tables(&caption, &[7, 8]));
+        bytes
+    }
+
+    #[test]
+    fn the_reading_with_more_occurrences_is_taken_when_each_named_one_is_read() {
+        let bytes = stream_with_more_occurrences_without_a_table();
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        let ids = |document: &UfrxDocument<'_>| {
+            let read = document.occurrences.iter().map(|found| found.occurrence_id);
+            read.collect::<Vec<_>>()
+        };
+        let mut tables = PatternTables {
+            form: PatternTableForm::Counted,
+            nonzero_counts: 0,
+        };
+        let kind = DocumentKind::Assembly;
+        let counted = parse_stream_grammar(&ctx, root, stream_id(), &kind, &mut tables)
+            .expect("the stream reads with a table");
+        assert_eq!(ids(&counted), [7]);
+        let pattern = &counted.model_states[0].occurrence_patterns[0];
+        assert_eq!(pattern.sources[0].occurrence_id, 7);
+
+        let document = parse_stream(&ctx, root, stream_id(), &kind).expect("the stream reads");
+        assert_eq!(ids(&document), [7, 8]);
+        assert!(document.model_states[0].occurrence_patterns.is_empty());
+        assert_eq!(document.pattern_counts_without_table, 1);
+    }
+
+    /// A stream without external references that stores `caption` and one
+    /// occurrence without a reference.
+    pub(crate) fn stream_without_references(
+        patterns: &[u8],
+        tail: &[u8; 67],
+        caption: &str,
+        ids: [u32; 2],
+    ) -> Vec<u8> {
+        let suffix = [&[0; 10], patterns, tail].concat();
+        let mut bytes = model_state_head(17, 0, &suffix);
+        push_u32(&mut bytes, 0);
+        push_utf16(&mut bytes, caption);
+        push_fields(&mut bytes, "u32:0 u32:0 u32:1 u32:0 u32:0");
+        push_u32(&mut bytes, ids[0]);
+        push_u32(&mut bytes, ids[1]);
+        push_u32(&mut bytes, 0);
+        push_utf16(&mut bytes, "placed");
+        push_fields(&mut bytes, "u32:0 01 u32:0 u32:0 u32:5 00*2");
+        bytes.extend_from_slice(&[0; 64]);
+        bytes
+    }
+
+    #[test]
+    fn a_table_that_names_no_read_occurrence_yields_to_the_form_with_more() {
+        let nuls = "\0".repeat(40);
+        let mut table = Vec::new();
+        push_fields(
+            &mut table,
+            "u32:1 u32:1 u32:2 u32:1 u32:1 u32:7 u32:1 u32:1 u32:1 u32:0 u32:99",
+        );
+        for (patterns, tail, caption, ids, retained, without_table) in [
+            (vec![2, 0, 0, 0], [0; 67], "References", [0, 0], 0, 1),
+            (vec![2, 0, 0, 0], [0; 67], "References", [0, 3], 0, 1),
+            (vec![1, 0, 0, 0], [0; 67], nuls.as_str(), [7, 42], 0, 1),
+            // The tail names an occurrence that is not read.
+            (
+                vec![1, 0, 0, 0],
+                tail_naming_99(),
+                nuls.as_str(),
+                [7, 42],
+                0,
+                1,
+            ),
+            // A table whose copy 99 is not an occurrence stays a table.
+            (table, [0x5a; 67], "References", [7, 42], 1, 0),
+        ] {
+            let bytes = stream_without_references(&patterns, &tail, caption, ids);
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+                .expect("one form reads the stream");
+            assert_eq!(document.caption, caption);
+            assert_eq!(document.occurrences.len(), 1);
+            assert_eq!(document.occurrences[0].occurrence_id, ids[0]);
+            assert!(document.occurrence_stop.is_none());
+            assert_eq!(document.model_states[0].occurrence_patterns.len(), retained);
+            assert_eq!(document.pattern_counts_without_table, without_table);
+        }
+    }
+
+    #[test]
+    fn a_stream_without_occurrences_is_read_in_the_form_with_its_reference() {
+        // The other form also reads, with zeros of the tail as an empty
+        // reference table.
+        let mut table = Vec::new();
+        push_fields(&mut table, "u32:1 u32:1 u32:2 u32:1 u32:0");
+        for (patterns, retained, without_table) in [(vec![1, 0, 0, 0], 0, 1), (table, 1, 0)] {
+            let suffix = [&[0; 10], patterns.as_slice(), &[0; 67]].concat();
+            let mut bytes = model_state_head(17, 0, &suffix);
+            push_u32(&mut bytes, 1);
+            push_utf16(&mut bytes, &"\0".repeat(40));
+            push_u32(&mut bytes, 0);
+            push_utf16(&mut bytes, "component.ipt");
+            push_fields(&mut bytes, "ff*4 u32:0 00*2");
+            push_utf16(&mut bytes, "component");
+            push_fields(
+                &mut bytes,
+                "u32:0 u16:1 u16:2 31*16 32*16 u32:7 u32:1 u32:12 u32:4 u32:0 u32:0",
+            );
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+                .expect("both forms read the stream");
+            assert_eq!(document.references.len(), 1);
+            assert_eq!(document.model_states[0].occurrence_patterns.len(), retained);
+            assert_eq!(document.pattern_counts_without_table, without_table);
+        }
+    }
+
+    /// A stream without external references and without a pattern table, whose
+    /// count is `count`; `rest` follows the empty external reference table.
+    fn stream_without_a_table(count: u8, tail: &[u8; 67], caption: &str, rest: &[u8]) -> Vec<u8> {
+        let suffix = [&[0; 10], &[count, 0, 0, 0][..], tail].concat();
+        let mut bytes = model_state_head(17, 0, &suffix);
+        push_u32(&mut bytes, 0);
+        push_utf16(&mut bytes, caption);
+        push_u32(&mut bytes, 0);
+        bytes.extend_from_slice(rest);
+        bytes
+    }
+
+    fn embedded_reference_table() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, "u32:1 u32:0 00*8 u32:0 u32:0");
+        push_utf16(&mut bytes, "embedded.xls");
+        push_fields(&mut bytes, "u32:0 u32:0 00*2");
+        push_utf16(&mut bytes, "embedded");
+        push_fields(&mut bytes, "00*8 u32:0 u32:0");
+        bytes
+    }
+
+    #[test]
+    fn patterns_that_name_an_unread_occurrence_stay_when_the_readings_are_equal() {
+        let nuls = "\0".repeat(40);
+        let rest = embedded_reference_table();
+        for (tail, retained, without_table) in [([0; 67], 0, 1), (tail_naming_99(), 1, 0)] {
+            let bytes = stream_without_a_table(1, &tail, &nuls, &rest);
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+                .expect("both forms read the stream");
+            assert!(document.occurrences.is_empty());
+            assert_eq!(document.model_states[0].occurrence_patterns.len(), retained);
+            assert_eq!(document.pattern_counts_without_table, without_table);
+        }
+    }
+
+    #[test]
+    fn patterns_that_name_no_occurrence_yield_to_an_equal_reading_without_a_table() {
+        let nuls = "\0".repeat(40);
+        // An embedded reference, zeros, and an occurrence block of kind 9.
+        for (count, caption, rest, embedded_references, stop_count) in [
+            (1, nuls.as_str(), embedded_reference_table(), 1, None),
+            (2, "References", vec![0; 80], 0, None),
+            (
+                2,
+                "References",
+                [&[0, 0, 0, 0, 1, 0, 0, 0, 9][..], &[0; 80]].concat(),
+                0,
+                Some(1),
+            ),
+        ] {
+            let bytes = stream_without_a_table(count, &[0; 67], caption, &rest);
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+                .expect("both forms read the stream");
+            assert_eq!(document.caption, caption);
+            assert_eq!(document.embedded_references.len(), embedded_references);
+            assert_eq!(document.occurrence_stop.map(|stop| stop.count), stop_count);
+            assert!(document.model_states[0].occurrence_patterns.is_empty());
+            assert_eq!(document.pattern_counts_without_table, 1);
+        }
+    }
+
+    #[test]
+    fn a_part_stores_no_occurrence_pattern_table() {
+        let mut bytes = model_state_head(17, 0, &[0x5a; 77]);
+        push_reference_and_occurrence(&mut bytes);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Part)
+            .expect("a part suffix is head and tail");
+        assert!(document.model_states[0].occurrence_patterns.is_empty());
+        assert_eq!(document.model_states[0].suffix.window(), [0x5a; 77]);
+        assert_eq!(document.occurrences.len(), 1);
     }
 
     #[test]
@@ -1685,6 +2484,26 @@ pub(crate) mod tests {
     pub(crate) fn fixture_for_kind(schema: u16, assembly: bool) -> (Vec<u8>, usize) {
         let header_section_version = if schema == 15 { 16 } else { 12 };
         fixture_with_header_version(schema, header_section_version, assembly)
+    }
+
+    fn push_reference_and_occurrence(bytes: &mut Vec<u8>) {
+        push_u32(bytes, 1);
+        push_utf16(bytes, "References");
+        push_u32(bytes, 0);
+        push_external_reference(bytes, 7);
+        push_fields(bytes, "u32:0 u32:1 u32:0");
+        push_occurrence(bytes, 18, 0, 7, 42, "placed");
+    }
+
+    fn push_external_reference(bytes: &mut Vec<u8>, id: u32) {
+        push_utf16(bytes, "relative/component.ipt");
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        push_utf16(bytes, "library");
+        push_u16(bytes, 0);
+        push_utf16(bytes, "component");
+        push_fields(bytes, "u32:0 u16:1 u16:2 31*16 32*16");
+        push_u32(bytes, id);
+        push_fields(bytes, "u32:1 u32:12 u32:4");
     }
 
     fn fixture_with_header_version(
@@ -1779,26 +2598,480 @@ pub(crate) mod tests {
         } else {
             push_u32(&mut bytes, 0);
         }
-        push_u32(&mut bytes, 1);
-        push_utf16(&mut bytes, "References");
-        push_u32(&mut bytes, 0);
-        push_utf16(&mut bytes, "relative/component.ipt");
-        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
-        push_utf16(&mut bytes, "library");
-        push_u16(&mut bytes, 0);
-        push_utf16(&mut bytes, "component");
-        push_fields(
-            &mut bytes,
-            "u32:0 u16:1 u16:2 31*16 32*16 u32:7 u32:1 u32:12 u32:4 u32:0 u32:1 u32:0",
-        );
-        push_occurrence(&mut bytes, 18, 0, 7, 42, "placed");
+        push_reference_and_occurrence(&mut bytes);
         bytes.extend_from_slice(b"tail");
         (bytes, invariant_offset)
     }
 
+    /// A schema-15 assembly with original file-name state `0x0100` and two entries in the
+    /// extended level-of-detail table.
+    pub(crate) fn fixture_with_extended_lod_table(header_section_version: u16) -> Vec<u8> {
+        extended_lod_table_with_count(header_section_version, 2)
+    }
+
+    /// An extended table of two entries and this model-state count.
+    pub(crate) fn extended_lod_table_with_count(
+        header_section_version: u16,
+        count: u32,
+    ) -> Vec<u8> {
+        let (mut bytes, invariant_offset) =
+            fixture_with_header_version(15, header_section_version, true);
+        let model_state_count = invariant_offset + 2 + 4 + 4 + 32;
+        bytes[model_state_count..model_state_count + 4].copy_from_slice(&count.to_le_bytes());
+        let mut name = Vec::new();
+        push_utf16(&mut name, "synthetic.ipt");
+        let state_offset = bytes
+            .windows(name.len())
+            .position(|window| window == name)
+            .expect("the original file name")
+            + name.len();
+        let mut table = Vec::new();
+        push_fields(&mut table, "u16:256 u32:2");
+        for (kind, name, id) in [(2, "", ""), (0, "State1", "xAaaa")] {
+            push_u16(&mut table, kind);
+            push_u16(&mut table, 1);
+            push_utf16(&mut table, name);
+            push_u16(&mut table, 0x0101);
+            push_u16(&mut table, 0);
+            push_utf16(&mut table, id);
+        }
+        bytes.splice(state_offset..state_offset + 2 + 4 + 4 + 2, table);
+        bytes
+    }
+
+    const SAVE_MAJOR_OFFSET: usize = 4 + 27 * 2 + 2;
+
+    /// A 2022 assembly save with occurrence section version 28. Its table holds the
+    /// document's own entry, which states a document state, and then the entry of
+    /// the external reference.
+    pub(crate) fn fixture_with_document_state_entry() -> Vec<u8> {
+        let mut bytes = fixture_with_extended_lod_table(15);
+        bytes[4 + 3 * 2] = 28;
+        bytes[SAVE_MAJOR_OFFSET] = 26;
+        let mut table = Vec::new();
+        push_fields(&mut table, "u32:1 u32:0");
+        push_occurrence(&mut table, 18, 0, 7, 42, "placed");
+        let offset = bytes
+            .windows(table.len())
+            .position(|window| window == table)
+            .expect("the occurrence table");
+        bytes.truncate(offset);
+        push_fields(&mut bytes, "u32:2 u32:0");
+        let own_entry = bytes.len();
+        push_occurrence(&mut bytes, 28, 2022, 8, 43, "");
+        set_first_header_words(&mut bytes[own_entry..], 0, 2);
+        push_fields(&mut bytes, "5a*16 u32:3");
+        let placed = bytes.len();
+        push_occurrence(&mut bytes, 28, 2022, 7, 42, "placed");
+        set_first_header_words(&mut bytes[placed..], 7, 0);
+        bytes.extend_from_slice(b"tail");
+        bytes
+    }
+
+    /// How the last record of an occurrence table reads.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum LastRecord {
+        Reads,
+        /// The layout is unknown.
+        Unknown,
+        /// Its name block exceeds the declared entry count.
+        NameBlock,
+    }
+
+    /// The fixture above, whose external reference declares `declared`
+    /// occurrences. The table read ends before the entry that joins it, unless
+    /// `last` reads. `second` adds a reference without an entry that declares
+    /// that number of occurrences.
+    pub(crate) fn fixture_with_declared_occurrences(
+        declared: u32,
+        second: Option<u32>,
+        last: LastRecord,
+    ) -> Vec<u8> {
+        let mut bytes = fixture_with_document_state_entry();
+        let mut reference = Vec::new();
+        push_fields(&mut reference, "32*16 u32:7 u32:1");
+        let end = bytes
+            .windows(reference.len())
+            .position(|window| window == reference)
+            .expect("the external reference")
+            + reference.len();
+        bytes[end - 4..end].copy_from_slice(&declared.to_le_bytes());
+        match last {
+            LastRecord::Reads => {}
+            LastRecord::Unknown => {
+                let marker = bytes
+                    .windows(2)
+                    .rposition(|window| window == [0x80, 0x20])
+                    .expect("the last entry stores the marker");
+                bytes[marker + 1] = 0x10;
+            }
+            LastRecord::NameBlock => {
+                let mut record = Vec::new();
+                push_occurrence(&mut record, 28, 2022, 7, 42, "placed");
+                set_first_header_words(&mut record, 7, 0);
+                bytes.truncate(bytes.len() - b"tail".len() - record.len());
+                let placed = bytes.len();
+                push_named_occurrence(&mut bytes, 28, 2022, (7, 42, "placed"), Some("root"));
+                set_first_header_words(&mut bytes[placed..], 7, 0);
+                bytes.extend_from_slice(b"tail");
+            }
+        }
+        if let Some(second) = second {
+            let mut caption = Vec::new();
+            push_utf16(&mut caption, "References");
+            let caption_offset = bytes
+                .windows(caption.len())
+                .position(|window| window == caption)
+                .expect("the external-reference caption");
+            bytes[caption_offset - 4..caption_offset].copy_from_slice(&2_u32.to_le_bytes());
+            let first = caption_offset + caption.len() + 4;
+            // The version and flag words follow the declared count.
+            let record_end = end + 8;
+            let mut record = bytes[first..record_end].to_vec();
+            let words = record.len() - 16;
+            record[words..words + 4].copy_from_slice(&9_u32.to_le_bytes());
+            record[words + 4..words + 8].copy_from_slice(&second.to_le_bytes());
+            bytes.splice(record_end..record_end, record);
+        }
+        bytes
+    }
+
+    /// The offset after the original file name of a fixture.
+    fn after_file_name(bytes: &[u8]) -> usize {
+        let mut name = Vec::new();
+        push_utf16(&mut name, "synthetic.ipt");
+        bytes
+            .windows(name.len())
+            .position(|window| window == name)
+            .expect("the original file name")
+            + name.len()
+    }
+
+    /// A schema-15 assembly at section version 15 with this original file-name state
+    /// and a level-of-detail table in the form with header pairs.
+    pub(crate) fn with_short_lod_table(
+        file_name_state: u16,
+        entries: u32,
+        pairs: u32,
+        active: u16,
+    ) -> Vec<u8> {
+        let (mut bytes, _) = fixture_with_header_version(15, 15, true);
+        let offset = after_file_name(&bytes);
+        let mut table = Vec::new();
+        push_u16(&mut table, file_name_state);
+        push_u32(&mut table, entries);
+        for _ in 0..entries {
+            push_fields(&mut table, "u16:2 u16:1 u32:0 u16:0");
+        }
+        push_u32(&mut table, pairs);
+        for _ in 0..pairs {
+            push_utf16(&mut table, "key");
+            push_utf16(&mut table, "value");
+        }
+        push_u16(&mut table, active);
+        bytes.splice(offset..offset + 2 + 4 + 4 + 2, table);
+        bytes
+    }
+
+    fn with_ufrx<T>(
+        bytes: &[u8],
+        policy: &DecodePolicy,
+        read: impl FnOnce(Result<UfrxDocument<'_>, CodecError>) -> T,
+    ) -> T {
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, policy)
+            .expect("synthetic UFRxDoc fits policy");
+        read(parse_stream(
+            &ctx,
+            root,
+            stream_id(),
+            &DocumentKind::Assembly,
+        ))
+    }
+
+    #[test]
+    fn a_short_lod_table_reads_alike_with_and_without_the_file_name_state() {
+        // The fixture counts one model state.
+        for (entries, pairs, active, extended_entries, assumed) in [
+            (0, 0, 0, 0, true),
+            (1, 0, 0, 1, false),
+            (1, 0, 1, 0, false),
+            (1, 1, 0, 0, false),
+            (2, 0, 0, 0, true),
+        ] {
+            let case = format!("{entries} {pairs} {active}");
+            let [plain, stated] = [0, 0x0100].map(|state| {
+                let bytes = with_short_lod_table(state, entries, pairs, active);
+                with_ufrx(&bytes, &DecodePolicy::default(), |document| {
+                    let document = document.expect("the short form parses");
+                    let form = (state != 0).then_some((extended_entries, assumed));
+                    let (entries, assumed) = form.unwrap_or_default();
+                    assert_eq!(document.extended_lod_table_entries, entries, "{case}");
+                    assert_eq!(document.lod_table_form_assumed, assumed, "{case}");
+                    assert_eq!(document.references.len(), 1);
+                    assert_eq!(document.occurrences.len(), 1);
+                    (
+                        document.representation,
+                        document.unparsed_tail.window().to_vec(),
+                    )
+                })
+            });
+            assert_eq!(plain, stated, "{case}");
+        }
+    }
+
+    #[test]
+    fn the_model_state_count_chooses_the_lod_table_form() {
+        use super::{Header, LodTableForm::Extended, LodTableForm::Short};
+        const LIMIT: usize = usize::MAX;
+        let limit = || {
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_entities = 0;
+            let arena = DecodeArena::new();
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+            ctx.charge_entities(1, "test")
+                .expect_err("no entity is allowed")
+        };
+        let bytes = with_short_lod_table(0, 1, 0, 0);
+        // Of each header: the entries, the end of the table, and the model-state
+        // count; or the offset where the header stops, `LIMIT` for a resource limit.
+        for (short, extended, unread, expected) in [
+            (Ok((1, 10, 1)), Ok((1, 20, 3)), &[][..], Ok((Short, false))),
+            (Ok((3, 10, 0)), Ok((3, 20, 3)), &[], Ok((Extended, false))),
+            (Ok((3, 10, 3)), Ok((3, 20, 3)), &[], Ok((Short, true))),
+            (Ok((3, 10, 0)), Ok((3, 20, 0)), &[], Ok((Short, true))),
+            (Ok((1, 10, 1)), Ok((1, 10, 1)), &[], Ok((Extended, false))),
+            (Ok((1, 10, 2)), Ok((1, 10, 2)), &[], Ok((Short, true))),
+            (
+                Ok((3, 10, 0)),
+                Ok((3, 20, 3)),
+                &[Extended],
+                Ok((Short, true)),
+            ),
+            (
+                Ok((3, 10, 0)),
+                Ok((3, 20, 3)),
+                &[Extended, Short],
+                Err("Extended"),
+            ),
+            (Ok((3, 10, 3)), Ok((3, 20, 0)), &[Short], Err("Short")),
+            (Ok((3, 10, 0)), Ok((3, 20, 0)), &[Short], Err("Short")),
+            (Ok((1, 10, 1)), Err(99), &[], Ok((Short, false))),
+            (Ok((2, 10, 1)), Err(99), &[], Ok((Short, true))),
+            (Err(9), Ok((3, 20, 3)), &[], Ok((Extended, false))),
+            (Err(9), Ok((3, 20, 0)), &[], Ok((Extended, true))),
+            (Err(9), Ok((3, 20, 0)), &[Extended], Err("Extended")),
+            // An extended table without entries does not agree with a count of 0.
+            (Ok((0, 10, 2)), Ok((0, 4, 0)), &[], Ok((Short, true))),
+            (Ok((0, 10, 0)), Ok((0, 4, 0)), &[], Ok((Short, true))),
+            (Err(9), Ok((0, 4, 0)), &[], Ok((Extended, true))),
+            (Ok((1, 10, 0)), Ok((1, 10, 0)), &[], Ok((Short, true))),
+            (Err(9), Err(8), &[], Err("Short")),
+            (Err(8), Err(9), &[], Err("Extended")),
+            (Err(LIMIT), Ok((3, 20, 3)), &[], Err("limit")),
+            (Ok((1, 10, 1)), Err(LIMIT), &[], Err("limit")),
+        ] {
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            let stop = |form| CodecError::malformed(format_args!("{form:?}"));
+            let header = |form, read: Result<(usize, usize, usize), usize>| match read {
+                Ok((lod_entry_count, lod_table_end, lod_count)) => (
+                    Ok(Header {
+                        form,
+                        lod_entry_count,
+                        lod_table_end,
+                        representation: None,
+                        legacy_active_design_view: None,
+                        lod_count,
+                        rest: Cursor::scoped("UFRxDoc", root),
+                    }),
+                    0,
+                ),
+                Err(LIMIT) => (Err(limit()), 0),
+                Err(end) => (Err(stop(form)), end),
+            };
+            let read = |unread_error: &dyn Fn(super::LodTableForm) -> CodecError| {
+                super::parse_counted_form(
+                    header(Short, short),
+                    header(Extended, extended),
+                    |header| {
+                        if unread.contains(&header.form) {
+                            return Err(unread_error(header.form));
+                        }
+                        let mut document =
+                            parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)?;
+                        document.caption = format!("{:?}", header.form);
+                        Ok(document)
+                    },
+                )
+            };
+            let case = format!("{short:?} {extended:?} {unread:?}");
+            match (read(&stop), expected) {
+                (Ok(document), Ok((form, assumed))) => {
+                    assert_eq!(document.caption, format!("{form:?}"), "{case}");
+                    assert_eq!(document.lod_table_form_assumed, assumed, "{case}");
+                }
+                (Err(CodecError::ResourceLimit(_)), Err("limit")) => {}
+                (Err(CodecError::Malformed(detail)), Err(form)) => {
+                    assert_eq!(detail, form, "{case}");
+                }
+                (read, _) => panic!("{case}: {:?}", read.map(|document| document.caption)),
+            }
+            if !unread.is_empty() {
+                let read = read(&|_| limit());
+                assert!(matches!(read, Err(CodecError::ResourceLimit(_))), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_short_stream_is_not_read_in_the_extended_form() {
+        let stream = |state: u16| {
+            let (mut bytes, _) = fixture_with_header_version(15, 15, true);
+            bytes.truncate(after_file_name(&bytes));
+            push_u16(&mut bytes, state);
+            push_fields(
+                &mut bytes,
+                "u32:1 u16:1 u16:1 u32:0 u16:257 u32:1 u32:0 u32:0 u16:0 u16:0 u16:0 00*4 \
+                 u32:0 u16:1 u16:1 u32:65536 u16:0 u16:1 00*120",
+            );
+            bytes
+        };
+        let start = stream(0).len() - 120;
+        for offset in start..stream(0).len() {
+            for value in [1, 2, 0x8f] {
+                let [plain, stated] = [0, 0x0100].map(|state| {
+                    let mut bytes = stream(state);
+                    bytes[offset] = value;
+                    with_ufrx(&bytes, &DecodePolicy::default(), |document| {
+                        document
+                            .map(|document| {
+                                assert_eq!(document.extended_lod_table_entries, 0);
+                                (document.representation, document.unparsed_tail.start())
+                            })
+                            .map_err(|_| "unread")
+                    })
+                });
+                assert_eq!(plain, stated, "{value} at {offset}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_extended_lod_table_is_read_where_the_model_state_count_agrees() {
+        let bytes = fixture_with_extended_lod_table(15);
+        with_ufrx(&bytes, &DecodePolicy::default(), |document| {
+            let document = document.expect("the extended form parses");
+            assert_eq!(document.extended_lod_table_entries, 2);
+            assert!(!document.lod_table_form_assumed);
+            assert_eq!(document.references.len(), 1);
+        });
+        let mut neither = bytes;
+        neither.truncate(after_file_name(&neither) + 8);
+        with_ufrx(&neither, &DecodePolicy::default(), |document| {
+            assert!(
+                matches!(document, Err(CodecError::Truncated { .. })),
+                "{document:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn an_extended_lod_table_with_another_model_state_count_is_assumed() {
+        for count in [1, 4, 8] {
+            let bytes = extended_lod_table_with_count(15, count);
+            with_ufrx(&bytes, &DecodePolicy::default(), |document| {
+                let document = document.expect("the extended form parses");
+                assert_eq!(document.extended_lod_table_entries, 2);
+                assert!(document.lod_table_form_assumed);
+                assert_eq!(document.references.len(), 1);
+            });
+        }
+    }
+
+    #[test]
+    fn a_table_without_entries_keeps_the_short_form() {
+        let [plain, stated] = [0, 0x0100].map(|state| {
+            let (mut bytes, _) = fixture_with_header_version(15, 15, true);
+            bytes.truncate(after_file_name(&bytes));
+            push_u16(&mut bytes, state);
+            // The extended form starts at the pair count: the design-view prefix 8
+            // is then the length of a name, the second word of 1 the invariant, and
+            // the model-state count a zero word after the two that the short form has.
+            push_fields(
+                &mut bytes,
+                "u32:0 u32:0 u16:0 u16:0 u16:8 00*18 u16:1 00*8 u16:1 00*30 u32:2 00*400",
+            );
+            with_ufrx(&bytes, &DecodePolicy::default(), |document| {
+                let document = document.expect("the short form parses");
+                assert_eq!(document.extended_lod_table_entries, 0);
+                assert_eq!(document.lod_table_form_assumed, state != 0);
+                assert_eq!(document.model_states.len(), 2);
+                (document.representation, document.unparsed_tail.start())
+            })
+        });
+        assert_eq!(plain, stated);
+    }
+
+    /// A stream that fits both forms of a table of two entries. The active
+    /// design-view state of the short form is the secondary state of the other.
+    pub(crate) fn stream_of_both_lod_table_forms() -> Vec<u8> {
+        let (mut bytes, _) = fixture_with_header_version(15, 15, true);
+        bytes.truncate(after_file_name(&bytes));
+        push_fields(
+            &mut bytes,
+            "u16:256 u32:2 00*20 u32:0 u16:0 u16:0 u16:0 00*4 u32:0 u16:7 u16:0 u32:0 u16:0 \
+             u16:1 u32:0 u32:1 00*32 u32:0 u32:0 u32:0 u32:0 u32:0 u32:0 00*16",
+        );
+        bytes
+    }
+
+    #[test]
+    fn a_stream_whose_count_agrees_with_no_lod_table_form_keeps_the_short_one_and_says_so() {
+        let bytes = stream_of_both_lod_table_forms();
+        with_ufrx(&bytes, &DecodePolicy::default(), |document| {
+            let document = document.expect("the stream parses");
+            assert!(document.lod_table_form_assumed);
+            assert_eq!(document.extended_lod_table_entries, 0);
+            let representation = document.representation.expect("a schema-15 header");
+            assert_eq!(representation.active_design_view_state, [7, 0]);
+            assert_eq!(representation.secondary_active_lod_state, [0, 0]);
+        });
+    }
+
+    #[test]
+    fn reading_both_lod_table_forms_charges_no_session_limit() {
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_retained_bytes = 0;
+        policy.limits.max_entities = 0;
+        for (bytes, assumed) in [
+            (with_short_lod_table(0, 1, 0, 0), false),
+            (with_short_lod_table(0x0100, 1, 0, 0), false),
+            (stream_of_both_lod_table_forms(), true),
+            (fixture_with_extended_lod_table(15), false),
+        ] {
+            with_ufrx(&bytes, &policy, |document| {
+                let document = document.expect("the reader charges no session limit");
+                assert_eq!(document.lod_table_form_assumed, assumed);
+            });
+        }
+    }
+
+    /// Set the reference id and the first extended-header state word of the
+    /// record that starts `record`.
+    fn set_first_header_words(record: &mut [u8], reference_id: u32, state: u32) {
+        record[..4].copy_from_slice(&reference_id.to_le_bytes());
+        let marker = record
+            .windows(2)
+            .position(|window| window == [0x80, 0x20])
+            .expect("the record stores the marker");
+        record[marker + 2..marker + 6].copy_from_slice(&state.to_le_bytes());
+    }
+
     #[test]
     fn a_2023_save_stores_the_header_state_1_extension_at_section_version_15() {
-        const SAVE_MAJOR_OFFSET: usize = 4 + 27 * 2 + 2;
         for (assembly, kind) in [(true, DocumentKind::Assembly), (false, DocumentKind::Part)] {
             for (major, stores_extension) in [(26, false), (27, true)] {
                 let (mut bytes, invariant_offset) = fixture_with_header_version(15, 15, assembly);
@@ -1954,6 +3227,7 @@ pub(crate) mod tests {
                 .map(|occurrence| occurrence.occurrence_id)
                 .collect(),
             stopped: table.stop.is_some(),
+            stop: table.stop.map(|stop| stop.detail),
             end: cursor.position(),
             len: bytes.len(),
         })
@@ -1965,6 +3239,7 @@ pub(crate) mod tests {
         padding: Vec<u8>,
         ids: Vec<u32>,
         stopped: bool,
+        stop: Option<String>,
         end: usize,
         len: usize,
     }
@@ -1976,6 +3251,88 @@ pub(crate) mod tests {
         push_named_occurrence(&mut bytes, 28, save_year, (1, 1, ""), Some("root"));
         push_occurrence(&mut bytes, 28, save_year, 3, 3, "leaf");
         bytes
+    }
+
+    /// In saves from 2022 to 2025 a record that names no reference and sets bit 1 of
+    /// its first state word ends with a document identifier and a state.
+    #[test]
+    fn a_record_without_a_reference_states_its_document_state_with_bit_1() {
+        let table = |save_year: u16, reference_id: u32, state: u32, document_state: bool| {
+            let mut bytes = Vec::new();
+            push_u32(&mut bytes, 2);
+            push_u32(&mut bytes, 0);
+            push_occurrence(&mut bytes, 28, save_year, 9, 17, "");
+            set_first_header_words(&mut bytes[8..], reference_id, state);
+            if document_state {
+                bytes.extend_from_slice(&[0x5a; 16]);
+                push_u32(&mut bytes, 3);
+            }
+            push_occurrence(&mut bytes, 28, save_year, 10, 18, "");
+            bytes
+        };
+        let state_word = |value: u32| {
+            format!(
+                "malformed container: UFRxDoc occurrence extended-header state is {value:#010x}, expected 0x00000000"
+            )
+        };
+        for (save_year, reference_id, state, document_state, stop) in [
+            (2022, 0, 2, true, None),
+            (2025, 0, 2, true, None),
+            (2022, 0, 0, false, None),
+            (2026, 0, 0, true, None),
+            (2026, 0, 2, true, None),
+            (2021, 0, 2, false, Some(state_word(2))),
+            (2022, 1, 2, true, Some(state_word(2))),
+            (2022, 0, 4, true, Some(state_word(4))),
+        ] {
+            let case = (save_year, reference_id, state);
+            let bytes = table(save_year, reference_id, state, document_state);
+            let read = parse_table(&bytes, save_year).expect("the table has its head");
+            assert_eq!(read.stop, stop, "{case:?}");
+            if stop.is_none() {
+                assert_eq!(read.ids, [9, 10], "{case:?}");
+                assert_eq!(read.end, bytes.len(), "{case:?}");
+            } else {
+                assert!(read.ids.is_empty(), "{case:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_block_keeps_the_document_state_that_bit_1_of_its_record_states() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 0);
+        push_named_occurrence(&mut bytes, 28, 2022, (9, 17, ""), Some("root"));
+        set_first_header_words(&mut bytes[8..], 0, 2);
+        bytes.extend_from_slice(&[0x5a; 16]);
+        push_u32(&mut bytes, 3);
+        push_occurrence(&mut bytes, 28, 2022, 11, 18, "");
+        let read = parse_table(&bytes, 2022).expect("the table parses");
+        assert_eq!(read.stop, None);
+        assert_eq!(read.names, [Some("root".to_owned()), None]);
+        assert_eq!(read.ids, [10, 11]);
+        assert_eq!(read.end, bytes.len());
+    }
+
+    #[test]
+    fn a_record_without_sections_cannot_state_a_document_state() {
+        for (state, stop) in [
+            (0, None),
+            (
+                2,
+                Some(
+                    "malformed container: UFRxDoc occurrence without property sections sets extended-header state bit 1"
+                        .to_owned(),
+                ),
+            ),
+        ] {
+            let mut bytes = trailer_record(1, 0, "");
+            set_first_header_words(&mut bytes[8..], 0, state);
+            let read = parse_table(&bytes, 2022).expect("the table has its head");
+            assert_eq!(read.stop, stop);
+            assert_eq!(read.ids.len(), usize::from(read.stop.is_none()));
+        }
     }
 
     #[test]
@@ -2022,7 +3379,7 @@ pub(crate) mod tests {
             assert_eq!(
                 table.stop,
                 Some(UfrxOccurrenceStop {
-                    index: records,
+                    index: records - 1,
                     count: records,
                     offset: stop_offset,
                     detail: "UFRxDoc occurrence name block exceeds the occurrence count".into(),

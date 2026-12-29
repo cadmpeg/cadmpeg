@@ -22,7 +22,8 @@ use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
 use sha1::{Digest, Sha1};
 
 use crate::chunks::{
-    chunk_at, verify_checksum, ArchiveVersion, BoundedReader, ChecksumStatus, FramingError,
+    chunk_at, long_chunk_at, open_long_chunk, verify_checksum, ArchiveVersion, BoundedReader,
+    ChecksumStatus, FramingError,
 };
 use crate::class_wrapper::{userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource};
 use crate::geometry_error::error;
@@ -956,19 +957,11 @@ pub(crate) fn read_compressed_buffer<'a>(
             (Cow::Owned(stored), declared)
         }
         1 => {
-            let chunk = chunk_at(
-                reader.backing_bytes(),
-                reader.position(),
-                reader.end(),
+            let chunk = crate::chunks::anonymous_chunk(
+                reader,
                 archive,
-                false,
+                "compressed buffer is not anonymous",
             )?;
-            if chunk.typecode != 0x4000_8000 || chunk.short() {
-                return Err(error(
-                    reader.position(),
-                    "compressed buffer is not anonymous",
-                ));
-            }
             let source = expand
                 .root
                 .child(chunk.body().start, chunk.body().end)
@@ -1001,15 +994,13 @@ pub(crate) fn read_compressed_buffer<'a>(
 
             let view = inflate(expand, source, declared)?;
             document_budget.used = admitted_document_bytes;
-            if matches!(
-                verify_checksum(reader.backing_bytes(), &chunk)?,
-                ChecksumStatus::Mismatch { .. }
-            ) {
-                warnings.push_coded(
-                    crate::loss::RhinoLossCode::IntegrityFailure,
-                    format_args!("{name} compressed chunk CRC mismatch"),
-                );
-            }
+            crate::chunks::warn_checksum(
+                reader.backing_bytes(),
+                &chunk,
+                &[],
+                &format!("{name} compressed chunk"),
+                warnings,
+            )?;
             (
                 Cow::Borrowed(view.window()),
                 chunk.next_offset() - reader.position(),
@@ -1119,10 +1110,10 @@ fn read_sidecar_chunk<T>(
         archive,
         false,
     )?;
-    crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, label, warnings)?;
+    crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, &[], label, warnings)?;
     let mut child =
         BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     let parsed = (|| {
         let major = child.i32()?;
         let minor = child.i32()?;
@@ -1258,20 +1249,14 @@ fn read_double_chunk<'a>(
         )?;
         Ok((count, bytes))
     })();
-    let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), nested_buffer.as_slice())?;
-    if matches!(
-        crate::chunks::verify_checksum_ranges(reader.backing_bytes(), &chunk, &direct)?,
-        ChecksumStatus::Mismatch { .. }
-    ) {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!(
-                "mesh double vertices CRC mismatch at offset {}",
-                chunk.header_start
-            ),
-        );
-    }
-    reader.skip(chunk.next_offset() - reader.position())?;
+    crate::chunks::warn_checksum(
+        reader.backing_bytes(),
+        &chunk,
+        nested_buffer.as_slice(),
+        &format!("mesh double vertices at offset {}", chunk.header_start),
+        warnings,
+    )?;
+    reader.advance_past(&chunk)?;
     Ok(warnings
         .optional(
             parsed,
@@ -1290,20 +1275,14 @@ fn read_v5_double_vertices(
     archive: ArchiveVersion,
     float_vertices: &[[FiniteBinary32; 3]],
 ) -> Result<Option<Vec<FinitePoint3>>, GeometryError> {
-    let chunk = chunk_at(
+    let (_, mut reader) = open_long_chunk(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        false,
+        ANONYMOUS,
+        "V5 mesh double-precision userdata is not anonymous",
     )?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(
-            chunk.header_start,
-            "V5 mesh double-precision userdata is not anonymous",
-        ));
-    }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let major = reader.i32()?;
     let _minor = reader.i32()?;
     if major != 1 {
@@ -1352,19 +1331,14 @@ fn read_v4v5_ngon_userdata(
     vertex_count: usize,
     face_count: usize,
 ) -> Result<Option<usize>, GeometryError> {
-    let chunk = chunk_at(
+    let chunk = long_chunk_at(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        false,
+        ANONYMOUS,
+        "V4/V5 mesh n-gon userdata is not anonymous",
     )?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(
-            chunk.header_start,
-            "V4/V5 mesh n-gon userdata is not anonymous",
-        ));
-    }
     if matches!(
         verify_checksum(data, &chunk)?,
         ChecksumStatus::Mismatch { .. }
@@ -1447,11 +1421,9 @@ fn consume_optional_chunk(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     _warnings: &mut Diagnostics,
-    _label: &str,
+    label: &str,
 ) -> Result<(), GeometryError> {
-    let bytes = reader.backing_bytes();
-    let chunk = chunk_at(bytes, reader.position(), reader.end(), archive, false)?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    let _range = crate::chunks::skip_next_chunk(reader, archive, None, label)?;
     Ok(())
 }
 

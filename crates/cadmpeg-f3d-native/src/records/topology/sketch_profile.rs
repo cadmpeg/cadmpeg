@@ -128,31 +128,7 @@ impl DesignSketchProfileOperand {
 
 impl Serialize for DesignSketchProfileOperand {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            scope_reference_ordinal: u32,
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            asset_id: &'a str,
-            asset_id_offset: u64,
-            entity_id: &'a str,
-            entity_suffix: u64,
-            entity_reference_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            compact_tail_flags: Option<[bool; 2]>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            region_selection: Option<&'a DesignSketchProfileRegionSelection>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            text_record_index: Option<u32>,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            selection_unread: bool,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            sketch_absent: bool,
-            paired_class_tag: &'a str,
-            paired_byte_offset: u64,
-        }
-        WireRef {
+        DesignSketchProfileOperandWireRef {
             scope_reference_ordinal: self.scope_reference_ordinal,
             record_index: self.record_index,
             byte_offset: self.byte_offset,
@@ -193,56 +169,49 @@ pub struct DesignSketchProfileOperandDraft {
     pub paired_byte_offset: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignSketchProfileOperandWire {
-    /// Zero-based position in the scope's ordered reference table.
-    scope_reference_ordinal: u32,
-    /// Primary indexed-record identity named by the scope table.
-    record_index: u32,
-    /// Byte offset of the primary indexed-record header.
-    byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
-    class_tag: String,
-    /// Asset UUID qualifying the selected Sketch reference.
-    asset_id: String,
-    /// Byte offset of the asset UUID's UTF-16LE code units.
-    asset_id_offset: u64,
-    /// Full Design entity id of the selected Sketch.
-    entity_id: String,
-    /// Numeric suffix stored by the profile frame.
-    entity_suffix: u64,
-    /// Byte offset of the suffix's UTF-16LE code units.
-    entity_reference_offset: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_compact_tail_flags"
-    )]
-    compact_tail_flags: Option<[bool; 2]>,
-    /// Exact nested profile-region selection, when its complete frame closes.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_region_selection"
-    )]
-    region_selection: Option<DesignSketchProfileRegionSelection>,
-    /// Record index of the Sketch text that a text selection names.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_text_record_index"
-    )]
-    text_record_index: Option<u32>,
-    /// Whether the selection record is neither of the two selections.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    selection_unread: bool,
-    /// Whether the stream registers no Sketch entity with the stored suffix.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    sketch_absent: bool,
-    /// Source per-file dynamic three-digit ASCII paired class tag.
-    paired_class_tag: String,
-    /// Byte offset of the same-index paired header.
-    paired_byte_offset: u64,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignSketchProfileOperandWire;
+    #[derive(Serialize)]
+    struct DesignSketchProfileOperandWireRef<'a>;
+    {
+        /// Zero-based position in the scope's ordered reference table.
+        scope_reference_ordinal: u32,
+        /// Primary indexed-record identity named by the scope table.
+        record_index: u32,
+        /// Byte offset of the primary indexed-record header.
+        byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII primary class tag.
+        class_tag: String => &'a str,
+        /// Asset UUID qualifying the selected Sketch reference.
+        asset_id: String => &'a str,
+        /// Byte offset of the asset UUID's UTF-16LE code units.
+        asset_id_offset: u64,
+        /// Full Design entity id of the selected Sketch.
+        entity_id: String => &'a str,
+        /// Numeric suffix stored by the profile frame.
+        entity_suffix: u64,
+        /// Byte offset of the suffix's UTF-16LE code units.
+        entity_reference_offset: u64,
+        #[serde(default, deserialize_with = "deserialize_compact_tail_flags", skip_serializing_if = "Option::is_none")]
+        compact_tail_flags: Option<[bool; 2]>,
+        /// Exact nested profile-region selection, when its complete frame closes.
+        #[serde(default, deserialize_with = "deserialize_region_selection", skip_serializing_if = "Option::is_none")]
+        region_selection: Option<DesignSketchProfileRegionSelection> => Option<&'a DesignSketchProfileRegionSelection>,
+        /// Record index of the Sketch text that a text selection names.
+        #[serde(default, deserialize_with = "deserialize_text_record_index", skip_serializing_if = "Option::is_none")]
+        text_record_index: Option<u32>,
+        /// Whether the selection record is neither of the two selections.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        selection_unread: bool,
+        /// Whether the stream registers no Sketch entity with the stored suffix.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sketch_absent: bool,
+        /// Source per-file dynamic three-digit ASCII paired class tag.
+        paired_class_tag: String => &'a str,
+        /// Byte offset of the same-index paired header.
+        paired_byte_offset: u64,
+    }
 }
 
 impl TryFrom<DesignSketchProfileOperandWire> for DesignSketchProfileOperand {
@@ -270,32 +239,6 @@ impl TryFrom<DesignSketchProfileOperandWire> for DesignSketchProfileOperand {
             paired_class_tag: wire.paired_class_tag.try_into()?,
             paired_byte_offset: wire.paired_byte_offset,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignSketchProfileOperand> for DesignSketchProfileOperandWire {
-    fn from(value: DesignSketchProfileOperand) -> Self {
-        let value = value.into_draft();
-        let entity_suffix = value.entity_id.suffix();
-        Self {
-            scope_reference_ordinal: value.scope_reference_ordinal,
-            record_index: value.record_index,
-            byte_offset: value.byte_offset,
-            class_tag: value.class_tag.into(),
-            asset_id: value.asset_id.into(),
-            asset_id_offset: value.asset_id_offset,
-            entity_id: value.entity_id.into_string(),
-            entity_suffix,
-            entity_reference_offset: value.entity_reference_offset,
-            compact_tail_flags: value.compact_tail_flags,
-            region_selection: value.region_selection,
-            text_record_index: value.text_record_index,
-            selection_unread: value.selection_unread,
-            sketch_absent: value.sketch_absent,
-            paired_class_tag: value.paired_class_tag.into(),
-            paired_byte_offset: value.paired_byte_offset,
-        }
     }
 }
 

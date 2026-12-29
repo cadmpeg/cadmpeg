@@ -344,3 +344,22 @@ fn a_datum_that_ends_with_its_holders_takes_the_data_after_them() {
         assert_eq!(nested.collect::<Vec<_>>(), expected);
     });
 }
+
+/// The feature number of an in-context component counts in another part.
+#[test]
+fn a_curve_component_in_context_names_no_feature_of_the_part() {
+    crate::test_support::carchive::read_with(&[0; 4], None, |reader| {
+        let object = |class: &str, at| Trace {
+            class: class.into(),
+            body: at,
+            at,
+        };
+        let curve = V::map([("fid", V::from(7_u32))]);
+        reader.trace.push(object("moContextChainComponent_c", 1));
+        reader.trace.push(object("moCompRefCurve_c", 10));
+        let own = Some(WalkedEntity::Curve(7));
+        assert_eq!(reader.curve_feature(10, &curve), own);
+        reader.trace.push(object("moContextChainComponent_c", 12));
+        assert_eq!(reader.curve_feature(10, &curve), None);
+    });
+}

@@ -22,18 +22,9 @@ use crate::surface::revolution::complete_rows;
 use crate::surface::{SurfaceParameterRecord, SurfacePrototypeRecord};
 
 use super::super::sweep::nurbs::interpolation_spline_surface;
-use crate::vecmath::{dot, local_system_lanes};
+use crate::vecmath::{cross, dot, local_system_lanes};
 
 const EPS_PROTOTYPE_AGREEMENT: f64 = 1.0e-10;
-
-fn push_prototype_loss(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    code: crate::loss::CreoLossCode,
-    message: impl std::fmt::Display,
-) {
-    let message = format!("{message}");
-    losses.push(code.note(message));
-}
 
 pub(in super::super) fn prototype_scalar(
     record: &crate::surface::SurfacePrototypeRecord,
@@ -127,17 +118,7 @@ pub(in super::super) type PrototypeLocalFrame = ([f64; 3], [f64; 3], [f64; 3]);
 fn prototype_local_frame(
     record: &crate::surface::SurfacePrototypeRecord,
 ) -> Option<PrototypeLocalFrame> {
-    let crate::surface::SurfaceNamedValue::ScalarArray(array) = &record.field("local_sys")?.value
-    else {
-        return None;
-    };
-    (array.dimensions() == 4 && array.count() == 3).then_some(())?;
-    let values: &[Option<f64>; 12] = array.values().try_into().ok()?;
-    let mut slots = [0.0; 12];
-    for (slot, value) in slots.iter_mut().zip(values) {
-        *slot = (*value)?;
-    }
-    slots.iter().all(|value| value.is_finite()).then_some(())?;
+    let slots = record.field("local_sys")?.value.local_system_slots()?;
     let [first, middle, third, origin] = local_system_lanes(slots);
     let first_norm = dot(first, first).sqrt();
     let reference = normalize(first)?;
@@ -163,9 +144,7 @@ fn prototype_local_frame(
             });
     let second = second_candidates.next()?;
     second_candidates.next().is_none().then_some(())?;
-    let axis = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(reference).cross(cadmpeg_ir::math::Vector3::from(second)),
-    ))?;
+    let axis = normalize(cross(reference, second))?;
     Some((origin, axis, reference))
 }
 
@@ -718,9 +697,8 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 let refused = refusal.take_records();
                 let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
                     if !refused.is_empty() {
-                        push_prototype_loss(
+                        crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.push(
                             losses,
-                            crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
                             format_args!(
                                 "VisibGeom surface row {} states a spline prototype at offset {} \
                                  that forms no NURBS carrier: {}",
@@ -924,9 +902,8 @@ pub(in super::super) fn transfer_positional_spline_replays(
         let refused = refusal.take_records();
         let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
             if !refused.is_empty() {
-                push_prototype_loss(
+                crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.push(
                     losses,
-                    crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
                     format_args!(
                         "VisibGeom surface row {} states a positional spline replay at offset {} \
                          that forms no NURBS carrier: {}",
@@ -1081,9 +1058,8 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
                 let refused = refusal.take_records();
                 let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
                     if !refused.is_empty() {
-                        push_prototype_loss(
+                        crate::loss::CreoLossCode::LegacySurfaceCarrierUnresolved.push(
                             losses,
-                            crate::loss::CreoLossCode::LegacySurfaceCarrierUnresolved,
                             format_args!(
                                 "{}{} states a legacy spline carrier at offset {} that forms no \
                                  NURBS carrier: {}",

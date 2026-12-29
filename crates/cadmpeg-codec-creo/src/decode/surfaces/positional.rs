@@ -21,7 +21,9 @@ use super::super::feature_history::round::{
     paired_five_coordinate_sphere_center, round_constant_radius, unique_surface_parameter_record,
 };
 use super::super::native::annotate;
-use super::super::sweep::nurbs::{extruded_nurbs_surface, placed_tabulated_cylinder_directrix};
+use super::super::sweep::nurbs::{
+    placed_tabulated_cylinder_directrix, tabulated_extruded_nurbs_surface,
+};
 use crate::decode::sketch_transfer::recipe::FeatureSchemaClasses;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 
@@ -349,11 +351,13 @@ fn note_tabulated_cylinder_refusals(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     for record in refused {
-        let message = format!(
-            "VisibGeom surface row {surface_id} states a tabulated-cylinder replay at offset \
-         {replay_offset} whose {lane} lane forms no carrier: {record}"
+        crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.push(
+            losses,
+            format_args!(
+                "VisibGeom surface row {surface_id} states a tabulated-cylinder replay at offset \
+                 {replay_offset} whose {lane} lane forms no carrier: {record}"
+            ),
         );
-        losses.push(crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.note(message));
     }
 }
 
@@ -425,7 +429,7 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
             continue;
         };
         let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        let surface = extruded_nurbs_surface(
+        let surface = tabulated_extruded_nurbs_surface(
             &directrix,
             sweep,
             &format_args!(

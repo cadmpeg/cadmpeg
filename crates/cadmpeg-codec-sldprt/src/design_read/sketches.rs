@@ -190,6 +190,10 @@ pub(crate) struct SketchEntityUse {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Helper {
+    /// A point, a line, an arc or a circle that the sketch deleted: its
+    /// selector has bits 0 and 2 set. It stays in the sketch only where a
+    /// profile loop, a relation or a feature names it.
+    Deleted,
     /// A text's record; a point record whose selector has bit 0 set; a line,
     /// arc or circle record of a deleted entity, or of selector 1, 8 or 9; or a
     /// point record of type 2 or 19. Such a point stays a point of the sketch
@@ -218,7 +222,7 @@ impl Helper {
     /// A point record of selector 0 and point type 0 is a position while
     /// it stays.
     pub(crate) fn no_position(self) -> bool {
-        matches!(self, Self::Stated | Self::PointType(8))
+        matches!(self, Self::Deleted | Self::Stated | Self::PointType(8))
     }
 }
 

@@ -359,6 +359,19 @@ pub(in crate::history) fn faces_with_every_name(
     )
 }
 
+/// The face of [`faces_with_every_name`], where it is the only one and is one
+/// of `deleted`.
+pub(in crate::history) fn deleted_face_with_every_name<S: std::hash::BuildHasher>(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    deleted: &HashSet<i64, S>,
+    work: &WorkBudget,
+) -> Result<Option<i64>, BudgetExhausted> {
+    let mut faces = faces_with_every_name(operand, topology, work)?.into_iter();
+    let face = faces.next().filter(|_| faces.next().is_none());
+    Ok(face.filter(|face| deleted.contains(face)))
+}
+
 impl FaceRecipeIndex {
     pub(in crate::history) fn resolve_own_name(
         &self,

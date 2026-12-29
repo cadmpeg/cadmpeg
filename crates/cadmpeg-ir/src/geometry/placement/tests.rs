@@ -6,7 +6,7 @@ use crate::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface, TorusSurfa
 use crate::geometry::pcurve::{
     CirclePcurve, EllipsePcurve, LinePcurve, PcurveGeometry, TrimmedPcurve,
 };
-use crate::geometry::{PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use crate::geometry::{PlacedCurve, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point2, Point3, Vector3};
 use crate::transform::{Transform, Transform2};
 
@@ -269,4 +269,42 @@ fn nested_2d_pcurve_placement_cancels_large_terms_without_overflow() {
         panic!("canceling products must compose to a finite Transform2");
     };
     assert_eq!(*out.direction().as_raw(), Point2::new(1.0e200, 1.0));
+}
+
+#[test]
+fn a_placed_conic_is_not_a_stated_line() {
+    let line = SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).expect("line"),
+    );
+    let circle = SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("circle"),
+    );
+    let place = |basis: SolvedCurveGeometry| {
+        SolvedCurveGeometry::Transformed(
+            PlacedCurve::try_new(
+                Box::new(basis),
+                Transform::affine([
+                    [1.0, 0.0, 0.0, 1.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ])
+                .expect("placement"),
+            )
+            .expect("placed"),
+        )
+    };
+    assert_eq!(line.stated_line(), Some(true));
+    assert_eq!(place(line).stated_line(), Some(true));
+    assert_eq!(circle.stated_line(), Some(false));
+    assert_eq!(place(circle).stated_line(), Some(false));
+    assert_eq!(
+        SolvedCurveGeometry::Unknown { record: None }.stated_line(),
+        None
+    );
 }

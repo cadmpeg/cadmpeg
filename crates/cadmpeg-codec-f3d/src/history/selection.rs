@@ -17,10 +17,7 @@ use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     fast_map::{FastMap, FastSet},
     same_axis_line,
-    states::{
-        effective_scope_previous_history_state_id, histories_of_scope, history_state_reaches,
-        scope_state_pair,
-    },
+    states::{effective_scope_previous_history_state_id, histories_of_scope, scope_state_pair},
     AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
     AsmTopologyScope, FamilySlots,
 };
@@ -2650,17 +2647,9 @@ impl EdgeIdentityPlan<'_> {
                 let cached = treatment_candidates_by_current
                     .entry(current_state_id)
                     .or_insert_with(|| {
-                        let mut current_states = history
-                            .states()
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, state)| state.state_id == current_state_id);
-                        let (current_index, current_state) = current_states.next()?;
-                        if current_states.next().is_some()
-                            || !history_state_reaches(history, current_state, previous_state_id)
-                        {
-                            return None;
-                        }
+                        let (current_index, _) =
+                            history.links().pair(current_state_id, previous_state_id)?;
+                        let current_state = &history.states()[current_index];
                         let direct_transition = current_state
                             .transition
                             .as_ref()

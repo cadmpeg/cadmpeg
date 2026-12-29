@@ -28,11 +28,14 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 mod assembly_occurrences;
+mod body_results;
 pub(super) mod body_selection;
 pub(super) mod expressions;
 pub(super) mod feature_projection;
 mod lineage;
 mod model_projection;
+mod pattern_records;
+mod sketch_frame;
 mod symbolic_thread;
 
 use body_selection::{
@@ -78,9 +81,9 @@ use crate::native::om::ARRANGEMENTS_ENTRY;
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
     DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
-    ParameterUse, PickedEdge, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
-    SketchEntityContent, SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep, TubeSection,
-    WaveSource,
+    ParameterUse, PickedEdge, PickedFace, PrimitiveMode, ResultMembers, ResultState, Revolve,
+    ShellRecord, SketchEntityContent, SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep,
+    TubeSection, WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 use crate::scan::Scan;
@@ -91,7 +94,7 @@ use super::toggle::has_complete_saved_toggle_stream;
 use super::TypedNative;
 use cadmpeg_ir::native::catalogue::NotePhase;
 
-pub(super) fn attach_container_layer(
+pub(crate) fn attach_container_layer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     scan: &Scan,
@@ -151,17 +154,13 @@ fn attach_indexed_om_unknowns(
 ) -> Result<(), CodecError> {
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     let object_sections = scan.container.indexed_om_sections();
+    let control_forms = scan.container.offset_store_control_forms();
     for (section_index, (entry, section)) in object_sections.iter().enumerate() {
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let unclassified_control = section
-            .as_offset_only()
-            .is_some_and(|(control, _, records)| {
-                crate::om::offset_store_control_form(
-                    control.bytes,
-                    records.first().map(|record| record.bytes),
-                )
-                .is_none()
-            });
+        let unclassified_control = section.as_offset_only().is_some()
+            && control_forms
+                .get(section_index)
+                .is_some_and(Option::is_none);
         let retained = |id, offset, bytes: &[u8], is_control: bool| {
             let data = ctx.retained_copy(bytes, "retain NX indexed object-model record")?;
             let record = UnknownRecord::retained(id, offset, data, Vec::new());
@@ -452,6 +451,24 @@ fn attach_records(
     assembly_occurrences::attach(ctx, ir, model, losses)?;
     for section in &model.om.object_record_identity_bounded_sections {
         losses.push(section.loss());
+    }
+    if model.om.data_block_control_unproved_class_references > 0 {
+        losses.push(NxLossCode::OffsetStoreControlUntyped.note(format!(
+            "{} offset-store control class reference(s) rest on a class list that is not proved complete.",
+            model.om.data_block_control_unproved_class_references
+        )));
+    }
+    if model.om.data_block_control_bounded_class_references > 0 {
+        losses.push(NxLossCode::SourceScanBounded.note(format!(
+            "{} offset-store control class reference(s) belong to a container entry that reached the indexed section scan bound; positional class names may be incomplete.",
+            model.om.data_block_control_bounded_class_references
+        )));
+    }
+    if model.features.feature_surface_conflicting_labels > 0 {
+        losses.push(NxLossCode::FeatureConstructionIncomplete.note(format!(
+            "{} surface operation label id(s) carried conflicting values; the first label was kept.",
+            model.features.feature_surface_conflicting_labels
+        )));
     }
     if model.display_jt.arithmetic_lane_work_bounded {
         losses.push(NxLossCode::DisplayJtArithmeticLaneBounded.note(format!(
@@ -1149,10 +1166,15 @@ fn picked_edges(
 ) -> Option<Vec<PickedEdge>> {
     let face = |(operation, label): (String, u32)| {
         let feature = features.get(operation.as_str())?;
-        earlier
-            .iter()
-            .any(|operation| operation.id == *feature)
-            .then(|| (feature.clone(), label))
+        let maker = earlier.iter().find(|operation| operation.id == *feature)?;
+        Some(PickedFace {
+            feature: feature.clone(),
+            label,
+            curve: match &maker.definition {
+                Definition::Extrude(extrude) => extrude.sides.get(&label).cloned(),
+                _ => None,
+            },
+        })
     };
     edges
         .into_iter()
@@ -1185,6 +1207,9 @@ fn attach_feature_operations(
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
     let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
     let mut edge_picks = crate::native::features::feature_operation_edge_picks(&scan.container)?;
+    let feature_bodies = crate::native::features::feature_operation_bodies(&scan.container)?;
+    let mut body_results = body_results::BodyResults::default();
+    let sketch_frames = crate::native::features::feature_sketch_frames(&scan.container)?;
     let features = &model.features;
     let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
     for label in &features.feature_operation_labels {
@@ -1403,14 +1428,14 @@ fn attach_feature_operations(
                 continue;
             };
             let (prefix, prefix_len) = stream_prefix(matched.stream, true)?;
-            let mut bodies = ir.geometry.bodies.iter().filter(|b| {
+            let bodies = ir.geometry.bodies.iter().filter(|b| {
                 let id = b.id.as_str().as_bytes();
                 id.strip_prefix(&prefix[..prefix_len])
                     .and_then(|s| std::str::from_utf8(s).ok())
                     .and_then(|s| s.parse::<u32>().ok())
                     == Some(matched.body_xmt)
             });
-            if let Some(body) = bodies.next().filter(|_| bodies.next().is_none()) {
+            if let Some(body) = crate::om::unique_candidate(bodies) {
                 let owned = body.id.clone();
                 body_id_candidates.insert(write.id.as_str(), owned);
             }
@@ -1517,6 +1542,12 @@ fn attach_feature_operations(
         };
         feature_ids_by_operation.insert(label.id.as_str(), id);
     }
+    let mut pattern_records = pattern_records::pattern_records(
+        &crate::native::features::feature_pattern_members(&scan.container)?,
+        &chronological_labels,
+        |label| model_projection.patterns.get(&label.source_offset),
+        &mut feature_ids_by_operation,
+    );
     let parameter_uses_by_operation = group_pairs(
         parameter_uses
             .iter()
@@ -1574,6 +1605,7 @@ fn attach_feature_operations(
             .push(&relation.sketch_operation_label);
     }
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
+    let mut sketch_curves = BTreeMap::<u32, Option<SketchEntityId>>::new();
     let unique_terminals = cadmpeg_core::decode::unique_keys(
         operation_terminal_frames
             .iter()
@@ -1581,12 +1613,16 @@ fn attach_feature_operations(
     );
     let offset_columns = crate::native::segments::offset_store_columns(data_blocks);
     for label in chronological_labels {
-        if !projects_neutral_feature(&label.value)
-            || hole_packages.internal_operations.contains(&label.id)
-        {
-            continue;
-        }
-        let Some(source_id) = feature_ids_by_operation.get(label.id.as_str()) else {
+        let source_id = feature_ids_by_operation
+            .get(label.id.as_str())
+            .filter(|_| projects_neutral_feature(&label.value))
+            .filter(|_| !hole_packages.internal_operations.contains(&label.id));
+        let combined = feature_bodies
+            .get(&label.id)
+            .filter(|_| label.chain_place.is_some())
+            .map(|bodies| body_results.advance(bodies, source_id))
+            .unwrap_or_default();
+        let Some(source_id) = source_id else {
             continue;
         };
         let id = source_id.clone();
@@ -1944,7 +1980,11 @@ fn attach_feature_operations(
                 new_body,
                 &output_kinds,
                 resolved_extrude,
-                &sketch_ids_by_offset,
+                &ProfileSketches {
+                    ids: &sketch_ids_by_offset,
+                    curves: &sketch_curves,
+                    resolved: &model_projection.sketches,
+                },
             ))
         } else {
             None
@@ -2005,6 +2045,11 @@ fn attach_feature_operations(
                         "model-",
                         &format!("{sketch_key}-oid-{}", entity.object_id),
                     )?;
+                    cadmpeg_core::decode::insert_unique(
+                        &mut sketch_curves,
+                        entity.object_id,
+                        entity_id.clone(),
+                    );
                     entities.push(SketchEntityRecord {
                         id: entity_id,
                         content: SketchEntityContent::Solved(entity.curve.clone()),
@@ -2049,7 +2094,7 @@ fn attach_feature_operations(
                     losses,
                 )
             });
-            Some(decoded.unwrap_or_else(|| SketchRecord {
+            let mut record = decoded.unwrap_or_else(|| SketchRecord {
                 id,
                 name: resolved_model.and_then(|resolved| resolved.name.clone()),
                 plane: resolved_model.map(|resolved| resolved.plane.clone()),
@@ -2058,7 +2103,20 @@ fn attach_feature_operations(
                 entities_unprojected: !resolved_model.is_some_and(|resolved| {
                     resolved.geom_list_decoded && resolved.unprojected_entity_count == 0
                 }),
-            }))
+                frame: None,
+            });
+            record.entities_unprojected |= resolved_model.is_some_and(|resolved| {
+                !resolved.geom_list_decoded || resolved.unprojected_entity_count != 0
+            });
+            record.frame = sketch_frame::placing_frame(
+                sketch_frames
+                    .get(&label.id)
+                    .and_then(|datum| feature_ids_by_operation.get(datum.as_str())),
+                record.plane.as_ref(),
+                &history.operations,
+                &ir.tolerances,
+            );
+            Some(record)
         } else {
             None
         };
@@ -2233,6 +2291,7 @@ fn attach_feature_operations(
                         mirror: resolved_mirror,
                         cylinder: resolved_cylinder,
                         pattern: model_projection.patterns.get(&label.source_offset).cloned(),
+                        pattern_record: pattern_records.remove(label.id.as_str()),
                         thicken: model_projection.thickens.get(&label.source_offset).cloned(),
                     },
                 )
@@ -2278,6 +2337,7 @@ fn attach_feature_operations(
                     expression: parameter_use.expression.clone(),
                 })
                 .collect(),
+            combined,
         };
         history.operations.push(operation);
         if !deletes_body && !operation_body_writes.is_empty() {
@@ -2700,6 +2760,7 @@ fn note_sketch(
         native_ref: label.id.clone(),
         entities,
         entities_unprojected: false,
+        frame: None,
     }
 }
 
@@ -2878,10 +2939,11 @@ fn operation_record<'a>(
     operation_label: &str,
     records: &'a [crate::native::features::operation_record::FeatureOperationRecord],
 ) -> Option<&'a crate::native::features::operation_record::FeatureOperationRecord> {
-    let mut matching = records
-        .iter()
-        .filter(|record| record.operation_label == operation_label);
-    matching.next().filter(|_| matching.next().is_none())
+    crate::om::unique_candidate(
+        records
+            .iter()
+            .filter(|record| record.operation_label == operation_label),
+    )
 }
 
 fn linked_face_tables(
@@ -3004,13 +3066,23 @@ fn projects_neutral_feature(label: &str) -> bool {
     label != "Container"
 }
 
+/// The sketches that a profile can lie on.
+struct ProfileSketches<'a> {
+    /// The id of each sketch, by the offset of its label.
+    ids: &'a BTreeMap<u64, SketchId>,
+    /// The id of each sketch curve, by its object id. `None` where two have one.
+    curves: &'a BTreeMap<u32, Option<SketchEntityId>>,
+    /// What each sketch holds, by the offset of its label.
+    resolved: &'a BTreeMap<u64, crate::om::model_objects::ResolvedSketch>,
+}
+
 fn extrude_definition(
     construction_profile: Option<&str>,
     structured_construction: Option<&str>,
     new_body: bool,
     output_kinds: &[cadmpeg_ir::topology::BodyKind],
     resolved: Option<&crate::om::feature_constructions::ResolvedExtrude>,
-    sketch_ids_by_offset: &BTreeMap<u64, SketchId>,
+    sketches: &ProfileSketches<'_>,
 ) -> Definition {
     let profile = match (construction_profile, structured_construction) {
         (Some(construction), None) | (None, Some(construction)) => Some(construction.to_owned()),
@@ -3033,9 +3105,22 @@ fn extrude_definition(
         }
         _ => None,
     };
-    let sketch = resolved
-        .and_then(|r| r.sketch_label_offset)
-        .and_then(|off| sketch_ids_by_offset.get(&off).cloned());
+    let sketch_offset = resolved.and_then(|r| r.sketch_label_offset);
+    let sketch = sketch_offset.and_then(|off| sketches.ids.get(&off).cloned());
+    let sketch_len = sketch_offset
+        .and_then(|off| sketches.resolved.get(&off))
+        .map(|sketch| sketch.entities.len());
+    let curve = |object: &u32| sketches.curves.get(object).cloned().flatten();
+    let curves = resolved
+        .and_then(|r| r.curves.iter().map(curve).collect::<Option<Vec<_>>>())
+        .map(distinct)
+        .filter(|curves| sketch_len.is_none_or(|len| curves.len() < len))
+        .unwrap_or_default();
+    let sides = resolved
+        .into_iter()
+        .flat_map(|r| &r.sides)
+        .filter_map(|(label, object)| Some((*label, curve(object)?)))
+        .collect();
     Definition::Extrude(Extrude {
         profile,
         sketch,
@@ -3044,7 +3129,18 @@ fn extrude_definition(
         boolean: resolved.and_then(|r| r.boolean),
         new_body,
         form,
+        curves,
+        sides,
     })
+}
+
+/// The first of each group of equal values, in order.
+fn distinct(values: Vec<SketchEntityId>) -> Vec<SketchEntityId> {
+    let mut seen = BTreeSet::new();
+    values
+        .into_iter()
+        .filter(|value| seen.insert(value.clone()))
+        .collect()
 }
 
 fn extrude_makes_new_body(
@@ -3415,18 +3511,14 @@ fn operation_body_group_partition_outputs_by_write<'a>(
         };
         let (prefix, prefix_len) = stream_prefix(partition, true)?;
 
-        let mut matches = bodies.iter().filter(|body| {
+        let Some(body) = crate::om::unique_candidate(bodies.iter().filter(|body| {
             body.id
                 .as_str()
                 .as_bytes()
                 .starts_with(&prefix[..prefix_len])
-        });
-        let Some(body) = matches.next() else {
+        })) else {
             continue;
         };
-        if matches.next().is_some() {
-            continue;
-        }
 
         unique_bodies.insert(identity, body.id.clone());
     }

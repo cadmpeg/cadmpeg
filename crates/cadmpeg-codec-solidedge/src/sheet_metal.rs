@@ -38,7 +38,7 @@ use crate::slots::ScalarSlot::{Double, Measure};
 use crate::slots::{is, single_side};
 use crate::units::MM_PER_M;
 use cadmpeg_ir::design::ops::sheet_metal::RadiusSide;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::scalar::Angle;
 
@@ -551,8 +551,8 @@ fn insert_bend(
             };
             in_profile
                 && matches!(
-                    entity.definition,
-                    EntityDefinition::Free(PlanarCurve::Line { .. })
+                    entity.definition.solved_curve(),
+                    Some(PlanarCurve::Line { .. })
                 )
         })
         .collect();

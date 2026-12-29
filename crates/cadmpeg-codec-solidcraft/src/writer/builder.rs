@@ -79,11 +79,7 @@ fn operation_kind(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Native { kind, .. } => format!("Native:{}", kind.as_str()),
         FeatureOperation::Unresolved { family, .. } => format!("Unresolved:{family:?}"),
-        other => format!("{other:?}")
-            .split(['(', '{', ' '])
-            .next()
-            .unwrap_or("Feature")
-            .to_owned(),
+        other => other.variant_name(),
     }
 }
 
@@ -573,15 +569,20 @@ impl<'a> OmittedBodies<'a> {
             |after: Option<&ToolDisposition>| matches!(after, Some(ToolDisposition::Kept));
         match operation {
             FeatureOperation::Stored { .. } => Ok(true),
-            FeatureOperation::Extrude(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Revolve(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Sweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::HelicalSweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Primitive(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Loft(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::ImplicitSweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Rib(op) => self.hold_boolean(op.boolean.as_ref()),
-            FeatureOperation::Thicken(op) => self.hold_boolean(op.boolean.as_ref()),
+            FeatureOperation::Extrude(_)
+            | FeatureOperation::Revolve(_)
+            | FeatureOperation::Sweep(_)
+            | FeatureOperation::HelicalSweep(_)
+            | FeatureOperation::Primitive(_)
+            | FeatureOperation::Loft(_)
+            | FeatureOperation::ImplicitSweep(_)
+            | FeatureOperation::Rib(_)
+            | FeatureOperation::Thicken(_) => match operation.boolean() {
+                cadmpeg_ir::design::feature::BooleanField::Stated(boolean) => {
+                    self.hold_boolean(Some(boolean))
+                }
+                _ => Ok(false),
+            },
             FeatureOperation::BoundaryFill(op) => Ok(self.hold_boolean(op.boolean.as_ref())?
                 && (kept_tools(op.tools_after.as_ref()) || self.hold(&op.tools)?)),
             FeatureOperation::Hole(op) if op.series.is_empty() => {
@@ -1149,17 +1150,21 @@ fn serialize_features(
                         "SolidCraft body counter is unavailable after a feature that allocates bodies",
                     ));
                 }
-                let names = super::stored::body_names(&request, &lowered.lineage.body_counter)?;
+                let names = lowered
+                    .lineage
+                    .body_counter
+                    .preview_implicit(request.bodies.len())
+                    .ok_or_else(|| refuse("SolidCraft body counter is unavailable"))?;
                 let is_exported = write.exported.borrow().contains(&index);
                 let record = if is_exported {
                     Value::Null
                 } else {
                     let states = &mut write.states.borrow_mut();
-                    let (record, blob) =
-                        super::stored::export(write.ctx, states, &request, &names)?;
+                    let import = super::stored::import(write.ctx, states, &request, &names)?;
                     write.exported.borrow_mut().insert(index);
-                    blobs.extend(blob);
-                    record
+                    lowered.lineage.losses.borrow_mut().extend(import.losses);
+                    blobs.extend(import.blob);
+                    import.record
                 };
                 if !item.suppressed {
                     for (body, name) in request.bodies.iter().zip(&names) {
@@ -1323,7 +1328,7 @@ fn serialize_features(
                         lowered.configuration.as_ref(),
                         &position,
                         &write.ctx.policy().limits,
-                    ) {
+                    )? {
                         if let Some(made) = made_body(&state, &item.feature.id, &lowered.lineage.body_ids) {
                             lowered.lineage.body_ids.entry(made.clone()).or_insert_with(|| body.clone());
                         }
@@ -1467,12 +1472,13 @@ fn serialize_features(
             continue;
         };
         let states = &mut write.states.borrow_mut();
-        let (mut record, blob) = super::stored::export(write.ctx, states, &request, &names)?;
+        let mut import = super::stored::import(write.ctx, states, &request, &names)?;
         if let Some(component) = component_of(&lowered.features[index]) {
-            record["component"] = json!(component);
+            import.record["component"] = json!(component);
         }
-        records[place] = record;
-        blobs.extend(blob);
+        records[place] = import.record;
+        blobs.extend(import.blob);
+        lowered.lineage.losses.borrow_mut().extend(import.losses);
     }
     let live = lowered.features.iter().skip(write.start);
     let treated = live.filter(|item| write.makes_result(item) && item.feature.treats_its_result());
@@ -1608,16 +1614,18 @@ fn features_make_several_bodies(
     lowered: &LoweredDesign,
     counts: &[BodyCount],
     limits: &cadmpeg_core::decode::ResourceLimits,
-) -> Option<Uncounted> {
-    let (definition, (last, earlier)) = (lowered.scope.as_ref()?, counts.split_last()?);
+) -> Result<Option<Uncounted>, CodecError> {
+    let (Some(definition), Some((last, earlier))) = (&lowered.scope, counts.split_last()) else {
+        return Ok(None);
+    };
     let configuration = lowered.configuration.as_ref();
     let scope = ir
         .design
         .scopes
         .iter()
         .find(|scope| scope.definition == *definition);
-    let [current] = scope?.current.as_slice() else {
-        return None;
+    let Some([current]) = scope.map(|scope| scope.current.as_slice()) else {
+        return Ok(None);
     };
     // The state after a feature is that of its container alone.
     let in_one_container = ir.design.containers.iter().any(|container| {
@@ -1644,37 +1652,45 @@ fn features_make_several_bodies(
         || !assembly.is_part(ir)
         || !bodies.iter().all(|body| current.bodies.contains(&body.id))
     {
-        return None;
+        return Ok(None);
     }
     // The bodies after each earlier feature that the writer does not count.
-    let mut has_pieces = false;
-    let uncounted = earlier.iter().try_fold(0, |before, count| {
+    let (mut has_pieces, mut uncounted) = (false, 0);
+    for count in earlier {
         let after = Position::After(Member::Feature(count.feature.clone()));
-        let mut states = states.borrow_mut();
-        let state = states.usable_state_at(definition, configuration, [&after], limits);
-        let (_, state) = state.ok().flatten()?;
-        let more = state.records().bodies.len().checked_sub(count.bodies)?;
-        has_pieces |= more > before && !count.copies;
-        (more == 0 && before == 0
-            || !count.followed && (more == before || (more > before && count.several)))
-            .then_some(more)
-    })?;
+        let state = states
+            .borrow_mut()
+            .usable_state_at(definition, configuration, [&after], limits)
+            .map_err(CodecError::ResourceLimit)?;
+        let more = state.and_then(|(_, state)| {
+            let more = state.records().bodies.len().checked_sub(count.bodies)?;
+            let is_stated = more == 0 && uncounted == 0
+                || !count.followed && (more == uncounted || (more > uncounted && count.several));
+            is_stated.then_some(more)
+        });
+        let Some(more) = more else {
+            return Ok(None);
+        };
+        has_pieces |= more > uncounted && !count.copies;
+        uncounted = more;
+    }
     let known = last.bodies + uncounted;
     let is_counted = known == bodies.len();
     let is_assumed = last.several && known < bodies.len();
     if last.followed || !is_counted && !is_assumed {
-        return None;
+        return Ok(None);
     }
     has_pieces |= !is_counted && !last.copies;
     let after = Position::After(Member::Feature(last.feature.clone()));
     let states = &mut states.borrow_mut();
-    super::lower::identity_state(ir, states, definition, configuration, &after, limits)
-        .is_none_or(|state| state.records().bodies.len() == bodies.len())
-        .then_some(if has_pieces {
-            Uncounted::Pieces
-        } else {
-            Uncounted::Copies
-        })
+    let stated =
+        super::lower::identity_state(ir, states, definition, configuration, &after, limits)?;
+    let is_stated = stated.is_none_or(|state| state.records().bodies.len() == bodies.len());
+    Ok(is_stated.then_some(if has_pieces {
+        Uncounted::Pieces
+    } else {
+        Uncounted::Copies
+    }))
 }
 
 fn written_body_groups<'a>(
@@ -1748,16 +1764,19 @@ fn component_imports(
             encoding: write.encoding,
             step_exporter: write.exporter,
         };
-        let names = super::stored::body_names(&request, &counter)?;
+        let names = counter
+            .preview_implicit(request.bodies.len())
+            .ok_or_else(|| refuse("SolidCraft body counter is unavailable"))?;
         let states = &mut final_state.evaluation_resolver();
-        let (mut record, blob) = super::stored::export(write.ctx, states, &request, &names)?;
-        record["component"] = json!(component);
+        let mut import = super::stored::import(write.ctx, states, &request, &names)?;
+        import.record["component"] = json!(component);
+        imports.losses.extend(import.losses);
         let bodies = product.bodies.iter().cloned().zip(names);
         imports
             .bodies
             .extend(bodies.map(|(body, name)| (body, name, component)));
-        imports.records.push(record);
-        imports.blobs.extend(blob);
+        imports.records.push(import.record);
+        imports.blobs.extend(import.blob);
     }
     Ok(imports)
 }
@@ -1768,6 +1787,7 @@ struct ComponentImports {
     blobs: Vec<super::import::Blob>,
     /// Each body with its name and its component.
     bodies: Vec<(BodyId, String, u64)>,
+    losses: Vec<LossNote>,
 }
 
 impl ComponentImports {
@@ -1788,6 +1808,8 @@ fn assembly_imports(
     failure: Option<(usize, &CodecError)>,
 ) -> Result<WrittenTimeline, CodecError> {
     let imports = component_imports(ir, groups, lowered, write)?;
+    let losses = lowered.lineage.losses.get_mut();
+    losses.extend(imports.losses.iter().cloned());
     body_components.clear();
     lowered.lineage.body_ids.clear();
     lowered.lineage.sketches.clear();
@@ -1913,7 +1935,7 @@ fn component_cut(
     imports.state(&mut trial.lineage, body_components);
     let names = imports.bodies.iter().map(|(_, name, _)| name.clone());
     trial.lineage.active_bodies.extend(names);
-    let owned = require_owned_bodies(ir, assembly, &trial.lineage, body_components, || false);
+    let owned = require_owned_bodies(ir, assembly, &trial.lineage, body_components, || Ok(false));
     if owned.is_err() {
         write.omitted = omitted;
         return Ok(None);
@@ -2504,9 +2526,9 @@ fn build_document(
                             let limits = &ctx.policy().limits;
                             let uncounted = features_make_several_bodies(
                                 ir, &states, &assembly, &lowered, counts, limits,
-                            );
+                            )?;
                             has_pieces.set(uncounted == Some(Uncounted::Pieces));
-                            uncounted.is_some()
+                            Ok(uncounted.is_some())
                         },
                     )?;
                     lowered.lineage.losses.get_mut().extend(assumed);
@@ -2807,7 +2829,7 @@ fn require_owned_bodies(
     assembly: &AssemblyPlan,
     lineage: &super::lower::Lineage,
     body_components: &BTreeMap<String, u64>,
-    several: impl Fn() -> bool,
+    several: impl Fn() -> Result<bool, CodecError>,
 ) -> Result<Option<LossNote>, CodecError> {
     let mut produced = BTreeMap::<u64, usize>::new();
     for body in &lineage.active_bodies {
@@ -2835,7 +2857,7 @@ fn require_owned_bodies(
         if count >= owned {
             continue;
         }
-        if !several() {
+        if !several()? {
             return Err(refuse(format!(
                 "component {id} has bodies without a producing feature"
             )));

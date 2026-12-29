@@ -184,7 +184,7 @@ Spec §5.1 · layout: byte offsets · size: 24 B
 | 16 | 2 | `sentinel_16` | `xmt_ref` | big | spec | sentinels `+16/+18` (=1), `region_ref +20` |
 | 18 | 2 | `sentinel_18` | `xmt_ref` | big | spec | sentinels `+16/+18` (=1), `region_ref +20` |
 | 20 | 2 | `region_ref` | `xmt_ref` | big | spec | `region_ref +20`, `face_anchor +22` |
-| 22 | 2 | `face_anchor` | `xmt_ref` | big | spec | `face_anchor +22` (`1` or `first_face`) |
+| 22 | 2 | `face_anchor` | `xmt_ref` | big | spec | `face_anchor +22` (`1` or a FACE) |
 
 Unstated regions:
 

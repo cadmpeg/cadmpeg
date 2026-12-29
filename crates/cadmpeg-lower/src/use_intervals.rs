@@ -128,13 +128,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
             return Ok(None);
         };
         let sense = self.use_sense(coedge, pcurve, [low, high])?;
-        Ok(sense.and_then(|sense| {
-            DirectedParameterRange::new(match sense {
-                Sense::Forward => [low, high],
-                Sense::Reversed => [high, low],
-            })
-            .ok()
-        }))
+        Ok(sense.and_then(|sense| DirectedParameterRange::new(sense.along([low, high])).ok()))
     }
 
     fn face_surface(&self, coedge: &Coedge) -> Option<&'a Surface> {

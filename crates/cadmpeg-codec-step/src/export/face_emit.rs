@@ -812,10 +812,7 @@ impl<'a> ModelTables<'a> {
         let (Some(start), Some(end)) = (at(start)?, at(end)?) else {
             return Ok(None);
         };
-        Ok(Some(match coedge.sense {
-            Sense::Forward => (start, end),
-            Sense::Reversed => (end, start),
-        }))
+        Ok(Some(coedge.sense.along([start, end]).into()))
     }
 
     fn has_single_vertex_edge(&self, lp: &Loop) -> bool {
@@ -2220,15 +2217,7 @@ pub(super) fn emit_pcurve_with<'a, S: EmitStore<'a>>(
         None => geometry::pcurve(s.emitter(), &aligned)?,
     };
     let curve = if let Some([start, end]) = active_trim {
-        s.emitter().emit_entity("TRIMMED_CURVE", |out| {
-            out.push_str("'',");
-            push_ref(out, curve);
-            out.push_str(",(PARAMETER_VALUE(");
-            Emitter::push_real(out, start);
-            out.push_str(")),(PARAMETER_VALUE(");
-            Emitter::push_real(out, end);
-            out.push_str(")),.T.,.PARAMETER.");
-        })
+        geometry::trimmed_parameter_curve(s.emitter(), curve, start, end, true)
     } else {
         curve
     };
@@ -2490,15 +2479,8 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
             let range = s.tables().curves.get(directrix_id)?.parameter_range;
             if let Some(range) = range {
                 let [start, end] = range.endpoints();
-                directrix = s.emitter().emit_entity("TRIMMED_CURVE", |out| {
-                    out.push_str("'',");
-                    push_ref(out, directrix);
-                    out.push_str(",(PARAMETER_VALUE(");
-                    Emitter::push_real(out, start);
-                    out.push_str(")),(PARAMETER_VALUE(");
-                    Emitter::push_real(out, end);
-                    out.push_str(")),.T.,.PARAMETER.");
-                });
+                directrix =
+                    geometry::trimmed_parameter_curve(s.emitter(), directrix, start, end, true);
             }
             let origin = geometry::point(s.emitter(), definition_payload.axis_origin().get());
             let direction =
@@ -2803,18 +2785,13 @@ fn emit_procedural_curve_with<'a, S: EmitStore<'a>>(
             let sense = *definition_payload.sense();
             let source = emit_curve_with(s, source.as_str())?;
             let (start, end) = if sense { (start, end) } else { (end, start) };
-            let sense_str = if sense { ".T." } else { ".F." };
-            Some(s.emitter().emit_entity("TRIMMED_CURVE", |out| {
-                out.push_str("'',");
-                push_ref(out, source);
-                out.push_str(",(PARAMETER_VALUE(");
-                Emitter::push_real(out, start);
-                out.push_str(")),(PARAMETER_VALUE(");
-                Emitter::push_real(out, end);
-                out.push_str(")),");
-                out.push_str(sense_str);
-                out.push_str(",.PARAMETER.");
-            }))
+            Some(geometry::trimmed_parameter_curve(
+                s.emitter(),
+                source,
+                start,
+                end,
+                sense,
+            ))
         }
         ProceduralCurveDefinition::Replica { source, transform } => {
             let source = emit_curve_with(s, source.as_str())?;

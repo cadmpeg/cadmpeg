@@ -321,23 +321,6 @@ fn refuse(message: impl Into<String>) -> CodecError {
     CodecError::NotImplemented(message.into())
 }
 
-fn identifier(name: &str) -> String {
-    let mut result = String::new();
-    for c in name.chars() {
-        result.push(if c.is_ascii_alphanumeric() || c == '_' {
-            c
-        } else {
-            '_'
-        });
-    }
-    if !result.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || crate::history::is_reserved_name(result.as_str())
-    {
-        result.insert(0, '_');
-    }
-    result
-}
-
 fn parameter_names(parameters: &[&DesignParameter]) -> (Names, Names) {
     let mut names = Names::new();
     let mut original_names = Names::new();
@@ -347,7 +330,10 @@ fn parameter_names(parameters: &[&DesignParameter]) -> (Names, Names) {
         .map(|parameter| match &parameter.name {
             Some(name) => {
                 original_names.insert(parameter.id.clone(), name.as_str().to_owned());
-                identifier(name.as_str())
+                cadmpeg_ir::codec::taken_names::legal_identifier(
+                    name.as_str(),
+                    crate::history::is_reserved_name,
+                )
             }
             None => "parameter".to_owned(),
         })
@@ -746,13 +732,21 @@ pub(super) fn identity_state(
     configuration: Option<&ConfigurationId>,
     position: &Position,
     limits: &ResourceLimits,
-) -> Option<ResolvedState> {
-    let evaluation = ir.design.evaluations.iter().find(|e| {
+) -> Result<Option<ResolvedState>, CodecError> {
+    let Some(evaluation) = ir.design.evaluations.iter().find(|e| {
         &e.scope == scope
             && e.configuration.as_ref() == configuration
             && e.of == Evaluated::State(position.clone())
-    })?;
-    states.resolve(&evaluation.id, limits).ok()
+    }) else {
+        return Ok(None);
+    };
+    match states.resolve(&evaluation.id, limits) {
+        Ok(state) => Ok(Some(state)),
+        Err(error) => match error.resource_limit() {
+            Some(limit) => Err(CodecError::ResourceLimit(limit)),
+            None => Ok(None),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -1177,6 +1171,7 @@ mod tests {
         grouped.design.features[1].definition.operation = FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("test:operation"),
             marker: None,
+            geometry: None,
             native_options: [(
                 cadmpeg_ir::codec_name!("test:inputs"),
                 NativeOption::OrderedSelection(Selection::new(Anchor::Current, Picks::Unread)),
