@@ -16,7 +16,7 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, 
 use crate::layout::{ol_directory_entry as entry, ol_header, ol_preamble_block as preamble, token};
 use crate::loss::{LossTally, PvzLossCode};
 use crate::read::{at, record};
-pub(crate) use attributes::{Appearance, AppearanceTable};
+pub(crate) use attributes::{Appearance, AppearanceTable, AppearanceTailSummary};
 pub(crate) use surface::{Mesh, SurfaceScopeSummary};
 
 const SIGNATURE_LEN: usize = 10;
@@ -353,6 +353,7 @@ pub(crate) struct UnreadReference {
 #[derive(Debug, Default)]
 pub(crate) struct MemberResidue {
     pub(crate) attribute_records: StreamTally,
+    pub(crate) appearance_tail: AppearanceTailSummary,
     pub(crate) surface_records: StreamTally,
     pub(crate) surface_scope: SurfaceScopeSummary,
     pub(crate) edge_records: StreamTally,
@@ -372,6 +373,7 @@ pub(crate) struct MemberResidue {
 impl MemberResidue {
     fn merge(&mut self, other: &Self) {
         self.attribute_records.absorb(&other.attribute_records);
+        self.appearance_tail.absorb(&other.appearance_tail);
         self.surface_records.absorb(&other.surface_records);
         self.surface_scope.absorb(&other.surface_scope);
         self.edge_records.absorb(&other.edge_records);
@@ -495,7 +497,13 @@ impl PackageResidue {
                 }
             )));
         }
-        losses.extend(total.tally.notes(""));
+        let tail_kind = PvzLossCode::AttributeAppearanceTail.kind();
+        losses.extend(total.tally.notes("").map(|mut note| {
+            if note.code == tail_kind && total.appearance_tail.total > 0 {
+                note.message = format!("{}; {}", note.message, total.appearance_tail.describe());
+            }
+            note
+        }));
         losses
     }
 }

@@ -54,9 +54,9 @@ use cadmpeg_ir::ExternalDocument;
 
 use crate::container::DocStreams;
 use crate::layout::{
-    assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
-    link_stream_header, occurrence_structure_entry, occurrence_structure_header,
-    occurrence_structure_node, occurrence_structure_property,
+    assembly_reference, assembly_reference_early_tail, assembly_reference_middle_tail,
+    file_moniker, file_moniker_extension, link_stream_header, occurrence_structure_entry,
+    occurrence_structure_header, occurrence_structure_node, occurrence_structure_property,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::placement::placement;
@@ -223,9 +223,34 @@ fn occurrence_name(object: u32, text: &[u8], losses: &mut Vec<LossNote>) -> Opti
     NonBlankString::new(String::from_utf8_lossy(text)).map(|name| name.as_str().to_owned())
 }
 
+/// The offsets of an occurrence tail (§9.2).
+struct Tail {
+    site: usize,
+    rotation: usize,
+    translation: usize,
+    unit: usize,
+}
+
+/// The tails that precede the one of [`assembly_reference`], in reading order.
+const SHIFTED_TAILS: [Tail; 2] = [
+    Tail {
+        site: assembly_reference_middle_tail::SITE,
+        rotation: assembly_reference_middle_tail::ROTATION,
+        translation: assembly_reference_middle_tail::TRANSLATION,
+        unit: assembly_reference_middle_tail::UNIT,
+    },
+    Tail {
+        site: assembly_reference_early_tail::SITE,
+        rotation: assembly_reference_early_tail::ROTATION,
+        translation: assembly_reference_early_tail::TRANSLATION,
+        unit: assembly_reference_early_tail::UNIT,
+    },
+];
+
 struct Stored {
     site: u32,
-    shifted_tail: bool,
+    /// The bytes by which the tail precedes that of [`assembly_reference`].
+    tail_shift: Option<usize>,
     grounded: Option<bool>,
     transform: Result<Transform, String>,
 }
@@ -255,7 +280,7 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
             .map(|_| ())
             .ok_or_else(|| format!("the object {site:#x} is not a site of the cluster"))
     };
-    let (site, transform, shifted_tail) = match site_check(site) {
+    let (site, transform, tail_shift) = match site_check(site) {
         Ok(()) => (
             site,
             placement(
@@ -264,22 +289,18 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
                 assembly_reference::TRANSLATION,
                 assembly_reference::UNIT,
             ),
-            false,
+            None,
         ),
-        Err(reason) => {
-            let early_site = View::u32_le_at(bytes, assembly_reference_early_tail::SITE)
-                .filter(|site| site_check(*site).is_ok());
-            let early_transform = placement(
-                bytes,
-                assembly_reference_early_tail::ROTATION,
-                assembly_reference_early_tail::TRANSLATION,
-                assembly_reference_early_tail::UNIT,
-            );
-            match (early_site, early_transform) {
-                (Some(site), Ok(transform)) => (site, Ok(transform), true),
-                _ => return Err(reason),
-            }
-        }
+        Err(reason) => SHIFTED_TAILS
+            .iter()
+            .find_map(|tail| {
+                let site = View::u32_le_at(bytes, tail.site)?;
+                site_check(site).ok()?;
+                let transform = placement(bytes, tail.rotation, tail.translation, tail.unit);
+                let shift = assembly_reference::SITE - tail.site;
+                transform.is_ok().then_some((site, transform, Some(shift)))
+            })
+            .ok_or(reason)?,
     };
     let grounded = match View::u32_le_at(bytes, assembly_reference::STATE) {
         Some(STATE_GROUNDED) => Some(true),
@@ -288,7 +309,7 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     };
     Ok(Stored {
         site,
-        shifted_tail,
+        tail_shift,
         grounded,
         transform,
     })
@@ -741,9 +762,9 @@ pub(crate) fn project(
                 continue;
             }
         };
-        if stored.shifted_tail {
+        if let Some(shift) = stored.tail_shift {
             losses.push(SolidEdgeLossCode::AssemblyReferenceTailShifted.note(format!(
-                "occurrence object {id:#x} uses the tail 12 bytes earlier; its site and placement select this layout"
+                "occurrence object {id:#x} uses the tail {shift} bytes earlier; its site and placement select this layout"
             )));
         }
         occurrence_designs.insert(

@@ -872,3 +872,38 @@ fn undeclared_xsi_skips_comments_pis_and_unrelated_errors() {
         .iter()
         .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()));
 }
+
+#[test]
+fn versionless_part_attributes_keep_entry_without_pdm_based_or_version() {
+    let legacy = br#"<?xml version="1.0" encoding="UTF-8"?>
+<UgAttributes><Attribute owner="part" title="T" value="V" xsi:type="StringAttributeType" utf8title="UT" utf8value="UV"/>
+</UgAttributes>"#
+        .to_vec();
+    let result = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/part/attrs", legacy),
+    ]));
+    let attrs = result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .expect("nx namespace")
+        .arena_as::<super::super::PartAttribute>("part_attributes")
+        .expect("part_attributes arena");
+    assert_eq!(attrs.len(), 1);
+    assert_eq!(attrs[0].title, "UT");
+    assert_eq!(attrs[0].value, "UV");
+    assert_eq!(attrs[0].value_type, "StringAttributeType");
+    assert_eq!(attrs[0].pdm_based, None);
+    assert_eq!(attrs[0].version, None);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::NxLossCode::PartAttributesSchemaAssumed.kind()
+            && loss.message.contains("missing Attribute pdmBased")
+            && loss.message.contains("missing Attribute version")
+    }));
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()));
+}

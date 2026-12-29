@@ -177,10 +177,10 @@ fn build_registered_work_planes(
     form: PlaneEntityForm,
     version: u32,
 ) -> Vec<u8> {
-    use crate::test_support::lp_ascii;
     use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::streams_fixture::design_metastream_with_records;
     use cadmpeg_core::decode::u64_from_index;
+    use cadmpeg_test_support::bytes::push_lp;
     use std::io::{Cursor, Write};
     use zip::CompressionMethod;
 
@@ -204,7 +204,7 @@ fn build_registered_work_planes(
 
         for &(_, entity_id, feature_rec, marker, marked_byte, name) in &stream_planes {
             let offset = bulk.len();
-            lp_ascii(&mut bulk, "256");
+            push_lp(&mut bulk, "256");
             bulk.extend_from_slice(&entity_id.to_le_bytes());
             let (properties, entity_id_at) = form;
             bulk.resize(offset + entity_id_at, 0);
@@ -429,7 +429,7 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
     });
 
     let mut bulk = Vec::new();
-    crate::test_support::lp_ascii(&mut bulk, "256");
+    cadmpeg_test_support::bytes::push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&406u64.to_le_bytes());
 
     let meta_bytes = design_metastream_with_records(

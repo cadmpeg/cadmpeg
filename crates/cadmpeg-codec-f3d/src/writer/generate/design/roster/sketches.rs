@@ -1012,11 +1012,12 @@ fn curve_payload(geometry: &CurveGeometry, points: &[[f64; 2]]) -> Result<[f64; 
             let ([x0, y0], [x1, y1]) = (at(start)?, at(end)?);
             let (dx, dy) = (x1 - x0, y1 - y0);
             let length = dx.portable_hypot(dy);
-            let (ux, uy) = if length > 0.0 {
-                (dx / length, dy / length)
-            } else {
-                (1.0, 0.0)
-            };
+            if length == 0.0 || !length.is_finite() {
+                return Err(CodecError::malformed(
+                    "zero-length sketch line has no unit direction",
+                ));
+            }
+            let (ux, uy) = (dx / length, dy / length);
             sketch_line_scalars([x0, y0, 0.0], [dx, dy, 0.0], [ux, uy, 0.0], [0.0, 0.0, 1.0])
         }
         CurveGeometry::Arc {
@@ -1098,4 +1099,19 @@ pub(super) fn matrix(plane: OriginPlane) -> Option<[f64; 16]> {
 pub(super) fn transform(plane: OriginPlane) -> [f64; 9] {
     let [o, u, v] = plane.entity_frame();
     [o[0], o[1], o[2], u[0], u[1], u[2], v[0], v[1], v[2]]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curve_payload_refuses_zero_length_line() {
+        let line = CurveGeometry::Line { start: 0, end: 0 };
+        let points = [[1.0, 2.0]];
+        assert!(
+            curve_payload(&line, &points).is_err(),
+            "zero-length line must be refused instead of fabricating direction (1, 0)"
+        );
+    }
 }

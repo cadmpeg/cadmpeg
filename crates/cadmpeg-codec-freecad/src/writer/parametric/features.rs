@@ -163,15 +163,27 @@ impl Bodies {
             }
             None => return Err(unsupported("missing Extrude span")),
         };
-        if length.mm <= 0.0 {
-            return Err(unsupported("Extrude length must be positive"));
+        if length.mm == 0.0 || !length.mm.is_finite() {
+            return Err(unsupported("Extrude length must be nonzero"));
         }
+        let (length, flipped) = if length.mm < 0.0 {
+            (
+                super::parameters::LengthValue {
+                    mm: -length.mm,
+                    expression: length.expression.map(|expr| format!("-({expr})")),
+                    driven: length.driven,
+                },
+                true,
+            )
+        } else {
+            (length, false)
+        };
         self.results.insert(id.clone(), body);
         Ok((
             body,
             Sweep {
                 length,
-                reversed: reversed ^ against ^ cut,
+                reversed: reversed ^ against ^ cut ^ flipped,
                 allow_multi_face,
             },
         ))

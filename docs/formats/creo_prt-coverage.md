@@ -534,9 +534,26 @@ that gate.
   tolerance segment. An annotation dimension's two attachment links select the
   faces of their surfaces, or for two edges each edge's face that the other
   edge does not bound; a tolerance attached to that dimension uses the same
-  faces. Other datum-feature and geometric-target associations and tolerance
-  modifiers remain unresolved. Failed compressed
+  faces. Type-4 stacked frames and type-5 dimension leaders use the selected
+  annotation's targets with an inference loss. Segment texts transfer zone
+  forms, material and state modifiers, projected lengths, profile displacement,
+  maximum values, and unit areas. Conflicts and unread suffixes retain native
+  text and name the affected segment in a loss. Displayed tangent symbols take
+  precedence over clear logical fields with `pmi.tangent-plane-display-assumed`. Composite segments retain their
+  grouping and separate datum systems. Other datum-feature and geometric-target
+  associations remain unresolved. Failed compressed
   expansions retain their existing unresolved classification.
+- Datum-tag and definition slot joins count intervening and trailing nulls.
+  Each tag selects its stored definition slot, including the first tag.
+  Additional tag text transfers separately. Unread rows keep the label roster
+  incomplete and do not discard later readable labels.
+- The counted `Notes.notes` rows supply full multiline note text, displayed
+  dimension slots, and single edge or surface leaders. Attribute-only text
+  remains readable with losses for incomplete content and leaders. Prefix and
+  displayed-reference text joins charge `pmi.note-text-assumed`. Stored
+  `&ad<n>` references join typed dimension slots. Dimension callouts retain
+  their displayed dimension semantics. Symbol names transfer with a loss for
+  unread definition geometry. Every omitted note target names its owner.
 - Count-selected curve frames retain their exact parameter bodies and literal
   topology references. When count evidence is necessary to fix a boundary, the
   generic Native scalar view exposes only literal zero slots as numeric tokens.
