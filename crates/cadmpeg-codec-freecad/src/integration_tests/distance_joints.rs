@@ -636,6 +636,7 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
         let no_history = all.without(Product::ModelingHistory);
         for demand in [
             all.without(Product::StoredStates),
+            <cadmpeg_codec_usd::UsdCodec as cadmpeg_ir::codec::write::EncoderBackend>::DEMAND,
             no_history,
             no_history.with_native(NativeDemand::None),
             all.with_native(NativeDemand::None),
@@ -687,7 +688,13 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
                     "{demand:?} {loss:?}"
                 );
             }
-            assert!(usd(ir) == expected, "{demand:?}");
+            if demand.wants(Product::ModelingHistory) && demand.wants(Product::StoredStates) {
+                assert!(usd(ir) == expected, "{demand:?}");
+            } else {
+                let mut current = original.clone();
+                current.design = ir.design.clone();
+                assert!(usd(ir) == usd(&current), "{demand:?}");
+            }
         }
     }
 }

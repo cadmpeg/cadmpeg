@@ -516,6 +516,7 @@ pub(crate) struct FeatureScan {
     pub(crate) entity_tables: Vec<FeatureEntityTable>,
     pub(crate) legacy_rounds: Vec<crate::legacy_feature::LegacyRoundFeature>,
     pub(crate) dimensions: Vec<ModelDimension>,
+    pub(crate) hole_places: Vec<crate::feature::hole_places::HolePlace>,
 }
 
 /// Whether a byte prefix is a Creo PSB `.prt`: `#UGC:1` and `#UGC:2` are
@@ -2306,17 +2307,6 @@ fn append_feature_definitions(
     definitions.extend(additions);
 }
 
-fn claimed_definition_owners(definitions: &[FeatureDefinition]) -> BTreeSet<u32> {
-    let mut owners = BTreeSet::new();
-    for id in definitions
-        .iter()
-        .filter_map(|definition| definition.identity.owner_feature_id())
-    {
-        owners.insert(id);
-    }
-    owners
-}
-
 fn feature_geometry_tables(
     rows: &[FeatureRow],
     depdb_rows: &[FeatureRow],
@@ -3419,16 +3409,11 @@ pub(crate) fn scan_bytes<'a>(
     feature_definitions
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
-    let claimed_definition_owners = claimed_definition_owners(&feature_definitions);
-    let replay_definitions = feature::definitions::bind_replay_definition_owners(
+    let replay_definitions = feature::definitions::bind_replay_sections(
         raw_replay_definitions,
+        &feature_definitions,
         &feature_entity_tables,
-        &claimed_definition_owners,
-    );
-    let replay_definitions = feature::definitions::bind_definition_owners(
-        replay_definitions,
         &feature_geometry_tables,
-        &feature::definitions::section_claims(&feature_definitions, &feature_geometry_tables),
     );
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions
@@ -3553,6 +3538,14 @@ pub(crate) fn scan_bytes<'a>(
         legacy_ascii
             .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "first_quilt_ptr"))
     });
+
+    let hole_places = crate::uniqueness::exactly_one(
+        sections
+            .iter()
+            .filter(|section| section.section.name() == "FeatDefs"),
+    )
+    .map(|section| crate::feature::hole_places::hole_places(section.region))
+    .unwrap_or_default();
 
     let mut retained_sections = Vec::new();
     for section in all_sections {
@@ -3684,6 +3677,7 @@ pub(crate) fn scan_bytes<'a>(
             entity_tables: feature_entity_tables,
             legacy_rounds: legacy_rounds.rounds,
             dimensions: model_dimensions,
+            hole_places,
         },
         plane_candidates: crate::plane::PlaneCandidateMemo::default(),
     })

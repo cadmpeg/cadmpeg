@@ -44,13 +44,13 @@ pub(crate) enum PropertyRead<'a> {
 pub(crate) fn attached_property<'a>(
     properties: &[u32],
     form: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &'a ParameterRecord>,
 ) -> PropertyRead<'a> {
     let mut read = PropertyRead::Absent;
     for property in properties.iter().copied().filter(|property| {
         entries
-            .get(property)
+            .get(*property)
             .is_some_and(|entry| entry.entity_type == 406 && entry.form == form)
     }) {
         let stated = records

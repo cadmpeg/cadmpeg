@@ -11,6 +11,7 @@ pub(crate) mod definitions;
 pub(crate) mod dimensions;
 pub(crate) mod entity;
 mod helpers;
+pub(crate) mod hole_places;
 pub(crate) mod operations;
 pub(crate) mod pmi_datums;
 pub(crate) mod pmi_framing;

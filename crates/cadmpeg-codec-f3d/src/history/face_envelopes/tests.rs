@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{conic_points, envelope};
+use super::{conic_points, envelope, torus_box};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::f64::consts::PI;
 
@@ -169,6 +169,38 @@ fn a_cone_patch_in_one_radial_half_plane_excludes_the_pole() {
     );
 }
 
+#[test]
+fn the_box_of_a_torus_reaches_its_tube_radius_along_its_axis() {
+    let torus = |axis: Vector3, reference: Vector3| {
+        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+            Point3::new(1.0, 2.0, 3.0),
+            axis,
+            reference,
+            12.0,
+            -3.0,
+        )
+        .unwrap()
+    };
+    let level = torus(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let slanted = torus(Vector3::new(0.6, 0.0, 0.8), Vector3::new(0.0, 1.0, 0.0));
+    for (torus, [x, y, z]) in [(level, [15.0, 15.0, 3.0]), (slanted, [12.6, 15.0, 10.2])] {
+        let [low, high] = torus_box(&torus);
+        for (actual, expected) in [
+            (low.x, 1.0 - x),
+            (low.y, 2.0 - y),
+            (low.z, 3.0 - z),
+            (high.x, 1.0 + x),
+            (high.y, 2.0 + y),
+            (high.z, 3.0 + z),
+        ] {
+            assert!(
+                (actual - expected).abs() <= TOLERANCE,
+                "{actual} {expected}"
+            );
+        }
+    }
+}
+
 /// The top face of a cube, moved to the torus with the given radii about the
 /// model z axis. It covers half a turn on the side of negative y, on the inner
 /// and lower quarter of the tube.
@@ -288,7 +320,7 @@ fn a_torus_patch_is_bounded_by_its_sides_and_the_rest_of_the_torus_by_the_whole(
 
     for (sense, low, high) in [
         (Sense::Forward, [-6.0, -6.0, -2.0], [6.0, 0.0, 0.0]),
-        (Sense::Reversed, [-8.0; 3], [8.0; 3]),
+        (Sense::Reversed, [-8.0, -8.0, -2.0], [8.0, 8.0, 2.0]),
     ] {
         let (faces, _) = super::derive(&torus_face(sense));
         let [bounds] = faces.as_slice() else {

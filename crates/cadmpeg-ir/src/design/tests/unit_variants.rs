@@ -32,6 +32,9 @@ use crate::design::selection::{
     Anchor, Continuity, Ordered, PickTarget, Picks, Propagation, SelectionRule,
 };
 use crate::design::units::ValueKind;
+use crate::design::weld::{
+    GrooveShape, WeldContour, WeldCorner, WeldEnd, WeldKind, WeldPenetration, WeldRoot,
+};
 use crate::test_support::round_trip::read_desktop;
 use crate::test_support::sweep::{adjacent_unit_variants, rust_files};
 
@@ -45,7 +48,7 @@ pub(in crate::design) fn reads<T: Serialize + DeserializeOwned>(
 }
 
 fn readers() -> BTreeMap<&'static str, Reader> {
-    let readers: [(&'static str, Reader); 28] = [
+    let readers: [(&'static str, Reader); 35] = [
         ("Anchor", reads::<Anchor>),
         ("ArrangementKind", reads::<ArrangementKind>),
         ("BooleanOp", reads::<BooleanOp>),
@@ -55,6 +58,7 @@ fn readers() -> BTreeMap<&'static str, Reader> {
         ("FeatureOperation", reads::<FeatureOperation>),
         ("FuzzyTolerance", reads::<FuzzyTolerance>),
         ("GenerationRole", reads::<GenerationRole>),
+        ("GrooveShape", reads::<GrooveShape>),
         ("MeasureKind", reads::<MeasureKind>),
         ("Node", reads::<Node<ParameterRef>>),
         ("ParameterDefinition", reads::<ParameterDefinition>),
@@ -74,6 +78,12 @@ fn readers() -> BTreeMap<&'static str, Reader> {
         ("Tolerance", reads::<Tolerance>),
         ("ValueKind", reads::<ValueKind>),
         ("WallSide", reads::<WallSide>),
+        ("WeldContour", reads::<WeldContour>),
+        ("WeldCorner", reads::<WeldCorner>),
+        ("WeldEnd", reads::<WeldEnd>),
+        ("WeldKind", reads::<WeldKind>),
+        ("WeldPenetration", reads::<WeldPenetration>),
+        ("WeldRoot", reads::<WeldRoot>),
     ];
     BTreeMap::from(readers)
 }

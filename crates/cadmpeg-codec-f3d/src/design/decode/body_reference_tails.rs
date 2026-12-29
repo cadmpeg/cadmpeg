@@ -24,7 +24,7 @@ use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 mod tail;
 
-const TYPE_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
+pub(crate) const TYPE_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 const RECIPE_SELECTION_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 const BASE_GUID: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 

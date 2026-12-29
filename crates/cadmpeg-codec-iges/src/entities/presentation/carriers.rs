@@ -22,7 +22,7 @@ use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 
 pub(super) struct Sources<'a> {
-    pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    pub(super) entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
     pub(super) decoded: &'a BTreeSet<u32>,
     pub(super) admitted: &'a BTreeSet<u32>,
@@ -51,7 +51,7 @@ pub(super) fn state(
         if let Some(entry) = sources
             .sequences
             .body(&body.id)
-            .and_then(|sequence| sources.entries.get(&sequence))
+            .and_then(|sequence| sources.entries.get(sequence))
         {
             for level in entry_levels(entry, sources.entries, sources.records, sources.decoded) {
                 levels
@@ -67,7 +67,7 @@ pub(super) fn state(
         if let Some(entry) = sources
             .sequences
             .face(&face.id)
-            .and_then(|sequence| sources.entries.get(&sequence))
+            .and_then(|sequence| sources.entries.get(sequence))
         {
             for level in entry_levels(entry, sources.entries, sources.records, sources.decoded) {
                 levels
@@ -89,7 +89,7 @@ pub(super) fn state(
 
     let mut hidden_without_color = 0_usize;
     for (carrier, sequence, shown) in carriers {
-        let Some(entry) = sources.entries.get(&sequence) else {
+        let Some(entry) = sources.entries.get(sequence) else {
             continue;
         };
         for level in entry_levels(entry, sources.entries, sources.records, sources.decoded) {
@@ -243,15 +243,18 @@ fn described_levels<'a>(
 ) -> impl Iterator<Item = (&'a DirectoryEntry, &'a [u8])> {
     sources
         .entries
-        .iter()
-        .filter(|(sequence, entry)| {
-            entry.entity_type == 406 && entry.form == 3 && sources.admitted.contains(sequence)
+        .values()
+        .copied()
+        .filter(|entry| {
+            entry.entity_type == 406
+                && entry.form == 3
+                && sources.admitted.contains(&entry.sequence)
         })
-        .filter_map(|(sequence, entry)| {
-            let record = sources.records.get(sequence)?;
+        .filter_map(|entry| {
+            let record = sources.records.get(&entry.sequence)?;
             match crate::entities::properties::property_value(3, record)? {
                 crate::entities::properties::PropertyValue::LevelFunction(text) => {
-                    Some((*entry, text))
+                    Some((entry, text))
                 }
                 _ => None,
             }
@@ -407,7 +410,7 @@ fn is_iges_source(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool 
 /// Definition Levels property among `decoded` its negative level points to.
 pub(in crate::entities) fn entry_levels(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     decoded: &BTreeSet<u32>,
 ) -> Vec<i64> {

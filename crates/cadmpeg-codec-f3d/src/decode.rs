@@ -2758,7 +2758,23 @@ impl<'a> F3dDecodeSession<'a> {
             .occurrences
             .extend(unresolved_component_inserts);
         self.report.losses.extend(component_inserts.losses());
+        self.report
+            .losses
+            .extend(crate::design::components::suppressed::state(
+                &mut self.ir.model.occurrences,
+                &crate::design::components::suppressed::Sources {
+                    scopes: &prereqs.design_parameter_scopes,
+                    timelines: prereqs.feature_timelines().unwrap_or_default(),
+                    types: &prereqs.design_types,
+                    groups: &prereqs.design_new_components,
+                    carriers: &prereqs.design_component_occurrences,
+                    references: prereqs
+                        .xref_table()
+                        .map_or(&[], |table| table.references.as_slice()),
+                },
+            ));
         if geometry_only(self.ctx, self.scan, &self.report_scope) {
+            prereqs.design_new_components.clear();
             return Ok(finalize_path);
         }
         let occurrence_paths = crate::design::components::paths::LocalOccurrencePaths::new(
@@ -6009,13 +6025,17 @@ impl SelectedBreps {
             workers,
             max_inflight_weight: Some(inflight_bytes),
         };
+        let active_breps = std::sync::atomic::AtomicUsize::new(0);
         if let [range] = waves.as_slice() {
             let wave = &breps[range.clone()];
             let (forks, wave_pending) = ctx.fork_each_with_beside(
                 schedule,
                 wave,
                 |candidate| candidate.uncompressed_len,
-                |local, candidate| self.stream(local, scan, candidate).ok(),
+                |local, candidate| {
+                    self.stream(local, scan, candidate, workers, &active_breps)
+                        .ok()
+                },
                 Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
             );
             let mut streams = forks
@@ -6024,8 +6044,9 @@ impl SelectedBreps {
                 .collect::<Vec<_>>();
             let done = streams.len();
             let all_committed = done == wave.len();
+            let serial_active = std::sync::atomic::AtomicUsize::new(0);
             for candidate in &wave[done..] {
-                streams.push(self.stream(ctx, scan, candidate));
+                streams.push(self.stream(ctx, scan, candidate, workers, &serial_active));
             }
             merge(wave, streams)?;
             for candidate in wave {
@@ -6058,7 +6079,10 @@ impl SelectedBreps {
                     schedule,
                     wave,
                     |candidate| candidate.uncompressed_len,
-                    |local, candidate| self.stream(local, scan, candidate).ok(),
+                    |local, candidate| {
+                        self.stream(local, scan, candidate, workers, &active_breps)
+                            .ok()
+                    },
                 );
                 let mut streams = forks
                     .into_iter()
@@ -6068,8 +6092,9 @@ impl SelectedBreps {
                 if done < wave.len() {
                     all_committed = false;
                 }
+                let serial_active = std::sync::atomic::AtomicUsize::new(0);
                 for candidate in &wave[done..] {
-                    streams.push(self.stream(ctx, scan, candidate));
+                    streams.push(self.stream(ctx, scan, candidate, workers, &serial_active));
                 }
                 if let Err(err) = merge(wave, streams) {
                     wave_err = Some(err);
@@ -6097,7 +6122,22 @@ impl SelectedBreps {
         ctx: &DecodeContext<'_>,
         scan: &ContainerScan<'_>,
         candidate: &BrepFacts,
+        outer_workers: usize,
+        active_breps: &std::sync::atomic::AtomicUsize,
     ) -> Result<ModelStream, CodecError> {
+        struct ActiveBrepGuard<'a>(&'a std::sync::atomic::AtomicUsize);
+        impl Drop for ActiveBrepGuard<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let active = active_breps.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let _active_guard = ActiveBrepGuard(active_breps);
+        let item_workers = if outer_workers <= 1 {
+            1
+        } else {
+            (outer_workers / active.max(1)).clamp(1, outer_workers)
+        };
         let Self {
             selected_body_keys,
             map_selectors,
@@ -6117,6 +6157,7 @@ impl SelectedBreps {
                     scan,
                     candidate,
                     self.solved.get(&candidate.name).map(AsRef::as_ref),
+                    item_workers,
                 )
             })?;
         let mut part = match decoded_part {
@@ -6368,15 +6409,13 @@ fn try_decode_brep(
     scan: &ContainerScan,
     brep_entry: &BrepFacts,
     solved: Option<&[u8]>,
+    item_workers: usize,
 ) -> Result<(Result<Brep, BrepFailure>, Option<KernelFraming>), CodecError> {
     if brep_entry.lazy {
         return scan.with_entry_bytes(&brep_entry.name, |bytes| {
             let kernel = KernelFraming::of_stream(bytes);
             let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
-                match cadmpeg_core::parallelism() {
-                    0 | 1 => 1,
-                    total => (total / 2).clamp(2, 8),
-                }
+                item_workers.max(1)
             } else {
                 1
             };
@@ -6393,11 +6432,21 @@ fn try_decode_brep(
     };
     let Some(bytes) = solved else {
         return scan.with_entry_bytes(&brep_entry.name, |bytes| {
-            decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1)
+            let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
+                item_workers.max(1)
+            } else {
+                1
+            };
+            decode_asm_stream(ctx, &brep_entry.name, bytes, header, workers)
                 .map(|decoded| (decoded, None))
         });
     };
-    decode_asm_stream(ctx, &brep_entry.name, bytes, header, 1).map(|decoded| (decoded, None))
+    let workers = if bytes.len() >= PARALLEL_BREP_BYTES {
+        item_workers.max(1)
+    } else {
+        1
+    };
+    decode_asm_stream(ctx, &brep_entry.name, bytes, header, workers).map(|decoded| (decoded, None))
 }
 
 fn decode_asm_stream(

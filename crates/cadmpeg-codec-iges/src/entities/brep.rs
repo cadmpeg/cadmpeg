@@ -526,7 +526,7 @@ struct BrepSharedContext<'a, 'entry> {
     loops: &'a BTreeMap<u32, Vec<LoopUse>>,
     vertex_lists: &'a BTreeMap<u32, Vec<Point3>>,
     edge_lists: &'a BTreeMap<u32, Vec<EdgeDefinition>>,
-    entries: &'a BTreeMap<u32, &'entry DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'entry DirectoryEntry>,
     records: &'a BTreeMap<u32, &'entry ParameterRecord>,
     precision: crate::global::RealPrecision,
     factor: f64,
@@ -680,7 +680,16 @@ fn stage_brep_body<'a, 'entry>(
                             ctx,
                         )?
                         else {
-                            continue;
+                            super::push_geometry_loss(
+                                &mut losses,
+                                entry,
+                                Cause::Undecoded,
+                                format_args!(
+                                    "a loop vertex position states a non-finite coordinate"
+                                ),
+                            );
+                            valid = false;
+                            break;
                         };
                         if inserted {
                             face_vertex_keys.push((*vertex_list, *vertex_index));
@@ -1425,7 +1434,7 @@ pub(super) fn project(
     supports: &mut BTreeMap<u32, BTreeSet<u32>>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let factor = global.length_factor_mm();
@@ -1476,7 +1485,12 @@ pub(super) fn project(
                 points.clear();
                 break;
             }
-            points.push(Point3::new(x * factor, y * factor, z * factor));
+            let point = Point3::new(x * factor, y * factor, z * factor);
+            if !point.is_finite() {
+                points.clear();
+                break;
+            }
+            points.push(point);
         }
         if points.len() != count {
             super::push_geometry_loss(
@@ -1644,10 +1658,10 @@ pub(super) fn project(
                     pcurves.clear();
                     break;
                 };
-                if entries.get(&sequence).is_none_or(|target| {
+                if entries.get(sequence).is_none_or(|target| {
                     target.status.use_flag(global.global_table()) != Some(UseFlag::Parametric)
                 }) {
-                    if entries.contains_key(&sequence) {
+                    if entries.contains_key(sequence) {
                         super::push_attributed_loss(
                             &mut losses,
                             entry,
