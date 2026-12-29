@@ -5,8 +5,8 @@ use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use crate::attributes::{integer, Integer, TableUnread};
-use crate::psb::expect;
+use crate::attributes::{integer, stated, Integer, TableUnread};
+use crate::psb::{array_header, expect, ArrayHeader, ArrayHeaderError};
 use cadmpeg_ir::unknown::part::Cause;
 
 const PROTOTYPE_END: &[u8] = b"\xe0\x00AE_trf\0";
@@ -62,37 +62,22 @@ pub(super) fn elements(
             "annot_elems framing byte is truncated",
         ));
     }
-    if expect(&mut section, b"\xf8").is_none() {
-        return Ok(unread(
-            Cause::Unreadable,
-            "annot_elems header lacks array count marker",
-        ));
-    }
-    let Some(count) = integer(&mut section).and_then(Integer::value) else {
-        return Ok(unread(
-            Cause::Unreadable,
-            "annot_elems header count is unreadable",
-        ));
+    let ArrayHeader { count, class } = match array_header(&mut section, stated) {
+        Ok(header) => header,
+        Err(ArrayHeaderError::Framing) => {
+            return Ok(unread(
+                Cause::Unreadable,
+                "annot_elems holds no object-array header",
+            ));
+        }
+        Err(ArrayHeaderError::CountExceedsBytes) => {
+            return Ok(unread(
+                Cause::Unreadable,
+                "annot_elems declared count exceeds section bounds",
+            ));
+        }
     };
-    let Some(count) = section.counted(u64::from(count), 1) else {
-        return Ok(unread(
-            Cause::Unreadable,
-            "annot_elems declared count exceeds section bounds",
-        ));
-    };
-    if expect(&mut section, b"\xf7").is_none() {
-        return Ok(unread(
-            Cause::Unreadable,
-            "annot_elems header lacks class marker",
-        ));
-    }
-    let Some(class) = integer(&mut section).and_then(Integer::value) else {
-        return Ok(unread(
-            Cause::Unreadable,
-            "annot_elems header class is unreadable",
-        ));
-    };
-    if expect(&mut section, b"\xfb\xe3\xe0\x00AE_Header\0").is_none() {
+    if expect(&mut section, b"\xe3\xe0\x00AE_Header\0").is_none() {
         return Ok(unread(
             Cause::Unreadable,
             "annot_elems prototype lacks AE_Header",
