@@ -1430,3 +1430,244 @@ fn binds_eed_and_dictvar_to_dimension_and_text_pmi_after_notes_emit() {
     }));
     ctx.finish_session().unwrap();
 }
+
+fn map_single_sheet_viewports(
+    version: DwgVersion,
+    viewports: Vec<(u64, ViewportData)>,
+) -> Vec<u64> {
+    let arena = DecodeArena::new();
+    let (ctx, token) = test_ctx(&arena);
+    let mut db = DwgDatabase::new(version, 30);
+    db.header.parsed = true;
+    db.header.block_record_mspace = Some(0x10);
+    db.header.block_record_pspace = Some(0x11);
+    db.push_object(
+        &ctx,
+        object_record(
+            0x20,
+            2,
+            "LAYER",
+            ObjectPayload::Layer(Box::new(LayerEntry {
+                key: Some(ObjectKey::Handle(0x20)),
+                name: "0".to_owned(),
+                plottable: true,
+                color: DwgColor {
+                    rgb: 0xC300_0007,
+                    ..DwgColor::default()
+                },
+                ..LayerEntry::default()
+            })),
+        ),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        make_block_header(0x10, "*Model_Space", [0.0; 3], false, false, true, None),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
+        make_block_header(0x11, "*Paper_Space", [0.0; 3], false, false, true, None),
+    )
+    .unwrap();
+    let active_vp = viewports.first().map(|(h, _)| *h);
+    db.push_object(
+        &ctx,
+        object_record(
+            0xA0,
+            0x90,
+            "LAYOUT",
+            ObjectPayload::Layout(Box::new(LayoutEntry {
+                key: Some(ObjectKey::Handle(0xA0)),
+                name: "Sheet1".to_owned(),
+                tab_order: 1,
+                flags: 0,
+                paper_width: Some(279.4),
+                paper_height: Some(215.9),
+                plot_paper_units: Some(1),
+                block_header_handle: Some(0x11),
+                active_viewport_handle: active_vp,
+            })),
+        ),
+    )
+    .unwrap();
+    let expected_handles: Vec<u64> = viewports.iter().map(|(h, _)| *h).collect();
+    for (h, vp) in viewports {
+        db.push_object(
+            &ctx,
+            entity_record(
+                h,
+                0x11,
+                0x20,
+                "VIEWPORT",
+                ObjectPayload::Slice(Box::new(vp)),
+            ),
+        )
+        .unwrap();
+    }
+    let mut losses = Vec::new();
+    db.finalize_references(&ctx, &mut losses).unwrap();
+    let mut ir = CadIr::empty();
+    let props = DocumentProperties::default();
+    let display_only = std::collections::BTreeSet::new();
+    super::blocks::seed_product_definitions(&db, &props, &display_only, &mut ir);
+    let mut targets = super::HandleTargets::default();
+    super::layouts::map_layouts_views_and_geo(&ctx, token, &db, &mut targets, &mut ir, &mut losses)
+        .unwrap();
+    ir.model
+        .product_definitions
+        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .drawings
+        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .attributes
+        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    let report = validate_neutral(&ir).expect("validate_neutral succeeds");
+    let errors: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == Severity::Error)
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "unexpected validation errors: {errors:#?}"
+    );
+    let sheet = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::Sheet(s) => Some(s),
+            _ => None,
+        })
+        .expect("sheet drawing");
+    let emitted: Vec<u64> = expected_handles
+        .into_iter()
+        .filter(|&h| {
+            let id = ids::drawing_view_id(ObjectKey::Handle(h));
+            sheet.items.iter().any(|item| item.drawing == id)
+        })
+        .collect();
+    ctx.finish_session().unwrap();
+    emitted
+}
+
+fn frame_viewport() -> ViewportData {
+    ViewportData {
+        center: [139.7, 107.95, 0.0],
+        width: 279.4,
+        height: 215.9,
+        view_target: [0.0; 3],
+        view_dir: [0.0, 0.0, 1.0],
+        view_twist: 0.0,
+        view_size: 215.9,
+        lens_length: 50.0,
+        front_z: 0.0,
+        back_z: 0.0,
+        view_center: [139.7, 107.95],
+        status_flag: 0x8020,
+        style_sheet: String::new(),
+        render_mode: 0,
+        frozen_layers: Vec::new(),
+        clip_boundary: None,
+        named_ucs: None,
+        base_ucs: None,
+    }
+}
+
+fn model_viewport() -> ViewportData {
+    ViewportData {
+        center: [100.0, 80.0, 0.0],
+        width: 200.0,
+        height: 100.0,
+        view_target: [0.0; 3],
+        view_dir: [0.0, 0.0, 1.0],
+        view_twist: 0.0,
+        view_size: 250.0,
+        lens_length: 50.0,
+        front_z: 0.0,
+        back_z: 0.0,
+        view_center: [12.0, 34.0],
+        status_flag: 0x8020,
+        style_sheet: String::new(),
+        render_mode: 0,
+        frozen_layers: Vec::new(),
+        clip_boundary: None,
+        named_ucs: None,
+        base_ucs: None,
+    }
+}
+
+#[test]
+fn sheet_with_frame_and_one_view_emits_only_model_view() {
+    let emitted = map_single_sheet_viewports(
+        DwgVersion::Ac1032,
+        vec![(0xA1, frame_viewport()), (0xA2, model_viewport())],
+    );
+    assert_eq!(emitted, vec![0xA2]);
+}
+
+#[test]
+fn sheet_without_frame_and_one_view_keeps_first_view() {
+    let emitted = map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, model_viewport())]);
+    assert_eq!(emitted, vec![0xA2]);
+}
+
+#[test]
+fn first_viewport_frame_check_guards_ambiguous_cases() {
+    // 1:1 view height with offset view_center must be kept.
+    let mut offset_1to1 = frame_viewport();
+    offset_1to1.view_center = [10.0, 20.0];
+    assert_eq!(
+        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, offset_1to1)]),
+        vec![0xA2]
+    );
+
+    // Zero view_size is ambiguous rather than a confirmed 1:1 frame.
+    let mut zero_view_size = frame_viewport();
+    zero_view_size.view_size = 0.0;
+    zero_view_size.view_center = [0.0, 0.0];
+    assert_eq!(
+        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, zero_view_size)]),
+        vec![0xA2]
+    );
+
+    // Pre-AC1015 viewports omit camera fields, so even origin-centered ones stay.
+    let mut legacy = frame_viewport();
+    legacy.center = [0.0, 0.0, 0.0];
+    legacy.view_center = [0.0, 0.0];
+    assert_eq!(
+        map_single_sheet_viewports(DwgVersion::Ac1014, vec![(0xA2, legacy)]),
+        vec![0xA2]
+    );
+
+    // Frozen layer overrides, clip boundary, twist, or perspective disqualify a frame.
+    let mut with_clip = frame_viewport();
+    with_clip.clip_boundary = Some(0x91);
+    assert_eq!(
+        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, with_clip)]),
+        vec![0xA2]
+    );
+
+    let mut with_frozen = frame_viewport();
+    with_frozen.frozen_layers = vec![0x20];
+    assert_eq!(
+        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, with_frozen)]),
+        vec![0xA2]
+    );
+
+    let mut with_twist = frame_viewport();
+    with_twist.view_twist = 0.25;
+    assert_eq!(
+        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, with_twist)]),
+        vec![0xA2]
+    );
+
+    let mut with_perspective = frame_viewport();
+    with_perspective.status_flag |= 0x01;
+    assert_eq!(
+        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, with_perspective)]),
+        vec![0xA2]
+    );
+}

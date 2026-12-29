@@ -576,6 +576,38 @@ pub(crate) fn parse_geodata(rec: &mut RecordStreams<'_>) -> Result<ObjectPayload
     })))
 }
 
+/// Relative tolerance for comparing a viewport's paper-space rectangle against
+/// its model-space camera when identifying the overall sheet frame.
+const SHEET_FRAME_REL_TOL: f64 = 1.0e-6;
+
+fn approx_eq(a: f64, b: f64) -> bool {
+    a.is_finite()
+        && b.is_finite()
+        && (a - b).abs() <= SHEET_FRAME_REL_TOL * a.abs().max(b.abs()).max(1.0)
+}
+
+/// Returns `true` when a viewport matches the overall paper-space sheet frame:
+/// 1:1 scale (`view_size == height`), centered on itself (`view_center ==
+/// center.xy`), looking down `+Z` from the origin with no twist, perspective,
+/// frozen-layer overrides, or clip boundary.
+fn is_sheet_frame_viewport(vp: &ViewportData) -> bool {
+    vp.height.is_finite()
+        && vp.height > 0.0
+        && approx_eq(vp.view_size, vp.height)
+        && approx_eq(vp.view_center[0], vp.center[0])
+        && approx_eq(vp.view_center[1], vp.center[1])
+        && approx_eq(vp.view_target[0], 0.0)
+        && approx_eq(vp.view_target[1], 0.0)
+        && approx_eq(vp.view_target[2], 0.0)
+        && approx_eq(vp.view_dir[0], 0.0)
+        && approx_eq(vp.view_dir[1], 0.0)
+        && approx_eq(vp.view_dir[2], 1.0)
+        && approx_eq(vp.view_twist, 0.0)
+        && (vp.status_flag & 0x01) == 0
+        && vp.frozen_layers.is_empty()
+        && vp.clip_boundary.is_none()
+}
+
 /// Computes orthonormal `(dir, x_dir, up)` camera vectors from `view_dir` and
 /// `twist` (radians). Returns `None` if `view_dir` is zero or non-finite.
 fn camera_basis(view_dir: [f64; 3], twist: f64) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
@@ -748,9 +780,16 @@ pub(crate) fn map_layouts_views_and_geo(
         let mut sheet_items = Vec::new();
         if let Some(bh) = layout.block_header_handle {
             if let Some(vps) = vps_by_block.remove(&bh) {
-                // Skip the first viewport in each paper-space layout block:
-                // viewport id 1 is the overall sheet frame, not a model view.
-                for (vp_h, vp) in vps.into_iter().skip(1) {
+                // Skip the first viewport only when it matches the overall
+                // sheet frame (viewport id 1); pre-AC1015 records omit the
+                // camera fields used by that check, so keep them.
+                let skip_first = db
+                    .version
+                    .is_some_and(crate::dialect::DwgVersion::is_at_least_r2000)
+                    && vps
+                        .first()
+                        .is_some_and(|(_, vp)| is_sheet_frame_viewport(vp));
+                for (vp_h, vp) in vps.into_iter().skip(usize::from(skip_first)) {
                     let vp_key = db.object_key(vp_h);
                     let view_id = ids::drawing_view_id(vp_key);
                     targets.drawings.insert(vp_h, view_id.clone());
