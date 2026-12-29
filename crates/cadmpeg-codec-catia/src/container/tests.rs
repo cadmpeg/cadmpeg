@@ -1598,17 +1598,16 @@ mod product_losses;
 
 #[test]
 fn malformed_vertex_table_headers_do_not_hide_later_tables() {
+    // Each header states a row count that fits the file. Its first row has no finite point. The
+    // tables that the headers claim are together longer than four times the file.
+    const DECOYS: usize = 24;
     let mut data = Vec::new();
-    // Repeated decoy headers whose declared row count fits `data.len()` but whose
-    // first row fails `vertex_row_point` (NaN coordinate).
-    let mut bad_row = vec![0u8; crate::wire::records::VERTEX_ROW_BYTES];
-    bad_row[0..4].copy_from_slice(&f32::NAN.to_le_bytes());
-    for _ in 0..8 {
+    for _ in 0..DECOYS {
         data.extend_from_slice(&crate::wire::records::VERTEX_TABLE);
-        data.extend_from_slice(&[0x80]);
-        data.extend_from_slice(&3_u32.to_le_bytes());
-        data.extend_from_slice(&bad_row);
+        data.push(20);
+        crate::test_support::test_topology::push_vertex_row(&mut data, [f32::NAN, 0.0, 0.0]);
     }
+    data.extend_from_slice(&[0; 20 * crate::wire::records::VERTEX_ROW_BYTES]);
     crate::test_support::test_topology::push_vertex_table(
         &mut data,
         &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],

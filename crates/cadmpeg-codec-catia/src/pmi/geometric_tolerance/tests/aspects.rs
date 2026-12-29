@@ -126,64 +126,47 @@ fn a_shape_aspect_that_contains_itself_ends() {
 
 #[test]
 fn parameter_key_rejects_ambiguous_dual_15_and_11_byte_suffix() {
-    use crate::native::entity_record::CatiaEntityRecordBody;
-
-    let bytes = fixture(Options::default());
-    let mut native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
-    // 15 bytes before [0x03, 0x81] where BOTH the 15-byte window (key 0x8000_0000)
-    // and the 11-byte window (key 0x0000_0080) decode cleanly.
-    let dual_suffix: [u8; 17] = [
+    // The 15 bytes before the class read as three words with the key 0x8000_0000. Their last 11
+    // bytes read as two words with the key 0x0000_0080.
+    const DUAL_KEY: [u8; 15] = [
         0x80, 0x00, 0x00, 0x00, 0x80, 0x80, 0x00, 0x00, 0x00, 0x80, 0x80, 0x00, 0x00, 0x00, 0x81,
-        0x03, 0x81,
     ];
-    let target_entity = native
-        .entity_records
-        .iter_mut()
-        .find(|entity| matches!(&entity.body, CatiaEntityRecordBody::Nested { .. }))
-        .expect("nested entity record");
-    let target_id = target_entity.entity_id;
-    let target_graph_id = target_entity.object_graph.clone();
-    let mut patched = bytes.clone();
-    if let CatiaEntityRecordBody::Nested {
-        definition_prefix,
-        definition_suffix,
-        ..
-    } = &mut target_entity.body
-    {
-        assert_eq!(definition_suffix.len(), 13);
-        let old_len = definition_suffix.len();
-        *definition_suffix = dual_suffix.to_vec();
-        let start = usize::try_from(target_entity.byte_offset).expect("offset");
-        let def_len_at = start + 1 + 2;
-        let new_def_len =
-            u32::try_from(definition_prefix.len() + definition_suffix.len() + 11).expect("def len");
-        let tail_start = start + 1 + 2 + 4 + definition_prefix.len() + 1 + 4 + old_len;
-        let mut rebuilt = Vec::with_capacity(patched.len() + 4);
-        rebuilt.extend_from_slice(&patched[..def_len_at]);
-        rebuilt.extend_from_slice(&new_def_len.to_le_bytes());
-        rebuilt.extend_from_slice(&patched[def_len_at + 4..tail_start - old_len]);
-        rebuilt.extend_from_slice(definition_suffix);
-        rebuilt.extend_from_slice(&patched[tail_start..]);
-        patched = rebuilt;
-    }
-    let root = native
-        .object_graphs
-        .iter()
-        .find(|graph| graph.id == target_graph_id)
-        .expect("graph");
-    let catalog = native.catalogs.first().expect("catalog");
-    let entities = native
+    let options = Options::default();
+    let id = options.base + 2;
+    let mut records = source_records(options);
+    let entity = &mut records[1].0;
+    let mut identity = vec![0xea];
+    identity.extend(id.to_le_bytes());
+    let key_at = entity
+        .windows(identity.len())
+        .position(|window| window == identity.as_slice())
+        .expect("parameter identity")
+        + identity.len();
+    entity.splice(key_at..key_at + 11, DUAL_KEY);
+    // The length of the `7C06` definition frame stands after the lead byte and the marker.
+    let length = u32::from_le_bytes(entity[3..7].try_into().expect("frame length"));
+    entity[3..7].copy_from_slice(&(length + 4).to_le_bytes());
+
+    let bytes = stream(records);
+    let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
+    let parameter = native
         .entity_records
         .iter()
-        .filter(|entity| entity.object_graph == target_graph_id)
-        .collect::<Vec<_>>();
+        .find(|entity| entity.entity_id == id)
+        .expect("parameter");
     let graph = super::super::Graph {
-        root,
-        catalog,
-        entities,
-        source: View::over_retained(&patched),
+        root: native
+            .object_graphs
+            .iter()
+            .find(|graph| graph.id == parameter.object_graph)
+            .expect("graph"),
+        catalog: native.catalogs.first().expect("catalog"),
+        entities: native.entity_records.iter().collect(),
+        source: View::over_retained(&bytes),
         targets: &SelectedTargets::default(),
     };
-    assert_eq!(graph.parameter_key(target_id, Some(0x0000_0080)), None);
-    assert_eq!(graph.parameter_key(target_id, Some(0x8000_0000)), None);
+    assert!(graph.record(id).is_some());
+    assert_eq!(graph.parameter_key(id, None), Some(()));
+    assert_eq!(graph.parameter_key(id, Some(0x0000_0080)), None);
+    assert_eq!(graph.parameter_key(id, Some(0x8000_0000)), None);
 }
