@@ -45,9 +45,6 @@ pub(super) fn add_bound_surfaces(
         }
     }
     for &(tag, surface_id) in bindings {
-        if store.surfaces.contains_key(&tag) {
-            continue;
-        }
         let Some(copy) = graph.surface_copies.get(&surface_id) else {
             continue;
         };

@@ -23,8 +23,7 @@ use super::{
     ordered_range, rational_pcurve_arc, standard_circle_axis_from_carrier, unwrap_angle,
     witness_arc_end, CadIr, CurveGeometry, CurveId, DecodeContext, HashMap, Point3,
     SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry, SurfaceId,
-    ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE, EDGE_TOLERANCE_LIMIT_MM,
-    EPS_STANDARD_DECODE_GEOMETRY,
+    ANALYTIC_CURVE_ENDPOINT_TOLERANCE, EDGE_TOLERANCE_LIMIT_MM, EPS_STANDARD_DECODE_GEOMETRY,
 };
 use crate::families::standard::decode::face_carriers::StatedBounds;
 use crate::families::standard::decode::sphere_charts;

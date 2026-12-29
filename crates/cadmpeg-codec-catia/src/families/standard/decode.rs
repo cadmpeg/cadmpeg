@@ -5331,23 +5331,23 @@ fn emit_standard_topology(
         edge_endpoints,
         vertex_position,
     )?;
-    let mut set_directed_range =
-        |row: usize, range: [f64; 2], keep_flag: bool| -> Result<(), CodecError> {
-            let edge = &mut ir.geometry.edges[row];
-            let want_reversed = range[0] > range[1];
-            let need_swap = if keep_flag {
-                want_reversed != edge_reversed[row]
-            } else {
-                want_reversed
-            };
-            if !apply_edge_range(edge, ordered_range(range), need_swap)? || !keep_flag {
-                annotations.derived(&edge.id, "carrier.param_range")?;
-            }
-            if keep_flag || want_reversed {
-                edge_reversed[row] = want_reversed;
-            }
-            Ok(())
+    let set_directed_range = |edge: &mut Edge,
+                              reversed: &mut bool,
+                              range: [f64; 2],
+                              keep_flag: bool|
+     -> Result<bool, CodecError> {
+        let want_reversed = range[0] > range[1];
+        let need_swap = if keep_flag {
+            want_reversed != *reversed
+        } else {
+            want_reversed
         };
+        let derive = !apply_edge_range(edge, ordered_range(range), need_swap)? || !keep_flag;
+        if keep_flag || want_reversed {
+            *reversed = want_reversed;
+        }
+        Ok(derive)
+    };
     for (&row, &arc) in &cylindrical_arc_ranges {
         let Some(arc) = arc else {
             let edge = &mut ir.geometry.edges[row];
@@ -5363,7 +5363,14 @@ fn emit_standard_topology(
         if arc.antipodal_inferred {
             refusal.push_antipodal_semicircle_inferred(supports[row].pos);
         }
-        set_directed_range(row, arc.range, true)?;
+        if set_directed_range(
+            &mut ir.geometry.edges[row],
+            &mut edge_reversed[row],
+            arc.range,
+            true,
+        )? {
+            annotations.derived(&ir.geometry.edges[row].id, "carrier.param_range")?;
+        }
     }
     for (row, fallback) in deferred_conics {
         if ir.geometry.edges[row].param_range().is_some() {
@@ -5374,7 +5381,14 @@ fn emit_standard_topology(
             ir.geometry.curves[curve_idx].geometry =
                 CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(fallback.ellipse));
         }
-        set_directed_range(row, fallback.range, false)?;
+        if set_directed_range(
+            &mut ir.geometry.edges[row],
+            &mut edge_reversed[row],
+            fallback.range,
+            false,
+        )? {
+            annotations.derived(&ir.geometry.edges[row].id, "carrier.param_range")?;
+        }
     }
     let recharted = {
         let provenance = &annotations.annotations().provenance;
