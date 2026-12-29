@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::unknown::part::Cause;
 
 use crate::container::Container;
 use crate::layout::fastload_structure_envelope as envelope;
@@ -26,20 +27,21 @@ const MISSING_STRUCTURE_PAYLOAD: &str =
     "The /Root/FastLoad/Structure entry has no payload, so no component roster was read.";
 const STRUCTURE_ENVELOPE: &str = "The /Root/FastLoad/Structure envelope is not the twelve-byte frame, so no component roster was read.";
 const INCOMPLETE_COMPONENT_ROSTER: &str = "The /Root/FastLoad/Structure entry has no single complete component roster, so no component roster was read.";
+const UNDECODED_COMPONENT_ROSTER: &str = "The /Root/FastLoad/Structure entry uses a form this decoder does not model, so no component roster was read.";
 
 type RosterRead = (
     Vec<FastLoadComponentPrototype>,
     Vec<FastLoadComponentUuid>,
     FastLoadOccurrences,
-    Option<&'static str>,
+    Option<(Cause, &'static str)>,
 );
 
-fn unread_roster(why: &'static str) -> RosterRead {
+fn unread_roster(cause: Cause, why: &'static str) -> RosterRead {
     (
         Vec::new(),
         Vec::new(),
         FastLoadOccurrences::default(),
-        Some(why),
+        Some((cause, why)),
     )
 }
 
@@ -469,13 +471,13 @@ pub(super) fn fast_load_component_roster(
         return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default(), None));
     };
     if entries.next().is_some() {
-        return Ok(unread_roster(DUPLICATE_STRUCTURE_ENTRY));
+        return Ok(unread_roster(Cause::Unreadable, DUPLICATE_STRUCTURE_ENTRY));
     }
     let Some((entry_offset, bytes)) = entry.payload_in(&container.data) else {
-        return Ok(unread_roster(MISSING_STRUCTURE_PAYLOAD));
+        return Ok(unread_roster(Cause::Unreadable, MISSING_STRUCTURE_PAYLOAD));
     };
     let Some(payload) = framed_payload(bytes) else {
-        return Ok(unread_roster(STRUCTURE_ENVELOPE));
+        return Ok(unread_roster(Cause::Unreadable, STRUCTURE_ENVELOPE));
     };
 
     let mut anchored = crate::om::scan::prefix_matches(payload, ROSTER_ANCHOR)
@@ -496,7 +498,16 @@ pub(super) fn fast_load_component_roster(
         )
     };
     let Some(candidate) = selected else {
-        return Ok(unread_roster(INCOMPLETE_COMPONENT_ROSTER));
+        if has_empty_component_roster(payload) {
+            return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default(), None));
+        }
+        if has_recognized_roster_anchor(payload) {
+            return Ok(unread_roster(
+                Cause::Unreadable,
+                INCOMPLETE_COMPONENT_ROSTER,
+            ));
+        }
+        return Ok(unread_roster(Cause::Undecoded, UNDECODED_COMPONENT_ROSTER));
     };
 
     let mut prototypes = Vec::new();
@@ -602,19 +613,57 @@ fn framed_payload(bytes: &[u8]) -> Option<&[u8]> {
     bytes.get(envelope::LEN..)
 }
 
+fn parse_metadata_list<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a str> {
+    take(bytes, at, 1)?.eq(&[1]).then_some(())?;
+    let count = decoded_count(*take(bytes, at, 1)?.first()?)?;
+    let mut first = None;
+    for index in 0..count {
+        let (_, value) = parse_string(bytes, at)?;
+        if index == 0 {
+            first = Some(value);
+        }
+    }
+    first
+}
+
+fn has_empty_component_roster(payload: &[u8]) -> bool {
+    crate::om::scan::prefix_matches(payload, MODEL_FRAME).any(|model_at| {
+        let Some(start) = model_at.checked_sub(2) else {
+            return false;
+        };
+        let mut at = start;
+        if parse_metadata_list(payload, &mut at) != Some("MODEL") {
+            return false;
+        }
+        // Five zero bytes mark empty state, occurrence, reference, prototype, and UUID lanes.
+        if take(payload, &mut at, 5) != Some(&[0; 5]) {
+            return false;
+        }
+        match payload.get(at) {
+            Some(0) => true,
+            Some(1) => parse_metadata_list(payload, &mut at).is_some(),
+            _ => false,
+        }
+    })
+}
+
+fn has_recognized_roster_anchor(payload: &[u8]) -> bool {
+    crate::om::scan::prefix_matches(payload, ROSTER_ANCHOR)
+        .next()
+        .is_some()
+        || lane_anchors(payload).next().is_some()
+        || crate::om::scan::prefix_matches(payload, MODEL_FRAME).any(|model_at| {
+            let Some(mut at) = model_at.checked_sub(2) else {
+                return false;
+            };
+            parse_metadata_list(payload, &mut at) == Some("MODEL")
+        })
+}
+
 fn parse_candidate(bytes: &[u8], start: usize) -> Option<Candidate> {
     let mut at = start;
     {
-        take(bytes, &mut at, 1)?.eq(&[1]).then_some(())?;
-        let metadata_count = decoded_count(*take(bytes, &mut at, 1)?.first()?)?;
-        let mut first_metadata_nonempty = false;
-        for index in 0..metadata_count {
-            let (_, value) = parse_string(bytes, &mut at)?;
-            if index == 0 {
-                first_metadata_nonempty = !value.is_empty();
-            }
-        }
-        first_metadata_nonempty.then_some(())?;
+        (!parse_metadata_list(bytes, &mut at)?.is_empty()).then_some(())?;
         take(bytes, &mut at, 1)?.eq(&[1]).then_some(())?;
         let state_count = decoded_count(*take(bytes, &mut at, 1)?.first()?)?;
         let (&form, flags) = take(bytes, &mut at, state_count)?.split_first()?;
@@ -783,6 +832,7 @@ mod tests {
         fast_load_component_object_groups, fast_load_component_roster, select_roster_candidate,
         Candidate, FastLoadComponentObjectGroup, OccurrenceLaneForm, DUPLICATE_STRUCTURE_ENTRY,
         ENTRY_NAME, INCOMPLETE_COMPONENT_ROSTER, MISSING_STRUCTURE_PAYLOAD, STRUCTURE_ENVELOPE,
+        UNDECODED_COMPONENT_ROSTER,
     };
     use crate::container::Container;
     use crate::container::{DirEntry, Region};
@@ -988,13 +1038,22 @@ mod tests {
 
     #[track_caller]
     fn assert_no_roster(container: &Container, why: &str) {
+        assert_no_roster_with_cause(container, cadmpeg_ir::unknown::part::Cause::Unreadable, why);
+    }
+
+    #[track_caller]
+    fn assert_no_roster_with_cause(
+        container: &Container,
+        cause: cadmpeg_ir::unknown::part::Cause,
+        why: &str,
+    ) {
         assert_eq!(
             fast_load_component_roster(container).unwrap(),
             (
                 Vec::new(),
                 Vec::new(),
                 FastLoadOccurrences::default(),
-                Some(why),
+                Some((cause, why)),
             )
         );
     }
@@ -1180,7 +1239,10 @@ mod tests {
                     Vec::new(),
                     Vec::new(),
                     FastLoadOccurrences::default(),
-                    Some(INCOMPLETE_COMPONENT_ROSTER),
+                    Some((
+                        cadmpeg_ir::unknown::part::Cause::Unreadable,
+                        INCOMPLETE_COMPONENT_ROSTER,
+                    )),
                 ),
                 "{identity}"
             );
@@ -1322,6 +1384,39 @@ mod tests {
         assert_eq!(
             fast_load_component_roster(&container).unwrap(),
             (Vec::new(), Vec::new(), FastLoadOccurrences::default(), None)
+        );
+    }
+
+    #[test]
+    fn a_part_with_a_zero_count_structure_roster_has_no_roster_loss() {
+        let mut base = vec![0x01, 0x04];
+        for text in ["MODEL", "Entire Part", "Empty"] {
+            base.push(0x04);
+            base.push(u8::try_from(text.len() + 2).unwrap());
+            base.extend_from_slice(text.as_bytes());
+            base.push(0x00);
+        }
+        let mut zero_tail = base.clone();
+        zero_tail.extend_from_slice(&[0; 6]);
+        let mut list_tail = base;
+        list_tail.extend_from_slice(&[0; 5]);
+        list_tail.extend_from_slice(&[0x01, 0x02, 0x04, 0x07]);
+        list_tail.extend_from_slice(b"MODEL\0");
+        for payload in [zero_tail, list_tail] {
+            let (prototypes, uuids, occurrences) = read_roster(&container(payload));
+            assert!(prototypes.is_empty());
+            assert!(uuids.is_empty());
+            assert!(occurrences.as_slice().is_empty());
+        }
+    }
+
+    #[test]
+    fn an_unmodeled_structure_stream_reports_undecoded_instead_of_unreadable() {
+        let payload = vec![0x4f, 0x4d, 0x01, 0x01, 0x00, 0x00, 0x00, 0x0a];
+        assert_no_roster_with_cause(
+            &container(payload),
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+            UNDECODED_COMPONENT_ROSTER,
         );
     }
 

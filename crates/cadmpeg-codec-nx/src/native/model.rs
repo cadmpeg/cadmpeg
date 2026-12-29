@@ -361,8 +361,8 @@ pub(in crate::native) struct StructureRecords {
     pub(super) uuids: Vec<FastLoadComponentUuid>,
     pub(super) occurrences: super::structure::occurrences::FastLoadOccurrences,
     pub(super) object_groups: Vec<FastLoadComponentObjectGroup>,
-    /// Set when `/Root/FastLoad/Structure` is present and is not one complete roster.
-    pub(super) roster_unreadable: Option<&'static str>,
+    /// Set when `/Root/FastLoad/Structure` is present and cannot be read as one roster.
+    pub(super) roster_loss: Option<(cadmpeg_ir::unknown::part::Cause, &'static str)>,
 }
 
 pub(in crate::native) struct ToggleRecords {
@@ -1530,7 +1530,7 @@ impl NativeModel {
             fast_load_component_prototypes,
             fast_load_component_uuids,
             fast_load_component_occurrences,
-            fast_load_roster_unreadable,
+            fast_load_roster_loss,
         ) = fast_load_component_roster(container)?;
         let fast_load_component_object_groups = fast_load_component_object_groups(
             &fast_load_component_uuids,
@@ -1642,7 +1642,7 @@ impl NativeModel {
                 uuids: fast_load_component_uuids,
                 occurrences: fast_load_component_occurrences,
                 object_groups: fast_load_component_object_groups,
-                roster_unreadable: fast_load_roster_unreadable,
+                roster_loss: fast_load_roster_loss,
             },
             toggle: ToggleRecords {
                 streams: saved_toggle_streams,

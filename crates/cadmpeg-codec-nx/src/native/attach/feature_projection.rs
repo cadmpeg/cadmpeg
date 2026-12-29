@@ -1981,25 +1981,20 @@ pub(super) fn counterbore_cylinders(
             {
                 continue;
             }
-            let mut common = None;
-            let mut multiple_common = false;
-            for (small_ordinal, small_station) in small.stations.iter().enumerate() {
-                for (large_ordinal, large_station) in large.stations.iter().enumerate() {
-                    if (small_station - large_station).abs() <= linear_tolerance
-                        && common
-                            .replace((small_ordinal, large_ordinal, *small_station))
-                            .is_some()
-                    {
-                        multiple_common = true;
-                    }
-                }
-            }
-            let Some((small_shared, large_shared, shared_station)) = common else {
+            let Some((small_shared, large_shared, shared_station)) =
+                crate::om::unique_candidate(small.stations.iter().enumerate().flat_map(
+                    |(small_ordinal, small_station)| {
+                        large.stations.iter().enumerate().filter_map(
+                            move |(large_ordinal, large_station)| {
+                                ((small_station - large_station).abs() <= linear_tolerance)
+                                    .then_some((small_ordinal, large_ordinal, *small_station))
+                            },
+                        )
+                    },
+                ))
+            else {
                 continue;
             };
-            if multiple_common {
-                continue;
-            }
             let small_other = small.stations[1 - small_shared];
             let large_other = large.stations[1 - large_shared];
             let depth = (large_other - shared_station).abs();

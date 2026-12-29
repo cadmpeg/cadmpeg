@@ -13,7 +13,6 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::ExternalDocument;
 
 use crate::ids::IdScope;
@@ -206,8 +205,8 @@ pub(super) fn attach(
     model: &NativeModel,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    if let Some(why) = model.structure.roster_unreadable {
-        losses.push(Cause::Unreadable.note(why));
+    if let Some((cause, why)) = model.structure.roster_loss {
+        losses.push(cause.note(why));
     }
     let placements = &model.om.assembly_placements;
     let refused = &model.om.refused_assembly_placements;

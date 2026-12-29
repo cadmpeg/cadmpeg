@@ -513,9 +513,14 @@ uuid_index:u8[occurrence_count]
 ```
 
 A second `/Root/FastLoad/Structure` entry, a missing payload, an envelope
-other than that twelve-byte frame, or a payload that does not contain one
-complete roster leaves the component roster unread and reports
-`record.unreadable`. A part with no such entry has no component roster and no
+other than that twelve-byte frame, or a recognized component roster that breaks
+its own counts or ends leaves the component roster unread and reports
+`record.unreadable`. A framed stream whose `MODEL` metadata list is followed by
+five zero bytes (empty state, occurrence, reference, prototype, and UUID lanes)
+and either a sixth zero byte or a tagged string list is a valid single-part
+stream with an empty roster and no such loss. A framed stream with neither a
+recognized roster anchor nor that empty single-part form reports
+`record.undecoded`. A part with no such entry has no component roster and no
 such loss. The rest of the part is kept.
 
 Each `metadata` and `prototype` is `04 record_len:u8`, followed by
