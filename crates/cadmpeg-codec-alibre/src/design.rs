@@ -1580,7 +1580,7 @@ pub(crate) fn project(
         }
         let no_body = features.iter().fold(
             cadmpeg_core::body_count::EmptyBefore::Empty,
-            |state, feature| {
+            |state, feature: &Feature| {
                 state.after(if feature.is_stateless() {
                     cadmpeg_core::body_count::BodyEffect::None
                 } else {

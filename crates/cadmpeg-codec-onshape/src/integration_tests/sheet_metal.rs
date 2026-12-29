@@ -421,9 +421,25 @@ fn symmetric_sheet_metal_extrusion_reads_symmetric_bound_and_total_distance() {
     let parameter = extent["amount"]["value"]
         .as_str()
         .expect("symmetric sheet-metal depth binds a parameter");
-    assert!(
-        parameter.ends_with("TotalDistance"),
-        "expected TotalDistance parameter, got {parameter}"
+    let source_kind = result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|entry| entry.id.as_str() == parameter)
+        .and_then(|entry| {
+            entry
+                .native_options
+                .get(&cadmpeg_ir::codec_name!("onshape:source_kind"))
+        });
+    assert_eq!(
+        source_kind,
+        Some(&cadmpeg_ir::design::options::NativeOption::Text(
+            cadmpeg_ir::design::dimension::Dimension::Literal(cadmpeg_core::nonblank_literal!(
+                "TotalDistance"
+            ))
+        )),
+        "expected TotalDistance parameter for {parameter}"
     );
 }
 

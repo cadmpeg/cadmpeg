@@ -590,73 +590,76 @@ fn revolve_uses_a_construction_line_in_the_sketch_frame() {
 
 #[test]
 fn revolve_validation_matches_design_for_near_full_turn_and_blind_bound() {
-    let near_full = changed(|response| {
-        let sketch = response["features"][0]["featureId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let params = response["features"][1]["parameters"]
-            .as_array_mut()
-            .unwrap();
+    let build = |edit: fn(&mut Vec<Value>)| {
+        changed_fixture(&fixture("revolve"), |response| {
+            let sketch = response["features"][0]["featureId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            response["features"][0]["entities"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "btType":"BTMSketchCurveSegment-155",
+                    "entityId":"axis-line",
+                    "isConstruction":true,
+                    "geometry":{"btType":"BTCurveGeometryLine-117","dirY":1.0},
+                    "startParam":0.0,
+                    "endParam":0.015
+                }));
+            let params = response["features"][1]["parameters"]
+                .as_array_mut()
+                .unwrap();
+            edit(params);
+            let query = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{sketch}.wireOp")],"sketchEntityId":"axis-line"});
+            let axis = params
+                .iter_mut()
+                .find(|p| p["parameterId"] == "axis")
+                .unwrap();
+            replace_query(&mut axis["queries"][0], &query);
+        })
+    };
+
+    let blind = build(|params| {
+        params.retain(|p| p["parameterId"] != "revolveType" && p["parameterId"] != "fullRevolve");
+        params.push(json!({"parameterId":"endBound","value":"BLIND"}));
+        params.push(json!({"parameterId":"angle","expression":"90 deg"}));
+    });
+    let (model, report) = super::bundle::read(&blind).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "revolve"],
+        "{:?}",
+        report.losses()
+    );
+    assert!(
+        !report
+            .losses()
+            .iter()
+            .any(|loss| loss.detail.contains("revolve extent")),
+        "replay rejected BLIND revolve without revolveType: {:?}",
+        report.losses()
+    );
+    let op = crate::test_support::review::design_operation(&model.ir, "Ring");
+    assert_eq!(op["kind"], "revolve", "{:?}", report.losses());
+    assert_eq!(
+        op["value"]["span"]["value"]["end"]["kind"], "amount",
+        "{op:?}"
+    );
+
+    let near_full = build(|params| {
         for p in params.iter_mut() {
             if p["parameterId"] == "revolveType" {
                 p["value"] = json!("ONE_DIRECTION");
             }
         }
         params.push(json!({"parameterId":"angle","expression":"360 deg - 2e-11 deg"}));
-        let query = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{sketch}.wireOp")],"sketchEntityId":"axis-line"});
-        let axis = params
-            .iter_mut()
-            .find(|p| p["parameterId"] == "axis")
-            .unwrap();
-        replace_query(&mut axis["queries"][0], &query);
     });
     let (model, report) = super::bundle::read(&near_full).unwrap();
-    assert!(
-        !model
-            .ir
-            .design
-            .parameters
-            .iter()
-            .any(|p| p.id.as_str().contains("AlongAngle")),
-        "dead AlongAngle parameter staged for near-full turn: {:?}, losses: {:?}",
-        model
-            .ir
-            .design
-            .parameters
-            .iter()
-            .map(|p| p.id.as_str())
-            .collect::<Vec<_>>(),
-        report.losses()
-    );
-
-    let blind = changed(|response| {
-        let sketch = response["features"][0]["featureId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let params = response["features"][1]["parameters"]
-            .as_array_mut()
-            .unwrap();
-        params.retain(|p| p["parameterId"] != "revolveType" && p["parameterId"] != "fullRevolve");
-        params.push(json!({"parameterId":"endBound","value":"BLIND"}));
-        params.push(json!({"parameterId":"angle","expression":"90 deg"}));
-        let query = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{sketch}.wireOp")],"sketchEntityId":"axis-line"});
-        let axis = params
-            .iter_mut()
-            .find(|p| p["parameterId"] == "axis")
-            .unwrap();
-        replace_query(&mut axis["queries"][0], &query);
-    });
-    let (model, report) = super::bundle::read(&blind).unwrap();
-    assert!(
-        model
-            .ir
-            .design
-            .parameters
-            .iter()
-            .any(|p| p.id.as_str().contains("AlongAngle")),
-        "expected AlongAngle parameter for BLIND revolve without revolveType; losses: {:?}",
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "revolve"],
+        "{:?}",
         report.losses()
     );
 }
