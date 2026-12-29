@@ -2439,14 +2439,14 @@ fn trim_edges(
             None
         };
         let mut widened_tolerance = None;
-        let carrier = EdgeCarrier::new(Some(curve.clone()), range).map_or_else(
-            |_| {
+        let carrier = match EdgeCarrier::new(Some(curve.clone()), range) {
+            Err(_) => {
                 losses.push(SolidEdgeLossCode::EdgeTrimUnresolved.note(
                     "edge endpoints give no admissible parameter range on the carrier; the edge keeps the whole carrier",
                 ));
                 EdgeCarrier::Curve(curve.clone())
-            },
-            |carrier| {
+            }
+            Ok(carrier) => {
                 if range.is_some() {
                     if let Some((worst, bound)) = pending_widening {
                         widened_tolerance = Some(bound);
@@ -2458,8 +2458,8 @@ fn trim_edges(
                     }
                 }
                 carrier
-            },
-        );
+            }
+        };
         carriers.push(carrier);
         widened_tolerances.push(widened_tolerance);
     }
