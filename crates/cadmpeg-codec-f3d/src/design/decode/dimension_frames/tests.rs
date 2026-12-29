@@ -370,7 +370,7 @@ fn companion_interval_ends_only_at_members_another_scope_lists() {
             record_index: 10,
             scope_record_index: 12,
             local_ordinal: 0,
-            evaluated_value: 1.0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 12,
             owned_ordinal: 0,

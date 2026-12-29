@@ -2,8 +2,8 @@
 //! The node sequence of a partition or plain stream.
 
 use super::{
-    base, node_type, own_definition, positive, read_definition, AssumedFieldLists, AssumedSchema,
-    BaseVersion, BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
+    base, node_type, positive, read_definition, AssumedFieldLists, AssumedSchema, BaseVersion,
+    BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
 };
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
@@ -103,6 +103,15 @@ pub enum PrimaryRead<'a> {
     },
     /// The payload is not a primary stream this reading admits.
     NotPrimary,
+}
+
+impl<'a> PrimaryRead<'a> {
+    fn into_framed(self) -> Option<PrimaryRecords<'a>> {
+        match self {
+            Self::Framed(records) => Some(records),
+            Self::UnestablishedBase { .. } | Self::NotPrimary => None,
+        }
+    }
 }
 
 /// A neutral-binary primary stream rewritten without its per-node user-field
@@ -459,10 +468,7 @@ impl<'a> PrimaryRecords<'a> {
     ///
     /// Returns an error when an embedded field name is outside printable ASCII.
     pub fn read(stream: &'a [u8]) -> Result<Option<Self>, CodecError> {
-        match Self::read_source(stream)? {
-            PrimaryRead::Framed(records) => Ok(Some(records)),
-            PrimaryRead::UnestablishedBase { .. } | PrimaryRead::NotPrimary => Ok(None),
-        }
+        Ok(Self::read_source(stream)?.into_framed())
     }
 
     pub(crate) fn read_source(stream: &'a [u8]) -> Result<PrimaryRead<'a>, CodecError> {
@@ -480,10 +486,7 @@ impl<'a> PrimaryRecords<'a> {
     ///
     /// Returns an error when an embedded field name is outside printable ASCII.
     pub fn read_mesh_file(stream: &'a [u8]) -> Result<Option<Self>, CodecError> {
-        match Self::read_sequence(stream, Sequence::Mesh)? {
-            PrimaryRead::Framed(records) => Ok(Some(records)),
-            PrimaryRead::UnestablishedBase { .. } | PrimaryRead::NotPrimary => Ok(None),
-        }
+        Ok(Self::read_sequence(stream, Sequence::Mesh)?.into_framed())
     }
 
     /// Report whether `stream` frames at least one node record without
@@ -679,12 +682,11 @@ fn step(
             };
             read_definition(view, header.version, kind, count)?
         } else {
-            match header.assumed {
-                Some(assumed) => base::assumed_fields(assumed.lists, kind),
-                None => base::fields(header.version, kind),
-            }
-            .map(|fields| own_definition(kind, fields))
-            .transpose()?
+            super::base_plan(
+                header.version,
+                header.assumed.map(|assumed| assumed.lists),
+                kind,
+            )?
         };
         let Some(definition) = definition else {
             return Ok(Step::Stop(StopReason::InvalidDefinition));

@@ -21,7 +21,7 @@ pub(crate) fn design_metastream_with_records(
         "FusionDesignSegmentType",
         "Fusion",
         types,
-        records,
+        (records, &[]),
         1234,
     )
 }
@@ -31,12 +31,24 @@ pub(crate) fn design_metastream_with_magic(
     records: &[(u64, u64)],
     magic: u32,
 ) -> Vec<u8> {
+    design_metastream_with_index(types, (records, &[]), magic)
+}
+
+/// The `(entity id, offset)` rows of one record index.
+type IndexRows<'a> = &'a [(u64, u64)];
+
+/// `index` holds the primary and the secondary rows.
+pub(crate) fn design_metastream_with_index(
+    types: &[(&str, &str, u32, &str, &[u64])],
+    index: (IndexRows<'_>, IndexRows<'_>),
+    magic: u32,
+) -> Vec<u8> {
     segment_metastream(
         "Design",
         "FusionDesignSegmentType",
         "Fusion",
         types,
-        records,
+        index,
         magic,
     )
 }
@@ -46,7 +58,7 @@ fn segment_metastream(
     full_name: &str,
     add_in: &str,
     types: &[(&str, &str, u32, &str, &[u64])],
-    records: &[(u64, u64)],
+    (primary, secondary): (IndexRows<'_>, IndexRows<'_>),
     magic: u32,
 ) -> Vec<u8> {
     let mut out = Vec::new();
@@ -85,14 +97,15 @@ fn segment_metastream(
         }
     }
     out.extend_from_slice(&0_u32.to_le_bytes());
-    out.extend_from_slice(
-        &(u32::try_from(records.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    for (entity_id, bulk_offset) in records {
-        out.extend_from_slice(&entity_id.to_le_bytes());
-        out.extend_from_slice(&bulk_offset.to_le_bytes());
+    for records in [primary, secondary] {
+        out.extend_from_slice(
+            &(u32::try_from(records.len()).expect("fixture value fits u32")).to_le_bytes(),
+        );
+        for (entity_id, bulk_offset) in records {
+            out.extend_from_slice(&entity_id.to_le_bytes());
+            out.extend_from_slice(&bulk_offset.to_le_bytes());
+        }
     }
-    out.extend_from_slice(&0_u32.to_le_bytes());
     out.extend_from_slice(&[0; 16]);
     out
 }
@@ -587,7 +600,7 @@ pub(super) fn generated_act_metastream(records: &[(u64, u64)]) -> Vec<u8> {
         "FusionACTSegmentType",
         "Fusion",
         &types,
-        records,
+        (records, &[]),
         1234,
     )
 }
