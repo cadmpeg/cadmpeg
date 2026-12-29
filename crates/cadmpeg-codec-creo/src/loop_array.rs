@@ -158,17 +158,19 @@ fn row_end(data: &[u8], body_start: usize, end: usize) -> Option<usize> {
     while cursor < end {
         let token = psb::token_at(data, cursor)?;
         match token.kind {
-            psb::TokenKind::CompoundOpen => {
+            psb::TokenKind::CompoundOpen if opened => {
                 depth = depth.checked_add(1)?;
             }
             psb::TokenKind::CompoundClose => {
-                if depth > 0 {
+                if opened && depth > 0 {
                     depth = depth.checked_sub(1)?;
                 }
-                if depth == 0 {
+                if !opened || depth == 0 {
+                    if !opened {
+                        return Some(cursor);
+                    }
                     let after = cursor.checked_add(1)?;
-                    if !opened
-                        || after == end
+                    if after == end
                         || row_prefix(data, after, end).is_some_and(|next| {
                             matches!(
                                 psb::token_at(data, next.body_offset).map(|t| t.kind),
