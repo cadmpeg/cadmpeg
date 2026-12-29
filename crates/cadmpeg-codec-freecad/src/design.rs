@@ -1360,9 +1360,9 @@ fn append_operation_parameters(
             continue;
         }
         if property.name == "MapPathParameter"
-            && crate::native::property(properties, "MapMode")
-                .and_then(crate::attachment::map_mode_name)
-                != Some("NormalToEdge")
+            && crate::attachment::effective_map_mode_name(|name| {
+                crate::native::property(properties, name)
+            }) != Some("NormalToEdge")
         {
             continue;
         }

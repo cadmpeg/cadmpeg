@@ -10,10 +10,30 @@ use crate::native::{stored_property, AttachmentRecord, LinkTarget, ObjectRecord,
 use crate::product::{readable_property, stored_frame};
 
 pub(crate) const SUPPORT_NAMES: [&str; 2] = ["AttachmentSupport", "Support"];
+pub(crate) const FLAT_FACE: MapModeIndex = MapModeIndex(5);
 
 pub(crate) struct ChosenSupport<'a> {
     pub(crate) property: &'a PropertyRecord,
     pub(crate) replaced: Option<&'a PropertyRecord>,
+}
+
+fn legacy_support<'a>(
+    get: &impl Fn(&str) -> Option<&'a PropertyRecord>,
+) -> Option<&'a PropertyRecord> {
+    get(SUPPORT_NAMES[1]).filter(|property| {
+        property.dynamic().is_none()
+            && matches!(
+                property.type_name.as_str(),
+                "App::PropertyLinkSub" | "App::PropertyLinkSubList"
+            )
+    })
+}
+
+fn has_link(property: &PropertyRecord) -> bool {
+    property
+        .links()
+        .iter()
+        .any(|link| link.as_ref().is_some_and(|link| link.object().is_some()))
 }
 
 /// The attachment support restored from `AttachmentSupport` and legacy
@@ -26,21 +46,11 @@ pub(crate) struct ChosenSupport<'a> {
 pub(crate) fn support_property<'a>(
     get: impl Fn(&str) -> Option<&'a PropertyRecord>,
 ) -> Option<ChosenSupport<'a>> {
-    let [current, former] = SUPPORT_NAMES;
-    let current = get(current);
-    let former = get(former).filter(|property| {
-        property.dynamic().is_none()
-            && matches!(
-                property.type_name.as_str(),
-                "App::PropertyLinkSub" | "App::PropertyLinkSubList"
-            )
-    });
+    let current = get(SUPPORT_NAMES[0]);
+    let former = legacy_support(&get);
     match (current, former) {
         (Some(current), Some(former)) => {
-            let former_non_empty = former
-                .links()
-                .iter()
-                .any(|link| link.as_ref().is_some_and(|link| link.object().is_some()));
+            let former_non_empty = has_link(former);
             let former_wins = former_non_empty && former.order > current.order;
             let (chosen, other) = if former_wins {
                 (former, current)
@@ -97,7 +107,15 @@ pub(crate) fn transfer(
         let placement = stored_property(owned, "Placement")
             .and_then(crate::placement::placement_matrix_unreported);
         let supports = readable_property(losses, support, support_links)?;
-        let map_mode = readable_property(losses, mode, map_mode_value)?;
+        let stored_mode = readable_property(losses, mode, map_mode_value)?;
+        let map_mode = if attached {
+            match effective_map_mode_value(|name| stored_property(owned, name)) {
+                Some(Ok(FLAT_FACE)) => Some(FLAT_FACE),
+                _ => stored_mode,
+            }
+        } else {
+            stored_mode
+        };
         let offset = stored_frame(losses, owned, "AttachmentOffset")?;
         if supports.is_none() && map_mode.is_none() && placement.is_none() && offset.is_none() {
             continue;
@@ -131,12 +149,33 @@ fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, C
     Ok(property.links().to_vec())
 }
 
-/// The mode of an attachment that states no `MapMode`. An early version names
-/// the one flat face of a sketch in an `App::PropertyLinkSub`.
-pub(crate) fn implied_map_mode(support: &PropertyRecord) -> Option<&'static str> {
-    let mut links = support.links().iter().flatten();
-    (support.type_name == "App::PropertyLinkSub" && links.any(|link| link.object().is_some()))
-        .then_some("FlatFace")
+/// The `MapMode` restored from `MapMode` and any non-dynamic
+/// `App::PropertyLinkSub` named `Support` with a link, matching
+/// `PropertyContainer::Restore` and
+/// `AttachExtension::extensionHandleChangedPropertyName`: a non-empty legacy
+/// `PropertyLinkSub` `Support` sets `MapMode` to `FlatFace`, and a later
+/// `MapMode` overwrites it.
+pub(crate) fn effective_map_mode_value<'a>(
+    get: impl Fn(&str) -> Option<&'a PropertyRecord>,
+) -> Option<Result<MapModeIndex, CodecError>> {
+    let mode = get("MapMode");
+    let sets_flat_face = legacy_support(&get).is_some_and(|former| {
+        former.type_name == "App::PropertyLinkSub"
+            && has_link(former)
+            && mode.is_none_or(|mode| former.order > mode.order)
+    });
+    if sets_flat_face {
+        Some(Ok(FLAT_FACE))
+    } else {
+        mode.map(map_mode_value)
+    }
+}
+
+pub(crate) fn effective_map_mode_name<'a>(
+    get: impl Fn(&str) -> Option<&'a PropertyRecord>,
+) -> Option<&'static str> {
+    let mode = effective_map_mode_value(get)?.ok()?;
+    MAP_MODE_NAMES.get(usize::from(mode.0)).copied()
 }
 
 pub(crate) fn map_mode_name(property: &PropertyRecord) -> Option<&'static str> {

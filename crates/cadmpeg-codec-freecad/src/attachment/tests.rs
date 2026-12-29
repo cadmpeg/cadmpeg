@@ -327,3 +327,173 @@ fn primitive_with_both_support_names_follows_file_order_and_reports_conflict() {
         );
     }
 }
+
+#[test]
+fn property_link_sub_support_sets_flat_face_in_file_order() {
+    let mode_7 = r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="7"/></Property>"#;
+    let corrupt_mode = r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="99"/></Property>"#;
+    let support_link = r#"<Property name="Support" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Face2"/></LinkSub></Property>"#;
+    let support_empty = r#"<Property name="Support" type="App::PropertyLinkSub"><LinkSub value="" count="0"/></Property>"#;
+    let support_dynamic = r#"<Property name="Support" type="App::PropertyLinkSub" group="User" doc="" attr="0" ro="0" hide="0"><LinkSub value="Base" count="1"><Sub value="Face2"/></LinkSub></Property>"#;
+    let attachment_support = r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Base" sub="Face1"/></LinkSubList></Property>"#;
+    let unresolved = crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
+        .note("")
+        .code;
+
+    for (label, count, props, expected_mode, expected_sub, expected_placed, expect_mode_loss) in [
+        (
+            "MapMode=7 before non-empty Support",
+            6,
+            format!("{mode_7}{support_link}"),
+            Some("5"),
+            Some("Face2"),
+            true,
+            false,
+        ),
+        (
+            "MapMode=7 after non-empty Support",
+            6,
+            format!("{support_link}{mode_7}"),
+            Some("7"),
+            Some("Face2"),
+            false,
+            false,
+        ),
+        (
+            "MapMode absent with non-empty Support",
+            5,
+            support_link.to_owned(),
+            None,
+            None,
+            true,
+            false,
+        ),
+        (
+            "MapMode absent with non-empty Support before AttachmentSupport",
+            6,
+            format!("{support_link}{attachment_support}"),
+            Some("5"),
+            Some("Face1"),
+            true,
+            false,
+        ),
+        (
+            "MapMode=7 before Support before AttachmentSupport",
+            7,
+            format!("{mode_7}{support_link}{attachment_support}"),
+            Some("5"),
+            Some("Face1"),
+            true,
+            false,
+        ),
+        (
+            "MapMode=7 before empty Support",
+            6,
+            format!("{mode_7}{support_empty}"),
+            Some("7"),
+            None,
+            false,
+            false,
+        ),
+        (
+            "MapMode absent with empty Support",
+            5,
+            support_empty.to_owned(),
+            None,
+            None,
+            true,
+            false,
+        ),
+        (
+            "corrupt MapMode before non-empty Support",
+            6,
+            format!("{corrupt_mode}{support_link}"),
+            Some("5"),
+            Some("Face2"),
+            true,
+            true,
+        ),
+        (
+            "MapMode=7 before dynamic non-empty Support",
+            6,
+            format!("{mode_7}{support_dynamic}"),
+            Some("7"),
+            None,
+            false,
+            false,
+        ),
+    ] {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="PartDesign::Feature" name="Base" id="1"/>
+ <Object type="Part::Box" name="Box" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Base"><Properties Count="0"/></Object>
+ <Object name="Box"><Properties Count="{count}">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+  {props}
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect(label);
+        let namespace = result.ir().native.namespace_any("fcstd").expect("native");
+        let attachments = namespace
+            .arena_as::<crate::native::AttachmentRecord>("attachments")
+            .expect("attachments");
+        let attachment = attachments
+            .iter()
+            .find(|record| record.object == "fcstd:native:object#Box");
+        assert_eq!(
+            attachment
+                .and_then(|record| record.map_mode)
+                .map(|mode| mode.to_string()),
+            expected_mode.map(str::to_owned),
+            "{label}"
+        );
+        if let Some(sub) = expected_sub {
+            assert_eq!(
+                attachment.expect("Box attachment").supports[0]
+                    .as_ref()
+                    .expect("support")
+                    .subelements(),
+                [sub],
+                "{label}"
+            );
+        }
+        let has_mode_loss = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("selects no map mode"));
+        assert_eq!(has_mode_loss, expect_mode_loss, "{label}");
+        let has_unresolved = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == unresolved);
+        assert_eq!(has_unresolved, !expected_placed, "{label}");
+        let primitive = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Box"))
+            .expect("Box feature");
+        let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
+            &primitive.definition.operation
+        else {
+            panic!("{label}: expected Primitive");
+        };
+        assert_eq!(primitive.placement.is_some(), expected_placed, "{label}");
+    }
+}

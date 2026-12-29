@@ -1889,14 +1889,9 @@ pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
     attachment_mode(scope, object).is_some() && !support_links(scope.source, object).is_empty()
 }
 
-fn attachment_mode<'a>(scope: &Scope<'a>, object: &str) -> Option<&'a str> {
-    match scope.source.property(object, "MapMode") {
-        Some(mode) => crate::attachment::map_mode_name(mode),
-        None => {
-            support_property(scope.source, object).and_then(crate::attachment::implied_map_mode)
-        }
-    }
-    .filter(|mode| *mode != "Deactivated")
+fn attachment_mode(scope: &Scope<'_>, object: &str) -> Option<&'static str> {
+    crate::attachment::effective_map_mode_name(|name| scope.source.property(object, name))
+        .filter(|mode| *mode != "Deactivated")
 }
 
 /// The frame of an attached object (§6.1 Placement): no input where its

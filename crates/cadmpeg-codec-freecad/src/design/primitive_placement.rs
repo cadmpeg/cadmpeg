@@ -15,14 +15,15 @@ pub(crate) fn resolve(
     let owned = properties
         .get(object.id().as_str())
         .map_or(&[][..], Vec::as_slice);
-    if let Some(mode) = property(owned, "MapMode") {
-        if !crate::attachment::map_mode_value(mode).is_ok_and(|mode| mode.0 <= 5) {
+    match crate::attachment::effective_map_mode_value(|name| property(owned, name)) {
+        Some(Ok(mode)) if mode.0 <= 5 => {}
+        Some(_) => return None,
+        None if support_property(|name| property(owned, name))
+            .is_some_and(|chosen| chosen.property.links().iter().any(Option::is_some)) =>
+        {
             return None;
         }
-    } else if support_property(|name| property(owned, name))
-        .is_some_and(|chosen| chosen.property.links().iter().any(Option::is_some))
-    {
-        return None;
+        None => {}
     }
     let mut frame = read_frame(owned)?;
     let mut current = object.id().as_str();
