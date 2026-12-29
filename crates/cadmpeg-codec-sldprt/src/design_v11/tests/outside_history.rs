@@ -136,6 +136,7 @@ pub(super) fn project_ending(
                 bodies: &[],
             },
             body_modifiers: &[],
+            local_body_owners: &[],
             length: None,
             equations,
             length_places: None,

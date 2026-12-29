@@ -127,6 +127,8 @@ pub mod swept;
 mod test_support;
 /// Boundary-based spindle torus sheet selection.
 pub mod torus_sheet;
+/// Transfinite evaluation of native vertex-blend patches.
+pub mod vertex_blend;
 mod witness;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
@@ -551,9 +553,9 @@ fn rational_patch_parameter_segment(
         for (v, control) in row.iter().enumerate() {
             let index = u + v;
             let (Some(u_factor), Some(v_factor), Some(denominator)) = (
-                bezier::binomial_coefficient(patch.u_degree, u),
-                bezier::binomial_coefficient(patch.v_degree, v),
-                bezier::binomial_coefficient(degree, index),
+                crate::geometry::nurbs::bezier::binomial(patch.u_degree, u),
+                crate::geometry::nurbs::bezier::binomial(patch.v_degree, v),
+                crate::geometry::nurbs::bezier::binomial(degree, index),
             ) else {
                 return None;
             };
@@ -741,12 +743,51 @@ fn rational_patch_distance_bounds_with_budget(
     } else {
         0.0
     };
-    let lower = lx.abs().portable_hypot(ly).portable_hypot(lz);
+    let mut lower = lx.abs().portable_hypot(ly).portable_hypot(lz);
     let dx = maximum[0] - minimum[0];
     let dy = maximum[1] - minimum[1];
     let dz = maximum[2] - minimum[2];
     let diameter = dx.abs().portable_hypot(dy).portable_hypot(dz);
-    (lower.is_finite() && diameter.is_finite()).then_some((lower, diameter))
+    if !lower.is_finite() || !diameter.is_finite() {
+        return None;
+    }
+    // Every rational Bezier point with positive weights lies in the convex hull
+    // of its projected controls, so for any unit direction n,
+    // ||S(u, v)|| >= n . S(u, v) >= min_i (n . c_i). Using the AABB midpoint
+    // direction tightens the lower bound from O(diameter) to O(diameter^2 / d)
+    // on curved patches grazing a sphere of radius d.
+    let mx = 0.5 * minimum[0] + 0.5 * maximum[0];
+    let my = 0.5 * minimum[1] + 0.5 * maximum[1];
+    let mz = 0.5 * minimum[2] + 0.5 * maximum[2];
+    let m_norm = mx.abs().portable_hypot(my).portable_hypot(mz);
+    if m_norm.is_finite() && m_norm >= f64::MIN_POSITIVE {
+        let nx = mx / m_norm;
+        let ny = my / m_norm;
+        let nz = mz / m_norm;
+        let mut min_dot = f64::INFINITY;
+        let mut max_coord = 0.0_f64;
+        let mut all_finite = true;
+        for control in &patch.controls {
+            let cx = control[0] / control[3];
+            let cy = control[1] / control[3];
+            let cz = control[2] / control[3];
+            let dot = nx * cx + ny * cy + nz * cz;
+            if !dot.is_finite() {
+                all_finite = false;
+                break;
+            }
+            min_dot = min_dot.min(dot);
+            max_coord = max_coord.max(cx.abs()).max(cy.abs()).max(cz.abs());
+        }
+        if all_finite && min_dot.is_finite() {
+            let slack = 64.0 * f64::EPSILON * max_coord;
+            let plane_lower = min_dot - slack;
+            if plane_lower > lower {
+                lower = plane_lower;
+            }
+        }
+    }
+    Some((lower, diameter))
 }
 
 fn split_rational_surface_patch(

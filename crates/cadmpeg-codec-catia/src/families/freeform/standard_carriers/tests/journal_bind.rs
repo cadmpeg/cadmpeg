@@ -371,20 +371,22 @@ fn an_offset_cone_has_the_parameters_of_its_support() {
         bound.geometry
     };
     let (sine, cosine) = FRAC_PI_6.sin_cos();
-    let SurfaceGeometry::Procedural {
-        cache: Some(SolvedSurfaceGeometry::Cone(offset)),
-        ..
-    } = bind([2.0, 10.0], 1.0)
-    else {
-        panic!("expected a cached conical offset");
-    };
-    assert!((offset.radius().get() - (1.0 + cosine)).abs() < 1.0e-12);
-    assert!((offset.origin().get().z - (2.0 * cosine - sine)).abs() < 1.0e-12);
-
-    assert!(matches!(
-        bind([0.0, 10.0], -1.0),
-        SurfaceGeometry::Procedural { cache: None, .. }
-    ));
+    for (slant, distance, radius, height) in [
+        ([2.0, 10.0], 1.0, 1.0 + cosine, 2.0 * cosine - sine),
+        // At the apex, the offset is on the other side of the axis.
+        ([0.0, 10.0], -1.0, cosine, sine),
+    ] {
+        let SurfaceGeometry::Procedural {
+            cache: Some(SolvedSurfaceGeometry::Cone(offset)),
+            ..
+        } = bind(slant, distance)
+        else {
+            panic!("expected a cached conical offset");
+        };
+        assert!((offset.radius().get() - radius).abs() < 1.0e-12);
+        assert!((offset.origin().get().z - height).abs() < 1.0e-12);
+        assert_eq!(offset.half_angle().get() < 0.0, distance < 0.0);
+    }
 }
 
 #[test]

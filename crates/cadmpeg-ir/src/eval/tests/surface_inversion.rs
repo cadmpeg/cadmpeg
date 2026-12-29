@@ -235,8 +235,8 @@ fn rounded_patch_midpoints_keep_their_control_bounds() {
         .map(|i| {
             let x: f64 = (0..=i)
                 .map(|k| {
-                    power[k] * crate::eval::bezier::binomial_coefficient(i, k).unwrap()
-                        / crate::eval::bezier::binomial_coefficient(4, k).unwrap()
+                    power[k] * crate::geometry::nurbs::bezier::binomial(i, k).unwrap()
+                        / crate::geometry::nurbs::bezier::binomial(4, k).unwrap()
                 })
                 .sum();
             vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)]
@@ -1002,7 +1002,7 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
     );
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let work = || WorkBudget::new(100_000);
-    assert!(crate::eval::nurbs_surface_closest_parameter_with_budget(
+    let nearest = crate::eval::nurbs_surface_closest_parameter_with_budget(
         &ctx,
         &surface,
         point,
@@ -1010,7 +1010,9 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
         &work(),
     )
     .expect("search the nearest parameters")
-    .is_none());
+    .expect("separating plane bound solves the tilted patch within budget");
+    assert!((nearest.u - 0.3).abs() < 1.0e-6, "got u={}", nearest.u);
+    assert!((nearest.v - 0.7).abs() < 1.0e-6, "got v={}", nearest.v);
     let clears = |point, radius| {
         crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
             &surface,

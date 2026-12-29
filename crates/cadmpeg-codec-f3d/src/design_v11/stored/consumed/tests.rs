@@ -271,6 +271,7 @@ fn derived_base() -> FeatureOperation {
     FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Derived Base Feature").unwrap(),
         marker: None,
+        geometry: None,
         native_options: cadmpeg_ir::design::options::NativeOptions::new(),
         source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
     }
