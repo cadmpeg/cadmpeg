@@ -281,7 +281,7 @@ pub(super) fn project(
     index: &ProjectionIndex<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<FeatureResult, CodecError>> {
-    let refuse = |reason| {
+    let mut refuse = |reason| {
         losses.push(
             crate::loss::InventorLossCode::FeatureMotionOperandsNative
                 .note(format!("Retained an Inventor Motion natively: {reason}.")),
