@@ -472,7 +472,7 @@ fn window_prefix<'a, I: Sync, T: Send>(
             .unwrap_or(items.len());
         'windows: for window in items.chunks(window_size) {
             let chunks: Vec<_> = window.chunks(chunk_size).collect();
-            let forks = ctx.fork_each(workers, &chunks, run);
+            let forks = ctx.fork_each(workers, &chunks, |local, chunk| run(local, chunk));
             let complete = forks.len() == chunks.len();
             for (chunk, fork) in chunks.iter().zip(forks) {
                 if !accept(&fork.value) || !ctx.commit_fork(&fork) {
