@@ -11,7 +11,7 @@ use super::transcode::{
     self, transcode, write_index, Encoding, StringKind, TransmitStop, TransmitStopReason,
 };
 use super::DataType;
-use crate::records::fields::NULL_REAL;
+use crate::records::fields::NULL_REAL_BYTES;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
@@ -171,7 +171,7 @@ impl<'v> Tokens<'v> {
     fn real(&mut self) -> Result<[u8; 8], TransmitStopReason> {
         if self.peek() == Some(NULL_TOKEN) {
             self.stored_byte()?;
-            return Ok(NULL_REAL);
+            return Ok(NULL_REAL_BYTES);
         }
         Ok(self.number()?.real()?.to_be_bytes())
     }
@@ -180,7 +180,7 @@ impl<'v> Tokens<'v> {
         if self.peek() == Some(NULL_TOKEN) {
             self.stored_byte()?;
             for _ in 0..count {
-                out.extend_from_slice(&NULL_REAL);
+                out.extend_from_slice(&NULL_REAL_BYTES);
             }
             return Ok(true);
         }

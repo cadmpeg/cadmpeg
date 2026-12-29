@@ -117,13 +117,6 @@ use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::transfer::wire::{attach_wire_topology, stream_wire};
 use crate::xt::{project, XtDecode, XtKind, XtRefused, XtStream};
 
-/// The sentinel a Parasolid record states for an absent tolerance.
-///
-/// A FACE record stores `-3.14158e13` when its tolerance is unset; the same
-/// value marks an absent spun-surface angular limit and an absent support
-/// parameter.
-pub const MISSING_TOLERANCE: f64 = -31_415_800_000_000.0;
-
 /// The stream selection a host applies before carrier construction.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct XtSelection {
@@ -1650,69 +1643,25 @@ impl StreamEmitter<'_, '_, '_> {
                     subtype: blend.subtype,
                 });
             }
-            let surface_id: SurfaceId = scope.id_from_display_kind(
-                host.profiles.identity.kind(XtIdentityKind::BlendSurface),
-                host.profiles.identity.carrier_key(bi, Some(blend.xmt)),
-            )?;
-            let procedural_id: ProceduralSurfaceId = scope.id_from_display_kind(
-                host.profiles
-                    .identity
-                    .kind(XtIdentityKind::BlendConstruction),
-                host.profiles.identity.carrier_key(bi, Some(blend.xmt)),
-            )?;
-            annotations.note(
-                &surface_id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(blend.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::BlendSurface),
-                ),
-            );
-            write_fields(
+            const BLEND_SITE: crate::xt::project::ProceduralSurfaceSite =
+                crate::xt::project::ProceduralSurfaceSite {
+                    surface_kind: XtIdentityKind::BlendSurface,
+                    construction_kind: XtIdentityKind::BlendConstruction,
+                    annotation: XtAnnotationSite::BlendSurface,
+                    surface_projection: XtProjectionSite::BlendSurface,
+                    construction_projection: XtProjectionSite::BlendConstruction,
+                    record_name: "blend-surface",
+                };
+            let (surface_id, procedural_id) = crate::xt::project::CarrierEmitter {
+                ir,
                 annotations,
-                projection,
-                XtProjectionSite::BlendSurface,
-                &surface_id,
-            )?;
-
-            ir.geometry.surfaces.push(Surface {
-                source_object: Some(SourceObjectAssociation::new(
-                    host.codec_format.clone(),
-                    cadmpeg_core::text::NonBlankString::new(format!(
-                        "{}:blend-surface-record#{}",
-                        scope.prefix(),
-                        blend.xmt
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                )),
-                ..Surface::new(
-                    surface_id.clone(),
-                    SurfaceGeometry::Procedural {
-                        construction: procedural_id.clone(),
-                        cache: None,
-                    },
-                )
-            });
-            annotations.note(
-                &procedural_id,
+                scope,
                 source_stream,
-                cadmpeg_core::decode::u64_from_index(blend.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::BlendSurface),
-                ),
-            );
-            write_fields(
-                annotations,
+                codec_format: host.codec_format.clone(),
+                profiles: host.profiles,
                 projection,
-                XtProjectionSite::BlendConstruction,
-                &procedural_id,
-            )?;
+            }
+            .procedural_surface(&BLEND_SITE, bi, blend.xmt, blend.pos)?;
             let procedural_index = ir.geometry.procedural_surfaces.len();
 
             let attached = procedural_admission.add(
@@ -2933,70 +2882,32 @@ impl StreamEmitter<'_, '_, '_> {
                 continue;
             }
             let Some(profile) = curves_by_xmt.get(&swept.section).cloned() else {
+                native_facts.push(XtLoss::CarrierSurfaceProfileUnresolved {
+                    stream: si,
+                    offset: swept.pos,
+                    kind: "SWEPT_SURF",
+                });
                 continue;
             };
-            let surface_id: SurfaceId = scope.id_from_display_kind(
-                host.profiles.identity.kind(XtIdentityKind::SweptSurface),
-                host.profiles.identity.carrier_key(wi, Some(swept.xmt)),
-            )?;
-            let procedural_id: ProceduralSurfaceId = scope.id_from_display_kind(
-                host.profiles
-                    .identity
-                    .kind(XtIdentityKind::SweptConstruction),
-                host.profiles.identity.carrier_key(wi, Some(swept.xmt)),
-            )?;
-            annotations.note(
-                &surface_id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(swept.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::SweptSurface),
-                ),
-            );
-            write_fields(
+            const SWEPT_SITE: crate::xt::project::ProceduralSurfaceSite =
+                crate::xt::project::ProceduralSurfaceSite {
+                    surface_kind: XtIdentityKind::SweptSurface,
+                    construction_kind: XtIdentityKind::SweptConstruction,
+                    annotation: XtAnnotationSite::SweptSurface,
+                    surface_projection: XtProjectionSite::SweptSurface,
+                    construction_projection: XtProjectionSite::SweptConstruction,
+                    record_name: "swept-surface",
+                };
+            let (surface_id, procedural_id) = crate::xt::project::CarrierEmitter {
+                ir,
                 annotations,
-                projection,
-                XtProjectionSite::SweptSurface,
-                &surface_id,
-            )?;
-            ir.geometry.surfaces.push(Surface {
-                source_object: Some(SourceObjectAssociation::new(
-                    host.codec_format.clone(),
-                    cadmpeg_core::text::NonBlankString::new(format!(
-                        "{}:swept-surface-record#{}",
-                        scope.prefix(),
-                        swept.xmt
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                )),
-                ..Surface::new(
-                    surface_id.clone(),
-                    SurfaceGeometry::Procedural {
-                        construction: procedural_id.clone(),
-                        cache: None,
-                    },
-                )
-            });
-            annotations.note(
-                &procedural_id,
+                scope,
                 source_stream,
-                cadmpeg_core::decode::u64_from_index(swept.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::SweptSurface),
-                ),
-            );
-            write_fields(
-                annotations,
+                codec_format: host.codec_format.clone(),
+                profiles: host.profiles,
                 projection,
-                XtProjectionSite::SweptConstruction,
-                &procedural_id,
-            )?;
+            }
+            .procedural_surface(&SWEPT_SITE, wi, swept.xmt, swept.pos)?;
             let construction =
                 cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
                     profile,
@@ -3041,6 +2952,11 @@ impl StreamEmitter<'_, '_, '_> {
                 continue;
             }
             let Some(profile) = curves_by_xmt.get(&spun.profile).cloned() else {
+                native_facts.push(XtLoss::CarrierSurfaceProfileUnresolved {
+                    stream: si,
+                    offset: spun.pos,
+                    kind: "SPUN_SURF",
+                });
                 continue;
             };
             let profile = if let Some(range) = spun
@@ -3082,66 +2998,25 @@ impl StreamEmitter<'_, '_, '_> {
             let axis = spun.axis.as_raw();
             let construction = spun_construction(profile, spun.base, [axis.x, axis.y, axis.z])
                 .ok_or_else(|| CodecError::malformed("SPUN_SURF states no axis of revolution"))?;
-            let surface_id: SurfaceId = scope.id_from_display_kind(
-                host.profiles.identity.kind(XtIdentityKind::SpunSurface),
-                host.profiles.identity.carrier_key(ri, Some(spun.xmt)),
-            )?;
-            let procedural_id: ProceduralSurfaceId = scope.id_from_display_kind(
-                host.profiles
-                    .identity
-                    .kind(XtIdentityKind::SpunConstruction),
-                host.profiles.identity.carrier_key(ri, Some(spun.xmt)),
-            )?;
-            annotations.note(
-                &surface_id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(spun.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::SpunSurface),
-                ),
-            );
-            write_fields(
+            const SPUN_SITE: crate::xt::project::ProceduralSurfaceSite =
+                crate::xt::project::ProceduralSurfaceSite {
+                    surface_kind: XtIdentityKind::SpunSurface,
+                    construction_kind: XtIdentityKind::SpunConstruction,
+                    annotation: XtAnnotationSite::SpunSurface,
+                    surface_projection: XtProjectionSite::SpunSurface,
+                    construction_projection: XtProjectionSite::SpunConstruction,
+                    record_name: "spun-surface",
+                };
+            let (surface_id, procedural_id) = crate::xt::project::CarrierEmitter {
+                ir,
                 annotations,
-                projection,
-                XtProjectionSite::SpunSurface,
-                &surface_id,
-            )?;
-            ir.geometry.surfaces.push(Surface {
-                source_object: Some(SourceObjectAssociation::new(
-                    host.codec_format.clone(),
-                    cadmpeg_core::text::NonBlankString::new(format!(
-                        "{}:spun-surface-record#{}",
-                        scope.prefix(),
-                        spun.xmt
-                    ))
-                    .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-                )),
-                ..Surface::new(
-                    surface_id.clone(),
-                    SurfaceGeometry::Procedural {
-                        construction: procedural_id.clone(),
-                        cache: None,
-                    },
-                )
-            });
-            annotations.note(
-                &procedural_id,
+                scope,
                 source_stream,
-                cadmpeg_core::decode::u64_from_index(spun.pos),
-                Some(
-                    host.profiles
-                        .annotation
-                        .label(XtAnnotationSite::SpunSurface),
-                ),
-            );
-            write_fields(
-                annotations,
+                codec_format: host.codec_format.clone(),
+                profiles: host.profiles,
                 projection,
-                XtProjectionSite::SpunConstruction,
-                &procedural_id,
-            )?;
+            }
+            .procedural_surface(&SPUN_SITE, ri, spun.xmt, spun.pos)?;
             let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &surface_id.clone(),

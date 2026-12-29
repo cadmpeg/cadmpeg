@@ -64,7 +64,6 @@ use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_PCURVES_EXACT_ANALYTIC_ISOCURVE_PCURVE_E10: f64 = 1.0e-10;
-const EPS_PCURVES_BLEND_BOUNDARY_SPINE_GEOMETRY_MATCHES_E8: f64 = 1.0e-8;
 
 pub(crate) type EndpointWitnesses =
     BTreeMap<(CurveId, SurfaceId), Vec<(PcurveGeometry, [f64; 2], [Point3; 2])>>;
@@ -1397,20 +1396,21 @@ fn complete_transfer_tasks<'a>(
             })
         },
         |grids, task, fork| {
-            let admitted = fork.filter(|fork| {
-                let transfer = &fork.value;
-                !transfer.transfer_exhausted
-                    && !transfer_budget_exhausted(transfer_budget)
-                    && transfer_budget.remaining() >= transfer.transfer_work
-                    && geometry_budget.remaining() >= slice
-                    && geometry_budget.admits_blend_frame_fork(&transfer.blend_frames)
-                    && transfer
-                        .grid_reads
-                        .iter()
-                        .all(|(surface, present)| grids.contains_key(surface) == *present)
-                    && geometry_budget.ctx.commit_fork(fork)
-            });
-            let Some(fork) = admitted else {
+            let admitted = geometry_budget.admit_fork(
+                fork,
+                slice,
+                |transfer| &transfer.blend_frames,
+                |transfer| {
+                    !transfer.transfer_exhausted
+                        && !transfer_budget_exhausted(transfer_budget)
+                        && transfer_budget.remaining() >= transfer.transfer_work
+                        && transfer
+                            .grid_reads
+                            .iter()
+                            .all(|(surface, present)| grids.contains_key(surface) == *present)
+                },
+            );
+            let Some(transfer) = admitted else {
                 complete_transfer_task(
                     phase,
                     task,
@@ -1420,7 +1420,6 @@ fn complete_transfer_tasks<'a>(
                 )?;
                 return Ok(TakeOutcome::ReplayedSerial);
             };
-            let transfer = fork.value;
             if transfer.transfer_work > 0 {
                 let charged = transfer_budget.charge_by(transfer.transfer_work);
                 debug_assert!(charged);
@@ -1958,19 +1957,9 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
                     .into_iter();
                 for task in batch {
                     let &(tolerances, context, owner) = task;
-                    let accepted = fork_iter.next().filter(|fork| {
-                        let (_, work, frames) = &fork.value;
-                        !geometry_budget.exhausted()
-                            && geometry_budget.remaining() >= lane_work
-                            && geometry_budget.remaining() >= *work
-                            && geometry_budget.admits_blend_frame_fork(frames)
-                            && geometry_budget.ctx.commit_fork(fork)
-                    });
-                    if let Some(fork) = accepted {
-                        let (ends, work, frames) = fork.value;
-                        let charged = geometry_budget.consume_work(work).is_ok();
-                        debug_assert!(charged);
-                        geometry_budget.absorb_blend_frame_fork(frames);
+                    let accepted =
+                        geometry_budget.accept_fork(fork_iter.next(), lane_work, |_| true);
+                    if let Some(ends) = accepted {
                         found.push(ends);
                     } else {
                         let lane_budget = geometry_budget.charging_slice(lane_work);
@@ -2163,36 +2152,26 @@ fn boundary_attempts_with_speculation<'t, T: Sync, R: Send, S>(
                 return None;
             }
             Some((
-                value,
+                (value, transfer.consumed(), local.into_parts()),
                 work.consumed(),
-                transfer.consumed(),
                 work.into_blend_frame_fork()?,
-                local.into_parts(),
             ))
         },
         |grids, task, fork| {
             if !needed(state, task) {
                 return Ok(TakeOutcome::Committed);
             }
-            let accepted = fork.filter(|fork| {
-                let (_, work, samples, frames, (_, reads)) = &fork.value;
-                !geometry.exhausted()
-                    && !transfers.exhausted()
-                    && geometry.remaining() >= *work
+            let accepted = geometry.accept_fork(fork, 0, |(_, samples, (_, reads))| {
+                !transfers.exhausted()
                     && transfers.remaining() >= *samples
-                    && geometry.admits_blend_frame_fork(frames)
                     && reads
                         .iter()
                         .all(|(surface, present)| grids.contains_key(surface) == *present)
-                    && geometry.ctx.commit_fork(fork)
             });
             match accepted {
-                Some(fork) => {
-                    let (value, work, samples, frames, (built, _)) = fork.value;
-                    let charged =
-                        geometry.consume_work(work).is_ok() && transfers.charge_by(samples);
+                Some((value, samples, (built, _))) => {
+                    let charged = transfers.charge_by(samples);
                     debug_assert!(charged);
-                    geometry.absorb_blend_frame_fork(frames);
                     grids.extend(built);
                     commit(state, task, value);
                     Ok(TakeOutcome::Committed)
@@ -3582,39 +3561,20 @@ fn blend_transfer_contact<'a>(
     blend: &'a SurfaceId,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<Option<BlendTransferContact<'a>>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(CircularBlendDefinition {
-        supports,
-        spine,
-        radius,
-        ..
-    }) = blend_surface_definition_with_index(index, blend)
+    let Some(contact) =
+        super::support_uv::unique_blend_support_contact(index, blend, support, ctx)?
     else {
-        return Ok(None);
-    };
-    let mut matched = None;
-    for (ordinal, candidate) in supports.into_iter().enumerate() {
-        if parameterization_equivalent_surfaces_with_index(index, candidate, support)?
-            && matched.replace(ordinal).is_some()
-        {
-            return Ok(None);
-        }
-    }
-    let Some(support_ordinal) = matched else {
         return Ok(None);
     };
     let Some(carrier) = index.surfaces(support.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok(None);
-    };
-    let Some(pcurve) = spine_contact_pcurve_with_index(index, support, spine, radius, 0, ctx)?
-    else {
         return Ok(None);
     };
     Ok(Some(BlendTransferContact {
         blend,
         support,
         support_geometry: &carrier.geometry,
-        pcurve,
-        support_ordinal,
+        pcurve: contact.pcurve,
+        support_ordinal: contact.support_ordinal,
     }))
 }
 
@@ -3715,7 +3675,6 @@ fn transfer_intersection_pcurve_with_budget(
     blend_parameter_grids: &mut LaneGrids<'_>,
 ) -> Result<Option<PcurveGeometry>, cadmpeg_core::CodecError> {
     const GENERAL_CONTINUATION_STEPS: usize = 16;
-    const BLEND_BOUNDARY_CONTINUATION_STEPS: usize = 1;
     let &TransferCarriers {
         source_geometry,
         target_geometry,
@@ -3731,19 +3690,7 @@ fn transfer_intersection_pcurve_with_budget(
         tolerance,
     } = pcurve_transfer;
 
-    let blend_boundary_transfer =
-        blend_boundary_transfer_available(index, source_surface, target_surface)?
-            || reverse_blend_boundary_transfer_available(
-                index,
-                source_surface,
-                target_surface,
-                geometry_budget.ctx,
-            )?;
-    let continuation_steps = if blend_boundary_transfer {
-        BLEND_BOUNDARY_CONTINUATION_STEPS
-    } else {
-        GENERAL_CONTINUATION_STEPS
-    };
+    let continuation_steps = GENERAL_CONTINUATION_STEPS;
     let mut contact_seeds = BlendContactSeedCache::default();
 
     if !(parameter_range[0].is_finite()
@@ -3910,39 +3857,16 @@ fn transferred_pcurve_sample_with_budget(
     else {
         return Ok(None);
     };
-    let mut point = if let Some(geometry) = source_geometry {
-        decoded_surface_point_with_budget(
-            index,
-            source_surface,
-            DirectSurface::Solved(geometry),
-            source_uv.u,
-            source_uv.v,
-            0,
-            geometry_budget,
-        )?
-    } else {
-        None
-    };
-    if point.is_none() {
-        point = decoded_surface_point_inner_with_budget(
-            index,
-            source_surface,
-            source_uv.u,
-            source_uv.v,
-            0,
-            geometry_budget,
-        )?;
-    }
-    if point.is_none() {
-        point = finite_or_refusal(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                .within_work_slice(geometry_budget, |admission| {
-                    model_curve_point_by_id(admission, index, curve, parameter)
-                }),
-        )?
-        .map(cadmpeg_ir::scalar::FinitePoint3::get);
-    }
-    let Some(point) = point else {
+    let Some(point) = source_transfer_point(
+        index,
+        source_surface,
+        source_geometry,
+        curve,
+        source_uv,
+        parameter,
+        geometry_budget,
+    )?
+    else {
         return Ok(None);
     };
     let target = BoundaryInverseTarget {
@@ -4016,29 +3940,13 @@ fn transferred_pcurve_sample_with_budget(
     let accepted = if target_certified {
         true
     } else {
-        let mut candidate = if let Some(geometry) = target_geometry {
-            decoded_surface_point_with_budget(
-                index,
-                target_surface,
-                DirectSurface::Solved(geometry),
-                target_uv.u,
-                target_uv.v,
-                0,
-                geometry_budget,
-            )?
-        } else {
-            None
-        };
-        if candidate.is_none() {
-            candidate = decoded_surface_point_inner_with_budget(
-                index,
-                target_surface,
-                target_uv.u,
-                target_uv.v,
-                0,
-                geometry_budget,
-            )?;
-        }
+        let candidate = target_transfer_point(
+            index,
+            target_surface,
+            target_geometry,
+            target_uv,
+            geometry_budget,
+        )?;
         candidate.is_some_and(|candidate| Point3::distance(candidate, point) <= tolerance)
             || blend_boundary_spine_geometry_matches_with_index_and_budget(
                 index,
@@ -4215,15 +4123,9 @@ fn support_spine_boundary_with_index_and_budget(
     else {
         return Ok(None);
     };
-    let mut matched = None;
-    for (ordinal, candidate) in supports.iter().enumerate() {
-        if parameterization_equivalent_surfaces_with_index(index, candidate, support)?
-            && matched.replace(ordinal).is_some()
-        {
-            return Ok(None);
-        }
-    }
-    let Some(support_ordinal) = matched else {
+    let Some(support_ordinal) =
+        super::support_uv::unique_blend_support_ordinal(index, supports, support)?
+    else {
         return Ok(None);
     };
     let contact_pcurve_available = spine_contact_pcurve_with_index(
@@ -4282,35 +4184,68 @@ fn blend_boundary_spine_geometry_matches_with_index_and_budget(
     else {
         return Ok(false);
     };
-    let Some(radial) = FiniteVector3::new(Vector3::new(
-        point.x - center.x,
-        point.y - center.y,
-        point.z - center.z,
-    )) else {
-        return Ok(false);
-    };
-    let distance = radial.norm();
-    if !distance.is_finite() || (distance - radius).abs() > tolerance {
-        return Ok(false);
-    }
-    let Some(radial) = radial.unit_nonzero() else {
-        return Ok(false);
-    };
-    let Some(curve) = index.curves(spine.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok(false);
-    };
     let Some(tangent) = finite_or_refusal(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
             .within_work_slice(geometry_budget, |admission| {
                 cadmpeg_ir::eval::decode::curve_tangent(admission, &curve.geometry, parameters.u)
             }),
     )?
-    .and_then(FiniteVector3::unit_nonzero) else {
+    else {
         return Ok(false);
     };
-    let angular_tolerance =
-        (tolerance / radius).max(EPS_PCURVES_BLEND_BOUNDARY_SPINE_GEOMETRY_MATCHES_E8);
-    Ok(radial.dot(tangent).abs() <= angular_tolerance)
+    Ok(super::blend::is_ball_contact(
+        center.get(),
+        point,
+        tangent,
+        radius,
+        tolerance,
+    ))
+}
+
+fn source_transfer_point(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    source_surface: &SurfaceId,
+    source_geometry: Option<&SolvedSurfaceGeometry>,
+    curve: &CurveId,
+    uv: Point2,
+    parameter: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::CodecError> {
+    if let Some(point) =
+        target_transfer_point(index, source_surface, source_geometry, uv, geometry_budget)?
+    {
+        return Ok(Some(point));
+    }
+    Ok(finite_or_refusal(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+            .within_work_slice(geometry_budget, |admission| {
+                model_curve_point_by_id(admission, index, curve, parameter)
+            }),
+    )?
+    .map(cadmpeg_ir::scalar::FinitePoint3::get))
+}
+
+fn target_transfer_point(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    geometry: Option<&SolvedSurfaceGeometry>,
+    uv: Point2,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    if let Some(geometry) = geometry {
+        if let Some(point) = decoded_surface_point_with_budget(
+            index,
+            surface,
+            DirectSurface::Solved(geometry),
+            uv.u,
+            uv.v,
+            0,
+            geometry_budget,
+        )? {
+            return Ok(Some(point));
+        }
+    }
+    decoded_surface_point_inner_with_budget(index, surface, uv.u, uv.v, 0, geometry_budget)
 }
 
 struct TransferSegment {
@@ -4390,41 +4325,16 @@ fn append_transferred_pcurve_segment_with_budget(
                 else {
                     return Ok(false);
                 };
-                let mut source_point = if let Some(geometry) = source_geometry {
-                    decoded_surface_point_with_budget(
-                        index,
-                        source_surface,
-                        DirectSurface::Solved(geometry),
-                        source_uv.u,
-                        source_uv.v,
-                        0,
-                        geometry_budget,
-                    )?
-                } else {
-                    None
-                };
-                if source_point.is_none() {
-                    source_point = decoded_surface_point_inner_with_budget(
-                        index,
-                        source_surface,
-                        source_uv.u,
-                        source_uv.v,
-                        0,
-                        geometry_budget,
-                    )?;
-                }
-                if source_point.is_none() {
-                    source_point = finite_or_refusal(
-                        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(
-                            geometry_budget.ctx,
-                        )
-                        .within_work_slice(geometry_budget, |admission| {
-                            model_curve_point_by_id(admission, index, curve, parameter)
-                        }),
-                    )?
-                    .map(cadmpeg_ir::scalar::FinitePoint3::get);
-                }
-                let Some(source_point) = source_point else {
+                let Some(source_point) = source_transfer_point(
+                    index,
+                    source_surface,
+                    source_geometry,
+                    curve,
+                    source_uv,
+                    parameter,
+                    geometry_budget,
+                )?
+                else {
                     return Ok(false);
                 };
                 source_point
@@ -4464,29 +4374,8 @@ fn append_transferred_pcurve_segment_with_budget(
             )? {
                 continue;
             }
-            let mut target_point = if let Some(geometry) = target_geometry {
-                decoded_surface_point_with_budget(
-                    index,
-                    target_surface,
-                    DirectSurface::Solved(geometry),
-                    uv.u,
-                    uv.v,
-                    0,
-                    geometry_budget,
-                )?
-            } else {
-                None
-            };
-            if target_point.is_none() {
-                target_point = decoded_surface_point_inner_with_budget(
-                    index,
-                    target_surface,
-                    uv.u,
-                    uv.v,
-                    0,
-                    geometry_budget,
-                )?;
-            }
+            let target_point =
+                target_transfer_point(index, target_surface, target_geometry, uv, geometry_budget)?;
             if !target_point.is_some_and(|target_point| {
                 Point3::distance(source_point, target_point) <= tolerance
             }) {

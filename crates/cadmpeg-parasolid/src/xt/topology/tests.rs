@@ -85,7 +85,7 @@ impl FixedLayout for FixtureLayout {
 fn a_spun_profile_range_is_stated_only_by_distinct_finite_bounds() {
     assert_eq!(super::spun_profile_range([0.5, 1.5]), Some([0.5, 1.5]));
     assert_eq!(super::spun_profile_range([1.5, 0.5]), Some([1.5, 0.5]));
-    let missing = crate::xt::driver::MISSING_TOLERANCE;
+    let missing = crate::records::fields::NULL_REAL;
     for unusable in [
         [0.5, 0.5],
         [0.0, -0.0],

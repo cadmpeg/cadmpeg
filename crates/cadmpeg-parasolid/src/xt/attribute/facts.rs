@@ -725,6 +725,7 @@ fn unresolved_value(
 
 struct ValueIndex {
     families: BTreeMap<u32, Option<IndexedValue>>,
+    names: BTreeMap<u32, Option<AttributeFieldName>>,
 }
 
 struct IndexedValue {
@@ -736,6 +737,7 @@ struct IndexedValue {
 impl ValueIndex {
     fn new(records: &EntityValueRecords<'_>) -> Self {
         let mut families = BTreeMap::new();
+        let mut names = BTreeMap::new();
         for record in &records.integers {
             retain_value(
                 &mut families,
@@ -757,12 +759,21 @@ impl ValueIndex {
             );
         }
         for record in &records.strings {
+            let text = record.value.as_str().to_owned();
+            cadmpeg_core::decode::insert_unique(
+                &mut names,
+                u32::from(record.xmt),
+                AttributeFieldName {
+                    value_offset: record.offset,
+                    text: text.clone(),
+                },
+            );
             retain_value(
                 &mut families,
                 record.offset,
                 record.xmt,
                 ValueFamily::Text,
-                AttributeFieldValue::Text(record.value.as_str().to_owned()),
+                AttributeFieldValue::Text(text),
             );
         }
         for record in &records.points {
@@ -824,15 +835,24 @@ impl ValueIndex {
             );
         }
         for record in &records.unicode {
+            let text = record.value.as_str().to_owned();
+            cadmpeg_core::decode::insert_unique(
+                &mut names,
+                u32::from(record.xmt),
+                AttributeFieldName {
+                    value_offset: record.offset,
+                    text: text.clone(),
+                },
+            );
             retain_value(
                 &mut families,
                 record.offset,
                 record.xmt,
                 ValueFamily::Unicode,
-                AttributeFieldValue::Unicode(record.value.as_str().to_owned()),
+                AttributeFieldValue::Unicode(text),
             );
         }
-        Self { families }
+        Self { families, names }
     }
 
     fn family(&self, xmt: u32) -> Option<ValueFamily> {
@@ -857,16 +877,7 @@ impl ValueIndex {
 
     /// The name that a type-84 or type-98 record identity states.
     fn name(&self, xmt: u32) -> Option<AttributeFieldName> {
-        let entry = self.families.get(&xmt)?.as_ref()?;
-        match &entry.value {
-            AttributeFieldValue::Text(text) | AttributeFieldValue::Unicode(text) => {
-                Some(AttributeFieldName {
-                    value_offset: entry.offset,
-                    text: text.clone(),
-                })
-            }
-            _ => None,
-        }
+        self.names.get(&xmt)?.clone()
     }
 }
 

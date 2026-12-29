@@ -763,3 +763,29 @@ fn full_counts_uses_node_type_census_names() {
         assert_eq!(counts.get("KNOT_MULT"), Some(&1), "counts: {counts:?}");
     });
 }
+
+#[test]
+fn transmit_state_enforces_deltas_maximum_and_zero_user_fields() {
+    use super::transmit_state::TransmitState;
+    assert!(TransmitState::new(
+        "Transmit (deltas)".to_owned(),
+        "SCH_999_13006".to_owned(),
+        4,
+        0,
+    )
+    .is_ok());
+    assert!(TransmitState::new(
+        "Transmit (deltas)".to_owned(),
+        "SCH_999_13006".to_owned(),
+        3,
+        0,
+    )
+    .is_err());
+    assert!(TransmitState::new(
+        "Transmit (deltas)".to_owned(),
+        "SCH_999_13006".to_owned(),
+        4,
+        1,
+    )
+    .is_err());
+}

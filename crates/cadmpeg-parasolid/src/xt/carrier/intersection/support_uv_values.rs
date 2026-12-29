@@ -96,9 +96,14 @@ impl SupportUvValues {
         if sample_count < 2 {
             return [None, None];
         }
+        let rows = self.row_count();
+        if rows != sample_count && sample_count.checked_add(1) != Some(rows) {
+            return [None, None];
+        }
         let first = self
             .values()
             .chunks_exact(self.packing.width())
+            .take(sample_count)
             .map(|row| FiniteVector::from([row[0], row[1]]))
             .collect();
         let second = match self.packing {
@@ -106,6 +111,7 @@ impl SupportUvValues {
             SupportUvPacking::Form4 => Some(
                 self.values()
                     .chunks_exact(4)
+                    .take(sample_count)
                     .map(|row| FiniteVector::from([row[2], row[3]]))
                     .collect(),
             ),
@@ -151,7 +157,8 @@ mod tests {
             vec![0.0, 1.0, 2.0, 3.0, 6.283185307179586, 1.0],
         )
         .unwrap();
-        let lane = values.support_uv(2)[0]
+        let lanes = values.support_uv(2);
+        let lane = lanes[0]
             .as_ref()
             .expect("n + 1 rows should keep the n chart rows");
         assert_eq!(lane.as_slice().len(), 2);

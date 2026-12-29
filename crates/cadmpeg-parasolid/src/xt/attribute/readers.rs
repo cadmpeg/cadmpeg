@@ -660,8 +660,36 @@ fn definition_prefix_at(
     let field_count = View::u32_be_at(bytes, at)?;
     at += 4;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    let next_definition_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
-    let identifier_xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
+    let next_at = at;
+    let next_definition_xmt = match read_xmt(bytes, &mut at) {
+        Some(raw) => XmtTarget::from_wire(raw),
+        None => {
+            let first = View::u16_be_at(bytes, next_at)?.cast_signed();
+            let mut id_at = next_at.checked_add(if first < 0 { 4 } else { 2 })?;
+            let id = NonNullXmt::try_from(read_xmt(bytes, &mut id_at)?).ok()?;
+            return identifiers.contains_key(&u32::from(id)).then_some(Err(xmt));
+        }
+    };
+    let identifier_at = at;
+    let identifier_xmt =
+        match read_xmt(bytes, &mut at).and_then(|raw| NonNullXmt::try_from(raw).ok()) {
+            Some(id) => id,
+            None => {
+                let first = View::u16_be_at(bytes, identifier_at)?.cast_signed();
+                let mut tail_at = identifier_at.checked_add(if first < 0 { 4 } else { 2 })?;
+                let valid_type_id = View::u32_be_at(bytes, tail_at).is_some_and(|id| id != 0);
+                tail_at = tail_at.checked_add(4)?;
+                let actions_end = tail_at.checked_add(8)?;
+                let valid_actions = bytes.get(tail_at..actions_end).is_some_and(|actions| {
+                    actions
+                        .iter()
+                        .all(|byte| AttributeAction::try_from(*byte).is_ok())
+                });
+                tail_at = actions_end;
+                let valid_names = read_xmt(bytes, &mut tail_at).is_some();
+                return (valid_type_id && valid_actions && valid_names).then_some(Err(xmt));
+            }
+        };
     let mut prefix = || -> Option<DefinitionPrefix> {
         let type_id = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
         at += 4;

@@ -3340,7 +3340,7 @@ impl RingTrimPoints {
         if first > last {
             points.reverse();
         }
-        let null = super::driver::MISSING_TOLERANCE * 1000.0;
+        let null = crate::records::fields::NULL_REAL * 1000.0;
         if points.as_flattened().contains(&null) {
             return None;
         }
@@ -4271,6 +4271,122 @@ pub(crate) fn surface_refusals(si: usize, graph: &Graph) -> Vec<(&Node, Cause, S
         .collect()
 }
 
+pub(crate) struct ProceduralSurfaceSite {
+    pub(crate) surface_kind: XtIdentityKind,
+    pub(crate) construction_kind: XtIdentityKind,
+    pub(crate) annotation: XtAnnotationSite,
+    pub(crate) surface_projection: XtProjectionSite,
+    pub(crate) construction_projection: XtProjectionSite,
+    pub(crate) record_name: &'static str,
+}
+
+pub(crate) fn note_carrier<T: cadmpeg_ir::ids::EntityId>(
+    annotations: &mut AnnotationBuilder,
+    projection: &dyn EmittedProjectionHost,
+    source_stream: &StreamHandle,
+    id: &T,
+    pos: usize,
+    label: Option<&'static str>,
+    site: XtProjectionSite,
+) -> Result<(), CodecError> {
+    annotations.note(
+        id,
+        source_stream,
+        cadmpeg_core::decode::u64_from_index(pos),
+        label,
+    );
+    write_fields(annotations, projection, site, id)
+}
+
+pub(crate) struct CarrierEmitter<'a> {
+    pub(crate) ir: &'a mut CadIr,
+    pub(crate) annotations: &'a mut AnnotationBuilder,
+    pub(crate) scope: &'a XtIdScope,
+    pub(crate) source_stream: &'a StreamHandle,
+    pub(crate) codec_format: cadmpeg_ir::design::names::CodecId,
+    pub(crate) profiles: XtProfiles<'a>,
+    pub(crate) projection: &'a dyn EmittedProjectionHost,
+}
+
+impl CarrierEmitter<'_> {
+    pub(crate) fn procedural_surface_record(
+        &mut self,
+        site: &ProceduralSurfaceSite,
+        ordinal: usize,
+        xmt: u32,
+        pos: usize,
+        procedural_id: &ProceduralSurfaceId,
+    ) -> Result<SurfaceId, CodecError> {
+        let surface_id: SurfaceId = self.scope.id_from_display_kind(
+            self.profiles.identity.kind(site.surface_kind),
+            self.profiles.identity.carrier_key(ordinal, Some(xmt)),
+        )?;
+        note_carrier(
+            self.annotations,
+            self.projection,
+            self.source_stream,
+            &surface_id,
+            pos,
+            Some(self.profiles.annotation.label(site.annotation)),
+            site.surface_projection,
+        )?;
+        self.ir.geometry.surfaces.push(Surface {
+            source_object: Some(SourceObjectAssociation::new(
+                self.codec_format.clone(),
+                cadmpeg_core::text::NonBlankString::new(format!(
+                    "{}:{}-record#{xmt}",
+                    self.scope.prefix(),
+                    site.record_name,
+                ))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("source object_id must not be empty")
+                })?,
+            )),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Procedural {
+                    construction: procedural_id.clone(),
+                    cache: None,
+                },
+            )
+        });
+        Ok(surface_id)
+    }
+
+    pub(crate) fn procedural_surface(
+        &mut self,
+        site: &ProceduralSurfaceSite,
+        ordinal: usize,
+        xmt: u32,
+        pos: usize,
+    ) -> Result<(SurfaceId, ProceduralSurfaceId), CodecError> {
+        let procedural_id: ProceduralSurfaceId = self.scope.id_from_display_kind(
+            self.profiles.identity.kind(site.construction_kind),
+            self.profiles.identity.carrier_key(ordinal, Some(xmt)),
+        )?;
+        let surface_id = self.procedural_surface_record(site, ordinal, xmt, pos, &procedural_id)?;
+        note_carrier(
+            self.annotations,
+            self.projection,
+            self.source_stream,
+            &procedural_id,
+            pos,
+            Some(self.profiles.annotation.label(site.annotation)),
+            site.construction_projection,
+        )?;
+        Ok((surface_id, procedural_id))
+    }
+}
+
+const OFFSET_SURFACE_SITE: ProceduralSurfaceSite = ProceduralSurfaceSite {
+    surface_kind: XtIdentityKind::OffsetSurface,
+    construction_kind: XtIdentityKind::OffsetConstruction,
+    annotation: XtAnnotationSite::OffsetSurface,
+    surface_projection: XtProjectionSite::OffsetSurface,
+    construction_projection: XtProjectionSite::OffsetConstruction,
+    record_name: "offset-surface",
+};
+
 pub(crate) struct OffsetEmitter<'a> {
     pub(crate) ir: &'a mut CadIr,
     pub(crate) annotations: &'a mut AnnotationBuilder,
@@ -4300,61 +4416,36 @@ impl OffsetEmitter<'_> {
             profiles.identity.kind(XtIdentityKind::OffsetConstruction),
             profiles.identity.carrier_key(oi, Some(offset.xmt)),
         )?;
-        let (surface_id, cache_fit_tolerance) = if let Some((surface, fit_tolerance)) =
-            self.saved.get(&offset.xmt)
-        {
-            (surface.clone(), Some(*fit_tolerance))
-        } else {
-            let surface_id: SurfaceId = self.scope.id_from_display_kind(
-                profiles.identity.kind(XtIdentityKind::OffsetSurface),
-                profiles.identity.carrier_key(oi, Some(offset.xmt)),
-            )?;
-            self.annotations.note(
-                &surface_id,
-                self.source_stream,
-                cadmpeg_core::decode::u64_from_index(offset.pos),
-                Some(profiles.annotation.label(XtAnnotationSite::OffsetSurface)),
-            );
-            write_fields(
-                self.annotations,
-                self.projection,
-                XtProjectionSite::OffsetSurface,
-                &surface_id,
-            )?;
-
-            self.ir.geometry.surfaces.push(Surface {
-                source_object: Some(SourceObjectAssociation::new(
-                    self.codec_format.clone(),
-                    cadmpeg_core::text::NonBlankString::new(format!(
-                        "{}:offset-surface-record#{}",
-                        self.scope.prefix(),
-                        offset.xmt
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                )),
-                ..Surface::new(
-                    surface_id.clone(),
-                    SurfaceGeometry::Procedural {
-                        construction: procedural_id.clone(),
-                        cache: None,
-                    },
-                )
-            });
-            (surface_id, None)
-        };
-        self.annotations.note(
-            &procedural_id,
-            self.source_stream,
-            cadmpeg_core::decode::u64_from_index(offset.pos),
-            Some(profiles.annotation.label(XtAnnotationSite::OffsetSurface)),
-        );
-        write_fields(
+        let (surface_id, cache_fit_tolerance) =
+            if let Some((surface, fit_tolerance)) = self.saved.get(&offset.xmt) {
+                (surface.clone(), Some(*fit_tolerance))
+            } else {
+                let mut emitter = CarrierEmitter {
+                    ir: self.ir,
+                    annotations: self.annotations,
+                    scope: self.scope,
+                    source_stream: self.source_stream,
+                    codec_format: self.codec_format.clone(),
+                    profiles,
+                    projection: self.projection,
+                };
+                let surface_id = emitter.procedural_surface_record(
+                    &OFFSET_SURFACE_SITE,
+                    oi,
+                    offset.xmt,
+                    offset.pos,
+                    &procedural_id,
+                )?;
+                (surface_id, None)
+            };
+        note_carrier(
             self.annotations,
             self.projection,
-            XtProjectionSite::OffsetConstruction,
+            self.source_stream,
             &procedural_id,
+            offset.pos,
+            Some(profiles.annotation.label(XtAnnotationSite::OffsetSurface)),
+            XtProjectionSite::OffsetConstruction,
         )?;
         let distance = cadmpeg_ir::scalar::FiniteReal::new(
             offset.state.distance().get()

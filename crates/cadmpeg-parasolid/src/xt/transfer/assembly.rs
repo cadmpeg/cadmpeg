@@ -226,7 +226,7 @@ fn non_null(pointer: Option<u32>) -> Option<u32> {
     pointer.filter(|value| *value != NULL_XMT)
 }
 
-fn transform(node: &Node<'_>) -> Result<TransformFact, &'static str> {
+pub(crate) fn transform(node: &Node<'_>) -> Result<TransformFact, &'static str> {
     let rotation = node
         .real_array::<9>("rotation_matrix")
         .ok_or("states no rotation matrix")?;
@@ -249,15 +249,28 @@ fn transform(node: &Node<'_>) -> Result<TransformFact, &'static str> {
 }
 
 impl TransformFact {
-    pub(crate) fn placement(&self) -> Result<Transform, &'static str> {
+    pub(crate) fn affine(
+        &self,
+        translation_scale: f64,
+        scale_translation: bool,
+    ) -> Result<Transform, &'static str> {
         if !self.scale.is_finite() || self.scale == 0.0 {
             return Err("states a non-finite or zero scale");
         }
+        let t_scale = if scale_translation {
+            self.scale * translation_scale
+        } else {
+            translation_scale
+        };
         let rows = std::array::from_fn(|index| {
             let [x, y, z] = [0, 1, 2].map(|column| self.scale * self.rotation[index * 3 + column]);
-            [x, y, z, self.translation[index] * MILLIMETRES_PER_METRE]
+            [x, y, z, self.translation[index] * t_scale]
         });
         Transform::affine(rows).ok_or("states a non-finite coefficient")
+    }
+
+    pub(crate) fn placement(&self) -> Result<Transform, &'static str> {
+        self.affine(MILLIMETRES_PER_METRE, false)
     }
 }
 
