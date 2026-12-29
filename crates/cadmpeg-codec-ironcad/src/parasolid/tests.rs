@@ -143,3 +143,43 @@ fn a_support_pcurve_whose_ends_miss_its_curve_is_removed_and_counted() {
         assert_eq!(counted, removed, "{:?}", decoded.losses);
     }
 }
+
+#[test]
+fn a_cut_native_transmit_keeps_earlier_nodes_and_reports_stop() {
+    let description = b": TRANSMIT FILE (partition)";
+    let schema = b"SCH_999_999_13006";
+    let mut native = vec![0x41];
+    native.extend_from_slice(&u16::try_from(description.len()).unwrap().to_le_bytes());
+    native.extend_from_slice(description);
+    native.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_le_bytes());
+    native.extend_from_slice(schema);
+    native.extend_from_slice(&0_u32.to_le_bytes());
+    // One complete POINT node (type 29, index 1, node_id 7, 4 null ptrs, xyz)
+    native.extend_from_slice(&29_u16.to_le_bytes());
+    native.extend_from_slice(&1_u32.to_le_bytes());
+    native.extend_from_slice(&7_u32.to_le_bytes());
+    for _ in 0..4 {
+        native.extend_from_slice(&0_u32.to_le_bytes());
+    }
+    for value in [0.001_f64, 0.002, 0.003] {
+        native.extend_from_slice(&value.to_le_bytes());
+    }
+    let cut_offset = native.len();
+    // Truncated second POINT node.
+    native.extend_from_slice(&29_u16.to_le_bytes());
+    native.extend_from_slice(&2_u32.to_le_bytes());
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&native, &arena, &policy).unwrap();
+    let decoded = super::decode(&ctx, view, "stream").expect("earlier point must decode");
+    assert_eq!(decoded.geometry.points.len(), 1);
+    let partial = IronCadLossCode::ParasolidBodyPartial.note("").code;
+    assert!(
+        decoded.losses.iter().any(|loss| {
+            loss.code == partial && loss.message.contains(&format!("byte {cut_offset}"))
+        }),
+        "expected partial loss at byte {cut_offset}, got {:?}",
+        decoded.losses
+    );
+}

@@ -1274,6 +1274,33 @@ fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
 }
 
 #[test]
+fn binary_missing_terminator_keeps_records_and_reports_terminator_missing() {
+    let mut source = binary_sphere_stream(BinaryFixtureKind::Acis);
+    let marker = b"\x0e\x03End\x0e\x02of\x0e\x04ACIS\x0d\x04data";
+    let end = source
+        .windows(marker.len())
+        .rposition(|window| window == marker)
+        .expect("fixture ends with End-of-ACIS-data");
+    source.truncate(end);
+    let result = decode_bytes(&source);
+    assert!(
+        !result.ir().geometry.faces.is_empty(),
+        "expected earlier sphere face to remain decoded"
+    );
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == SatLossCode::FramingTerminatorMissing.kind())
+        .expect("terminator-missing loss must be reported");
+    assert!(
+        loss.message.contains("without an end record") || loss.message.contains("End-of-ACIS-data"),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
 fn wire_only_closed_circle_reports_geometry_transferred() {
     let source = b"700 0 1 0\n1 T 4 ACIS 1 D\n1 0.01 0.001\n\
 body $-1 -1 $-1 $1 $-1 $-1 #\n\
