@@ -488,3 +488,55 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
         .expect("duplicate slot")
         .is_empty());
 }
+
+#[test]
+fn duplicate_external_reference_directory_entries_have_distinct_ids() {
+    let stream = crate::test_support::test_streams::external_reference_stream();
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/ExternalReferences", stream.clone()),
+        ("/Root/UG_PART/ExternalReferences", stream),
+    ]);
+    let container = container::scan_bytes(file.as_slice()).expect("duplicate extref container");
+    let records = super::super::external_reference_records(&container).expect("extref records");
+    assert_eq!(records.len(), 2);
+    let record_ids = records
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(record_ids.len(), records.len());
+    let indexed = super::super::external_reference_indexed_records(&container, &records);
+    assert_eq!(indexed.len(), 4);
+    let indexed_ids = indexed
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(indexed_ids.len(), indexed.len());
+    let linked = indexed
+        .iter()
+        .filter_map(|record| record.handle_set_record.as_deref())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        linked, record_ids,
+        "every duplicate-named external reference record must link its own indexed record: {indexed:#?}"
+    );
+    for rec in &records {
+        let matching = indexed
+            .iter()
+            .filter(|idx| idx.handle_set_record.as_deref() == Some(rec.id.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            matching.len(),
+            1,
+            "expected one indexed record linked to {}",
+            rec.id
+        );
+        assert_eq!(matching[0].record_id, rec.record_id);
+        assert_eq!(
+            matching[0]
+                .id
+                .strip_prefix("nx:external-reference-indexed-record:"),
+            rec.id.strip_prefix("nx:external-reference-record:"),
+            "indexed record and decoded record must share the same disambiguated key"
+        );
+    }
+}
