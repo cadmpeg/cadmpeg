@@ -241,7 +241,7 @@ fn a_decode_reports_the_locator_path_that_it_sets_aside() {
         );
         bulk.truncate(bulk.len() - 11);
         let mut tag = Vec::new();
-        lp_ascii(&mut tag, "261");
+        cadmpeg_test_support::bytes::push_lp(&mut tag, "261");
         let wrapper = bulk.windows(tag.len()).rposition(|bytes| bytes == tag);
         let wrapper = wrapper.unwrap();
         bulk[wrapper + crate::layout::assembly_operand_path_wrapper::CONSTANT_ONE_BYTE] = 1;
