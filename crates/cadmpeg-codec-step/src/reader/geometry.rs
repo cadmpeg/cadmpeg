@@ -3019,17 +3019,18 @@ fn associate_presentation_carrier(
     (target, source_id): (u64, u64),
     losses: &mut Vec<LossNote>,
 ) {
-    let name = exchange.records().get(target).and_then(|record| {
-        super::decode_metadata_name(
-            exchange,
-            record,
-            target,
-            &[],
-            "presentation carrier name",
-            losses,
-        )
-    });
+    let name = carrier_name(exchange, target, "presentation carrier name", losses);
     attach_unowned_carrier(ir, index, owned, (target, source_id), name.as_deref());
+}
+
+fn carrier_name(
+    exchange: &Exchange,
+    target: u64,
+    field: &str,
+    losses: &mut Vec<LossNote>,
+) -> Option<String> {
+    let record = exchange.records().get(target)?;
+    super::decode_metadata_name(exchange, record, target, &[], field, losses)
 }
 
 fn attach_unowned_carrier(

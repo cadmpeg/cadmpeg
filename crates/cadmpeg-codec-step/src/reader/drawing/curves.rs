@@ -139,7 +139,7 @@ fn curve_geometry(
             let knots = nurbs.knots().as_slice();
             let degree = usize::try_from(nurbs.degree()).ok()?;
             let (low, high) = (knots.get(degree)?, knots.iter().rev().nth(degree)?);
-            let at = |trim: &Value| Trims::parameter(trim.list()?);
+            let at = |trim: &Value| Trims::parameter(trim);
             let whole = forward && at(first)? == *low && at(second)? == *high;
             DrawingCurveGeometry::Nurbs {
                 nurbs: whole.then_some(nurbs)?,

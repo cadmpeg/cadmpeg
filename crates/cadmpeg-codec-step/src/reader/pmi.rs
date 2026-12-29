@@ -2040,7 +2040,7 @@ fn characteristic_values(
         })?;
         let representation_items = representation
             .and_then(|id| exchange.records().get(id))
-            .and_then(representation::item_values);
+            .and_then(super::representation::item_values);
         let parameters = representation_items
             .map_or(MeasureParameters::Record(record), MeasureParameters::Items);
         let mut modifiers = BTreeSet::new();
