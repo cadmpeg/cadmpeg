@@ -2422,6 +2422,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     travel,
                     curve_resolution,
                     resolution.scoped(histories),
+                    curves(),
                 )
             });
             let current = current?.map(ProfileRef::Planar);

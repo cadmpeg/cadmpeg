@@ -15,6 +15,7 @@ use super::super::{
 use super::{one_sided_curves, rings_are_whole, HeldCurves, StoredProfile};
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::sketch_curves::SketchCurveIndex;
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
@@ -59,6 +60,7 @@ fn enclosed_areas<'a>(
     scope: &'a DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'a>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<RingAreas<'a>>, CodecError> {
     if !rings_are_whole(scope, selection) {
         return Ok(None);
@@ -67,7 +69,11 @@ fn enclosed_areas<'a>(
     else {
         return Ok(None);
     };
-    let Some(held) = HeldCurves::of(&stored, selection) else {
+    let Some(held) = HeldCurves::of(&stored, selection, curves) else {
+        return Ok(None);
+    };
+    let mut sketches = selection.paths.sketches.iter();
+    let Some(sketch) = sketches.find(|sketch| sketch.id == held.sketch.id) else {
         return Ok(None);
     };
     let loops = stored.regions.iter().flat_map(|region| &region.first);
@@ -85,7 +91,7 @@ fn enclosed_areas<'a>(
     let entities = resolution
         .entities
         .iter()
-        .filter(|entity| entity.sketch == held.sketch.id)
+        .filter(|entity| entity.sketch == sketch.id)
         .map(|entity| {
             let mut entity = entity.clone();
             entity.construction &= !turned.contains(entity.id());
@@ -104,7 +110,7 @@ fn enclosed_areas<'a>(
         let Some(rings) = rings(&region.first, |entry| held.entity(entry)) else {
             return Ok(None);
         };
-        let Some(area) = own_rings::region(&rings, held.sketch, drawn, Coincident::Assumed)? else {
+        let Some(area) = own_rings::region(&rings, sketch, drawn, Coincident::Assumed)? else {
             return Ok(None);
         };
         if !areas.contains(&area) {
@@ -112,7 +118,7 @@ fn enclosed_areas<'a>(
         }
     }
     Ok(Some(RingAreas {
-        sketch: held.sketch,
+        sketch,
         areas,
         entities,
     }))
@@ -128,11 +134,12 @@ pub(in crate::design::profile_select) fn profile(
     travel: &ExtrudeTravel,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(states) = states_of_scope(scope, resolution.histories) else {
         return Ok(None);
     };
-    let Some(areas) = enclosed_areas(scope, selection, resolution)? else {
+    let Some(areas) = enclosed_areas(scope, selection, resolution, curves)? else {
         return Ok(None);
     };
     ring_areas::regions_within(&areas, places, resolution, states, travel)
