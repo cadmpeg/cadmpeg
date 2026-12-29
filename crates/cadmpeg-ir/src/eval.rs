@@ -499,15 +499,29 @@ fn rational_surface_residual_patches_near(
     let u_order = usize::try_from(surface.u_degree()).ok()? + 1;
     let v_order = usize::try_from(surface.v_degree()).ok()? + 1;
     let mut patches = Vec::new();
-    for [u, v] in pole_hull_bounds::spans_near(surface, point, reach, budget)? {
-        if !budget.charge_by(u_order * v_order) {
-            return None;
-        }
-        patches.extend(rational_surface_patches_of_poles(
-            surface,
-            u..u + u_order,
-            v..v + v_order,
-        )?);
+    let mut missing = false;
+    pole_hull_bounds::visit_spans_near(
+        surface,
+        point,
+        reach,
+        |count| budget.charge_by(count).then_some(()).ok_or(()),
+        |[u, v], _| {
+            if !budget.charge_by(u_order * v_order) {
+                return Err(());
+            }
+            let Some(found) =
+                rational_surface_patches_of_poles(surface, u..u + u_order, v..v + v_order)
+            else {
+                missing = true;
+                return Err(());
+            };
+            patches.extend(found);
+            Ok(())
+        },
+    )
+    .ok()??;
+    if missing {
+        return None;
     }
     for patch in &mut patches {
         patch.make_relative_to(point);

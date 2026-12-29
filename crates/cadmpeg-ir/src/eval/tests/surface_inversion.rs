@@ -1053,12 +1053,13 @@ fn a_restart_that_runs_out_of_work_keeps_the_initial_foot() {
         .map(|i| {
             let u = f64::from(u32::try_from(i).unwrap()) / denom;
             let x = 100.0 * u;
-            let z = 20.0 * (TAU * 8.0 * u).sin();
+            let z = 20.0 * (std::f64::consts::TAU * 8.0 * u).sin();
             vec![Point3::new(x, -10.0, z), Point3::new(x, 10.0, z)]
         })
         .collect();
     let surface =
-        NurbsSurface::new(u_axis, v_axis, NurbsPoleGrid::Polynomial { rows }, false).unwrap();
+        NurbsSurface::from_lanes(u_axis, v_axis, NurbsSurfaceLanes::new(rows, None), false)
+            .unwrap();
     let point = crate::eval::decode::nurbs_surface_point(
         crate::eval::admission::EvaluationAdmission::Standard,
         &surface,
