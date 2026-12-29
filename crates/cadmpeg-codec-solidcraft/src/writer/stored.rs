@@ -2,6 +2,7 @@
 //! A stored base feature writes a STEP import of the bodies it held before
 //! later features changed them.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
@@ -14,7 +15,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::queries::carrier_use::reach_bodies;
-use cadmpeg_ir::queries::state_view::CurrentResult;
+use cadmpeg_ir::queries::state_view::{CurrentResult, EvaluationResolver};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::BodyKind;
 use serde_json::Value;
@@ -26,8 +27,6 @@ use crate::loss::SolidcraftLossCode;
 pub(super) struct StoredImport {
     pub record: Value,
     pub blob: Option<Blob>,
-    pub names: Vec<String>,
-    pub bodies: Vec<BodyId>,
     pub losses: Vec<LossNote>,
 }
 
@@ -43,14 +42,16 @@ pub(super) struct StoredRequest<'a> {
     pub tessellations: &'a [cadmpeg_ir::ids::TessellationId],
     pub native_options: &'a cadmpeg_ir::design::options::NativeOptions,
     pub has_later_features: bool,
-    pub body_counter: &'a crate::body_counter::BodyCounter<FeatureId>,
     pub encoding: Encoding,
     pub step_exporter: Option<crate::StepExporter>,
 }
 
+/// The import that `request` states, with its bodies as `names`.
 pub(super) fn import(
     ctx: &DecodeContext<'_>,
+    states: &mut EvaluationResolver<'_>,
     request: &StoredRequest<'_>,
+    names: &[String],
 ) -> Result<StoredImport, CodecError> {
     if !request.tessellations.is_empty() {
         return Err(refuse("stored feature has tessellations"));
@@ -70,37 +71,32 @@ pub(super) fn import(
         .scope
         .ok_or_else(|| refuse("stored feature has no design scope"))?;
     let mut losses = Vec::new();
-    let topology = source_topology(&ctx.policy().limits, request, scope, &mut losses)?;
+    let topology = source_topology(&ctx.policy().limits, states, request, scope, &mut losses)?;
     let subset = selected_bodies(ctx, &topology, request.bodies)?;
-    let names = request
-        .body_counter
-        .preview_implicit(request.bodies.len())
-        .ok_or_else(|| refuse("SolidCraft body counter is unavailable"))?;
     let boundary = super::import::boundary_ir(request.ir, &subset, scope);
     let (mut record, blob) = super::import::record(
         &boundary,
         request.encoding,
         request.id,
         request.name,
-        &names,
+        names,
         request.step_exporter,
     )?;
     record["suppressed"] = cadmpeg_core::json!(request.suppressed);
     Ok(StoredImport {
         record,
         blob,
-        names,
-        bodies: request.bodies.to_vec(),
         losses,
     })
 }
 
-fn source_topology(
+fn source_topology<'a>(
     limits: &ResourceLimits,
-    request: &StoredRequest<'_>,
+    states: &mut EvaluationResolver<'_>,
+    request: &StoredRequest<'a>,
     scope: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
-) -> Result<Topology, CodecError> {
+) -> Result<Cow<'a, Topology>, CodecError> {
     let StoredRequest {
         ir,
         configuration,
@@ -110,12 +106,12 @@ fn source_topology(
         ..
     } = *request;
     let position = Position::After(Member::Feature(feature_id.clone()));
-    if let Some((_, state)) = ir
+    if let Some((_, state)) = states
         .usable_state_at(scope, configuration, [&position], limits)
         .map_err(CodecError::ResourceLimit)?
     {
         if state.poses().is_empty() && state.instance_bodies().is_empty() {
-            return Ok(state.records().clone());
+            return Ok(Cow::Owned(state.into_records()));
         }
         return Err(refuse(
             "stored feature state has unsupported poses or instances",
@@ -137,7 +133,7 @@ fn source_topology(
                     CurrentResult::RollbackUnstated(_) => false,
                 });
             if matches_current {
-                return Ok(ir.geometry.clone());
+                return Ok(Cow::Borrowed(&ir.geometry));
             }
             return Err(refuse("stored feature has no pre-modification body state"));
         }
@@ -146,7 +142,7 @@ fn source_topology(
         losses.push(SolidcraftLossCode::WriterStoredCurrentAssumed.note(format!(
             "stored feature {feature_id} has no recorded current state; assumed document current geometry"
         )));
-        return Ok(ir.geometry.clone());
+        return Ok(Cow::Borrowed(&ir.geometry));
     }
     Err(refuse("stored feature has no pre-modification body state"))
 }

@@ -111,13 +111,22 @@ pub(super) fn load_design(
 ) -> Result<CadIr, ApplicationError> {
     match load_query_input(inputs, path, decode)? {
         QueryInput::Native(document) => Ok(document.ir),
-        QueryInput::Json(bytes) => read_cadir(&bytes, path, view),
+        QueryInput::Json(bytes) => read_cadir(&bytes, path, view, decode.options().policy.limits),
     }
 }
 
-fn read_cadir(bytes: &[u8], path: &Path, view: &str) -> Result<CadIr, ApplicationError> {
+fn read_cadir(
+    bytes: &[u8],
+    path: &Path,
+    view: &str,
+    limits: cadmpeg_core::decode::ResourceLimits,
+) -> Result<CadIr, ApplicationError> {
     reject_non_cadir(bytes, path, view).map_err(ApplicationError::from)?;
-    let read = CadIr::read(bytes, &ReadOptions::default())
+    let options = ReadOptions {
+        limits,
+        ..ReadOptions::default()
+    };
+    let read = CadIr::read(bytes, &options)
         .with_context(|| format!("reading {}", path.display()))
         .map_err(ApplicationError::from)?;
     Ok(read.without_sidecar().0)

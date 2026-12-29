@@ -243,6 +243,9 @@ pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Find
     }
 }
 
+/// Scope order and scope history order are checked only in a document that
+/// holds design intent: a decode that stops before it can store scopes without
+/// the timeline that orders them.
 pub(super) fn validate_feature_timelines(
     ctx: &Ctx,
     findings: &mut Vec<Finding>,
@@ -351,6 +354,9 @@ pub(super) fn validate_feature_timelines(
         }
     }
 
+    if !ctx.holds_design_intent() {
+        return Ok(());
+    }
     let mut scope_positions = HashMap::<&str, u64>::new();
     match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
         &native.design_parameter_scopes,
@@ -381,9 +387,6 @@ pub(super) fn validate_feature_timelines(
         }
     }
 
-    if !ctx.holds_design_intent() {
-        return Ok(());
-    }
     let scope_history = crate::history::scope_graph::ScopeHistoryGraph::new(
         &native.design_parameter_scopes,
         &native.design_body_bindings,
@@ -427,13 +430,15 @@ pub(super) fn validate_feature_timelines(
                     );
                 }
             }
-            Err(error) if error.is_fatal() => return Err(error),
-            Err(_) => push_constant_finding(
-                findings,
-                Check::NativeLinks,
-                "Fusion Design scope history-state dependency is cyclic",
-                Some(scope.id.clone()),
-            ),
+            Err(error) => return Err(error),
+            Ok(crate::history::scope_graph::ScopeHistoryPredecessor::Cyclic) => {
+                push_constant_finding(
+                    findings,
+                    Check::NativeLinks,
+                    "Fusion Design scope history-state dependency is cyclic",
+                    Some(scope.id.clone()),
+                );
+            }
             Ok(
                 crate::history::scope_graph::ScopeHistoryPredecessor::None
                 | crate::history::scope_graph::ScopeHistoryPredecessor::Ambiguous,

@@ -13,7 +13,7 @@ length and its ASCII bytes, then a big-endian u32 schema-token length and its
 ASCII bytes. `SCH_<modeller>_<schema>` selects that schema directly; its final
 component is a decimal schema number.
 `SCH_<modeller>_<schema>_<base>` selects embedded schema edits relative to
-`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, and §2.3 gives the pre-11004 direct schema field lists for `1012`, `3000`, `4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`, and `10004`. An embedded
+`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, §2.3 gives the pre-11004 direct schema field lists for `1012`, `3000`, `4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`, and `10004`, §2.4 gives the schema-34001 and schema-35001 field lists, and §2.5 gives the schema-12006 and schema-19008 field lists. An embedded
 token declares its base component. An
 embedded-schema header adds the maximum node type as a big-endian u16. The
 following big-endian u32 is the user-field size.
@@ -192,10 +192,58 @@ Direct transmit streams for schemas `1012`, `3000`, `4035`, `4039`, `5054`,
 | 9008 | schema 10004 with `BODY` (12) omitting `nom_geom_state` (22 fields) |
 | 9003 | schema 9008 with `LIST` (70) omitting `notransmit` (11 fields) |
 | 7007 | schema 9003 with `BODY` (12) also omitting `owner` (21 fields) |
-| 5054, 5059 | `BODY` (12) holds 18 fields with `res_size`, `res_linear`, `key`, integer `state`, `ref_instance`, `next`, `previous`, integer `body_type`, `shell`, `boundary_surface`, `boundary_curve`, `boundary_point`; `SHELL` (13) omits `region` and `front_face` (7 fields); `FACE` (14) omits `next_front`, `previous_front`, `front_shell` and moves `tolerance`, `next_on_surface`, `previous_on_surface` after `sense` (11 fields); `EDGE` (16) omits `owner` and moves `tolerance`, `next_on_curve`, `previous_on_curve` after `curve` (9 fields); `FIN` (17) holds 7 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`, `curve`); `VERTEX` (18) omits `owner` (7 fields); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) carries 13 `legal_owners` flags |
+| 5054, 5059 | `BODY` (12) holds 18 fields with `res_size`, `res_linear`, `key`, integer `state`, `ref_instance`, `next`, `previous`, integer `body_type`, `shell`, `boundary_surface`, `boundary_curve`, `boundary_point`; `SHELL` (13) omits `region` and `front_face` (7 fields); `FACE` (14) omits `next_front`, `previous_front`, `front_shell` and moves `tolerance`, `next_on_surface`, `previous_on_surface` after `sense` (11 fields); `EDGE` (16) omits `owner` and moves `tolerance`, `next_on_curve`, `previous_on_curve` after `curve` (9 fields); `FIN` (17) holds 7 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`, `curve`); `VERTEX` (18) omits `owner` (7 fields); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) places `type_id` before `identifier` and carries 12 `legal_owners` flags |
 | 4035, 4039 | schema 3000 with `BODY` (12) adding trailing `tolerance`, `boundary_surface`, and `boundary_curve` (18 fields); `FIN` (17) adding `curve` (7 pointers); and `LINE` (30), `CIRCLE` (31), `ELLIPSE` (32), `B_CURVE` (35), `INTERSECTION` (38), and `CP_CURVE` (48) inserting `tolerance` after `sense` |
 | 3000 | `BODY` (12) holds 15 fields (`highest_node_id`, `attributes_features`, `attribute_chains`, `surface`, `curve`, `point`, `res_size`, `res_linear`, `key`, byte `state`, `ref_instance`, `next`, `previous`, byte `body_type`, `shell`); `SHELL` (13) holds 10 fields (`node_id`, `attributes_features`, `body`, `next`, `face`, `edge`, `vertex`, `surface`, `curve`, `point`); `FACE` (14) holds 8 fields (to `sense`); `EDGE` (16) holds 6 fields (`node_id`, `attributes_features`, `halfedge`, `previous`, `next`, `curve`); `FIN` (17) holds 6 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`); `VERTEX` (18) holds 6 fields (to `point`); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) places `type_id` before `identifier` and carries 12 `legal_owners` flags |
 | 1012 | schema 3000 with `CIRCLE` (31), `PLANE` (50), `CYLINDER` (51), `CONE` (52), and `TORUS` (54) omitting `x_axis`; `SPHERE` (53) omitting `axis` and `x_axis`; `INTERSECTION` (38) omitting `chart` (10 fields); and `ATTRIB_DEF` (80) carrying `node_id` and `type_id` without `next` or `identifier` (12 `legal_owners` flags) |
+
+For transfer through the shared base-11004 fixed-record layout, framed transmit
+streams declaring schemas `1012`, `3000`, `4035`, `4039`, `5054`, and `5059`
+map each differing node type by field name into its base-11004 field list:
+absent pointers become null, absent tolerances become the null real, absent
+`CHART.base_scale` becomes `1.0`, absent `BODY.nom_geom_state` and
+`LIST.notransmit` become `0`, integer `BODY.{state,body_type}` narrow to bytes,
+`ATTRIB_DEF.legal_owners` pads with false flags to 14 entries, absent curve or
+surface `x_axis` fields take an orthonormal axis perpendicular to `normal` or
+`axis` (and absent `SPHERE.axis` takes `(0, 0, 1)`), and curve `tolerance`
+fields are omitted. For `FIN` (17), vertex-loop fins take sense `?`; edge fins follow §5.3
+(`fin.vertex` is the end vertex, `fin.other_fin.vertex` or
+`fin.backward.vertex` is the start vertex, and the sense is relative to the
+curve's common-header sense), deriving `+`/`-` from `LINE` direction or
+`CIRCLE`/`ELLIPSE` cross product where endpoints distinguish the direction, and
+pairing unresolved partners oppositely. Because pre-7007 schemas carry no
+`REGION` (19) records and store `edge` and `vertex` chain heads on `SHELL`
+(13) rather than `BODY` (12), each body with shells receives one synthesized
+base-11004 `REGION` per shell (linked in a chain under `BODY.region` and
+referenced by `SHELL.region`, typed `S` when `BODY.body_type` is `1` and `V`
+otherwise); for each shell with a non-null `face`, its `edge` and `vertex`
+pointers move onto the owning `BODY` and clear to null on `SHELL`.
+
+### 2.4 Schema-34001 and schema-35001 field lists
+
+A direct transmit stream declaring schema `34001` or `35001` uses the schema-30100 field
+lists (§2.1) with these differences:
+
+| Type | Name | Effective fields in wire order |
+| ---: | --- | --- |
+| 12 | BODY | the 36-field list adding `lattice` before `surface` and `boundary_lattice` before `boundary_surface` |
+| 19 | REGION | the schema-30100 REGION list with one pointer inserted between `shell` and `type` (9 fields) |
+| 80 | ATTRIB_DEF | the base-13006 list with 16 `legal_owners` flags |
+
+Every other type keeps its schema-30100 field list.
+
+### 2.5 Schema-12006 and schema-19008 field lists
+
+A direct transmit stream declaring schema `12006` uses the base-11004 field lists
+with `CURVE_DATA` (135) taking the two-field base-13006 list (`self_int`,
+`analytic_form`).
+
+A direct transmit stream declaring schema `19008` uses the base-13006 field lists
+with `BODY` (12) taking the 27-field list that adds `index_map_offset`,
+`index_map`, `node_id_index_map`, and `schema_embedding_map` after `vertex`
+(without `mesh`, `polyline`, `boundary_mesh`, `boundary_polyline`, `child`,
+`lowest_node_id`, or `mesh_offset_data`), and `LIST` (70) and
+`POINTER_LIS_BLOCK` (74) taking their schema-30100 lists (§2.1).
 
 ## 3. Host stream extraction
 
@@ -266,7 +314,10 @@ A node states these tokens in the binary order of §2:
 | `i`, `v`, `h`, `b` | The component reals in order. A null token in place of a vector states a vector whose three reals are the null real. |
 
 A real token holds at most 16 significant digits. It reads as the binary64
-value nearest to its decimal value. When the header declares a nonzero
+value nearest to its decimal value. Writers running under a decimal-comma locale
+can emit a single `,` in place of `.` in a real token; the reader normalizes it
+and records the assumption. Integers, indices, and counts never use `,`. When
+the header declares a nonzero
 `user_fields` count, each non-terminator node is followed by that many decimal
 integer words. The terminator is the node type `1` and the null index `0`.
 
@@ -1245,7 +1296,7 @@ belong to the type-38 node of the replayed state that holds the image (§4.2
 "Main-line replay"). Physical order alone does not identify a state; the paired
 partition supplies the current image.
 
-The chart/start-term/end-term witness slots `ref[2:5]` are either all null reference `1` (no chart or terminators), or a non-null chart reference `ref[2] > 1` with optional start/end term-use references `ref[3..=4] >= 1`. A closed chart may store null term-use references for both ends. An open chart that leaves either term-use reference null recovers that end from a unique matching carrying EDGE whose endpoints agree with the chart endpoints within the chart allowance, or keeps the chart endpoint as an assumed limit loss when the host permits it. Type-38 common-header `attributes` is null reference `1`. Deltas type-38 pointer fields carry binary status bytes (`00` or `01`); the status is separate from the reference identity.
+The chart/start-term/end-term witness slots `ref[2:5]` carry a chart reference (null `1` or non-null `> 1`) and optional start/end term-use references (`>= 1`), with at least one non-null support in `ref[0..2]`. Pre-11004 schema `1012` omits `chart` (normalized to null `1`) and schema `4039` may also store a null `chart` with non-null term-use references. A closed chart may store null term-use references for both ends. An open chart that leaves either term-use reference null recovers that end from a unique matching carrying EDGE whose endpoints agree with the chart endpoints within the chart allowance, or keeps the chart endpoint as an assumed limit loss when the host permits it. Type-38 common-header `attributes` is null reference `1`. Deltas type-38 pointer fields carry binary status bytes (`00` or `01`); the status is separate from the reference identity.
 
 A topology-referenced record with a non-null chart reference that does not resolve remains a typed unresolved intersection only when at least one serialized support resolves as a surface and its endpoint relation is independently witnessed by both term-use records or by one unique edge-endpoint pair. The all-null witness form remains a typed construction when a serialized support resolves. A type marker with no resolved support, or with a non-null unresolved chart and no endpoint relation, is not an intersection construction.
 
@@ -1602,8 +1653,12 @@ or reverses in that margin; the FACE span includes its edge stations, and a
 contact fixed inside that span keeps its section.
 The cache runs along the spine in `u`, which is the spine parameter `t`, and across
 each section in `v`, from the contact on the first serialized support at
-`v = 0` to the contact on the second at `v = 1`. At each `t`, its rails are the two contacts of the
-section at that `t`. Where `∂u × ∂v` points toward the ball centre, the cache states a
+`v = 0` to the contact on the second at `v = 1`. The `v` of a stored pcurve on the blend is the `s` of
+the canal law, which can start at the contact on the second serialized support. A FIN that states an
+interval on its pcurve (§6.4) gives the direction: where at least one such interval runs from the start
+to the end of its FIN only on the section taken the other way, and none only on the section as solved,
+the cache is reflected in `v`, and the construction lists its supports in the other order. At each `t`,
+its rails are the two contacts of the section at that `t`. Where `∂u × ∂v` points toward the ball centre, the cache states a
 reversed normal, so that its oriented normal points away from the centre. Its fit
 tolerance covers its largest distance from the FACE vertices, and a cache fitted
 at the linear resolution `1e-8` m states the solved surface at that resolution. A cache
@@ -1973,3 +2028,8 @@ The declaration of this class has the `type_id` 8001, the action codes
 of code 2. The attributes of one class in a body are a chain through `next_of_type`
 and `previous_of_type`. BODY `attribute_chains` names a LIST (70) whose block names
 the first attribute of each chain.
+
+`SDL/TYSA_NAME` states an entity name. Its declaration has `type_id` 8017 and one
+character field (code 3). In pre-11004 schema `1012`, `ATTRIB_DEF` omits the
+`identifier` pointer, and a declaration with `type_id` 8017 and one code-3 field
+still names `SDL/TYSA_NAME`.

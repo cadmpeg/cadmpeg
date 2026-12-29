@@ -331,3 +331,32 @@ fn a_derived_result_whose_state_does_not_decode_or_passed_its_cap_stays_native_w
         assert_eq!(codes, vec![loss.clone()]);
     }
 }
+
+#[test]
+fn plain_base_without_final_body_emits_loss_when_not_introduced() {
+    let states = Fixed {
+        introduces: false,
+        outcome: |_| StateModel::Unavailable,
+        model: CadIr::empty(),
+    };
+    let (transferred, codes) = project_without_final_body(&states);
+    assert_eq!(transferred, 0);
+    assert_eq!(codes, vec![state_loss(); 2]);
+}
+
+#[test]
+fn plain_base_with_absent_source_body_emits_loss() {
+    let (mut design, base) = fixtures();
+    // Point slot-0 source wrapper to a non-existent qualified record so SourceBody::Absent fires.
+    design[2].1
+        [crate::layout::pm_dc_content_header::LEN..crate::layout::pm_dc_content_header::LEN + 4]
+        .copy_from_slice(&0x8000_00ff_u32.to_le_bytes());
+    let states = Fixed {
+        introduces: false,
+        outcome: |_| StateModel::Unavailable,
+        model: CadIr::empty(),
+    };
+    let (transferred, codes) = project_records_without_final_body((design, base), &states);
+    assert_eq!(transferred, 0);
+    assert_eq!(codes, vec![state_loss(); 2]);
+}

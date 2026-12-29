@@ -177,6 +177,11 @@ cadmpeg_ir::loss_codes! {
     /// name, or a Type 406 Form 15 cannot encode it.
     WriterFaceNameNotRepresented => "writer.face-name-not-represented",
     CsgSolidUnsynthesized => "csg.solid-unsynthesized",
+    WriterAnnotationOmitted => "writer.annotation-omitted",
+    WriterAnnotationFieldNotRepresented => "writer.annotation-field-not-represented",
+    WriterDimensionOmitted => "writer.dimension-omitted",
+    WriterAnnotationTextNotRepresented => "writer.annotation-text-not-represented",
+    WriterPmiMeaningNotRepresented => "writer.pmi-meaning-not-represented",
     }
 }
 
@@ -296,6 +301,11 @@ impl IgesLossCode {
             | Self::ProjectionInvalid
             | Self::FaceNameAmbiguous
             | Self::WriterFaceNameNotRepresented => Severity::Warning,
+            Self::WriterAnnotationOmitted => Severity::Warning,
+            Self::WriterAnnotationFieldNotRepresented => Severity::Warning,
+            Self::WriterDimensionOmitted => Severity::Warning,
+            Self::WriterAnnotationTextNotRepresented => Severity::Warning,
+            Self::WriterPmiMeaningNotRepresented => Severity::Warning,
             Self::WriterFaceOmitted | Self::WriterBodyOmitted | Self::WriterOccurrenceOmitted => {
                 Severity::Error
             }
@@ -304,6 +314,11 @@ impl IgesLossCode {
 
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
+            Self::WriterAnnotationOmitted
+            | Self::WriterAnnotationFieldNotRepresented
+            | Self::WriterDimensionOmitted
+            | Self::WriterAnnotationTextNotRepresented
+            | Self::WriterPmiMeaningNotRepresented => LossTaxonomy::MetadataNotTransferred,
             Self::WriterSupportEdgeNotRepresented
             | Self::WriterFaceOmitted
             | Self::WriterBodyOmitted
@@ -591,6 +606,11 @@ mod tests {
                 "presentation.face-name-ambiguous",
                 "writer.face-name-not-represented",
                 "csg.solid-unsynthesized",
+                "writer.annotation-omitted",
+                "writer.annotation-field-not-represented",
+                "writer.dimension-omitted",
+                "writer.annotation-text-not-represented",
+                "writer.pmi-meaning-not-represented",
             ]
         );
     }

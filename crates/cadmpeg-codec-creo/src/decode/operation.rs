@@ -19,10 +19,7 @@ use cadmpeg_ir::scalar::{
 use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 use cadmpeg_ir::units::Tolerances;
 
-use super::build::units::{
-    scale_finite_point3_checked, scale_length_checked, scale_nonzero_length_checked,
-    scale_positive_length_checked,
-};
+use super::build::units::scale_checked;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Profile {
@@ -139,11 +136,17 @@ pub(super) struct RevolutionAxis {
     pub(super) direction: NonzeroVector3,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum RevolveAngle {
+    OneSided(PositiveAngle),
+    Symmetric(PositiveAngle),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Revolve {
     pub(super) profile: Profile,
     pub(super) axis: Option<RevolutionAxis>,
-    pub(super) angle: Option<PositiveAngle>,
+    pub(super) angle: Option<RevolveAngle>,
     pub(super) effect: Effect,
     pub(super) solid: Option<bool>,
 }
@@ -366,7 +369,7 @@ impl Operation {
         match &mut stored {
             Self::DatumPlane(frame) => {
                 if let Some(placed) = frame {
-                    if scale_finite_point3_checked(&mut placed.origin, scale).is_err() {
+                    if scale_checked(&mut placed.origin, scale).is_err() {
                         *frame = None;
                         dropped.push("datum plane origin");
                     }
@@ -374,7 +377,7 @@ impl Operation {
             }
             Self::CoordinateSystem(frame) | Self::CurveEquation { frame } => {
                 if let Some(placed) = frame {
-                    if scale_finite_point3_checked(&mut placed.origin, scale).is_err() {
+                    if scale_checked(&mut placed.origin, scale).is_err() {
                         *frame = None;
                         dropped.push("frame origin");
                     }
@@ -383,11 +386,11 @@ impl Operation {
             Self::Extrude(extrude) => {
                 let overflowed = match &mut extrude.extent {
                     Some(ExtrudeExtent::OneSided(length) | ExtrudeExtent::Symmetric(length)) => {
-                        scale_nonzero_length_checked(length, scale).is_err()
+                        scale_checked(length, scale).is_err()
                     }
                     Some(ExtrudeExtent::TwoSided { first, second }) => {
-                        scale_nonzero_length_checked(first, scale).is_err()
-                            || scale_nonzero_length_checked(second, scale).is_err()
+                        scale_checked(first, scale).is_err()
+                            || scale_checked(second, scale).is_err()
                     }
                     Some(ExtrudeExtent::ThroughAll) | None => false,
                 };
@@ -398,7 +401,7 @@ impl Operation {
             }
             Self::Wall { thickness, .. } => {
                 if let Some(length) = thickness {
-                    if scale_nonzero_length_checked(length, scale).is_err() {
+                    if scale_checked(length, scale).is_err() {
                         *thickness = None;
                         dropped.push("wall thickness");
                     }
@@ -406,7 +409,7 @@ impl Operation {
             }
             Self::Revolve(revolve) => {
                 if let Some(axis) = &mut revolve.axis {
-                    if scale_finite_point3_checked(&mut axis.origin, scale).is_err() {
+                    if scale_checked(&mut axis.origin, scale).is_err() {
                         revolve.axis = None;
                         dropped.push("revolve axis origin");
                     }
@@ -416,11 +419,9 @@ impl Operation {
                 hole.placements.retain_mut(|placement| {
                     let ok = match placement {
                         HolePlacement::Directed { position, .. } => {
-                            scale_finite_point3_checked(position, scale).is_ok()
+                            scale_checked(position, scale).is_ok()
                         }
-                        HolePlacement::Axis { origin, .. } => {
-                            scale_finite_point3_checked(origin, scale).is_ok()
-                        }
+                        HolePlacement::Axis { origin, .. } => scale_checked(origin, scale).is_ok(),
                     };
                     if !ok {
                         dropped.push("hole placement");
@@ -429,26 +430,26 @@ impl Operation {
                 });
                 if let HoleForm::Counterbore { diameter, depth } = &mut hole.form {
                     if let Some(length) = diameter {
-                        if scale_positive_length_checked(length, scale).is_err() {
+                        if scale_checked(length, scale).is_err() {
                             *diameter = None;
                             dropped.push("counterbore diameter");
                         }
                     }
                     if let Some(length) = depth {
-                        if scale_positive_length_checked(length, scale).is_err() {
+                        if scale_checked(length, scale).is_err() {
                             *depth = None;
                             dropped.push("counterbore depth");
                         }
                     }
                 }
                 if let Some(diameter) = &mut hole.diameter {
-                    if scale_positive_length_checked(diameter, scale).is_err() {
+                    if scale_checked(diameter, scale).is_err() {
                         hole.diameter = None;
                         dropped.push("hole diameter");
                     }
                 }
                 if let Some(depth) = &mut hole.depth {
-                    if scale_nonzero_length_checked(depth, scale).is_err() {
+                    if scale_checked(depth, scale).is_err() {
                         hole.depth = None;
                         dropped.push("hole depth");
                     }
@@ -456,7 +457,7 @@ impl Operation {
             }
             Self::Round(Round { radius, .. }) => {
                 if let Some(length) = radius {
-                    if scale_positive_length_checked(length, scale).is_err() {
+                    if scale_checked(length, scale).is_err() {
                         *radius = None;
                         dropped.push("round radius");
                     }
@@ -464,7 +465,7 @@ impl Operation {
             }
             Self::Chamfer(Chamfer { distance, .. }) => {
                 if let Some(length) = distance {
-                    if scale_positive_length_checked(length, scale).is_err() {
+                    if scale_checked(length, scale).is_err() {
                         *distance = None;
                         dropped.push("chamfer distance");
                     }
@@ -472,7 +473,7 @@ impl Operation {
             }
             Self::Shell { thickness, .. } => {
                 if let Some(length) = thickness {
-                    if scale_positive_length_checked(length, scale).is_err() {
+                    if scale_checked(length, scale).is_err() {
                         *thickness = None;
                         dropped.push("shell thickness");
                     }
@@ -480,7 +481,7 @@ impl Operation {
             }
             Self::Thicken(Thicken { offset, .. }) => {
                 if let Some((length, _)) = offset {
-                    if scale_positive_length_checked(length, scale).is_err() {
+                    if scale_checked(length, scale).is_err() {
                         *offset = None;
                         dropped.push("thicken offset");
                     }
@@ -494,13 +495,12 @@ impl Operation {
                         pitch,
                         ..
                     } => {
-                        scale_finite_point3_checked(origin, scale).is_err()
-                            || scale_positive_length_checked(radius, scale).is_err()
-                            || scale_nonzero_length_checked(pitch, scale).is_err()
+                        scale_checked(origin, scale).is_err()
+                            || scale_checked(radius, scale).is_err()
+                            || scale_checked(pitch, scale).is_err()
                     }
                     HelixAxis::Native { radius, rise } => {
-                        scale_positive_length_checked(radius, scale).is_err()
-                            || scale_length_checked(rise, scale).is_err()
+                        scale_checked(radius, scale).is_err() || scale_checked(rise, scale).is_err()
                     }
                 };
                 if overflowed {

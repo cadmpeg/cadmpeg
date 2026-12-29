@@ -208,10 +208,18 @@ struct SurfacePairIter<'a> {
     j: usize,
 }
 
+fn is_evaluable_surface(surface: &SurfaceGeometry) -> bool {
+    surface
+        .solved()
+        .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
+}
+
 impl<'a> SurfacePairIter<'a> {
     fn new(embedded: Option<&'a CachelessCurveSupports>, adj: &'a [&'a SurfaceGeometry]) -> Self {
         let embedded = embedded.and_then(|emb| match [&emb.surfaces[0], &emb.surfaces[1]] {
-            [Some(s0), Some(s1)] => Some([s0, s1]),
+            [Some(s0), Some(s1)] if is_evaluable_surface(s0) && is_evaluable_surface(s1) => {
+                Some([s0, s1])
+            }
             _ => None,
         });
         Self {
@@ -286,6 +294,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
         .adjacent_surfaces
         .iter()
         .filter_map(|&si| surface_lookup(si))
+        .filter(|surface| is_evaluable_surface(surface))
         .collect();
     let pairs = SurfacePairIter::new(embedded, &adj_surfaces);
 
@@ -311,7 +320,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
                     if negate {
                         curve.reverse_parameterization();
                     }
-                    if verify_candidate(ctx, &curve, uses, &[], primary.tolerance)? {
+                    if verify_candidate(ctx, &curve, uses, &[], [primary.tolerance; 2])? {
                         return Ok(Some(RecoveredCurve::exact((curve, WayRound::Stated))));
                     }
                 }
@@ -329,7 +338,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
 
     for [s0, s1] in pairs.clone() {
         if let Some(found) = exact_analytic_ssi(s0, s1, span, mid_hint) {
-            if verify_candidate(ctx, &found.0, uses, &[s0, s1], primary.tolerance)? {
+            if verify_candidate(ctx, &found.0, uses, &[s0, s1], [primary.tolerance; 2])? {
                 return Ok(Some(RecoveredCurve::exact(found)));
             }
         }
@@ -346,7 +355,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
                     &curve,
                     uses,
                     first_pair.as_ref().map_or(&[][..], |p| &p[..]),
-                    primary.tolerance.max(residual),
+                    [primary.tolerance, primary.tolerance.max(residual)],
                 )? {
                     return Ok(Some(RecoveredCurve {
                         curve,
@@ -367,7 +376,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
                 &curve,
                 uses,
                 &[s0, s1],
-                primary.tolerance.max(residual),
+                [primary.tolerance, primary.tolerance.max(residual)],
             )? {
                 return Ok(Some(RecoveredCurve {
                     curve,
@@ -810,7 +819,9 @@ fn fit_from_pcurve(
         let off = farthest_support_distance(ctx, pt, supports)?;
         Ok(aside.zip(off).map(|(aside, off)| aside.max(off)))
     })?;
-    Ok(residuals.map(|errors| (curve, worst(&errors))))
+    Ok(residuals
+        .map(|errors| (curve, worst(&errors)))
+        .filter(|(_, residual)| residual.is_finite()))
 }
 
 fn worst(residuals: &[f64]) -> f64 {
@@ -1164,7 +1175,7 @@ fn verify_candidate(
     curve: &NurbsCurve,
     uses: &[EdgeUseContext],
     surfaces: &[&SurfaceGeometry],
-    tol: f64,
+    [endpoint_tol, support_tol]: [f64; 2],
 ) -> Result<bool, CodecError> {
     let mut reversed = curve.clone();
     reversed.reverse_parameterization();
@@ -1185,7 +1196,7 @@ fn verify_candidate(
         let (Some(at_start), Some(at_end)) = (eval_pt(range[0])?, eval_pt(range[1])?) else {
             return Ok(false);
         };
-        if at_start.distance(start) > tol || at_end.distance(end) > tol {
+        if at_start.distance(start) > endpoint_tol || at_end.distance(end) > endpoint_tol {
             return Ok(false);
         }
         if !surfaces.is_empty() {
@@ -1198,7 +1209,7 @@ fn verify_candidate(
                     let Some(d) = point_surface_distance(ctx, mid, surf)? else {
                         return Ok(false);
                     };
-                    if d > tol {
+                    if d > support_tol {
                         return Ok(false);
                     }
                 }
@@ -1632,6 +1643,135 @@ mod tests {
     }
 
     #[test]
+    fn a_pcurve_fit_with_a_large_residual_is_kept_but_does_not_widen_endpoint_checks() {
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::FinitePoint2;
+
+        let cyl_solved = SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        );
+        let cyl = SurfaceGeometry::Solved(cyl_solved.clone());
+        let pcurve = PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 0.5, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.5, 50.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+                ],
+            },
+            false,
+        )
+        .expect("a polyline pcurve with a sharp corner");
+        let (kept, rejected) = with_context(|ctx| {
+            let start = cadmpeg_ir::eval::decode::surface_point(ctx, &cyl_solved, 0.0, 0.0)
+                .unwrap()
+                .get();
+            let end = cadmpeg_ir::eval::decode::surface_point(ctx, &cyl_solved, 1.0, 0.0)
+                .unwrap()
+                .get();
+            let primary = EdgeUseContext {
+                start: Some(start),
+                end: Some(end),
+                raw_range: Some([0.0, 1.0]),
+                sense: Sense::Forward,
+                tolerance: 1.0e-3,
+                adjacent_surfaces: vec![1],
+                coedge_pcurves: vec![(1, pcurve)],
+            };
+            let kept = recover_cacheless_intcurve(
+                ctx,
+                false,
+                None,
+                |id| (id == 1).then_some(&cyl),
+                std::slice::from_ref(&primary),
+            )
+            .unwrap();
+            let mismatched_use = EdgeUseContext {
+                start: Some(Point3::new(start.x, start.y, start.z + 0.1)),
+                end: Some(end),
+                raw_range: Some([0.0, 1.0]),
+                sense: Sense::Forward,
+                tolerance: 1.0e-3,
+                adjacent_surfaces: Vec::new(),
+                coedge_pcurves: Vec::new(),
+            };
+            let rejected = recover_cacheless_intcurve(
+                ctx,
+                false,
+                None,
+                |id| (id == 1).then_some(&cyl),
+                &[primary, mismatched_use],
+            )
+            .unwrap();
+            (kept, rejected)
+        });
+        let kept = kept.expect("a fitted curve with exact endpoints is kept with its residual");
+        let residual = kept.max_residual.expect("residual reported in loss");
+        assert!(residual > 0.1, "expected large residual, got {residual}");
+        assert!(
+            rejected.is_none(),
+            "endpoint check must use primary.tolerance instead of widening to residual {residual}"
+        );
+    }
+
+    #[test]
+    fn point_surface_distance_finds_true_foot_on_tightly_folded_surface() {
+        use super::point_surface_distance;
+
+        let u_count = 33usize;
+        let mut u_knots = vec![0.0; 4];
+        for i in 1..=(u_count - 4) {
+            u_knots.push(
+                f64::from(u32::try_from(i).unwrap())
+                    / f64::from(u32::try_from(u_count - 3).unwrap()),
+            );
+        }
+        u_knots.extend([1.0; 4]);
+        let u_axis = NurbsSurfaceAxis::new(3, u_knots, false);
+        let v_axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let denom = f64::from(u32::try_from(u_count - 1).unwrap());
+        let rows: Vec<Vec<Point3>> = (0..u_count)
+            .map(|i| {
+                let u = f64::from(u32::try_from(i).unwrap()) / denom;
+                let x = 100.0 * u;
+                let z = 20.0 * (TAU * 8.0 * u).sin();
+                vec![Point3::new(x, -10.0, z), Point3::new(x, 10.0, z)]
+            })
+            .collect();
+        let nurbs =
+            NurbsSurface::new(u_axis, v_axis, NurbsPoleGrid::Polynomial { rows }, false).unwrap();
+        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs.clone()));
+        let on_peak = with_context(|ctx| {
+            let point = cadmpeg_ir::eval::decode::surface_point(
+                ctx,
+                &SolvedSurfaceGeometry::Nurbs(nurbs),
+                1.0 / 32.0,
+                0.5,
+            )
+            .unwrap()
+            .get();
+            let dist = point_surface_distance(ctx, point, &surface)
+                .unwrap()
+                .expect("distance to folded surface");
+            (point, dist)
+        });
+        assert!(
+            on_peak.1 < 1.0e-3,
+            "point {:?} on the surface reported distance {} mm",
+            on_peak.0,
+            on_peak.1
+        );
+    }
+
+    #[test]
     fn a_coedge_pcurve_recovers_a_reversed_intcurve_on_a_forward_edge() {
         let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
@@ -1682,6 +1822,63 @@ mod tests {
                 .get();
             assert!(p_start.distance(Point3::new(20.0, 0.0, 0.0)) < 1.0e-6);
             assert!(p_end.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-6);
+        });
+    }
+
+    #[test]
+    fn a_coedge_pcurve_recovers_an_intcurve_beside_an_unknown_surface() {
+        let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        let cyl = cylinder(Vector3::new(0.0, 0.0, 1.0), 10.0);
+        // Non-isoline quadratic pcurve on a cylinder so recovery goes through
+        // `fit_from_pcurve` rather than `analytic_surface_isoline_along`.
+        let pcurve = PcurveNurbs::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.5, 5.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 10.0))
+                        .unwrap(),
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        let on_cyl = |u: f64, v: f64| {
+            // `cylinder(axis = +Z)` uses reference `(0, 1, 0)` and `axis × ref = (-1, 0, 0)`.
+            Point3::new(-10.0 * u.sin(), 10.0 * u.cos(), v)
+        };
+        let uses = [EdgeUseContext {
+            start: Some(on_cyl(0.0, 0.0)),
+            end: Some(on_cyl(1.0, 10.0)),
+            raw_range: Some([0.0, 1.0]),
+            sense: Sense::Forward,
+            tolerance: 1.0e-3,
+            adjacent_surfaces: vec![0, 1],
+            coedge_pcurves: vec![(1, pcurve)],
+        }];
+        let lookup = |id| match id {
+            0 => Some(&unknown),
+            1 => Some(&cyl),
+            _ => None,
+        };
+        let recovered = with_context(|ctx| {
+            recover_cacheless_intcurve(ctx, false, None, lookup, &uses)
+                .unwrap()
+                .expect("curved coedge pcurve should still fit beside an unknown adjacent surface")
+        });
+        assert!(recovered.max_residual.is_some());
+        let solved = SolvedCurveGeometry::Nurbs(recovered.curve);
+        with_context(|ctx| {
+            for (t, u, v) in [(0.0, 0.0, 0.0), (0.5, 0.5, 5.0), (1.0, 1.0, 10.0)] {
+                let p = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, t)
+                    .unwrap()
+                    .get();
+                assert!(p.distance(on_cyl(u, v)) < 1.0e-3, "at t={t}: {p:?}");
+            }
         });
     }
 }

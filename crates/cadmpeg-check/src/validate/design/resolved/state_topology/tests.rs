@@ -297,7 +297,7 @@ fn the_findings_of_resolved_states_do_not_depend_on_the_workers() {
     let with = |workers| {
         family_findings(&ir, Check::Design, |ctx, ir, ids, findings| {
             let records = DesignRecords::new(ir);
-            super::super::check_resolved_states(ctx, &records, ids, workers, findings)
+            super::super::check_resolved_states(ctx, &records, ids, None, workers, findings)
         })
     };
     let serial = with(1);

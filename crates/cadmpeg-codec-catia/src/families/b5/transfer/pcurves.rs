@@ -600,6 +600,7 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
             radial_angle,
             reference_radius,
             slant_shift,
+            angular_scale,
             chart_scale,
             ..
         } => {
@@ -609,7 +610,13 @@ fn revolved_isocurve(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<SolvedCur
                 slope: cosine / sine,
                 ratio: 1.0,
             };
-            let height = (first[1] - slant_shift.get()) * chart_scale.get() * sine;
+            let cone_map =
+                ChartMap::cone(1.0, *angular_scale, slant_shift.get(), radial_angle.get());
+            let map = ChartMap {
+                factor: [cone_map.factor[0], cone_map.factor[1] * chart_scale.get()],
+                ..cone_map
+            };
+            let height = map.point(first)[1];
             (RevolvedForm::new(*origin, frame, profile), height, 0.0)
         }
         B5Surface::Torus {
@@ -679,8 +686,6 @@ pub(super) fn cylinder_helix(
         origin,
         frame,
         radius,
-        angular_scale,
-        chart_scale,
         ..
     } = surface
     else {
@@ -708,9 +713,13 @@ pub(super) fn cylinder_helix(
         if !forward_error.is_finite() || forward_error > POINT_TOLERANCE {
             return None;
         }
-        let angles = endpoints.map(|point| point[0] / angular_scale.get());
+        let mapped = endpoints.map(|point| neutral_pcurve_point(point, surface, None));
+        let [Some(start_uv), Some(end_uv)] = mapped else {
+            return None;
+        };
+        let angles = [start_uv.u, end_uv.u];
         let delta_angle = angles[1] - angles[0];
-        let heights = endpoints.map(|point| point[1] * chart_scale.get());
+        let heights = [start_uv.v, end_uv.v];
         let delta_height = heights[1] - heights[0];
         if !crate::math::is_helical(radius, delta_angle, delta_height) {
             return None;

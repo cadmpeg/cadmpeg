@@ -651,6 +651,9 @@ pub(in crate::native) struct OmRecords {
     pub(super) configurations: Vec<Configuration>,
     pub(super) arrangements_refusal: Option<&'static str>,
     pub(super) part_attributes: Vec<PartAttribute>,
+    pub(super) part_attributes_refusal: Option<&'static str>,
+    pub(super) part_attributes_assumptions: Vec<&'static str>,
+    pub(super) part_attributes_skipped: Vec<String>,
     pub(super) configuration_attribute_uses: Vec<ConfigurationAttributeUse>,
     pub(super) external_references: Vec<ExternalReference>,
     pub(super) external_reference_records: Vec<ExternalReferenceRecord>,
@@ -661,6 +664,7 @@ pub(in crate::native) struct OmRecords {
     pub(super) external_reference_record_children: Vec<ExternalReferenceRecordChild>,
     pub(super) material_texture_assets: Vec<MaterialTextureAsset>,
     pub(super) material_texture_catalog_entries: Vec<MaterialTextureCatalogEntry>,
+    pub(super) material_texture_catalog_refusal: Option<&'static str>,
     pub(super) persistent_handles: Vec<PersistentHandle>,
 }
 
@@ -716,7 +720,7 @@ pub(crate) fn extract_segment_lineage(
     let operands = feature_operation_body_operands(
         &members,
         &body_reference_occurrences,
-        &OperationStores::new(&inputs),
+        &OperationStores::new(&inputs, &blocks),
         &blocks,
         &bindings,
     );
@@ -809,7 +813,7 @@ impl NativeModel {
             Some(lineage) => lineage,
             None => extract_segment_lineage(ctx, container, streams)?,
         };
-        let operation_stores = OperationStores::new(&feature_input_blocks);
+        let operation_stores = OperationStores::new(&feature_input_blocks, &data_blocks);
         let segment_index_rows = segment_index_rows(ctx, container)?;
         let om_index = super::om::OmLinkIndex::new(container)?;
         let segment_stream_links = segment_stream_links(ctx, container, streams)?;
@@ -904,7 +908,7 @@ impl NativeModel {
             feature_unlabeled_operation_records(ctx, container)?;
         let feature_unlabeled_operation_body_writes =
             feature_unlabeled_operation_body_writes(ctx, container)?;
-        let feature_operation_body_writes = feature_operation_body_writes(container)?;
+        let feature_operation_body_writes = feature_operation_body_writes(ctx, container)?;
         let feature_operation_body_image_segment_uses = feature_operation_body_image_segment_uses(
             &feature_operation_body_writes,
             &segment_body_bindings,
@@ -1254,7 +1258,6 @@ impl NativeModel {
             &feature_draft_construction_references,
         )?;
         let feature_draft_construction_binary64_lanes = feature_draft_construction_binary64_lanes(
-            ctx,
             container,
             &feature_draft_construction_graph_payloads,
         )?;
@@ -1357,10 +1360,8 @@ impl NativeModel {
             &feature_input_blocks,
             &feature_sketch_references,
         );
-        let feature_sketch_construction_inputs = feature_sketch_construction_inputs(
-            &feature_sketch_records,
-            &feature_sketch_references,
-        )?;
+        let feature_sketch_construction_inputs =
+            feature_sketch_construction_inputs(&feature_sketch_records, &feature_sketch_references);
         let feature_sketch_construction_payloads =
             feature_sketch_construction_payloads(container, &feature_sketch_construction_inputs)?;
         let feature_sketch_payload_coordinate_pairs = feature_sketch_payload_coordinate_pairs(
@@ -1497,7 +1498,15 @@ impl NativeModel {
             Ok(configurations) => (configurations, None),
             Err(refusal) => (Vec::new(), Some(refusal)),
         };
-        let part_attributes = part_attributes(ctx, container)?;
+        let (
+            part_attributes,
+            part_attributes_refusal,
+            part_attributes_assumptions,
+            part_attributes_skipped,
+        ) = match part_attributes(ctx, container)? {
+            Ok(parsed) => (parsed.attributes, None, parsed.assumptions, parsed.skipped),
+            Err(refusal) => (Vec::new(), Some(refusal), Vec::new(), Vec::new()),
+        };
         let configuration_attribute_uses =
             configuration_attribute_uses(&configurations, &part_attributes);
         let external_references = external_references(container)?;
@@ -1518,8 +1527,11 @@ impl NativeModel {
             &external_reference_record_string_uses,
         );
         let material_texture_assets = material_texture_assets(container)?;
-        let material_texture_catalog_entries =
-            material_texture_catalog_entries(ctx, container, &material_texture_assets)?;
+        let (material_texture_catalog_entries, material_texture_catalog_refusal) =
+            match material_texture_catalog_entries(ctx, container, &material_texture_assets)? {
+                Ok(entries) => (entries, None),
+                Err(refusal) => (Vec::new(), Some(refusal)),
+            };
         let persistent_handles = persistent_handles(
             &object_references,
             &data_block_control_references,
@@ -1829,6 +1841,9 @@ impl NativeModel {
                 configurations,
                 arrangements_refusal,
                 part_attributes,
+                part_attributes_refusal,
+                part_attributes_assumptions,
+                part_attributes_skipped,
                 configuration_attribute_uses,
                 external_references,
                 external_reference_records,
@@ -1839,6 +1854,7 @@ impl NativeModel {
                 external_reference_record_children,
                 material_texture_assets,
                 material_texture_catalog_entries,
+                material_texture_catalog_refusal,
                 persistent_handles,
             },
         })

@@ -44,10 +44,11 @@ pub(super) fn curve_points<'a>(
 }
 
 /// The description of a point that several entities hold alike, and the ids
-/// of the entities that it names.
+/// of the curve and its candidate point entities.
 #[derive(Debug, Clone)]
 pub(in crate::design_v11) struct AmbiguousText {
-    pub(in crate::design_v11) names: Vec<String>,
+    pub(in crate::design_v11) curve: String,
+    pub(in crate::design_v11) candidates: Vec<String>,
     pub(in crate::design_v11) text: String,
 }
 
@@ -64,9 +65,7 @@ fn ambiguous_text(at: &AmbiguousPoint<'_>) -> AmbiguousText {
             at.curve,
             candidates.join(", ")
         ),
-        names: std::iter::once(at.curve.as_str())
-            .chain(candidates)
-            .map(str::to_owned)
-            .collect(),
+        curve: at.curve.as_str().to_owned(),
+        candidates: candidates.into_iter().map(str::to_owned).collect(),
     }
 }

@@ -83,10 +83,27 @@ pub(crate) struct ElementSpan {
     pub(crate) end: usize,
 }
 
-pub(crate) fn dimensions(payload: &[u8]) -> Vec<ModelDimension> {
-    array_elements(payload)
-        .map(|elements| elements.into_iter().filter_map(|(_, row)| row).collect())
-        .unwrap_or_default()
+pub(crate) fn dimensions_with_losses(
+    payload: &[u8],
+    base: usize,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Vec<ModelDimension> {
+    let mut fields = find_iter(payload, DIM_ARRAY_FIELD);
+    let (Some(field), None) = (fields.next(), fields.next()) else {
+        return Vec::new();
+    };
+    match slots_with_error(payload, field) {
+        Ok(elements) => elements.into_iter().filter_map(|(_, row)| row).collect(),
+        Err(slot) => {
+            losses.push(
+                crate::loss::CreoLossCode::DimensionTableUnread.note(format!(
+                    "dim_array at byte {} stopped at slot {slot}; its rows are withheld",
+                    base + field
+                )),
+            );
+            Vec::new()
+        }
+    }
 }
 
 pub(crate) fn element_spans(payload: &[u8]) -> Option<Vec<ElementSpan>> {
@@ -98,7 +115,7 @@ fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimens
     let (Some(field), None) = (fields.next(), fields.next()) else {
         return None;
     };
-    slots(payload, field)
+    slots_with_error(payload, field).ok()
 }
 
 pub(crate) fn round_radius(dimensions: &[ModelDimension], feature_id: u32) -> RoundDimensionRadius {
@@ -154,39 +171,54 @@ fn sole_owned_dimension(
     PositiveReal::new(row.value?)
 }
 
-fn slots(payload: &[u8], field: usize) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
+#[cfg(test)]
+pub(crate) fn dimensions(payload: &[u8]) -> Vec<ModelDimension> {
+    array_elements(payload)
+        .map(|elements| elements.into_iter().filter_map(|(_, row)| row).collect())
+        .unwrap_or_default()
+}
+
+fn slots_with_error(
+    payload: &[u8],
+    field: usize,
+) -> Result<Vec<(ElementSpan, Option<ModelDimension>)>, usize> {
     let mut view = View::over_retained(payload);
-    view.seek(field.checked_add(DIM_ARRAY_FIELD.len())?)?;
-    optional_token(&mut view)?;
-    let count = array_header(&mut view, complete_compact).ok()?.count.get();
+    view.seek(field.checked_add(DIM_ARRAY_FIELD.len()).ok_or(0_usize)?)
+        .ok_or(0_usize)?;
+    optional_token(&mut view).ok_or(0_usize)?;
+    let count = array_header(&mut view, complete_compact)
+        .map_err(|_| 0_usize)?
+        .count
+        .get();
     let mut elements = Vec::new();
     let mut layout = None;
     for slot in 0..count {
         while view.unread().first() == Some(&CLASS_REFERENCE) {
-            view.skip(1)?;
-            complete_compact(&mut view)?;
+            view.skip(1).ok_or(slot)?;
+            complete_compact(&mut view).ok_or(slot)?;
         }
         let start = view.position();
-        match *view.unread().first()? {
-            NULL_ELEMENT => view.skip(1)?,
+        match *view.unread().first().ok_or(slot)? {
+            NULL_ELEMENT => view.skip(1).ok_or(slot)?,
             COMPOUND_OPEN => match layout {
                 None => {
-                    let (row, prototype_layout, end) = prototype(payload, &mut view, slot)?;
+                    let (row, prototype_layout, end) =
+                        prototype(payload, &mut view, slot).ok_or(slot)?;
                     elements.push((ElementSpan { slot, start, end }, Some(row)));
                     layout = Some(prototype_layout);
                 }
                 Some(layout) => {
-                    let last = slot.checked_add(1)? == count;
-                    let mut fields = later_element(payload, &mut view, slot, last)?;
+                    let last = slot.checked_add(1).ok_or(slot)? == count;
+                    let mut fields = later_element(payload, &mut view, slot, last).ok_or(slot)?;
                     let end = fields.window().len();
                     let row = positional_fields(&mut fields, layout);
                     elements.push((ElementSpan { slot, start, end }, row));
                 }
             },
-            _ => return None,
+            _ => return Err(slot),
         }
     }
-    Some(elements)
+    Ok(elements)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -332,10 +364,10 @@ fn attribute_values(view: &mut View<'_>, count: usize) -> Option<()> {
             view.skip(1)?;
         }
         match view.unread().first()? {
-            0x00..=0xbf => {
-                complete_compact(view)?;
+            0x00..=0xdf => {
+                let (_, next) = crate::psb::packed_compact_int(view.window(), view.position())?;
+                view.seek(next)?;
             }
-            0xc0..=0xdf => view.skip(3)?,
             0xeb => view.skip(5)?,
             0xe4 => view.skip(1)?,
             _ => return None,

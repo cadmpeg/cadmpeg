@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whether the stored geometry of a sketch has a relation between its own entities.
 
+use std::f64::consts::{PI, TAU};
+
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchRelation, SketchSpace};
-use cadmpeg_ir::design::sketch_measure::Shape;
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
@@ -25,10 +27,14 @@ const STEPS: u32 = 48;
 
 type Vector = [f64; 3];
 
-/// Whether the geometry of the sketch has `statement`, whose operands are all entities of the
-/// sketch where `own`. An operand outside the sketch has no stored geometry, and leaves what its
-/// relation states undecided.
-pub(super) fn agrees(context: &Context<'_>, statement: &Statement<Planar>, own: bool) -> bool {
+/// How the geometry of the sketch has `statement`, whose operands are all entities of the sketch
+/// where `own`. An operand outside the sketch has no stored geometry, and leaves what its relation
+/// states undecided. `None` where the geometry does not have it.
+pub(super) fn agrees(
+    context: &Context<'_>,
+    statement: &Statement<Planar>,
+    own: bool,
+) -> Option<Reach> {
     let stored = |operand: &Operand<Planar>| match operand {
         Operand::Entity(entity) => curve(context, entity),
         Operand::Frame(_) | Operand::Model(_) => None,
@@ -38,42 +44,72 @@ pub(super) fn agrees(context: &Context<'_>, statement: &Statement<Planar>, own: 
     holds(statement, own, shape, track)
 }
 
-/// Whether the relations of `statement` hold between the geometry that `shape` and `track` give.
+/// Where the curves of a relation have it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Reach {
+    /// On the curves. A line and a circle run on past their ends.
+    Within,
+    /// On the ellipse of an elliptical arc, past the ends of the arc, as stored rows of a point and
+    /// of a tangent line can stand.
+    Past,
+}
+
+/// How the relations of `statement` hold between the geometry that `shape` and `track` give.
 pub(super) fn holds<S: SketchSpace>(
     statement: &Statement<S>,
     own: bool,
     shape: impl Fn(&Operand<S>) -> Option<Shape>,
     track: impl Fn(&Operand<S>) -> Option<Track>,
-) -> bool {
+) -> Option<Reach> {
     let Statement::Relations(first, further) = statement else {
-        return true;
+        return Some(Reach::Within);
     };
     let further = further.iter().map(|(_, relation)| relation);
-    std::iter::once(first).chain(further).all(|relation| {
-        if let Some(residual) = relation.residual(&shape, None, &Tolerances::default()) {
-            return residual.holds();
-        }
+    let reaches = std::iter::once(first).chain(further).map(|relation| {
         let tracks = |a, b| Some((track(a)?, track(b)?));
+        let within = |holds: bool| holds.then_some(Reach::Within);
+        let measured = relation.residual(&shape, None, &Tolerances::default());
+        // The measure of a tangency knows no ends, and one past the arc of an ellipse is assumed.
+        let tangent = match relation {
+            SketchRelation::Tangent { a, b, .. } => tracks(a, b),
+            _ => None,
+        };
+        if let Some((a, b)) = tangent.filter(|(a, b)| a.is_ellipse() || b.is_ellipse()) {
+            if measured.is_some_and(Residual::holds) {
+                let within = a.faces(&b) && b.faces(&a);
+                return Some(if within { Reach::Within } else { Reach::Past });
+            }
+            return within(a.touches(&b, false)).or_else(|| {
+                let past = !a.is_spline() && !b.is_spline();
+                let past = past && a.whole().touches(&b.whole(), false);
+                past.then_some(Reach::Past)
+            });
+        }
+        if let Some(residual) = measured {
+            return within(residual.holds());
+        }
         match relation {
-            _ if !own => true,
-            SketchRelation::Fixed { .. } => true,
+            _ if !own => Some(Reach::Within),
+            SketchRelation::Fixed { .. } => Some(Reach::Within),
             SketchRelation::Tangent { a, b, .. } => {
-                tracks(a, b).is_some_and(|(a, b)| a.touches(&b, false))
+                tracks(a, b).and_then(|(a, b)| within(a.touches(&b, false)))
             }
             SketchRelation::Curvature { a, b, .. } => {
-                tracks(a, b).is_some_and(|(a, b)| a.touches(&b, true))
+                tracks(a, b).and_then(|(a, b)| within(a.touches(&b, true)))
             }
-            SketchRelation::Coincident { a, b } => tracks(a, b).is_some_and(|(a, b)| a.meets(&b)),
+            SketchRelation::Coincident { a, b } => tracks(a, b).and_then(|(a, b)| a.meets(&b)),
             // No rule decides whether the geometry has the relation.
-            _ => false,
+            _ => None,
         }
-    })
+    });
+    let reaches = reaches.collect::<Option<Vec<_>>>()?;
+    reaches.into_iter().max()
 }
 
 /// The geometry of a sketch entity: a point, or a curve with the parameters of its ends. A line and
 /// a circle run on past their ends.
 #[derive(Debug, Clone)]
-pub(super) struct Track {
+pub(in crate::design_v11) struct Track {
     form: Form,
     ends: Option<[f64; 2]>,
 }
@@ -203,7 +239,7 @@ impl Track {
         })
     }
 
-    fn of_planar(curve: &PlanarCurve) -> Option<Self> {
+    pub(in crate::design_v11) fn of_planar(curve: &PlanarCurve) -> Option<Self> {
         let flat = |point: &FinitePoint2| {
             let point = point.get();
             [point.u, point.v, 0.0]
@@ -304,7 +340,7 @@ impl Track {
     }
 
     /// The curve without the ends of its arc. A spline has none past its ends.
-    fn whole(&self) -> Self {
+    pub(in crate::design_v11) fn whole(&self) -> Self {
         let closed = matches!(self.form, Form::Ellipse { .. });
         Self {
             form: self.form.clone(),
@@ -314,7 +350,7 @@ impl Track {
 
     /// The parameter of the place of the curve that is nearest to `point`. A line and a circle run
     /// on past their ends; an ellipse and a spline do not.
-    fn nearest(&self, point: Vector) -> Option<f64> {
+    pub(in crate::design_v11) fn nearest(&self, point: Vector) -> Option<f64> {
         match &self.form {
             Form::Point(_) => None,
             Form::Line { through, along } => Some(dot(combine(point, -1.0, *through), *along)),
@@ -335,9 +371,17 @@ impl Track {
         }
     }
 
-    /// Whether one of the two is a point that lies on the other. A stored relation can hold a point
-    /// on an ellipse past the ends of its arc, as on a circle.
-    fn meets(&self, other: &Self) -> bool {
+    fn is_spline(&self) -> bool {
+        matches!(self.form, Form::Spline(_))
+    }
+
+    fn is_ellipse(&self) -> bool {
+        matches!(self.form, Form::Ellipse { .. }) && self.radius().is_none()
+    }
+
+    /// Whether one of the two is a point that lies on the other, or on the ellipse of the other past
+    /// the ends of its arc.
+    fn meets(&self, other: &Self) -> Option<Reach> {
         let gap = Tolerances::default().linear.get();
         let on = |point: &Self, curve: &Self| {
             let Form::Point(point) = point.form else {
@@ -347,7 +391,50 @@ impl Track {
             let place = nearest.and_then(|parameter| curve.place(parameter));
             place.is_some_and(|place| apart(place, point) <= gap)
         };
-        on(self, &other.whole()) || on(other, &self.whole())
+        if on(self, other) || on(other, self) {
+            Some(Reach::Within)
+        } else {
+            let past = on(self, &other.whole()) || on(other, &self.whole());
+            past.then_some(Reach::Past)
+        }
+    }
+
+    /// The least and the greatest coordinate along `direction` between the parameters `ends`.
+    pub(in crate::design_v11) fn extent(
+        &self,
+        ends: [f64; 2],
+        direction: Vector,
+    ) -> Option<[f64; 2]> {
+        let along = |parameter: f64| Some(dot(self.place(parameter)?, direction));
+        let turns = match &self.form {
+            Form::Point(_) => return None,
+            Form::Line { .. } => Vec::new(),
+            Form::Ellipse { axes, .. } => {
+                let [x, y] = axes.map(|axis| dot(axis, direction));
+                let peak = y.atan2(x);
+                let held = |angle: &f64| (angle - ends[0]).rem_euclid(TAU) <= ends[1] - ends[0];
+                [peak, peak + PI].into_iter().filter(held).collect()
+            }
+            Form::Spline(_) => extrema(along, ends)?,
+        };
+        let values = turns.into_iter().chain(ends).map(along);
+        let values = values.collect::<Option<Vec<_>>>()?.into_iter();
+        let pairs = values.map(|value| [value, value]);
+        pairs.reduce(|[low, high], [a, b]| [low.min(a), high.max(b)])
+    }
+
+    /// The parameters of a piece of the curve from `start` to `end`. Where a closed spline meets
+    /// itself, a piece starts at the low end of the domain and ends at the high end.
+    pub(in crate::design_v11) fn piece(&self, [start, end]: [Vector; 2]) -> Option<[f64; 2]> {
+        let [low, high] = self.domain()?;
+        let gap = Tolerances::default().linear.get();
+        let at = |point: Vector, bound: f64| {
+            if apart(self.place(bound)?, point) <= gap {
+                return Some(bound);
+            }
+            self.nearest(point)
+        };
+        Some([at(start, low)?, at(end, high)?])
     }
 
     fn place(&self, parameter: f64) -> Option<Vector> {
@@ -357,8 +444,34 @@ impl Track {
         }
     }
 
+    /// Whether the place where the whole ellipse is nearest to a tangent `line` is on the arc. A
+    /// curve that is no arc of an ellipse, and one beside another curve than a line, has it.
+    fn faces(&self, line: &Self) -> bool {
+        let (Form::Ellipse { center, axes }, Form::Line { through, along }) =
+            (&self.form, &line.form)
+        else {
+            return true;
+        };
+        let Some([from, to]) = self.ends else {
+            return true;
+        };
+        let across = |vector: Vector| combine(vector, -dot(vector, *along), *along);
+        let legs = axes.map(across);
+        let normal = if length(legs[0]) >= length(legs[1]) {
+            legs[0]
+        } else {
+            legs[1]
+        };
+        let far = dot(across(combine(*through, -1.0, *center)), normal);
+        let away = dot(legs[1], normal).atan2(dot(legs[0], normal));
+        let place = if far < 0.0 { away + PI } else { away };
+        let past = (place - from + WIDEST_TANGENT_SINE).rem_euclid(TAU);
+        past <= to - from + 2.0 * WIDEST_TANGENT_SINE
+    }
+
     /// Whether the two curves have one tangent, and where `bent` one curvature, at an end of one of
-    /// them that lies on the other, or whether a spline touches a line or a circle between its ends.
+    /// them that lies on the other, or whether a spline or an
+    /// ellipse touches a line or a circle between its ends.
     fn touches(&self, other: &Self, bent: bool) -> bool {
         let gap = Tolerances::default().linear.get();
         let one = |a: Frame, b: Frame| {
@@ -374,22 +487,23 @@ impl Track {
                 place.is_some_and(|place| apart(place.at, end.at) <= gap && one(end, place))
             })
         };
-        let inside = |spline: &Self, beside: &Self| {
-            let (Form::Spline(_), Some(ends)) = (&spline.form, spline.ends) else {
+        let inside = |curve: &Self, beside: &Self| {
+            let bends = matches!(curve.form, Form::Spline(_)) || curve.is_ellipse();
+            let Some(ends) = curve.domain().filter(|_| bends) else {
                 return false;
             };
             if !matches!(beside.form, Form::Line { .. }) && beside.radius().is_none() {
                 return false;
             }
             let off = |parameter: f64| {
-                let place = spline.place(parameter)?;
+                let place = curve.place(parameter)?;
                 Some(apart(beside.place(beside.nearest(place)?)?, place))
             };
             let Some(turns) = extrema(off, ends) else {
                 return false;
             };
             turns.into_iter().any(|parameter| {
-                let frame = spline.frame(parameter);
+                let frame = curve.frame(parameter);
                 let near = frame.and_then(|frame| beside.frame(beside.nearest(frame.at)?));
                 let pair = frame.zip(near);
                 pair.is_some_and(|(a, b)| apart(a.at, b.at) <= gap && one(a, b))
@@ -443,6 +557,7 @@ fn narrow(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_ir::math::Point2;
 
     const QUARTER: f64 = std::f64::consts::FRAC_PI_2;
 
@@ -482,6 +597,26 @@ mod tests {
     }
 
     #[test]
+    fn an_extent_holds_the_turns_between_the_ends() {
+        let near = |[a, b]: [f64; 2], [c, d]: [f64; 2]| {
+            assert!((a - c).abs() < 1e-9 && (b - d).abs() < 1e-9, "{a} {b}");
+        };
+        let round = Track::ellipse([1.0, 0.0, 0.0], [[4.0, 0.0, 0.0], [0.0, 2.0, 0.0]], None);
+        let level = [1.0, 0.0, 0.0];
+        near(round.extent([0.0, TAU], level).unwrap(), [-3.0, 5.0]);
+        near(round.extent([QUARTER, PI], level).unwrap(), [-3.0, 1.0]);
+        let upright = [0.0, 1.0, 0.0];
+        near(round.extent([0.0, PI], upright).unwrap(), [0.0, 2.0]);
+        let bent = parabola();
+        // 10 t^2 - 10 t has its least value, -2.5, at t = 1 / 2.
+        let slope = [-0.5, 1.0, 0.0];
+        near(bent.extent([0.0, 1.0], slope).unwrap(), [-2.5, 0.0]);
+        near(bent.extent([0.0, 0.25], slope).unwrap(), [-1.875, 0.0]);
+        let ends = [[5.0, 0.625, 0.0], [20.0, 10.0, 0.0]];
+        near(bent.piece(ends).unwrap(), [0.25, 1.0]);
+    }
+
+    #[test]
     fn two_curves_have_one_curvature_where_their_bends_are_one() {
         let spline = parabola();
         let arc = |radius: f64| circle([0.0, radius], radius, Some([-QUARTER, 0.0]));
@@ -494,18 +629,92 @@ mod tests {
         assert!(!line([-5.0, 0.0], [0.0, 0.0]).touches(&spline, true));
     }
 
+    /// `docs/formats/sldprt.md`, "relation rows": the measure of a line and an ellipse knows no ends.
+    #[test]
+    fn a_statement_on_an_elliptical_arc_reads_the_ends_of_the_arc() {
+        use cadmpeg_ir::design::ids::SketchEntityId;
+        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+        use cadmpeg_ir::scalar::{Angle, UnitVector2};
+        use cadmpeg_test_support::ids::mint;
+
+        let at = |u, v| FinitePoint2::new(Point2::new(u, v)).expect("a point");
+        let arc = PlanarCurve::Ellipse {
+            center: at(0.0, 0.0),
+            major: UnitVector2::new([1.0, 0.0]).expect("a direction"),
+            radii: [4.0, 2.0].map(|radius| PositiveLength::new(radius).expect("a radius")),
+            range: Some([0.0, QUARTER].map(|angle| Angle::new(angle).expect("an angle"))),
+        };
+        let upright = |u| PlanarCurve::Line {
+            start: at(u, -5.0),
+            end: at(u, 5.0),
+        };
+        let own = |name: &str| {
+            let id = format!("sldprt:model:sketch-entity#test:{name}");
+            Operand::<Planar>::Entity(mint::<SketchEntityId>(&id))
+        };
+        let (one, two) = (own("one"), own("two"));
+        let held = |relation, other: &PlanarCurve| {
+            let stored = |operand: &Operand<Planar>| if *operand == two { &arc } else { other };
+            let statement = Statement::Relations(relation, Vec::new());
+            let shape = |operand: &Operand<Planar>| Shape::of_planar(stored(operand));
+            let track = |operand: &Operand<Planar>| Track::of_planar(stored(operand));
+            holds(&statement, true, shape, track)
+        };
+        let tangent = || SketchRelation::Tangent {
+            a: one.clone(),
+            b: two.clone(),
+            contact: None,
+        };
+        let coincident = || SketchRelation::Coincident {
+            a: one.clone(),
+            b: two.clone(),
+        };
+        assert_eq!(held(tangent(), &upright(4.0)), Some(Reach::Within));
+        assert_eq!(held(tangent(), &upright(-4.0)), Some(Reach::Past));
+        // The tolerance of a tangency grows as the ellipse does beside a short line.
+        let short = |u| PlanarCurve::Line {
+            start: at(u, -0.5),
+            end: at(u, 0.5),
+        };
+        assert_eq!(held(tangent(), &short(4.0 + 3e-6)), Some(Reach::Within));
+        assert_eq!(held(tangent(), &short(-4.0 - 3e-6)), Some(Reach::Past));
+        assert_eq!(held(tangent(), &upright(-3.0)), None);
+        // A spline that ends on the ellipse past the arc, along its tangent there.
+        let points = [[-4.0, 0.0], [-4.0, 1.0], [-6.0, 2.0]];
+        let points = points.map(|[u, v]| Point2::new(u, v)).to_vec();
+        let poles = PcurveNurbsPoles::Polynomial { points };
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let spline = PcurveNurbs::new(2, knots, poles, false).expect("a spline");
+        assert_eq!(held(tangent(), &PlanarCurve::Nurbs(spline)), None);
+        for (point, reach) in [
+            (at(4.0, 0.0), Some(Reach::Within)),
+            (at(-4.0, 0.0), Some(Reach::Past)),
+            (at(-3.0, 0.0), None),
+        ] {
+            assert_eq!(held(coincident(), &PlanarCurve::Point(point)), reach);
+        }
+    }
+
     #[test]
     fn a_point_is_on_an_ellipse_past_its_ends_where_no_tangency_is() {
         let axes = [[4.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
         let part = Track::ellipse([0.0; 3], axes, Some([0.0, QUARTER]));
         let point = |u, v| Track::point([u, v, 0.0]);
-        assert!(part.meets(&point(0.0, 2.0)) && part.meets(&point(8.0_f64.sqrt(), 2.0_f64.sqrt())));
-        assert!(part.meets(&point(0.0, -2.0)) && !part.meets(&point(0.0, -1.0)));
-        assert!(circle([0.0; 2], 4.0, Some([0.0, QUARTER])).meets(&point(-4.0, 0.0)));
+        let within = Some(Reach::Within);
+        assert_eq!(part.meets(&point(0.0, 2.0)), within);
+        assert_eq!(part.meets(&point(8.0_f64.sqrt(), 2.0_f64.sqrt())), within);
+        assert_eq!(part.meets(&point(0.0, -2.0)), Some(Reach::Past));
+        assert_eq!(part.meets(&point(0.0, -1.0)), None);
+        let arc = circle([0.0; 2], 4.0, Some([0.0, QUARTER]));
+        assert_eq!(arc.meets(&point(-4.0, 0.0)), within);
         // The line is tangent to the whole ellipse at (-4, 0).
         let upright = line([-4.0, 0.0], [-4.0, 5.0]);
         let whole = Track::ellipse([0.0; 3], axes, None);
         assert!(whole.touches(&upright, false) && !part.touches(&upright, false));
+        // The line touches the ellipse at (0, 2), an end of the arc, or at (0, -2), past it.
+        let level = |height: f64| line([-5.0, height], [5.0, height]);
+        assert!(whole.touches(&level(2.0), false) && part.touches(&level(2.0), false));
+        assert!(whole.touches(&level(-2.0), false) && !part.touches(&level(-2.0), false));
         let rest = Track::ellipse([0.0; 3], axes, Some([2.0, 3.0]));
         assert!(!part.touches(&rest, false));
         // Along the normal at the angle pi / 4 of a slender ellipse, half the tolerance away.
@@ -517,7 +726,7 @@ mod tests {
             100.0f64.mul_add(on, -half * normal[0]),
             half.mul_add(-normal[1], on),
         );
-        assert!(slender.meets(&near));
+        assert_eq!(slender.meets(&near), within);
     }
 
     #[test]
@@ -534,8 +743,11 @@ mod tests {
             // The first sample beside the end is at 20 / 256.
             (parabola(), point(0.02, 0.000_01), point(-0.02, 0.0)),
         ] {
-            assert!(on.meets(&curve) && curve.meets(&on));
-            assert!(!off.meets(&curve));
+            assert_eq!(
+                [on.meets(&curve), curve.meets(&on)],
+                [Some(Reach::Within); 2]
+            );
+            assert_eq!(off.meets(&curve), None);
         }
     }
 }
