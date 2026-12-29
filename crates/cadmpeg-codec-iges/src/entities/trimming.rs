@@ -6,9 +6,9 @@ use super::composite::{
 };
 use super::curve_uses::range_ends_at;
 use super::geometry::{
-    curve_is_line, linear_nurbs_points, planar_polylines_intersect, plane_coordinates,
-    sample_linear_nurbs, source_object, BoundaryEndpoint, BoundaryVertexDerivation,
-    BoundaryVertexSourceEndpoint, DeclaredInterval, LinearNurbs, ProjectionOutcome,
+    curve_is_line, linear_nurbs_points, linear_samples, planar_polylines_intersect,
+    plane_coordinates, source_object, BoundaryEndpoint, BoundaryVertexDerivation,
+    BoundaryVertexSourceEndpoint, DeclaredInterval, ProjectionOutcome,
 };
 use super::{affine_parameter_map, directrix_file_interval, point_position, pointer};
 use crate::directory::{DirectoryEntry, UseFlag};
@@ -1042,14 +1042,11 @@ fn linear_pcurve_points(
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return Ok(None);
     };
-    sample_linear_nurbs(
-        LinearNurbs {
-            degree: nurbs.degree(),
-            knots: nurbs.knots(),
-            control_count: nurbs.pole_rows().count(),
-            periodic: nurbs.periodic(),
-        },
-        |index| nurbs.pole_rows().weight_at(index),
+    linear_samples(
+        nurbs.degree(),
+        nurbs.knots(),
+        nurbs.pole_rows(),
+        nurbs.periodic(),
         range,
         |weight| weight != 1.0,
         |parameter| {

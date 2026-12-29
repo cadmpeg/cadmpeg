@@ -355,30 +355,6 @@ fn point_for_vertex(
         .map(Point::position)
 }
 
-fn select_checked_range<I, T>(
-    ctx: &DecodeContext<'_>,
-    geometry: &SolvedCurveGeometry,
-    edges: impl Fn() -> I,
-    tolerance: f64,
-) -> Result<Option<(FiniteVector<2>, T)>, ResourceLimit>
-where
-    I: Iterator<Item = (FiniteVector<2>, Option<[Point3; 2]>, T)>,
-{
-    let agreed = agreed_range(ctx, geometry, edges(), tolerance)?;
-    if matches!(agreed, super::curve_uses::AgreedRange::Unstated)
-        && !matches!(geometry, SolvedCurveGeometry::Line(_))
-    {
-        return Ok(agreed_range(
-            ctx,
-            geometry,
-            edges().map(|(range, _, value)| (range, None, value)),
-            tolerance,
-        )?
-        .stated());
-    }
-    Ok(agreed.stated())
-}
-
 fn select_composite_edge<'edges>(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -388,20 +364,18 @@ fn select_composite_edge<'edges>(
     tolerance: f64,
 ) -> Result<Option<(FiniteVector<2>, &'edges CompositeEdge)>, ResourceLimit> {
     let on_line = matches!(geometry, SolvedCurveGeometry::Line(_));
-    let edges = || {
-        candidates.iter().filter_map(|edge| {
-            let points = if on_line {
-                Some([
-                    point_for_vertex(ir, &edge.start, index)?.get(),
-                    point_for_vertex(ir, &edge.end, index)?.get(),
-                ])
-            } else {
-                None
-            };
-            Some((edge.param_range?, points, edge))
-        })
-    };
-    select_checked_range(ctx, geometry, edges, tolerance)
+    let edges = candidates.iter().filter_map(|edge| {
+        let points = if on_line {
+            Some([
+                point_for_vertex(ir, &edge.start, index)?.get(),
+                point_for_vertex(ir, &edge.end, index)?.get(),
+            ])
+        } else {
+            None
+        };
+        Some((edge.param_range?, points, edge))
+    });
+    Ok(agreed_range(ctx, geometry, edges, tolerance)?.stated())
 }
 
 impl CompositeIndex {
@@ -423,7 +397,20 @@ impl CompositeIndex {
                     Some((edge.param_range?, Some(points), ()))
                 })
         };
-        Ok(select_checked_range(ctx, geometry, edges, tolerance)?.map(|(range, ())| range))
+        let agreed = agreed_range(ctx, geometry, edges(), tolerance)?;
+        if matches!(agreed, super::curve_uses::AgreedRange::Unstated)
+            && !matches!(geometry, SolvedCurveGeometry::Line(_))
+        {
+            return Ok(agreed_range(
+                ctx,
+                geometry,
+                edges().map(|(range, _, value)| (range, None, value)),
+                tolerance,
+            )?
+            .stated()
+            .map(|(range, ())| range));
+        }
+        Ok(agreed.stated().map(|(range, ())| range))
     }
 }
 

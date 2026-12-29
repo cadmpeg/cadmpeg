@@ -288,14 +288,19 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(location) = transform.apply_point(local_location) else {
-            push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("placement produces a non-finite point"),
-            );
-            continue;
+        let location = if entry.entity_type == 190 {
+            local_location
+        } else {
+            let Some(location) = transform.apply_point(local_location) else {
+                push_entity_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("placement produces a non-finite point"),
+                );
+                continue;
+            };
+            location
         };
         let result = match entry.entity_type {
             190 => {
@@ -648,14 +653,14 @@ pub(super) fn project(
                         continue;
                     }
                 };
-                let radii = [record.number(3), record.number(4)];
-                let [Some(major_radius), Some(minor_radius)] = radii else {
-                    push_entity_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Unreadable,
-                        format_args!("torus radii are not numeric"),
-                    );
+                let Some([major_radius, minor_radius]) = super::record_numbers(
+                    record,
+                    3,
+                    entry,
+                    super::LossDomain::Entity,
+                    &mut losses,
+                    "torus radii are not numeric",
+                ) else {
                     continue;
                 };
                 let (major_radius, minor_radius) = (major_radius * factor, minor_radius * factor);

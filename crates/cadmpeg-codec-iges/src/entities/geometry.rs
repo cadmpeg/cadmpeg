@@ -257,31 +257,21 @@ pub(super) fn plane_coordinates(
         .then_some(coordinates)
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct LinearNurbs<'a> {
-    pub(super) degree: u32,
-    pub(super) knots: &'a [f64],
-    pub(super) control_count: usize,
-    pub(super) periodic: bool,
-}
-
-pub(super) fn sample_linear_nurbs<P>(
-    curve: LinearNurbs<'_>,
-    weight_at: impl Fn(usize) -> Option<f64>,
+pub(super) fn linear_samples<P, S>(
+    degree: u32,
+    knots: &[f64],
+    pole_rows: &cadmpeg_ir::geometry::nurbs::NurbsPoles<P>,
+    periodic: bool,
     range: [f64; 2],
     rejects_weight: impl Fn(f64) -> bool,
-    mut sample: impl FnMut(f64) -> Result<Option<P>, CodecError>,
-) -> Result<Option<Vec<P>>, CodecError> {
-    if (0..curve.control_count).any(|index| weight_at(index).is_some_and(&rejects_weight)) {
+    mut sample: impl FnMut(f64) -> Result<Option<S>, CodecError>,
+) -> Result<Option<Vec<S>>, CodecError> {
+    if (0..pole_rows.count()).any(|index| pole_rows.weight_at(index).is_some_and(&rejects_weight)) {
         return Ok(None);
     }
-    let Some(parameters) = linear_nurbs_parameters(
-        curve.degree,
-        curve.knots,
-        curve.control_count,
-        curve.periodic,
-        range,
-    ) else {
+    let Some(parameters) =
+        linear_nurbs_parameters(degree, knots, pole_rows.count(), periodic, range)
+    else {
         return Ok(None);
     };
     let mut points = Vec::new();
@@ -300,14 +290,11 @@ pub(super) fn linear_nurbs_points(
     rejects_weight: impl Fn(f64) -> bool,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Point3>>, CodecError> {
-    sample_linear_nurbs(
-        LinearNurbs {
-            degree: nurbs.degree(),
-            knots: nurbs.knots(),
-            control_count: nurbs.pole_count(),
-            periodic: nurbs.periodic(),
-        },
-        |index| nurbs.pole_rows().weight_at(index),
+    linear_samples(
+        nurbs.degree(),
+        nurbs.knots(),
+        nurbs.pole_rows(),
+        nurbs.periodic(),
         range,
         rejects_weight,
         |parameter| {
@@ -1534,6 +1521,61 @@ impl ProjectionOutcome {
     }
 }
 
+fn emit_placed_point(
+    entry: &DirectoryEntry,
+    local: Point3,
+    analytic_surface_locations: &BTreeSet<u32>,
+    input: &mut WireProjectionInput<'_, '_>,
+    decoded: &mut BTreeSet<u32>,
+    losses: &mut Vec<LossNote>,
+    free_vertices: &mut Vec<VertexId>,
+) -> Result<(), CodecError> {
+    let Some(transform) = super::require_geometry_transform(
+        entry,
+        input.entries,
+        input.records,
+        input.global,
+        input.ctx,
+        losses,
+    )?
+    else {
+        return Ok(());
+    };
+    let Some(position) = transform.apply_point(local) else {
+        super::push_geometry_loss(
+            losses,
+            entry,
+            Cause::Undecoded,
+            format_args!("placement produces a non-finite point"),
+        );
+        return Ok(());
+    };
+    let stem = crate::ids::Stem::directory(entry.sequence);
+    let point = crate::ids::point(&stem);
+    input.sequences.record_point(&point, &stem);
+    input.ctx.charge_entities(1, GEOMETRY_OPERATION)?;
+    input.ir.geometry.points.push(Point::new(
+        point.clone(),
+        position,
+        Some(source_object(entry)?),
+    ));
+    if !entry.status.is_physically_dependent()
+        && (entry.status.subordinate() == Some(Subordinate::Independent)
+            || !analytic_surface_locations.contains(&entry.sequence))
+    {
+        let vertex = crate::ids::vertex(&stem);
+        input.ctx.charge_entities(1, GEOMETRY_OPERATION)?;
+        input
+            .ir
+            .geometry
+            .vertices
+            .push(Vertex::new(vertex.clone(), point));
+        free_vertices.push(vertex);
+    }
+    decoded.insert(entry.sequence);
+    Ok(())
+}
+
 pub(super) struct WireProjectionInput<'a, 'c> {
     pub(super) ir: &'a mut CadIr,
     pub(super) directory: &'a [DirectoryEntry],
@@ -2514,6 +2556,7 @@ pub(crate) fn project_geometry(
             record,
             1,
             entry,
+            super::LossDomain::Geometry,
             &mut losses,
             "direction components are not numeric",
         ) else {
@@ -2761,51 +2804,6 @@ pub(crate) fn project_geometry(
         wire_edges.push(staged.push(ir, &mut sequences));
         decoded.insert(entry.sequence);
     }
-    let emit_placed_point = |entry: &DirectoryEntry,
-                             local: Point3,
-                             ir: &mut CadIr,
-                             sequences: &mut SourceSequences,
-                             decoded: &mut BTreeSet<u32>,
-                             losses: &mut Vec<LossNote>,
-                             free_vertices: &mut Vec<VertexId>|
-     -> Result<(), CodecError> {
-        let Some(transform) =
-            super::require_geometry_transform(entry, &entries, &records, global, ctx, losses)?
-        else {
-            return Ok(());
-        };
-        let Some(position) = transform.apply_point(local) else {
-            super::push_geometry_loss(
-                losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("placement produces a non-finite point"),
-            );
-            return Ok(());
-        };
-        let stem = crate::ids::Stem::directory(entry.sequence);
-        let point = crate::ids::point(&stem);
-        sequences.record_point(&point, &stem);
-        ctx.charge_entities(1, GEOMETRY_OPERATION)?;
-        ir.geometry.points.push(Point::new(
-            point.clone(),
-            position,
-            Some(source_object(entry)?),
-        ));
-        if !entry.status.is_physically_dependent()
-            && (entry.status.subordinate() == Some(Subordinate::Independent)
-                || !analytic_surface_locations.contains(&entry.sequence))
-        {
-            let vertex = crate::ids::vertex(&stem);
-            ctx.charge_entities(1, GEOMETRY_OPERATION)?;
-            ir.geometry
-                .vertices
-                .push(Vertex::new(vertex.clone(), point));
-            free_vertices.push(vertex);
-        }
-        decoded.insert(entry.sequence);
-        Ok(())
-    };
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 116 && entry.form == 0)
@@ -2814,9 +2812,14 @@ pub(crate) fn project_geometry(
         let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let Some([x, y, z]) =
-            super::record_numbers(record, 1, entry, &mut losses, "X, Y, or Z is not numeric")
-        else {
+        let Some([x, y, z]) = super::record_numbers(
+            record,
+            1,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "X, Y, or Z is not numeric",
+        ) else {
             continue;
         };
         if !point_display_symbol_valid(record, &entries, global.global_table()) {
@@ -2826,8 +2829,16 @@ pub(crate) fn project_geometry(
         emit_placed_point(
             entry,
             Point3::new(x * factor, y * factor, z * factor),
-            ir,
-            &mut sequences,
+            &analytic_surface_locations,
+            &mut WireProjectionInput {
+                ir,
+                directory,
+                entries: &entries,
+                records: &records,
+                global,
+                ctx,
+                sequences: &mut sequences,
+            },
             &mut decoded,
             &mut losses,
             &mut free_vertices,
@@ -2841,14 +2852,14 @@ pub(crate) fn project_geometry(
         let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let coordinates = [record.number(1), record.number(2)];
-        let [Some(x), Some(y)] = coordinates else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("X or Y reference coordinate is not numeric"),
-            );
+        let Some([x, y]) = super::record_numbers(
+            record,
+            1,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "X or Y reference coordinate is not numeric",
+        ) else {
             continue;
         };
         let Some(x) = FiniteReal::new(x) else {
@@ -2912,8 +2923,16 @@ pub(crate) fn project_geometry(
         emit_placed_point(
             entry,
             Point3::new(x.get() * factor, y.get() * factor, 0.0),
-            ir,
-            &mut sequences,
+            &analytic_surface_locations,
+            &mut WireProjectionInput {
+                ir,
+                directory,
+                entries: &entries,
+                records: &records,
+                global,
+                ctx,
+                sequences: &mut sequences,
+            },
             &mut decoded,
             &mut losses,
             &mut free_vertices,

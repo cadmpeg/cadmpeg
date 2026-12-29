@@ -271,14 +271,14 @@ pub(super) fn project(
             );
             continue;
         };
-        let components = [record.number(10), record.number(11), record.number(12)];
-        let [Some(x_component), Some(y_component), Some(z_component)] = components else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("offset plane normal is not numeric"),
-            );
+        let Some([x_component, y_component, z_component]) = super::record_numbers(
+            record,
+            10,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "offset plane normal is not numeric",
+        ) else {
             continue;
         };
         let Some(mut normal) = UnitVector3::normalized_by_reciprocal(Vector3::new(
@@ -310,14 +310,14 @@ pub(super) fn project(
             );
             continue;
         }
-        let native_bounds = [record.number(13), record.number(14)];
-        let [Some(native_start), Some(native_end)] = native_bounds else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("offset parameter interval is not numeric"),
-            );
+        let Some([native_start, native_end]) = super::record_numbers(
+            record,
+            13,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "offset parameter interval is not numeric",
+        ) else {
             continue;
         };
         let Some(native_interval) = IncreasingParameterInterval::new([native_start, native_end])
@@ -595,19 +595,14 @@ pub(super) fn project(
                         continue;
                     }
                 };
-                let values = [
-                    record.number(6),
-                    record.number(7),
-                    record.number(8),
-                    record.number(9),
-                ];
-                let [Some(d1), Some(td1), Some(d2), Some(td2)] = values else {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Unreadable,
-                        format_args!("linear offset controls are not numeric"),
-                    );
+                let Some([d1, td1, d2, td2]) = super::record_numbers(
+                    record,
+                    6,
+                    entry,
+                    super::LossDomain::Geometry,
+                    &mut losses,
+                    "linear offset controls are not numeric",
+                ) else {
                     continue;
                 };
                 let [Some(d1), Some(td1), Some(d2), Some(td2)] =

@@ -1344,19 +1344,14 @@ pub(super) fn project(
         let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let coefficients = [
-            record.number(1),
-            record.number(2),
-            record.number(3),
-            record.number(4),
-        ];
-        let [Some(a), Some(b), Some(c), Some(d)] = coefficients else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("plane coefficients are not numeric"),
-            );
+        let Some([a, b, c, d]) = super::record_numbers(
+            record,
+            1,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "plane coefficients are not numeric",
+        ) else {
             continue;
         };
         let [Some(a), Some(b), Some(c), Some(d)] = [a, b, c, d].map(FiniteReal::new) else {
@@ -1754,14 +1749,14 @@ pub(super) fn project(
             );
             continue;
         }
-        let coordinates = [record.number(2), record.number(3), record.number(4)];
-        let [Some(x), Some(y), Some(z)] = coordinates else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("generatrix endpoint is not numeric"),
-            );
+        let Some([x, y, z]) = super::record_numbers(
+            record,
+            2,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "generatrix endpoint is not numeric",
+        ) else {
             continue;
         };
         let Some(transform) =
@@ -2074,13 +2069,14 @@ pub(super) fn project(
             );
             continue;
         };
-        let (Some(start_angle), Some(end_angle)) = (record.number(3), record.number(4)) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("revolution angles are not numeric"),
-            );
+        let Some([start_angle, end_angle]) = super::record_numbers(
+            record,
+            3,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "revolution angles are not numeric",
+        ) else {
             continue;
         };
         let Some(turn) = revolution_turn([start_angle, end_angle]) else {
@@ -2468,6 +2464,7 @@ pub(super) fn project(
                 record,
                 1,
                 entry,
+                super::LossDomain::Geometry,
                 &mut losses,
                 "offset indicator is not numeric",
             ) else {

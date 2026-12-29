@@ -44,10 +44,6 @@ pub(crate) fn standard_color(number: i64) -> Option<Color> {
     Color::new(r, g, b, 1.0)
 }
 
-fn presentation_note(entry: &DirectoryEntry, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
-    super::LossDomain::DisplayData.note(entry, format_args!("{reason}"))
-}
-
 /// The decoded Definition Levels property whose sequence a level field states as
 /// its negative.
 fn definition_levels<'a>(
@@ -65,7 +61,7 @@ fn push_retained_presentation_loss(
     entry: &DirectoryEntry,
     reason: &str,
 ) {
-    losses.push(presentation_note(entry, reason));
+    losses.push(super::LossDomain::DisplayData.note(entry, format_args!("{reason}")));
 }
 
 pub(super) fn general_note_font_valid_for_global_table(

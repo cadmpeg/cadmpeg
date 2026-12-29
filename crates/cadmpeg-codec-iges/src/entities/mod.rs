@@ -892,6 +892,7 @@ fn record_numbers<const N: usize>(
     record: &ParameterRecord,
     start: usize,
     entry: &DirectoryEntry,
+    domain: LossDomain,
     losses: &mut Vec<LossNote>,
     reason: &'static str,
 ) -> Option<[f64; N]> {
@@ -900,7 +901,13 @@ fn record_numbers<const N: usize>(
         match record.number(start + offset) {
             Some(value) => *slot = value,
             None => {
-                push_geometry_loss(losses, entry, Cause::Unreadable, format_args!("{reason}"));
+                push_domain_loss(
+                    losses,
+                    entry,
+                    domain,
+                    Cause::Unreadable,
+                    format_args!("{reason}"),
+                );
                 return None;
             }
         }

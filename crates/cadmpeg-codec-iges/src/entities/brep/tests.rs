@@ -1383,3 +1383,115 @@ fn overflowed_loop_vertex_use_is_not_silently_dropped() {
         result.report().losses
     );
 }
+
+#[test]
+fn loop_vertex_use_with_non_finite_point_reports_loss() {
+    use super::{
+        stage_brep_body, BodyDefinition, BodyKind, BodyPcurveIndexes, BrepEdgesLookup,
+        BrepPcurveLookup, BrepSharedContext, EdgesByCurve, FaceDefinition, FaceLoopPointers,
+        LoopUse, ShellDefinition,
+    };
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use std::collections::BTreeMap;
+
+    let mut ir = CadIr::empty();
+    let surface_id = crate::ids::surface(&crate::ids::Stem::directory(1));
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+    ));
+    let surface_positions = BTreeMap::from([(surface_id.as_str().to_owned(), 0)]);
+    let curve_positions = BTreeMap::new();
+    let vertex_lists = BTreeMap::from([(3, vec![Point3::new(f64::INFINITY, 0.0, 0.0)])]);
+    let edge_lists = BTreeMap::new();
+    let loops = BTreeMap::from([(
+        5,
+        vec![LoopUse::Vertex {
+            vertex_list: 3,
+            vertex_index: 0,
+            pcurves: Vec::new(),
+        }],
+    )]);
+    let faces = BTreeMap::from([(
+        7,
+        FaceDefinition {
+            surface: 1,
+            loops: FaceLoopPointers::Unclassified {
+                first: 5,
+                rest: Vec::new(),
+            },
+        },
+    )]);
+    let shell_definitions = BTreeMap::from([(
+        9,
+        ShellDefinition {
+            form: 2,
+            faces: vec![(7, Sense::Forward)],
+        },
+    )]);
+    let entry = crate::test_support::directory_target(9, 514);
+    let definition = BodyDefinition {
+        entry: &entry,
+        kind: BodyKind::Sheet,
+        shells: vec![(9, Sense::Forward)],
+        closed: false,
+        transform: None,
+    };
+    let entries = crate::directory::SeqIndex::default();
+    let records = BTreeMap::new();
+    let shared = BrepSharedContext {
+        ir: &ir,
+        surface_positions: &surface_positions,
+        curve_positions: &curve_positions,
+        shell_definitions: &shell_definitions,
+        faces: &faces,
+        loops: &loops,
+        vertex_lists: &vertex_lists,
+        edge_lists: &edge_lists,
+        entries: &entries,
+        records: &records,
+        precision: crate::global::RealPrecision {
+            single_significance: 6,
+            double_significance: 15,
+        },
+        factor: 1.0,
+        tolerance: 1.0e-6,
+        _marker: std::marker::PhantomData,
+    };
+    let mut edges_by_curve = EdgesByCurve::default();
+    let mut pcurve_indexes = BodyPcurveIndexes {
+        model: None,
+        composite: None,
+    };
+    let mut edges_lookup = BrepEdgesLookup::Owned(&mut edges_by_curve);
+    let mut pcurve_lookup = BrepPcurveLookup::Owned(&mut pcurve_indexes);
+    let staged = crate::test_support::with_service_context(&[], |ctx| {
+        stage_brep_body(
+            &definition,
+            &shared,
+            &mut edges_lookup,
+            &mut pcurve_lookup,
+            ctx,
+        )
+    })
+    .expect("stage_brep_body");
+    assert!(
+        staged.candidate.is_none(),
+        "non-finite loop vertex use must invalidate the body instead of continuing"
+    );
+    assert!(
+        staged
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("non-finite coordinate")),
+        "expected non-finite coordinate loss, got {:#?}",
+        staged.losses
+    );
+}
