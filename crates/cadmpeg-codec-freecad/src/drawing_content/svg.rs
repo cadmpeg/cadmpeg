@@ -354,14 +354,12 @@ fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
         }
         let start = i;
         if bytes[i].is_ascii_alphabetic() {
-            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-                i += 1;
-            }
+            i += 1;
         } else {
             while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b',' {
                 if matches!(bytes[i], b'e' | b'E')
                     && i > start
-                    && bytes[i - 1].is_ascii_digit()
+                    && (bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.')
                     && bytes
                         .get(i + 1)
                         .is_some_and(|next| next.is_ascii_digit() || matches!(next, b'+' | b'-'))

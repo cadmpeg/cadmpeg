@@ -224,3 +224,17 @@ fn path_supports_scientific_notation_coordinates() {
         geometry.curves[1]
     );
 }
+
+#[test]
+fn path_commands_need_no_separator() {
+    let (joined, losses) = parse_svg(r#"<path d="M0 0L10 0ZM0 10L1.e1 10zm5 5h2v3"/>"#);
+    assert!(
+        losses
+            .iter()
+            .all(|loss| loss.code.local_code() != "drawing.template-not-transferred"),
+        "{losses:?}"
+    );
+    let (spaced, _) = parse_svg(r#"<path d="M 0 0 L 10 0 Z M 0 10 L 10 10 z m 5 5 h 2 v 3"/>"#);
+    assert_eq!(joined.curves.len(), 6);
+    assert_eq!(joined.curves, spaced.curves);
+}
