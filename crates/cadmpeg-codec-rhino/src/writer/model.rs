@@ -1067,7 +1067,18 @@ impl<'a> WritableModel<'a> {
                     u_axis,
                 } = surfaces[face.surface]
                 {
-                    let edge_tolerance = stated_write_tolerance(edges[edge].source.tolerance, ir);
+                    let plane_allowance = cadmpeg_ir::units::binding_allowance(
+                        ir.tolerances.linear,
+                        &[
+                            face.source
+                                .tolerance
+                                .map(cadmpeg_ir::scalar::PositiveLength::get),
+                            edges[edge]
+                                .source
+                                .tolerance
+                                .map(cadmpeg_ir::scalar::PositiveLength::get),
+                        ],
+                    );
                     let projected = generated_projected_brep_c2_curve(
                         &vertices,
                         &edges[edge],
@@ -1075,7 +1086,7 @@ impl<'a> WritableModel<'a> {
                         origin,
                         normal,
                         u_axis,
-                        face_tolerance.max(edge_tolerance),
+                        plane_allowance,
                     )?;
                     let uv_samples = if need_uv {
                         sample_plane_edge_uv(ctx, &edges[edge], reversed, origin, normal, u_axis)?

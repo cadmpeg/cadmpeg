@@ -2862,9 +2862,12 @@ fn planar_pcurve(
             dot(sub(point, origin), y_axis),
         ]
     };
+    let plane_allowance = converted
+        .tolerance
+        .max(cadmpeg_ir::units::COINCIDENCE_TOLERANCE);
     let in_plane = |point: V3| {
         let distance = dot(sub(point, origin), z_axis).abs();
-        distance.is_finite() && distance <= converted.tolerance
+        distance.is_finite() && distance <= plane_allowance
     };
     let domain = [
         *curve.knots.get(curve.order - 1)?,
