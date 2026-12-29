@@ -50,6 +50,12 @@ const NM_TAG_NONE: u32 = 0;
 const NM_TAG_GROUP: u32 = 1;
 const NM_TAG_FEATURE: u32 = 2;
 const NM_TAG_FEATURE_SUB: u32 = 3;
+const NM_TAG_PROFILE_PLANE: u32 = 5;
+const NM_PROFILE_PLANE_WORDS: usize = 8;
+const NM_MIN_ENTRY_LEN: usize = 8;
+const NM_COPY_SUFFIX: char = '_';
+const NM_PHYSICAL_PROPERTIES: [&str; 2] =
+    ["PhysicalProperties_Density", "PhysicalProperties_Accuracy"];
 const NM_SYSTEM_GROUPS: [u32; 4] = [3, 5, 7, 8];
 const NM_SHEET_METAL_GROUP: u32 = 4;
 
@@ -82,6 +88,7 @@ const SAME_VALUE_TOLERANCE: f64 = 1e-9;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OwnerTag {
     None,
+    Unstated,
     Group { group: u32 },
     Feature { refs: Vec<u32> },
     FeatureSub { refs: Vec<u32> },
@@ -94,11 +101,21 @@ struct NameEntry {
     owner: OwnerTag,
 }
 
+struct NameTable {
+    entries: Vec<NameEntry>,
+    unread: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RelationFormula {
     output: u32,
     inputs: Vec<u32>,
     text: String,
+}
+
+struct FormulaRecords {
+    formulas: BTreeMap<u32, RelationFormula>,
+    external_links: BTreeMap<u32, u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -132,11 +149,55 @@ struct KeptEntry {
     read: Option<ReadValue>,
 }
 
+mod sketch_dimensions;
+
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     definition: &ProductDefinitionId,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
+    let records = FormulaRecords {
+        formulas,
+        external_links,
+    };
+    project_named(ctx, cluster, types, definition, &records, ir, losses)?;
+    sketch_dimensions::project(ctx, cluster, types, definition, &records, ir, losses)?;
+    let scope_sketches = sketch_profiles_in_scope(ir, &features_in_scope(ir, definition));
+    let by_oid = bound_parameters(ir, definition);
+    let dim_links = by_oid
+        .iter()
+        .filter_map(|(&member, parameter)| {
+            cluster.object_of_classes(types, member, &DIMENSION_CLASSES)?;
+            let Some(ValueKind::Quantity(quantity @ (Quantity::LENGTH | Quantity::ANGLE))) =
+                parameter.kind
+            else {
+                return None;
+            };
+            Some((member, (parameter.id.clone(), quantity, parameter.value?)))
+        })
+        .collect();
+    link_sketch_dimensions(
+        &scope_sketches,
+        &dim_links,
+        &by_oid,
+        &records.formulas,
+        &records.external_links,
+        ir,
+        losses,
+    );
+    Ok(())
+}
+
+fn project_named(
+    ctx: &DecodeContext<'_>,
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    definition: &ProductDefinitionId,
+    records: &FormulaRecords,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -147,34 +208,27 @@ pub(crate) fn project(
     }) else {
         return Ok(());
     };
-    let entries = match parse_name_manager(ctx, manager.bytes) {
-        Ok(entries) => entries,
-        Err(reason) => {
-            losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
-                "the Name Manager object {:#x} does not read: {reason}; no parameters are \
-                 transferred",
-                manager.id
-            )));
+    let NameTable { entries, unread } = parse_name_manager(manager.bytes);
+    if let Some(reason) = unread {
+        losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
+            "the Name Manager object {:#x} does not read past its first {} entries: {reason}; the \
+             later parameters are not transferred",
+            manager.id,
+            entries.len()
+        )));
+        if entries.is_empty() {
             return Ok(());
         }
-    };
-    let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
+    }
+    let FormulaRecords {
+        formulas,
+        external_links,
+    } = records;
     let existing_features = features_in_scope(ir, definition);
     let scope_sketches = sketch_profiles_in_scope(ir, &existing_features);
     let diameters = sketch_diameters(ir, &scope_sketches);
     let kept = filter_entries(ctx, cluster, types, entries, &diameters, losses);
     if kept.is_empty() {
-        if !formulas.is_empty() || !external_links.is_empty() {
-            link_sketch_dimensions(
-                &scope_sketches,
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                &formulas,
-                &external_links,
-                ir,
-                losses,
-            );
-        }
         return Ok(());
     }
     let def_units = ir
@@ -201,7 +255,6 @@ pub(crate) fn project(
     let Some(dialect) = NonBlankString::new("solidedge").map(ExpressionDialect::Native) else {
         return Ok(());
     };
-    let mut dim_links = BTreeMap::new();
     let mut emitted = false;
     for item in kept {
         ctx.charge_entities(1, "project Solid Edge parameter")?;
@@ -226,18 +279,6 @@ pub(crate) fn project(
             }
             None => build_literal_expression(item.read.as_ref(), def_units.as_ref(), &dialect),
         };
-        if let Some(read) = &item.read {
-            let is_jdim = cluster
-                .object_of_classes(types, item.entry.object_id, &DIMENSION_CLASSES)
-                .is_some();
-            if is_jdim {
-                if let Some(ValueKind::Quantity(qty @ (Quantity::LENGTH | Quantity::ANGLE))) =
-                    read.kind
-                {
-                    dim_links.insert(item.entry.object_id, (item.id.clone(), qty, read.value));
-                }
-            }
-        }
         ir.design.parameters.push(DesignParameter {
             owner,
             position: Some(item.ordinal),
@@ -256,17 +297,34 @@ pub(crate) fn project(
     if emitted {
         ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
         links::link_feature_inputs(cluster, types, &existing_features, &by_oid, ir, losses);
-        link_sketch_dimensions(
-            &scope_sketches,
-            &dim_links,
-            &by_oid,
-            &formulas,
-            &external_links,
-            ir,
-            losses,
-        );
     }
     Ok(())
+}
+
+fn bound_parameters(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeMap<u32, BoundParam> {
+    ir.design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.scope == *definition)
+        .filter_map(|parameter| {
+            let (_, key) = parameter.id.as_str().rsplit_once('#')?;
+            let member = key.parse::<u32>().ok()?;
+            if parameter.id != parameter_id(member) {
+                return None;
+            }
+            Some((
+                member,
+                BoundParam {
+                    id: parameter.id.clone(),
+                    kind: parameter.kind.clone(),
+                    value: match &parameter.value {
+                        Some(ParameterValue::Number(value)) => Some(value.get()),
+                        _ => None,
+                    },
+                },
+            ))
+        })
+        .collect()
 }
 
 fn features_in_scope(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeSet<FeatureId> {
@@ -293,7 +351,7 @@ fn feature_owner(
 ) -> Option<ParameterOwner> {
     let refs = match tag {
         OwnerTag::Feature { refs, .. } | OwnerTag::FeatureSub { refs, .. } => refs,
-        OwnerTag::None | OwnerTag::Group { .. } => return None,
+        OwnerTag::None | OwnerTag::Unstated | OwnerTag::Group { .. } => return None,
     };
     if refs.len() != 1 {
         return None;
@@ -312,6 +370,7 @@ fn filter_entries(
     diameters: &BTreeMap<u32, f64>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<KeptEntry> {
+    let copies = unstated_copies(cluster, &entries);
     let mut seen_names = BTreeSet::new();
     let mut kept = Vec::new();
     let mut assumed = Vec::new();
@@ -323,6 +382,9 @@ fn filter_entries(
             if NM_SYSTEM_GROUPS.contains(&group) {
                 continue;
             }
+        }
+        if copies.contains(&entry.object_id) {
+            continue;
         }
         let Some(object) = cluster.object(entry.object_id) else {
             losses.push(SolidEdgeLossCode::ParametersUnread.note(format!(
@@ -425,7 +487,7 @@ fn filter_entries(
     if !assumed.is_empty() {
         losses.push(SolidEdgeLossCode::ParameterDiameterAssumed.note(format!(
             "a diameter dimension without a trailing value and without a sketch circle is read \
-             as its diameter form states, which no other value confirms: {}",
+             as its driving state gives it, which no other value confirms: {}",
             assumed.join(", ")
         )));
     }
@@ -490,90 +552,146 @@ fn read_dimension_value(
     Some((read, by_form))
 }
 
-fn parse_name_manager(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {
+/// The objects of entries without an owner that hold a physical property or
+/// the `_` copy of another entry with the same value and unit.
+fn unstated_copies(cluster: &Cluster<'_>, entries: &[NameEntry]) -> BTreeSet<u32> {
+    let stored = |id: u32| {
+        cluster
+            .object(id)?
+            .bytes
+            .get(double_value_object::VALUE..double_value_object::FLAGS)
+    };
+    let values: BTreeMap<&str, Option<&[u8]>> = entries
+        .iter()
+        .map(|entry| (entry.name.as_str(), stored(entry.object_id)))
+        .collect();
+    entries
+        .iter()
+        .filter(|entry| entry.owner == OwnerTag::Unstated)
+        .filter(|entry| {
+            let original = entry.name.strip_suffix(NM_COPY_SUFFIX);
+            NM_PHYSICAL_PROPERTIES.contains(&original.unwrap_or(&entry.name))
+                || original
+                    .and_then(|original| values.get(original))
+                    .is_some_and(|value| value.is_some() && *value == stored(entry.object_id))
+        })
+        .map(|entry| entry.object_id)
+        .collect()
+}
+
+fn parse_name_manager(bytes: &[u8]) -> NameTable {
+    let count = match name_entry_count(bytes) {
+        Ok(count) => count,
+        Err(reason) => {
+            return NameTable {
+                entries: Vec::new(),
+                unread: Some(reason),
+            }
+        }
+    };
+    let owned = parse_name_entries(bytes, count, read_owner);
+    if owned.unread.is_none() {
+        return owned;
+    }
+    let unowned = parse_name_entries(bytes, count, |_, _, _| Ok(OwnerTag::Unstated));
+    if unowned.unread.is_none() {
+        return unowned;
+    }
+    owned
+}
+
+fn name_entry_count(bytes: &[u8]) -> Result<usize, String> {
     if bytes.len() < name_manager_header::LEN {
         return Err("the object is shorter than its 12-byte header".to_owned());
     }
-    let count = usize::try_from(
-        View::u32_le_at(bytes, name_manager_header::COUNT)
-            .ok_or_else(|| "the entry count is missing".to_owned())?,
-    )
-    .map_err(|_| "the entry count overflows".to_owned())?;
-    if count > MAX_NM_ENTRIES || count > (bytes.len() - name_manager_header::LEN) / 13 {
+    let count = View::u32_le_at(bytes, name_manager_header::COUNT)
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or_else(|| "the entry count is missing".to_owned())?;
+    if count > MAX_NM_ENTRIES || count > (bytes.len() - name_manager_header::LEN) / NM_MIN_ENTRY_LEN
+    {
         return Err(format!("the entry count {count} exceeds the stream bounds"));
     }
+    Ok(count)
+}
+
+/// The entries up to the first one that does not read. A table that does not
+/// end at the end of its object states a reason and keeps its entries.
+fn parse_name_entries(
+    bytes: &[u8],
+    count: usize,
+    owner: impl Fn(&[u8], &mut usize, usize) -> Result<OwnerTag, String>,
+) -> NameTable {
     let mut at = name_manager_header::LEN;
     let mut entries = Vec::with_capacity(count);
     for ordinal in 0..count {
-        let object_id = View::u32_le_at(bytes, at)
-            .ok_or_else(|| format!("entry {ordinal} has no object id"))?;
-        let (raw_name, name_end) = counted_span(bytes, at + 4, 2)
-            .filter(|(raw, _)| raw.len() / 2 <= MAX_NM_NAME_UNITS)
-            .ok_or_else(|| {
-                format!("entry {ordinal} has no name of at most {MAX_NM_NAME_UNITS} units")
-            })?;
-        let name = cadmpeg_core::decode::utf16le_text(raw_name, raw_name.len() / 2, false)
-            .map_err(|_| format!("entry {ordinal} name is not valid UTF-16LE"))?;
-        at = name_end;
-        let tag = View::u32_le_at(bytes, at)
-            .ok_or_else(|| format!("entry {ordinal} has no owner tag"))?;
-        at += 4;
-        let owner = match tag {
-            NM_TAG_NONE => {
-                if at >= bytes.len() {
-                    return Err(format!("entry {ordinal} tag-0 flag is truncated"));
+        let read = read_name(bytes, &mut at, ordinal)
+            .and_then(|(object_id, name)| Ok((object_id, name, owner(bytes, &mut at, ordinal)?)));
+        match read {
+            Ok((object_id, name, owner)) => entries.push(NameEntry {
+                object_id,
+                name,
+                owner,
+            }),
+            Err(reason) => {
+                return NameTable {
+                    entries,
+                    unread: Some(reason),
                 }
-                at += 1;
-                OwnerTag::None
             }
-            NM_TAG_GROUP => {
-                let group = View::u32_le_at(bytes, at)
-                    .ok_or_else(|| format!("entry {ordinal} tag-1 group is truncated"))?;
-                let _slot = View::u32_le_at(bytes, at + 4)
-                    .ok_or_else(|| format!("entry {ordinal} tag-1 slot is truncated"))?;
-                if at + 9 > bytes.len() {
-                    return Err(format!("entry {ordinal} tag-1 flag is truncated"));
-                }
-                at += 9;
-                OwnerTag::Group { group }
-            }
-            NM_TAG_FEATURE => {
-                let refs = read_u32_vec(bytes, &mut at, ordinal, "tag-2 refs")?;
-                let _x = View::u32_le_at(bytes, at)
-                    .ok_or_else(|| format!("entry {ordinal} tag-2 x is truncated"))?;
-                let _y = View::u32_le_at(bytes, at + 4)
-                    .ok_or_else(|| format!("entry {ordinal} tag-2 y is truncated"))?;
-                if at + 9 > bytes.len() {
-                    return Err(format!("entry {ordinal} tag-2 flag is truncated"));
-                }
-                at += 9;
-                OwnerTag::Feature { refs }
-            }
-            NM_TAG_FEATURE_SUB => {
-                let refs = read_u32_vec(bytes, &mut at, ordinal, "tag-3 refs")?;
-                let _sub = read_u32_vec(bytes, &mut at, ordinal, "tag-3 sub")?;
-                let _z = View::u32_le_at(bytes, at)
-                    .ok_or_else(|| format!("entry {ordinal} tag-3 z is truncated"))?;
-                if at + 5 > bytes.len() {
-                    return Err(format!("entry {ordinal} tag-3 flag is truncated"));
-                }
-                at += 5;
-                OwnerTag::FeatureSub { refs }
-            }
-            other => {
-                return Err(format!("entry {ordinal} has unsupported owner tag {other}"));
-            }
-        };
-        entries.push(NameEntry {
-            object_id,
-            name,
-            owner,
-        });
+        }
     }
-    if at != bytes.len() {
-        return Err(format!("{} trailing byte(s) remain", bytes.len() - at));
+    let unread =
+        (at != bytes.len()).then(|| format!("{} trailing byte(s) remain", bytes.len() - at));
+    NameTable { entries, unread }
+}
+
+fn read_name(bytes: &[u8], at: &mut usize, ordinal: usize) -> Result<(u32, String), String> {
+    let object_id =
+        View::u32_le_at(bytes, *at).ok_or_else(|| format!("entry {ordinal} has no object id"))?;
+    let (raw_name, name_end) = counted_span(bytes, *at + 4, 2)
+        .filter(|(raw, _)| raw.len() / 2 <= MAX_NM_NAME_UNITS)
+        .ok_or_else(|| {
+            format!("entry {ordinal} has no name of at most {MAX_NM_NAME_UNITS} units")
+        })?;
+    let name = cadmpeg_core::decode::utf16le_text(raw_name, raw_name.len() / 2, false)
+        .map_err(|_| format!("entry {ordinal} name is not valid UTF-16LE"))?;
+    *at = name_end;
+    Ok((object_id, name))
+}
+
+fn read_owner(bytes: &[u8], at: &mut usize, ordinal: usize) -> Result<OwnerTag, String> {
+    let tag =
+        View::u32_le_at(bytes, *at).ok_or_else(|| format!("entry {ordinal} has no owner tag"))?;
+    *at += 4;
+    let (owner, words) = match tag {
+        NM_TAG_NONE => (OwnerTag::None, 0),
+        NM_TAG_GROUP => {
+            let group = View::u32_le_at(bytes, *at)
+                .ok_or_else(|| format!("entry {ordinal} tag-1 group is truncated"))?;
+            (OwnerTag::Group { group }, 2)
+        }
+        NM_TAG_FEATURE => {
+            let refs = read_u32_vec(bytes, at, ordinal, "tag-2 refs")?;
+            (OwnerTag::Feature { refs }, 2)
+        }
+        NM_TAG_FEATURE_SUB => {
+            let refs = read_u32_vec(bytes, at, ordinal, "tag-3 refs")?;
+            let _sub = read_u32_vec(bytes, at, ordinal, "tag-3 sub")?;
+            (OwnerTag::FeatureSub { refs }, 1)
+        }
+        NM_TAG_PROFILE_PLANE => {
+            let refs = read_u32_vec(bytes, at, ordinal, "tag-5 refs")?;
+            (OwnerTag::Feature { refs }, NM_PROFILE_PLANE_WORDS)
+        }
+        other => {
+            return Err(format!("entry {ordinal} has unsupported owner tag {other}"));
+        }
+    };
+    *at += 4 * words + 1;
+    if *at > bytes.len() {
+        return Err(format!("entry {ordinal} tag-{tag} payload is truncated"));
     }
-    Ok(entries)
+    Ok(owner)
 }
 
 fn read_u32_vec(
@@ -841,6 +959,17 @@ fn same_value(left: f64, right: f64) -> bool {
     (left - right).abs() <= SAME_VALUE_TOLERANCE * left.abs().max(right.abs()).max(1.0)
 }
 
+fn formula_parameter<'a>(
+    formula: &RelationFormula,
+    by_oid: &'a BTreeMap<u32, BoundParam>,
+    literal: f64,
+    quantity: Quantity,
+) -> Option<&'a BoundParam> {
+    let port = single_port(&formula.text)?;
+    let parameter = by_oid.get(formula.inputs.get(port)?)?;
+    parameter.holds(literal, quantity).then_some(parameter)
+}
+
 fn apply_formula_to_dim<T>(
     value: &mut Dimension<T>,
     literal: f64,
@@ -849,13 +978,8 @@ fn apply_formula_to_dim<T>(
     by_oid: &BTreeMap<u32, BoundParam>,
     unread_formula_dims: &mut usize,
 ) {
-    let matched = single_port(&formula.text)
-        .and_then(|port| formula.inputs.get(port))
-        .and_then(|oid| by_oid.get(oid))
-        .filter(|param| param.holds(literal, qty))
-        .map(|param| param.id.clone());
-    if let Some(param_id) = matched {
-        *value = Dimension::Parameter(param_id);
+    if let Some(parameter) = formula_parameter(formula, by_oid, literal, qty) {
+        *value = Dimension::Parameter(parameter.id.clone());
     } else {
         *unread_formula_dims += 1;
     }

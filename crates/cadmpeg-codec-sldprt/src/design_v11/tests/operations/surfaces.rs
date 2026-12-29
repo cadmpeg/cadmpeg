@@ -7,7 +7,7 @@ use cadmpeg_ir::design::ops::body::{Heal, Kept, SplitMode, SplitTool, TransformS
 use cadmpeg_ir::design::ops::dressup::OffsetResult;
 use cadmpeg_ir::design::ops::surface::Knit;
 use cadmpeg_ir::design::ops::swept::SectionForm;
-use cadmpeg_ir::design::options::Solidify;
+use cadmpeg_ir::design::options::{Solidify, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Members, PickDomain, Picks};
 use cadmpeg_ir::scalar::UnitVector3;
 
@@ -122,6 +122,7 @@ fn surface_with(
         words: words.into_iter().map(|words| (end, words)).collect(),
         boxes: boxes.collect(),
         moves: moves.collect(),
+        cuts: Vec::new(),
     };
     walk_of(&mut exact, &lane.id).surfaces = surfaces;
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -295,6 +296,37 @@ fn a_knit_states_its_elements_and_its_closing_words() {
                     _ => false,
                 });
                 assert_eq!(gap, words.map(|_| true));
+            },
+        );
+    }
+}
+
+/// A knit joins two bodies or more. One body, also one that its list names twice, is the operand
+/// only of a knit that closes it into a solid.
+#[test]
+fn a_knit_of_one_body_that_makes_no_solid_has_unread_elements() {
+    for (solid, items) in [
+        (false, vec![body(5)]),
+        (false, vec![body(5), body(5)]),
+        (true, vec![body(5)]),
+    ] {
+        let words = SurfaceWords::Knit {
+            solid,
+            merge: false,
+            tolerance_m: 2.5e-6,
+        };
+        surface(
+            "moSewRefSurface_c",
+            vec![items],
+            Some(words),
+            &[],
+            |operation, _, unread| {
+                let Operation::Knit(knit) = operation else {
+                    panic!("expected knit")
+                };
+                let named = matches!(knit.elements.picks, Picks::Named(_));
+                assert_eq!(named, solid);
+                assert_eq!(unread.contains("the elements of a knit"), !solid);
             },
         );
     }
@@ -567,6 +599,69 @@ fn the_order_of_more_than_two_listed_sections_is_assumed() {
                 assert!(matches!(operation, Operation::Loft(_)));
                 let order = SldprtLossCode::FeatureLoftSectionOrderAssumed;
                 assert_eq!(noted(order), assumed);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_shell_with_zero_closing_bytes_has_its_wall_inside() {
+    for words in [Some(SurfaceWords::Shell), None] {
+        surface(
+            "moShell_c",
+            Vec::new(),
+            words,
+            &[],
+            |operation, noted, unread| {
+                let Operation::Shell(shell) = operation else {
+                    panic!("expected shell")
+                };
+                let Some(Thickness::OneSide {
+                    value: Some(_),
+                    side,
+                }) = &shell.thickness
+                else {
+                    panic!("expected a wall on one side")
+                };
+                assert_eq!(*side, words.map(|_| WallSide::Inside));
+                assert_eq!(
+                    noted(SldprtLossCode::DesignShellSideAssumed),
+                    words.is_some()
+                );
+                assert_eq!(unread.contains("the side of a shell"), words.is_none());
+            },
+        );
+    }
+}
+
+#[test]
+fn a_mutual_trim_needs_two_bodies() {
+    let boxes = [([0.0; 3], 1)];
+    for (items, elements) in [
+        (vec![body(5)], 0),
+        (vec![body(5), body(5)], 0),
+        (vec![body(5), body(7), body(5)], 2),
+    ] {
+        surface(
+            "moTrimRefSurface_c",
+            vec![items],
+            None,
+            &boxes,
+            |operation, _, unread| {
+                let Operation::Split(split) = operation else {
+                    panic!("expected a split")
+                };
+                let SplitMode::Mutual {
+                    elements: read,
+                    kept: None,
+                } = &split.mode
+                else {
+                    panic!("expected a mutual trim without its pieces")
+                };
+                assert_eq!(count(&read.picks), elements);
+                assert!(unread.contains("the kept side of a trim"));
+                let named = !unread.contains("the elements of a mutual trim");
+                assert_eq!(named, elements > 0);
             },
         );
     }

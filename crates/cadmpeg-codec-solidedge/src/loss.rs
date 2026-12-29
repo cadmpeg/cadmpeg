@@ -65,6 +65,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureLegacyOperandsAssumed,
     AssemblyCopyHeaderUnread,
     AssemblyCopyOperandsPending,
+    AssemblyCopyAssumed,
     FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
     FeatureNavigatorTailUnread,
@@ -89,6 +90,8 @@ pub(crate) enum SolidEdgeLossCode {
     SketchStandaloneAssumed,
     SketchRelationsUnread,
     SketchRelationDisagrees,
+    SketchDimensionDrivingAssumed,
+    SketchDimensionFormulaUnread,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
     SketchEllipticalArcAssumed,
@@ -192,6 +195,7 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalBendOperandUnread,
     SheetMetalCornerFieldUnread,
     SheetMetalCornerUnstated,
+    SheetMetalCornerAssumed,
     AssemblyRelationUnread,
     AssemblyOldRelationPrefixAssumed,
     AssemblyOldListAssumed,
@@ -448,6 +452,7 @@ impl SolidEdgeLossCode {
                 "assembly.copy-operands-pending",
                 LossTaxonomy::RecordNotTyped,
             ),
+            Self::AssemblyCopyAssumed => ("assembly.copy-assumed", LossTaxonomy::DecodeDiagnostic),
             Self::FeatureLegacyOperandsAssumed => (
                 "feature.legacy-operands-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -518,6 +523,14 @@ impl SolidEdgeLossCode {
             Self::SketchRelationDisagrees => {
                 ("sketch.relation-disagrees", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::SketchDimensionDrivingAssumed => (
+                "sketch.dimension-driving-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchDimensionFormulaUnread => (
+                "sketch.dimension-formula-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::FeatureFolderNameUnread => (
                 "feature.folder-name-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -869,6 +882,9 @@ impl SolidEdgeLossCode {
                 "sheet-metal.corner-unstated",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::SheetMetalCornerAssumed => {
+                ("sheet-metal.corner-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::SheetMetalBendOperandUnread => (
                 "sheet-metal.bend-operand-unread",
                 LossTaxonomy::RecordNotTyped,
@@ -1247,6 +1263,10 @@ mod tests {
             (
                 SolidEdgeLossCode::SheetMetalInsertBendAssumed,
                 "sheet-metal.insert-bend-assumed",
+            ),
+            (
+                SolidEdgeLossCode::SheetMetalCornerAssumed,
+                "sheet-metal.corner-assumed",
             ),
         ] {
             assert_eq!(code.note("").code.local_code(), expected);

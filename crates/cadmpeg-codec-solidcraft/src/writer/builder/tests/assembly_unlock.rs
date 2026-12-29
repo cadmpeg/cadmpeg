@@ -166,7 +166,7 @@ fn mark_before(ir: &mut CadIr, feature: &cadmpeg_ir::design::ids::FeatureId) {
     ));
 }
 
-fn joint_from_source() -> cadmpeg_ir::design::ops::shared::Joint {
+pub(super) fn joint_from_source() -> cadmpeg_ir::design::ops::shared::Joint {
     use cadmpeg_ir::codec::DecodeOptions;
     let mut source = crate::test_support::box_document("solidcraft/87");
     source["components"] = json!([{"id": 1, "name": "Part", "parent": 0}]);
@@ -548,16 +548,101 @@ fn inactive_or_unrepresented_markers_cannot_fall_back() {
 }
 
 #[test]
-fn capture_position_with_a_later_joint_is_refused() {
-    let (mut ir, _) = assembly_cube(false);
+fn capture_position_with_a_later_joint_keeps_the_final_transforms() {
+    let (mut ir, part) = assembly_cube(false);
+    add_cube_features(&mut ir, Some(part), 10.0);
     add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
     design::push_feature(
         &mut ir,
         "Joint",
         FeatureOperation::Joint(Box::new(joint_from_source())),
     );
-    let err = document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap_err();
-    assert!(err.to_string().contains("test:opaque"), "{err}");
+    let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    assert!(!imported);
+    assert_eq!(names_of(&output), ["Sketch", "Extrude"]);
+    assert_eq!(output["assembly"]["joints"][0]["kind"], "rigid");
+    let baked = messages(&losses, SolidcraftLossCode::WriterPositionHistoryBaked);
+    let [message] = baked.as_slice() else {
+        panic!("one loss for the capture: {baked:?}");
+    };
+    assert!(message.contains(design::feature_id("Position").as_str()));
+}
+
+#[test]
+fn a_refused_joint_of_a_component_freezes_only_that_component() {
+    let (mut ir, part) = assembly_cube(false);
+    let names = ["First", "Second"];
+    for name in names {
+        let mut joint = joint_from_source();
+        joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
+        design::push_feature(&mut ir, name, FeatureOperation::Joint(Box::new(joint)));
+        design::feature(&mut ir, name).component = Some(part.clone());
+    }
+    add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
+    add_root_cube(&mut ir);
+    add_cube_features(&mut ir, None, 2.0);
+    let built = built_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    let mut kinds: Vec<_> = built.document["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|feature| feature["type"].as_str().unwrap())
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["extrude", "import", "sketch"]);
+    let refused = messages(&built.losses, SolidcraftLossCode::WriterHistoryStepFallback);
+    for name in names {
+        let id = design::feature_id(name);
+        let count = refused
+            .iter()
+            .filter(|loss| loss.contains(id.as_str()))
+            .count();
+        assert_eq!(count, 1, "{name}: {refused:?}");
+    }
+}
+
+#[test]
+fn an_assembly_joint_without_a_record_imports_the_bodies() {
+    let (mut ir, _) = assembly_cube(false);
+    let mut joint = joint_from_source();
+    joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
+    design::push_feature(&mut ir, "Joint", FeatureOperation::Joint(Box::new(joint)));
+    assert!(matches!(
+        document(&ir, Encoding::Json, None),
+        Err(CodecError::NotImplemented(_))
+    ));
+    let (output, _, imported, _, losses) =
+        document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert!(imported);
+    assert_eq!(names_of(&output), ["Import1"]);
+    assert!(output.get("assembly").is_none());
+    let joint = design::feature_id("Joint");
+    assert!(losses.iter().any(|loss| {
+        loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            && loss.message.contains(joint.as_str())
+    }));
+}
+
+#[test]
+fn each_refused_joint_of_an_assembly_has_one_loss() {
+    let (mut ir, _) = assembly_cube(false);
+    let names = ["First", "Second", "Third"];
+    for name in names {
+        let mut joint = joint_from_source();
+        joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
+        design::push_feature(&mut ir, name, FeatureOperation::Joint(Box::new(joint)));
+    }
+    let (_, _, imported, _, losses) =
+        document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert!(imported);
+    for name in names {
+        let id = design::feature_id(name);
+        let named = losses.iter().filter(|loss| {
+            loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
+                && loss.message.contains(id.as_str())
+        });
+        assert_eq!(named.count(), 1, "{name}");
+    }
 }
 
 #[test]
@@ -1179,6 +1264,7 @@ fn a_suppressed_occurrence_leaves_the_other_placement_of_its_component() {
         &built.omissions,
         true,
         built.appearances,
+        built.records,
     );
     assert_eq!(arenas.occurrences, ArenaDisposition::Reported);
     assert_eq!(arenas.product_definitions, ArenaDisposition::Written);
@@ -1232,6 +1318,7 @@ fn a_component_that_only_suppressed_occurrences_reach_is_left_out() {
             &built.omissions,
             false,
             built.appearances,
+            built.records,
         );
         assert_eq!(arenas.product_definitions, ArenaDisposition::Reported);
         assert_eq!(arenas.bodies, ArenaDisposition::Reported);

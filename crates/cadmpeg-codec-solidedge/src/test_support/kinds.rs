@@ -152,6 +152,26 @@ pub(crate) fn kind_document_bound(
     streams: &[(&str, Vec<u8>)],
     bindings: &[(usize, u32)],
 ) -> Vec<u8> {
+    kind_document_parameters(function, operand, slots, streams, bindings, &[])
+}
+
+pub(crate) fn kind_document_named(
+    function: &str,
+    operand: &Operand<'_>,
+    slots: &[(usize, Slot)],
+    names: &[(usize, &str, u16)],
+) -> Vec<u8> {
+    kind_document_parameters(function, operand, slots, &[], &[], names)
+}
+
+fn kind_document_parameters(
+    function: &str,
+    operand: &Operand<'_>,
+    slots: &[(usize, Slot)],
+    streams: &[(&str, Vec<u8>)],
+    bindings: &[(usize, u32)],
+    names: &[(usize, &str, u16)],
+) -> Vec<u8> {
     let mut body = part_body(function);
     let end = body.len();
     let area = slots
@@ -205,10 +225,45 @@ pub(crate) fn kind_document_bound(
     }
     for (index, (after, slot)) in slots.iter().enumerate() {
         let id = SLOT_OBJECT + u32::try_from(index).unwrap();
-        if let Some(object) = slot_object(id, *slot) {
+        if let Some(mut object) = slot_object(id, *slot) {
+            if let Some((_, _, unit)) = names.iter().find(|(at, _, _)| at == after) {
+                if matches!(slot, Slot::Double(_)) {
+                    object.body.extend(unit.to_le_bytes());
+                    object.body.extend(0_u16.to_le_bytes());
+                }
+            }
             body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
             extra.push(object);
         }
+    }
+    if !names.is_empty() {
+        let form = u16::try_from(classes.len()).unwrap();
+        classes.push("Name Manager object");
+        let mut manager = u32::try_from(names.len()).unwrap().to_le_bytes().to_vec();
+        for (after, name, _) in names {
+            let index = slots.iter().position(|(at, _)| at == after).unwrap();
+            let id = SLOT_OBJECT + u32::try_from(index).unwrap();
+            manager.extend(id.to_le_bytes());
+            manager.extend(
+                u32::try_from(name.encode_utf16().count())
+                    .unwrap()
+                    .to_le_bytes(),
+            );
+            for unit in name.encode_utf16() {
+                manager.extend(unit.to_le_bytes());
+            }
+            manager.extend(2_u32.to_le_bytes());
+            manager.extend(1_u32.to_le_bytes());
+            manager.extend(10_u32.to_le_bytes());
+            manager.extend([0; 8]);
+            manager.push(1);
+        }
+        extra.push(Object {
+            id: 390,
+            form,
+            flags: 0,
+            body: manager,
+        });
     }
     if !bindings.is_empty() {
         let form = u16::try_from(classes.len()).unwrap();

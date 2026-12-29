@@ -418,6 +418,7 @@ pub(crate) struct CurveScan {
     pub(crate) nonvisible_parameters: Vec<CurveParameterRecord>,
     pub(crate) pcurves: Vec<PcurveEndpoints>,
     pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
+    pub(crate) cap_chart_pcurves: Vec<TwoChartPcurveSamples>,
     pub(crate) angular_two_chart_curve_ids: BTreeSet<u32>,
     pub(crate) legacy_compatible_angular_curve_ids: BTreeSet<u32>,
     pub(crate) ambiguous_two_chart_curve_ids: BTreeSet<u32>,
@@ -2307,17 +2308,6 @@ fn append_feature_definitions(
     definitions.extend(additions);
 }
 
-fn claimed_definition_owners(definitions: &[FeatureDefinition]) -> BTreeSet<u32> {
-    let mut owners = BTreeSet::new();
-    for id in definitions
-        .iter()
-        .filter_map(|definition| definition.identity.owner_feature_id())
-    {
-        owners.insert(id);
-    }
-    owners
-}
-
 fn feature_geometry_tables(
     rows: &[FeatureRow],
     depdb_rows: &[FeatureRow],
@@ -3279,6 +3269,14 @@ pub(crate) fn scan_bytes<'a>(
         );
         two_chart_scan.samples = legacy_geometry.two_chart_pcurves;
     }
+    let cap_chart_pcurves = collect_relocated_records(
+        model_curve_sections
+            .iter()
+            .map(|(offset, section)| (*offset, section)),
+        |section| curve::cap_chart_pcurve_samples_from_section(ctx, section),
+        |record| record.offset,
+        |record, base| record.offset += base,
+    )?;
     let fc_curve_coordinates = curve::fc_coordinates(&curve_parameters);
     let fc05_circles = curve::fc05_circles(&curve_parameters);
     let fc05_cylinder_cap_pairs =
@@ -3420,16 +3418,11 @@ pub(crate) fn scan_bytes<'a>(
     feature_definitions
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
-    let claimed_definition_owners = claimed_definition_owners(&feature_definitions);
-    let replay_definitions = feature::definitions::bind_replay_definition_owners(
+    let replay_definitions = feature::definitions::bind_replay_sections(
         raw_replay_definitions,
+        &feature_definitions,
         &feature_entity_tables,
-        &claimed_definition_owners,
-    );
-    let replay_definitions = feature::definitions::bind_definition_owners(
-        replay_definitions,
         &feature_geometry_tables,
-        &feature::definitions::section_claims(&feature_definitions, &feature_geometry_tables),
     );
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions
@@ -3646,6 +3639,7 @@ pub(crate) fn scan_bytes<'a>(
             nonvisible_parameters: nonvisible_curve_parameters,
             pcurves,
             two_chart_pcurves: two_chart_scan.samples,
+            cap_chart_pcurves,
             angular_two_chart_curve_ids: two_chart_scan.angular_ids,
             legacy_compatible_angular_curve_ids: two_chart_scan.legacy_compatible_ids,
             ambiguous_two_chart_curve_ids: two_chart_scan.ambiguous_ids,

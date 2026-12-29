@@ -32,7 +32,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
-use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
+use cadmpeg_ir::design::ops::shared::{JointKind, RadialDimension, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::PrimitiveShape;
 use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
@@ -697,6 +697,7 @@ struct BuiltDocument {
     sketches: std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
     omissions: Omissions,
     appearances: ArenaDisposition,
+    records: super::records::Coverage,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     lowering: LoweringReport,
 }
@@ -755,6 +756,8 @@ struct FeatureWrite<'a> {
     start: usize,
     omitted: BTreeSet<FeatureId>,
     suppressed: BTreeSet<FeatureId>,
+    /// The assembly features that no record states, each with its reason.
+    refused: BTreeMap<FeatureId, String>,
     independent: Option<IndependentResults<'a>>,
     failed_at: &'a std::cell::Cell<usize>,
     ctx: &'a DecodeContext<'a>,
@@ -889,6 +892,14 @@ fn serialize_features(
             if item.rolled_back {
                 let total = lowered.lineage.body_total();
                 lowered.lineage.live_total.get_or_insert(total);
+            }
+            if let Some(reason) = write
+                .refused
+                .get(&item.feature.id)
+                .filter(|_| !write.omitted.contains(&item.feature.id))
+            {
+                write.failed_at.set(index);
+                return Some(Err(CodecError::NotImplemented(reason.clone())));
             }
             if unconfined.contains(&item.feature.id) {
                 write.failed_at.set(index);
@@ -1136,8 +1147,34 @@ fn serialize_features(
                 }
                 return super::body_ops::motion(&mut lowered.lineage, transform, item.id, &feature, item.feature.name.as_deref().unwrap_or("Move"), item.suppressed);
             }
+            let head = |fallback: &str| {
+                let name = item.feature.name.as_deref().unwrap_or(fallback);
+                json!({"id": item.id, "name": name, "suppressed": item.suppressed})
+            };
+            if let FeatureOperation::PlateJoint(joint) = &item.feature.definition.operation {
+                let (record, bodies) =
+                    super::fabrication::plate_joint(&lowered.lineage, joint, head("Plate joint"))?;
+                if !item.suppressed {
+                    for body in &bodies {
+                        lowered.lineage.require_body(body)?;
+                    }
+                    lowered
+                        .lineage
+                        .feature_targets
+                        .insert(item.feature.id.clone(), bodies);
+                }
+                return Ok(record);
+            }
             let mut extrude_sketch = None;
-            let record = if let FeatureOperation::Extrude(extrude) =
+            let record = if let FeatureOperation::CellField(field) =
+                &item.feature.definition.operation
+            {
+                super::fabrication::cell_field(ir, &lowered.lineage, field, head("Cell grid"))?
+            } else if let FeatureOperation::LivingHinge(hinge) =
+                &item.feature.definition.operation
+            {
+                super::fabrication::living_hinge(ir, &lowered.lineage, hinge, head("Living hinge"))?
+            } else if let FeatureOperation::Extrude(extrude) =
                 &item.feature.definition.operation
             {
                 let (record, sketch) = super::extrude::record(
@@ -1666,6 +1703,10 @@ fn assembly_imports(
     Ok(WrittenTimeline {
         frozen_imports: imports.records.len(),
         cut: lowered.features.len(),
+        reported: failure
+            .map(|(at, _)| lowered.features[at].feature.id.clone())
+            .into_iter()
+            .collect(),
         freezes: failure
             .and_then(|failure| freeze_all(ir, lowered, write, failure, &imports.records))
             .into_iter()
@@ -1810,6 +1851,10 @@ fn component_cut(
         stored_imports: done.stored_imports,
         cut: 0,
         freezes,
+        reported: refusals
+            .values()
+            .map(|(at, _)| lowered.features[*at].feature.id.clone())
+            .collect(),
     };
     Ok(Some((trial, timeline)))
 }
@@ -1872,6 +1917,24 @@ struct WrittenTimeline {
     cut: usize,
     emitted: BTreeMap<FeatureId, Vec<NonBlankString>>,
     freezes: Vec<FreezeCut>,
+    /// The refused features that a loss names.
+    reported: BTreeSet<FeatureId>,
+}
+
+/// Reports each refused feature that no freeze of `timeline` names.
+fn report_refused(lowered: &LoweredDesign, write: &FeatureWrite<'_>, timeline: &WrittenTimeline) {
+    for item in &lowered.features {
+        let id = &item.feature.id;
+        if let Some(reason) = write
+            .refused
+            .get(id)
+            .filter(|_| !timeline.reported.contains(id))
+        {
+            let effect = "The document has no record of the feature.";
+            let loss = refused_feature(&item.feature, &refuse(reason.as_str()), effect);
+            lowered.lineage.losses.borrow_mut().push(loss);
+        }
+    }
 }
 
 /// Reports that the STEP imports `targets` hold the results that `boundary`
@@ -2231,6 +2294,7 @@ fn build_document(
         .chain(lowered.features.iter().map(|item| &item.feature))
         .any(|feature| is_joint(feature) && !suppressed.contains(&feature.id));
     let mut omitted = BTreeSet::new();
+    let mut refused = BTreeMap::new();
     let mut joint_targets: BTreeMap<FeatureId, Vec<NonBlankString>> = BTreeMap::new();
     let placements: BTreeMap<_, _> = ir
         .model
@@ -2242,17 +2306,38 @@ fn build_document(
         if suppressed.contains(&item.feature.id) {
             continue;
         }
-        if is_omitted_timeline_marker(ir, item, &lowered.lineage.parameters, &assembly, has_joints)?
-        {
+        let omits = |has_joints| {
+            let parameters = &lowered.lineage.parameters;
+            is_omitted_timeline_marker(ir, item, parameters, &assembly, has_joints)
+        };
+        let is_omitted = match omits(has_joints) {
+            // A position capture that only a joint prevents.
+            Err(CodecError::NotImplemented(_))
+                if has_joints && matches!(omits(false), Ok(true)) =>
+            {
+                true
+            }
+            omits => omits?,
+        };
+        if is_omitted {
             omit_marker(item, &mut lowered.lineage, &assembly);
             omitted.insert(item.feature.id.clone());
         }
         if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
+            if matches!(joint.kind, JointKind::Coupling { .. }) {
+                continue;
+            }
             let name = item.feature.name.as_deref().unwrap_or("Joint");
-            let (mut record, loss) =
-                super::assembly::joint_record(joint, item.id, name, &assembly, |id| {
-                    placements.get(id).copied().flatten()
-                })?;
+            let stated = super::assembly::joint_record(joint, item.id, name, &assembly, |id| {
+                placements.get(id).copied().flatten()
+            });
+            let (mut record, loss) = match stated {
+                Err(CodecError::NotImplemented(reason)) if has_assembly => {
+                    refused.insert(item.feature.id.clone(), reason);
+                    continue;
+                }
+                stated => stated?,
+            };
             lowered.lineage.losses.borrow_mut().extend(loss);
             record["suppressed"] = json!(item.suppressed);
             joints.push(record);
@@ -2279,6 +2364,7 @@ fn build_document(
         start: 0,
         omitted,
         suppressed,
+        refused,
         independent,
         failed_at: &failed_at,
         ctx,
@@ -2333,7 +2419,7 @@ fn build_document(
                     )?,
                     None => None,
                 };
-                if let Some((trial, timeline)) = cut {
+                let timeline = if let Some((trial, timeline)) = cut {
                     lowered = trial;
                     timeline
                 } else {
@@ -2345,7 +2431,9 @@ fn build_document(
                         &mut body_components,
                         failure,
                     )?
-                }
+                };
+                report_refused(&lowered, &write, &timeline);
+                timeline
             }
             Ok(done)
                 if !has_assembly && done.records.is_empty() && !ir.geometry.bodies.is_empty() =>
@@ -2449,6 +2537,39 @@ fn build_document(
     if !joints.is_empty() {
         document["assembly"] = json!({"joints": joints});
     }
+    let mut record_losses = Vec::new();
+    let coverage = {
+        let written = super::records::Written {
+            ir,
+            lineage: &lowered.lineage,
+            assembly: &assembly,
+            features: timeline
+                .emitted
+                .keys()
+                .chain(joint_targets.keys())
+                .collect(),
+        };
+        let couplings = lowered.features.iter().filter_map(|item| {
+            let FeatureOperation::Joint(joint) = &item.feature.definition.operation else {
+                return None;
+            };
+            let coupling = matches!(joint.kind, JointKind::Coupling { .. })
+                && !write.suppressed.contains(&item.feature.id);
+            coupling.then_some((&item.feature.id, &**joint, item.suppressed))
+        });
+        let (coverage, links) = super::records::write(
+            &written,
+            &joints,
+            couplings,
+            &mut document,
+            &mut record_losses,
+        );
+        for link in links {
+            joint_targets.entry(link).or_default();
+        }
+        coverage
+    };
+    lowered.lineage.losses.get_mut().extend(record_losses);
     let imports = (timeline.frozen_imports, timeline.stored_imports);
     let live_count = lowered.features[timeline.cut..]
         .iter()
@@ -2503,6 +2624,7 @@ fn build_document(
             },
         },
         appearances: appearances.coverage,
+        records: coverage,
         losses,
         lowering,
     })
@@ -2728,6 +2850,7 @@ fn live_timeline(
         cut: 0,
         emitted,
         freezes,
+        reported: BTreeSet::new(),
     })
 }
 
@@ -2810,6 +2933,7 @@ fn prefix_cut(
                 stored_imports: downstream.stored_imports,
                 cut: end,
                 freezes,
+                reported: BTreeSet::new(),
             };
             return Ok((trial, timeline));
         }
@@ -2824,6 +2948,7 @@ fn coverage(
     omissions: &Omissions,
     assembly_written: bool,
     appearances: ArenaDisposition,
+    records: super::records::Coverage,
 ) -> ArenaDispositions {
     use ArenaDisposition::{Omitted, Reported, Written};
     let represented = |id: &cadmpeg_ir::design::ids::SketchId| {
@@ -2875,13 +3000,14 @@ fn coverage(
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
+        saved_views: records.saved_views,
         appearances,
         appearance_bindings: appearances,
         attributes: Omitted,
         pmi: Omitted,
         presentation_layers: Omitted,
-        physical_materials: Omitted,
-        mass_properties: Omitted,
+        physical_materials: records.physical_materials,
+        mass_properties: records.mass_properties,
         rigid_bodies: Omitted,
         colliders: Omitted,
         articulations: Omitted,
@@ -2944,6 +3070,12 @@ fn coverage(
             } else {
                 Omitted
             },
+            welds: records.welds,
+            cable_routes: records.cable_routes,
+            configuration_rules: records.configuration_rules,
+            motion_studies: records.motion_studies,
+            motion_traces: records.motion_traces,
+            contact_sets: records.contact_sets,
             ..DesignArenaDispositions::uniform(Omitted)
         },
         process: ProcessArenaDispositions::uniform(Omitted),
@@ -3027,6 +3159,7 @@ pub(super) fn write(
         sketches,
         omissions,
         appearances,
+        records,
         losses,
         lowering,
     } = build_document(ctx, input.ir, encoding, step_exporter)?;
@@ -3060,6 +3193,7 @@ pub(super) fn write(
             &omissions,
             document.get("components").is_some() || document.get("occurrences").is_some(),
             appearances,
+            records,
         )),
         NativeDispositions::dropped("is not written by SolidCraft generation"),
     );
