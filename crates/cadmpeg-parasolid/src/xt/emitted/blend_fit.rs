@@ -734,8 +734,10 @@ const MAX_CENTER_SOLVES: usize = 1 << 20;
 /// a nearest point on a contact track takes up to three per step.
 // resource-cap: MAX_POLYLINE_FALLBACK_SOLVES = 4
 const MAX_POLYLINE_FALLBACK_SOLVES: usize = 1 << 10;
+/// The same for a ball that rolls on another blend, whose own ball is solved
+/// again at each of those steps.
 // resource-cap: MAX_NESTED_POLYLINE_FALLBACK_SOLVES = 4
-const MAX_NESTED_POLYLINE_FALLBACK_SOLVES: usize = 4;
+const MAX_NESTED_POLYLINE_FALLBACK_SOLVES: usize = 16;
 const WINDOW_BOUNDARY_FRACTION: f64 = 1.0e-6;
 const MIN_CENTER_TRANSVERSALITY: f64 = 1.0e-8;
 const COINCIDENT_OFFSETS_MM: f64 = 1.0e-7;
