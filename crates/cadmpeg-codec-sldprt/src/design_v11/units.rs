@@ -42,18 +42,35 @@ const BLOCK_BASES: [Base; 1] = [Base {
     unit_code: block::UNIT_CODE,
 }];
 
+pub(crate) fn length_settings(scan: &ContainerScan) -> (Option<UnitSymbol>, Option<u32>) {
+    let mut agreed_unit: Option<Option<UnitSymbol>> = None;
+    let mut places: Option<Option<u32>> = None;
+    for (payload, bases) in configurations(scan) {
+        let object = length_object(payload, bases);
+        let found_unit =
+            object.and_then(|(fields, base)| unit(View::u16_le_at(fields, base.unit_code)?));
+        agreed_unit = Some(match agreed_unit {
+            None => found_unit,
+            Some(Some(first)) if found_unit == Some(first) => Some(first),
+            Some(_) => None,
+        });
+        let found_places =
+            object.and_then(|(fields, base)| View::u32_le_at(fields, base.display_decimals));
+        places = Some(match places {
+            None => found_places,
+            Some(Some(largest)) => found_places.map(|next| largest.max(next)),
+            Some(None) => None,
+        });
+    }
+    (agreed_unit.flatten(), places.flatten())
+}
+
 pub(crate) fn length_unit(scan: &ContainerScan) -> Option<UnitSymbol> {
-    let mut units =
-        configurations(scan).map(|(payload, bases)| configuration_length_unit(payload, bases));
-    let first = units.next()??;
-    units.try_fold(first, |unit, other| (other? == unit).then_some(unit))
+    length_settings(scan).0
 }
 
 pub(crate) fn length_places(scan: &ContainerScan) -> Option<u32> {
-    configurations(scan)
-        .map(|(payload, bases)| configuration_length_places(payload, bases))
-        .try_fold(None, |largest, places| Some(largest.max(Some(places?))))
-        .flatten()
+    length_settings(scan).1
 }
 
 fn configurations<'a>(
@@ -81,11 +98,13 @@ fn length_object<'a>(payload: &'a [u8], bases: &[Base]) -> Option<(&'a [u8], Bas
     Some((fields, base(objects, bases)?))
 }
 
+#[cfg(test)]
 fn configuration_length_unit(payload: &[u8], bases: &[Base]) -> Option<UnitSymbol> {
     let (fields, base) = length_object(payload, bases)?;
     unit(View::u16_le_at(fields, base.unit_code)?)
 }
 
+#[cfg(test)]
 fn configuration_length_places(payload: &[u8], bases: &[Base]) -> Option<u32> {
     let (fields, base) = length_object(payload, bases)?;
     View::u32_le_at(fields, base.display_decimals)
@@ -120,9 +139,7 @@ fn unit(code: u16) -> Option<UnitSymbol> {
 }
 
 fn find(payload: &[u8], needle: &[u8]) -> Option<usize> {
-    payload
-        .windows(needle.len())
-        .position(|window| window == needle)
+    memchr::memmem::find(payload, needle)
 }
 
 #[cfg(test)]
