@@ -900,6 +900,79 @@ mod tests {
     }
 
     #[test]
+    fn a_concave_loop_wrapping_a_disjoint_rectangle_stays_an_outer() {
+        let polygon = |corners: &[[f64; 2]]| {
+            (0..corners.len())
+                .map(|index| {
+                    let [ax, ay] = corners[index];
+                    let [bx, by] = corners[(index + 1) % corners.len()];
+                    line([ax, ay, 0.0], [bx, by, 0.0])
+                })
+                .collect::<Vec<_>>()
+        };
+        let normal = Vector3::new(0.0, 0.0, 1.0);
+        let rect = polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 10.0], [0.0, 10.0]]);
+        let c_shape = polygon(&[
+            [3.0, -1.0],
+            [3.0, -1.5],
+            [-1.5, -1.5],
+            [-1.5, 11.5],
+            [3.0, 11.5],
+            [3.0, 11.0],
+            [-1.0, 11.0],
+            [-1.0, -1.0],
+        ]);
+        let profile = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![rect, c_shape],
+        }
+        .oriented(normal);
+        assert_eq!(profile.cap_groups(normal), vec![vec![0], vec![1]]);
+        assert!(signed_area(&profile.loops[0], normal) > 0.0);
+        assert!(signed_area(&profile.loops[1], normal) > 0.0);
+    }
+
+    #[test]
+    fn touching_loops_keep_their_nesting() {
+        let polygon = |corners: &[[f64; 2]]| {
+            (0..corners.len())
+                .map(|index| {
+                    let [ax, ay] = corners[index];
+                    let [bx, by] = corners[(index + 1) % corners.len()];
+                    line([ax, ay, 0.0], [bx, by, 0.0])
+                })
+                .collect::<Vec<_>>()
+        };
+        let normal = Vector3::new(0.0, 0.0, 1.0);
+        // Inner square touches outer square at origin (0, 0) and along x=0, y=0.
+        let outer = polygon(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]);
+        let inner = polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+        let nested = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![outer, inner],
+        }
+        .oriented(normal);
+        assert_eq!(nested.cap_groups(normal), vec![vec![0, 1]]);
+        assert!(signed_area(&nested.loops[0], normal) > 0.0);
+        assert!(signed_area(&nested.loops[1], normal) < 0.0);
+
+        // Disjoint squares sharing edge x=2 (vertex [2, 0] touches both).
+        let left = polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
+        let right = polygon(&[[2.0, 0.0], [5.0, 0.0], [5.0, 3.0], [2.0, 3.0]]);
+        let disjoint = Profile {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+            loops: vec![left, right],
+        }
+        .oriented(normal);
+        assert_eq!(disjoint.cap_groups(normal), vec![vec![0], vec![1]]);
+        assert!(signed_area(&disjoint.loops[0], normal) > 0.0);
+        assert!(signed_area(&disjoint.loops[1], normal) > 0.0);
+    }
+
+    #[test]
     fn a_single_arc_boundary_closes_into_the_full_circle_within_tolerance() {
         let arc = |sweep: f64| ReadSegment {
             segment: Segment::Arc {
