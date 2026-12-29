@@ -1377,9 +1377,20 @@ fn overflowed_loop_vertex_use_is_not_silently_dropped() {
     );
     let result = decode(bytes);
     assert!(
-        result.ir().geometry.bodies.is_empty() || !result.report().losses.is_empty(),
-        "vertex use at post-scale overflow (1e307 m) must not be silently dropped: bodies={}, losses={:#?}",
+        result.ir().geometry.bodies.is_empty(),
+        "post-scale overflowed Type 502 vertex list must produce no body: bodies={}, losses={:#?}",
         result.ir().geometry.bodies.len(),
+        result.report().losses
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
+                && loss.message.contains("part entity \"D1\"")
+                && loss
+                    .message
+                    .contains("vertex-list coordinates are truncated or non-finite")
+        }),
+        "expected geometry.not-projected for D1 vertex list, got {:#?}",
         result.report().losses
     );
 }

@@ -257,7 +257,7 @@ pub(super) fn plane_coordinates(
         .then_some(coordinates)
 }
 
-pub(super) fn linear_samples<P, S>(
+pub(super) fn linear_samples<P: Copy, S>(
     degree: u32,
     knots: &[f64],
     pole_rows: &cadmpeg_ir::geometry::nurbs::NurbsPoles<P>,

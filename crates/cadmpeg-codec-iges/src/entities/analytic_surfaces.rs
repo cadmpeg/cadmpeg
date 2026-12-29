@@ -289,7 +289,7 @@ pub(super) fn project(
             continue;
         };
         let location = if entry.entity_type == 190 {
-            local_location
+            local_location_finite
         } else {
             let Some(location) = transform.apply_point(local_location) else {
                 push_entity_loss(
