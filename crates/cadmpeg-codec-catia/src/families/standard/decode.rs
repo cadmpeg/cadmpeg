@@ -3099,6 +3099,13 @@ fn try_decode_standard_population<'a>(
             refusal,
             &mut admission,
         ));
+    crate::families::spline_record::report_unreferenced_refusals(
+        &scan.data,
+        sources,
+        consolidated_records,
+        crate::wire::records::ConsolidatedFamily::B,
+        refusal,
+    );
     consolidated_curve_bindings.standard_face_pcurves += source_jet_pcurves.pcurves;
     if topology_attached && source_jet_pcurves.pcurves > 0 {
         let mut sphere_surfaces = HashSet::<&SurfaceId>::new();

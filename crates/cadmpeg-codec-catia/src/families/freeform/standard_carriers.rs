@@ -620,7 +620,7 @@ impl CarrierTables {
 
 #[derive(Default)]
 pub(super) struct B2RevolutionMap {
-    pub(super) by_pos: HashMap<usize, (NurbsSurface, RationalArc)>,
+    pub(super) by_pos: HashMap<usize, (SolvedSurfaceGeometry, RationalArc)>,
     /// The offset of the class-`2d` record of each surface, and the turn of
     /// the surface.
     pub(super) by_face_surface: HashMap<SurfaceId, (usize, RationalArc)>,
@@ -671,7 +671,10 @@ pub(super) fn resolve_b2_revolutions(
         if let Some(decoded) =
             resolver.decode_revolution(carrier_index, record, None, refusal, 0)?
         {
-            by_pos.insert(record.byte_offset(), decoded);
+            by_pos.insert(
+                record.byte_offset(),
+                (SolvedSurfaceGeometry::Nurbs(decoded.0), decoded.1),
+            );
         }
     }
     let mut by_face_surface = HashMap::new();

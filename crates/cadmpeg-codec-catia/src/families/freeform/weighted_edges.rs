@@ -311,7 +311,7 @@ struct LiftedPlanContext<'a, 'r> {
     journal: &'a AllocationJournal<'a>,
     carriers: &'a super::standard_carriers::StatedCarriers<'a>,
     jets: &'a HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
-    b2_revolutions: &'a HashMap<usize, (NurbsSurface, RationalArc)>,
+    b2_revolutions: &'a HashMap<usize, (SolvedSurfaceGeometry, RationalArc)>,
     face_revolution_charts: &'a HashMap<cadmpeg_ir::ids::SurfaceId, (usize, RationalArc)>,
     topology: &'a TopologyRecords<'r>,
     edge_coedges: &'a HashMap<cadmpeg_ir::ids::EdgeId, Vec<usize>>,
@@ -333,7 +333,14 @@ fn resolve_support_surface_and_chart<'a>(
     support_ref: Option<AllocationReference>,
     face_surface: Option<(&'a cadmpeg_ir::ids::SurfaceId, &'a SolvedSurfaceGeometry)>,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart, bool)>, CodecError> {
+) -> Result<
+    Option<(
+        std::borrow::Cow<'a, SolvedSurfaceGeometry>,
+        ConsolidatedCarrierChart,
+        bool,
+    )>,
+    CodecError,
+> {
     if let Some(sref) = support_ref {
         if let Some(raw_support) = env.journal.resolve_reference(rep_index, sref) {
             let support_rec = env
@@ -354,22 +361,22 @@ fn resolve_support_surface_and_chart<'a>(
             match (support_rec.family(), support_rec.class()) {
                 (ConsolidatedFamily::B, 0x2d) => {
                     let pos = support_rec.byte_offset();
-                    if let Some((id, SolvedSurfaceGeometry::Nurbs(nurbs))) = face_surface {
+                    if let Some((id, solved @ SolvedSurfaceGeometry::Nurbs(_))) = face_surface {
                         if let Some((_, chart)) = env
                             .face_revolution_charts
                             .get(id)
                             .filter(|(revolution, _)| *revolution == pos)
                         {
                             return Ok(Some((
-                                SolvedSurfaceGeometry::Nurbs(nurbs.clone()),
+                                std::borrow::Cow::Borrowed(solved),
                                 ConsolidatedCarrierChart::Revolution(*chart),
                                 true,
                             )));
                         }
                     }
-                    if let Some((nurbs, chart)) = env.b2_revolutions.get(&pos) {
+                    if let Some((surface, chart)) = env.b2_revolutions.get(&pos) {
                         return Ok(Some((
-                            SolvedSurfaceGeometry::Nurbs(nurbs.clone()),
+                            std::borrow::Cow::Borrowed(surface),
                             ConsolidatedCarrierChart::Revolution(*chart),
                             false,
                         )));
@@ -380,24 +387,20 @@ fn resolve_support_surface_and_chart<'a>(
                         let on_spline = matches!(surface, SolvedSurfaceGeometry::Nurbs(_));
                         let attach = !on_spline
                             || matches!(face_surface, Some((_, SolvedSurfaceGeometry::Nurbs(_))));
-                        return Ok(Some((surface, chart, attach)));
+                        return Ok(Some((std::borrow::Cow::Owned(surface), chart, attach)));
                     }
                 }
             }
         }
     }
-    if let Some((face_surface_id, SolvedSurfaceGeometry::Nurbs(nurbs))) = face_surface {
+    if let Some((face_surface_id, solved @ SolvedSurfaceGeometry::Nurbs(_))) = face_surface {
         let chart = env
             .face_revolution_charts
             .get(face_surface_id)
             .map_or(ConsolidatedCarrierChart::Identity, |(_, chart)| {
                 ConsolidatedCarrierChart::Revolution(*chart)
             });
-        return Ok(Some((
-            SolvedSurfaceGeometry::Nurbs(nurbs.clone()),
-            chart,
-            true,
-        )));
+        return Ok(Some((std::borrow::Cow::Borrowed(solved), chart, true)));
     }
     Ok(None)
 }
@@ -524,19 +527,19 @@ fn build_general_lifted_plan(
 
     // An edge without face tags states no side. The face that has the frame of
     // the surface of the record is then the side.
-    let on_face = |pcurve: &PcurveGeometry, carrier: &SurfaceGeometry, side: Option<usize>| {
-        let mut fits = side
-            .as_ref()
-            .map_or(sides, std::slice::from_ref)
-            .iter()
-            .filter_map(|&side| {
-                let (_, face) = solved_surface(side)?;
-                let face = SurfaceGeometry::Solved(face.clone());
-                let image = super::rechart_equivalent_surface_pcurve(pcurve, carrier, &face);
-                Some((image.ok()??, side))
-            });
-        fits.next().filter(|_| fits.next().is_none())
-    };
+    let on_face =
+        |pcurve: &PcurveGeometry, carrier: &SolvedSurfaceGeometry, side: Option<usize>| {
+            let mut fits = side
+                .as_ref()
+                .map_or(sides, std::slice::from_ref)
+                .iter()
+                .filter_map(|&side| {
+                    let (_, face) = solved_surface(side)?;
+                    let image = super::rechart_solved_surface_pcurve(pcurve, carrier, face);
+                    Some((image.ok()??, side))
+                });
+            fits.next().filter(|_| fits.next().is_none())
+        };
 
     for &(rep, opt_range, opt_face_tag) in candidates {
         let Some(rep_index) = journal.index(rep.source_index(), rep.source_range().start) else {
@@ -649,8 +652,7 @@ fn build_general_lifted_plan(
                 let Ok(curve_range) = ParameterInterval::new(raw_range) else {
                     continue;
                 };
-                let carrier = SurfaceGeometry::Solved(eval_surface.clone());
-                let attachable_pcurve = on_face(&pcurve_out, &carrier, coedge_index)
+                let attachable_pcurve = on_face(&pcurve_out, &eval_surface, coedge_index)
                     .filter(|&(_, side)| ir.geometry.coedges[side].pcurves.is_empty())
                     .map(|(geometry, coedge)| FacePcurve {
                         coedge,
@@ -790,18 +792,10 @@ fn build_general_lifted_plan(
                     )
                     .ok()
                     .flatten()
-                    .and_then(|image| {
-                        on_face(
-                            &image,
-                            &SurfaceGeometry::Solved(eval_surface.clone()),
-                            coedge_index,
-                        )
-                    }),
-                    _ if matches!(eval_surface, SolvedSurfaceGeometry::Plane(_)) => on_face(
-                        &pcurve_out,
-                        &SurfaceGeometry::Solved(eval_surface.clone()),
-                        coedge_index,
-                    ),
+                    .and_then(|image| on_face(&image, &eval_surface, coedge_index)),
+                    _ if matches!(*eval_surface, SolvedSurfaceGeometry::Plane(_)) => {
+                        on_face(&pcurve_out, &eval_surface, coedge_index)
+                    }
                     _ => coedge_index.map(|side| (pcurve_out, side)),
                 };
             }

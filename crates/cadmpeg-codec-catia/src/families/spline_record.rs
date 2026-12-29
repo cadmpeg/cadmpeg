@@ -145,6 +145,37 @@ pub(in crate::families) fn space_splines_from_records(
         .collect()
 }
 
+/// Report refused class-`16` records of `family` that no earlier lookup reported.
+pub(in crate::families) fn report_unreferenced_refusals(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    records: &[ConsolidatedRecord],
+    family: ConsolidatedFamily,
+    refusal: &mut LaneRefusals,
+) {
+    let kind = match family {
+        ConsolidatedFamily::A => "a5-nurbs-curve",
+        ConsolidatedFamily::B => "b2-nurbs-curve",
+    };
+    for record in records {
+        if record.family() != family
+            || record.class() != 0x16
+            || record.range().is_none()
+            || refusal.has_given_up_at(kind, record.byte_offset())
+        {
+            continue;
+        }
+        if matches!(
+            record
+                .payload_bytes(data, sources)
+                .and_then(|payload| space_spline(&payload)),
+            Some(Err(_))
+        ) {
+            space_spline_from_record(data, sources, record, refusal);
+        }
+    }
+}
+
 fn scalars<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
     let mut values = [0.0; N];
     for value in &mut values {
