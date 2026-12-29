@@ -30,6 +30,7 @@ default = [
   "catia",
   "catiav4",
   "cgr",
+  "ckd",
   "cocreate",
   "creo",
   "dgn",
@@ -89,6 +90,7 @@ brlcad = ["cadmpeg-registry/brlcad"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
 cgr = ["cadmpeg-registry/cgr"]
+ckd = ["cadmpeg-registry/ckd"]
 cocreate = ["cadmpeg-registry/cocreate"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]

@@ -3289,3 +3289,44 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the BRL-CAD v5 and v4 database identities"
 discriminants = { header = "any input lacking a valid BRL-CAD v5 Header Object or v4 ID_IDENT granule" }
 witness = "code:crates/cadmpeg-codec-brlcad/src/container.rs"
+
+
+
+# --------------------------------------------------------------------------
+# Kubotek KeyCreator / CADKEY (.ckd)
+# --------------------------------------------------------------------------
+# Kubotek KeyCreator (and its CADKEY predecessor) stores native parts,
+# assemblies, and 2D drawing layouts in `.ckd` files across two container
+# envelopes:
+#   - OLE2 Compound File Binary (`ckd:cfb`): CFBF containers carrying
+#     KeyCreator/CADKEY/Kubotek/CKD directory markers or companion CAD streams
+#     (`PartData`, `ModelData`, `ACIS`) corroborated by vendor
+#     `SummaryInformation` metadata.
+#   - Native binary stream (`ckd:binary`): explicit CADKEY / KeyCreator /
+#     Kubotek binary `.ckd` framing headers at offset 0.
+#   - Refused residual (`ckd:unknown`): inputs matching neither container
+#     envelope are rejected at detection and refused with `WrongFormat`.
+[format.ckd]
+complete = false
+aliases = ["keycreator", "cadkey", "kubotek"]
+
+[[dialect]]
+id = "ckd:cfb"
+title = "Kubotek KeyCreator / CADKEY OLE2 compound document (.ckd)"
+discriminants = { container = "cfb", markers = "KeyCreator/CADKEY/Kubotek/CKD storage or stream markers, or PartData/ModelData/ACIS corroborated by KeyCreator/CADKEY/Kubotek SummaryInformation" }
+witness = "spec:docs/formats/ckd.md"
+
+[[dialect]]
+id = "ckd:binary"
+title = "Kubotek KeyCreator / CADKEY native binary document (.ckd)"
+discriminants = { container = "stream", header = "explicit CADKEY / KeyCreator / Kubotek binary .ckd framing signature" }
+witness = "spec:docs/formats/ckd.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Inputs without a KeyCreator / CADKEY CFB or binary
+# framing signature are rejected by detection and refused with `WrongFormat`.
+id = "ckd:unknown"
+unknown_kind = "detect-unreachable"
+title = "Unrecognized KeyCreator / CADKEY input"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-ckd/src/container.rs"
