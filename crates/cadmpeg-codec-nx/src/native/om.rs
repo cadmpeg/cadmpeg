@@ -382,12 +382,12 @@ struct StateRowHeader {
     entry_offset: u64,
 }
 
-fn collect_operation_state_rows<'a, 's, I, Item, R>(
+fn collect_operation_state_rows<'a, 's, I, Item, R, E>(
     index: &'a OmLinkIndex<'s>,
     prefix: &str,
-    mut scan: impl FnMut(&'a crate::om::Section<'s>) -> Result<Option<I>, CodecError>,
-    mut project: impl FnMut(StateRowHeader, Item) -> Result<Option<R>, CodecError>,
-) -> Result<Vec<R>, CodecError>
+    mut scan: impl FnMut(&'a crate::om::Section<'s>) -> Result<Option<I>, E>,
+    mut project: impl FnMut(StateRowHeader, Item) -> Result<Option<R>, E>,
+) -> Result<Vec<R>, E>
 where
     I: IntoIterator<Item = Item>,
 {
@@ -471,10 +471,14 @@ pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> 
 }
 
 pub(super) fn operation_state_counters(index: &OmLinkIndex<'_>) -> Vec<OmOperationStateCounter> {
-    collect_operation_state_rows(
+    let Ok(rows) = collect_operation_state_rows::<_, _, _, std::convert::Infallible>(
         index,
         "nx:feature-history:operation-state-counter#",
-        |section| Ok(section.operation_state_counter_map().map(|m| m.into_rows())),
+        |section| {
+            Ok(section
+                .operation_state_counter_map()
+                .map(crate::om::state_counter::StateCounterMap::into_rows))
+        },
         |header, row| {
             Ok(row
                 .into_absolute(header.entry_offset)
@@ -486,14 +490,14 @@ pub(super) fn operation_state_counters(index: &OmLinkIndex<'_>) -> Vec<OmOperati
                     source_entry: header.source_entry,
                 }))
         },
-    )
-    .expect("infallible counter projection")
+    );
+    rows
 }
 
 pub(super) fn operation_state_journal_groups(
     index: &OmLinkIndex<'_>,
 ) -> Vec<OmOperationStateJournalGroup> {
-    collect_operation_state_rows(
+    let Ok(rows) = collect_operation_state_rows::<_, _, _, std::convert::Infallible>(
         index,
         "nx:feature-history:operation-state-journal-group#",
         |section| Ok(section.operation_state_journal_groups()),
@@ -508,8 +512,8 @@ pub(super) fn operation_state_journal_groups(
                     source_entry: header.source_entry,
                 }))
         },
-    )
-    .expect("infallible journal group projection")
+    );
+    rows
 }
 
 pub(super) fn operation_state_groups(
@@ -3751,26 +3755,29 @@ pub(super) fn data_blocks(
     Ok(output)
 }
 
-fn collect_data_block_control_rows<Item, Out>(
-    ctx: &DecodeContext<'_>,
-    data_block: &str,
-    entry_offset: u64,
-    base_offset: usize,
-    items: impl IntoIterator<Item = Item>,
+struct ControlRowSpec {
     ordinal_overflow: &'static str,
     offset_overflow: &'static str,
     charge_label: &'static str,
+}
+
+fn collect_data_block_control_rows<Item, Out>(
+    ctx: &DecodeContext<'_>,
+    data_block: &str,
+    (entry_offset, base_offset): (u64, usize),
+    items: impl IntoIterator<Item = Item>,
+    spec: ControlRowSpec,
     mut build: impl FnMut(String, u32, u64, Item) -> Result<Out, CodecError>,
     out: &mut Vec<Out>,
 ) -> Result<(), CodecError> {
     for (ordinal, item) in items.into_iter().enumerate() {
         let ordinal =
-            u32::try_from(ordinal).map_err(|_| CodecError::malformed(ordinal_overflow))?;
+            u32::try_from(ordinal).map_err(|_| CodecError::malformed(spec.ordinal_overflow))?;
         let source_offset = entry_offset
             .checked_add(cadmpeg_core::decode::u64_from_index(base_offset))
             .and_then(|offset| offset.checked_add(u64::from(ordinal).checked_mul(4)?))
-            .ok_or_else(|| CodecError::malformed(offset_overflow))?;
-        ctx.charge_entities(1, charge_label)?;
+            .ok_or_else(|| CodecError::malformed(spec.offset_overflow))?;
+        ctx.charge_entities(1, spec.charge_label)?;
         out.push(build(data_block.to_owned(), ordinal, source_offset, item)?);
     }
     Ok(())
@@ -3877,12 +3884,13 @@ pub(super) fn data_block_controls(
                 collect_data_block_control_rows(
                     ctx,
                     &data_block,
-                    entry_offset,
-                    control.offset,
+                    (entry_offset, control.offset),
                     values,
-                    "NX data block control value ordinal overflows u32",
-                    "NX data block control value source offset overflows",
-                    "NX data block control value",
+                    ControlRowSpec {
+                        ordinal_overflow: "NX data block control value ordinal overflows u32",
+                        offset_overflow: "NX data block control value source offset overflows",
+                        charge_label: "NX data block control value",
+                    },
                     |block_reference, ordinal, source_offset, value| {
                         Ok(DataBlockControlValue {
                             id: format!(
@@ -3908,12 +3916,13 @@ pub(super) fn data_block_controls(
                     collect_data_block_control_rows(
                         ctx,
                         &data_block,
-                        entry_offset,
-                        control.offset,
+                        (entry_offset, control.offset),
                         ordinals,
-                        "NX control class ordinal overflows u32",
-                        "NX control class source offset overflows",
-                        "NX data block control class reference",
+                        ControlRowSpec {
+                            ordinal_overflow: "NX control class ordinal overflows u32",
+                            offset_overflow: "NX control class source offset overflows",
+                            charge_label: "NX data block control class reference",
+                        },
                         |block_reference, ordinal_u32, source_offset, class_ordinal| {
                             let definition = registry.and_then(|defs| {
                                 usize::try_from(class_ordinal)
@@ -3975,12 +3984,13 @@ pub(super) fn data_block_controls(
                 collect_data_block_control_rows(
                     ctx,
                     &data_block,
-                    entry_offset,
-                    base_offset,
+                    (entry_offset, base_offset),
                     values,
-                    "NX control index value ordinal overflows u32",
-                    "NX control index value source offset overflows",
-                    "NX data block control index value",
+                    ControlRowSpec {
+                        ordinal_overflow: "NX control index value ordinal overflows u32",
+                        offset_overflow: "NX control index value source offset overflows",
+                        charge_label: "NX data block control index value",
+                    },
                     |block_reference, ordinal, source_offset, value| {
                         Ok(DataBlockControlIndexValue {
                             id: format!(
@@ -4042,12 +4052,12 @@ fn adjacent_handle_pairs<'h, 'r, R>(
         })
 }
 
-fn collect_handle_pairs<'a, R, Out>(
+fn collect_handle_pairs<'a, R, Out, E>(
     references: &'a [R],
     source_offset: fn(&R) -> u64,
     mut owner_and_handle: impl FnMut(&'a R) -> Option<(&'a str, u32)>,
-    mut build: impl FnMut(&'a str, &'a R, u32, &'a R, u32) -> Result<Out, CodecError>,
-) -> Result<Vec<Out>, CodecError> {
+    mut build: impl FnMut(&'a str, &'a R, u32, &'a R, u32) -> Result<Out, E>,
+) -> Result<Vec<Out>, E> {
     let mut by_owner = BTreeMap::<&'a str, Vec<(&'a R, u32)>>::new();
     for reference in references {
         if let Some((owner, handle)) = owner_and_handle(reference) {
@@ -4076,7 +4086,7 @@ pub(super) fn data_block_control_handle_pairs(
             DirectReference::PersistentHandle(handle) => {
                 Some((reference.data_block.as_str(), handle))
             }
-            _ => None,
+            DirectReference::Tagged28(_) => None,
         },
         |data_block, first, first_handle, second, second_handle| {
             ctx.charge_entities(1, "NX control handle pair")?;
@@ -4616,7 +4626,7 @@ pub(super) fn object_references(
 pub(super) fn object_record_handle_pairs(
     references: &[ObjectReference],
 ) -> Vec<ObjectRecordHandlePair> {
-    collect_handle_pairs(
+    let Ok(pairs) = collect_handle_pairs::<_, _, std::convert::Infallible>(
         references,
         |reference| reference.source_offset,
         |reference| match reference.reference {
@@ -4637,8 +4647,8 @@ pub(super) fn object_record_handle_pairs(
                 source_offset: first.source_offset,
             })
         },
-    )
-    .expect("infallible object record handle pair projection")
+    );
+    pairs
 }
 
 pub(super) fn persistent_handles(

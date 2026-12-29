@@ -138,7 +138,9 @@ fn unread_bytes_after_the_main_line_stay_unresolved() {
 #[test]
 fn a_paired_deltas_stream_that_does_not_parse_states_why() {
     let streams = [partition(), stream(XtKind::Deltas, b"not deltas".to_vec())];
-    let lines = lines(&streams, &[(0, &[1])]);
+    let parsed = ParsedStreams::parse(&[], &ParasolidFixedLayout).unwrap();
+    let pairs = BTreeMap::from([(0, vec![1])]);
+    let lines = MainLines::read(&streams, &parsed, &pairs).unwrap();
     assert_eq!(
         unresolved(&lines),
         [(1, "its Deltas stream does not frame")]

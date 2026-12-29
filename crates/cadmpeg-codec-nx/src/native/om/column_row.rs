@@ -36,9 +36,7 @@ pub(in crate::native) type DataBlockTargetIndexRow = DataBlockColumnRow<TargetRo
 
 fn resolve_target_and_indices<R, F>(
     row: R,
-    section: usize,
-    block_count: usize,
-    source_base: u64,
+    (section, block_count, source_base): (usize, usize, u64),
     offset: impl FnOnce(&R) -> usize,
     target_index: impl FnOnce(&R) -> PositionedIndex<'_, (), usize>,
     indices: impl FnOnce(&R) -> [PositionedIndex<'_, (), usize>; 3],
@@ -84,9 +82,7 @@ pub(in crate::native) fn data_block_linked_index_rows(
         |row, section, block_count, source_base| {
             resolve_target_and_indices(
                 row,
-                section,
-                block_count,
-                source_base,
+                (section, block_count, source_base),
                 LinkedRow::offset,
                 LinkedRow::target_index,
                 LinkedRow::indices,
@@ -106,9 +102,7 @@ pub(in crate::native) fn data_block_target_index_rows(
         |row, section, block_count, source_base| {
             resolve_target_and_indices(
                 row,
-                section,
-                block_count,
-                source_base,
+                (section, block_count, source_base),
                 TargetRow::offset,
                 TargetRow::target_index,
                 TargetRow::indices,

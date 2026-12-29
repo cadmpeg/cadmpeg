@@ -498,9 +498,17 @@ fn duplicate_external_reference_directory_entries_have_distinct_ids() {
     ]);
     let container = container::scan_bytes(file.as_slice()).expect("duplicate extref container");
     let records = super::super::external_reference_records(&container).expect("extref records");
-    assert_eq!(records.len(), 2);
-    assert_ne!(records[0].id, records[1].id);
+    assert_eq!(records.len(), 4);
+    let record_ids = records
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(record_ids.len(), records.len());
     let indexed = super::super::external_reference_indexed_records(&container, &records);
     assert_eq!(indexed.len(), 2);
-    assert_ne!(indexed[0].id, indexed[1].id);
+    let indexed_ids = indexed
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(indexed_ids.len(), indexed.len());
 }

@@ -236,7 +236,9 @@ pub(in crate::native) fn feature_surface_construction_payloads(
             continue;
         };
         owned_branches.sort_by_key(|a| a.ordinal());
-        if owned_branches.is_empty() || !has_dense_ordinals(&owned_branches, |b| b.ordinal()) {
+        if owned_branches.is_empty()
+            || !has_dense_ordinals(&owned_branches, FeatureSurfaceConstructionBranch::ordinal)
+        {
             continue;
         }
         let mut branch_ids = Vec::with_capacity(owned_branches.len());
@@ -331,6 +333,26 @@ pub(in crate::native) fn admit_surface_allocations(
         ctx,
         "feature_surface_construction_branches",
     )?;
+    fn push_reference<'a>(
+        by_id: &std::collections::HashMap<&str, Option<&'a FeatureSurfaceConstructionReference>>,
+        op: &str,
+        id: &str,
+        ordinal: usize,
+        rows: &mut Vec<(&'a str, u32, u64)>,
+        fail: impl Fn() -> NativeConvertError,
+    ) -> Result<(), NativeConvertError> {
+        let Some(Some(reference)) = by_id.get(id) else {
+            return Err(fail());
+        };
+        if reference.operation_label != op
+            || usize::try_from(reference.ordinal).ok() != Some(ordinal)
+        {
+            return Err(fail());
+        }
+        let block = reference.data_block.as_deref().ok_or_else(fail)?;
+        rows.push((block, reference.token.value(), reference.source_offset));
+        Ok(())
+    }
     let blocks = namespace
         .arenas()
         .get("data_blocks")
@@ -364,29 +386,6 @@ pub(in crate::native) fn admit_surface_allocations(
             || post_counts.get(op).map_or(0, Vec::len) != expected_post
         {
             return Err(fail());
-        }
-        fn push_reference<'a>(
-            by_id: &std::collections::HashMap<
-                &str,
-                Option<&'a FeatureSurfaceConstructionReference>,
-            >,
-            op: &str,
-            id: &str,
-            ordinal: usize,
-            rows: &mut Vec<(&'a str, u32, u64)>,
-            fail: impl Fn() -> NativeConvertError,
-        ) -> Result<(), NativeConvertError> {
-            let Some(Some(reference)) = by_id.get(id) else {
-                return Err(fail());
-            };
-            if reference.operation_label != op
-                || usize::try_from(reference.ordinal).ok() != Some(ordinal)
-            {
-                return Err(fail());
-            }
-            let block = reference.data_block.as_deref().ok_or_else(fail)?;
-            rows.push((block, reference.token.value(), reference.source_offset));
-            Ok(())
         }
         let mut rows = Vec::new();
         for (ordinal, id) in payload.construction_references.iter().enumerate() {
