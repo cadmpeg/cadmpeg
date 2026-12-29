@@ -193,12 +193,30 @@ enum HeaderRead {
     Stopped(StopReason),
 }
 
+fn truncated_unestablished_base(source: &[u8]) -> Option<HeaderRead> {
+    let (description, token, schema_end, embedded) = crate::stream::read_transmit_schema(source)?;
+    std::str::from_utf8(description).ok()?;
+    let schema_base = SchemaBase::parse(token.value())?;
+    if schema_base == SchemaBase::Known(BaseVersion::V13006) {
+        return None;
+    }
+    let body_offset = schema_end
+        .checked_add(if embedded { 2 } else { 0 })
+        .and_then(|at| at.checked_add(4))?;
+    Some(HeaderRead::UnestablishedBase {
+        base: schema_base.number(),
+        body_offset,
+        embedded,
+    })
+}
+
 fn header(source: &[u8]) -> HeaderRead {
     if !source.starts_with(b"PS") {
         return HeaderRead::Stopped(StopReason::MissingHeader);
     }
     let Some(parsed) = crate::stream::read(source, crate::stream::TransmitForm::Transmit) else {
-        return HeaderRead::Stopped(StopReason::InvalidHeader);
+        return truncated_unestablished_base(source)
+            .unwrap_or(HeaderRead::Stopped(StopReason::InvalidHeader));
     };
     let (Some(description), Some(schema), Some(user_fields)) = (
         std::str::from_utf8(parsed.description).ok(),
