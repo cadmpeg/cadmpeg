@@ -681,12 +681,12 @@ Ed\n\
         end: [f64; 3],
         dir: [f64; 3],
     ) {
-        let pid0 = PointId::mint(format!("p{idx}a")).unwrap();
-        let pid1 = PointId::mint(format!("p{idx}b")).unwrap();
-        let vid0 = VertexId::mint(format!("v{idx}a")).unwrap();
-        let vid1 = VertexId::mint(format!("v{idx}b")).unwrap();
-        let cid = CurveId::mint(format!("c{idx}")).unwrap();
-        let eid = EdgeId::mint(format!("e{idx}")).unwrap();
+        let pid0 = PointId::mint(format!("test:model:point#{idx}a")).unwrap();
+        let pid1 = PointId::mint(format!("test:model:point#{idx}b")).unwrap();
+        let vid0 = VertexId::mint(format!("test:model:vertex#{idx}a")).unwrap();
+        let vid1 = VertexId::mint(format!("test:model:vertex#{idx}b")).unwrap();
+        let cid = CurveId::mint(format!("test:model:curve#{idx}")).unwrap();
+        let eid = EdgeId::mint(format!("test:model:edge#{idx}")).unwrap();
         ir.geometry.points.push(Point::new(
             pid0.clone(),
             FinitePoint3::new(Point3::new(start[0], start[1], start[2])).unwrap(),
@@ -734,6 +734,11 @@ Ed\n\
         let mut ir = CadIr::empty();
         let cos30 = 0.866_025_403_784_438_6_f64;
         let sin30 = 0.5_f64;
+        let view_obj = obj("View", "TechDraw::DrawViewPart", 0);
+        let dim_obj = obj("Dim", "TechDraw::DrawViewDimension", 1);
+        let view_id = view_obj.id().to_owned();
+        let dim_id = dim_obj.id().to_owned();
+        let box_id = "fcstd:native:object#Box";
         if angle {
             // Rotated 30° orthogonal directions with ~8.66e-17 dot rounding noise.
             let d1 = [cos30, 0.500_000_000_000_000_1_f64, 0.0];
@@ -742,7 +747,7 @@ Ed\n\
             add_line_edge(
                 &mut ir,
                 0,
-                "obj:Box",
+                box_id,
                 [0.0, 0.0, 0.0],
                 [10.0 * d1[0], 10.0 * d1[1], 0.0],
                 d1,
@@ -750,7 +755,7 @@ Ed\n\
             add_line_edge(
                 &mut ir,
                 1,
-                "obj:Box",
+                box_id,
                 [0.0, 0.0, 0.0],
                 [10.0 * d2[0], 10.0 * d2[1], 0.0],
                 d2,
@@ -759,7 +764,7 @@ Ed\n\
             add_line_edge(
                 &mut ir,
                 0,
-                "obj:Box",
+                box_id,
                 [-5.0, 0.0, 0.0],
                 [5.0, 0.0, 0.0],
                 [1.0, 0.0, 0.0],
@@ -771,18 +776,15 @@ Ed\n\
             ..DrawingView::default()
         };
         let drawing = Drawing {
-            native_ref: Some(Identity::new("obj:View").unwrap()),
+            native_ref: Some(Identity::new(view_id.clone()).unwrap()),
             ..Drawing::new(
-                DrawingId::mint("dwg:View").unwrap(),
+                DrawingId::mint("test:model:drawing#View").unwrap(),
                 DrawingDefinition::View(Box::new(view)),
             )
         };
         ir.model.drawings.push(drawing);
 
-        let objects = vec![
-            obj("obj:View", "TechDraw::DrawViewPart", 0),
-            obj("obj:Dim", "TechDraw::DrawViewDimension", 1),
-        ];
+        let objects = vec![view_obj, dim_obj];
         let mut entries = BTreeMap::new();
         let props = if angle {
             let d1 = [cos30, 0.500_000_000_000_000_1_f64, 0.0];
@@ -797,11 +799,11 @@ Ed\n\
                 "e1.brp".to_owned(),
                 line_brep([-cx, -cy, 0.0], [d1[0], -d1[1], 0.0], 10.0),
             );
-            let target = link("obj:View", &["Edge1", "Edge0"]);
-            let src = link("obj:Box", &[]);
+            let target = link(&view_id, &["Edge1", "Edge0"]);
+            let src = link(box_id, &[]);
             vec![
                 prop(
-                    "obj:View",
+                    &view_id,
                     "Perspective",
                     "App::PropertyBool",
                     vec![val("Bool", &[("value", "false")])],
@@ -809,7 +811,7 @@ Ed\n\
                     vec![],
                 ),
                 prop(
-                    "obj:View",
+                    &view_id,
                     "Source",
                     "App::PropertyLinkList",
                     vec![],
@@ -817,7 +819,7 @@ Ed\n\
                     vec![],
                 ),
                 prop(
-                    "obj:Dim",
+                    &dim_id,
                     "MeasureType",
                     "App::PropertyEnumeration",
                     vec![val("Integer", &[("value", "1")])],
@@ -825,7 +827,7 @@ Ed\n\
                     vec![],
                 ),
                 prop(
-                    "obj:Dim",
+                    &dim_id,
                     "Type",
                     "App::PropertyEnumeration",
                     vec![val("Integer", &[("value", "6")])],
@@ -833,7 +835,7 @@ Ed\n\
                     vec![],
                 ),
                 prop(
-                    "obj:Dim",
+                    &dim_id,
                     "References2D",
                     "App::PropertyLinkSubList",
                     vec![],
@@ -841,7 +843,7 @@ Ed\n\
                     vec![],
                 ),
                 prop(
-                    "obj:Dim",
+                    &dim_id,
                     "SavedGeometry",
                     "Part::PropertyTopoShapeList",
                     vec![],
@@ -854,11 +856,11 @@ Ed\n\
                 "e0.brp".to_owned(),
                 line_brep([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 10.0),
             );
-            let target = link("obj:View", &["Edge0"]);
-            let src = link("obj:Box", &[]);
+            let target = link(&view_id, &["Edge0"]);
+            let src = link(box_id, &[]);
             vec![
                 prop(
-                    "obj:View",
+                    &view_id,
                     "Perspective",
                     "App::PropertyBool",
                     vec![val("Bool", &[("value", "false")])],
@@ -866,7 +868,7 @@ Ed\n\
                     vec![],
                 ),
                 prop(
-                    "obj:View",
+                    &view_id,
                     "Source",
                     "App::PropertyLinkList",
                     vec![],
@@ -874,7 +876,7 @@ Ed\n\
                     vec![],
                 ),
                 prop(
-                    "obj:Dim",
+                    &dim_id,
                     "MeasureType",
                     "App::PropertyEnumeration",
                     vec![val("Integer", &[("value", "1")])],
@@ -882,7 +884,7 @@ Ed\n\
                     vec![],
                 ),
                 prop(
-                    "obj:Dim",
+                    &dim_id,
                     "Type",
                     "App::PropertyEnumeration",
                     vec![val("Integer", &[("value", "0")])],
@@ -890,7 +892,7 @@ Ed\n\
                     vec![],
                 ),
                 prop(
-                    "obj:Dim",
+                    &dim_id,
                     "References2D",
                     "App::PropertyLinkSubList",
                     vec![],
@@ -898,7 +900,7 @@ Ed\n\
                     vec![],
                 ),
                 prop(
-                    "obj:Dim",
+                    &dim_id,
                     "SavedGeometry",
                     "Part::PropertyTopoShapeList",
                     vec![],
@@ -921,7 +923,7 @@ Ed\n\
         let mut losses = Vec::new();
         let measured = super::measure(&ir, &objects, &indexed, &entries, &mut losses).unwrap();
         let angle = measured
-            .get("obj:Dim")
+            .get("fcstd:native:object#Dim")
             .and_then(|m| m.value)
             .map(FiniteReal::get);
         assert_eq!(
@@ -938,7 +940,7 @@ Ed\n\
         use cadmpeg_ir::ids::{CoedgeId, FaceId, LoopId, ShellId, SurfaceId};
         use cadmpeg_ir::topology::{Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Sense};
         let (mut ir, objects, props, entry_bytes) = base_view_fixture(false);
-        let sphere_surface_id = SurfaceId::mint("s_sphere").unwrap();
+        let sphere_surface_id = SurfaceId::mint("test:model:surface#sphere").unwrap();
         let mut sphere_surface = Surface::new(
             sphere_surface_id.clone(),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
@@ -952,13 +954,13 @@ Ed\n\
             )),
         );
         sphere_surface.source_object =
-            Some(crate::application_geometry::association("obj:Sphere").unwrap());
+            Some(crate::application_geometry::association("fcstd:native:object#Sphere").unwrap());
         ir.geometry.surfaces.push(sphere_surface);
-        let shell_id = ShellId::mint("sh_sphere").unwrap();
-        let face_id = FaceId::mint("f_sphere").unwrap();
-        let loop_id = LoopId::mint("l_sphere").unwrap();
-        let coedge_id = CoedgeId::mint("ce_sphere").unwrap();
-        let pole_edge_id = EdgeId::mint("e_pole").unwrap();
+        let shell_id = ShellId::mint("test:model:shell#sphere").unwrap();
+        let face_id = FaceId::mint("test:model:face#sphere").unwrap();
+        let loop_id = LoopId::mint("test:model:loop#sphere").unwrap();
+        let coedge_id = CoedgeId::mint("test:model:coedge#sphere").unwrap();
+        let pole_edge_id = EdgeId::mint("test:model:edge#pole").unwrap();
         ir.geometry.faces.push(Face::new(
             face_id.clone(),
             shell_id,
@@ -992,7 +994,7 @@ Ed\n\
         let mut losses = Vec::new();
         let measured = super::measure(&ir, &objects, &indexed, &entries, &mut losses).unwrap();
         let length = measured
-            .get("obj:Dim")
+            .get("fcstd:native:object#Dim")
             .and_then(|m| m.value)
             .map(FiniteReal::get);
         assert_eq!(length, Some(10.0), "losses={losses:?}");

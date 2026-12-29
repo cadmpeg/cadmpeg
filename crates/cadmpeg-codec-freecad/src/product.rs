@@ -2525,7 +2525,7 @@ fn vector_property(property: &PropertyRecord) -> Result<FiniteVector<3>, CodecEr
     )?;
     crate::facts::vector_value(value).ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "product property {} has an invalid or missing finite ScaleVector component",
+            "product property {} has an invalid finite value for ScaleVector",
             property.id
         ))
     })
