@@ -2491,7 +2491,15 @@ mod tests {
                 ("Sketch-1", DefiningRole::Start),
             ],
         );
-        for points in [[end, pole], [pole, end]] {
+        let joint: (&str, [f64; 2], &[_]) = (
+            "joint",
+            [1.0, 2.0],
+            &[
+                ("Sketch-1", DefiningRole::End),
+                ("Sketch-2", DefiningRole::Start),
+            ],
+        );
+        for points in [[end, pole, joint], [pole, end, joint]] {
             let ir = control_polygon(&points);
             let sketch = &write_sketch(&ir, "Sketch").unwrap()["sketch"];
             let curves = &sketch["curves"];

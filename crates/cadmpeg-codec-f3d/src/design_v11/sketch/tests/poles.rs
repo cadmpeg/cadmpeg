@@ -227,10 +227,10 @@ fn a_spline_group_that_is_no_control_polygon_stays_native() {
         group.points[2].0.v += 2.0e-6;
     });
     case("no point at the first pole", 1, &|group| {
-        group.points[0].1 = &[];
+        group.points[0].1 = &[3];
     });
     case("no point at the last pole", 1, &|group| {
-        group.points[2].1 = &[];
+        group.points[2].1 = &[3];
     });
     case("two points at one pole", 1, &|group| {
         group.points[1].1 = &[1];
