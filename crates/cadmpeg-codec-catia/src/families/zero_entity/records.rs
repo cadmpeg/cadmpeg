@@ -1422,6 +1422,10 @@ pub(super) fn zero_entity_neutral_pcurve(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<PcurveGeometry> {
     let [u_scale, v_scale] = zero_entity_chart_scale(surface)?;
+    let map = crate::analytic::ChartMap {
+        factor: [u_scale, v_scale],
+        ..crate::analytic::ChartMap::IDENTITY
+    };
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
@@ -1431,14 +1435,14 @@ pub(super) fn zero_entity_neutral_pcurve(
         cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points } => {
             for point in points {
                 let point = point.get();
-                let scaled = FinitePoint2::new(Point2::new(point.u * u_scale, point.v * v_scale))?;
+                let scaled = FinitePoint2::new(map.point([point.u, point.v]).into())?;
                 control_points.push(scaled);
             }
         }
         cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
             for pole in points {
                 let point = pole.point.get();
-                let scaled = FinitePoint2::new(Point2::new(point.u * u_scale, point.v * v_scale))?;
+                let scaled = FinitePoint2::new(map.point([point.u, point.v]).into())?;
                 control_points.push(scaled);
             }
         }

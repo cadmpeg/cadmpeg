@@ -17,9 +17,6 @@ use crate::RhinoArchiveVersion;
 const TCODE_ANONYMOUS: u32 = 0x4000_8000;
 const TCODE_MODEL_ATTRIBUTES: u32 = 0x4000_8002;
 const TCODE_MATERIAL_RECORD: u32 = 0x2000_8040;
-const TCODE_CLASS_USERDATA: u32 = 0x0002_7ffd;
-const TCODE_CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
-const CLASS_USERDATA_VERSION: u8 = 0x22;
 
 const ON_UNSET_COLOR: [u8; 4] = [255, 255, 255, 255];
 const PBR_UNSET_F32: f32 = -1.234_321e38;
@@ -356,10 +353,15 @@ impl<'a> MaterialPlan<'a> {
     }
 }
 
+pub(super) struct FaceColors {
+    pub(super) bytes: Vec<u8>,
+    pub(super) unset_collisions: Vec<String>,
+}
+
 pub(super) fn encode_face_colors(
     faces: &[&Face],
     face_styles: &HashMap<String, FaceStyle>,
-) -> Option<Vec<u8>> {
+) -> Option<FaceColors> {
     let resolved: Vec<Option<Color>> = faces
         .iter()
         .map(|face| {
@@ -373,14 +375,22 @@ pub(super) fn encode_face_colors(
         return None;
     }
     let mut bytes = Vec::with_capacity(resolved.len() * 4);
-    for color in resolved {
+    let mut unset_collisions = Vec::new();
+    for (face, color) in faces.iter().zip(resolved) {
         if let Some(c) = color {
-            bytes.extend(c.invert_alpha().to_rgba8());
+            let rgba = c.invert_alpha().to_rgba8();
+            if rgba == ON_UNSET_COLOR {
+                unset_collisions.push(face.id.as_str().to_owned());
+            }
+            bytes.extend(rgba);
         } else {
             bytes.extend(ON_UNSET_COLOR);
         }
     }
-    Some(bytes)
+    Some(FaceColors {
+        bytes,
+        unset_collisions,
+    })
 }
 
 fn prop(appearance: &Appearance, keys: &[&str]) -> Option<f64> {
@@ -677,27 +687,10 @@ fn encode_pbr_userdata(
     let inner_chunk = super::crc_chunk(TCODE_ANONYMOUS, &inner)?;
     let payload_chunk = super::crc_chunk(TCODE_ANONYMOUS, &inner_chunk)?;
 
-    let pbr_uuid = crate::presentation::PHYSICALLY_BASED_MATERIAL_USERDATA.to_wire();
-    let app_uuid = crate::presentation::OPENNURBS6_APPLICATION.to_wire();
-    let mut header_body = Vec::new();
-    header_body.extend(pbr_uuid);
-    header_body.extend(pbr_uuid);
-    header_body.extend(1_i32.to_le_bytes());
-    for index in 0..16 {
-        let value: f64 = if index % 5 == 0 { 1.0 } else { 0.0 };
-        header_body.extend(value.to_le_bytes());
-    }
-    header_body.extend(app_uuid);
-    header_body.push(0);
-    let archive_i32 = i32::try_from(archive_version.value()).unwrap_or(80);
-    header_body.extend(archive_i32.to_le_bytes());
-    let writer_u32 = u32::try_from(super::opennurbs_writer_version(archive_version))
-        .map_err(|_| CodecError::Malformed("the writer version exceeds u32".into()))?;
-    header_body.extend(writer_u32.to_le_bytes());
-    let header_chunk = super::crc_chunk(TCODE_CLASS_USERDATA_HEADER, &header_body)?;
-
-    let mut body = vec![CLASS_USERDATA_VERSION];
-    body.extend(&header_chunk);
-    body.extend(&payload_chunk);
-    super::crc_chunk_with_direct(TCODE_CLASS_USERDATA, &body, &[CLASS_USERDATA_VERSION])
+    super::class_userdata_record(
+        crate::presentation::PHYSICALLY_BASED_MATERIAL_USERDATA.to_wire(),
+        archive_version,
+        archive_version,
+        &payload_chunk,
+    )
 }

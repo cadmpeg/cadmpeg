@@ -286,7 +286,7 @@ impl Operands {
                 )
             })?
         };
-        if pairs.iter().any(|pair| pair[1] > first || pair[0] > second) {
+        if !super::circpat::suppression_pairs_valid(pairs, Some(first), Some(second)) {
             return Err(CodecError::malformed(
                 "Inventor pattern suppression coordinate exceeds its instance count",
             ));
@@ -924,14 +924,11 @@ fn construction<'a>(
     if !fixed_extensions(source, count) || count < 2 {
         return None;
     }
-    let mut distinct = HashSet::new();
-    if suppressed.iter().any(|pair| {
-        pair.contains(&0)
-            || *pair == [1, 1]
-            || pair[1] > first.count
-            || pair[0] > second.as_ref().map_or(1, |axis| axis.count)
-            || !distinct.insert(*pair)
-    }) {
+    if !super::circpat::suppression_pairs_valid(
+        suppressed,
+        Some(first.count),
+        Some(second.as_ref().map_or(1, |axis| axis.count)),
+    ) {
         return None;
     }
     Some(LinearConstruction {

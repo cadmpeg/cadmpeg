@@ -36,6 +36,7 @@ use crate::carchive::reader::WalkedEntity;
 use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
 use crate::records::classify;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 
@@ -122,7 +123,7 @@ const UNTRIM_CLASS: &str = "moUnTrimRefSurf_c";
 fn untrim(mut reader: Reader<'_>) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
     let context = reader.context;
-    let walked = context.read.extension(reader.record);
+    let walked = context.read.held(reader.record, ExactProfiles::extension);
     let stored = walked.map_or(&[][..], |(walked, _)| &walked.edges);
     let whole_faces = stored
         .iter()
@@ -169,7 +170,10 @@ pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
         return untrim(reader);
     }
     let mut native_options = NativeOptions::new();
-    let walked = reader.context.read.extension(reader.record);
+    let walked = reader
+        .context
+        .read
+        .held(reader.record, ExactProfiles::extension);
     let edges = walked.filter(|(walked, _)| !walked.edges.is_empty());
     let edges = edges.and_then(|(walked, _)| {
         let edges = walked.edges.iter();
@@ -307,9 +311,11 @@ fn contact_condition(word: u32) -> Option<SectionCondition> {
 
 fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
     let read = reader.context.read;
-    let last = read.curve_contacts(reader.record).last()?;
+    let last = read
+        .listed(reader.record, ExactProfiles::curve_contacts)
+        .last()?;
     let list = sole(
-        read.reference_lists(reader.record)
+        read.listed(reader.record, ExactProfiles::reference_lists)
             .iter()
             .filter(|list| list.at > last.end),
     )?;
@@ -325,7 +331,10 @@ fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
 }
 
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
-    let contacts = reader.context.read.curve_contacts(reader.record);
+    let contacts = reader
+        .context
+        .read
+        .listed(reader.record, ExactProfiles::curve_contacts);
     let mut outer = Vec::new();
     for contact in contacts {
         let condition = contact.condition.and_then(contact_condition);
@@ -399,7 +408,7 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
             return Some(sketch);
         }
     }
-    let edges = read.surface_edges(reader.record);
+    let edges = read.held_list(reader.record, ExactProfiles::edges_in);
     let edges = edges.filter(|edges| !edges.is_empty());
     let edges = edges.map(|edges| edges.into_iter().map(|edge| reader.entity(edge)));
     if let Some(edges) = edges.and_then(picks::named) {
@@ -418,7 +427,7 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
 /// of its object names, or else all that the object names, in stream order.
 fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
     let read = reader.context.read;
-    let elements = match read.reference_lists(reader.record) {
+    let elements = match read.listed(reader.record, ExactProfiles::reference_lists) {
         [] => {
             let elements = read.components(reader.record)?.into_iter();
             elements.map(|element| reader.entity(element)).collect()

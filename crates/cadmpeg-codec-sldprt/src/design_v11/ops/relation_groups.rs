@@ -253,14 +253,11 @@ fn patterns(
         });
         seeds[at].1.insert(member.steps, member.to.clone());
     }
-    let mut sets = Vec::<(Vec<[u16; 2]>, Vec<(&SketchEntityId, Copies)>)>::new();
-    for (seed, copies) in seeds {
-        let steps = copies.keys().copied().collect::<Vec<_>>();
-        match sets.iter_mut().find(|(known, _)| *known == steps) {
-            Some((_, seeds)) => seeds.push((seed, copies)),
-            None => sets.push((steps, vec![(seed, copies)])),
-        }
-    }
+    let sets = super::by_group(
+        seeds
+            .into_iter()
+            .map(|(seed, copies)| (copies.keys().copied().collect::<Vec<_>>(), (seed, copies))),
+    );
     let pattern = |(steps, seeds): (Vec<[u16; 2]>, Vec<(&SketchEntityId, Copies)>)| {
         let instances = steps.into_iter().map(|steps| {
             let entities = seeds.iter().filter_map(|(_, copies)| copies.get(&steps));
