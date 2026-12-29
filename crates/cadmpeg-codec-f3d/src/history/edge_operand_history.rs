@@ -2319,11 +2319,13 @@ mod tests {
 
     #[test]
     fn side_one_disjoint_names_reports_dedicated_reading_and_note() {
+        use cadmpeg_f3d_native::history_records::{
+            AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTransition,
+        };
         use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
         use cadmpeg_f3d_native::records::topology::edge_recipe::{
             DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
         };
-        use cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
         use cadmpeg_ir::ids::FaceId;
 
         let scope = referencing_history_scope(
@@ -2335,12 +2337,76 @@ mod tests {
             vec![20],
         );
         let topology = AsmHistoricalTopology {
+            faces: vec![1, 2].into(),
             edges: vec![17].into(),
+            face_loops: vec![
+                AsmHistoricalRelation {
+                    owner_ref: 1,
+                    member_refs: vec![10],
+                },
+                AsmHistoricalRelation {
+                    owner_ref: 2,
+                    member_refs: vec![20],
+                },
+            ]
+            .into(),
+            loop_coedges: vec![
+                AsmHistoricalRelation {
+                    owner_ref: 10,
+                    member_refs: vec![100],
+                },
+                AsmHistoricalRelation {
+                    owner_ref: 20,
+                    member_refs: vec![200],
+                },
+            ]
+            .into(),
+            coedge_topology: vec![
+                AsmHistoricalCoedge {
+                    coedge: 100,
+                    owner_loop: 10,
+                    edge: 17,
+                    next: 100,
+                    previous: 100,
+                    radial_next: 200,
+                },
+                AsmHistoricalCoedge {
+                    coedge: 200,
+                    owner_loop: 20,
+                    edge: 17,
+                    next: 200,
+                    previous: 200,
+                    radial_next: 100,
+                },
+            ]
+            .into(),
             ..AsmHistoricalTopology::default()
         };
-        let history = AsmHistory::new("history".into(), 0, None, false, Vec::new());
-        let [previous, state] = [1, 2].map(|id| delta_state(format!("state#{id}"), "history", id));
+        let mut previous = delta_state("state#1".into(), "history", 1);
+        previous.node_index = 1;
+        let mut state = delta_state("state#2".into(), "history", 2);
+        state.node_index = 0;
+        state.previous_ref = Some(previous.id.clone());
+        state.transition = Some(AsmHistoricalTransition {
+            geometry_unchanged: false,
+            previous_state_id: Some(1),
+            records: cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta::default(),
+            topology: cadmpeg_f3d_native::history_records::AsmHistoricalTopologyDelta::default(),
+            record_revisions: Vec::new(),
+            rows: cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default(),
+        });
+        let history = AsmHistory::new(
+            "history".into(),
+            0,
+            None,
+            false,
+            vec![state.clone(), previous.clone()],
+        );
         let mut operand = edge_operand("f3d:Design/BulkStream.dat", 20);
+        operand.candidate_faces = vec![
+            FaceId::mint("f3d:test:face#1").unwrap(),
+            FaceId::mint("f3d:test:face#2").unwrap(),
+        ];
         operand.recipe_structure = Some(DesignEdgeRecipeStructure {
             root: 0,
             sides: vec![DesignTopologyRecipeSide {
@@ -2350,20 +2416,6 @@ mod tests {
                 entries: Vec::new(),
             }],
         });
-        operand.recipe_reference_contexts = vec![DesignEdgeRecipeReferenceContext {
-            reference_ordinal: 0,
-            result_faces: Vec::new(),
-            result_face_boundary_ids: Vec::new(),
-            result_shared_edge_slots: Vec::new(),
-            preceding_faces: Vec::new(),
-            preceding_face_boundary_ids: Vec::new(),
-            preceding_support_face_slots: Vec::new(),
-            preceding_support_face_boundary_ids: Vec::new(),
-            shared_edge_slots: vec![17],
-            changed_shared_edge_slots: Vec::new(),
-            changed_reference_edge_slots: Vec::new(),
-        }];
-        operand.preceding_boundary_edge_slots = vec![17];
         let recipe_ref = |selector_offset, face: &str| DesignRecipeReference {
             selector: 1,
             selector_offset,
@@ -2389,8 +2441,8 @@ mod tests {
             &EdgeOperandTransition {
                 scope: &scope,
                 history: &history,
-                state: &state,
-                previous: &previous,
+                state: &history.states()[0],
+                previous: &history.states()[1],
                 result_topology: &topology,
                 topology: &topology,
             },

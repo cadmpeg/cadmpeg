@@ -565,7 +565,6 @@ fn combine_body_node_history<'h>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::history::referencing_history_scope;
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
     #[test]
@@ -575,14 +574,20 @@ mod tests {
         let h2 = history("f3d:Design/BulkStream.dat:history#2");
         let h3 = history("f3d:Design/BulkStream.dat:history#3");
         let scope = |record: u32| {
-            referencing_history_scope(
+            let mut scope = DesignParameterScope::try_empty(
                 &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
                 DesignFeatureKind::Extrude,
                 record,
-                10,
-                9,
-                Vec::new(),
             )
+            .unwrap();
+            scope
+                .try_edit(|draft| {
+                    draft.history_state_id = Some(10);
+                    draft.previous_history_state_id = Some(9);
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            scope
         };
         let scope_a = scope(1);
         let scope_b = scope(2);

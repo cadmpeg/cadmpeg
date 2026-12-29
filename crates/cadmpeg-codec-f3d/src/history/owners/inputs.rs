@@ -339,37 +339,27 @@ pub(super) fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::history::referencing_history_scope;
 
     #[test]
     fn cyclic_scope_history_dependency_emits_loss_without_failing_decode() {
+        let scope = |record_index: u32, current: i64, previous: i64| {
+            let mut scope = DesignParameterScope::try_empty(
+                &format!("f3d:stream:design-parameter-scope#{record_index}"),
+                DesignFeatureKind::Extrude,
+                record_index,
+            )
+            .unwrap();
+            scope
+                .try_edit(|draft| {
+                    draft.history_state_id = Some(current);
+                    draft.previous_history_state_id = Some(previous);
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            scope
+        };
         let mut native = F3dNative::default();
-        native.design_parameter_scopes = vec![
-            referencing_history_scope(
-                "f3d:stream:design-parameter-scope#1",
-                DesignFeatureKind::Extrude,
-                1,
-                5,
-                7,
-                Vec::new(),
-            ),
-            referencing_history_scope(
-                "f3d:stream:design-parameter-scope#2",
-                DesignFeatureKind::Extrude,
-                2,
-                7,
-                5,
-                Vec::new(),
-            ),
-            referencing_history_scope(
-                "f3d:stream:design-parameter-scope#3",
-                DesignFeatureKind::Extrude,
-                3,
-                9,
-                7,
-                Vec::new(),
-            ),
-        ];
+        native.design_parameter_scopes = vec![scope(1, 5, 7), scope(2, 7, 5), scope(3, 9, 7)];
         let feature = Owned {
             scope: 2,
             id: cadmpeg_ir::design::ids::FeatureId::mint("f3d:stream:feature#3").unwrap(),
