@@ -681,22 +681,25 @@ impl Reader<'_, '_> {
         if located.is_empty() {
             located.extend(carriers.iter().filter_map(|carrier| carrier.placement));
         }
+        let mut ambiguous_carrier = false;
         let carrier = match located[..] {
             [] => None,
             [first, ref others @ ..] if others.iter().all(|other| *other == first) => Some(first),
             _ => {
-                if plane.is_none() {
-                    self.losses.push(
-                        StepLossCode::PresentationAnnotationPlacementAmbiguous.note(format!(
-                            "presentation annotation #{} has {} reachable placement carriers with no unique placement",
-                            unit.id,
-                            located.len()
-                        )),
-                    );
-                }
+                ambiguous_carrier = true;
+                self.losses.push(
+                    StepLossCode::PresentationAnnotationPlacementAmbiguous.note(format!(
+                        "presentation annotation #{} has {} reachable placement carriers with no unique placement",
+                        unit.id,
+                        located.len()
+                    )),
+                );
                 None
             }
         };
+        if ambiguous_carrier {
+            return None;
+        }
         if let (Some(plane), None) = (plane, carrier) {
             self.typed.extend(held);
             return Some(Placement::plane(plane));
