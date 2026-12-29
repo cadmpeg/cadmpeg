@@ -551,7 +551,7 @@ pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
     let magnitude = cross.norm();
     let formed = magnitude.is_finite() && magnitude > 0.0;
     let unit_frame = formed
-        .then(|| admit_derivative(cross).ok())
+        .then(|| FiniteVector3::new(cross))
         .flatten()
         .and_then(|finite_cross| {
             let (normal, cubed_length) = finite_cross.unit_with_cubed_length()?;
