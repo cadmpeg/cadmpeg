@@ -3038,7 +3038,7 @@ pub(crate) fn decode_mesh_bodies(
                 .record()
                 .byte_offset();
             let Some(container) = (if remaining > 1 {
-                shared.as_ref().cloned()
+                shared.clone()
             } else {
                 shared.take()
             }) else {
