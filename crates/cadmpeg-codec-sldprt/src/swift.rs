@@ -2688,7 +2688,7 @@ fn rendered_projections(payload: &[u8]) -> (Vec<RenderedDimension>, Vec<Spherica
     let mut dimensions = Vec::new();
     let mut spherical_diameters = Vec::new();
     for offset in memchr::memmem::find_iter(payload, &crate::framed_string::MARKER) {
-        if !text_range(payload, offset).is_some_and(|text| text.len() >= 2) {
+        if text_range(payload, offset).is_none_or(|text| text.len() < 2) {
             continue;
         }
         let Some((text, _)) = text_at(payload, offset) else {

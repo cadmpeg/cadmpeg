@@ -229,8 +229,10 @@ fn rendered_projections_reads_260_unit_wide_framed_string() {
         payload.extend_from_slice(&unit.to_le_bytes());
     }
     let displays = rendered_projections(&payload).1;
-    assert_eq!(displays.len(), 1);
-    assert_eq!(displays[0].multiplicity, Some(2));
+    let [display] = displays.as_slice() else {
+        panic!("one rendered spherical-diameter display");
+    };
+    assert_eq!(display.multiplicity, Some(2));
 }
 
 #[test]

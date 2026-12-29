@@ -34,13 +34,13 @@ impl AxisTail {
 
     /// The tail that has these seven values: a positive length, a finite point
     /// and a unit direction.
-    pub(crate) fn from_values([length, x, y, z, a, b, c]: [f64; 7]) -> Option<Self> {
-        let point = [x, y, z];
+    pub(crate) fn from_values([length, px, py, pz, dx, dy, dz]: [f64; 7]) -> Option<Self> {
+        let point = [px, py, pz];
         (length.is_finite() && length > 0.0 && point.iter().all(|value| value.is_finite()))
             .then_some(Self {
                 length,
                 point,
-                direction: unit_direction_values([a, b, c])?,
+                direction: unit_direction_values([dx, dy, dz])?,
             })
     }
 

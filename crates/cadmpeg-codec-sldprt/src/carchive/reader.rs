@@ -3922,10 +3922,10 @@ mod glyph_outline_tests {
         let res = r.attempt(|r| {
             r.mark();
             r.end_direction = Some([1.0, 0.0, 0.0]);
-            let _ = r.ptr(None);
+            drop(r.ptr(None));
             Err::<(), _>(super::bad("rollback"))
         });
-        assert!(res.unwrap().is_err());
+        assert!(matches!(res.unwrap(), Err(super::Stop::Bad(_))));
         assert!(r.checkpoints.is_empty());
         assert_eq!(r.last_tag, None);
         assert_eq!(r.end_direction, None);
