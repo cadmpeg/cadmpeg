@@ -410,3 +410,70 @@ fn generated_side_coverage_accepts_explicit_rowless_results() {
         ));
     };
 }
+
+#[test]
+fn nurbs_top_edge_overflow_rejects_cleanly_without_panicking_or_partial_entities() {
+    let (mut scan, mut ir, mut section) = admitted_extrusion_fixture();
+    let lower = -1.0e308;
+    let upper = 2.0e292;
+    let normal = [0.6, 0.8, 0.0];
+    let u_axis = [-0.8, 0.6, 0.0];
+    let origin = [1.0e308, 0.0, 0.0];
+    scan.features.section_transforms[0] = crate::placement::FeatureSectionTransform::new(
+        7,
+        Some(7),
+        origin,
+        u_axis,
+        [0.0, 0.0, 1.0],
+        0,
+    )
+    .expect("section frame");
+    // Place caps along `normal` at `lower` and `upper`.
+    let cap_plane = |id, offset: f64| {
+        model_surface(
+            id,
+            plane_geometry(
+                std::array::from_fn(|i| origin[i] + offset * normal[i]),
+                normal,
+                u_axis,
+            ),
+        )
+    };
+    ir.geometry.surfaces = vec![cap_plane(31, lower), cap_plane(32, upper)];
+    // Use a NURBS edge whose interior control point rounds to `placed.x == f64::MAX`:
+    // `(f64::MAX - 0.6e308) + 0.6e308 == f64::MAX` passes `extrusion_brep_side_surface`,
+    // whereas `f64::MAX + 0.6 * 2e292` overflows to infinity on the top edge.
+    section.curves[1].stored.geometry = SectionGeometry::Nurbs {
+        curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(1.0, 0.0),
+                Point2::new(-0.997_116_418_577_894_6e308, 0.0),
+                Point2::new(1.0, 1.0),
+            ],
+            None,
+            false,
+        )
+        .expect("nurbs curve"),
+    };
+    let mut carriers = carriers(section);
+    let mut diagnostics = crate::decode::surfaces::brep::BrepTransferDiagnostics::default();
+    let count = crate::decode::with_service_context(|ctx| {
+        super::transfer_resolved_extrusion_breps(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut diagnostics,
+            &mut carriers,
+        )
+    })
+    .expect("clean rejection without panic");
+    assert_eq!(count, 0);
+    assert!(ir.geometry.points.is_empty());
+    assert!(ir.geometry.vertices.is_empty());
+    assert!(ir.geometry.edges.is_empty());
+    assert!(ir.geometry.curves.is_empty());
+    assert!(ir.geometry.bodies.is_empty());
+}

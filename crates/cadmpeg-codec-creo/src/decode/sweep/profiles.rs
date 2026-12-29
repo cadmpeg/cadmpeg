@@ -346,10 +346,10 @@ pub(in super::super) fn extrusion_profile_signed_area(
     }
     let scale = profile
         .iter()
-        .flat_map(|entity| entity.start().into_iter().chain(entity.end()))
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    (area_twice.abs() > EPS_AREA * scale * scale)
+        .flat_map(|entity| [entity.start(), entity.end()])
+        .flat_map(|point| [(point[0] - about.u).abs(), (point[1] - about.v).abs()])
+        .fold(0.0_f64, f64::max);
+    (scale.is_finite() && scale > 0.0 && area_twice.abs() > EPS_AREA * scale * scale)
         .then_some(0.5 * area_twice)
         .and_then(FiniteReal::new)
 }

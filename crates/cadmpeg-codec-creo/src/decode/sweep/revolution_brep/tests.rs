@@ -146,3 +146,35 @@ fn a_ring_encloses_its_volume_for_each_winding_and_side_of_the_axis() {
         }
     }
 }
+
+#[test]
+fn revolved_profile_with_apex_on_axis_emits_vertex_loops_on_incident_faces() {
+    // Closed triangle with one vertex (0.0, 0.0) on the revolution axis (u == 0).
+    let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+    let lines = [0, 1, 2].map(|index| (corners[index], corners[(index + 1) % 3]));
+    let (scan, mut ir, mut carriers) = revolved_outline(&lines);
+    let mut losses = Vec::new();
+    let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers)
+        .expect("transfer revolved triangle");
+    assert_eq!(count, 1);
+    let vertex_loops: Vec<_> = ir
+        .geometry
+        .loops
+        .iter()
+        .filter(|lp| {
+            matches!(
+                lp.boundary,
+                cadmpeg_ir::topology::LoopBoundary::Vertex { .. }
+            )
+        })
+        .collect();
+    assert_eq!(
+        vertex_loops.len(),
+        2,
+        "cone and disk faces should each attach an apex vertex loop"
+    );
+    ir.finalize();
+    let volume = crate::test_support::face_sense_volume(&ir);
+    let expected = std::f64::consts::PI / 3.0;
+    assert!((volume - expected).abs() < 1.0e-9, "volume={volume}");
+}

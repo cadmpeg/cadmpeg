@@ -316,17 +316,20 @@ fn scan_solves_featdefs_trim_vertex_line_intersection() {
     payload.extend_from_slice(&[42, 43, 100, 0]);
 
     let scan = container::scan_bytes_ok(build_prt("c", &[("FeatDefs", payload)]));
-    let vertex = &scan.features.definitions[0]
-        .trim_vertices
-        .as_ref()
-        .expect("vert_tab")
-        .rows[0];
-    assert_eq!(
-        vertex
-            .section_coordinates
-            .map(cadmpeg_ir::scalar::FinitePoint2::get),
-        Some(cadmpeg_ir::math::Point2::new(1.0, 1.0))
-    );
+    let definition = &scan.features.definitions[0];
+    let resolved = crate::decode::with_service_context(|ctx| {
+        let points =
+            crate::decode::sketch::coordinates::resolved_section_coordinates(ctx, definition)?;
+        let radii = crate::decode::sketch::radii::resolved_section_radii(ctx, definition)?;
+        Ok::<_, cadmpeg_core::CodecError>(
+            crate::decode::sketch::intersect::resolved_trim_vertex_coordinates(
+                definition, &points, &radii,
+            ),
+        )
+    })
+    .expect("resolve trim vertices");
+    let vertex = &definition.trim_vertices.as_ref().expect("vert_tab").rows[0];
+    assert_eq!(resolved.get(&vertex.vertex_id).copied(), Some([1.0, 1.0]));
 }
 
 #[test]

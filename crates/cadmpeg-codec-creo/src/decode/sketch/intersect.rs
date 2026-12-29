@@ -57,12 +57,7 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
     };
     let duplicate_vertex_ids =
         cadmpeg_core::decode::repeated_keys(vertices().map(|vertex| vertex.vertex_id));
-    let mut coordinate_candidates = vertices()
-        .filter_map(|vertex| {
-            let point = vertex.section_coordinates?.get();
-            Some((vertex.vertex_id, [point.u, point.v]))
-        })
-        .collect::<Vec<_>>();
+    let mut coordinate_candidates = Vec::new();
     for trim in definition
         .trim_entities
         .iter()
@@ -138,20 +133,23 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
             result
         });
     if let Some(explicit) = &explicit_incident {
+        let has_trim_entities = definition.trim_entities.is_some();
         for (vertex, entities) in explicit {
             if entities.len() < 2 || entities.windows(2).any(|pair| pair[0] == pair[1]) {
                 continue;
             }
-            let mut derived = incident
-                .get(vertex)
-                .into_iter()
-                .flatten()
-                .copied()
-                .collect::<Vec<_>>();
-            derived.sort_unstable_by(Ord::cmp);
-            derived.dedup();
-            if derived != *entities {
-                continue;
+            if has_trim_entities {
+                let mut derived = incident
+                    .get(vertex)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .collect::<Vec<_>>();
+                derived.sort_unstable_by(Ord::cmp);
+                derived.dedup();
+                if derived != *entities {
+                    continue;
+                }
             }
             let copied = entities.clone();
             incident.insert(*vertex, copied);
@@ -512,7 +510,6 @@ mod tests {
                 rows: vec![crate::feature::definitions::FeatureTrimVertex {
                     vertex_id: 3,
                     entities: vec![42, 43],
-                    section_coordinates: None,
                     offset: 0,
                 }],
                 offset: 0,
@@ -655,5 +652,283 @@ mod tests {
                 .expect("finite point"),
         };
         assert_eq!(meet(&line, &point), None);
+    }
+
+    #[test]
+    fn resolved_trim_vertex_coordinates_covers_migrated_corner_cases() {
+        use crate::feature::definitions::{
+            FeatureOrderRow, FeatureSectionPoint, FeatureSegment, FeatureSegmentKind,
+            FeatureTrimEntity, FeatureTrimEntityTable, FeatureTrimVertex, FeatureTrimVertexTable,
+            FeatureVariableRow, FeatureVariableTable, ScalarLane, TrimEntityKind, VariableType,
+        };
+        let segment = |kind, center_id, radius_ref, external_id| FeatureSegment {
+            kind,
+            directions: [None; 3],
+            center_id,
+            arc_orientation: center_id.map(|_| 0),
+            vertical_horizontal: None,
+            radius_ref,
+            radius2_ref: None,
+            external_id,
+            body: Vec::new(),
+            offset: 0,
+        };
+        let solve =
+            |segments: Vec<FeatureSegment>,
+             points: BTreeMap<u32, [f64; 2]>,
+             radius_rows: Vec<(u32, f64)>,
+             entities: Vec<u32>,
+             trim_entities: Option<FeatureTrimEntityTable>,
+             order_table: Option<crate::feature::definitions::FeatureOrderTable>| {
+                let variables = (!radius_rows.is_empty()).then(|| FeatureVariableTable {
+                    rows_end: 0,
+                    declared_count: u32::try_from(radius_rows.len()).expect("fits u32"),
+                    entity_ref: None,
+                    rows: radius_rows
+                        .into_iter()
+                        .map(|(key, value)| FeatureVariableRow {
+                            variable_type: VariableType::Radius,
+                            key,
+                            value: ScalarLane::Value(value),
+                            value_body: Vec::new(),
+                            guess: ScalarLane::Undefined,
+                            guess_body: Vec::new(),
+                            known: None,
+                            homogeneity: None,
+                            uvar_id: None,
+                            offset: 0,
+                        })
+                        .collect(),
+                    offset: 0,
+                });
+                let definition = crate::feature::definitions::FeatureDefinition {
+                    segments: Some(crate::test_support::segment_table(segments)),
+                    variables,
+                    trim_entities,
+                    order_table,
+                    trim_vertices: Some(FeatureTrimVertexTable {
+                        declared_count: None,
+                        entity_ref: None,
+                        entry_ref: None,
+                        buckets: Vec::new(),
+                        rows: vec![FeatureTrimVertex {
+                            vertex_id: 100,
+                            entities,
+                            offset: 0,
+                        }],
+                        offset: 0,
+                    }),
+                    ..blank_definition(1, None)
+                };
+                crate::decode::with_service_context(|ctx| {
+                    let radii =
+                        crate::decode::sketch::radii::resolved_section_radii(ctx, &definition)?;
+                    Ok::<_, cadmpeg_core::CodecError>(resolved_trim_vertex_coordinates(
+                        &definition,
+                        &points,
+                        &radii,
+                    ))
+                })
+                .expect("resolve")
+                .get(&100)
+                .copied()
+            };
+
+        // Line + arc unique intersection, with stored radius, derived radius, and conflicting radius.
+        let bounded_unique = vec![
+            segment(FeatureSegmentKind::Line([1, 2]), None, None, 9),
+            segment(FeatureSegmentKind::Arc([3, 4]), Some(5), Some(6), 10),
+        ];
+        let bounded_pts = BTreeMap::from([
+            (1, [0.0, 0.0]),
+            (2, [2.0, 0.0]),
+            (3, [0.0, 1.0]),
+            (4, [0.0, -1.0]),
+            (5, [0.0, 0.0]),
+        ]);
+        assert_eq!(
+            solve(
+                bounded_unique.clone(),
+                bounded_pts.clone(),
+                vec![(6, 1.0)],
+                vec![9, 10],
+                None,
+                None
+            ),
+            Some([1.0, 0.0])
+        );
+        assert_eq!(
+            solve(
+                bounded_unique.clone(),
+                bounded_pts.clone(),
+                vec![],
+                vec![9, 10],
+                None,
+                None
+            ),
+            Some([1.0, 0.0])
+        );
+        assert_eq!(
+            solve(
+                bounded_unique,
+                bounded_pts,
+                vec![(6, 2.0)],
+                vec![9, 10],
+                None,
+                None
+            ),
+            None
+        );
+
+        // Secant line + arc is ambiguous.
+        let secant = vec![
+            segment(FeatureSegmentKind::Line([1, 2]), None, None, 9),
+            segment(FeatureSegmentKind::Arc([3, 4]), Some(5), Some(6), 10),
+        ];
+        let secant_pts = BTreeMap::from([
+            (1, [-2.0, 0.0]),
+            (2, [2.0, 0.0]),
+            (3, [0.0, 1.0]),
+            (4, [0.0, -1.0]),
+            (5, [0.0, 0.0]),
+        ]);
+        assert_eq!(
+            solve(secant, secant_pts, vec![(6, 1.0)], vec![9, 10], None, None),
+            None
+        );
+
+        // Tangent circles (exact and rounded).
+        let tangent = vec![
+            segment(FeatureSegmentKind::Arc([1, 2]), Some(5), Some(6), 9),
+            segment(FeatureSegmentKind::Arc([3, 4]), Some(7), Some(8), 10),
+        ];
+        let tangent_pts = BTreeMap::from([
+            (1, [1.0, 0.0]),
+            (2, [-1.0, 0.0]),
+            (3, [3.0, 0.0]),
+            (4, [1.0, 0.0]),
+            (5, [0.0, 0.0]),
+            (7, [2.0, 0.0]),
+        ]);
+        assert_eq!(
+            solve(
+                tangent.clone(),
+                tangent_pts.clone(),
+                vec![(6, 1.0), (8, 1.0)],
+                vec![9, 10],
+                None,
+                None
+            ),
+            Some([1.0, 0.0])
+        );
+        let mut rounded_pts = tangent_pts;
+        rounded_pts.insert(7, [2.0 + 1.0e-10, 0.0]);
+        let found = solve(
+            tangent,
+            rounded_pts,
+            vec![(6, 1.0), (8, 1.0)],
+            vec![9, 10],
+            None,
+            None,
+        )
+        .expect("rounded tangent circles");
+        assert!((found[0] - 1.0).abs() <= 1.0e-10 && found[1] == 0.0);
+
+        // B:D01/creo-trim-vertex-corner-recovery#0: shared endpoint contradicting geometric intersection is poisoned.
+        let contradicting = vec![
+            segment(FeatureSegmentKind::Line([1, 2]), None, None, 9),
+            segment(FeatureSegmentKind::Arc([2, 3]), Some(5), Some(6), 10),
+        ];
+        let contradicting_pts = BTreeMap::from([
+            (1, [0.0, 0.0]),
+            (2, [1.0, 0.0]),
+            (3, [0.0, 1.0]),
+            (5, [0.0, 0.0]),
+        ]);
+        assert_eq!(
+            solve(
+                contradicting,
+                contradicting_pts,
+                vec![(6, 5.0)],
+                vec![9, 10],
+                None,
+                None
+            ),
+            None
+        );
+
+        // Shared point with unresolved arc center is retained.
+        for center_id in [None, Some(99)] {
+            let segs = vec![
+                segment(FeatureSegmentKind::Line([1, 2]), None, None, 9),
+                segment(FeatureSegmentKind::Arc([2, 3]), center_id, Some(6), 10),
+            ];
+            let pts = BTreeMap::from([(1, [0.0, 0.0]), (2, [1.0, 0.0]), (3, [0.0, 1.0])]);
+            assert_eq!(
+                solve(segs, pts, vec![], vec![9, 10], None, None),
+                Some([1.0, 0.0])
+            );
+        }
+
+        // B:D01/creo-trim-vertex-corner-recovery#1: vertex.entities mapped via trim_entities + order_table.
+        let mapped_segs = vec![
+            segment(FeatureSegmentKind::Line([1, 2]), None, None, 42),
+            segment(FeatureSegmentKind::Line([2, 3]), None, None, 43),
+        ];
+        let mapped_trim = FeatureTrimEntityTable {
+            declared_count: None,
+            entity_ref: None,
+            entry_ref: None,
+            buckets: Vec::new(),
+            rows: vec![
+                FeatureTrimEntity {
+                    external_id: 201,
+                    mode: None,
+                    vertices: [100, 101],
+                    kind: TrimEntityKind::Line,
+                    offset: 0,
+                },
+                FeatureTrimEntity {
+                    external_id: 202,
+                    mode: None,
+                    vertices: [100, 102],
+                    kind: TrimEntityKind::Line,
+                    offset: 0,
+                },
+            ],
+            solved_external_ids: vec![201, 202],
+            offset: 0,
+        };
+        let mapped_order = crate::test_support::order_table(vec![
+            FeatureOrderRow {
+                external_id: 42,
+                internal_id: 201,
+                bitmask: 0,
+                offset: 0,
+            },
+            FeatureOrderRow {
+                external_id: 43,
+                internal_id: 202,
+                bitmask: 0,
+                offset: 0,
+            },
+        ]);
+        let mapped_pts = BTreeMap::from([(1, [0.0, 0.0]), (2, [3.0, 4.0]), (3, [3.0, 8.0])]);
+        let _ = FeatureSectionPoint {
+            point_id: 0,
+            u: None,
+            v: None,
+        };
+        assert_eq!(
+            solve(
+                mapped_segs,
+                mapped_pts,
+                vec![],
+                vec![201, 202],
+                Some(mapped_trim),
+                Some(mapped_order),
+            ),
+            Some([3.0, 4.0])
+        );
     }
 }
