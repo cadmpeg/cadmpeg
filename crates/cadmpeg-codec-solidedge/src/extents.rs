@@ -7,6 +7,7 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod combination;
 mod external_vertex;
 mod open_join;
 mod open_side;
@@ -1077,7 +1078,7 @@ fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
         .map(|entry| entry.object)
 }
 
-fn create_body(operation: &mut FeatureOperation) {
+pub(crate) fn create_body(operation: &mut FeatureOperation) {
     let Some(output) = operation.solid_output_mut() else {
         return;
     };
@@ -1279,7 +1280,9 @@ pub(crate) fn project(
                     let slots = FeatureSlots::new(cluster, types, object, shift);
                     charge_external_vertex(&slots, DEPTH_AFTER_NAME, "", &mut operation, losses);
                 }
-                if profiles.len() > 1 {
+                if profiles.len() > 1
+                    && !combination::settled(ir, cluster, types, function, &profiles)
+                {
                     losses.push(
                         SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(format!(
                             "feature object {object_id:#x}: consecutive profiles are assumed to \

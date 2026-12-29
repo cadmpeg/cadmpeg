@@ -240,6 +240,31 @@ pub(in crate::design::ops) fn coupling_samples() -> Vec<Coupling> {
             pitch: Some(lit(length(-1.5))),
         },
         Coupling::Screw { pitch: None },
+        Coupling::Linear {
+            axes: [
+                DriveAxis::Rotation { axis: FrameAxis::Z },
+                DriveAxis::Translation { axis: FrameAxis::Z },
+            ],
+            ratio: real(0.44),
+            offset: real(-1.5),
+        },
+        Coupling::Cam(Box::new(Cam {
+            profile: Some(selection(2)),
+            tip: Some(joint_connector_samples().remove(0)),
+            lift: vec![real(0.0), real(0.44)],
+            ..Cam::new(
+                CamFollower::Roller {
+                    radius: Some(bound(1)),
+                },
+                DriveAxis::Rotation { axis: FrameAxis::Z },
+                true,
+            )
+        })),
+        Coupling::Cam(Box::new(Cam::new(
+            CamFollower::Knife,
+            DriveAxis::Translation { axis: FrameAxis::Z },
+            false,
+        ))),
         Coupling::Native(text("codec:native")),
     ]
 }

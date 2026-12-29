@@ -5,9 +5,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts};
 
 use super::super::tests::CONE_WITH_POINT_APEX_SAT;
-use super::super::{
-    decode_with_header, inspect_with_header, inspect_with_source, AsmBrep, DecodePurpose,
-};
+use super::super::{decode_with_header, AsmBrep, DecodeOptions, DecodePurpose, SubtypeSource};
 use crate::ids::IdFormat;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
@@ -64,7 +62,17 @@ fn inspect(source: &str) -> AsmBrep {
         let parsed = crate::sat::parse(ctx, bytes).expect("synthetic SAT stream");
         let header = parsed.header.as_kernel_header();
         ctx.scratch(bytes.len(), |scratch| {
-            inspect_with_header(scratch, &parsed.records, Some(&header), "stream", FORMAT)
+            crate::brep::inspect(
+                scratch,
+                &parsed.records,
+                DecodeOptions {
+                    header: Some(&header),
+                    source_bytes: None,
+                    subtypes: SubtypeSource::Auto,
+                    stream: "stream",
+                    format: FORMAT,
+                },
+            )
         })
         .expect("synthetic cone decodes")
         .expect("the graph fits the retained allowance")
@@ -195,13 +203,16 @@ fn a_state_inspection_keeps_undecoded_bytes_and_their_carrier_location() {
         let parsed = crate::sat::parse(ctx, bytes).expect("cone with an undecoded vertex");
         let header = parsed.header.as_kernel_header();
         ctx.scratch(bytes.len(), |scratch| {
-            inspect_with_source(
+            crate::brep::inspect(
                 scratch,
                 &parsed.records,
-                bytes,
-                Some(&header),
-                "carrier",
-                FORMAT,
+                DecodeOptions {
+                    header: Some(&header),
+                    source_bytes: Some(bytes),
+                    subtypes: SubtypeSource::Auto,
+                    stream: "carrier",
+                    format: FORMAT,
+                },
             )
         })
         .expect("state decodes")
