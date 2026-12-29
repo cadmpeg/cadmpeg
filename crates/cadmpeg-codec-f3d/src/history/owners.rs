@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::collections::insert_consistent;
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::products::ProductDefinition;
@@ -204,7 +203,6 @@ struct BlobOwner<'a> {
 }
 
 pub(crate) fn attach(
-    ctx: &DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,
     native: &mut F3dNative,
     inputs: &AttachInputs<'_>,
@@ -224,7 +222,6 @@ pub(crate) fn attach(
         .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid))
         .collect();
     let listed = sketch_owners::read(
-        ctx,
         scan,
         native,
         sketches,
@@ -697,7 +694,7 @@ fn read(
         }
     }
     if !moved.is_empty() {
-        let inputs = inputs::read(native, sources.sketches, &features, parameters)?;
+        let inputs = inputs::read(native, sources.sketches, &features, parameters, losses)?;
         follow_consumed_inputs(
             &mut features,
             native,

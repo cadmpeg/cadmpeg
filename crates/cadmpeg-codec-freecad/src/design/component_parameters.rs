@@ -18,13 +18,13 @@ use super::{feature_id, is_feature_object, parameter_id, ParameterPlace};
 use crate::native::property;
 use crate::native::{ObjectRecord, PropertyBody, PropertyRecord};
 
-struct Component<'a> {
-    source: &'a PropertyRecord,
-    value: StoredValue,
-    text: String,
+pub(super) struct Component<'a> {
+    pub(super) source: &'a PropertyRecord,
+    pub(super) value: StoredValue,
+    pub(super) text: String,
 }
 
-fn component<'a>(
+pub(super) fn component<'a>(
     owned: &[&'a PropertyRecord],
     path: &[&str],
     bound: bool,
@@ -224,6 +224,109 @@ impl<'a> Wanted<'a> {
             }
         }
     }
+    fn collect(
+        &mut self,
+        sources: impl IntoIterator<Item = &'a ObjectRecord>,
+        owned: impl Fn(&ObjectRecord) -> &'a [&'a PropertyRecord],
+        reads: &[StoredParameter],
+        names: &Names<'a>,
+        is_target: impl Fn(&ObjectRecord) -> bool,
+        include_bindings: bool,
+    ) -> Result<(), CodecError> {
+        let mut cells = HashMap::<FeatureId, Vec<&str>>::new();
+        for parameter in reads {
+            let Some(owner) = parameter.owner.as_ref() else {
+                continue;
+            };
+            if let CellContent::Formula(text) = cell_content::read(&parameter.expression) {
+                cells.entry(owner.clone()).or_default().push(text);
+            }
+        }
+        for object in sources {
+            if super::is_spreadsheet(&object.type_name) {
+                for text in cells.get(&feature_id(object)?).into_iter().flatten() {
+                    self.add_references(object, text, names, &is_target);
+                }
+            }
+            let Some(engine) = property(owned(object), "ExpressionEngine") else {
+                continue;
+            };
+            for binding in engine.bindings() {
+                let Some(expression) = binding.expression else {
+                    continue;
+                };
+                if include_bindings {
+                    self.add(
+                        object,
+                        binding.path.split('.').map(str::to_owned).collect(),
+                        Some((engine.id.as_str(), expression)),
+                        false,
+                    );
+                }
+                self.add_references(object, expression, names, &is_target);
+            }
+        }
+        Ok(())
+    }
+
+    fn emit(
+        self,
+        out: &mut Vec<StoredParameter>,
+        existing: &mut HashSet<ParameterId>,
+        existing_owned: &mut HashSet<(FeatureId, String)>,
+        owned: impl Fn(&ObjectRecord) -> &'a [&'a PropertyRecord],
+        is_array: impl Fn(&ObjectRecord) -> bool,
+        is_owned: impl Fn(&ObjectRecord) -> bool,
+    ) -> Result<(), CodecError> {
+        for need in self.needs {
+            let path = need.path.iter().map(String::as_str).collect::<Vec<_>>();
+            let Some(component) = component(
+                owned(need.object),
+                &path,
+                need.binding.is_some(),
+                need.link_label,
+                is_array(need.object),
+            ) else {
+                continue;
+            };
+            let owner = is_owned(need.object)
+                .then(|| feature_id(need.object))
+                .transpose()?;
+            let name = path.join(".");
+            let id = parameter_id(need.object, ParameterPlace::Property(&name))?;
+            if !existing.insert(id.clone()) {
+                continue;
+            }
+            if let Some(ref owner_id) = owner {
+                if !existing_owned.insert((owner_id.clone(), name.clone())) {
+                    continue;
+                }
+            }
+            let position = u32::try_from(component.source.order)
+                .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
+            let mut properties = BTreeMap::new();
+            if let Some((engine, _)) = need.binding {
+                properties.insert(
+                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
+                    engine.to_owned(),
+                );
+            }
+            out.push(StoredParameter {
+                id,
+                owner,
+                position,
+                name,
+                expression: match need.binding {
+                    Some((_, expression)) => expression.to_owned(),
+                    None => component.text,
+                },
+                value: Some(component.value),
+                properties,
+                native_ref: Some(component.source.id.clone()),
+            });
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn append<'a>(
@@ -231,6 +334,7 @@ pub(super) fn append<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&'a PropertyRecord>>,
     body_members: &HashMap<&str, FeatureId>,
+    consumed_path_arrays: &HashSet<String>,
     names: &Names<'a>,
 ) -> Result<(), CodecError> {
     let owned = |object: &ObjectRecord| {
@@ -238,106 +342,76 @@ pub(super) fn append<'a>(
             .get(object.id().as_str())
             .map_or(&[][..], Vec::as_slice)
     };
-    let is_feature = |object: &ObjectRecord| is_feature_object(object, properties_by_owner);
-    let is_array_without_feature = |object: &ObjectRecord| {
+    let is_feature = |object: &ObjectRecord| {
+        is_feature_object(object, properties_by_owner, consumed_path_arrays)
+    };
+    let is_draft_array = |object: &ObjectRecord| {
         let owned = owned(object);
-        (object.type_name == "Part::FeaturePython"
-            && owned
-                .iter()
-                .filter(|property| property.name == "Proxy")
-                .any(|proxy| proxy.is_python_class("Draft", "_Array")))
+        crate::native::is_python_proxy(object, owned, &["Part::FeaturePython"], "Draft", "_Array")
             || crate::product::copies::is_draft_path_array(object, owned)
     };
-    let mut existing = HashSet::<ParameterId>::new();
-    let mut existing_owned = HashSet::<(FeatureId, String)>::new();
-    let mut cells = HashMap::<FeatureId, Vec<&str>>::new();
+    let mut existing = HashSet::new();
+    let mut existing_owned = HashSet::new();
     for parameter in reads.iter() {
         existing.insert(parameter.id.clone());
-        let Some(owner) = parameter.owner.as_ref() else {
-            continue;
-        };
-        existing_owned.insert((owner.clone(), parameter.name.clone()));
-        if let CellContent::Formula(text) = cell_content::read(&parameter.expression) {
-            cells.entry(owner.clone()).or_default().push(text);
+        if let Some(owner) = parameter.owner.as_ref() {
+            existing_owned.insert((owner.clone(), parameter.name.clone()));
         }
     }
     let mut wanted = Wanted::default();
-    let is_target = |object: &ObjectRecord| is_feature(object) || is_array_without_feature(object);
-    for object in objects
-        .iter()
-        .filter(|object| is_target(object) || body_members.contains_key(object.id().as_str()))
-    {
-        if super::is_spreadsheet(&object.type_name) {
-            for text in cells.get(&feature_id(object)?).into_iter().flatten() {
-                wanted.add_references(object, text, names, is_target);
-            }
-        }
-        let Some(engine) = property(owned(object), "ExpressionEngine") else {
-            continue;
-        };
-        for binding in engine.bindings() {
-            let Some(expression) = binding.expression else {
-                continue;
-            };
-            wanted.add(
-                object,
-                binding.path.split('.').map(str::to_owned).collect(),
-                Some((engine.id.as_str(), expression)),
-                false,
-            );
-            wanted.add_references(object, expression, names, is_target);
-        }
+    let is_target = |object: &ObjectRecord| is_feature(object) || is_draft_array(object);
+    wanted.collect(
+        objects
+            .iter()
+            .filter(|object| is_target(object) || body_members.contains_key(object.id().as_str())),
+        owned,
+        reads,
+        names,
+        is_target,
+        true,
+    )?;
+    wanted.emit(
+        reads,
+        &mut existing,
+        &mut existing_owned,
+        owned,
+        is_draft_array,
+        |object| is_feature(object) || body_members.contains_key(object.id().as_str()),
+    )
+}
+
+/// Collects parameters on `targets` referenced by spreadsheet cells in `reads`
+/// or `ExpressionEngine` bindings anywhere in `objects`, deduplicating by both
+/// `ParameterId` and `(owner, name)`.
+pub(in crate::design) fn append_referenced<'a>(
+    out: &mut Vec<StoredParameter>,
+    existing: &mut HashSet<ParameterId>,
+    existing_owned: &mut HashSet<(FeatureId, String)>,
+    objects: &'a [ObjectRecord],
+    properties: &'a [PropertyRecord],
+    reads: &[StoredParameter],
+    targets: &HashSet<&str>,
+) -> Result<(), CodecError> {
+    if targets.is_empty() {
+        return Ok(());
     }
-    for need in wanted.needs {
-        let path = need.path.iter().map(String::as_str).collect::<Vec<_>>();
-        let Some(component) = component(
-            owned(need.object),
-            &path,
-            need.binding.is_some(),
-            need.link_label,
-            is_array_without_feature(need.object),
-        ) else {
-            continue;
-        };
-        let owned_by_feature =
-            is_feature(need.object) || body_members.contains_key(need.object.id().as_str());
-        let owner = owned_by_feature
-            .then(|| feature_id(need.object))
-            .transpose()?;
-        let name = path.join(".");
-        let id = parameter_id(need.object, ParameterPlace::Property(&name))?;
-        if !existing.insert(id.clone()) {
-            continue;
-        }
-        if let Some(ref owner_id) = owner {
-            if !existing_owned.insert((owner_id.clone(), name.clone())) {
-                continue;
-            }
-        }
-        let position = u32::try_from(component.source.order)
-            .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
-        let mut properties = BTreeMap::new();
-        if let Some((engine, _)) = need.binding {
-            properties.insert(
-                cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                engine.to_owned(),
-            );
-        }
-        reads.push(StoredParameter {
-            id,
-            owner,
-            position,
-            name,
-            expression: match need.binding {
-                Some((_, expression)) => expression.to_owned(),
-                None => component.text,
-            },
-            value: Some(component.value),
-            properties,
-            native_ref: Some(component.source.id.clone()),
-        });
-    }
-    Ok(())
+    let properties_by_owner = crate::native::properties_by_owner(properties);
+    let owned = |object: &ObjectRecord| {
+        properties_by_owner
+            .get(object.id().as_str())
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let names = Names::new(objects, properties);
+    let mut wanted = Wanted::default();
+    wanted.collect(
+        objects,
+        owned,
+        reads,
+        &names,
+        |object| targets.contains(object.id().as_str()),
+        false,
+    )?;
+    wanted.emit(out, existing, existing_owned, owned, |_| true, |_| true)
 }
 
 #[cfg(test)]

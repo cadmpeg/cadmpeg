@@ -35,7 +35,7 @@ use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
 const RETAINED_BYTES_PER_SOURCE_BYTE: u64 = 16;
-pub(super) const POSITION_PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
+use crate::design::decode::occurrence_path::PATH_WRAPPER_TYPE_GUID;
 
 pub(super) fn exact_assembly_operand_paths(
     bytes: &[u8],
@@ -151,7 +151,7 @@ fn referenced_operand_path(
             locator_record_index,
             locator_reference_offset,
             locator_at,
-            |_| Some(()),
+            |_, _| Some(()),
         )
     })
 }
@@ -184,47 +184,149 @@ pub(super) fn exact_rigid_group_member_paths(
     separate_envelopes(bytes, leading.iter().chain(&paths)).then_some(paths)
 }
 
-pub(super) fn exact_position_operand_path(
+/// The locators of one Position row whose path has one of the forms that only a
+/// Position row can have.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PositionLocators {
+    joined: Found,
+    last: Found,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Found {
+    #[default]
+    Nothing,
+    One(usize),
+    Several,
+}
+
+impl Found {
+    fn add(&mut self, at: usize) {
+        *self = match self {
+            Self::Nothing => Self::One(at),
+            Self::One(_) | Self::Several => Self::Several,
+        };
+    }
+}
+
+impl PositionLocators {
+    pub(super) fn is_empty(self) -> bool {
+        matches!((self.joined, self.last), (Found::Nothing, Found::Nothing))
+    }
+
+    /// The locator of the path that has priority, and whether another complete
+    /// path stands back.
+    fn first(self) -> Option<(usize, bool)> {
+        match (self.joined, self.last) {
+            (Found::One(at), last) => Some((at, !matches!(last, Found::Nothing))),
+            (Found::Nothing, Found::One(at)) => Some((at, false)),
+            _ => None,
+        }
+    }
+}
+
+/// The locator path of a Position row in a form that each scope can have, or the
+/// locators of its other complete paths. Two paths of the first kind give the
+/// row neither.
+pub(super) enum PositionPath {
+    Common(Box<DesignAssemblyOperandPath>, PositionLocators),
+    Other(PositionLocators),
+}
+
+fn position_locator_start(
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+    target: &Located<u32>,
+) -> Option<usize> {
+    let position = super::position::registered(scope, types)?;
+    types
+        .get(u64::from(target.value))
+        .is_some_and(|(guid, version)| {
+            super::position::admits_locator_version(position, version)
+                && guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
+        })
+        .then(|| envelope_search_start(scope))
+        .flatten()
+}
+
+pub(super) fn position_operand_path(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
     target: &Located<u32>,
-) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
-    let Some(position) = super::position::registered(scope, types) else {
-        return Ok(None);
-    };
-    if !types
-        .get(u64::from(target.value))
-        .is_some_and(|(guid, version)| {
-            super::position::admits_locator_version(position, version)
-                && guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
-        })
-    {
-        return Ok(None);
-    }
-    let Some(start) = envelope_search_start(scope) else {
-        return Ok(None);
+) -> Result<PositionPath, CodecError> {
+    let mut others = PositionLocators::default();
+    let Some(start) = position_locator_start(scope, types, target) else {
+        return Ok(PositionPath::Other(others));
     };
     let mut refused = None;
+    let mut found = false;
     let path = unique_envelope(records, target.value, start, |at| {
-        exact_assembly_operand_path_envelope(
+        let mut form = PathForm::Common;
+        let path = exact_assembly_operand_path_envelope(
             bytes,
             scope,
             types,
             target.value,
             target.offset,
             at,
-            |retained| {
+            |retained, read| {
+                form = read;
+                if form != PathForm::Common {
+                    return Some(());
+                }
                 ctx.retain_bytes(retained, "retain F3D Position locator path")
                     .map_err(|error| refused = Some(error))
                     .ok()
             },
         )
-        .filter(DesignAssemblyOperandPath::admitted_by_type)
+        .filter(DesignAssemblyOperandPath::admitted_by_type)?;
+        match form {
+            PathForm::Common => {
+                found = true;
+                return Some(path);
+            }
+            PathForm::Joined => others.joined.add(at),
+            PathForm::Last => others.last.add(at),
+        }
+        None
     });
-    refused.map_or(Ok(path), Err)
+    if let Some(error) = refused {
+        return Err(error);
+    }
+    Ok(match path {
+        Some(path) => PositionPath::Common(Box::new(path), others),
+        None if found => PositionPath::Other(PositionLocators::default()),
+        None => PositionPath::Other(others),
+    })
+}
+
+/// The path at the locator of `locators` that has priority, where the budget
+/// holds it, and whether another complete path stands back.
+pub(super) fn admitted_position_path(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+    target: &Located<u32>,
+    locators: PositionLocators,
+) -> Option<(DesignAssemblyOperandPath, bool)> {
+    let (at, set_aside) = locators.first()?;
+    let path = exact_assembly_operand_path_envelope(
+        bytes,
+        scope,
+        types,
+        target.value,
+        target.offset,
+        at,
+        |retained, _| {
+            ctx.admit_optional(retained, 0, "state F3D Position locator path")
+                .ok()
+        },
+    )?;
+    Some((path, set_aside))
 }
 
 pub(super) fn version_four_wide_prefix_loss(
@@ -273,6 +375,15 @@ pub(super) fn path_locator_body(bytes: &[u8], locator_at: usize) -> Option<()> {
     .then_some(())
 }
 
+/// The form of a path. Each scope can have a common path. The wrapper of a
+/// Position path can also join several path records, or end the stream.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathForm {
+    Common,
+    Joined,
+    Last,
+}
+
 fn exact_assembly_operand_path_envelope(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -280,7 +391,7 @@ fn exact_assembly_operand_path_envelope(
     locator_record_index: u32,
     locator_reference_offset: u64,
     locator_at: usize,
-    retain_path: impl FnOnce(u64) -> Option<()>,
+    retain_path: impl FnOnce(u64, PathForm) -> Option<()>,
 ) -> Option<DesignAssemblyOperandPath> {
     let locator_class_tag = exact_indexed_header_at(bytes, locator_at, locator_record_index)?;
     let position = super::position::registered(scope, stream_types);
@@ -535,20 +646,20 @@ fn exact_assembly_operand_path_envelope(
         record_at = next;
     };
     let wrapper_class_tag = exact_indexed_header_at(bytes, wrapper_at, wrapper_record_index)?;
-    let wrapper_end = next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?)?;
+    let next_record = next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?);
+    let wrapper_end = next_record.or_else(|| position_identity.then_some(bytes.len()))?;
     let (path_references, path_references_end) = located_references_at(
         bytes,
         wrapper_at.checked_add(path_wrapper::CONSTANT_ONE_WORD)?,
         typed,
     )?;
     let zero_marker_position_wrapper = position_identity
-        && path_spans.len() == 1
         && bytes.get(wrapper_at.checked_add(v4_wrapper::MARKER)?)
             == Some(&v4_wrapper::MARKER_VALUE)
         && stream_types
             .get(u64::from(wrapper_record_index))
             .is_some_and(|(guid, version)| {
-                version == 1 && guid.eq_ignore_ascii_case(POSITION_PATH_WRAPPER_TYPE_GUID)
+                version == 1 && guid.eq_ignore_ascii_case(PATH_WRAPPER_TYPE_GUID)
             });
     if variable_reference && wrapper_class_tag != "397"
         || bytes.get(
@@ -582,7 +693,15 @@ fn exact_assembly_operand_path_envelope(
     let retained = u64::try_from(wrapper_at.checked_sub(path_at)?)
         .ok()?
         .checked_mul(RETAINED_BYTES_PER_SOURCE_BYTE)?;
-    retain_path(retained)?;
+    let joins_records = zero_marker_position_wrapper && path_spans.len() > 1;
+    let form = if next_record.is_none() {
+        PathForm::Last
+    } else if joins_records {
+        PathForm::Joined
+    } else {
+        PathForm::Common
+    };
+    retain_path(retained, form)?;
     let mut paths = path_spans.into_iter().map(|(record_index, start, limit)| {
         if (compact_as_built || super::assembly_v3::registered(scope, stream_types))
             && !stream_types
@@ -689,25 +808,18 @@ fn exact_assembly_operand_path(
             let count = usize::try_from(View::u32_le_at(bytes, after_tag + 14)?).ok()?;
             if count == 0 && type_guid.is_some() {
                 use crate::layout::assembly_root_operand_path as root;
-                if start.checked_add(root::LEN)? != limit
-                    || View::u32_le_at(bytes, start.checked_add(root::EMPTY_REFERENCE)?)? != 0
-                    || View::u64_le_at(bytes, start.checked_add(root::CONSTANT_ONE)?)? != 1
-                    || View::u32_le_at(bytes, start.checked_add(root::CONSTANT_TWO)?)? != 2
-                    || bytes.get(start.checked_add(root::ZERO_TAIL)?..limit)? != [0; 8]
-                {
-                    return None;
-                }
-                let (key, _) = fixed_relaxed_guid_text(bytes, start.checked_add(root::ROOT_KEY)?)?;
-                if key.as_str() != "00000000-0000-0000-0000-000000000000" {
-                    return None;
-                }
+                let (key, first, second) = crate::design::decode::occurrence_path::parse_root_path(
+                    bytes.get(start..limit)?,
+                )?;
                 occurrence_guids.push(Located {
                     value: key.into(),
                     offset: u64::try_from(start.checked_add(root::ROOT_KEY + 4)?).ok()?,
                 });
-                for relative in [root::FIRST_IDENTITY, root::SECOND_IDENTITY] {
+                for (relative, guid) in [
+                    (root::FIRST_IDENTITY, first),
+                    (root::SECOND_IDENTITY, second),
+                ] {
                     let at = start.checked_add(relative)?;
-                    let (guid, _) = fixed_relaxed_guid_text(bytes, at)?;
                     identity_guids.push(Located {
                         value: guid,
                         offset: u64::try_from(at.checked_add(4)?).ok()?,

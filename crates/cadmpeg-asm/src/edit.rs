@@ -3,7 +3,7 @@
 
 use std::mem::discriminant;
 
-use crate::kernel_header::RefWidth;
+use crate::kernel_header::{BinaryHeader, RefWidth};
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -13,7 +13,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
 
-use crate::asm_header;
 use crate::nurbs::proc_curve::{ContextFields, ProjectionTailFields};
 use crate::nurbs::reader::KnotLayout;
 use crate::nurbs::reader::MAX_NURBS_DEGREE;
@@ -173,7 +172,7 @@ impl AsmEditSet {
             &arena,
             &cadmpeg_core::decode::DecodePolicy::desktop(),
         )?;
-        let header = asm_header::parse(bytes)
+        let header = BinaryHeader::parse(bytes)
             .ok_or_else(|| CodecError::Malformed("active BREP has no SAB record stream".into()))?;
         let start = header
             .record_stream_start(bytes)
@@ -632,24 +631,18 @@ impl AsmEditSet {
         knots: &[f64],
         int_width: RefWidth,
     ) -> Result<(), CodecError> {
-        let mut runs: Vec<(f64, usize)> = Vec::new();
-        for knot in knots {
-            if let Some((value, count)) = runs.last_mut() {
-                if *value == *knot {
-                    *count += 1;
-                    continue;
-                }
-            }
-            runs.push((*knot, 1));
-        }
-        if runs.len() != layout.value_offsets.len() {
+        let run_count = knots.chunk_by(|a, b| a == b).count();
+        if run_count != layout.value_offsets.len() {
             return Err(CodecError::NotImplemented(
                 "NURBS edit changes the distinct-knot count".into(),
             ));
         }
-        for (ordinal, ((value, expanded_count), value_offset)) in
-            runs.into_iter().zip(&layout.value_offsets).enumerate()
+        for (ordinal, (run, value_offset)) in knots
+            .chunk_by(|a, b| a == b)
+            .zip(&layout.value_offsets)
+            .enumerate()
         {
+            let (value, expanded_count) = (run[0], run.len());
             let endpoint_extra =
                 usize::from(ordinal == 0 || ordinal + 1 == layout.value_offsets.len());
             let stored = expanded_count
@@ -2151,6 +2144,28 @@ mod tests {
             Err(cadmpeg_core::CodecError::ResourceLimit(limit))
                 if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
         ));
+    }
+
+    #[test]
+    fn edit_framing_accepts_acis_binary_header() {
+        let mut bytes = b"ACIS BinaryFile".to_vec();
+        bytes.resize(crate::layout::acisheader_binaryfile4::LEN, 0);
+        bytes[crate::layout::acisheader_binaryfile4::SAVE_FORMAT_VERSION
+            ..crate::layout::acisheader_binaryfile4::SAVE_FORMAT_VERSION + 4]
+            .copy_from_slice(&700_u32.to_le_bytes());
+        bytes.extend_from_slice(&[7, 0, 7, 0, 7, 0]);
+        for _ in 0..3 {
+            bytes.push(6);
+            bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0x0d, 1, b'x', 0x11]);
+        assert_eq!(
+            AsmEditSet::frame(&bytes)
+                .expect("ACIS binary header frames cleanly")
+                .records()
+                .len(),
+            1
+        );
     }
 
     #[test]

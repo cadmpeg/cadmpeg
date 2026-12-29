@@ -76,6 +76,8 @@ cadmpeg_ir::loss_codes! {
     DrawingValueUnusable => "presentation.drawing-value-unusable",
     /// A body owner has conflicting valid Type 406 Form 15 names.
     BodyNameAmbiguous => "presentation.body-name-ambiguous",
+    /// A subfigure instance has conflicting valid Type 406 Form 15 names.
+    OccurrenceNameAmbiguous => "occurrence.name-ambiguous",
     LineWeightScaleUnavailable => "presentation.line-weight-scale-unavailable",
     /// A General Note string in a symbol, drafting, or Kanji font states no text.
     NoteTextNotStated => "annotation.note-text-not-stated",
@@ -175,6 +177,11 @@ cadmpeg_ir::loss_codes! {
     /// name, or a Type 406 Form 15 cannot encode it.
     WriterFaceNameNotRepresented => "writer.face-name-not-represented",
     CsgSolidUnsynthesized => "csg.solid-unsynthesized",
+    WriterAnnotationOmitted => "writer.annotation-omitted",
+    WriterAnnotationFieldNotRepresented => "writer.annotation-field-not-represented",
+    WriterDimensionOmitted => "writer.dimension-omitted",
+    WriterAnnotationTextNotRepresented => "writer.annotation-text-not-represented",
+    WriterPmiMeaningNotRepresented => "writer.pmi-meaning-not-represented",
     }
 }
 
@@ -228,6 +235,7 @@ impl IgesLossCode {
             | Self::ViewScaleUnitAssumed
             | Self::DrawingValueUnusable
             | Self::BodyNameAmbiguous
+            | Self::OccurrenceNameAmbiguous
             | Self::LineWeightScaleUnavailable
             | Self::NoteTextNotStated
             | Self::NoteFontNotStated
@@ -293,6 +301,11 @@ impl IgesLossCode {
             | Self::ProjectionInvalid
             | Self::FaceNameAmbiguous
             | Self::WriterFaceNameNotRepresented => Severity::Warning,
+            Self::WriterAnnotationOmitted => Severity::Warning,
+            Self::WriterAnnotationFieldNotRepresented => Severity::Warning,
+            Self::WriterDimensionOmitted => Severity::Warning,
+            Self::WriterAnnotationTextNotRepresented => Severity::Warning,
+            Self::WriterPmiMeaningNotRepresented => Severity::Warning,
             Self::WriterFaceOmitted | Self::WriterBodyOmitted | Self::WriterOccurrenceOmitted => {
                 Severity::Error
             }
@@ -301,6 +314,11 @@ impl IgesLossCode {
 
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
+            Self::WriterAnnotationOmitted
+            | Self::WriterAnnotationFieldNotRepresented
+            | Self::WriterDimensionOmitted
+            | Self::WriterAnnotationTextNotRepresented
+            | Self::WriterPmiMeaningNotRepresented => LossTaxonomy::MetadataNotTransferred,
             Self::WriterSupportEdgeNotRepresented
             | Self::WriterFaceOmitted
             | Self::WriterBodyOmitted
@@ -354,6 +372,7 @@ impl IgesLossCode {
             | Self::DrawingUnitsUnresolved
             | Self::DrawingSizeUnusable
             | Self::BodyNameAmbiguous
+            | Self::OccurrenceNameAmbiguous
             | Self::FreeGeometryBlankStatusNotStated
             | Self::NoteTextNotStated
             | Self::NoteFontNotStated
@@ -513,6 +532,7 @@ mod tests {
                 "presentation.view-scale-unit-assumed",
                 "presentation.drawing-value-unusable",
                 "presentation.body-name-ambiguous",
+                "occurrence.name-ambiguous",
                 "presentation.line-weight-scale-unavailable",
                 "annotation.note-text-not-stated",
                 "annotation.note-font-not-stated",
@@ -586,6 +606,11 @@ mod tests {
                 "presentation.face-name-ambiguous",
                 "writer.face-name-not-represented",
                 "csg.solid-unsynthesized",
+                "writer.annotation-omitted",
+                "writer.annotation-field-not-represented",
+                "writer.dimension-omitted",
+                "writer.annotation-text-not-represented",
+                "writer.pmi-meaning-not-represented",
             ]
         );
     }

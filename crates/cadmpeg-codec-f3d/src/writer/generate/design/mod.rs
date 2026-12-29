@@ -45,7 +45,7 @@ mod sketch;
 mod tests;
 mod types;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::text::NonBlankString;
@@ -494,6 +494,9 @@ pub(super) fn plan_with_expressions<'a>(
     let Some(scope) = target.root_scope() else {
         return Ok(None);
     };
+    if let Some(problem) = Timelines::new(&target.design).of(scope).problems.first() {
+        return Err(CodecError::malformed(problem));
+    }
     let mut parameters = parameters::plan(target, &scope.definition, expressions);
     let features = scope_features(target, scope);
     let mut sketches = sketch_plan(
@@ -721,10 +724,25 @@ pub(super) fn plan_with_expressions<'a>(
                 None => feature.to_string(),
             }),
     ));
+    losses.extend(
+        ListedExportLoss::FeatureLowered.note(
+            "F3D",
+            "writes a solid for the form of the result that these features do not state",
+            item.items()
+                .iter()
+                .chain(&rolled_items)
+                .filter_map(|item| match item {
+                    Item::Extrude(extrude) if extrude.assumed_solid => {
+                        Some(extrude.feature.to_string())
+                    }
+                    _ => None,
+                }),
+        ),
+    );
     losses.extend(named_loss(
         F3dLossCode::WriterDesignRecordOmitted,
         "native option",
-        "the F3D Revolve item has no carrier for these options",
+        "the F3D item has no carrier for these options",
         item.items()
             .iter()
             .chain(&rolled_items)
@@ -1008,69 +1026,89 @@ pub(in crate::writer::generate) fn state_at_marker(
     token: NativeToken,
     target: &CadIr,
     limits: &ResourceLimits,
-) -> Result<Option<(CadIr, Option<LossNote>)>, CodecError> {
+) -> Result<(Option<CadIr>, Option<LossNote>), CodecError> {
     if target.native.own(token).is_some() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let Some(scope) = target.root_scope() else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let features = scope_features(target, scope);
     let Some((end, _)) = run_end(target, scope, &features, &BTreeMap::new()) else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let run = &features[..end];
     let [current] = scope.current.as_slice() else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if !current.poses.is_empty() || !item::after_the_run(&current.at, run) {
-        return Ok(None);
+        return Ok((None, None));
     }
     let Some(last) = run
         .iter()
         .rposition(|feature| !is_stateless(target, feature))
     else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let positions = run[last..]
         .iter()
         .map(|feature| Position::After(Member::Feature((*feature).clone())))
         .collect::<Vec<_>>();
-    let Some((evaluation, state)) = target
-        .usable_state_at(
+    let (evaluation, state) = match target
+        .usable_state_or_error(
             &scope.definition,
             scope.active_configuration.as_ref(),
             &positions,
             limits,
         )
         .map_err(CodecError::ResourceLimit)?
-    else {
-        return Ok(None);
+    {
+        cadmpeg_ir::queries::state_view::UsableState::Found(evaluation, state) => {
+            (evaluation, *state)
+        }
+        cadmpeg_ir::queries::state_view::UsableState::Failed(evaluation, error) => {
+            return Ok((
+                None,
+                Some(F3dLossCode::WriterDesignRecordOmitted.note(format!(
+                    "the stored state in evaluation {} at the timeline marker could not be resolved: {error}",
+                    evaluation.id
+                ))),
+            ));
+        }
+        cadmpeg_ir::queries::state_view::UsableState::Absent => return Ok((None, None)),
     };
     let Evaluated::State(at) = &evaluation.of else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if state.records().bodies.is_empty() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let mut staged = target.clone();
-    staged.geometry = state.records().clone();
+    let bodies = state
+        .records()
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    let poses = state.poses().clone();
+    staged.geometry = cadmpeg_ir::brep::Topology::default();
+    staged.design.names = cadmpeg_ir::design::names::NameTable::default();
+    for definition in &mut staged.model.product_definitions {
+        definition.bodies.clear();
+        definition.instance_bodies.clear();
+    }
+    staged.install_state(&scope.definition, state);
     let Some(root) = staged
         .design
         .scopes
         .iter_mut()
         .find(|candidate| candidate.definition == scope.definition)
     else {
-        return Ok(None);
+        return Ok((None, None));
     };
     root.current = vec![CurrentState {
-        bodies: state
-            .records()
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect(),
-        poses: state.poses().clone(),
+        bodies,
+        poses,
         ..CurrentState::new(at.clone(), EvaluationStatus::Current)
     }];
     staged
@@ -1087,7 +1125,7 @@ pub(in crate::writer::generate) fn state_at_marker(
             unwritten.join("; ")
         ))
     });
-    Ok(Some((staged, loss)))
+    Ok((Some(staged), loss))
 }
 
 pub(super) struct HeldState {
@@ -1517,6 +1555,14 @@ fn restated<'a>(
         }
         written.get(evaluation.of.state()?.feature()?)
     };
+    let definitions = &target.model.product_definitions;
+    let mut body_owners = HashMap::new();
+    for definition in definitions {
+        for body in &definition.bodies {
+            body_owners.entry(body).or_insert(&definition.id);
+        }
+    }
+    let placements = cadmpeg_ir::products::Placements::new(definitions, &[]);
     let mut restated = BTreeMap::new();
     let mut limit_error = None;
     let mut read = |index: usize, state: Result<ResolvedState, StateResolutionError>| {
@@ -1569,12 +1615,8 @@ fn restated<'a>(
             "the insertion history cannot stamp their names",
             unwritten_names.map(|(entity, _)| format!("{} in evaluation {id}", entity.id())),
         ));
-        let definitions = &target.model.product_definitions;
         let different_owners = state.owners().iter().filter(|(body, owner)| {
-            let current = definitions
-                .iter()
-                .find(|definition| definition.bodies.contains(body))
-                .map_or(&scope.definition, |definition| &definition.id);
+            let current = body_owners.get(body).copied().unwrap_or(&scope.definition);
             *owner != current
         });
         losses.extend(named_loss(
@@ -1585,7 +1627,8 @@ fn restated<'a>(
                 .map(|(body, owner)| format!("{body} owned by {owner} in evaluation {id}")),
         ));
         let different_members = state.members().iter().filter(|(occurrence, owner)| {
-            let current = cadmpeg_ir::products::owner(definitions, occurrence)
+            let current = placements
+                .owner(occurrence)
                 .map_or(&scope.definition, |definition| &definition.id);
             *owner != current
         });

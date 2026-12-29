@@ -1204,7 +1204,9 @@ pub(super) fn selected_hole_operations(
 
 #[derive(Default)]
 pub(super) struct HolePackageProjection {
-    pub(super) internal_operations: BTreeSet<String>,
+    /// Maps each absorbed internal `SIMPLE HOLE` operation label to its owning
+    /// `HOLE PACKAGE` operation label.
+    pub(super) internal_operations: BTreeMap<String, String>,
     pub(super) outputs: BTreeMap<String, Vec<BodyId>>,
     pub(super) diameters: BTreeMap<String, Length>,
     pub(super) chamfers: BTreeMap<String, ChamferSize>,
@@ -1291,12 +1293,11 @@ pub(super) fn hole_package_projection(
             .members
             .iter()
             .map(|member| &member.operation_label)
-            .any(|operation| projection.internal_operations.contains(operation))
+            .any(|operation| projection.internal_operations.contains_key(operation))
         {
             continue;
         }
         let mut requests_chamfer = true;
-        let mut requests_no_treatment = true;
         let mut complete_templates = true;
         for member in group.members.iter() {
             let Some(Some(template)) = templates_by_operation
@@ -1316,10 +1317,6 @@ pub(super) fn hole_package_projection(
                 == crate::native::features::holes::SimpleHoleEndTreatment::Chamfer
                 && template.end_treatment
                     == crate::native::features::holes::SimpleHoleEndTreatment::Chamfer;
-            requests_no_treatment &= template.start_treatment
-                == crate::native::features::holes::SimpleHoleEndTreatment::None
-                && template.end_treatment
-                    == crate::native::features::holes::SimpleHoleEndTreatment::None;
         }
         if !complete_templates {
             continue;
@@ -1354,51 +1351,39 @@ pub(super) fn hole_package_projection(
         {
             continue;
         }
-        if !requests_chamfer && !requests_no_treatment {
+        if !requests_chamfer {
             continue;
         }
-        let chamfer = if requests_chamfer {
-            let Some(chamfer) = group
-                .members
-                .first()
-                .map(|member| &member.operation_label)
-                .and_then(|operation| chamfers.get(operation))
-                .copied()
-            else {
-                continue;
-            };
-            if group
-                .members
-                .iter()
-                .map(|member| &member.operation_label)
-                .any(|operation| chamfers.get(operation).copied() != Some(chamfer))
-            {
-                continue;
-            }
-            Some(chamfer)
-        } else {
-            None
+        let Some(chamfer) = group
+            .members
+            .first()
+            .map(|member| &member.operation_label)
+            .and_then(|operation| chamfers.get(operation))
+            .copied()
+        else {
+            continue;
         };
+        if group
+            .members
+            .iter()
+            .map(|member| &member.operation_label)
+            .any(|operation| chamfers.get(operation).copied() != Some(chamfer))
+        {
+            continue;
+        }
         for member in group.members.iter() {
-            if projection
-                .internal_operations
-                .contains(&member.operation_label)
-            {
-                continue;
-            }
             projection
                 .internal_operations
-                .insert(member.operation_label.clone());
+                .entry(member.operation_label.clone())
+                .or_insert_with(|| use_.operation_label.clone());
         }
         insert_hole_output_body(&mut projection.outputs, &use_.operation_label, body);
         projection
             .diameters
             .insert(use_.operation_label.clone(), diameter);
-        if let Some(chamfer) = chamfer {
-            projection
-                .chamfers
-                .insert(use_.operation_label.clone(), chamfer);
-        }
+        projection
+            .chamfers
+            .insert(use_.operation_label.clone(), chamfer);
         let placements = axis_placements
             .entry(body)
             .or_insert_with(|| hole_axis_placements_for_body(geometry, body));

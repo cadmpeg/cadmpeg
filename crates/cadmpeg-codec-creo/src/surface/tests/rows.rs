@@ -115,6 +115,39 @@ fn a_header_inside_a_prototype_parameter_does_not_repeat_the_id_of_a_row() {
 }
 
 #[test]
+fn empty_surface_table_ignores_header_shaped_bytes_in_curve_table() {
+    let mut payload = b"srf_array\0\xf8\x00crv_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    assert!(rows(&payload).is_empty());
+}
+
+#[test]
+fn curve_table_collision_does_not_drop_real_surface_row() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x01");
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    let found = rows(&payload);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, 7);
+}
+
+#[test]
+fn overfull_surface_array_reports_overfull_reading() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&[8, 0x24, 5, 0x01, 0, 0]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x00");
+
+    let (found, readings) = crate::surface::rows_with_packed_readings(&payload);
+    assert!(found.is_empty());
+    assert!(readings.iter().any(|reading| {
+        reading.kept == crate::surface::KeptRowReading::Overfull { declared: 1 }
+            && reading.replaced == 2
+    }));
+}
+
+#[test]
 fn a_header_inside_a_prototype_parameter_gap_does_not_remove_a_real_row() {
     let payload = b"srf_array\0\xf8\x01srf_prim_ptr(torus)\0\xe3\
         \xe0\x02radius1\0\x0e\xe3\x07\x26\x04\x01\x00\x00\
@@ -444,4 +477,50 @@ fn forward_find_answers_each_query_as_find_from_does() {
             "query at {from}"
         );
     }
+}
+
+#[test]
+fn compact_cone_body_end_skips_ambiguous_early_close() {
+    let cache = crate::scalar::ScalarCache::default();
+    let angle = -0.5_f64;
+    let raw = angle.to_be_bytes();
+    assert_eq!(&raw[..2], &[0xbf, 0xe0]);
+    // 0xb3 maps via dict_head to 0xbfe0.
+    let mut angle_bytes = vec![0xb3];
+    angle_bytes.extend_from_slice(&raw[2..]);
+
+    let mut unique = vec![
+        0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18,
+    ];
+    unique.extend_from_slice(&angle_bytes);
+    assert!(
+        crate::surface::decode_compact_matrix_cone_frame(&unique, &cache).is_some(),
+        "baseline unique cone frame must decode"
+    );
+
+    // slot_start=0 reads b[0..8] as one 0x19 sub-unit scalar (~2e-19) and
+    // b[8..15] as seven 1-byte scalars -> col0=(eps,-1,0), col1=(1,0,0), col2=(0,0,1).
+    // slot_start=1 reads b[1..7] as seven scalars (0x18 0xe5 = three zeros) and
+    // b[7..15] as one 0x19 sub-unit scalar -> col0=(1,0,0), col1=(0,1,eps), col2=(0,0,1).
+    let mut ambiguous = vec![
+        0x19, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0x18, 0x19, 0x0f, 0x18, 0x10, 0x18, 0x18, 0x18, 0x18,
+        0x0f, 0x18, 0x18, 0x18,
+    ];
+    ambiguous.extend_from_slice(&angle_bytes);
+    let first_close = ambiguous.len();
+    assert!(
+        crate::surface::decode_compact_matrix_cone_frame(&ambiguous, &cache).is_none(),
+        "constructed early prefix must be ambiguous for decode_compact_matrix_cone_frame"
+    );
+
+    let mut full = ambiguous;
+    full.push(crate::psb::token::COMPOUND_CLOSE);
+    full.extend_from_slice(&unique);
+    full.push(crate::psb::token::COMPOUND_CLOSE);
+    let expected_close = full.len() - 1;
+    assert_eq!(
+        crate::surface::compact_cone_body_end(&full, &cache),
+        Some(expected_close),
+        "must skip ambiguous early close at {first_close}"
+    );
 }

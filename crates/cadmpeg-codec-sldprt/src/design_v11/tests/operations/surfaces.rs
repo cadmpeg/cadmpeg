@@ -122,6 +122,7 @@ fn surface_with(
         words: words.into_iter().map(|words| (end, words)).collect(),
         boxes: boxes.collect(),
         moves: moves.collect(),
+        cuts: Vec::new(),
     };
     walk_of(&mut exact, &lane.id).surfaces = surfaces;
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -300,6 +301,37 @@ fn a_knit_states_its_elements_and_its_closing_words() {
     }
 }
 
+/// A knit joins two bodies or more. One body, also one that its list names twice, is the operand
+/// only of a knit that closes it into a solid.
+#[test]
+fn a_knit_of_one_body_that_makes_no_solid_has_unread_elements() {
+    for (solid, items) in [
+        (false, vec![body(5)]),
+        (false, vec![body(5), body(5)]),
+        (true, vec![body(5)]),
+    ] {
+        let words = SurfaceWords::Knit {
+            solid,
+            merge: false,
+            tolerance_m: 2.5e-6,
+        };
+        surface(
+            "moSewRefSurface_c",
+            vec![items],
+            Some(words),
+            &[],
+            |operation, _, unread| {
+                let Operation::Knit(knit) = operation else {
+                    panic!("expected knit")
+                };
+                let named = matches!(knit.elements.picks, Picks::Named(_));
+                assert_eq!(named, solid);
+                assert_eq!(unread.contains("the elements of a knit"), !solid);
+            },
+        );
+    }
+}
+
 #[test]
 fn a_reversed_surface_offset_negates_its_distance() {
     for reversed in [true, false] {
@@ -386,6 +418,30 @@ fn a_thicken_states_the_side_and_the_merge_of_its_words() {
             },
         );
     }
+}
+
+#[test]
+fn first_solid_boss_after_surface_extrusion_creates_new_body() {
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Sheet1" id="5"/><Feature Name="Boss1" id="9"><Dimension Name="D1">4mm</Dimension></Feature></Keywords>"#,
+        &[("moExtruRefSurface_c", "Sheet1", 5), ("moExtrusion_c", "Boss1", 9)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let boss = native.feature_histories[0]
+        .features
+        .iter()
+        .find(|f| f.name == "Boss1")
+        .unwrap();
+    objects.operations.insert(boss.id.clone(), BooleanOp::Join);
+    let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+    let Operation::Extrude(extrude) = &timeline_feature(&timeline, "Boss1").definition.operation
+    else {
+        panic!("expected an extrude")
+    };
+    assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
 }
 
 /// Without a body before it a thicken makes one, and the design marks its own field as inferred. A
@@ -597,6 +653,39 @@ fn a_shell_with_zero_closing_bytes_has_its_wall_inside() {
                     words.is_some()
                 );
                 assert_eq!(unread.contains("the side of a shell"), words.is_none());
+            },
+        );
+    }
+}
+
+#[test]
+fn a_mutual_trim_needs_two_bodies() {
+    let boxes = [([0.0; 3], 1)];
+    for (items, elements) in [
+        (vec![body(5)], 0),
+        (vec![body(5), body(5)], 0),
+        (vec![body(5), body(7), body(5)], 2),
+    ] {
+        surface(
+            "moTrimRefSurface_c",
+            vec![items],
+            None,
+            &boxes,
+            |operation, _, unread| {
+                let Operation::Split(split) = operation else {
+                    panic!("expected a split")
+                };
+                let SplitMode::Mutual {
+                    elements: read,
+                    kept: None,
+                } = &split.mode
+                else {
+                    panic!("expected a mutual trim without its pieces")
+                };
+                assert_eq!(count(&read.picks), elements);
+                assert!(unread.contains("the kept side of a trim"));
+                let named = !unread.contains("the elements of a mutual trim");
+                assert_eq!(named, elements > 0);
             },
         );
     }

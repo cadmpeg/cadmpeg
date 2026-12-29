@@ -105,9 +105,9 @@ pub(crate) fn suppressed_grid_pattern_record(
     suppressed: &[u32],
 ) -> Vec<u8> {
     let mut bytes = Vec::new();
-    super::lp_ascii(&mut bytes, "300");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "300");
     bytes.extend_from_slice(&10u64.to_le_bytes());
-    super::lp_ascii(&mut bytes, "");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "");
     bytes.push(1);
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.push(0);
@@ -142,9 +142,9 @@ pub(crate) fn suppressed_grid_pattern_record(
 
 pub(crate) fn circular_pattern_record(angle: f64, count: u32, suppressed: &[u32]) -> Vec<u8> {
     let mut bytes = Vec::new();
-    super::lp_ascii(&mut bytes, "300");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "300");
     bytes.extend_from_slice(&10u64.to_le_bytes());
-    super::lp_ascii(&mut bytes, "");
+    cadmpeg_test_support::bytes::push_lp(&mut bytes, "");
     bytes.push(1);
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.push(0);

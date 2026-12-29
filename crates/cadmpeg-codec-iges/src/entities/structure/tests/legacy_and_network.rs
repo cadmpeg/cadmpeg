@@ -1092,3 +1092,35 @@ fn type_308_408_composes_definition_transform_and_rejects_ambiguous_parent() {
     assert_eq!(rows[1], [0.0, 2.0, 0.0, 2.0]);
     assert_eq!(rows[2], [0.0, 0.0, 2.0, 3.0]);
 }
+
+#[test]
+fn projected_occurrence_names_follow_the_name_property_rule() {
+    let source = crate::test_support::test_owned::owned_spec(
+        "\
+PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+EDGE1@00010000 110,0,0,0,1,0,0;
+EDGE2@00010000 110,1,1,0,1,0,0;
+EDGE3@00010000 110,1,1,0,0,1,0;
+EDGE4@00010000 110,0,1,0,0,0,0;
+BOUNDARY@00010000 141,0,1,1,4,3,1,0,5,2,0,7,1,0,9,1,0;
+BOUNDED 143,0,1,1,11;
+PART@00000200 308,0,5HPlate,1,13;
+CLASH 408,15,0,0,0,1,0,2,23,25;
+NAMED 408,15,4,0,0,1,0,1,23;
+LABEL 408,15,8,0,0,1;
+LEFT/15@00010200 406,1,4Hleft;
+RIGHT/15@00010200 406,1,5Hright;",
+    );
+    let result = decode(source);
+    let model = &result.ir().model;
+    let names = [17, 19, 21].map(|sequence| {
+        let id = format!("iges:model:occurrence#D{sequence}");
+        let occurrence = model.occurrences.iter().find(|o| o.id.as_str() == id);
+        occurrence.unwrap().name.as_deref()
+    });
+    assert_eq!(names, [None, Some("left"), None]);
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::OccurrenceNameAmbiguous),
+        1
+    );
+}

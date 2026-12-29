@@ -56,6 +56,13 @@ pub(crate) const MAX_STATE_WORK: usize = 1 << 22;
 // resource-cap: MAX_INFLIGHT_BYTES = N
 pub(crate) const MAX_INFLIGHT_BYTES: u64 = 128 << 20;
 
+/// Per-history transient scratch budget for in-flight incremental wave steps.
+const WAVE_SCRATCH_BUDGET: u64 = 48 << 20;
+
+/// Unpinned Tier-2 archive residency cap retained when a large incremental
+/// history (`active_count > 50_000`) begins wave decoding.
+const HEAVY_WAVE_TIER2_TRIM_BYTES: u64 = 64 << 20;
+
 pub(crate) const STATE_WORK_PER_BYTE: usize = 4;
 
 pub(crate) struct StateReader {
@@ -955,7 +962,6 @@ impl StateReader {
         sink: &mut dyn Sink,
         wave_width: usize,
     ) -> Result<Result<Read, String>, CodecError> {
-        const WAVE_BUDGET_BYTES: u64 = 64 << 20;
         struct PlannedPhysicalState {
             state_id: i64,
             active_slot_count: usize,
@@ -1001,11 +1007,33 @@ impl StateReader {
             engine::StateArchive::Lease { lease, .. } => Some(lease.archive().key()),
             engine::StateArchive::Legacy(_) => None,
         };
-        let wave_ledger = cadmpeg_asm::history::MemoryLedger::with_budget(WAVE_BUDGET_BYTES);
-        let owned_ledger = cadmpeg_asm::history::MemoryLedger::with_budget(MAX_INFLIGHT_BYTES);
-        let ledger = match factory.archive {
-            engine::StateArchive::Lease { ledger, .. } => ledger,
-            engine::StateArchive::Legacy(_) => &owned_ledger,
+        let pool_ledger = match factory.archive {
+            engine::StateArchive::Lease { ledger, .. } => Some(ledger),
+            engine::StateArchive::Legacy(_) => None,
+        };
+        let active_pool = super::archive_pool::active_pool();
+        if active_count > 50_000 {
+            if let Some((pool, _)) = &active_pool {
+                if pool.evictable_bytes() > HEAVY_WAVE_TIER2_TRIM_BYTES {
+                    pool.trim_unpinned_tier2(HEAVY_WAVE_TIER2_TRIM_BYTES);
+                }
+            }
+        }
+        let wave_budget_cap = WAVE_SCRATCH_BUDGET.min(MAX_INFLIGHT_BYTES);
+        let wave_ledger = cadmpeg_asm::history::MemoryLedger::with_budget(wave_budget_cap);
+        let is_ledger_pressured = || {
+            let pool_pinned_pressured = match (pool_ledger, active_pool.as_ref()) {
+                (Some(pl), Some((pool, _))) => {
+                    let budget = pl.budget_bytes();
+                    budget != u64::MAX
+                        && u128::from(pool.pinned_bytes()) * 100 > u128::from(budget) * 85
+                }
+                _ => false,
+            };
+            let wave_budget = wave_ledger.budget_bytes();
+            let wave_pressured = wave_budget != u64::MAX
+                && u128::from(wave_ledger.live_bytes()) * 4 > u128::from(wave_budget) * 3;
+            pool_pinned_pressured || wave_pressured
         };
 
         let decoder = factory.make(&self.work, 0, wave_width.max(1));
@@ -1026,7 +1054,7 @@ impl StateReader {
             let tree = row_snapshot::SlotRevisionTree::from_slot_versions(
                 versions,
                 archive_key,
-                Some(ledger),
+                pool_ledger,
             );
             revisions.insert(state_id);
             sink.revisions_tree(state_id, tree.clone());
@@ -1063,7 +1091,7 @@ impl StateReader {
         };
 
         let max_wave_len = if active_count > 50_000 {
-            wave_width.clamp(2, 12)
+            wave_width.clamp(4, 6)
         } else {
             wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16))
         };
@@ -1123,8 +1151,26 @@ impl StateReader {
             let mut wave_reservations = Vec::new();
             let mut wave_inflight_bytes = 0_u64;
             let mut wave_batch_len = 0_usize;
+            if let (Some(pl), Some((pool, _))) = (pool_ledger, active_pool.as_ref()) {
+                let budget = pl.budget_bytes();
+                if budget != u64::MAX
+                    && u128::from(pl.live_bytes()) * 4 > u128::from(budget) * 3
+                    && pool.evictable_bytes() > 0
+                {
+                    pool.evict_unpinned_to_fit(WAVE_SCRATCH_BUDGET);
+                }
+                if active_count > 50_000 && pool.evictable_bytes() > HEAVY_WAVE_TIER2_TRIM_BYTES * 2
+                {
+                    pool.trim_unpinned_tier2(HEAVY_WAVE_TIER2_TRIM_BYTES);
+                }
+            }
+            let effective_max_wave_len = if is_ledger_pressured() {
+                1
+            } else {
+                max_wave_len
+            };
 
-            while planned.len() < max_wave_len {
+            while planned.len() < effective_max_wave_len {
                 let (item, est_bytes, step_oversized) = if let Some(stashed) = stashed_item.take() {
                     stashed
                 } else {
@@ -1139,7 +1185,7 @@ impl StateReader {
                             accumulated_delta_slots.push(change.slot());
                         }
                         if let Some(tree) = rev_tree.as_mut() {
-                            tree.apply_undo(&states[later], versions, Some(ledger));
+                            tree.apply_undo(&states[later], versions, pool_ledger);
                         }
                     }
                     let state_id = states[index].state_id;
@@ -1156,18 +1202,18 @@ impl StateReader {
                             row_snapshot::SlotRevisionTree::from_slot_versions(
                                 versions,
                                 archive_key,
-                                Some(ledger),
+                                pool_ledger,
                             )
                         })
                         .clone();
-                    let tree_overhead = tree.reserved_bytes() / 64;
+                    let tree_top_overhead = tree.reserved_bytes() / 1024;
                     let est_step_bytes = u64_from_index(delta_slots.len())
                         .checked_mul(512)
-                        .and_then(|b| b.checked_add(tree_overhead))
-                        .map(|b| b.max(64 << 10));
+                        .and_then(|b| b.checked_add(64 << 10))
+                        .and_then(|b| b.checked_add(tree_top_overhead));
                     let step_oversized = max_dirty_slots_for_wave
                         .is_some_and(|limit| delta_slots.len() > limit)
-                        || est_step_bytes.is_none_or(|b| b > WAVE_BUDGET_BYTES)
+                        || est_step_bytes.is_none_or(|b| b > wave_budget_cap)
                         || ambiguous.first().is_some();
 
                     let save_revs = !refusals_stopped
@@ -1191,7 +1237,7 @@ impl StateReader {
                     };
                     (
                         item,
-                        est_step_bytes.unwrap_or(WAVE_BUDGET_BYTES + 1),
+                        est_step_bytes.unwrap_or(wave_budget_cap + 1),
                         step_oversized,
                     )
                 };
@@ -1206,7 +1252,7 @@ impl StateReader {
                 }
 
                 let next_inflight = wave_inflight_bytes.checked_add(est_bytes);
-                let reserved = if next_inflight.is_some_and(|n| n <= WAVE_BUDGET_BYTES) {
+                let reserved = if next_inflight.is_some_and(|n| n <= wave_budget_cap) {
                     wave_ledger.try_reserve(est_bytes)
                 } else {
                     None
@@ -1231,7 +1277,7 @@ impl StateReader {
                 }
                 planned.push(item);
                 wave_batch_len = planned.len();
-                if planned.len() >= max_wave_len {
+                if planned.len() >= effective_max_wave_len {
                     break;
                 }
             }
@@ -1334,7 +1380,8 @@ impl StateReader {
                 && (!walker_exhausted || stashed_item.is_some())
                 && !sink.done()
                 && !wave_refusals_stopped
-                && wave_width > 1;
+                && wave_width > 1
+                && !is_ledger_pressured();
             let mut next_wave = if can_pipeline {
                 plan_next_wave_meta(
                     &mut walker,

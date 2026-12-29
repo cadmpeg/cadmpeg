@@ -65,6 +65,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureLegacyOperandsAssumed,
     AssemblyCopyHeaderUnread,
     AssemblyCopyOperandsPending,
+    AssemblyCopyAssumed,
     FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
     FeatureNavigatorTailUnread,
@@ -124,6 +125,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureLimitBodyAssumed,
     FeatureProfileCombinationAssumed,
     FeaturePlaneConstructionAssumed,
+    FeaturePlaneOriginAssumed,
     FeaturePlaneUnread,
     FeatureCsysConstructionAssumed,
     FeatureCsysUnread,
@@ -199,7 +201,9 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyOldRelationPrefixAssumed,
     AssemblyOldListAssumed,
     AssemblyRefPlanePickAssumed,
+    AssemblyRefPlaneWordAssumed,
     AssemblyRatioUnread,
+    AssemblyAngularThirdPickAssumed,
     AssemblyRelationNotTyped,
     AssemblyGroundDisagrees,
     PartitionIncomplete,
@@ -451,6 +455,7 @@ impl SolidEdgeLossCode {
                 "assembly.copy-operands-pending",
                 LossTaxonomy::RecordNotTyped,
             ),
+            Self::AssemblyCopyAssumed => ("assembly.copy-assumed", LossTaxonomy::DecodeDiagnostic),
             Self::FeatureLegacyOperandsAssumed => (
                 "feature.legacy-operands-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -697,6 +702,10 @@ impl SolidEdgeLossCode {
                 "feature.plane-construction-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeaturePlaneOriginAssumed => (
+                "feature.plane-origin-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeaturePlaneUnread => ("feature.plane-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureCsysConstructionAssumed => (
                 "feature.csys-construction-assumed",
@@ -799,6 +808,10 @@ impl SolidEdgeLossCode {
             Self::AssemblyOldListAssumed => {
                 ("assembly.old-list-assumed", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::AssemblyRefPlaneWordAssumed => (
+                "assembly.ref-plane-word-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::AssemblyRefPlanePickAssumed => (
                 "assembly.ref-plane-pick-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -893,6 +906,10 @@ impl SolidEdgeLossCode {
             Self::AssemblyRatioUnread => (
                 "assembly.ratio-unread",
                 LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyAngularThirdPickAssumed => (
+                "assembly.angular-third-pick-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::AssemblyRelationNotTyped => {
                 ("assembly.relation-not-typed", LossTaxonomy::RecordNotTyped)

@@ -468,7 +468,7 @@ fn form_body_foreign_references_retain_namespace_and_sibling_facts() {
     document.extend_from_slice(&7u32.to_le_bytes());
     lp_utf16(&mut document, "11111111-2222-3333-4444-555555555555");
     document.push(0);
-    crate::test_support::lp_ascii(&mut document, "CD57BC48-50EC-47DC-975A-FB6DEA72F4DA");
+    cadmpeg_test_support::bytes::push_lp(&mut document, "CD57BC48-50EC-47DC-975A-FB6DEA72F4DA");
     lp_utf16(&mut document, "foreign link");
     document.push(1);
     lp_utf16(&mut document, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");

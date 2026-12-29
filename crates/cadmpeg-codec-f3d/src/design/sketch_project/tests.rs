@@ -862,22 +862,28 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     .with_construction(point.construction)
     .with_native_ref(point.native_ref.clone());
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Horizontal, &[point, &other_point]),
+        exact_atomic_constraint(
+            SketchConstraintKind::Horizontal,
+            &[point, &other_point],
+            0.0
+        ),
         Some(SketchConstraintDefinition::SameCoordinate {
             axis: SketchAxis::Horizontal,
             ..
         })
     ));
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Vertical, &[point, &other_point]),
+        exact_atomic_constraint(SketchConstraintKind::Vertical, &[point, &other_point], 0.0),
         Some(SketchConstraintDefinition::SameCoordinate {
             axis: SketchAxis::Vertical,
             ..
         })
     ));
-    assert!(exact_atomic_constraint(SketchConstraintKind::Horizontal, &[point, point]).is_none());
+    assert!(
+        exact_atomic_constraint(SketchConstraintKind::Horizontal, &[point, point], 0.0).is_none()
+    );
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Midpoint, &[line, point]),
+        exact_atomic_constraint(SketchConstraintKind::Midpoint, &[line, point], 0.0),
         Some(SketchConstraintDefinition::Midpoint { .. })
     ));
     for kind in [
@@ -885,7 +891,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         SketchConstraintKind::Curvature,
         SketchConstraintKind::Equal,
     ] {
-        assert!(exact_atomic_constraint(kind, &[line, point]).is_none());
+        assert!(exact_atomic_constraint(kind, &[line, point], 0.0).is_none());
     }
     let other_line = SketchEntity::new(
         SketchEntityId::mint("generated:test:line#other").unwrap(),
@@ -895,15 +901,15 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
     .with_construction(line.construction)
     .with_native_ref(line.native_ref.clone());
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Tangent, &[line, &other_line]),
+        exact_atomic_constraint(SketchConstraintKind::Tangent, &[line, &other_line], 0.0),
         Some(SketchConstraintDefinition::Tangent { .. })
     ));
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Curvature, &[line, &other_line]),
+        exact_atomic_constraint(SketchConstraintKind::Curvature, &[line, &other_line], 0.0),
         Some(SketchConstraintDefinition::Curvature { .. })
     ));
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Equal, &[line, &other_line]),
+        exact_atomic_constraint(SketchConstraintKind::Equal, &[line, &other_line], 0.0),
         Some(SketchConstraintDefinition::Equal { .. })
     ));
     for kind in [
@@ -915,7 +921,7 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
         SketchConstraintKind::Curvature,
         SketchConstraintKind::Equal,
     ] {
-        assert!(exact_atomic_constraint(kind, &[line, line]).is_none());
+        assert!(exact_atomic_constraint(kind, &[line, line], 0.0).is_none());
     }
 }
 
@@ -1328,6 +1334,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         &curves,
         &surfaces,
         &entities,
+        0.0,
     );
     assert!(matches!(
         constraints.first().map(|constraint| &constraint.definition), Some(crate::design::sketches::SpatialSketchConstraintDefinition::SplineGroup { entities }) if entities == &[

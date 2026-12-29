@@ -1258,6 +1258,8 @@ pub(super) fn validate_parameter_scopes(
             None => scope.component_insert_placement().is_none_or(|placement| {
                 let relation = scope.reference_members().values().next().copied();
                 scope.reference_members().len() == 1
+                    && (placement.occurrence_key.is_none()
+                        || placement.carrier_record_index.is_some())
                     && placement.carrier_record_index.is_none_or(|carrier| {
                         relation.is_some_and(|relation| {
                             carrier != relation
@@ -1329,7 +1331,7 @@ pub(super) fn validate_parameter_scopes(
                             && (matrix
                                 .carrier_offset
                                 .is_some_and(|offset| offset < construction.neutron_role_offset)
-                                || construction.carrier_moved())
+                                || construction.carrier_moved)
                     }
                     (393, _, Some(matrix)) => {
                         scope.byte_offset().checked_add(54).is_some_and(|expected_offset| {

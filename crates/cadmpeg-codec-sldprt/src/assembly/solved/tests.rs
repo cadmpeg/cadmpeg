@@ -74,3 +74,75 @@ fn an_instance_with_two_records_has_no_placement() {
         None
     );
 }
+
+#[test]
+fn cycle_back_to_ancestor_with_later_flexible_child_still_holds_flexible() {
+    let xml = r#"<COMPINSTANCETREE>
+        <MODEL id="root" swType="2">
+            <REFERENCE id="1" swModelRef="A" />
+            <REFERENCE id="2" swModelRef="B" />
+        </MODEL>
+        <MODEL id="A" swType="2">
+            <REFERENCE id="3" swModelRef="B" />
+            <REFERENCE id="4" swModelRef="F" swFlexible="YES" />
+        </MODEL>
+        <MODEL id="B" swType="2">
+            <REFERENCE id="5" swModelRef="A" />
+        </MODEL>
+        <MODEL id="F" swType="1" />
+    </COMPINSTANCETREE>"#;
+    let doc = roxmltree::Document::parse(xml).unwrap();
+    let models = doc
+        .descendants()
+        .filter(|node| node.has_tag_name("MODEL"))
+        .map(|node| {
+            let id = node.attribute("id").unwrap();
+            let references = node
+                .children()
+                .filter(|child| child.has_tag_name("REFERENCE"))
+                .collect();
+            (
+                id,
+                super::super::Model {
+                    file: None,
+                    configuration: None,
+                    configuration_id: None,
+                    references,
+                },
+            )
+        })
+        .collect();
+    let files = std::collections::BTreeMap::new();
+    let virtual_sections = std::collections::BTreeMap::new();
+    let ctx = service_decode_context();
+    let mut tally = super::super::Tally::default();
+    let mut native = crate::assembly::NativeAssembly::default();
+    let walk = super::super::Walk {
+        ctx: &ctx,
+        files: &files,
+        models: &models,
+        virtual_sections: &virtual_sections,
+        holder_stem: None,
+        definitions: std::collections::BTreeSet::new(),
+        expanded: std::collections::BTreeSet::new(),
+        occurrences: std::collections::BTreeSet::new(),
+        claimed: std::collections::BTreeSet::new(),
+        given_up: Vec::new(),
+        subassemblies: Vec::new(),
+        virtual_models: std::collections::BTreeSet::new(),
+        tally: &mut tally,
+        native: &mut native,
+    };
+    let display = DisplayPlacements::default();
+    let mut solver = super::Solver {
+        ctx: &ctx,
+        walk: &walk,
+        display: &display,
+        holds_flexible: std::collections::BTreeMap::new(),
+        models: std::collections::BTreeSet::new(),
+        path: Vec::new(),
+        unsolved: std::collections::BTreeSet::new(),
+    };
+    assert!(solver.holds_flexible("A"));
+    assert!(solver.holds_flexible("B"));
+}

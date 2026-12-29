@@ -1,8 +1,8 @@
 //! Circular-pattern operands the exact archive walk read (sldprt.md §2.2,
 //! §2.3).
 
+use crate::axis_tail::AxisTail;
 use crate::sole::sole;
-use crate::stored::millimetres;
 use std::collections::HashMap;
 
 use cadmpeg_ir::math::Vector3;
@@ -17,8 +17,6 @@ use crate::carchive::PatternSeeds;
 mod tests;
 
 pub(crate) type WalkedPatterns = HashMap<String, Vec<PatternSeeds>>;
-
-const EPS_UNIT_DIRECTION: f64 = 1e-9;
 
 pub(crate) const EPS_FULL_TURN_RAD: f64 = 1e-9;
 
@@ -52,12 +50,15 @@ pub(crate) fn walked_circular(
         .collect::<Option<Vec<_>>>()
         .filter(|seeds| !seeds.is_empty());
     let axis = pattern.axis.and_then(|(tail, _)| {
-        let origin = millimetres([tail[1], tail[2], tail[3]])?;
-        let raw = Vector3::new(tail[4], tail[5], tail[6]);
-        if (raw.dot(raw) - 1.0).abs() > EPS_UNIT_DIRECTION {
-            return None;
-        }
-        Some((origin, UnitVector3::normalized(raw)?))
+        let tail = if pattern.axis_line {
+            AxisTail::from_values(tail)?
+        } else {
+            AxisTail::from_axis_values(tail)?
+        };
+        Some((
+            tail.origin()?,
+            UnitVector3::normalized(Vector3::from(tail.direction))?,
+        ))
     });
     let segment = pattern
         .axis

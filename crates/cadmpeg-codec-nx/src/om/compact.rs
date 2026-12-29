@@ -60,11 +60,12 @@ impl CompactIndexAtom {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let atom = Self::read(raw).ok_or("index raw token: invalid non-null compact encoding")?;
-        if atom.raw().len() != raw.len() || atom.value() != value {
-            return Err("index/raw token: value or width mismatch");
-        }
-        Ok(atom)
+        super::check_wire(
+            Self::read(raw),
+            |t| t.raw().len() == raw.len() && t.value() == value,
+            "index raw token: invalid non-null compact encoding",
+            "index/raw token: value or width mismatch",
+        )
     }
 }
 
@@ -84,6 +85,52 @@ impl<T> CompactIndexTarget<T> {
             target: resolve(self.atom)?,
         })
     }
+
+    pub(crate) fn positioned<O>(&self, offset: O) -> PositionedIndex<'_, T, O> {
+        PositionedIndex {
+            atom: self.atom,
+            target: &self.target,
+            offset,
+        }
+    }
+}
+
+pub(crate) fn try_resolve_array<U, const N: usize>(
+    items: [CompactIndexTarget<()>; N],
+    mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
+) -> Option<[CompactIndexTarget<U>; N]> {
+    let mut out = Vec::with_capacity(N);
+    for item in items {
+        out.push(item.try_resolve(&mut resolve)?);
+    }
+    out.try_into().ok()
+}
+
+pub(crate) fn positioned_compact_stream<
+    'a,
+    Item: 'a,
+    Out: 'a,
+    O: Copy + std::ops::Add<Output = O> + From<u16> + 'a,
+>(
+    items: &'a [Item],
+    mut offset: O,
+    width: fn(&Item) -> u8,
+    build: fn(&'a Item, O) -> Out,
+) -> impl Iterator<Item = Out> + Clone + 'a {
+    items.iter().map(move |item| {
+        let out = build(item, offset);
+        offset = offset + O::from(u16::from(width(item)));
+        out
+    })
+}
+
+pub(crate) fn compact_targets_byte_len<'a, T: 'a>(
+    items: impl IntoIterator<Item = Option<&'a CompactIndexTarget<T>>>,
+) -> u16 {
+    items
+        .into_iter()
+        .map(|slot| slot.map_or(1, |t| u16::from(t.atom.byte_len())))
+        .sum()
 }
 
 impl From<CompactIndexAtom> for CompactIndexTarget<()> {
@@ -119,11 +166,12 @@ impl ExtendedCompactIndex {
     }
 
     pub(crate) fn from_wire(value: u32, raw: [u8; 2]) -> Result<Self, &'static str> {
-        let index = Self::read(&raw).ok_or("invalid two-byte compact index")?;
-        if index.value() != value {
-            return Err("index/raw token: value mismatch");
-        }
-        Ok(index)
+        super::check_wire(
+            Self::read(&raw),
+            |i| i.value() == value,
+            "invalid two-byte compact index",
+            "index/raw token: value mismatch",
+        )
     }
 }
 
@@ -146,11 +194,12 @@ impl WrappedCompactIndex {
     }
 
     pub(crate) fn from_wire(value: u32, raw: u32) -> Result<Self, &'static str> {
-        let atom = Self::read(raw).ok_or("invalid wrapped compact index")?;
-        if atom.value() != value {
-            return Err("index/raw word: value mismatch");
-        }
-        Ok(atom)
+        super::check_wire(
+            Self::read(raw),
+            |a| a.value() == value,
+            "invalid wrapped compact index",
+            "index/raw word: value mismatch",
+        )
     }
 }
 
@@ -158,6 +207,20 @@ impl WrappedCompactIndex {
 pub(crate) struct LocatedCompactIndex<O = usize, T = CompactIndexAtom> {
     pub(crate) atom: T,
     pub(crate) offset: O,
+}
+
+impl LocatedCompactIndex<u64> {
+    pub(crate) fn from_wire(
+        index: u32,
+        raw: &[u8],
+        offset: u64,
+        label: &str,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            atom: atom(index, raw, label)?,
+            offset,
+        })
+    }
 }
 
 impl LocatedCompactIndex {
@@ -168,15 +231,11 @@ impl LocatedCompactIndex {
         })
     }
     pub(super) fn read_array<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[Self; N]> {
-        (0..N)
-            .map(|_| {
-                let token = Self::read(bytes, *at)?;
-                *at += token.atom.raw().len();
-                Some(token)
-            })
-            .collect::<Option<Vec<_>>>()?
-            .try_into()
-            .ok()
+        super::read_fixed_array(bytes, at, |bytes, offset| {
+            let token = Self::read(bytes, offset)?;
+            let width = token.atom.raw().len();
+            Some((token, width))
+        })
     }
 }
 

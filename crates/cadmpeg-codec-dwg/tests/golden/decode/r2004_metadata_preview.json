@@ -1,0 +1,318 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [
+        {
+          "content": {
+            "data": "iVBORw0KGgpGQUtFUE5H",
+            "kind": "embedded"
+          },
+          "id": "dwg:asset:asset#preview-h0",
+          "media_type": "image/png",
+          "name": "preview.png"
+        }
+      ],
+      "attributes": [
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.units",
+          "name": "dwg.header.units",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "unstated"
+            },
+            null,
+            null
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.summary.author",
+          "name": "dwg.summary.author",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "CAD Engineer"
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.summary.last_saved_by",
+          "name": "dwg.summary.last_saved_by",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "cadmpeg-test"
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.summary.revision_number",
+          "name": "dwg.summary.revision_number",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "1"
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.summary.title",
+          "name": "dwg.summary.title",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Sample Bracket"
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "dwg:model:product-definition#root",
+          "instance_bodies": [],
+          "kind": "assembly",
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "title": "Sample Bracket"
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "dwg.acis_storage_bytes": "4096",
+        "dwg.app_info.name": "AppInfoDataList",
+        "dwg.app_info.product": "AutoCAD 2004",
+        "dwg.app_info.version": "16.0",
+        "dwg.app_version": "33",
+        "dwg.appid_count": "0",
+        "dwg.class_count": "0",
+        "dwg.codepage": "30",
+        "dwg.container_generation": "r2004-paged",
+        "dwg.control_count": "0",
+        "dwg.dictionary_count": "0",
+        "dwg.handle_map_entries": "0",
+        "dwg.maintenance_version": "6",
+        "dwg.object_count": "0",
+        "dwg.page_count": "4",
+        "dwg.preview_bytes": "15",
+        "dwg.preview_formats": "png",
+        "dwg.release": "R2004",
+        "dwg.section_count": "6",
+        "dwg.section_logical_bytes": "97792",
+        "dwg.sections": "AcDb:SummaryInfo,AcDb:Preview,AcDb:AppInfo,AcDb:AcDbObjects,AcDb:Header,AcDb:AcDsPrototype_1b",
+        "dwg.summary.author": "CAD Engineer",
+        "dwg.summary.custom_property_count": "2",
+        "dwg.summary.last_saved_by": "cadmpeg-test",
+        "dwg.summary.revision_number": "1",
+        "dwg.summary.title": "Sample Bracket",
+        "dwg.units": "unstated",
+        "dwg.version_tag": "AC1018"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "codepage": "30",
+              "release": "R2004",
+              "version_tag": "AC1018"
+            },
+            "dialect": "dwg:ac1018"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "codepage": "30",
+            "release": "R2004",
+            "version_tag": "AC1018"
+          },
+          "dialect": "dwg:ac1018"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "acis-storage.decode-pending",
+            "kind": "geometry_not_transferred",
+            "namespace": "dwg"
+          }
+        },
+        "message": "AcDb:AcDsPrototype_1b data storage section (4096 bytes) declared without readable segment pages",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "objects.decode-pending",
+            "kind": "object_records_untransferred",
+            "namespace": "dwg"
+          }
+        },
+        "message": "drawing database sections declared without readable object records; entity decoding is pending",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "489eae08fd219e6844f389b4a1da49bf260fb5cbe3c6241acefcd827c2944610",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

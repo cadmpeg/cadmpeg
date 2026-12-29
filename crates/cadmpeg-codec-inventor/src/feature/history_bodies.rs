@@ -145,12 +145,6 @@ pub(crate) enum Open {
     Rule,
 }
 
-impl Outcome {
-    pub(crate) fn not_closed(&self) -> usize {
-        self.open.iter().sum()
-    }
-}
-
 fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
     let mut wants = Vec::new();
     for (record, state) in records.iter().enumerate() {
@@ -387,10 +381,7 @@ pub(crate) fn build(
                             continue;
                         }
                     }
-                    Ok(None) => {
-                        built.outcome.undecoded += 1;
-                        continue;
-                    }
+                    Ok(None) => Unbuilt::Undecoded,
                     Err(why) => why,
                 };
                 match why {

@@ -22,8 +22,10 @@ use super::segment_rows::{SegmentRow, SegmentRows};
 
 mod section_frames;
 pub(crate) mod section_owners;
+mod section_scalar;
 mod table_header;
 
+use section_scalar::section_scalar;
 use table_header::TableHeader;
 
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-9;
@@ -54,10 +56,24 @@ pub(crate) struct FeatureParameterFrame {
     pub(crate) offset: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub(crate) enum PlacementInstructionOffset {
+    Zero,
+    Value(f64),
+    Unread,
+}
+
+impl PlacementInstructionOffset {
+    pub(crate) fn is_zero(self) -> bool {
+        matches!(self, Self::Zero)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FeaturePlacementInstruction {
     pub(crate) kind: u32,
-    pub(crate) zero_offset: bool,
+    pub(crate) offset_value: PlacementInstructionOffset,
     pub(crate) dimension_id: Option<u32>,
     pub(crate) reference_id: Option<u32>,
     pub(crate) geometry1_id: Option<u32>,
@@ -1157,34 +1173,6 @@ impl DefinitionIdentity {
     }
 }
 
-fn decode_parameter_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<(f64, usize)> {
-    const DICT_PREFIXES: &[u8] = &[
-        0x5e, 0x60, 0x68, 0x6f, 0x71, 0x74, 0x81, 0x85, 0x8b, 0x90, 0x91, 0x99, 0xa1, 0xa2, 0xb7,
-    ];
-    let prefix = *payload.get(offset)?;
-    if DICT_PREFIXES.contains(&prefix) && offset + 7 <= end {
-        let (first, second) = if prefix == 0xb7 {
-            (0x3f, 0xe4)
-        } else {
-            // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-            let second = prefix.wrapping_sub(0x8b);
-            (if second >= 0x80 { 0x3f } else { 0x40 }, second)
-        };
-        return scalar::ieee7_with_prefix(payload, offset, first, second);
-    }
-    if let Some((value, next)) =
-        scalar::decode_in_lane(payload, offset, cache).filter(|(_, next)| *next <= end)
-    {
-        return Some((value, next));
-    }
-    None
-}
-
 fn variable_row_trailing_fields(payload: &[u8], mut cursor: usize, end: usize) -> Option<[u32; 3]> {
     let mut fields = [0; 3];
     for field in &mut fields {
@@ -1215,126 +1203,14 @@ fn decode_variable_scalar(
     end: usize,
     cache: &scalar::ScalarCache,
 ) -> (ScalarLane, usize) {
-    let Some(&prefix) = payload.get(offset).filter(|_| offset < end) else {
+    if offset >= end {
         return (ScalarLane::Undefined, offset);
-    };
-    if matches!(prefix, 0x90 | 0xd7) && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(if prefix == 0x90 {
-            &[0x40, 0x05]
-        } else {
-            &[0xc0, 0x05]
-        });
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
     }
-    if prefix == 0xd5 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0xbf;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0x4f && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if matches!(prefix, 0x19 | 0x28 | 0x32 | 0x37 | 0x41) && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if prefix == 0x31 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x40;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    let variable_dict = match prefix {
-        0x51 | 0x53..=0xa3 => scalar::positive_dict_head(prefix).map(u16::to_be_bytes),
-        0xad => Some([0x3f, 0xd9]),
-        0xa7..=0xac | 0xae => Some((0xbf2c_u16 + u16::from(prefix)).to_be_bytes()),
-        0xb3 => Some([0xbf, 0xe0]),
-        0xbd => Some([0xbf, 0xea]),
-        0xc3 => Some([0xbf, 0xf0]),
-        0xc6..=0xce => Some((0xbf2d_u16 + u16::from(prefix)).to_be_bytes()),
-        0xd0 => Some([0xbf, 0xfe]),
-        0xd2 => Some([0xc0, 0x00]),
-        0xd4 => Some([0xc0, 0x02]),
-        0xd6 => Some([0xc0, 0x04]),
-        0xd8 => Some([0xc0, 0x06]),
-        0xda => Some([0xc0, 0x08]),
-        0xdd => Some([0xc0, 0x0c]),
-        _ => None,
-    };
-    if let (Some(head), Some(tail), true) = (
-        variable_dict,
-        payload.get(offset + 1..offset + 7),
-        offset + 7 <= end,
-    ) {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&head);
-        raw[2..].copy_from_slice(tail);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0x18
-        && payload
-            .get(offset + 1)
-            .is_some_and(|next| matches!(next, 0x18 | 0xe0 | 0xe2 | 0xe3 | 0x10 | 0xe4 | 0xe6))
-    {
-        return (ScalarLane::Value(0.0), offset + 1);
-    }
-    if prefix == 0x18 && unresolved_variable_guess_end(payload, offset + 1, end).is_some() {
-        return (ScalarLane::Value(0.0), offset + 1);
-    }
-    if prefix == 0xed && offset + 9 <= end {
+    if payload.get(offset) == Some(&0xed) && offset + 9 <= end {
         return (ScalarLane::OpaqueFullWidth, offset + 9);
     }
-    decode_parameter_scalar(payload, offset, end, cache)
-        .map_or((ScalarLane::Undefined, offset + 1), |(value, next)| {
-            (ScalarLane::Value(value), next)
-        })
-}
-
-fn decode_section_coordinate_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (ScalarLane, usize) {
-    match payload.get(offset) {
-        Some(0x00 | 0x34) if offset + 3 <= end => return (ScalarLane::Undefined, offset + 3),
-        Some(0x01) if offset + 4 <= end => return (ScalarLane::Undefined, offset + 4),
-        _ => {}
-    }
-    let world_lead = match payload.get(offset) {
-        Some(0x2d) => Some(0x40),
-        Some(0x46) => Some(0xc0),
-        _ => None,
-    };
-    if let Some(lead) = world_lead.filter(|_| offset + 8 <= end) {
-        let mut raw = [0; 8];
-        raw[0] = lead;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if payload.get(offset) == Some(&0xde) && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0xc0, 0x10]);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
-    }
-    decode_variable_scalar(payload, offset, end, cache)
+    let (value, next) = section_scalar(payload, offset, end, cache);
+    (value.map_or(ScalarLane::Undefined, ScalarLane::Value), next)
 }
 
 fn decode_typed_variable_field(
@@ -1361,7 +1237,7 @@ fn decode_typed_variable_field(
                 )
             });
     }
-    decode_section_coordinate_scalar(payload, offset, end, cache)
+    decode_variable_scalar(payload, offset, end, cache)
 }
 
 fn decode_variable_guess(
@@ -1637,18 +1513,12 @@ fn positional_variable_table(
 }
 
 fn segment_int(payload: &[u8], offset: usize) -> (Option<u32>, usize) {
-    let Some(&head) = payload.get(offset) else {
+    if offset >= payload.len() {
         return (None, offset);
-    };
-    match head {
-        0..=0x7f => (Some(u32::from(head)), offset + 1),
-        0x80..=0xbf => payload.get(offset + 1).map_or((None, offset + 1), |&tail| {
-            (
-                Some((u32::from(head - 0x80) << 8) | u32::from(tail)),
-                offset + 2,
-            )
-        }),
-        _ => (None, offset + 1),
+    }
+    match psb::compact_int(payload, offset) {
+        Some((value, next)) => (Some(value), next),
+        None => (None, offset + 1),
     }
 }
 
@@ -1660,12 +1530,6 @@ fn next_segment_int(payload: &[u8], offset: &mut usize) -> Option<u32> {
 
 fn next_solver_int(payload: &[u8], offset: &mut usize) -> Option<u32> {
     let &head = payload.get(*offset)?;
-    if (0xc0..=0xdf).contains(&head) {
-        let high = *payload.get(*offset + 1)?;
-        let low = *payload.get(*offset + 2)?;
-        *offset += 3;
-        return Some((u32::from(head - 0xc0) << 16) | (u32::from(high) << 8) | u32::from(low));
-    }
     if head == 0xea {
         let low = *payload.get(*offset + 1)?;
         let middle = *payload.get(*offset + 2)?;
@@ -1673,7 +1537,20 @@ fn next_solver_int(payload: &[u8], offset: &mut usize) -> Option<u32> {
         *offset += 4;
         return Some(u32::from(low) | (u32::from(middle) << 8) | (u32::from(high) << 16));
     }
+    if (0xc0..=0xdf).contains(&head) {
+        let (value, next) = psb::packed_compact_int(payload, *offset)?;
+        *offset = next;
+        return Some(value);
+    }
     next_segment_int(payload, offset)
+}
+
+fn next_nullable_solver_int(payload: &[u8], offset: &mut usize) -> Result<Option<u32>, ()> {
+    if payload.get(*offset) == Some(&0xf6) {
+        *offset += 1;
+        return Ok(None);
+    }
+    next_solver_int(payload, offset).map(Some).ok_or(())
 }
 
 fn next_nullable_segment_int(payload: &[u8], offset: &mut usize) -> Result<Option<u32>, ()> {
@@ -1689,11 +1566,15 @@ fn segment_slots(payload: &[u8], offset: &mut usize, count: usize) -> Option<[Op
     let mut values = [None; 7];
     let mut filled = 0;
     while filled < count {
-        if let Some(expanded) = expand_compact_slot_code(*payload.get(*offset)?) {
+        let &byte = payload.get(*offset)?;
+        if let Some(expanded) = expand_compact_slot_code(byte) {
             let width = expanded.len();
             (filled + width <= count).then_some(())?;
             values[filled..filled + width].copy_from_slice(expanded);
             filled += width;
+            *offset += 1;
+        } else if byte >= 0xc0 {
+            filled += 1;
             *offset += 1;
         } else {
             values[filled] = Some(next_segment_int(payload, offset)?);
@@ -1800,7 +1681,9 @@ pub(crate) fn equation_table(
             break;
         };
         let explicit_argument_count = if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            let (count, next) = psb::compact_int(payload, cursor + 1)?;
+            let Some((count, next)) = psb::compact_int(payload, cursor + 1) else {
+                break;
+            };
             cursor = next;
             Some(count)
         } else {
@@ -1809,7 +1692,9 @@ pub(crate) fn equation_table(
         let arguments_start = cursor;
         let explicit_argument_count_usize = match explicit_argument_count {
             Some(count) => {
-                let count = usize::try_from(count).ok()?;
+                let Ok(count) = usize::try_from(count) else {
+                    break;
+                };
                 Some(count)
             }
             None => None,
@@ -1868,11 +1753,54 @@ pub(crate) fn placement_instructions(
     placement_instruction_rows(&definition.body, definition.offset)
 }
 
+fn placement_instruction_offset(
+    payload: &[u8],
+    cursor: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<(PlacementInstructionOffset, usize)> {
+    // `place_instruction_ptrs` uses the unit-token table (§3.3/§3.4/§9.1):
+    // 0x18 = 0.0, 0x0d = 0.25, 0x0e = 0.5, 0x0f = 1.0, 0x10 = -1.0.
+    // Repeat tokens 0xe4..=0xe6 have no preceding offset scalar in this
+    // single-column field, so they are marked unread rather than falling
+    // through to row-lane constants in `scalar::decode`.
+    match payload.get(cursor)? {
+        0x18 => Some((PlacementInstructionOffset::Zero, cursor + 1)),
+        0x0d => Some((PlacementInstructionOffset::Value(0.25), cursor + 1)),
+        0x0e => Some((PlacementInstructionOffset::Value(0.5), cursor + 1)),
+        0x0f => Some((PlacementInstructionOffset::Value(1.0), cursor + 1)),
+        0x10 => Some((PlacementInstructionOffset::Value(-1.0), cursor + 1)),
+        0xe4..=0xe6 => Some((PlacementInstructionOffset::Unread, cursor + 1)),
+        _ => {
+            let (value, next) = decode_variable_scalar(payload, cursor, payload.len(), cache);
+            match value {
+                ScalarLane::Value(scalar) if next > cursor => {
+                    let offset = if scalar == 0.0 {
+                        PlacementInstructionOffset::Zero
+                    } else {
+                        PlacementInstructionOffset::Value(scalar)
+                    };
+                    Some((offset, next))
+                }
+                ScalarLane::OpaqueFullWidth if next > cursor => {
+                    Some((PlacementInstructionOffset::Unread, next))
+                }
+                // A token of the lane without a known value keeps its width.
+                ScalarLane::Undefined if next > cursor + 1 => {
+                    Some((PlacementInstructionOffset::Unread, next))
+                }
+                _ => None,
+            }
+        }
+    }
+}
+
 fn placement_instruction_rows(
     payload: &[u8],
     definition_offset: usize,
 ) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
     let table_class = named_array_class(payload, b"place_instruction_ptrs\0", 0, payload.len());
+    let cache = scalar::ScalarCache::default();
+    let mut previous_end = None;
     (0..payload.len()).filter_map(move |marker| {
         let table_class = table_class?;
         if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
@@ -1886,28 +1814,35 @@ fn placement_instruction_rows(
         }
         let mut cursor = after_class + 1;
         let kind = next_solver_int(payload, &mut cursor)?;
-        let zero_offset = payload.get(cursor) == Some(&0x18);
-        if !zero_offset {
-            return None;
-        }
-        cursor += 1;
-        let Ok(dimension_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
+        let Some((offset_value, after_offset)) =
+            placement_instruction_offset(payload, cursor, &cache)
+        else {
+            // The columns behind an offset of unknown width have no known place.
+            // The class and the closer also occur outside the table, so only the
+            // place directly behind a row that reads proves this is a row.
+            return (previous_end == Some(marker)).then(|| FeaturePlacementInstruction {
+                kind,
+                offset_value: PlacementInstructionOffset::Unread,
+                dimension_id: None,
+                reference_id: None,
+                geometry1_id: None,
+                geometry2_id: None,
+                member1: 0,
+                member2: 0,
+                offset: definition_offset + marker,
+            });
         };
-        let Ok(reference_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
-        };
-        let Ok(geometry1_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
-        };
-        let Ok(geometry2_id) = next_nullable_segment_int(payload, &mut cursor) else {
-            return None;
-        };
+        cursor = after_offset;
+        let dimension_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+        let reference_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+        let geometry1_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
+        let geometry2_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
         let member1 = next_segment_int(payload, &mut cursor)?;
         let member2 = next_segment_int(payload, &mut cursor)?;
+        previous_end = Some(cursor);
         Some(FeaturePlacementInstruction {
             kind,
-            zero_offset,
+            offset_value,
             dimension_id,
             reference_id,
             geometry1_id,
@@ -2315,7 +2250,18 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
     };
     let starts = (first_row..region_end)
         .filter(|&offset| offset == first_row || preceding_byte(payload, offset) == Some(0xe3));
-    let (rows, solved_external_ids) = trim_entity_rows(payload, starts);
+    let (mut rows, mut solved_external_ids) = trim_entity_rows(payload, starts, region_end);
+    if let Some(header) = header {
+        if named_trim_entity_prototype_complete(payload, table, region_end, header.classes) {
+            if let Some(row) = named_trim_entity_row(payload, prototype, first_row) {
+                if !solved_external_ids.contains(&row.external_id) {
+                    solved_external_ids.push(row.external_id);
+                    solved_external_ids.sort_unstable();
+                }
+                rows.insert(0, row);
+            }
+        }
+    }
     Some(FeatureTrimEntityTable {
         declared_count: header.map(|header| header.declared_count),
         entity_ref: header.map(|header| header.classes.table),
@@ -2327,32 +2273,40 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
     })
 }
 
+fn trim_entity_row(payload: &[u8], offset: usize, end: usize) -> Option<FeatureTrimEntity> {
+    let mut cursor = offset;
+    let fields: [_; 5] = std::array::from_fn(|_| next_segment_int(payload, &mut cursor));
+    let [Some(external_id), mode, Some(start_vertex), Some(end_vertex), center_vertex] = fields
+    else {
+        return None;
+    };
+    if external_id == 0 || cursor >= end || payload.get(cursor) != Some(&0) {
+        return None;
+    }
+    Some(FeatureTrimEntity {
+        external_id,
+        mode,
+        vertices: [start_vertex, end_vertex],
+        kind: center_vertex.map_or(TrimEntityKind::Line, |center_vertex| TrimEntityKind::Arc {
+            center_vertex,
+        }),
+        offset,
+    })
+}
+
 fn trim_entity_rows(
     payload: &[u8],
     starts: impl Iterator<Item = usize>,
+    end: usize,
 ) -> (Vec<FeatureTrimEntity>, Vec<u32>) {
     let mut rows = Vec::new();
     let mut external_ids = BTreeSet::new();
     for offset in starts {
-        let mut cursor = offset;
-        let fields: [_; 5] = std::array::from_fn(|_| next_segment_int(payload, &mut cursor));
-        let [Some(external_id), mode, Some(start_vertex), Some(end_vertex), center_vertex] = fields
-        else {
+        let Some(row) = trim_entity_row(payload, offset, end) else {
             continue;
         };
-        if external_id == 0 || payload.get(cursor) != Some(&0) {
-            continue;
-        }
-        external_ids.insert(external_id);
-        rows.push(FeatureTrimEntity {
-            external_id,
-            mode,
-            vertices: [start_vertex, end_vertex],
-            kind: center_vertex.map_or(TrimEntityKind::Line, |center_vertex| TrimEntityKind::Arc {
-                center_vertex,
-            }),
-            offset,
-        });
+        external_ids.insert(row.external_id);
+        rows.push(row);
     }
     let mut solved_external_ids = Vec::new();
     solved_external_ids.extend(external_ids);
@@ -2564,8 +2518,18 @@ fn trim_bucket_entry_count(
 
 fn complete_trim_entity_entry(payload: &[u8], offset: usize, end: usize) -> bool {
     let mut cursor = offset;
-    for _ in 0..5 {
-        let Some(next) = trim_entry_field(payload, cursor, end) else {
+    // Required ID/vertex lanes allow 0 and 0xf6 (as in main) so incomplete
+    // bucket entries stay framed while rejecting structural tokens >= 0xc0;
+    // nullable mode/center lanes accept any c0..ff null sentinel.
+    for nullable in [false, true, false, false, true] {
+        let next = if nullable {
+            trim_entry_field(payload, cursor, end)
+        } else {
+            psb::nullable_compact_int(payload, cursor)
+                .map(|(_, next)| next)
+                .filter(|&next| next <= end)
+        };
+        let Some(next) = next else {
             return false;
         };
         cursor = next;
@@ -2650,12 +2614,39 @@ fn trim_vertex_entry(payload: &[u8], offset: usize, end: usize) -> Option<(Vec<u
     Some((entities, vertex_id, next))
 }
 
+fn named_trim_entity_row(payload: &[u8], start: usize, end: usize) -> Option<FeatureTrimEntity> {
+    let field = |label: &[u8]| {
+        let mut cursor = find_bytes(payload, label, start, end)? + label.len();
+        let value = next_segment_int(payload, &mut cursor);
+        (cursor <= end).then_some(value)
+    };
+    let external_id = field(b"xid\0")??;
+    (external_id != 0).then_some(())?;
+    let mode = field(b"ent_mode\0")?;
+    let start_vertex = field(b"start_vtx\0")??;
+    let end_vertex = field(b"end_vtx\0")??;
+    let center_vertex = field(b"center_vtx\0")?;
+    Some(FeatureTrimEntity {
+        external_id,
+        mode,
+        vertices: [start_vertex, end_vertex],
+        kind: center_vertex.map_or(TrimEntityKind::Line, |center_vertex| TrimEntityKind::Arc {
+            center_vertex,
+        }),
+        offset: start,
+    })
+}
+
 fn trim_entry_field(payload: &[u8], offset: usize, end: usize) -> Option<usize> {
     let &head = payload.get(offset)?;
-    let next = match head {
-        0..=0x7f | 0xf6 => offset + 1,
-        0x80..=0xbf if offset + 1 < end => offset + 2,
-        _ => return None,
+    let is_structural = matches!(
+        head,
+        0xe0 | 0xe2 | 0xe3 | 0xf0..=0xf5 | 0xf7 | 0xf8 | 0xf9 | 0xfb
+    );
+    let next = if head >= 0xc0 && !is_structural {
+        offset + 1
+    } else {
+        psb::nullable_compact_int(payload, offset)?.1
     };
     (next <= end).then_some(next)
 }
@@ -2834,7 +2825,7 @@ fn positional_trim_entity_table(
         region_end..region_end
     };
     let starts = starts.filter(|&offset| preceding_byte(payload, offset) == Some(0xe3));
-    let (rows, solved_external_ids) = trim_entity_rows(payload, starts);
+    let (rows, solved_external_ids) = trim_entity_rows(payload, starts, region_end);
     let buckets = trim_buckets(
         payload,
         header.offset,
@@ -3553,7 +3544,7 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     };
 
     let mut dimension_ids = Vec::new();
-    if let Some(table) = find_bytes(payload, b"dim_id_tab\0", section, end) {
+    if let Some(table) = find_bytes(payload, b"dim_id_tab\0", section, record_end) {
         let mut cursor = table + b"dim_id_tab\0".len();
         while payload
             .get(cursor)
@@ -3856,6 +3847,26 @@ fn dimension_reference_table(
     })
 }
 
+/// Read the `value` or `aux_value` slot of a dimension row.
+///
+/// The constants `11` to `17` are angles, also with replaced low bytes. A row
+/// whose type is not an angle states no value there.
+fn dimension_scalar(
+    payload: &[u8],
+    offset: usize,
+    end: usize,
+    dimension_type: u32,
+    cache: &scalar::ScalarCache,
+) -> (Option<f64>, usize) {
+    let (value, next) = decode_variable_scalar(payload, offset, end, cache);
+    let angle_in_other_row = dimension_unit(dimension_type) != DimensionUnit::Radians
+        && matches!(
+            payload.get(offset..next),
+            Some([0x11..=0x17] | [0x00..=0x02, 0x11..=0x17, ..])
+        );
+    (value.value().filter(|_| !angle_in_other_row), next)
+}
+
 fn labeled_dimension(
     payload: &[u8],
     start: usize,
@@ -3867,16 +3878,16 @@ fn labeled_dimension(
     let dimension_type = dimension_type?;
     let value_label = find_bytes(payload, b"value\0", after_type, end)?;
     let value_start = value_label + b"value\0".len();
-    let (value, after_value) = decode_variable_scalar(payload, value_start, end, cache);
+    let (value, after_value) = dimension_scalar(payload, value_start, end, dimension_type, cache);
     let value_bytes = payload.get(value_start..after_value)?;
     let value_body = value_bytes.to_vec();
-    let value = DimensionValue::decoded(value.value(), &value_body);
+    let value = DimensionValue::decoded(value, &value_body);
     let direction_label = find_bytes(payload, b"direct\0", after_value, end)?;
     let &direction_byte = payload.get(direction_label + b"direct\0".len())?;
     let auxiliary_label = find_bytes(payload, b"aux_value\0", direction_label, end)?;
     let auxiliary_start = auxiliary_label + b"aux_value\0".len();
     let (auxiliary_value, after_auxiliary) =
-        decode_variable_scalar(payload, auxiliary_start, end, cache);
+        dimension_scalar(payload, auxiliary_start, end, dimension_type, cache);
     let auxiliary_bytes = payload.get(auxiliary_start..after_auxiliary)?;
     let auxiliary_body = auxiliary_bytes.to_vec();
     let external_label = find_bytes(payload, b"ext_id\0", after_auxiliary, end)?;
@@ -3888,7 +3899,7 @@ fn labeled_dimension(
         value,
         value_body,
         direction_byte,
-        auxiliary_value: auxiliary_value.value(),
+        auxiliary_value,
         auxiliary_body,
         external_id,
         references,
@@ -3905,27 +3916,14 @@ fn positional_dimension(
     let (dimension_type, cursor) = segment_int(payload, start);
     let dimension_type = dimension_type?;
     let value_start = cursor;
-    let (value, cursor) = match payload.get(cursor) {
-        Some(0x00) if cursor + 3 <= end => (ScalarLane::Undefined, cursor + 3),
-        Some(0x01) if cursor + 4 <= end => (ScalarLane::Undefined, cursor + 4),
-        Some(0x0e) => (ScalarLane::Value(-0.5), cursor + 1),
-        Some(0x12) if dimension_type == 0x0a => {
-            (ScalarLane::Value(std::f64::consts::FRAC_PI_2), cursor + 1)
-        }
-        Some(0x18) => (ScalarLane::Value(0.0), cursor + 1),
-        _ => decode_variable_scalar(payload, cursor, end, cache),
-    };
+    let (value, cursor) = dimension_scalar(payload, cursor, end, dimension_type, cache);
     let value_bytes = payload.get(value_start..cursor)?;
     let value_body = value_bytes.to_vec();
-    let value = DimensionValue::decoded(value.value(), &value_body);
+    let value = DimensionValue::decoded(value, &value_body);
     let &direction_byte = payload.get(cursor).filter(|_| cursor < end)?;
     let auxiliary_start = cursor + 1;
-    let (auxiliary_value, cursor) = if payload.get(auxiliary_start) == Some(&0x18) {
-        (Some(0.0), auxiliary_start + 1)
-    } else {
-        let (value, next) = decode_variable_scalar(payload, auxiliary_start, end, cache);
-        (value.value(), next)
-    };
+    let (auxiliary_value, cursor) =
+        dimension_scalar(payload, auxiliary_start, end, dimension_type, cache);
     let auxiliary_bytes = payload.get(auxiliary_start..cursor)?;
     let auxiliary_body = auxiliary_bytes.to_vec();
     let (external_id, _) = segment_int(payload, cursor);
@@ -4849,18 +4847,21 @@ fn positional_relation_rows(
             break;
         };
         let row = &payload[..row_end];
-        let Some((relation_id, after_id)) = psb::compact_int(row, cursor) else {
+        let mut id_cursor = cursor;
+        let Some(relation_id) = next_solver_int(row, &mut id_cursor) else {
             break;
         };
-        let Some((used, after_used)) = psb::compact_int(row, after_id) else {
+        let Some(used) = next_solver_int(row, &mut id_cursor) else {
             break;
         };
+        let after_used = id_cursor;
         let mut suffixes = (after_used..row_end).filter_map(|start| {
-            let (sign, next) = psb::nullable_compact_int(row, start)?;
-            let (dimension_id, next) = psb::nullable_compact_int(row, next)?;
-            let (relation_type, next) = psb::compact_int(row, next)?;
+            let mut at = start;
+            let sign = next_nullable_solver_int(row, &mut at).ok()?;
+            let dimension_id = next_nullable_solver_int(row, &mut at).ok()?;
+            let relation_type = next_solver_int(row, &mut at)?;
             let sign = sign.map_or(-1, i64::from);
-            (next == row_end).then_some((start, sign, dimension_id, relation_type))
+            (at == row_end).then_some((start, sign, dimension_id, relation_type))
         });
         let (Some((suffix_start, sign, dimension_id, relation_type)), None) =
             (suffixes.next(), suffixes.next())
@@ -4919,101 +4920,6 @@ fn positional_relation_table(
         triples: None,
         offset: header.offset,
     })
-}
-
-fn saved_section_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (Option<f64>, usize) {
-    let Some(&prefix) = payload.get(offset).filter(|_| offset < end) else {
-        return (None, offset);
-    };
-    if prefix == 0x18
-        && payload
-            .get(offset + 1)
-            .is_some_and(|next| matches!(next, 0x18 | 0x81 | 0xe0 | 0xe3 | 0xf0 | 0xf1))
-    {
-        return (Some(0.0), offset + 1);
-    }
-    if matches!(prefix, 0x90 | 0xd7) && offset + 7 <= end {
-        return (None, offset + 7);
-    }
-    if prefix == 0x41 && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if matches!(prefix, 0x2d | 0x46) && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = if prefix == 0x2d { 0x40 } else { 0xc0 };
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 8);
-    }
-    if matches!(prefix, 0x74 | 0x75) && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-        raw[1] = prefix.wrapping_sub(0x8b);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0x99 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0xc0, 0x0e]);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0xdd && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&[0x40, 0x0c]);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    let supplied_head = match prefix {
-        0xb3 => Some([0xbf, 0xe0]),
-        0xcb => Some([0xbf, 0xf8]),
-        0xd6 => Some([0xc0, 0x04]),
-        _ => None,
-    };
-    if let Some(head) = supplied_head.filter(|_| offset + 7 <= end) {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&head);
-        raw[2..].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    if prefix == 0xd5 && offset + 7 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0xbf;
-        raw[1..7].copy_from_slice(&payload[offset + 1..offset + 7]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    scalar::decode_in_lane(payload, offset, cache)
-        .filter(|(_, next)| *next <= end)
-        .map_or((None, offset + 1), |(value, next)| (Some(value), next))
-}
-
-fn saved_radius_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (Option<f64>, usize) {
-    if let Some((value, next)) =
-        scalar::decode_positive_dict(payload, offset).filter(|&(_, next)| next <= end)
-    {
-        return (Some(value), next);
-    }
-    saved_section_scalar(payload, offset, end, cache)
 }
 
 const SAVED_LINE_GEN_INFO: u8 = 0x08;
@@ -5148,7 +5054,7 @@ fn saved_line_block(
                 cursor += 1;
                 continue;
             }
-            let (value, next) = saved_section_scalar(payload, cursor, segment_end, cache);
+            let (value, next) = section_scalar(payload, cursor, segment_end, cache);
             if next <= cursor {
                 break;
             }
@@ -5258,7 +5164,7 @@ fn named_saved_line(
         b"end2",
         (body_start, named_end),
         cache,
-        saved_section_scalar,
+        section_scalar,
     )?;
     let close = find_bytes(
         payload,
@@ -5292,7 +5198,7 @@ fn saved_named_scalars<const N: usize>(
     end: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<[Option<f64>; N]> {
-    saved_named_scalars_span(payload, field, (start, end), cache, saved_section_scalar)
+    saved_named_scalars_span(payload, field, (start, end), cache, section_scalar)
         .map(|(values, _)| values)
 }
 
@@ -5387,70 +5293,6 @@ fn saved_repeat(
 
 fn saved_entity_id(payload: &[u8], start: usize, end: usize) -> Option<u32> {
     named_compact_int(payload, b"\xe0\x01id\0", start, end)
-}
-
-fn saved_arc_scalar(
-    payload: &[u8],
-    offset: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> (Option<f64>, usize) {
-    if payload.get(offset) == Some(&0x18)
-        && payload.get(offset + 1).is_some_and(|next| {
-            matches!(
-                next,
-                0x28 | 0x5e | 0x60 | 0x64 | 0x9b
-                    ..=0xa0 | 0xad | 0xcc | 0xd0 | 0xd2 | 0xd5 | 0xde | 0xdf
-            )
-        })
-    {
-        return (Some(0.0), offset + 1);
-    }
-    if payload.get(offset) == Some(&0x28) && offset + 8 <= end {
-        let mut raw = [0; 8];
-        raw[0] = 0x3f;
-        raw[1..].copy_from_slice(&payload[offset + 1..offset + 8]);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 8);
-    }
-    let arc_dict = match payload.get(offset).copied() {
-        Some(0x9b) => Some([0x40, 0x10]),
-        Some(0x9c) => Some([0x40, 0x11]),
-        Some(0x9d) => Some([0x40, 0x12]),
-        Some(0x9e) => Some([0x40, 0x13]),
-        Some(0x9f) => Some([0x40, 0x14]),
-        Some(0xa0) => Some([0x40, 0x15]),
-        Some(0x5e) => Some([0x3f, 0xd3]),
-        Some(0x60) => Some([0x3f, 0xd5]),
-        Some(0x64) => Some([0x3f, 0xd9]),
-        Some(0xad) => Some([0x3f, 0xd9]),
-        Some(0xcc) => Some([0xbf, 0xf9]),
-        Some(0xd0) => Some([0xbf, 0xfe]),
-        Some(0xd2) => Some([0xc0, 0x00]),
-        Some(0xd5) => Some([0xc0, 0x03]),
-        Some(0xde) => Some([0xc0, 0x10]),
-        Some(0xdf) => Some([0xc0, 0x11]),
-        _ => None,
-    };
-    if let (Some(head), Some(tail)) = (arc_dict, payload.get(offset + 1..offset + 7)) {
-        let mut raw = [0; 8];
-        raw[..2].copy_from_slice(&head);
-        raw[2..].copy_from_slice(tail);
-        // endian-exception: reconstructed-scalar
-        return (Some(f64::from_be_bytes(raw)), offset + 7);
-    }
-    let decoded = saved_section_scalar(payload, offset, end, cache);
-    if decoded.1 > offset + 1 || decoded.0.is_some() {
-        return decoded;
-    }
-    if payload
-        .get(offset)
-        .is_some_and(|prefix| matches!(prefix, 0x80..=0xdf))
-        && offset + 7 <= end
-    {
-        return (None, offset + 7);
-    }
-    decoded
 }
 
 fn saved_generated_scalar_start(payload: &[u8], start: usize, end: usize) -> Option<usize> {
@@ -5575,7 +5417,7 @@ fn saved_positional_generated_entities(
                 cursor += 1;
                 continue;
             }
-            let (value, next) = saved_arc_scalar(payload, cursor, row_end, cache);
+            let (value, next) = section_scalar(payload, cursor, row_end, cache);
             if next <= cursor {
                 break;
             }
@@ -5683,7 +5525,7 @@ fn saved_circular_entities(
                 b"radius",
                 (body_start, body_end),
                 cache,
-                saved_radius_scalar,
+                section_scalar,
             )
             .map_or([None], |(values, _)| values)[0];
             if kind == "arc" {
@@ -5702,8 +5544,19 @@ fn saved_circular_entities(
                     .map_or(body_end, |row_start| {
                         saved_positional_body_end(payload, row_start)
                     });
-                let (endpoints, parameters) =
+                let (endpoints, _) =
                     saved_endpoints_and_parameters(payload, body_start, body_end, cache);
+                let parameter = |name| {
+                    saved_named_scalars_span::<1>(
+                        payload,
+                        name,
+                        (body_start, body_end),
+                        cache,
+                        section_scalar,
+                    )
+                    .and_then(|(values, _)| values.into_iter().next().flatten())
+                };
+                let parameters = [parameter(b"t0"), parameter(b"t1")];
                 let body = payload[body_start..named_body_end].to_vec();
                 entities.push(FeatureSavedEntity::Arc(FeatureSavedArc {
                     entity_id,
@@ -6067,12 +5920,8 @@ fn compact_section_location_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
-    let supports = scalar::decode_compact_plane_rotation(body, cache)?
-        .ok()?
-        .get();
-    let [ux, uy, uz, _, _, _, vx, vy, vz, x, y, z] = supports;
-    let [nx, ny, nz] = crate::vecmath::cross([ux, uy, uz], [vx, vy, vz]);
-    cadmpeg_ir::scalar::FiniteVector::new([ux, uy, uz, vx, vy, vz, nx, ny, nz, x, y, z])
+    let supports = scalar::decode_compact_plane_rotation(body, cache)?.ok()?;
+    scalar::support_slots_frame(supports, true)
 }
 
 fn section_location_values(
@@ -6647,6 +6496,8 @@ pub(crate) fn depdb_definitions(payload: &[u8]) -> Result<Vec<FeatureDefinition>
     let mut starts = definition_starts(payload);
     let depdb_starts = depdb_gsec2d_starts(payload);
     starts.extend(depdb_starts);
+    starts.sort_unstable_by_key(|left| left.offset);
+    starts.dedup_by_key(|entry| entry.offset);
     let replay_markers = s2d_replay_starts(payload);
     let claimed_markers = claimed_s2d_replay_markers(payload, &starts, &replay_markers);
     for offset in replay_markers {

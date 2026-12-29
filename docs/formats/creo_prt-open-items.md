@@ -773,9 +773,17 @@ interval remain native (`geometry.hole-circle-interval-unresolved`), and hole
 generators without a complete carrier record remain unresolved
 (`geometry.hole-generator-unresolved`).
 
+A complete ordered conic path can state its arc through linear stored-sample
+agreement even when its rounded interior point fails an implicit conic
+equation tolerance. With one admitted chart, selection from that chart alone
+is an assumption (`geometry.conic-interval-single-chart`). An unselected open
+conic interval is named once; its incident faces retain their admission.
+
 **Need.** Controlled drilled-hole saves varying the entry plane, hole depth,
 and circle start angle separately, comparing the hole curve rows and their
-owned plane references.
+owned plane references. Include an unchanged complete chart while the other
+face carrier changes between admitted and unread forms to test the
+single-chart arc assumption.
 
 ### GS-4065D. Positional `MdlRefInfo` ellipse flip prefix
 
@@ -1259,12 +1267,14 @@ nullable compact fields followed by literal `00`; only `f6` spells an absent
 field. A positional saved scalar body can begin immediately after `e2`, or
 after `f7`, one complete compact reference, and `e2`. A nearby `e2` after an
 unrelated field is not a saved header. Raw saved bytes remain available when
-local scalar admission is refused.
+local scalar admission is refused. Saved arc parameters state endpoint angles
+in radians; that role does not establish the enclosing row boundary.
 
 **Need.** Prove the enclosing bucket, table, and entry boundaries before
 admitting row starts. Establish any counted-reference header from a complete
-owned production. Keep saved arc parameter roles separate from independently
-resolved center, radius, and endpoints.
+owned production. Save one section with two trimmed arcs. Change one endpoint,
+then one trim. Compare the counted row boundaries independently of the endpoint
+angles.
 
 **Conflict.** The current saved-row candidate scanner still searches for `e3`
 and a nearby `e2` before testing the exact local header. Its candidate set also
@@ -1742,13 +1752,13 @@ row grammar binds the channels to an appearance and its model-item uses?
 **Known.** `creo_prt.md` §1.2 defines RGB `0f = 1` and bounded predecessor
 replay within three channels. The non-RGB transmission field stores
 `18 = 0`; that field does not define RGB `18`. Complete `NeuPrtSld` bytes
-are retained without a typed `color_tab` parser or appearance-binding
-projection. Explicit positive RGB values remain separate from unresolved
-compact constants.
+are retained with a typed `color_tab` parser and reference-based appearance
+bindings (§1.2, §8.6). The RGB constants remain unresolved in those rows.
+Explicit positive RGB values remain separate from unresolved compact constants.
 
 **Need.** Establish each unresolved constant with independently paired RGB
-definitions or controlled RGB changes. Define complete named and positional
-row ownership and model-item binding before emitting colors and their uses.
+definitions or controlled RGB changes. Compare all three channels and their
+physical tokens without using a shading lane to supply an RGB constant.
 
 **Conflict.** STEP green `.4` covariance does not identify native RGB `0d`.
 A component value in another lane does not establish the RGB value. A STEP
@@ -1758,9 +1768,9 @@ color fit cannot replace the native value without an independent row identity.
 
 **Question.** What scalar value does each undefined token in a non-RGB appearance component lane encode?
 
-**Known.** `creo_prt.md` §1.2 defines field-qualified `diffuse:0f=1`, `transmission:18=0`, and the highlight-vector repeat control. Those meanings do not transfer to other component fields. Complete `NeuPrtSld` bytes preserve the remaining scalar images without establishing their values, appearance ownership, or surface side.
+**Known.** `creo_prt.md` §1.2 defines field-qualified `diffuse:0f=1`, `transmission:18=0`, and the highlight-vector repeat control. Those meanings do not transfer to other component fields. Complete `NeuPrtSld` bytes preserve the remaining scalar images. The decoder retains established component values on referenced appearance rows (§8.6); unresolved values and directional surface sides remain separate.
 
-**Need.** Define complete owned appearance rows, retain unresolved component bodies, and establish each value independently with an exact field/component oracle. API ranges and values in another lane do not identify a token. Keep appearance binding and side selection separate from scalar decoding.
+**Need.** Establish each unresolved value independently with an exact field/component oracle. API ranges and values in another lane do not identify a token. Keep appearance binding and side selection separate from scalar decoding.
 
 ### TP-18. Complete modification-audit event grammar
 
@@ -2057,14 +2067,14 @@ include identifiers both present and absent in the vertex arena. An ASCII
 `datum_id`, `feat_id`, and `dim_id` fields. A reference's `datum_type` and
 `ref_info.ref_id` can match a row's `datum_type` and `datum_id`.
 `creo_prt.md` §8.9 defines the leading fields of the datum-definition and
-datum-tag rows. The decoder assigns the later definition rows to the slots
-after the prototype in order when their count equals the number of those
-slots, and joins each tag to its definition through `dtm_def_id`. A type-`5`
+datum-tag rows. The decoder assigns later definition rows to counted slots,
+including null slots separated by class references, and joins each tag to its
+definition through `dtm_def_id`. Row-prefix boundaries remain assumptions. A type-`5`
 leader uses the targets of the annotation dimension in that slot. Tolerance
 datum labels join datum identities by equal label.
 
-**Need.** Establish the end of a datum-definition row to assign slots when
-null slots occur between rows. Establish the namespace of `note_att` type
+**Need.** Establish the end of a datum-definition row independently of prefix
+and slot-count agreement. Establish the namespace of `note_att` type
 `64`. Establish the section that owns a type-`5` slot. Connect the
 `ref_info` references of a tolerance to the datum tags.
 
@@ -2108,13 +2118,22 @@ uses the unique `VisibGeom` face. A tolerance link and a datum leader also use
 the one visible face on the carrier of an `ActDatums` cylinder. The decoder
 records each ambiguous link with
 `pmi.target-namespace-ambiguous`. Attachments of type
-`16`, tolerance attachments of type `1`, a dimension whose two links name one
-edge, and placements of type `5` remain unresolved.
+`16`, tolerance attachments of type `1`, and a dimension whose two links name
+one edge remain unresolved. A type-4 placement names the frame above it. A
+type-5 placement repeats the selected dimension slot in its type-5 attachment.
+Both target joins are assumptions charged to `pmi.tolerance-target-inferred`.
 
 **Need.** Establish the native record that states a dimension's measured
 features before transferring an edge reference as a face target, and the
 target semantics of the unresolved attachment and placement types. Establish
 which section a type-`25` identifier selects when both sections define it.
+Establish note leader forms with `note_att` type `42`, multiple `ldr_paths`,
+and end-attachment types other than edge `1` and surface `25`. Establish the
+symbol-definition and symbol-leader records selected by a type-`4c` annotation.
+Establish which ordinary `Notes` rows are live when no annotation element
+selects them; stored duplicate note texts can have separate row slots.
+Establish the attribute text limit and prefix-agreement rule with controlled
+notes that change line wrapping, dimension references, and text length.
 
 **Note.** Attachment tests gave these results:
 
@@ -2133,6 +2152,11 @@ which section a type-`25` identifier selects when both sections define it.
 13. A dimension's `p_sld_info` always starts with its owner fields: a class reference can precede them.
 14. A type-`25` link always names a `VisibGeom` surface: size dimensions link `ActDatums` cylinders, and the visible faces on those carriers are the STEP-twin dimension targets.
 15. One surface identifier space spans `VisibGeom` and `ActDatums`: `creo_prt.md` states that an `ActDatums` cylinder number and a plane number do not join the other namespace by number.
+
+16. A type-4 placement names a dimension: stacked frame slots belong to
+`geom_tol_array`; a cyclic or ambiguous join establishes no target.
+17. An unselected type-2 note can be omitted as a duplicate tolerance frame:
+row type alone does not establish that it duplicates a transferred frame.
 ### PP-25. PMI attribute units
 
 **Question.** How does a nonempty neutral attribute `unit` field affect its

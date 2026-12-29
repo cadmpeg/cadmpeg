@@ -343,8 +343,8 @@ impl UfrxOccurrencePatternRecord {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OccurrencePatternAgreement {
     pub(crate) patterns: usize,
-    /// The different ids that the occurrence table does not have once. The
-    /// entry of the document itself is no occurrence.
+    /// The different ids that the occurrence table does not have once. A record
+    /// that stands for a document is no occurrence.
     pub(crate) unlinked_ids: usize,
     /// The patterns that do not fill their grid.
     pub(crate) unmatched_grids: usize,
@@ -365,7 +365,9 @@ impl OccurrencePatternAgreement {
         let table = cadmpeg_core::decode::unique_index(
             occurrences
                 .iter()
-                .filter(|occurrence| !occurrence.is_document_entry())
+                .filter(|occurrence| {
+                    !occurrence.is_document_entry() && !occurrence.stands_for_a_document()
+                })
                 .map(|occurrence| (occurrence.occurrence_id, occurrence)),
         );
         let occurrence = |id: u32| table.get(&id).copied().flatten();
@@ -468,6 +470,28 @@ pub(crate) struct UfrxModelStateParameterRecord {
     pub(crate) state: u16,
     pub(crate) value: String,
     pub(crate) trailer: u16,
+}
+
+/// The name and the identifier that end an occurrence record of kind 1. Such a
+/// record stands for a document and not for a component: for the document that
+/// stores the table, or for the factory of its family.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UfrxOccurrenceDocumentRecord {
+    pub(crate) name: String,
+    pub(crate) id: NativeBytes<[u8; 16]>,
+}
+
+/// Why `name` cannot be the name in the record of a document. The record of a
+/// factory, which has a reference id, stores the name of the family member.
+pub(crate) fn document_name_issue(reference_id: u32, name: &str) -> Option<&'static str> {
+    if name.chars().any(char::is_control) {
+        Some("the document name of an occurrence record has a control character")
+    } else if reference_id != 0 && name.is_empty() {
+        Some("the member name of a factory occurrence record is empty")
+    } else {
+        None
+    }
 }
 
 #[derive(Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -915,11 +939,12 @@ pub(crate) struct UfrxOccurrenceRecord {
     pub(crate) title: Option<String>,
     header_padding_words: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) header_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) prototype_document_id: Option<NativeBytes<[u8; 16]>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) component_name: Option<String>,
+    /// Present in a record of kind 1, absent in one of kind 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document: Option<UfrxOccurrenceDocumentRecord>,
     record_len: NonZeroU64,
     record_sha256: Sha256Digest,
 }
@@ -934,12 +959,12 @@ pub(crate) struct UfrxOccurrenceRecordWire {
     pub(crate) header_value: u32,
     pub(crate) title: Option<String>,
     pub(crate) header_padding_words: u8,
-    #[serde(default, deserialize_with = "deserialize_header_name")]
-    pub(crate) header_name: Option<String>,
     #[serde(default, deserialize_with = "deserialize_prototype_document_id")]
     pub(crate) prototype_document_id: Option<NativeBytes<[u8; 16]>>,
     #[serde(default, deserialize_with = "deserialize_component_name")]
     pub(crate) component_name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_document")]
+    pub(crate) document: Option<UfrxOccurrenceDocumentRecord>,
     pub(crate) record_len: u64,
     pub(crate) record_sha256: String,
 }
@@ -947,6 +972,26 @@ pub(crate) struct UfrxOccurrenceRecordWire {
 impl UfrxOccurrenceRecord {
     pub(crate) fn is_document_entry(&self) -> bool {
         self.reference_id == 0 && self.prototype_document_id.is_none()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_document(&mut self, name: &str) {
+        self.document = Some(UfrxOccurrenceDocumentRecord {
+            name: name.to_owned(),
+            id: [7; 16].into(),
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn document_name(&self) -> Option<&str> {
+        self.document
+            .as_ref()
+            .map(|document| document.name.as_str())
+    }
+
+    /// Whether the record stands for a document and not for a component.
+    pub(crate) fn stands_for_a_document(&self) -> bool {
+        self.document.is_some()
     }
 }
 
@@ -996,6 +1041,13 @@ impl TryFrom<UfrxOccurrenceRecordWire> for UfrxOccurrenceRecord {
         if let Some(issue) = occurrence_issue(wire.header_padding_words, wire.record_len) {
             return Err(issue.into());
         }
+        if let Some(issue) = wire
+            .document
+            .as_ref()
+            .and_then(|document| document_name_issue(wire.reference_id, &document.name))
+        {
+            return Err(issue.into());
+        }
         Ok(Self {
             id: wire.id,
             ordinal: wire.ordinal,
@@ -1005,9 +1057,9 @@ impl TryFrom<UfrxOccurrenceRecordWire> for UfrxOccurrenceRecord {
             header_value: wire.header_value,
             title: wire.title,
             header_padding_words: wire.header_padding_words,
-            header_name: wire.header_name,
             prototype_document_id: wire.prototype_document_id,
             component_name: wire.component_name,
+            document: wire.document,
             record_len: NonZeroU64::new(wire.record_len).ok_or("record_len must not be zero")?,
             record_sha256: Sha256Digest::try_from(wire.record_sha256)
                 .map_err(|error| format!("record_sha256: {error}"))?,
@@ -1180,9 +1232,9 @@ mod tests {
             header_value: 1,
             title: None,
             header_padding_words: 0,
-            header_name: None,
             prototype_document_id: document.map(|byte| [byte; 16].into()),
             component_name: None,
+            document: None,
             record_len: 1,
             record_sha256: "a".repeat(64),
         })
@@ -1413,4 +1465,8 @@ cadmpeg_core::named_optional_field!(
     "prototype_document_id"
 );
 cadmpeg_core::named_optional_field!(deserialize_component_name, String, "component_name");
-cadmpeg_core::named_optional_field!(deserialize_header_name, String, "header_name");
+cadmpeg_core::named_optional_field!(
+    deserialize_document,
+    UfrxOccurrenceDocumentRecord,
+    "document"
+);
