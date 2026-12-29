@@ -342,14 +342,17 @@ fn range_losses_does_not_parse_dot_on_prefix_from_edge_id() {
             coedge.edge = written_edge_id.clone();
         }
     }
-    let scope = crate::writer::BrepScope {
+    let make_scope = || crate::writer::BrepScope {
         identity: "test:body#b".to_owned(),
         ir: ir.clone(),
         held: std::collections::BTreeSet::new(),
         points: std::collections::BTreeSet::new(),
         surfaces: std::collections::BTreeSet::new(),
         curves: std::collections::BTreeSet::new(),
+        pcurves: std::collections::BTreeSet::new(),
     };
+    let scope = make_scope();
+    let written_piece = make_scope();
     let mut ranges = cadmpeg_lower::edge_ranges::EdgeRangePlan::default();
     let dropped_edge = cadmpeg_ir::ids::EdgeId::mint("test:e#a").expect("id");
     let vertex = ir.geometry.vertices[0].id.clone();
@@ -359,7 +362,7 @@ fn range_losses_does_not_parse_dot_on_prefix_from_edge_id() {
     let losses = crate::writer::range_losses(
         &ranges,
         &scope,
-        &[scope.clone()],
+        &[written_piece],
         &[],
         &std::collections::BTreeMap::new(),
     );

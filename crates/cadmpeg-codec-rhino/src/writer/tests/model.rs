@@ -153,7 +153,7 @@ fn edge_endpoint_check_uses_euclidean_distance() {
     .expect("model builds with findings");
     assert!(
         model.losses.iter().any(|loss| {
-            loss.code == crate::loss::RhinoLossCode::RecordInvalid.kind()
+            loss.code.to_string().contains("record.invalid")
                 && loss.message.contains("edge ")
                 && loss.message.contains("endpoints disagree")
         }),

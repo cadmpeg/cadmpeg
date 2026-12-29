@@ -660,7 +660,7 @@ fn build_instance_ref_record(
     super::attributed_object_record_styled(
         INSTANCE_REFERENCE_OBJECT_TYPE,
         crate::instances::INSTANCE_REFERENCE_UUID.to_wire(),
-        &payload,
+        super::ObjectPayload::Direct(&payload),
         identity,
         name,
         style,

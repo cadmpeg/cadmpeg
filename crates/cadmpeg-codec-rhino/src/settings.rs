@@ -874,6 +874,16 @@ pub(crate) struct DocumentMetadata {
     pub(crate) opaque_records: Vec<OpaqueRecord>,
 }
 
+fn finite_array<const N: usize>(
+    offset: usize,
+    values: [f64; N],
+    label: &str,
+) -> Result<FiniteVector<N>, FramingError> {
+    FiniteVector::new(values).ok_or_else(|| {
+        FramingError::structural(offset, format!("{label} contains a nonfinite value"))
+    })
+}
+
 pub(crate) fn point(reader: &mut BoundedReader<'_>) -> Result<Point3, FramingError> {
     Ok(Point3(FiniteVector::from(read_finite_array::<
         3,

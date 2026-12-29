@@ -432,8 +432,11 @@ fn default_native_predicates_reject_non_default_and_unknown_fields() {
     let layer = &ns.arenas()["layers"][0];
     let mut layer_fields = layer.fields().expect("layer fields");
     layer_fields.insert("description".to_owned(), serde_json::json!("custom"));
-    let modified_layer = cadmpeg_ir::NativeRecord::new(layer.id().to_owned(), layer_fields)
-        .expect("modified layer record");
+    let modified_layer = cadmpeg_ir::NativeRecord::new(
+        cadmpeg_ir::ids::Identity::mint(layer.id().to_owned()).expect("id"),
+        layer_fields,
+    )
+    .expect("modified layer record");
     assert!(
         !crate::presentation::is_default_native_layer(&modified_layer),
         "non-default layer description must not count as default"
@@ -442,8 +445,11 @@ fn default_native_predicates_reject_non_default_and_unknown_fields() {
     let pres = &ns.arenas()["object_presentation"][0];
     let mut pres_fields = pres.fields().expect("presentation fields");
     pres_fields.insert("wire_density".to_owned(), serde_json::json!(5));
-    let modified_pres = cadmpeg_ir::NativeRecord::new(pres.id().to_owned(), pres_fields)
-        .expect("modified presentation record");
+    let modified_pres = cadmpeg_ir::NativeRecord::new(
+        cadmpeg_ir::ids::Identity::mint(pres.id().to_owned()).expect("id"),
+        pres_fields,
+    )
+    .expect("modified presentation record");
     assert!(
         !crate::presentation::is_default_native_presentation(&modified_pres),
         "non-default wire_density must not count as default"

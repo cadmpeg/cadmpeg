@@ -1567,10 +1567,12 @@ fn prepare_write(
     for (scope, write) in breps.iter().zip(scope_writes) {
         let ScopeWrite {
             pieces,
-            findings: scope_findings,
+            findings: mut scope_findings,
             ranges,
         } = write;
-        records.omitted.extend(scope_findings.dropped);
+        records
+            .omitted
+            .extend(std::mem::take(&mut scope_findings.dropped));
         let mut unjoined_edges = std::collections::BTreeMap::<_, Vec<&str>>::new();
         for (reason, edge) in &scope_findings.unjoined {
             unjoined_edges.entry(*reason).or_default().push(edge);
@@ -2156,8 +2158,9 @@ fn omitted_native_records(namespace: &cadmpeg_ir::NativeNamespace) -> Vec<String
         records.iter().any(|record| {
             record.id() == "rhino:source:opaque#comment"
                 && record.fields().is_ok_and(|fields| {
-                    json_str(&fields, "typecode") == Some("0x00000001")
-                        && json_str(&fields, "data") == Some("AQAAAAcAAAAAAAAAY2FkbXBlZw==")
+                    fields.get("typecode").and_then(serde_json::Value::as_str) == Some("0x00000001")
+                        && fields.get("data").and_then(serde_json::Value::as_str)
+                            == Some("AQAAAAcAAAAAAAAAY2FkbXBlZw==")
                 })
         })
     });
@@ -2215,15 +2218,15 @@ fn brep_bbox(model: &WritableModel<'_>) -> product::BBox {
     let mut bbox = product::BBox::from_points(model.vertices.iter().map(|vertex| vertex.point));
     for edge in &model.edges {
         if let WritableEdgeCurve::Nurbs(nurbs) = edge.curve {
-            for &point in nurbs.control_points() {
-                bbox.include_point(point);
+            for point in nurbs.control_points() {
+                bbox.include_point(point.get());
             }
         }
     }
     for surface in &model.surfaces {
         if let WritableFaceSurface::Nurbs { surface: nurbs, .. } = surface {
             for point in nurbs.poles() {
-                bbox.include_point(point);
+                bbox.include_point(point.get());
             }
         }
     }
@@ -3367,8 +3370,8 @@ fn write_nurbs_payload(
     rational: bool,
     knot_vectors: &[&[f64]],
     pole_count: i32,
-    poles: &[cadmpeg_ir::math::Point3],
-    weights: Option<&[cadmpeg_ir::scalar::PositiveReal]>,
+    poles: &[cadmpeg_ir::scalar::FinitePoint3],
+    weights: Option<&[cadmpeg_ir::scalar::NonZeroReal]>,
     pole_label: &str,
 ) -> Result<Vec<u8>, CodecError> {
     let mut payload = vec![0x10];
@@ -3400,18 +3403,20 @@ fn nurbs_curve_payload_dimension(
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     dimension: i32,
 ) -> Result<Vec<u8>, CodecError> {
-    let rational = curve.weights().is_some();
+    let poles = curve.control_points();
+    let weights = curve.weights();
+    let rational = weights.is_some();
     let order = i32::try_from(curve.degree() + 1)
         .map_err(|_| native_count_limit(i32::MAX as u64, u64::from(curve.degree() + 1)))?;
-    let count = checked_i32_len(curve.control_points().len())?;
+    let count = checked_i32_len(poles.len())?;
     write_nurbs_payload(
         &[dimension, i32::from(rational), order, count, 0, 0],
         dimension,
         rational,
         &[curve.knots()],
         count,
-        curve.control_points(),
-        curve.weights(),
+        &poles,
+        weights.as_deref(),
         "NURBS curve homogeneous pole coordinate",
     )
 }

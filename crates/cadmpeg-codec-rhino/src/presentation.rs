@@ -34,7 +34,9 @@ use crate::objects::{
     ObjectAttributes, USER_STRING_LIST,
 };
 use crate::records::{OpaqueRecord, Record};
-use crate::settings::{self, read_scaled_length, MillimeterScale, StandardUnit, UnitBinding};
+use crate::settings::{
+    self, read_scaled_length, scaled_coordinate, MillimeterScale, StandardUnit, UnitBinding,
+};
 use crate::wire::{read_finite, read_finite_array, uuid, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
@@ -1008,7 +1010,7 @@ pub(crate) fn is_default_native_layer(record: &cadmpeg_ir::NativeRecord) -> bool
         iges_level: None,
         visible: true,
         locked: false,
-        color: NativeBytes([0; 4]),
+        color: NativeBytes::new([0; 4]),
         material_index: -1,
         linetype_index: Some(-1),
         plot: LayerPlotPresentation {
@@ -1035,7 +1037,7 @@ pub(crate) fn is_default_native_presentation(record: &cadmpeg_ir::NativeRecord) 
         layer_index: 0,
         material_index: -1,
         linetype_index: -1,
-        color: NativeBytes([0; 4]),
+        color: NativeBytes::new([0; 4]),
         visible: true,
         object_mode: 0,
         decoration: 0,
@@ -1045,7 +1047,7 @@ pub(crate) fn is_default_native_presentation(record: &cadmpeg_ir::NativeRecord) 
         material_source: 0,
         plot_color_source: 0,
         plot_weight_source: 0,
-        plot_color: NativeBytes([0; 4]),
+        plot_color: NativeBytes::new([0; 4]),
         plot_weight_mm: FiniteReal::ZERO,
         group_indexes: Vec::new(),
         display_materials: Vec::new(),
@@ -1058,7 +1060,7 @@ pub(crate) fn is_default_native_presentation(record: &cadmpeg_ir::NativeRecord) 
         section_hatch_scale: FiniteReal::ONE,
         section_hatch_rotation: FiniteReal::ZERO,
         linetype_pattern_scale: FiniteReal::ONE,
-        hatch_background: NativeBytes([0; 4]),
+        hatch_background: NativeBytes::new([0; 4]),
         hatch_boundary_visible: false,
         detail_background_visible: None,
         section_fill_rule: 0,

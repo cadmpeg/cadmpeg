@@ -53,7 +53,7 @@ fn read_finite_array_refuses_nonfinite_at_first_byte_for_f64_and_f32() {
 #[test]
 fn increasing_interval_accepts_strictly_increasing_and_refuses_degenerate() {
     let ok = FiniteVector::new([1.0, 2.0]).expect("finite");
-    assert_eq!(increasing_interval(ok, 7, "domain"), Ok(ok));
+    assert!(matches!(increasing_interval(ok, 7, "domain"), Ok(v) if v == ok));
     for bad in [[2.0, 2.0], [3.0, 1.0]] {
         let interval = FiniteVector::new(bad).expect("finite");
         assert!(increasing_interval(interval, 7, "domain").is_err());

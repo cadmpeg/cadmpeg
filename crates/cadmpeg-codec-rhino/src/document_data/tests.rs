@@ -431,7 +431,7 @@ fn length_reports_nonfinite_at_first_byte() {
     bytes.extend(f64::NAN.to_le_bytes());
     let mut reader =
         crate::chunks::BoundedReader::new(&bytes, offset, bytes.len()).expect("reader");
-    let scale = crate::settings::MillimeterScale::try_new(1.0).expect("scale");
+    let scale = crate::test_support::millimeter_scale(1.0);
     let error = super::length(&mut reader, scale).expect_err("nonfinite length");
     assert!(
         matches!(
