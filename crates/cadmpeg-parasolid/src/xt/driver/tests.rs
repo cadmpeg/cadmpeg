@@ -1238,7 +1238,6 @@ fn unresolved_intersection_unknown_id_uses_stream_ordinal() {
     use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-    use cadmpeg_ir::geometry::CurveGeometry;
     use cadmpeg_ir::SourceMeta;
 
     struct NoopHooks {
@@ -1409,10 +1408,8 @@ fn unresolved_intersection_unknown_id_uses_stream_ordinal() {
         .geometry
         .curves
         .iter()
-        .find_map(|curve| match &curve.geometry {
-            CurveGeometry::Solved(cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown {
-                record,
-            }) => record.clone(),
+        .find_map(|curve| match curve.geometry.solved() {
+            Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record }) => record.clone(),
             _ => None,
         })
         .expect("emitted unresolved intersection curve unknown record");
