@@ -909,6 +909,7 @@ fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
                 digests: crate::design_v11::states::DigestCache::default(),
                 losses: &mut Vec::new(),
                 head_consumed: &mut BTreeMap::new(),
+                head_working: &mut BTreeSet::new(),
                 inferred: &mut BTreeSet::new(),
             };
             let member = &design.scope.members[1];
