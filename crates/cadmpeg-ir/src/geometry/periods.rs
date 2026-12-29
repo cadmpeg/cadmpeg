@@ -245,9 +245,15 @@ pub const fn band_above(axis: usize, forward: bool, reversed: bool) -> bool {
     (forward == (axis == 0)) != reversed
 }
 
-/// Shared slack for deciding whether two loops around a periodic surface lie at
-/// the same parameter height (or span one full period) in [`ring_band`].
-pub const RING_BAND_SLACK: f64 = 1.0e-9 * TAU;
+/// Shared relative slack for deciding whether two loops around a periodic
+/// surface lie at the same parameter height (or span one full period).
+pub const RING_BAND_RATIO: f64 = 1.0e-9;
+
+/// Shared slack for a `TAU`-periodic parameter in [`ring_band`] and
+/// [`sphere_pole_cap`]. Callers with looser source or join tolerances (such as
+/// USD's `1e-5 * TAU` turn-closure allowance in `usd.md §17.2`) pass them
+/// explicitly.
+pub const RING_BAND_SLACK: f64 = RING_BAND_RATIO * TAU;
 
 /// The latitude interval `[min_v, max_v]` of a sphere face bounded by one loop
 /// that travels `travel` (`[du, dv]`) and spans `v_span` in latitude without a

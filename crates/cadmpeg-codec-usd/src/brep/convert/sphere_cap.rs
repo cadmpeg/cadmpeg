@@ -35,6 +35,8 @@ pub(super) fn pole_cap(
     if !(whole_turns(u, 1.0) || whole_turns(u, -1.0)) || !whole_turns(v, 0.0) {
         return Ok(None);
     }
+    // USD's turn-closure tolerance (`usd.md §17.2`) is intentionally looser than
+    // `periods::RING_BAND_SLACK`.
     let Some(range) = cadmpeg_ir::geometry::periods::sphere_pole_cap(
         [u, v],
         cap.v_span,

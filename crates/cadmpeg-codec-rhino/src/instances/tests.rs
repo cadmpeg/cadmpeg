@@ -1188,14 +1188,7 @@ fn nested_instance_copy_limit_stops_exponential_expansion() {
     let mut scan = scan_with_objects(&objects);
     set_test_units(&mut scan, 1.0);
     for (source_order, id) in identities.into_iter().enumerate() {
-        set_identity(
-            &mut scan,
-            source_order,
-            id,
-            &format!("nested-{source_order}"),
-            None,
-            true,
-        );
+        set_identity(&mut scan, source_order, id, "nested", None, true);
     }
     install_definitions(&mut scan, definitions);
     crate::decode::with_expand(&scan, |expand| {

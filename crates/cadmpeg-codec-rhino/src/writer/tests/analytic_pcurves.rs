@@ -414,6 +414,12 @@ fn the_apex_of_a_cone_face_that_is_not_written_is_no_point_object() {
     assert_kept_out("apex", &ir, OPEN_LOOP);
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.points, [], "{losses:#?}");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains("test:band:vertex#apex")),
+        "{losses:#?}"
+    );
 }
 
 #[test]

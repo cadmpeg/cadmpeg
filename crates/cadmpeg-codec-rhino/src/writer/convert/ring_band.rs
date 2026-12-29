@@ -13,7 +13,7 @@ use std::ops::Range;
 use cadmpeg_ir::geometry::{periods, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::Sense;
 
-use super::{loop_join_tolerance, solved_surface, spline_ends, CoedgePcurve, PcurveForm};
+use super::{solved_surface, spline_ends, CoedgePcurve, PcurveForm};
 
 pub(super) enum RingBand {
     NotRings,
@@ -125,7 +125,11 @@ pub(in crate::writer) fn sphere_cap_hull(
             v_span = [v_span[0].min(point.y), v_span[1].max(point.y)];
         }
     }
-    let slack = loop_join_tolerance(Some(TAU));
-    let v = periods::sphere_pole_cap(travel, v_span, sense == Sense::Forward, slack)?;
+    let v = periods::sphere_pole_cap(
+        travel,
+        v_span,
+        sense == Sense::Forward,
+        periods::RING_BAND_SLACK,
+    )?;
     (u_span[0] < u_span[1] && v[0] < v[1]).then_some((u_span, v))
 }

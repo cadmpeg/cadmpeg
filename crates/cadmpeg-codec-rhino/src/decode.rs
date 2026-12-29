@@ -409,6 +409,7 @@ pub(crate) struct DecodeContext<'a> {
     /// The object record of each transferred dimension that names a dimension
     /// style, and the style.
     dimension_styles: Vec<(usize, crate::wire::Uuid)>,
+    colliding_keys: std::collections::HashSet<&'a str>,
 }
 
 struct MeshBody {
@@ -437,12 +438,17 @@ impl<'a> DecodeContext<'a> {
         let session = expand.ctx();
 
         let mut object_candidates = HashMap::new();
+        let mut seen_keys = std::collections::HashSet::new();
+        let mut colliding_keys = std::collections::HashSet::new();
         for (source_order, object) in scan.objects.iter().enumerate() {
             if let Some(identity) = object.identity() {
                 object_candidates
                     .entry(identity.object_id)
                     .or_insert_with(Vec::new)
                     .push(source_order);
+                if !seen_keys.insert(identity.key.as_str()) {
+                    colliding_keys.insert(identity.key.as_str());
+                }
             }
         }
         let mut definition_candidates = HashMap::new();
@@ -481,6 +487,7 @@ impl<'a> DecodeContext<'a> {
             layouts,
             pending_details: Vec::new(),
             dimension_styles: Vec::new(),
+            colliding_keys,
         };
         context.retain_object_records()?;
         context.retain_opaque_records()?;
@@ -1682,7 +1689,11 @@ impl<'a> DecodeContext<'a> {
 
         stack.push(definition_id);
 
-        path.push(identity.key.clone());
+        if self.colliding_keys.contains(identity.key.as_str()) {
+            path.push(format!("{}-{source_order}", identity.key));
+        } else {
+            path.push(identity.key.clone());
+        }
         let previous_display = self.instance_display;
         self.instance_display = Some(InstanceDisplay {
             color: identity
@@ -4086,7 +4097,7 @@ impl BrepDraft {
 pub(crate) fn admit_brep_draft(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     tolerances: cadmpeg_ir::units::Tolerances,
-    staged: BrepDraft,
+    mut staged: BrepDraft,
 ) -> Result<BrepDraft, cadmpeg_core::CodecError> {
     if !matches!(staged.kind, BrepTransferKind::FullTopology) {
         return Ok(staged);
@@ -4105,9 +4116,124 @@ pub(crate) fn admit_brep_draft(
         return Ok(staged);
     }
     let findings = validation_findings(&report);
+    if let Some((dropped_by_coedge, unreferenced_pcurves)) =
+        drop_failing_coedge_pcurves(&mut candidate.geometry, &report)
+    {
+        let recheck = cadmpeg_check::validate::admit::admit_with_annotations(
+            ctx,
+            &candidate,
+            &cadmpeg_ir::Annotations::default(),
+            cadmpeg_check::validate::admit::DRAFT_CORE,
+        )?;
+        if recheck.is_ok() {
+            *staged.draft.geometry_mut() = candidate.geometry;
+            if !unreferenced_pcurves.is_empty() {
+                staged
+                    .links
+                    .retain(|id| !unreferenced_pcurves.contains(id.as_str()));
+                staged
+                    .draft
+                    .retain_exactness(|id| !unreferenced_pcurves.contains(id));
+            }
+            for (coedge_id, pcurves, reason) in dropped_by_coedge {
+                staged.warnings.push_coded(
+                    RhinoLossCode::TrimPcurveDropped,
+                    format_args!(
+                        "dropped pcurve(s) [{}] from coedge {coedge_id} while keeping the Brep \
+                         body: {reason}",
+                        pcurves.join(", "),
+                    ),
+                );
+            }
+            return Ok(staged);
+        }
+    }
     Ok(staged.free_carrier_fallback(format_args!(
         "Brep failed geometric consistency validation: {findings}"
     )))
+}
+
+const PCURVE_MISS_RULE: &str = "geometry_consistency.pcurve-mapped-through-face-surface-misses";
+const PCURVE_AGAINST_RULE: &str = "geometry_consistency.pcurve-interval-runs-against-coedge";
+
+fn drop_failing_coedge_pcurves(
+    geometry: &mut cadmpeg_ir::brep::Topology,
+    report: &cadmpeg_ir::report::ValidationReport,
+) -> Option<(
+    Vec<(String, Vec<String>, String)>,
+    std::collections::BTreeSet<String>,
+)> {
+    let coedge_ids: std::collections::HashSet<&str> = geometry
+        .coedges
+        .iter()
+        .map(|coedge| coedge.id.as_str())
+        .collect();
+    let mut failing: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for finding in &report.findings {
+        if finding.severity != cadmpeg_ir::report::Severity::Error {
+            continue;
+        }
+        let rule = finding.rule.as_str();
+        if rule != PCURVE_MISS_RULE && rule != PCURVE_AGAINST_RULE {
+            return None;
+        }
+        let entity = finding.entity.as_deref()?;
+        if !coedge_ids.contains(entity) {
+            return None;
+        }
+        failing
+            .entry(entity.to_owned())
+            .or_default()
+            .push(finding.message.clone());
+    }
+    if failing.is_empty() {
+        return None;
+    }
+    let mut dropped_by_coedge = Vec::new();
+    let mut candidate_pcurves = std::collections::BTreeSet::new();
+    for coedge in &mut geometry.coedges {
+        let Some(reasons) = failing.remove(coedge.id.as_str()) else {
+            continue;
+        };
+        if coedge.pcurves.is_empty() {
+            return None;
+        }
+        let pcurves: Vec<String> = coedge
+            .pcurves
+            .drain(..)
+            .map(|use_| {
+                let id = use_.pcurve.as_str().to_owned();
+                candidate_pcurves.insert(id.clone());
+                id
+            })
+            .collect();
+        dropped_by_coedge.push((coedge.id.as_str().to_owned(), pcurves, reasons.join("; ")));
+    }
+    if dropped_by_coedge.is_empty() || !failing.is_empty() {
+        return None;
+    }
+    let mut still_used = std::collections::HashSet::new();
+    for coedge in &geometry.coedges {
+        for use_ in &coedge.pcurves {
+            still_used.insert(use_.pcurve.as_str());
+        }
+    }
+    for loop_ in &geometry.loops {
+        for use_ in loop_.vertex_pcurves() {
+            still_used.insert(use_.pcurve.as_str());
+        }
+    }
+    let unreferenced: std::collections::BTreeSet<String> = candidate_pcurves
+        .into_iter()
+        .filter(|id| !still_used.contains(id.as_str()))
+        .collect();
+    if !unreferenced.is_empty() {
+        geometry
+            .pcurves
+            .retain(|pcurve| !unreferenced.contains(pcurve.id.as_str()));
+    }
+    Some((dropped_by_coedge, unreferenced))
 }
 
 fn stage_brep_carriers(
@@ -4932,11 +5058,12 @@ fn interval_is_stated(domain: crate::settings::Interval) -> bool {
 }
 
 fn spline_domain(curve: &PcurveNurbs) -> Option<[f64; 2]> {
-    let knots = curve.knots().as_slice();
-    let degree = usize::try_from(curve.degree()).ok()?;
-    let start = *knots.get(degree)?;
-    let end = *knots.get(curve.pole_rows().count())?;
-    (start < end).then_some([start, end])
+    cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+        curve.degree(),
+        curve.knots().as_slice(),
+        curve.pole_rows().count(),
+    )
+    .filter(|[start, end]| start < end)
 }
 
 fn edge_vertices(

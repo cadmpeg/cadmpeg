@@ -762,11 +762,11 @@ fn written_as_is(use_: &PcurveUse, pcurve: &Pcurve, edge_range: Option<[f64; 2]>
         PcurveGeometry::Line(_) => stated.or(edge_range) == Some(interval),
         PcurveGeometry::Nurbs { nurbs } => {
             !nurbs.periodic()
-                && usize::try_from(nurbs.degree()).is_ok_and(|degree| {
-                    let knots = nurbs.knots();
-                    knots.get(degree) == Some(&interval[0])
-                        && knots.get(nurbs.pole_rows().count()) == Some(&interval[1])
-                })
+                && cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                    nurbs.degree(),
+                    nurbs.knots(),
+                    nurbs.pole_rows().count(),
+                ) == Some(interval)
         }
         _ => false,
     }

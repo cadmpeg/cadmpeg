@@ -1501,7 +1501,6 @@ fn prepare_write(
     let mut topology_curves = BTreeSet::new();
     let mut topology_surfaces = BTreeSet::new();
     for scope in &breps {
-        held.extend(scope.held.iter().map(String::as_str));
         topology_points.extend(scope.points.iter().map(String::as_str));
         topology_curves.extend(scope.curves.iter().map(String::as_str));
         topology_surfaces.extend(scope.surfaces.iter().map(String::as_str));
@@ -1638,6 +1637,7 @@ fn prepare_write(
         push_scope_losses(scope, scope_pieces, &scope_findings, &ranges, &mut losses);
     }
     for piece in &written_pieces {
+        held.extend(piece.held.iter().map(String::as_str));
         written_carriers.extend(
             piece
                 .curves

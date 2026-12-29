@@ -455,8 +455,11 @@ pub(super) fn state(
                 else {
                     continue;
                 };
-                let knots = nurbs.knots().as_slice();
-                let (Some(&first), Some(&last)) = (knots.first(), knots.last()) else {
+                let Some([first, last]) = cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                    nurbs.degree(),
+                    nurbs.knots().as_slice(),
+                    nurbs.pole_rows().count(),
+                ) else {
                     continue;
                 };
                 (nurbs, [first, last], None)

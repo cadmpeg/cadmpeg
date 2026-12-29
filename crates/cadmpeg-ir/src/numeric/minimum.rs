@@ -74,53 +74,6 @@ pub fn narrowed<E>(
     Ok(least)
 }
 
-/// Narrows the least of pre-evaluated `values` at `parameters` between its
-/// neighbouring samples. On a closed curve where the first and last samples
-/// coincide, also searches beside the opposite end.
-///
-/// # Errors
-///
-/// Propagates the error of `value`.
-pub fn refine_sampled<E>(
-    parameters: &[f64],
-    values: &[f64],
-    steps: u32,
-    enough: f64,
-    mut value: impl FnMut(f64) -> Result<f64, E>,
-) -> Result<Option<Minimum>, E> {
-    let Some((closest, least)) = values
-        .iter()
-        .copied()
-        .enumerate()
-        .min_by(|left, right| left.1.total_cmp(&right.1))
-    else {
-        return Ok(None);
-    };
-    let beside = |index: Option<usize>| {
-        index
-            .and_then(|index| parameters.get(index))
-            .copied()
-            .unwrap_or(parameters[closest])
-    };
-    let start = Minimum {
-        parameter: parameters[closest],
-        value: least,
-    };
-    let bracket = [
-        beside(closest.checked_sub(1)),
-        beside(closest.checked_add(1)),
-    ];
-    let least = narrowed(bracket, start, steps, enough, &mut value)?;
-    let last = values.len() - 1;
-    let far_side = match closest {
-        0 if last > 1 && values[last] < values[1] => [last - 1, last],
-        _ if closest == last && last > 1 && values[0] < values[last - 1] => [0, 1],
-        _ => return Ok(Some(least)),
-    };
-    let bracket = far_side.map(|index| beside(Some(index)));
-    narrowed(bracket, least, steps, enough, value).map(Some)
-}
-
 /// The least value over `range`: the least of `samples + 1` even samples, both
 /// ends included, [`narrowed`] between the samples beside it. Where an end is the
 /// least sample and the other end is nearer to it than the sample beside it, as
