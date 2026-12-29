@@ -42,7 +42,6 @@ pub(crate) enum XtLossCode {
     KernelSchemaBaseUnestablished,
     KernelSchemaFieldsAssumed,
     SourceKernelDialectUnverified,
-    SourceDialectLayerCollision,
     SourceTextStreamStopped,
     SourceBareStreamUnframed,
     KernelTextReadingAssumed,
@@ -105,7 +104,6 @@ impl XtLossCode {
         Self::KernelSchemaBaseUnestablished,
         Self::KernelSchemaFieldsAssumed,
         Self::SourceKernelDialectUnverified,
-        Self::SourceDialectLayerCollision,
         Self::SourceTextStreamStopped,
         Self::SourceBareStreamUnframed,
         Self::KernelTextReadingAssumed,
@@ -167,7 +165,6 @@ impl XtLossCode {
             Self::KernelSchemaBaseUnestablished => "kernel.schema-base-unestablished",
             Self::KernelSchemaFieldsAssumed => "kernel.schema-fields-assumed",
             Self::SourceKernelDialectUnverified => "source.kernel-dialect-unverified",
-            Self::SourceDialectLayerCollision => "source.dialect-layer-collision",
             Self::SourceTextStreamStopped => "source.text-stream-stopped",
             Self::SourceBareStreamUnframed => "source.bare-stream-unframed",
             Self::KernelTextReadingAssumed => "kernel.text-reading-assumed",
@@ -230,7 +227,6 @@ impl XtLossCode {
             | Self::KernelSchemaBaseUnestablished
             | Self::KernelSchemaFieldsAssumed
             | Self::SourceKernelDialectUnverified
-            | Self::SourceDialectLayerCollision
             | Self::SourceTextStreamStopped
             | Self::SourceBareStreamUnframed
             | Self::KernelTextReadingAssumed
@@ -272,9 +268,9 @@ impl XtLossCode {
 
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
-            Self::HeaderFormatUndeclared
-            | Self::HeaderMetadataNoncanonical
-            | Self::SourceDialectLayerCollision => LossTaxonomy::NoncanonicalSourceSyntax,
+            Self::HeaderFormatUndeclared | Self::HeaderMetadataNoncanonical => {
+                LossTaxonomy::NoncanonicalSourceSyntax
+            }
             Self::SourceKernelDialectUnverified
             | Self::KernelSchemaFieldsAssumed
             | Self::KernelTextReadingAssumed => LossTaxonomy::SourceDialectUnverified,
