@@ -50,8 +50,9 @@ use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_axis_entity,
     is_construction_plane_entity, registers_one_component, sole_origin, OriginClassification,
-    OriginEntity,
+    OriginEntity, ORIGIN_POINT_TYPE_GUID,
 };
+use crate::design::decode::operands::sketch_profiles::separate_sketch_profiles;
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
 use crate::loss::F3dLossCode;
@@ -272,6 +273,10 @@ pub(super) enum ProfileFrame {
     Placed(SketchPlacementMatrix),
     Unknown,
 }
+
+/// The type row of each entity that one row registers, by entry name of the
+/// stream.
+pub(super) type SoleTypes<'a> = FastMap<String, FastMap<u64, &'a SegmentTypeData>>;
 
 pub(super) struct Read<'a> {
     pub(super) index: &'a Index<'a>,
@@ -2019,6 +2024,74 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// The construction or origin entity at record `identity` of the stream of
+    /// `scope`, and its context where another component than `component`
+    /// holds it.
+    pub(super) fn datum_entity(
+        &self,
+        (holder, scope): (&FeatureId, &'a DesignParameterScope),
+        identity: u32,
+        component: Option<&ProductDefinitionId>,
+        types: &mut SoleTypes<'a>,
+    ) -> Option<(PickTarget, Option<PickContext>)> {
+        let record = u64::from(identity);
+        let datum = [
+            DesignFeatureKind::WorkPlane,
+            DesignFeatureKind::WorkAxis,
+            DesignFeatureKind::WorkPoint,
+        ]
+        .iter()
+        .find_map(|kind| self.work_datum_for_identity(scope, record, kind));
+        if let Some(datum) = datum {
+            let feature = crate::record_ids::neutral_feature_id(datum);
+            if !self.precedes_if_ordered(&feature, holder) {
+                return None;
+            }
+            let own = component.unwrap_or(self.scope.definition);
+            let context = if datum.product_owner == scope.product_owner
+                || self.datum_component(datum) == Some(own)
+            {
+                None
+            } else {
+                Some(self.datum_context(datum, component)?)
+            };
+            return Some((self.datum(datum)?.target, context));
+        }
+        let in_root = component.is_none_or(|own| own == self.scope.definition);
+        let origin = |record| {
+            self.origin_entity(scope, record)
+                .or_else(|| self.root_origin_entity(scope, record).filter(|_| in_root))
+                .map(|entity| (entity, None))
+                .or_else(|| {
+                    let (entity, context) = self.origin_elsewhere(scope, record, component)?;
+                    Some((entity, Some(context)))
+                })
+        };
+        if let Some((entity, context)) = origin(record) {
+            return Some((principal(entity), context));
+        }
+        let (OriginEntity::Axis(0), context) = origin(record.checked_add(1)?)? else {
+            return None;
+        };
+        let stream =
+            native_stream(&scope.id).and_then(cadmpeg_f3d_native::ids::stream_entry_name)?;
+        let row = types
+            .entry(stream)
+            .or_insert_with_key(|stream| {
+                let types = self.index.design_types;
+                let rows = crate::design::decode::meta::bulk_stream_types(types, stream);
+                crate::metastream::sole_types(rows.map(|row| &**row))
+            })
+            .get(&record)?;
+        (row.version == 0 && row.is_type(ORIGIN_POINT_TYPE_GUID)).then_some((
+            PickTarget::Principal {
+                entity: PrincipalEntity::Origin,
+                container: None,
+            },
+            context,
+        ))
+    }
+
     pub(super) fn feature(&self, feature: &DesignParameterScope) -> Option<Picked> {
         self.named_feature(feature, PickTarget::FeatureResult)
     }
@@ -2538,16 +2611,19 @@ impl<'a> Read<'a> {
         plane: &DesignParameterScope,
         component: Option<&ProductDefinitionId>,
     ) -> Option<PickContext> {
+        self.component_context(self.datum_component(plane)?, component)
+    }
+
+    fn datum_component(&self, plane: &DesignParameterScope) -> Option<&'a ProductDefinitionId> {
         let stream = native_stream(&plane.id)?;
-        let home = match plane.product_owner.as_ref()? {
+        Some(match plane.product_owner.as_ref()? {
             DesignScopeOwner::Component(_) => {
                 self.component_definition(stream, &scope_component_uuid(plane)?)?
             }
             DesignScopeOwner::Document => cadmpeg_f3d_native::ids::member_key(stream)
                 .is_none()
                 .then_some(self.scope.definition)?,
-        };
-        self.component_context(home, component)
+        })
     }
 
     pub(super) fn origin_plane_elsewhere(
@@ -3093,6 +3169,9 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<OrderedSelection> {
+        if let Some(selection) = self.separate_profiles(scope) {
+            return Some(selection);
+        }
         let groups = self
             .groups(scope)
             .iter()
@@ -3138,6 +3217,43 @@ impl<'a> Read<'a> {
                 .map(|member| self.pick(scope, member.value))
                 .collect(),
         };
+        selections::selection(picks).ok()
+    }
+
+    /// The regions of several sketches that the sketch-profile operands of an
+    /// extrusion select, and a pick of each other member of its profile
+    /// groups, in member order. A region that two operands select is one pick.
+    fn separate_profiles(&self, scope: &'a DesignParameterScope) -> Option<OrderedSelection> {
+        let profiles = scope
+            .extrude_native_profiles()
+            .filter(|profiles| separate_sketch_profiles(profiles))?;
+        let listed = self
+            .groups(scope)
+            .iter()
+            .filter(|group| group.role() == DesignOperandRole::PROFILE)
+            .flat_map(|group| group.members())
+            .map(|member| member.value)
+            .filter(|record| self.group_at(scope, *record).is_none())
+            .collect::<Vec<_>>();
+        let unlisted = profiles
+            .iter()
+            .map(|profile| profile.record_index)
+            .filter(|record| !listed.contains(record));
+        let mut picks = Vec::<Picked>::new();
+        for record in listed.iter().copied().chain(unlisted) {
+            let selected = profiles
+                .iter()
+                .find(|profile| profile.record_index == record)
+                .and_then(|profile| self.sketch_profile_picks(scope, profile))
+                .unwrap_or_else(|| vec![self.pick(scope, record)]);
+            for pick in selected {
+                let repeated = matches!(pick.target, PickTarget::SketchRegion { .. })
+                    && picks.iter().any(|held| held.target == pick.target);
+                if !repeated {
+                    picks.push(pick);
+                }
+            }
+        }
         selections::selection(picks).ok()
     }
 
@@ -3594,6 +3710,15 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
         profile: &DesignSketchProfileOperand,
     ) -> Option<Selection<O>> {
+        selections::selection(self.sketch_profile_picks(scope, profile)?).ok()
+    }
+
+    /// The picks of the sketch or of its regions that `profile` selects.
+    fn sketch_profile_picks(
+        &self,
+        scope: &'a DesignParameterScope,
+        profile: &DesignSketchProfileOperand,
+    ) -> Option<Vec<Picked>> {
         let stream = native_stream(&scope.id)?;
         let PickTarget::Native {
             within: Some(within),
@@ -3611,24 +3736,25 @@ impl<'a> Read<'a> {
                     within: Some(within.clone()),
                 },
             };
-            return selections::selection(vec![named(target, profile.record_index)]).ok();
+            return Some(vec![named(target, profile.record_index)]);
         }
         if profile.region_selection.is_none() {
             let whole = PickTarget::Sketch(sketch.clone());
-            return selections::selection(vec![named(whole, profile.record_index)]).ok();
+            return Some(vec![named(whole, profile.record_index)]);
         }
-        let picks = scope
-            .profile_regions
-            .iter()
-            .find(|held| held.record_index == profile.record_index)
-            .and_then(|held| self.selected_regions(&held.selected))
-            .unwrap_or_else(|| {
-                let part = PickTarget::Native {
-                    within: Some(within.clone()),
-                };
-                vec![named(part, profile.record_index)]
-            });
-        selections::selection(picks).ok()
+        Some(
+            scope
+                .profile_regions
+                .iter()
+                .find(|held| held.record_index == profile.record_index)
+                .and_then(|held| self.selected_regions(&held.selected))
+                .unwrap_or_else(|| {
+                    let part = PickTarget::Native {
+                        within: Some(within.clone()),
+                    };
+                    vec![named(part, profile.record_index)]
+                }),
+        )
     }
 }
 

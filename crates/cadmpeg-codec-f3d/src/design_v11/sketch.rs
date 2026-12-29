@@ -69,6 +69,7 @@ use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 mod points;
 mod poles;
 mod relations;
+pub(super) mod source_picks;
 mod spatial;
 mod text;
 
@@ -619,6 +620,11 @@ impl Incidence {
                         .resolved_sketch_source
                         .as_ref()
                         .map(|resolved| resolved.member_record_index)
+                })
+                .or_else(|| {
+                    derivation
+                        .datum_source
+                        .map(|named| named.member_record_index)
                 })
                 .unwrap_or(derivation.source_reference);
             let results = derivation.results.iter().flatten().copied();

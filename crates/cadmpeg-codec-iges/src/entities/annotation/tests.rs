@@ -77,7 +77,7 @@ fn malformed_flag_note_width_sum_refuses_without_overflow() {
     let mut note_entry = leader_entry(0);
     note_entry.sequence = 3;
     note_entry.entity_type = 212;
-    let entries = BTreeMap::from([(3, &note_entry)]);
+    let entries = crate::directory::seq_index([&note_entry]);
     let record = |sequence, values: Vec<TokenValue>| {
         ParameterRecord::from_test_tokens(
             sequence,
@@ -382,7 +382,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
         };
         let boundary = entry(1, 100);
         let island = entry(3, 100);
-        let entries = BTreeMap::from([(1, &boundary), (3, &island)]);
+        let entries = crate::directory::seq_index([&boundary, &island]);
         let record_values = [
             TokenValue::Integer(230),
             TokenValue::Integer(1),
