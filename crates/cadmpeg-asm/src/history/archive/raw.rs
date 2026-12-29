@@ -1212,7 +1212,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         } else {
             0
         };
-        let offsets: Vec<usize> = delta_state_offsets(&bytes[scan_start..])
+        let offsets: Vec<usize> = delta_state_offsets(&bytes[scan_start..], width)
             .into_iter()
             .map(|offset| scan_start + offset)
             .collect();
