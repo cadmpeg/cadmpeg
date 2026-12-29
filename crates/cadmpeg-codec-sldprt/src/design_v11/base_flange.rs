@@ -145,15 +145,6 @@ fn wall(
     ))
 }
 
-pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
-    counted_note(
-        SldprtLossCode::DesignSheetWallUnread,
-        unprojected,
-        format_args!("sheet-metal base flanges stay native"),
-        |(feature, why)| format!("{} ({why})", feature.as_str()),
-    )
-}
-
 pub(super) fn first_flag_note(unread: &[FeatureId]) -> Option<LossNote> {
     counted_note(
         SldprtLossCode::DesignSheetWallFirstFlagUnread,
