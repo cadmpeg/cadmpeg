@@ -244,13 +244,15 @@ mod tests {
             .expect("second curve pole");
         let updated = cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
             2,
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(600.0, 0.0, 0.0),
-                Point3::new(1000.0, 0.0, 0.0),
-            ],
-            None,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            cadmpeg_ir::geometry::nurbs::NurbsPoles::Polynomial {
+                points: vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(600.0, 0.0, 0.0),
+                    Point3::new(1000.0, 0.0, 0.0),
+                ],
+            },
+            false,
         )
         .unwrap();
         let mut patch = StreamPatch::new(&mut stream);
