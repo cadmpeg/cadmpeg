@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, stated from its record.
 
+mod agreement;
 mod body;
 mod body_move;
 mod chamfer_witness;
 pub(super) mod datum;
+pub(super) mod dimensions;
 mod draft_witness;
 mod dressup;
 mod extrude;
@@ -14,6 +16,7 @@ mod offset_witness;
 pub(super) mod outside;
 mod pattern;
 mod picks;
+pub(super) mod relation_groups;
 pub(super) mod revolve;
 mod sizes;
 mod sketch_chain;

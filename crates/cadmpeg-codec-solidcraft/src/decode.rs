@@ -300,6 +300,7 @@ const SECTION_RECORDS: &[&str] = &[
     "point_clouds",
     "links",
     "reserved_body_names",
+    "deleted_feature_names",
     "next_component_color_index",
     "appearances",
     "visibility",

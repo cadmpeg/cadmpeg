@@ -423,50 +423,6 @@ impl TryFrom<DesignCircularPatternAxisWire> for DesignCircularPatternAxis {
     }
 }
 
-#[cfg(test)]
-impl From<DesignCircularPatternAxis> for DesignCircularPatternAxisWire {
-    fn from(axis: DesignCircularPatternAxis) -> Self {
-        match axis {
-            DesignCircularPatternAxis::Inline {
-                origin,
-                origin_offset,
-                direction,
-                direction_offset,
-                entity_kind,
-                record_length,
-            } => Self::Inline {
-                origin,
-                origin_offset,
-                direction: [
-                    direction.as_raw().x,
-                    direction.as_raw().y,
-                    direction.as_raw().z,
-                ],
-                direction_offset,
-                entity_kind,
-                record_length,
-            },
-            DesignCircularPatternAxis::HistoricalEdge {
-                wrappers,
-                persistent_identity,
-                resolved,
-            } => Self::HistoricalEdge {
-                wrapper_record_indices: wrappers
-                    .iter()
-                    .map(|wrapper| wrapper.record_index)
-                    .collect(),
-                persistent_identities: vec![persistent_identity],
-                identity_offsets: wrappers
-                    .iter()
-                    .map(|wrapper| wrapper.identity_offset)
-                    .collect(),
-                resolved_origin: resolved.map(|axis| axis.origin),
-                resolved_direction: resolved.map(|axis| FiniteVector3::from(axis.direction)),
-            },
-        }
-    }
-}
-
 // resource-cap: MAX_RECTANGULAR_PATTERN_INSTANCES = 4
 pub const MAX_RECTANGULAR_PATTERN_INSTANCES: usize = 4_096;
 
@@ -632,26 +588,6 @@ impl DesignRectangularPatternDirection {
     }
 }
 
-#[derive(Serialize)]
-struct DesignRectangularPatternConstructionRef<'a> {
-    u_count: u32,
-    v_count: u32,
-    u_extent: f64,
-    v_extent: f64,
-    owner_record_indices: [u32; 4],
-    value_offsets: [u64; 4],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    instances: Option<&'a DesignRectangularPatternInstances>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    instance_search_cap: Option<RectangularPatternSearchCap>,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    directions: &'a [DesignRectangularPatternDirection],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    secondary_direction: Option<crate::records::identity::Located<[FiniteReal; 3]>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    distribution: Option<DesignRectangularPatternDistribution>,
-}
-
 impl Serialize for DesignRectangularPatternConstruction {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignRectangularPatternConstructionRef {
@@ -671,51 +607,40 @@ impl Serialize for DesignRectangularPatternConstruction {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct DesignRectangularPatternConstructionWire {
-    /// Positive U-direction instance count, including the seed.
-    pub u_count: u32,
-    /// Positive V-direction instance count, including the seed.
-    pub v_count: u32,
-    /// Signed U-direction distance in source centimetres.
-    pub u_extent: f64,
-    /// Signed V-direction distance in source centimetres.
-    pub v_extent: f64,
-    /// Parameter-owner records for U count, V count, U extent, and V extent.
-    pub owner_record_indices: [u32; 4],
-    /// Evaluated-value offsets parallel to `owner_record_indices`.
-    pub value_offsets: [u64; 4],
-    /// Exact serialized instance sequence when one pattern direction is active.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_instances"
-    )]
-    pub instances: Option<DesignRectangularPatternInstances>,
-    /// The local cap that stopped the instance search, so `instances` is absent.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_instance_search_cap"
-    )]
-    pub instance_search_cap: Option<RectangularPatternSearchCap>,
-    /// Direction records in U-then-V order; the payload can supply V.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub directions: Vec<DesignRectangularPatternDirection>,
-    /// V direction stored in the pattern payload.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_secondary_direction"
-    )]
-    pub secondary_direction: Option<crate::records::identity::Located<[FiniteReal; 3]>>,
-    /// Distribution bytes of the pattern payload.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_distribution"
-    )]
-    pub distribution: Option<DesignRectangularPatternDistribution>,
+crate::wire_forms::wire_forms! {
+    #[derive(Clone, Deserialize)]
+    pub struct DesignRectangularPatternConstructionWire;
+    #[derive(Serialize)]
+    struct DesignRectangularPatternConstructionRef<'a>;
+    {
+        /// Positive U-direction instance count, including the seed.
+        pub u_count: u32,
+        /// Positive V-direction instance count, including the seed.
+        pub v_count: u32,
+        /// Signed U-direction distance in source centimetres.
+        pub u_extent: f64,
+        /// Signed V-direction distance in source centimetres.
+        pub v_extent: f64,
+        /// Parameter-owner records for U count, V count, U extent, and V extent.
+        pub owner_record_indices: [u32; 4],
+        /// Evaluated-value offsets parallel to `owner_record_indices`.
+        pub value_offsets: [u64; 4],
+        /// Exact serialized instance sequence when one pattern direction is active.
+        #[serde(default, deserialize_with = "deserialize_instances", skip_serializing_if = "Option::is_none")]
+        pub instances: Option<DesignRectangularPatternInstances> => Option<&'a DesignRectangularPatternInstances>,
+        /// The local cap that stopped the instance search, so `instances` is absent.
+        #[serde(default, deserialize_with = "deserialize_instance_search_cap", skip_serializing_if = "Option::is_none")]
+        pub instance_search_cap: Option<RectangularPatternSearchCap>,
+        /// Direction records in U-then-V order; the payload can supply V.
+        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        pub directions: Vec<DesignRectangularPatternDirection> => &'a [DesignRectangularPatternDirection],
+        /// V direction stored in the pattern payload.
+        #[serde(default, deserialize_with = "deserialize_secondary_direction", skip_serializing_if = "Option::is_none")]
+        pub secondary_direction: Option<crate::records::identity::Located<[FiniteReal; 3]>>,
+        /// Distribution bytes of the pattern payload.
+        #[serde(default, deserialize_with = "deserialize_distribution", skip_serializing_if = "Option::is_none")]
+        pub distribution: Option<DesignRectangularPatternDistribution>,
+    }
 }
 
 impl TryFrom<DesignRectangularPatternConstructionWire> for DesignRectangularPatternConstruction {
@@ -985,23 +910,6 @@ impl Serialize for PatternTransformOffsets<'_> {
     }
 }
 
-#[derive(Serialize)]
-struct DesignComponentPatternOccurrencesRef<'a> {
-    component_guid: &'a DesignRelaxedGuidText,
-    seed_occurrence_guid: &'a DesignOccurrenceKey,
-    generated_occurrence_guids:
-        SliceColumn<'a, DesignPatternComponentInstance, &'a DesignOccurrenceKey>,
-}
-
-#[derive(Serialize)]
-struct DesignRectangularPatternInstancesRef<'a> {
-    record_indices: PatternRecordIndices<'a>,
-    transforms: PatternTransforms<'a>,
-    transform_offsets: PatternTransformOffsets<'a>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    component_occurrences: Option<DesignComponentPatternOccurrencesRef<'a>>,
-}
-
 impl Serialize for DesignRectangularPatternInstances {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let component_occurrences = match self {
@@ -1064,33 +972,39 @@ impl DesignRectangularPatternInstances {
     }
 }
 
-/// Serialized placements of one linearized rectangular-pattern instance run.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(super) struct DesignRectangularPatternInstancesWire {
-    /// Seed record followed by the generated-instance records in pattern order.
-    record_indices: Vec<u32>,
-    /// Row-major local-to-model placements parallel to `record_indices`.
-    transforms: Vec<SketchPlacementMatrix>,
-    /// Byte offsets of the first transform scalar parallel to `record_indices`.
-    transform_offsets: Vec<u64>,
-    /// Component occurrences carried by this run when the pattern repeats a component.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_component_occurrences"
-    )]
-    component_occurrences: Option<DesignComponentPatternOccurrencesWire>,
+crate::wire_forms::wire_forms! {
+    /// Serialized placements of one linearized rectangular-pattern instance run.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub(super) struct DesignRectangularPatternInstancesWire;
+    #[derive(Serialize)]
+    struct DesignRectangularPatternInstancesRef<'a>;
+    {
+        /// Seed record followed by the generated-instance records in pattern order.
+        record_indices: Vec<u32> => PatternRecordIndices<'a>,
+        /// Row-major local-to-model placements parallel to `record_indices`.
+        transforms: Vec<SketchPlacementMatrix> => PatternTransforms<'a>,
+        /// Byte offsets of the first transform scalar parallel to `record_indices`.
+        transform_offsets: Vec<u64> => PatternTransformOffsets<'a>,
+        /// Component occurrences carried by this run when the pattern repeats a component.
+        #[serde(default, deserialize_with = "deserialize_component_occurrences", skip_serializing_if = "Option::is_none")]
+        component_occurrences: Option<DesignComponentPatternOccurrencesWire> => Option<DesignComponentPatternOccurrencesRef<'a>>,
+    }
 }
 
-/// Component seed and generated occurrences carried by a rectangular pattern.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignComponentPatternOccurrencesWire {
-    /// Reusable local component definition shared by every occurrence.
-    component_guid: DesignRelaxedGuidText,
-    /// Existing seed occurrence.
-    seed_occurrence_guid: DesignOccurrenceKey,
-    /// Newly generated occurrences in pattern order after the seed.
-    generated_occurrence_guids: Vec<DesignOccurrenceKey>,
+crate::wire_forms::wire_forms! {
+    /// Component seed and generated occurrences carried by a rectangular pattern.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignComponentPatternOccurrencesWire;
+    #[derive(Serialize)]
+    struct DesignComponentPatternOccurrencesRef<'a>;
+    {
+        /// Reusable local component definition shared by every occurrence.
+        component_guid: DesignRelaxedGuidText => &'a DesignRelaxedGuidText,
+        /// Existing seed occurrence.
+        seed_occurrence_guid: DesignOccurrenceKey => &'a DesignOccurrenceKey,
+        /// Newly generated occurrences in pattern order after the seed.
+        generated_occurrence_guids: Vec<DesignOccurrenceKey> => SliceColumn<'a, DesignPatternComponentInstance, &'a DesignOccurrenceKey>,
+    }
 }
 
 impl TryFrom<DesignRectangularPatternInstancesWire> for DesignRectangularPatternInstances {
@@ -1140,36 +1054,6 @@ impl TryFrom<DesignRectangularPatternInstancesWire> for DesignRectangularPattern
                 )
                 .collect(),
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignRectangularPatternInstances> for DesignRectangularPatternInstancesWire {
-    fn from(instances: DesignRectangularPatternInstances) -> Self {
-        let record_indices = instances.frames().map(|row| row.record_index).collect();
-        let transforms = instances.frames().map(|row| row.transform.value).collect();
-        let transform_offsets = instances.frames().map(|row| row.transform.offset).collect();
-        let component_occurrences = match instances {
-            DesignRectangularPatternInstances::Bodies(_) => None,
-            DesignRectangularPatternInstances::Components {
-                component_guid,
-                seed,
-                generated,
-            } => Some(DesignComponentPatternOccurrencesWire {
-                component_guid,
-                seed_occurrence_guid: seed.occurrence_guid,
-                generated_occurrence_guids: generated
-                    .into_iter()
-                    .map(|row| row.occurrence_guid)
-                    .collect(),
-            }),
-        };
-        Self {
-            record_indices,
-            transforms,
-            transform_offsets,
-            component_occurrences,
-        }
     }
 }
 

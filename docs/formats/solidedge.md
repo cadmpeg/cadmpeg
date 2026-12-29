@@ -1329,6 +1329,21 @@ For parallel lines, the signed offset is measured along the source line's left
 normal. For concentric circles or arcs, the signed offset is the source radius
 minus the result radius.
 
+When every source identifier in a `CLSID_JOffsetCns2d` record names a
+`CLSID_JMTopologyProxy` carrying tag `0xC8 0x02 0x93 0x42 0x02`,
+`0xC8 0x02 0x93 0x43 0x02`, `0xC8 0x02 0x93 0x47 0x02` or
+`0xC8 0x04 0x93 0x49 0x02` at offset 16 (or 20 when flags bit `0x80000000` is
+set) and one unique embedded 2D line, circle or arc marker (`0x02 0xC0 0x13
+0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
+...` followed by centre `f64` pair, radius `f64`, direction byte `0`/`1`, and
+start/end angle `f64` pair), each destination sketch curve is stated as a
+derived entity. When every pair matches its destination curve within tolerance
+at zero offset, the derivation mode is `Project`. When every pair shares one
+non-zero signed offset along its projected source normal, the derivation mode
+is `Offset` with that signed distance. Mixed source kinds, conflicting
+derivations on one curve, conflicting offset signs and non-matching geometry
+stay unread or disagree.
+
 A `CLSID_JDim` profile member stores its dimension kind byte at offset 8, its
 linear orientation flags at offset 11, its radial-difference flag at offset 12,
 and its diameter form at offset 15:
@@ -2723,7 +2738,26 @@ group stores its pattern driver identifier 68 bytes after the name end:
 When the driver is a `CLSID_JProfile` holding a single `CLSID_JPattern2d`, the
 decoder reads the layout as in §8.1, verifies that the layout instance count
 equals the product of the group counts, and resolves the `m` seed identifiers
-as in §8.2. When the driver is a `CLSID_JMPattern3dCurve`, or when the counts disagree, the group stays
+as in §8.2.
+
+When the driver is a `CLSID_JMPattern3dCurve` carrying the counted function
+name `JMPattern3dCurveAssocFunc`, the object stores a `u32` instance count `n`
+at offset 36, a first station at offset 50 (three `f64` point coordinates in
+metres and three `f64` unit tangent components), and `n - 1` subsequent
+58-byte stations starting at offset 98 (`u16` tag `0x0022`, `f64` cumulative
+arc length in metres, three `f64` point coordinates, and three `f64` unit
+tangent components). Relative to the end of `JMPattern3dCurveAssocFunc`
+including its zero byte, reference triples `(0x10, 0x80000000, id)` store the
+drive-curve `CLSID_JMTopologyProxy` at +116, the `Double Value Object` count
+at +228, and the `Double Value Object` arc-length pitch in metres at +256.
+When `n >= 2`, the group counts equal `[n, 1]`, the scalar count agrees with
+`n`, the pitch is finite and positive, every subsequent station matches
+`k * pitch` with a unit tangent, and the drive-curve proxy yields at least one
+readable edge (§7.6), the decoder emits `PatternLayout::Path` with
+`Spacing::Pitch` and `orientation` unstated, preserves skipped occurrences
+from the group table, assigns copy-indexed instance links to result groups, and
+charges `feature.pattern-curve-assumed` for the unconfirmed orientation mode,
+anchor point, and secondary curve slots. When any check fails, the group stays
 unresolved with `feature.pattern-unread`. See DR-4525.
 
 The group can store the fast-pattern seed list (§8.1) after its function name.
@@ -3964,20 +3998,29 @@ terminal zero byte. After the name, these slots hold object identifiers:
 | ---: | --- |
 | 40 | source feature |
 | 68 | face topology proxy |
+| 96 | side `Double Value Object` |
 | 124 | distance dimension |
 
 The source must have class `CLSID_JMPart` or `CLSID_JMConstruction`.
 The face reference must have class `CLSID_JMTopologyProxy`. The distance
 reference must resolve to a finite dimension or scalar through the measure
-reader. A missing or invalid operand leaves the operation unresolved and
-charges `feature.construction-offset-unread`. The feature has unstated
-members when an operand is unresolved or the face selection is incomplete
-(§7.6). An incomplete face selection charges `feature.selection-unread`. The
-reader retains the source and proxy as a native selection. It reads the
-dimension in metres as the offset distance along the surface normals and
-the operation as a copy offset. This reading charges
-`feature.construction-offset-assumed`: the output closure remains unresolved,
-and so does face membership when the face selection is incomplete.
+reader. A missing or invalid source, face or distance operand leaves the
+operation unresolved and charges `feature.construction-offset-unread`. The
+feature has unstated members when one of these operands is unresolved or the
+face selection is incomplete (§7.6). An incomplete face selection charges
+`feature.selection-unread`. The reader retains the source and proxy as a native
+selection. It reads the dimension in metres as the offset distance and the
+operation as a copy offset.
+
+On the faces of a solid body, side `1` offsets against the outward normals and
+side `2` along them: a planar face moves by the distance, and a cylindrical
+face keeps its axis and changes its radius by the distance. A distance of zero
+copies the faces in place, and the side then has no effect. The decoder reads
+the sides of a construction surface in the same way. A missing or invalid side
+does not leave the operation unresolved: the decoder states the offset along
+the outward normals. Each offset charges `feature.construction-offset-assumed`,
+which names the assumed direction and the output closure, and also face
+membership when the face selection is incomplete.
 
 A construction object with the counted ASCII function name
 `JMExtrudedSurfaceAssocFunc` stores an extruded surface. These slots hold

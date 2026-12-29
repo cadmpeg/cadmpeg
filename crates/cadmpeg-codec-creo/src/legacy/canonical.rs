@@ -9,8 +9,8 @@
 use cadmpeg_ir::native::writer::{CanonicalArray, CanonicalObject, CanonicalWriter};
 
 use super::{
-    serialized_object_node_id, LegacyCode, NumericPayload, ObjectPayload, ObjectRecord, Real,
-    SerializedOffsetId, StringPayload, StringValue, ValueRecord,
+    serialized_object_node_id, LegacyCode, NumericPayload, ObjectPayload, Real, StringPayload,
+    StringValue, ValueRecord,
 };
 
 pub(crate) struct CanonicalRecord {
@@ -157,67 +157,22 @@ where
     K::Payload: CanonicalValue,
 {
     pub(crate) fn canonical(&self) -> Option<CanonicalRecord> {
-        canonical_record(
-            &self.id(),
-            &RecordFields {
-                attribute_id: self.attribute_id,
-                depth: self.depth,
-                name: &self.name,
-                offset: self.offset,
-                parent: self.parent,
-                scope_offset: self.scope_offset,
-            },
-            &self.payload,
-        )
+        let id = self.id().to_string();
+        let mut writer = CanonicalWriter::record(&id, 128 + id.len() + self.name.len());
+        let mut obj = writer.root();
+        obj.u64("attribute_id", u64::from(self.attribute_id));
+        obj.u64("depth", u64::from(self.depth));
+        obj.str("name", &self.name);
+        obj.u64("offset", u64::try_from(self.offset).ok()?);
+        match self.parent {
+            Some(parent) => obj.str_display("parent", serialized_object_node_id(parent)),
+            None => obj.null("parent"),
+        }
+        self.payload.write_member(&mut obj, "payload");
+        obj.u64("scope_offset", u64::try_from(self.scope_offset).ok()?);
+        let (text, depth) = writer.finish()?;
+        Some(CanonicalRecord { id, text, depth })
     }
-}
-
-impl ObjectRecord {
-    pub(crate) fn canonical(&self) -> Option<CanonicalRecord> {
-        canonical_record(
-            &self.id(),
-            &RecordFields {
-                attribute_id: self.attribute_id,
-                depth: self.depth,
-                name: &self.name,
-                offset: self.offset,
-                parent: self.parent,
-                scope_offset: self.scope_offset,
-            },
-            &self.payload,
-        )
-    }
-}
-
-struct RecordFields<'a> {
-    attribute_id: u32,
-    depth: u32,
-    name: &'a str,
-    offset: usize,
-    parent: Option<usize>,
-    scope_offset: usize,
-}
-
-fn canonical_record(
-    id: &SerializedOffsetId,
-    fields: &RecordFields<'_>,
-    payload: &impl CanonicalValue,
-) -> Option<CanonicalRecord> {
-    let id = id.to_string();
-    let mut writer = CanonicalWriter::record(&id, 128 + id.len() + fields.name.len());
-    let mut obj = writer.root();
-    obj.u64("attribute_id", u64::from(fields.attribute_id));
-    obj.u64("depth", u64::from(fields.depth));
-    obj.str("name", fields.name);
-    obj.u64("offset", u64::try_from(fields.offset).ok()?);
-    match fields.parent {
-        Some(parent) => obj.str_display("parent", serialized_object_node_id(parent)),
-        None => obj.null("parent"),
-    }
-    payload.write_member(&mut obj, "payload");
-    obj.u64("scope_offset", u64::try_from(fields.scope_offset).ok()?);
-    let (text, depth) = writer.finish()?;
-    Some(CanonicalRecord { id, text, depth })
 }
 
 #[cfg(test)]
