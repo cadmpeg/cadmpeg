@@ -231,17 +231,29 @@ impl<'a> Objects<'a> {
     }
 
     pub(in crate::design_v11) fn inherit(&mut self, base: &Self) {
+        fill_map(&mut self.hole_bodies, &base.hole_bodies);
+        fill_map(&mut self.hole_makers, &base.hole_makers);
+        fill_map(&mut self.hole_targets, &base.hole_targets);
+        fill_map(&mut self.hole_positions, &base.hole_positions);
+        fill_map(&mut self.hole_profiles, &base.hole_profiles);
+        fill_map(&mut self.plane_frames, &base.plane_frames);
+        fill_map(&mut self.helix_fits, &base.helix_fits);
+        fill_map(&mut self.patterns, &base.patterns);
+        fill_map(&mut self.split_lines, &base.split_lines);
+        fill_map(&mut self.lofts, &base.lofts);
+        fill_map(&mut self.sweep_paths, &base.sweep_paths);
+        for record in &base.joined_sweeps {
+            if !self.held.contains(record) {
+                self.joined_sweeps.insert(record.clone());
+            }
+        }
         for (record, base) in &base.body_moves {
             self.body_moves.entry(record.clone()).or_insert(*base);
         }
         for (record, base) in &base.face_moves {
             self.face_moves.entry(record.clone()).or_insert(*base);
         }
-        for (record, base) in &base.drafts {
-            self.drafts
-                .entry(record.clone())
-                .or_insert_with(|| base.clone());
-        }
+        fill_map(&mut self.drafts, &base.drafts);
         for (record, base) in &base.end_specs {
             match self.end_specs.get_mut(record) {
                 Some(own) => {
@@ -283,19 +295,77 @@ impl<'a> Objects<'a> {
     }
 
     pub(in crate::design_v11) fn restate(&mut self, other: &Self) {
-        self.body_moves.clone_from(&other.body_moves);
-        self.face_moves.clone_from(&other.face_moves);
-        self.drafts.clone_from(&other.drafts);
-        self.end_specs.clone_from(&other.end_specs);
-        self.operations.clone_from(&other.operations);
-        self.form_11_cuts.clone_from(&other.form_11_cuts);
-        self.lane_operations.clone_from(&other.lane_operations);
-        self.assumed_operations
-            .clone_from(&other.assumed_operations);
-        self.profiles.clone_from(&other.profiles);
-        self.combines.clone_from(&other.combines);
-        let inputs = &mut self.revolutions.inputs;
-        inputs.clone_from(&other.revolutions.inputs);
+        // Destructure completely so adding a field forces an explicit choice here.
+        let Self {
+            hole_bodies,
+            hole_makers,
+            hole_targets,
+            body_moves,
+            combines,
+            drafts,
+            face_moves,
+            hole_positions,
+            hole_profiles,
+            plane_frames,
+            helix_fits,
+            patterns,
+            end_specs,
+            operations,
+            lane_operations,
+            assumed_operations,
+            form_11_cuts,
+            // Cross-lane union of features present in any lane; used by `inherit`.
+            held: _,
+            // Per-configuration conflicts populated by `inherit` (read at `typed.rs:319`).
+            unread: _,
+            profiles,
+            revolutions:
+                RevolutionInputs {
+                    // Cross-lane unique profile-feature-to-object-id map (`axes.rs:580-614`).
+                    sources: _,
+                    inputs,
+                },
+            // Shared immutable references, identical across base and every configuration.
+            witnessed: _,
+            split_lines,
+            sweeps,
+            lofts,
+            sweep_paths,
+            joined_sweeps,
+        } = other;
+        self.hole_bodies.clone_from(hole_bodies);
+        self.hole_makers.clone_from(hole_makers);
+        self.hole_targets.clone_from(hole_targets);
+        self.body_moves.clone_from(body_moves);
+        self.combines.clone_from(combines);
+        self.drafts.clone_from(drafts);
+        self.face_moves.clone_from(face_moves);
+        self.hole_positions.clone_from(hole_positions);
+        self.hole_profiles.clone_from(hole_profiles);
+        self.plane_frames.clone_from(plane_frames);
+        self.helix_fits.clone_from(helix_fits);
+        self.patterns.clone_from(patterns);
+        self.end_specs.clone_from(end_specs);
+        self.operations.clone_from(operations);
+        self.lane_operations.clone_from(lane_operations);
+        self.assumed_operations.clone_from(assumed_operations);
+        self.form_11_cuts.clone_from(form_11_cuts);
+        self.profiles.clone_from(profiles);
+        self.revolutions.inputs.clone_from(inputs);
+        self.split_lines.clone_from(split_lines);
+        self.sweeps.clone_from(sweeps);
+        self.lofts.clone_from(lofts);
+        self.sweep_paths.clone_from(sweep_paths);
+        self.joined_sweeps.clone_from(joined_sweeps);
+    }
+}
+
+fn fill_map<K: Eq + std::hash::Hash + Clone, V: Clone>(
+    dst: &mut HashMap<K, V>,
+    src: &HashMap<K, V>,
+) {
+    for (key, value) in src {
+        dst.entry(key.clone()).or_insert_with(|| value.clone());
     }
 }
 
@@ -367,13 +437,27 @@ mod tests {
     fn restate_copies_body_moves_face_moves_and_drafts_from_active_configuration() {
         let exact = crate::resolved_features::profiles::ExactProfiles::default();
         let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+        let hole_feature = crate::test_support::records::history_feature(
+            "hole-1",
+            "Hole1",
+            "HoleWzd",
+            Some("moHoleFeature_c"),
+        );
         let mut base = empty_objects(&exact, &patterns);
+        base.held.insert("base-only".to_owned());
+        base.unread.insert("base-unread".to_owned());
+        base.revolutions.sources.insert("rev-1", 42);
         let mut active = empty_objects(&exact, &patterns);
         let one_mm = [
             Length::new(1.0).unwrap(),
             Length::new(0.0).unwrap(),
             Length::new(0.0).unwrap(),
         ];
+        active.hole_bodies.insert("hole-1".to_owned(), vec![7]);
+        active
+            .hole_makers
+            .insert("hole-1".to_owned(), vec!["boss-1".to_owned()]);
+        active.hole_targets.insert("hole-1".to_owned(), Vec::new());
         active.body_moves.insert("move-1".to_owned(), one_mm);
         active
             .face_moves
@@ -387,9 +471,72 @@ mod tests {
                 roles_assumed: false,
             },
         );
+        active
+            .hole_positions
+            .insert("hole-1".to_owned(), &hole_feature);
+        active
+            .hole_profiles
+            .insert("hole-1".to_owned(), &hole_feature);
+        active
+            .plane_frames
+            .insert("lane-0".to_owned(), std::collections::HashMap::new());
+        active.patterns.insert(
+            "pat-1".to_owned(),
+            crate::resolved_features::patterns::PatternOperands::default(),
+        );
+        active.operations.insert(
+            "op-1".to_owned(),
+            cadmpeg_ir::design::options::BooleanOp::Join,
+        );
+        active.lane_operations.insert(
+            "op-1".to_owned(),
+            cadmpeg_ir::design::options::BooleanOp::Cut,
+        );
+        active.assumed_operations.insert("op-1".to_owned());
+        active.form_11_cuts.insert("cut-1".to_owned());
+        active.profiles.insert("ext-1", "sk-1");
+        active
+            .split_lines
+            .insert("spl-1".to_owned(), Some("dir-1".to_owned()));
+        active.joined_sweeps.insert("sw-1".to_owned());
+        active.held.insert("active-only".to_owned());
+        active.unread.insert("active-unread".to_owned());
+        active.revolutions.sources.insert("rev-1", 99);
         base.restate(&active);
+        assert_eq!(base.hole_bodies.get("hole-1"), Some(&vec![7]));
+        assert_eq!(
+            base.hole_makers.get("hole-1"),
+            Some(&vec!["boss-1".to_owned()])
+        );
+        assert!(base.hole_targets.contains_key("hole-1"));
         assert_eq!(base.body_moves.get("move-1"), Some(&one_mm));
         assert!(base.face_moves.contains_key("face-1"));
         assert!(base.drafts.contains_key("draft-1"));
+        assert!(base.hole_positions.contains_key("hole-1"));
+        assert!(base.hole_profiles.contains_key("hole-1"));
+        assert!(base.plane_frames.contains_key("lane-0"));
+        assert!(base.patterns.contains_key("pat-1"));
+        assert_eq!(
+            base.operations.get("op-1"),
+            Some(&cadmpeg_ir::design::options::BooleanOp::Join)
+        );
+        assert_eq!(
+            base.lane_operations.get("op-1"),
+            Some(&cadmpeg_ir::design::options::BooleanOp::Cut)
+        );
+        assert!(base.assumed_operations.contains("op-1"));
+        assert!(base.form_11_cuts.contains("cut-1"));
+        assert_eq!(base.profiles.get("ext-1"), Some(&"sk-1"));
+        assert_eq!(
+            base.split_lines.get("spl-1"),
+            Some(&Some("dir-1".to_owned()))
+        );
+        assert!(base.joined_sweeps.contains("sw-1"));
+        // Cross-lane / per-config-only fields stay untouched by restate.
+        assert!(base.held.contains("base-only"));
+        assert!(!base.held.contains("active-only"));
+        assert!(base.unread.contains("base-unread"));
+        assert!(!base.unread.contains("active-unread"));
+        assert_eq!(base.revolutions.sources.get("rev-1"), Some(&42));
     }
 }

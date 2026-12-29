@@ -1017,7 +1017,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Shell => Some(dressup::shell(reader)),
         OperationFamily::Hole => Some(hole::hole(reader)),
         OperationFamily::Thread
-            if reader.record.input_class.as_deref() == Some("moSweepThread_c") =>
+            if reader.record.input_class.as_deref() == Some(super::swept::MODELED_THREAD_CLASS) =>
         {
             Some(thread::modeled_thread(reader))
         }
