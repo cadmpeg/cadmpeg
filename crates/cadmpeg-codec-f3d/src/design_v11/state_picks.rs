@@ -1264,23 +1264,13 @@ impl ExpectedKind {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
+#[wire(repr = usize, start = 0, method = index)]
 enum EntityKind {
     Body,
     Face,
     Edge,
     Vertex,
-}
-
-impl EntityKind {
-    const fn index(self) -> usize {
-        match self {
-            Self::Body => 0,
-            Self::Face => 1,
-            Self::Edge => 2,
-            Self::Vertex => 3,
-        }
-    }
 }
 
 fn extrude_point_limits(scope: &DesignParameterScope) -> impl Iterator<Item = &DesignDatumInput> {
