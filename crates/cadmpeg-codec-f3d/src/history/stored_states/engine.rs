@@ -596,7 +596,7 @@ impl F3dIncrementalDecoder {
     pub(super) fn execute_asm_wave(
         &mut self,
         ctx: &DecodeContext<'_>,
-        wave_changes: Vec<Vec<AsmSlotChange>>,
+        wave_changes: &[Arc<[AsmSlotChange]>],
         source: &UnitSource<'_, '_>,
         workers: usize,
     ) -> Result<WaveExecutionOutput, AsmStepError> {
@@ -606,9 +606,9 @@ impl F3dIncrementalDecoder {
             )));
         };
         let inputs: Vec<WaveStepInput<'_>> = wave_changes
-            .into_iter()
+            .iter()
             .map(|changes| WaveStepInput {
-                changes,
+                changes: changes.to_vec(),
                 bulletin_duplicates: Vec::new(),
                 bytes: source.bytes,
                 header: Some(source.header),
@@ -634,14 +634,14 @@ impl F3dIncrementalDecoder {
     pub(super) fn execute_asm_wave_detached(
         asm: &mut AsmIncrementalEngine,
         ctx_checkpoint: &DecodeCheckpoint,
-        wave_changes: Vec<Vec<AsmSlotChange>>,
+        wave_changes: &[Arc<[AsmSlotChange]>],
         source: &UnitSource<'_, '_>,
         workers: usize,
     ) -> Result<WaveExecutionOutput, AsmStepError> {
         let inputs: Vec<WaveStepInput<'_>> = wave_changes
-            .into_iter()
+            .iter()
             .map(|changes| WaveStepInput {
-                changes,
+                changes: changes.to_vec(),
                 bulletin_duplicates: Vec::new(),
                 bytes: source.bytes,
                 header: Some(source.header),
@@ -861,17 +861,17 @@ pub(super) fn build_wave_delta_slot_changes(
     step_pairs: &[Vec<(i64, Option<i64>)>],
     archive: StateArchive<'_>,
     workers: usize,
-) -> Vec<Vec<AsmSlotChange>> {
+) -> Vec<Arc<[AsmSlotChange]>> {
     if step_pairs.len() == 1 {
-        return vec![build_slot_changes_from_pairs(
+        return vec![Arc::from(build_slot_changes_from_pairs(
             &step_pairs[0],
             archive,
             workers,
-        )];
+        ))];
     }
     let total: usize = step_pairs.iter().map(Vec::len).sum();
     if total == 0 {
-        return step_pairs.iter().map(|_| Vec::new()).collect();
+        return step_pairs.iter().map(|_| Arc::from([])).collect();
     }
     let mut index_by_pair: FastMap<(i64, Option<i64>), usize> = FastMap::default();
     index_by_pair.reserve(total);
@@ -893,10 +893,11 @@ pub(super) fn build_wave_delta_slot_changes(
     step_indices
         .into_iter()
         .map(|indices| {
-            indices
+            let changes: Vec<AsmSlotChange> = indices
                 .into_iter()
                 .map(|i| materialized[i].clone())
-                .collect()
+                .collect();
+            Arc::from(changes)
         })
         .collect()
 }

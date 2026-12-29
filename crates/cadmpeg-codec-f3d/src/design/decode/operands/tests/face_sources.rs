@@ -111,3 +111,39 @@ fn face_source_identity_uses_registration_and_segment_instead_of_class_literals(
     );
     assert!(!matches(&types, source, "256"));
 }
+
+#[test]
+fn indexed_operand_headers_keeps_the_later_record_and_drops_an_id_with_no_stream() {
+    use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+    use cadmpeg_f3d_native::records::references::DesignClassTag;
+
+    use crate::design::decode::operands::face_sources::indexed_operand_headers;
+
+    let class_tag = DesignClassTag::try_from("320".to_owned()).unwrap();
+    let headers = [
+        DesignRecordHeader {
+            id: "Bulk:one".to_owned(),
+            record_index: 7,
+            class_tag: class_tag.clone(),
+            byte_offset: 10,
+        },
+        DesignRecordHeader {
+            id: "Bulk:two".to_owned(),
+            record_index: 7,
+            class_tag: class_tag.clone(),
+            byte_offset: 20,
+        },
+        DesignRecordHeader {
+            id: "nostream".to_owned(),
+            record_index: 3,
+            class_tag,
+            byte_offset: 30,
+        },
+    ];
+    let index = indexed_operand_headers(&headers);
+    assert_eq!(index.len(), 1);
+    assert_eq!(
+        index.get(&("Bulk", 7)).map(|header| header.byte_offset),
+        Some(20)
+    );
+}

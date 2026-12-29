@@ -142,3 +142,34 @@ fn a_primitive_collider_has_a_capsule_axis_and_a_rigid_box_placement() {
     assert!(findings[0].0.ends_with("#capsule"), "{findings:?}");
     assert!(findings[1].0.ends_with("#cuboid"), "{findings:?}");
 }
+
+#[test]
+fn material_data_cites_its_own_sources_over_a_rising_thickness_range() {
+    use cadmpeg_core::json;
+    use cadmpeg_core::serde_erase::json;
+
+    let found = |sources: serde_json::Value, thickness: [f64; 2]| {
+        let mut ir = unit_cube().expect("valid unit cube fixture");
+        let material = json!({
+            "id": "test:model:material#0", "name": "Steel",
+            "data": {
+                "designation": "S235", "family": "metal",
+                "other_designations": [], "similar_to": [], "sources": sources,
+                "properties": [{
+                    "value": {"kind": "yield_strength", "pressure": 235.0e6},
+                    "conditions": {"thickness": thickness},
+                    "basis": "minimum", "source": "standard",
+                }],
+            },
+        });
+        ir.model.physical_materials = vec![json::from_value(material).unwrap()];
+        referential_findings(&ir)
+            .iter()
+            .any(|finding| finding.rule.as_str() == "physics.material-data-invalid")
+    };
+    let source = json!({"key": "standard"});
+    assert!(!found(json!([source]), [3.0, 16.0]));
+    assert!(found(json!([source]), [16.0, 3.0]));
+    assert!(found(json!([]), [3.0, 16.0]));
+    assert!(found(json!([source, source]), [3.0, 16.0]));
+}

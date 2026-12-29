@@ -17,10 +17,14 @@ fn occurrence<'a>(ir: &'a CadIr, guid: &str) -> &'a OccurrenceId {
     id
 }
 
-fn check(bytes: &'static [u8], expected: &[(&str, f64)]) {
+/// Checks that the root holds each occurrence at the x offset in millimetres
+/// that Fusion shows, that it exists at the marker, that `rolled_back` other
+/// occurrences do not, and that the box of `A` is the one current body.
+fn check(bytes: &'static [u8], expected: &[(&str, f64)], rolled_back: usize) {
     let result = super::corpus_decode(bytes);
     let ir = result.ir();
     let absent = ir.rolled_back_occurrences();
+    assert_eq!(absent.len(), rolled_back);
     for (guid, x) in expected {
         let id = occurrence(ir, guid);
         let chain = cadmpeg_test_support::assembly::chain(ir, id).expect("an owner");
@@ -44,6 +48,7 @@ fn a_rolled_back_cut_and_paste_leaves_its_occurrence_in_the_root() {
             ("86c1b5c0-e6c5-4824-9f08-e57fc4ed5ccb", 0.0),
             ("d9ceb707-abe5-4b91-8b3e-43cd9d19e499", 100.0),
         ],
+        0,
     );
 }
 
@@ -52,5 +57,6 @@ fn an_occurrence_stays_in_the_root_where_its_target_component_is_rolled_back() {
     check(
         include_bytes!("../../../../corpus/f3d/component_and_cut_paste_rolled_back.f3d"),
         &[("c30f00c0-1ec9-4a9d-b4e8-da1bb25e54c8", 0.0)],
+        1,
     );
 }
