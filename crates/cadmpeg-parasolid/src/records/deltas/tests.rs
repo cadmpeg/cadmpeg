@@ -720,5 +720,12 @@ fn header_unestablished_base_matches_full_deltas_read() {
             .unestablished_base()
     );
     assert!(DeltasRecords::header_unestablished_base(&wrong_base).is_some());
+    let parsed = crate::stream::read(&wrong_base, crate::stream::TransmitForm::Transmit)
+        .expect("complete wrong-base header frames");
+    let truncated = &wrong_base[..parsed.schema_end];
+    assert_eq!(
+        DeltasRecords::header_unestablished_base(truncated).map(|base| base.base),
+        Some(12006)
+    );
     assert_eq!(DeltasRecords::header_unestablished_base(b"bad"), None);
 }

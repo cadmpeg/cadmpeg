@@ -472,7 +472,9 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
                             scan,
                             std::slice::from_ref(&scope),
                             std::slice::from_ref(&group),
-                            std::slice::from_ref(&header),
+                            &crate::design::decode::operands::face_sources::indexed_operand_headers(
+                                std::slice::from_ref(&header),
+                            ),
                             std::slice::from_ref(&extrusion),
                         )
                         .unwrap();
@@ -556,7 +558,9 @@ fn a_selection_of_sketch_curves_does_not_borrow_a_later_face_recipe() {
                     scan,
                     std::slice::from_ref(&scope),
                     std::slice::from_ref(&group),
-                    std::slice::from_ref(&header),
+                    &crate::design::decode::operands::face_sources::indexed_operand_headers(
+                        std::slice::from_ref(&header),
+                    ),
                     std::slice::from_ref(&recipe),
                     &[],
                 )

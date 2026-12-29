@@ -25,7 +25,7 @@ pub(super) mod fset_indices;
 use self::fset::FeatureFsetReferenceGroup;
 pub(super) mod holes;
 mod named_interval;
-use named_interval::{bit_identical_point_groups, name_intervals, point_name, point_scalars};
+use named_interval::{bit_identical_point_groups, name_intervals, named_point, point_name};
 pub(super) mod named_target;
 pub(super) mod pattern;
 pub(super) mod payload_name;
@@ -475,28 +475,55 @@ pub(super) struct FeatureInputBlock {
 
 pub(super) struct OperationStores<'a>(BTreeMap<&'a str, OperationStore<'a>>);
 
-#[derive(Clone, Copy)]
-enum OperationStore<'a> {
-    Unnamed,
-    Unique(&'a str),
-    Ambiguous,
+#[derive(Clone, Copy, Default)]
+enum Unique<T> {
+    #[default]
+    None,
+    One(T),
+    Many,
+}
+
+impl<T: Copy + Eq> Unique<T> {
+    fn push(&mut self, value: T) {
+        *self = match *self {
+            Self::None => Self::One(value),
+            Self::One(existing) if existing == value => Self::One(existing),
+            Self::One(_) | Self::Many => Self::Many,
+        };
+    }
+
+    fn one(self) -> Option<T> {
+        match self {
+            Self::One(value) => Some(value),
+            Self::None | Self::Many => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct OperationStore<'a> {
+    store: Unique<&'a str>,
+    section: Unique<u32>,
 }
 
 impl<'a> OperationStores<'a> {
-    pub(super) fn new(inputs: &'a [FeatureInputBlock]) -> Self {
-        let mut stores = BTreeMap::new();
+    pub(super) fn new(
+        inputs: &'a [FeatureInputBlock],
+        blocks: &[crate::native::om::DataBlock],
+    ) -> Self {
+        let sections = blocks
+            .iter()
+            .map(|block| (block.id.as_str(), block.section_ordinal))
+            .collect::<BTreeMap<_, _>>();
+        let mut stores = BTreeMap::<&'a str, OperationStore<'a>>::new();
         for input in inputs {
-            let store = stores
-                .entry(input.operation_label.as_str())
-                .or_insert(OperationStore::Unnamed);
-            let Some(candidate) = crate::container::OffsetBlockId::store(&input.data_block) else {
-                continue;
-            };
-            *store = match *store {
-                OperationStore::Unnamed => OperationStore::Unique(candidate),
-                OperationStore::Unique(existing) if existing == candidate => *store,
-                OperationStore::Unique(_) | OperationStore::Ambiguous => OperationStore::Ambiguous,
-            };
+            let entry = stores.entry(input.operation_label.as_str()).or_default();
+            if let Some(store) = crate::container::OffsetBlockId::store(&input.data_block) {
+                entry.store.push(store);
+            }
+            if let Some(&section) = sections.get(input.data_block.as_str()) {
+                entry.section.push(section);
+            }
         }
         Self(stores)
     }
@@ -505,11 +532,18 @@ impl<'a> OperationStores<'a> {
         self.0.contains_key(operation)
     }
 
+    fn has_section_inputs(&self, operation: &str) -> bool {
+        self.0
+            .get(operation)
+            .is_some_and(|entry| !matches!(entry.section, Unique::None))
+    }
+
     fn unique(&self, operation: &str) -> Option<&'a str> {
-        match self.0.get(operation)? {
-            OperationStore::Unique(store) => Some(store),
-            OperationStore::Unnamed | OperationStore::Ambiguous => None,
-        }
+        self.0.get(operation)?.store.one()
+    }
+
+    fn unique_section(&self, operation: &str) -> Option<u32> {
+        self.0.get(operation)?.section.one()
     }
 }
 
@@ -1348,7 +1382,6 @@ impl Serialize for FeaturePayloadScalarPair {
 
 /// One exactly framed signed Q1.55 pair in a reconstructed datum-CSYS payload.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "pair_wire::FeatureDatumCsysPayloadFixedPairWire")]
 pub(super) struct FeatureDatumCsysPayloadFixedPair {
     /// Globally unique fixed-pair identity.
     pub(super) id: String,
@@ -1359,8 +1392,10 @@ pub(super) struct FeatureDatumCsysPayloadFixedPair {
     /// Zero-based frame order within the payload.
     ordinal: u32,
     /// Ordered dimensionless Q1.55 values.
+    #[serde(flatten, deserialize_with = "crate::om::fixed::pair_wire::deserialize")]
     values: [Q155; 2],
     /// Closed pair framing and checked payload position.
+    #[serde(flatten)]
     position: PairPosition<DatumPairForm>,
     /// Absolute source offset of the discriminator.
     source_offset: u64,
@@ -2032,7 +2067,6 @@ pub(in crate::native) enum FeaturePatternKind {
 
 /// One exactly framed scaled shifted-binary64 pair in a reconstructed sketch payload.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "pair_wire::FeatureSketchPayloadFixedPairWire")]
 pub(super) struct FeatureSketchPayloadFixedPair {
     /// Globally unique fixed-pair identity.
     pub(super) id: String,
@@ -2043,8 +2077,13 @@ pub(super) struct FeatureSketchPayloadFixedPair {
     /// Zero-based frame order within the payload.
     pub(super) ordinal: u32,
     /// Ordered values reconstructed from the `30` shifted-binary64 atoms and scaled by `1/4`.
+    #[serde(
+        flatten,
+        deserialize_with = "crate::om::sketch_scalar::pair_wire::deserialize"
+    )]
     values: [SketchScaledAtom; 2],
     /// Closed pair framing and checked payload position.
+    #[serde(flatten)]
     position: PairPosition<SketchPairForm>,
     /// Absolute source offset of the discriminator.
     pub(super) source_offset: u64,
@@ -2054,7 +2093,6 @@ pub(super) struct FeatureSketchPayloadFixedPair {
 
 /// One exactly framed mixed scaled shifted-binary64/binary32 pair in a reconstructed sketch payload.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "pair_wire::FeatureSketchPayloadMixedPairWire")]
 pub(super) struct FeatureSketchPayloadMixedPair {
     /// Globally unique mixed-pair identity.
     pub(super) id: String,
@@ -2065,8 +2103,10 @@ pub(super) struct FeatureSketchPayloadMixedPair {
     /// Zero-based frame order within the payload.
     pub(super) ordinal: u32,
     /// Exact scaled binary64 and binary32 atoms.
+    #[serde(flatten)]
     scalars: SketchMixedScalars,
     /// Closed pair framing and checked payload position.
+    #[serde(flatten)]
     position: PairPosition<MixedPairForm>,
     /// Absolute source offset of the discriminator.
     pub(super) source_offset: u64,
@@ -3703,12 +3743,14 @@ pub(super) fn canonical_feature_history_links(mut links: Vec<SegmentOmLink>) -> 
 fn operation_header_block_identities(
     container: &Container,
 ) -> Result<BTreeMap<u32, Option<String>>, CodecError> {
+    let stores = construction_records::OffsetStoreLengths::new(&container.indexed_om_sections());
     let mut identities = BTreeMap::<u32, Option<String>>::new();
     for block in data_blocks(container)? {
-        if block.role == DataBlockRole::Column {
-            cadmpeg_core::decode::insert_unique_with(&mut identities, block.block_ordinal, || {
-                block.stable_identity
-            });
+        if block.role == DataBlockRole::Column
+            && stores.unique_store(&[block.block_ordinal])
+                == usize::try_from(block.section_ordinal).ok()
+        {
+            identities.insert(block.block_ordinal, block.stable_identity);
         }
     }
     Ok(identities)
@@ -3930,12 +3972,17 @@ pub(super) struct FeatureEdgePick {
     pub(super) number: u32,
 }
 
-/// The edges that each feature operation picks, by the id of its label.
-pub(super) fn feature_operation_edge_picks(
+/// Gives `visit` the bytes of each feature-history section, its operations by
+/// header offset and payload, and the ids of their labels.
+fn visit_feature_history_operations(
     container: &Container,
-) -> Result<BTreeMap<String, Vec<FeatureEdgePick>>, cadmpeg_core::CodecError> {
+    mut visit: impl FnMut(
+        &[u8],
+        &[(usize, crate::om::operation_record::OperationPayload<'_>)],
+        &[String],
+    ),
+) -> Result<(), cadmpeg_core::CodecError> {
     let sections = container.om_sections()?;
-    let mut picks = BTreeMap::new();
     for history in feature_history_sections(container, &sections, None)? {
         let (entry, section) = &sections[history.position];
         let bytes = entry
@@ -3960,7 +4007,18 @@ pub(super) fn feature_operation_edge_picks(
                 format_feature_history_id("operation-label", &section_key, *ordinal, None)
             })
             .collect::<Vec<_>>();
-        let edges = crate::om::edge_picks::picked_edges(bytes, &operations);
+        visit(bytes, &operations, &labels);
+    }
+    Ok(())
+}
+
+/// The edges that each feature operation picks, by the id of its label.
+pub(super) fn feature_operation_edge_picks(
+    container: &Container,
+) -> Result<BTreeMap<String, Vec<FeatureEdgePick>>, cadmpeg_core::CodecError> {
+    let mut picks = BTreeMap::new();
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let edges = crate::om::edge_picks::picked_edges(bytes, operations);
         for (label, edges) in labels.iter().zip(edges) {
             let Some(edges) = edges else {
                 continue;
@@ -3976,8 +4034,128 @@ pub(super) fn feature_operation_edge_picks(
                 .collect();
             picks.insert(label.clone(), edges);
         }
-    }
+    })?;
     Ok(picks)
+}
+
+/// The label of the `DATUM_CSYS` on which each sketch lies, by the id of the
+/// label of the sketch.
+pub(super) fn feature_sketch_frames(
+    container: &Container,
+) -> Result<BTreeMap<String, String>, cadmpeg_core::CodecError> {
+    let mut frames = BTreeMap::new();
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let stated = crate::om::sketch_frames::sketch_frames(bytes, operations);
+        for (label, frame) in labels.iter().zip(stated) {
+            if let Some(frame) = frame {
+                frames.insert(label.clone(), labels[frame].clone());
+            }
+        }
+    })?;
+    Ok(frames)
+}
+
+/// A body of a feature-history section: the number of the section and that of
+/// the name record of the body.
+pub(super) type HistoryBody = (usize, usize);
+
+/// The bodies that a feature operation combines and writes.
+pub(super) struct FeatureBodies {
+    /// The targets and the tools. `None` where they do not read.
+    pub(super) combined: Option<[Vec<HistoryBody>; 2]>,
+    pub(super) written: Vec<HistoryBody>,
+}
+
+/// The bodies of each feature operation, by the id of its label.
+pub(super) fn feature_operation_bodies(
+    container: &Container,
+) -> Result<BTreeMap<String, FeatureBodies>, cadmpeg_core::CodecError> {
+    let mut bodies = BTreeMap::new();
+    let mut section = 0;
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let named = |numbers: Vec<usize>| {
+            numbers
+                .into_iter()
+                .map(|number| (section, number))
+                .collect::<Vec<_>>()
+        };
+        let stated = crate::om::boolean_bodies::operation_bodies(bytes, operations);
+        for (label, stated) in labels.iter().zip(stated) {
+            let bodies_of = FeatureBodies {
+                combined: stated
+                    .combined
+                    .map(|combined| [named(combined.targets), named(combined.tools)]),
+                written: named(stated.written.into_iter().collect()),
+            };
+            bodies.insert(label.clone(), bodies_of);
+        }
+        section += 1;
+    })?;
+    Ok(bodies)
+}
+
+/// What a `Pattern Feature` operation repeats, by the ids of operation labels.
+pub(super) struct FeaturePatternMembers {
+    pub(super) seeds: Vec<String>,
+    pub(super) copies: Option<FeaturePatternCopies>,
+}
+
+/// The operations of the seeds and of the instances of a pattern.
+pub(super) struct FeaturePatternCopies {
+    /// The seeds and the operations that they own.
+    pub(super) originals: Vec<String>,
+    pub(super) members: Vec<FeaturePatternMember>,
+}
+
+pub(super) struct FeaturePatternMember {
+    /// The place in the grid of the pattern, from 0 in each direction.
+    pub(super) place: [u32; 2],
+    /// The `Instance Feature` operations of the instance.
+    pub(super) instances: Vec<String>,
+    /// The operations that these own.
+    pub(super) copies: Vec<String>,
+}
+
+/// The seeds and members of each `Pattern Feature`, by the id of its label.
+pub(super) fn feature_pattern_members(
+    container: &Container,
+) -> Result<BTreeMap<String, FeaturePatternMembers>, cadmpeg_core::CodecError> {
+    let mut patterns = BTreeMap::new();
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let ids = |operations: BTreeSet<usize>| {
+            operations
+                .into_iter()
+                .map(|operation| labels[operation].clone())
+                .collect::<Vec<_>>()
+        };
+        let members = crate::om::pattern_members::pattern_members(bytes, operations);
+        for (label, members) in labels.iter().zip(members) {
+            let Some(members) = members else {
+                continue;
+            };
+            let copies = members.copies.map(|copies| FeaturePatternCopies {
+                originals: ids(copies.originals),
+                members: copies
+                    .members
+                    .into_iter()
+                    .map(|member| FeaturePatternMember {
+                        place: member.place,
+                        instances: ids(member.instances),
+                        copies: ids(member.copies),
+                    })
+                    .collect(),
+            });
+            let seeds = members.seeds.into_iter().map(|seed| labels[seed].clone());
+            patterns.insert(
+                label.clone(),
+                FeaturePatternMembers {
+                    seeds: seeds.collect(),
+                    copies,
+                },
+            );
+        }
+    })?;
+    Ok(patterns)
 }
 
 pub(super) fn feature_boolean_operations(
@@ -4680,12 +4858,11 @@ pub(super) fn feature_operation_terminal_frames(
                 .and_then(|offset| u64::try_from(offset).ok())
                 .and_then(|offset| entry_offset.checked_add(offset))
                 .and_then(|offset| {
-                    let mut matches = common_frames.iter().filter(|common| {
+                    crate::om::unique_candidate(common_frames.iter().filter(|common| {
                         common.operation_record == operation_record
                             && common.frame.offset() == offset
-                    });
-                    let common = matches.next()?;
-                    matches.next().is_none().then_some(common.id.as_str())
+                    }))
+                    .map(|common| common.id.as_str())
                 });
             let Some(offset) = u64::try_from(decoded.frame.offset())
                 .ok()
@@ -4728,50 +4905,42 @@ pub(super) fn feature_operation_state_journal_uses(
     terminal_frames: &[FeatureOperationTerminalFrame],
     journal_groups: &[OmOperationStateJournalGroup],
 ) -> Vec<FeatureOperationStateJournalUse> {
+    let records_by_id = records
+        .iter()
+        .map(|record| (record.id.as_str(), record))
+        .collect::<BTreeMap<_, _>>();
+    let labels_by_id = labels
+        .iter()
+        .map(|label| (label.id.as_str(), label))
+        .collect::<BTreeMap<_, _>>();
+    let mut journal_rows = BTreeMap::new();
+    for group in journal_groups {
+        for (row_ordinal, row) in group.frame.rows().iter().enumerate() {
+            let Ok(row_ordinal) = u32::try_from(row_ordinal) else {
+                continue;
+            };
+            cadmpeg_core::decode::insert_unique(
+                &mut journal_rows,
+                (group.section_link.as_str(), row.ordinal().value()),
+                (group, row_ordinal, row),
+            );
+        }
+    }
     let mut uses = Vec::new();
     for frame in terminal_frames {
-        let Some(label) = records
-            .iter()
-            .rev()
-            .filter(|record| record.id == frame.operation_record)
-            .find_map(|record| {
-                labels
-                    .iter()
-                    .rev()
-                    .find(|label| label.id == record.operation_label)
-            })
+        let Some(label) = records_by_id
+            .get(frame.operation_record.as_str())
+            .and_then(|record| labels_by_id.get(record.operation_label.as_str()).copied())
         else {
             continue;
         };
-        let mut matching_row = None;
-        let mut ambiguous = false;
-        for group in journal_groups
-            .iter()
-            .filter(|group| group.section_link == label.section_link)
-        {
-            for (row_ordinal, row) in group.frame.rows().iter().enumerate() {
-                let Some(row_ordinal) = u32::try_from(row_ordinal).ok() else {
-                    continue;
-                };
-                if row.ordinal().value() != frame.frame.suffix().local_ordinal() {
-                    continue;
-                }
-                if matching_row.is_some() {
-                    ambiguous = true;
-                    break;
-                }
-                matching_row = Some((group, row_ordinal, row));
-            }
-            if ambiguous {
-                break;
-            }
-        }
-        if ambiguous {
-            continue;
-        }
-        let Some((group, journal_row_ordinal, row)) = matching_row else {
+        let Some(Some((group, journal_row_ordinal, row))) = journal_rows.get(&(
+            label.section_link.as_str(),
+            frame.frame.suffix().local_ordinal(),
+        )) else {
             continue;
         };
+        let journal_row_ordinal = *journal_row_ordinal;
         let operation_key = frame
             .operation_record
             .strip_prefix("nx:feature-history:operation-record#")
@@ -4915,7 +5084,7 @@ pub(super) fn segment_body_references<'a>(
         .iter()
         .map(|use_| use_.feature_body_reference.as_str())
         .collect::<BTreeSet<_>>();
-    let offset_store_operations = feature_input_store_operations(inputs, data_blocks);
+    let offset_store_operations = OperationStores::new(inputs, data_blocks);
     let bridged_segment_references = segment_uses
         .iter()
         .map(|use_| use_.feature_body_reference.as_str())
@@ -4925,7 +5094,8 @@ pub(super) fn segment_body_references<'a>(
         .filter(|(_, reference)| {
             bridged_segment_references.contains(reference.id.as_str())
                 || (!offset_store_references.contains(reference.id.as_str())
-                    && !offset_store_operations.contains(reference.operation_label.as_str()))
+                    && !offset_store_operations
+                        .has_section_inputs(reference.operation_label.as_str()))
         })
         .collect()
 }
@@ -4977,12 +5147,10 @@ fn unique_offset_store_body_frame<'a>(
     data_block_use: &FeatureBodyDataBlockUse,
     object_frames: &'a [DataBlockObjectFrame],
 ) -> Option<&'a DataBlockObjectFrame> {
-    let mut matches = object_frames.iter().filter(|frame| {
+    crate::om::unique_candidate(object_frames.iter().filter(|frame| {
         frame.data_block == data_block_use.data_block
             && frame.object.atom.value() == reference.body.value()
-    });
-    let frame = matches.next()?;
-    matches.next().is_none().then_some(frame)
+    }))
 }
 
 pub(super) fn feature_body_segment_uses(
@@ -4999,8 +5167,7 @@ pub(super) fn feature_body_segment_uses(
             .iter()
             .map(|use_| (use_.feature_body_reference.as_str(), use_)),
     );
-    let offset_store_operations = feature_input_store_operations(inputs, blocks);
-    let store_sections = feature_input_store_sections(inputs, blocks);
+    let offset_store_operations = OperationStores::new(inputs, blocks);
 
     let mut output = Vec::new();
     for reference in references {
@@ -5011,16 +5178,16 @@ pub(super) fn feature_body_segment_uses(
             continue;
         }
         let offset_store_use = offset_store_uses.get(reference.id.as_str());
-        if offset_store_operations.contains(reference.operation_label.as_str())
+        if offset_store_operations.has_section_inputs(reference.operation_label.as_str())
             && offset_store_use.is_none()
         {
             continue;
         }
         let binding = if let Some(data_block_use) = offset_store_use {
             let Some(data_block_use) = data_block_use.filter(|_| {
-                store_sections
-                    .get(reference.operation_label.as_str())
-                    .is_some_and(|sections| sections.len() == 1)
+                offset_store_operations
+                    .unique_section(reference.operation_label.as_str())
+                    .is_some()
             }) else {
                 continue;
             };
@@ -5054,38 +5221,6 @@ pub(super) fn feature_body_segment_uses(
     output
 }
 
-pub(super) fn feature_input_store_operations(
-    inputs: &[FeatureInputBlock],
-    blocks: &[crate::native::om::DataBlock],
-) -> BTreeSet<String> {
-    feature_input_store_sections(inputs, blocks)
-        .into_iter()
-        .filter(|(_, sections)| !sections.is_empty())
-        .map(|(label, _)| label)
-        .collect()
-}
-
-fn feature_input_store_sections(
-    inputs: &[FeatureInputBlock],
-    blocks: &[crate::native::om::DataBlock],
-) -> BTreeMap<String, BTreeSet<u32>> {
-    let blocks_by_id = blocks
-        .iter()
-        .map(|block| (block.id.as_str(), block))
-        .collect::<BTreeMap<_, _>>();
-    let mut sections_by_operation = BTreeMap::<String, BTreeSet<u32>>::new();
-    for input in inputs {
-        let Some(block) = blocks_by_id.get(input.data_block.as_str()) else {
-            continue;
-        };
-        sections_by_operation
-            .entry(input.operation_label.clone())
-            .or_default()
-            .insert(block.section_ordinal);
-    }
-    sections_by_operation
-}
-
 pub(super) fn feature_body_data_block_uses(
     references: &[FeatureBodyReference],
     inputs: &[FeatureInputBlock],
@@ -5096,34 +5231,21 @@ pub(super) fn feature_body_data_block_uses(
     if unique.is_empty() {
         return uses;
     }
-    let mut section_by_id = BTreeMap::new();
     let mut by_ordinal = BTreeMap::new();
     for block in blocks {
-        section_by_id.insert(&block.id, block.section_ordinal);
         cadmpeg_core::decode::insert_unique(
             &mut by_ordinal,
             (block.section_ordinal, block.block_ordinal),
             block,
         );
     }
-    let mut sections = BTreeMap::new();
-    for input in inputs {
-        let Some(&section) = section_by_id.get(&input.data_block) else {
-            continue;
-        };
-        let slot = sections
-            .entry(input.operation_label.as_str())
-            .or_insert(Some(section));
-        if *slot != Some(section) {
-            *slot = None;
-        }
-    }
+    let stores = OperationStores::new(inputs, blocks);
     for reference in references {
         let label = reference.operation_label.as_str();
         if !unique.contains_key(label) {
             continue;
         }
-        let Some(&Some(section)) = sections.get(label) else {
+        let Some(section) = stores.unique_section(label) else {
             continue;
         };
         let Some(Some(block)) = by_ordinal.get(&(section, reference.body.value())) else {
@@ -5610,6 +5732,49 @@ pub(super) fn feature_datum_csys_payloads(
     Ok(output)
 }
 
+pub(super) fn has_dense_ordinals<T>(items: &[&T], ordinal: impl Fn(&T) -> u32) -> bool {
+    items
+        .iter()
+        .enumerate()
+        .all(|(i, item)| u32::try_from(i) == Ok(ordinal(item)))
+}
+
+pub(super) fn ordered_by_ordinal<'a, T>(
+    items: &'a [T],
+    operation_label: &str,
+    owner: impl Fn(&T) -> &str,
+    ordinal: impl Fn(&T) -> u32,
+) -> Option<Vec<&'a T>> {
+    let mut group = items
+        .iter()
+        .filter(|item| owner(item) == operation_label)
+        .collect::<Vec<_>>();
+    group.sort_by_key(|item| ordinal(item));
+    has_dense_ordinals(&group, ordinal).then_some(group)
+}
+
+pub(super) fn collect_operation_lanes<Raw, Out>(
+    container: &Container,
+    id_family: &'static str,
+    read: impl Fn(crate::om::operation_record::OperationPayload<'_>, u64) -> Option<Raw>,
+    mut project: impl FnMut(String, String, u64, Raw) -> Out,
+) -> Result<Vec<Out>, cadmpeg_core::CodecError> {
+    let mut lanes = Vec::new();
+    visit_feature_history_operation_records(
+        container,
+        |_section, section_key, entry_offset, operation_ordinal, record| {
+            let Some(lane) = read(record.payload_view(), entry_offset) else {
+                return;
+            };
+            let id = format_feature_history_id(id_family, section_key, operation_ordinal, None);
+            let operation_label =
+                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
+            lanes.push(project(id, operation_label, entry_offset, lane));
+        },
+    )?;
+    Ok(lanes)
+}
+
 fn construction_payload_frames<'a, P, I, S, R>(
     container: &Container,
     payloads: &'a [P],
@@ -6094,15 +6259,13 @@ pub(super) fn feature_sketch_records(
 ) -> Vec<FeatureSketchRecord> {
     let mut sketches = Vec::new();
     for label in labels.iter().filter(|label| label.value == "SKETCH") {
-        let mut operation_records = records
-            .iter()
-            .filter(|record| record.operation_label == label.id);
-        let Some(record) = operation_records.next() else {
+        let Some(record) = crate::om::unique_candidate(
+            records
+                .iter()
+                .filter(|record| record.operation_label == label.id),
+        ) else {
             continue;
         };
-        if operation_records.next().is_some() {
-            continue;
-        }
 
         let mut input_blocks = inputs
             .iter()
@@ -6144,34 +6307,25 @@ pub(super) fn feature_sketch_records(
 pub(super) fn feature_sketch_construction_inputs(
     sketches: &[FeatureSketchRecord],
     references: &[FeatureSketchReference],
-) -> Result<Vec<FeatureSketchConstructionInputs>, CodecError> {
+) -> Vec<FeatureSketchConstructionInputs> {
     let mut inputs = Vec::new();
     for sketch in sketches {
-        let mut field = references
-            .iter()
-            .filter(|reference| reference.operation_label == sketch.operation_label)
-            .collect::<Vec<_>>();
-        field.sort_by_key(|left| left.position.ordinal());
+        let Some(field) = ordered_by_ordinal(
+            references,
+            &sketch.operation_label,
+            |reference| &reference.operation_label,
+            |reference| reference.position.ordinal(),
+        ) else {
+            continue;
+        };
         let Some((terminal, members)) = field.split_last() else {
             continue;
         };
         let expected_len = usize::from(terminal.position.declared_count().effective().get());
-        if field.len() != expected_len {
-            continue;
-        }
-        let mut valid = true;
-        for (ordinal, reference) in field.iter().enumerate() {
-            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                CodecError::malformed("NX sketch construction reference ordinal exceeds u32")
-            })?;
-            if reference.position.declared_count() != terminal.position.declared_count()
-                || reference.position.ordinal() != ordinal
-            {
-                valid = false;
-                break;
-            }
-        }
-        if !valid
+        if field.len() != expected_len
+            || field.iter().any(|reference| {
+                reference.position.declared_count() != terminal.position.declared_count()
+            })
             || members
                 .iter()
                 .any(|reference| reference.data_block.is_none())
@@ -6211,7 +6365,7 @@ pub(super) fn feature_sketch_construction_inputs(
             terminal_data_block,
         });
     }
-    Ok(inputs)
+    inputs
 }
 
 pub(super) fn feature_sketch_construction_payloads(
@@ -6563,16 +6717,10 @@ pub(super) fn feature_sketch_points(
 ) -> Vec<FeatureSketchPoint> {
     let mut points = Vec::new();
     for record in records {
-        let Some(name) = point_name(
+        let Some(point) = named_point(
             names,
-            &record.name_field,
-            &record.operation_label,
-            &record.construction_payload,
-        ) else {
-            continue;
-        };
-        let Some([first, second]) = point_scalars(
             scalars,
+            &record.name_field,
             &record.scalar_fields,
             &record.operation_label,
             &record.construction_payload,
@@ -6580,20 +6728,13 @@ pub(super) fn feature_sketch_points(
             continue;
         };
         let key = history_key(&record.id);
-        let id = format!("nx:feature-history:sketch-point#{key}");
-        let operation_label = record.operation_label.clone();
-        let named_record = record.id.clone();
-        let name = name.to_owned();
-        let first_id = first.id.clone();
-        let second_id = second.id.clone();
-
         points.push(FeatureSketchPoint {
-            id,
-            operation_label,
-            named_record,
-            name,
-            scalar_fields: [first_id, second_id],
-            coordinates: [first.scalar.value(), second.scalar.value()].into(),
+            id: format!("nx:feature-history:sketch-point#{key}"),
+            operation_label: record.operation_label.clone(),
+            named_record: record.id.clone(),
+            name: point.name.to_owned(),
+            scalar_fields: point.scalar_fields,
+            coordinates: point.coordinates,
         });
     }
     points
@@ -6609,27 +6750,19 @@ pub(super) fn feature_sketch_fixed_points(
         if !record.scalar_fields.is_empty() || !record.mixed_pairs.is_empty() {
             continue;
         }
-        let mut point_pair = None;
-        for fixed_pair_id in &record.fixed_pairs {
-            let Some(pair) = fixed_pairs
-                .iter()
-                .rev()
-                .find(|pair| pair.id == *fixed_pair_id)
-            else {
-                continue;
-            };
-            if !matches!(
-                pair.position.form(),
-                SketchPairForm::Legacy | SketchPairForm::Short | SketchPairForm::Extended
-            ) {
-                continue;
-            }
-            if point_pair.replace(pair).is_some() {
-                point_pair = None;
-                break;
-            }
-        }
-        let Some(pair) = point_pair else {
+        let Some(pair) =
+            crate::om::unique_candidate(record.fixed_pairs.iter().filter_map(|fixed_pair_id| {
+                let pair = fixed_pairs
+                    .iter()
+                    .rev()
+                    .find(|pair| pair.id == *fixed_pair_id)?;
+                matches!(
+                    pair.position.form(),
+                    SketchPairForm::Legacy | SketchPairForm::Short | SketchPairForm::Extended
+                )
+                .then_some(pair)
+            }))
+        else {
             continue;
         };
 
@@ -6864,24 +6997,15 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
         let Some((first_store, first_ordinal)) = block_key(first_block) else {
             continue;
         };
-        let mut candidate = None;
-
-        for point in points {
+        let Some(point) = crate::om::unique_candidate(points.iter().filter(|point| {
             let Some(last_block) = point.data_blocks.last() else {
-                continue;
+                return false;
             };
             let Some((point_store, point_ordinal)) = block_key(last_block) else {
-                continue;
+                return false;
             };
-            if point_store == first_store
-                && point_ordinal.checked_add(1) == Some(first_ordinal)
-                && candidate.replace(point).is_some()
-            {
-                candidate = None;
-                break;
-            }
-        }
-        let Some(point) = candidate else {
+            point_store == first_store && point_ordinal.checked_add(1) == Some(first_ordinal)
+        })) else {
             continue;
         };
         let operation_key = (*operation_label)
@@ -6948,17 +7072,9 @@ pub(super) fn feature_sketch_point_uses(
                 right.id.as_str(),
             ))
         });
-        let mut point_group = None;
-
-        for group in point_groups.iter().filter(|group| {
+        let Some(point_group) = crate::om::unique_candidate(point_groups.iter().filter(|group| {
             group.operation_label == block_use.operation_label && group.name == named_point.name
-        }) {
-            if point_group.replace(group).is_some() {
-                point_group = None;
-                break;
-            }
-        }
-        let Some(point_group) = point_group else {
+        })) else {
             continue;
         };
         if point_group
@@ -7233,13 +7349,10 @@ pub(super) fn feature_parameter_bindings(
             let input_block = input.data_block.clone();
             let declaration = expression_declaration.to_owned();
 
-            let mut matches = expressions.iter().filter(|expression| {
+            let expression = crate::om::unique_candidate(expressions.iter().filter(|expression| {
                 expression.declaration.as_deref() == Some(expression_declaration.as_str())
-            });
-            let expression = match (matches.next(), matches.next()) {
-                (Some(expression), None) => Some(expression.id.clone()),
-                _ => None,
-            };
+            }))
+            .map(|expression| expression.id.clone());
 
             bindings.push(FeatureParameterBinding {
                 id,

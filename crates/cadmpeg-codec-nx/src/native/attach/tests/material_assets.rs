@@ -29,6 +29,8 @@ fn material_asset_attachment_retains_the_tiff_copy() {
                     &textures,
                     &scan,
                     &mut AnnotationBuilder::new(),
+                    &mut Vec::new(),
+                    &mut Vec::new(),
                 );
                 if admitted {
                     result.unwrap();
@@ -65,6 +67,40 @@ fn malformed_preview_jpeg_charges_a_loss() {
                 || loss.message.to_ascii_lowercase().contains("preview")
         }),
         "expected a loss for malformed preview JPEG, got: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn invalid_material_texture_tiff_retains_unknown_and_charges_loss() {
+    let big_tiff = vec![b'I', b'I', 43, 0, 8, 0, 0, 0, 0, 0];
+    let file = crate::test_support::test_prt::prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            crate::test_support::test_bytes::zlib_compress(
+                &crate::test_support::test_streams::partition_stream(),
+            ),
+        ),
+        ("/Root/materialsTif/a", big_tiff.clone()),
+    ]);
+    let result = crate::test_support::decode_prt(file);
+    assert!(result.ir().model.assets.is_empty());
+    let unknowns = result.ir().native_unknowns("nx").unwrap_or_default();
+    assert!(
+        unknowns.iter().any(|unknown| {
+            unknown
+                .id
+                .as_str()
+                .starts_with("nx:container:unreadable-material-texture#")
+        }),
+        "expected invalid TIFF retained as unknown record, got: {unknowns:?}"
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()
+                && loss.message.contains("/Root/materialsTif/a")
+        }),
+        "expected ContainerNoncanonical loss naming /Root/materialsTif/a, got: {:?}",
         result.report().losses
     );
 }

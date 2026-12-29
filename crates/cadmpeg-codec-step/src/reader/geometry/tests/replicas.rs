@@ -1088,3 +1088,17 @@ fn two_dimensional_replicas_do_not_create_three_dimensional_fallbacks() {
         );
     }
 }
+
+#[test]
+fn an_operator_axis_close_to_the_third_axis_gives_a_perpendicular_basis() {
+    let unit = |x: f64| {
+        cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, 1.0, 1.0))
+            .expect("a direction")
+    };
+    let axes = super::super::base_axis_3d(Some(unit(1.0 + 1.0e-12)), None, Some(unit(1.0)))
+        .expect("the directions differ")
+        .map(|unit| *unit.as_raw());
+    for (one, other) in [(0, 1), (0, 2), (1, 2)] {
+        assert!(axes[one].dot(axes[other]).abs() < 1.0e-12);
+    }
+}

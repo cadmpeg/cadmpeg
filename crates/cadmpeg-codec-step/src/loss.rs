@@ -267,6 +267,7 @@ pub(crate) enum StepLossCode {
     OccurrencePlacementInferred,
     CompositeOmitted,
     CsgPlantOrientationAmbiguous,
+    CsgPlantOrientationUnresolved,
     CsgSolidUnsynthesized,
     CsgBooleanUnevaluated,
     CsgProfileGapClosed,
@@ -546,6 +547,7 @@ impl StepLossCode {
             Self::OccurrencePlacementInferred => "product.occurrence-placement-inferred",
             Self::CompositeOmitted => "product.composite-omitted",
             Self::CsgPlantOrientationAmbiguous => "csg.plant-orientation-ambiguous",
+            Self::CsgPlantOrientationUnresolved => "csg.plant-orientation-unresolved",
             Self::CsgSolidUnsynthesized => "csg.solid-unsynthesized",
             Self::CsgBooleanUnevaluated => "csg.boolean-unevaluated",
             Self::CsgProfileGapClosed => "csg.profile-gap-closed",
@@ -807,7 +809,9 @@ impl StepLossCode {
             Self::FaceMultipleOuterBounds
             | Self::ShellDisconnectedFaces
             | Self::EdgeVertexOffCarrier => LossTaxonomy::SourceTopologyInvalid,
-            Self::CsgPlantOrientationAmbiguous => LossTaxonomy::BodyTransformNotApplied,
+            Self::CsgPlantOrientationAmbiguous | Self::CsgPlantOrientationUnresolved => {
+                LossTaxonomy::BodyTransformNotApplied
+            }
             Self::CsgSolidUnsynthesized | Self::CsgBooleanUnevaluated => {
                 LossTaxonomy::GeometryNotTransferred
             }
@@ -1194,6 +1198,7 @@ mod tests {
                 "product.occurrence-placement-inferred",
                 "product.composite-omitted",
                 "csg.plant-orientation-ambiguous",
+                "csg.plant-orientation-unresolved",
                 "csg.solid-unsynthesized",
                 "csg.boolean-unevaluated",
                 "csg.profile-gap-closed",

@@ -152,6 +152,17 @@ mod tests {
     use super::Claims;
 
     #[test]
+    fn sparse_and_maximum_identities_do_not_require_dense_storage() {
+        let mut ids = Claims::default();
+        for id in [0, 63, 64, 127, u64::MAX - 1, u64::MAX] {
+            assert!(ids.insert(id));
+            assert!(ids.contains(id));
+        }
+        assert!(!ids.contains(128));
+        assert!(!ids.contains(u64::MAX - 2));
+    }
+
+    #[test]
     fn names_past_the_dense_bound_are_claimed_and_withdrawn_alike() {
         let mut claims = Claims::default();
         claims.extend([3, 1 << 40, u64::MAX]);

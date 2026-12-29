@@ -7,9 +7,10 @@ use super::blend::{
     blend_surface_parameter_grid_with_index_and_budget,
     blend_surface_parameters_for_fit_with_grid_and_budget,
     blend_surface_point_inner_with_index_and_budget, closest_spine_parameter_with_index_and_budget,
-    decoded_surface_point_inner_with_budget, decoded_surface_point_with_geometry_and_budget,
-    direct_or_model_surface_point, spine_contact_pcurve_with_index, BlendContactSeedCache,
-    BlendParameterGrid, BoundaryInverseTarget, CircularBlendDefinition,
+    decoded_surface_point_inner_with_budget, decoded_surface_point_with_budget,
+    pcurve_surface_point_with_budget, spine_contact_pcurve_with_index, BlendContactSeedCache,
+    BlendParameterGrid, BlendSectionDomain, BoundaryInverseTarget, CircularBlendDefinition,
+    DirectSurface,
 };
 use super::geometry_work::projections::Projections;
 #[cfg(any(test, feature = "test-support"))]
@@ -1113,22 +1114,7 @@ pub fn complete_intersection_pcurves_from_opposite_charts_with_budget(
     transfer_budget: &TransferBudget<'_>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers(
-        ir,
-        scope,
-        transfer_budget,
-        geometry_budget,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-pub(crate) fn complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers(
-    ir: &mut CadIr,
-    scope: (usize, &CompletionLedger),
-    transfer_budget: &TransferBudget<'_>,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     let (procedural_start, ledger) = scope;
     let mut edge_tolerances = BTreeMap::<CurveId, f64>::new();
     for edge in &ir.geometry.edges {
@@ -1865,9 +1851,10 @@ fn lane_distance(
             let point = finite_or_refusal(admission.within_work_slice(budget, |admission| {
                 model_curve_point_by_id(admission, index, owner, on_curve)
             }))?;
-            let lane = super::support_uv::pcurve_surface_point(
+            let lane = pcurve_surface_point_with_budget(
                 index,
                 surface,
+                None,
                 &pcurve.geometry,
                 at,
                 budget,
@@ -2412,24 +2399,7 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
     transfer_budget: &TransferBudget<'_>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    complete_exact_boundary_intersection_pcurves_with_budget_and_workers(
-        ir,
-        annotations,
-        scope,
-        transfer_budget,
-        geometry_budget,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_workers(
-    ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-    scope: (usize, &CompletionLedger),
-    transfer_budget: &TransferBudget<'_>,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     let (procedural_start, raises) = scope;
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let vertex_points = vertex_point_positions(ir);
@@ -3891,20 +3861,6 @@ fn transfer_intersection_pcurve_with_budget(
 
 type TransferredPcurveSample = (f64, Point2, Point3);
 
-fn decoded_solved_surface_point_with_budget(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    geometry: &SolvedSurfaceGeometry,
-    u: f64,
-    v: f64,
-    depth: usize,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    direct_or_model_surface_point(index, surface, u, v, depth, geometry_budget, |admission| {
-        cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
-    })
-}
-
 struct TransferredPcurveFit<'inputs, 'a> {
     curve: &'inputs CurveId,
     source_surface: &'inputs SurfaceId,
@@ -3955,10 +3911,10 @@ fn transferred_pcurve_sample_with_budget(
         return Ok(None);
     };
     let mut point = if let Some(geometry) = source_geometry {
-        decoded_solved_surface_point_with_budget(
+        decoded_surface_point_with_budget(
             index,
             source_surface,
-            geometry,
+            DirectSurface::Solved(geometry),
             source_uv.u,
             source_uv.v,
             0,
@@ -4061,10 +4017,10 @@ fn transferred_pcurve_sample_with_budget(
         true
     } else {
         let mut candidate = if let Some(geometry) = target_geometry {
-            decoded_solved_surface_point_with_budget(
+            decoded_surface_point_with_budget(
                 index,
                 target_surface,
-                geometry,
+                DirectSurface::Solved(geometry),
                 target_uv.u,
                 target_uv.v,
                 0,
@@ -4094,31 +4050,6 @@ fn transferred_pcurve_sample_with_budget(
             )?
     };
     Ok(accepted.then_some((parameter, target_uv, point)))
-}
-
-fn blend_transfer_point_with_index(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    contact: BlendTransferContact<'_>,
-    parameter: f64,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-        geometry_budget.ctx,
-        contact.pcurve,
-        parameter,
-    ))?
-    else {
-        return Ok(None);
-    };
-    decoded_surface_point_with_geometry_and_budget(
-        index,
-        contact.support,
-        contact.support_geometry,
-        uv.u,
-        uv.v,
-        0,
-        geometry_budget,
-    )
 }
 
 #[cfg(test)]
@@ -4460,10 +4391,10 @@ fn append_transferred_pcurve_segment_with_budget(
                     return Ok(false);
                 };
                 let mut source_point = if let Some(geometry) = source_geometry {
-                    decoded_solved_surface_point_with_budget(
+                    decoded_surface_point_with_budget(
                         index,
                         source_surface,
-                        geometry,
+                        DirectSurface::Solved(geometry),
                         source_uv.u,
                         source_uv.v,
                         0,
@@ -4508,10 +4439,17 @@ fn append_transferred_pcurve_segment_with_budget(
                         geometry_budget,
                     )?
                     .to_bits()
-                    && blend_transfer_point_with_index(index, contact, uv.u, geometry_budget)?
-                        .is_some_and(|target_point| {
-                            Point3::distance(source_point, target_point) <= tolerance
-                        })
+                    && pcurve_surface_point_with_budget(
+                        index,
+                        contact.support,
+                        Some(contact.support_geometry),
+                        contact.pcurve,
+                        uv.u,
+                        geometry_budget,
+                    )?
+                    .is_some_and(|target_point| {
+                        Point3::distance(source_point, target_point) <= tolerance
+                    })
                 {
                     continue;
                 }
@@ -4527,10 +4465,10 @@ fn append_transferred_pcurve_segment_with_budget(
                 continue;
             }
             let mut target_point = if let Some(geometry) = target_geometry {
-                decoded_solved_surface_point_with_budget(
+                decoded_surface_point_with_budget(
                     index,
                     target_surface,
-                    geometry,
+                    DirectSurface::Solved(geometry),
                     uv.u,
                     uv.v,
                     0,
@@ -4706,7 +4644,7 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
                 point,
                 seed,
                 tolerance,
-                grid,
+                (grid, BlendSectionDomain::Canonical),
                 geometry_budget,
             )
         }
@@ -5382,7 +5320,9 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
             let settled = if blend_surfaces.is_empty() {
                 rail_inputs::Samples::with_hasher(FastBuildHasher::default())
             } else {
-                rail_inputs::settled_blend_points_for_surfaces(ir, &index, &blend_surfaces)
+                rail_inputs::settled_blend_points_for_surfaces(ir, &index, |surface| {
+                    blend_surfaces.contains(surface)
+                })
             };
             let mut support_prefixes: HashMap<
                 &SurfaceId,

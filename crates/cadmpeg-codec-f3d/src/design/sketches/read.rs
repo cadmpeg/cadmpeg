@@ -227,6 +227,22 @@ fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Ve
         losses,
     );
     charge_frames(
+        conflicts.other_values.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} stores a measured value other than the value that the kept relation of its parameter measures; the companion relation is kept.")
+        }),
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "store a measured value other than the value that the kept relation of their parameter measures; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
+        conflicts.unused_sectors.iter().map(|frame| {
+            format!("Typed-reference dimension frame {frame} states the sector of an angle whose kept relation has none; the companion relation is kept.")
+        }),
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "state the sector of an angle whose kept relation has none; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
         conflicts.replaced.iter().map(|replaced| {
             let measures = replaced
                 .measures
@@ -380,7 +396,15 @@ fn constraints(
         )));
     }
     constraints.extend(dimensions);
-    spatial.extend(spatial_dimensions);
+    spatial.extend(spatial_dimensions.constraints);
+    let kept = conflicts
+        .kept
+        .into_iter()
+        .filter(|frame| !spatial_dimensions.stated_frames.contains(frame))
+        .chain(spatial_dimensions.conflicts.kept)
+        .collect::<BTreeSet<_>>();
+    let mut replaced = conflicts.replaced;
+    replaced.extend(spatial_dimensions.conflicts.replaced);
     crate::design::dimensions::bind_offset_dimension_parameters(
         &mut constraints,
         sources.parameters,
@@ -389,7 +413,11 @@ fn constraints(
     spatial.sort_by(|a, b| a.id.cmp(&b.id));
     out.constraints = constraints;
     out.spatial_constraints = spatial;
-    Ok(conflicts)
+    Ok(TypedFrameConflicts {
+        kept: kept.into_iter().collect(),
+        replaced,
+        ..conflicts
+    })
 }
 
 #[cfg(test)]

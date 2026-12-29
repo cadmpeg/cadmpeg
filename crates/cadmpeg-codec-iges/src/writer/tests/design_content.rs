@@ -3,8 +3,8 @@
 //! beside it is written (§3.4, Content the target cannot hold).
 
 use super::partial::tetrahedron;
-use super::write_at;
 use crate::test_support::decode;
+use crate::test_support::write_at;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::design::with_design_content;
 

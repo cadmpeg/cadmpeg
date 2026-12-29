@@ -50,7 +50,7 @@ fn parameter_record(curve_id: u32, endpoints: [[f64; 2]; 2]) -> crate::curve::Cu
             .collect(),
         references: Vec::new(),
         opaque_spans: Vec::new(),
-        reference_geometry: [0, 0],
+        reference_geometry: [Some(0); 2],
         offset: 0,
         body_offset: 0,
         suffix_offset: 0,

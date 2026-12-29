@@ -87,15 +87,18 @@ impl<'a> Members<'a> {
             .map(SketchEntity::id)
     }
 
+    fn use_of(&self, member: &DesignSketchProfileRegionMember) -> Option<SketchEntityUse> {
+        Some(SketchEntityUse {
+            entity: self.entity(member)?.clone(),
+            reversed: member.incidence_flag,
+        })
+    }
+
     /// The members of `region` with their traversal and piece. `None` when the
     /// Sketch does not hold one of them.
     fn ring(&self, region: &DesignSketchProfileRegion) -> Option<Ring> {
         let use_of = |member: &DesignSketchProfileRegionMember| {
-            let use_ = SketchEntityUse {
-                entity: self.entity(member)?.clone(),
-                reversed: member.incidence_flag,
-            };
-            Some((use_, member.incidence_values.map(u32::from)))
+            Some((self.use_of(member)?, member.incidence_values.map(u32::from)))
         };
         region.members.iter().map(use_of).collect()
     }
@@ -176,7 +179,7 @@ pub(super) fn resolve(
         let mut concrete = Vec::new();
         let mut split_carriers = Vec::new();
         if let Some(ring) = members.ring(region) {
-            concrete.extend(ring.iter().map(|(use_, _)| use_.entity.clone()));
+            concrete.extend(ring.iter().map(|(use_, _)| use_.clone()));
             rings.push(ring);
         } else {
             if bridge.is_some() {
@@ -184,8 +187,8 @@ pub(super) fn resolve(
             }
             has_split = true;
             for member in &region.members {
-                if let Some(entity) = members.entity(member) {
-                    concrete.push(entity.clone());
+                if let Some(use_) = members.use_of(member) {
+                    concrete.push(use_);
                     continue;
                 }
                 let Some(carrier) = super::sketch_profile_member_split_carrier(
@@ -209,7 +212,7 @@ pub(super) fn resolve(
     }
     if has_split {
         let unnamed = unnamed_curves(curves, sketch, entities);
-        let Some((regions, assumed)) =
+        let Some((mut regions, assumed)) =
             crate::design::geometry::arrangement_regions_matching_split_rings(
                 sketch,
                 entities,
@@ -223,6 +226,9 @@ pub(super) fn resolve(
             return Ok(None);
         };
         if !allow_assumptions && assumed != ProfileNotes::NONE {
+            return Ok(None);
+        }
+        if !add_open_exteriors(&members, resolution, &unnamed, &mut regions)? {
             return Ok(None);
         }
         let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
@@ -282,7 +288,9 @@ pub(super) fn resolve(
         return Ok(None);
     };
     let assumed = selected.assumed(allow_assumptions);
-    if !allow_assumptions && !ProfileNotes::PIECE_PARTITION.holds(assumed) {
+    if !allow_assumptions
+        && !ProfileNotes::PIECE_PARTITION.holds(selected.deciding(allow_assumptions))
+    {
         return Ok(None);
     }
     let mut regions = selected.regions;
@@ -396,7 +404,8 @@ fn resolve_atomic_regions(
     let mut all_assumed = ProfileNotes::NONE;
     for ordinal in ordinals {
         let mut first_members = Vec::new();
-        for region in stored_regions
+        for region in selection
+            .regions
             .iter()
             .filter(|region| region.region_ordinal == ordinal)
         {
@@ -433,7 +442,9 @@ fn resolve_atomic_regions(
                 return Ok(None);
             };
             let assumed = selected.assumed(allow_assumptions);
-            if !allow_assumptions && !ProfileNotes::PIECE_PARTITION.holds(assumed) {
+            if !allow_assumptions
+                && !ProfileNotes::PIECE_PARTITION.holds(selected.deciding(allow_assumptions))
+            {
                 return Ok(None);
             }
             let Some(resolved) = (selected.regions.len() == 1)
@@ -566,19 +577,13 @@ pub(super) fn resolve_later_curve_boundary(
         .collect();
     let ignored = unnamed_curves(curves, sketch, entities);
     let mirror_axis = axis.and_then(|axis| {
-        let crate::design::sketches::SketchFrame {
-            origin,
-            normal,
-            u_axis,
-        } = sketch.frame;
-        let normal = normal.get().unit()?;
-        let u = u_axis.get().unit()?;
-        let v = normal.cross(u);
+        let frame = sketch.frame.unit()?;
+        let (normal, u, v) = (frame.normal.get(), frame.u_axis.get(), frame.v_axis());
         let direction = axis.direction.as_raw().unit()?;
         if direction.dot(normal).abs() > resolution.angular_tolerance {
             return None;
         }
-        let offset = axis.origin.get().vector_from(origin.get());
+        let offset = axis.origin.get().vector_from(frame.origin.get());
         Some(crate::design::geometry::MirrorAxis {
             origin: Point2::new(offset.dot(u), offset.dot(v)),
             direction: Point2::new(direction.dot(u), direction.dot(v)),
@@ -687,12 +692,30 @@ pub(super) fn resolve_stale(
     if regions.len() != owned.len() {
         return Ok(None);
     }
-    let mut assignments = vec![None; owned.len()];
-    for index in 0..owned.len() {
-        let mut visited = vec![false; owned.len()];
-        if !assign_region(index, &owned, regions, &mut assignments, &mut visited) {
-            return Ok(None);
-        }
+    let fits = |index: usize, region: &SketchProfileRegion| {
+        let SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        } = region
+        else {
+            return false;
+        };
+        owned[index].iter().all(|entity| {
+            outer_boundary
+                .iter()
+                .chain(hole_boundaries.iter().flatten())
+                .any(|use_| &use_.entity == entity)
+        })
+    };
+    if cadmpeg_core::matching::complete(owned.len(), |index| {
+        regions
+            .iter()
+            .enumerate()
+            .filter_map(move |(target, region)| fits(index, region).then_some(target))
+    })
+    .is_none()
+    {
+        return Ok(None);
     }
     losses.push(F3dLossCode::FeatureProfileRegionIdentitiesStale);
     Ok(Some((candidate, losses)))
@@ -716,42 +739,6 @@ fn certified(
     super::stored_loop_cap::certified_regions_bounded_by(
         sketch, &entries, resolution, states, sweep,
     )
-}
-
-fn assign_region(
-    index: usize,
-    owned: &[Vec<SketchEntityId>],
-    regions: &[crate::design::profiles::SketchProfileRegion],
-    assignments: &mut [Option<usize>],
-    visited: &mut [bool],
-) -> bool {
-    for (target, region) in regions.iter().enumerate() {
-        let crate::design::profiles::SketchProfileRegion::Trimmed {
-            outer_boundary,
-            hole_boundaries,
-        } = region
-        else {
-            continue;
-        };
-        if visited[target]
-            || !owned[index].iter().all(|entity| {
-                outer_boundary
-                    .iter()
-                    .chain(hole_boundaries.iter().flatten())
-                    .any(|use_| &use_.entity == entity)
-            })
-        {
-            continue;
-        }
-        visited[target] = true;
-        if assignments[target]
-            .is_none_or(|previous| assign_region(previous, owned, regions, assignments, visited))
-        {
-            assignments[target] = Some(index);
-            return true;
-        }
-    }
-    false
 }
 
 pub(super) fn resolve_named(

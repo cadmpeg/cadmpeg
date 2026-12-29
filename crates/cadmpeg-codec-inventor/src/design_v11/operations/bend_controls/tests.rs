@@ -32,7 +32,7 @@ fn bend() -> FeatureOperation {
         ..SheetMetal::new(SheetMetalKind::AttachedBend {
             plate: mint::<cadmpeg_ir::design::ids::FeatureId>("inventor:design:feature#plate"),
             attachment: Selection::new(Anchor::Input, Picks::Unread),
-            inside_radius: positive(11.0),
+            inside_radius: nonnegative(11.0),
             relief: AttachedRelief {
                 form: AttachedReliefForm::StyleDefault,
                 width: positive(13.0),

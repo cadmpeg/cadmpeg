@@ -393,10 +393,7 @@ struct PlacedEdge {
 
 impl PlacedEdge {
     fn oriented_ends(&self, sense: Sense) -> (&VertexId, &VertexId) {
-        match sense {
-            Sense::Forward => (&self.start, &self.end),
-            Sense::Reversed => (&self.end, &self.start),
-        }
+        sense.along([&self.start, &self.end]).into()
     }
 }
 
@@ -2531,8 +2528,11 @@ fn transform_digest(transform: Transform) -> String {
     let mut bytes = Vec::new();
     for row in transform.rows() {
         for value in row {
-            let canonical = if value == 0.0 { 0.0 } else { value };
-            bytes.extend_from_slice(&canonical.to_bits().to_le_bytes());
+            bytes.extend_from_slice(
+                &cadmpeg_ir::math::normalize_zero(value)
+                    .to_bits()
+                    .to_le_bytes(),
+            );
         }
     }
     sha256_hex(&bytes)[..16].to_owned()

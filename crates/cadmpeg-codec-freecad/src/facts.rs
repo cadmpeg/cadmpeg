@@ -249,10 +249,17 @@ pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
 }
 
 pub(crate) fn native_name(value: impl Into<String>) -> Option<NativeName> {
-    Some(NativeName {
+    Some(native_name_from(NativeNameValue::Text(
+        NonBlankString::new(value.into())?,
+    )))
+}
+
+/// A `FreeCAD` name whose value is already parsed (text, or an integer index).
+pub(crate) fn native_name_from(value: NativeNameValue) -> NativeName {
+    NativeName {
         codec: cadmpeg_ir::codec_id!("fcstd"),
-        value: NativeNameValue::Text(NonBlankString::new(value.into())?),
-    })
+        value,
+    }
 }
 
 pub(crate) fn native_pick(within: Option<NativeOwner>, name: &str) -> Option<Picked> {
@@ -439,6 +446,15 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             Some(NativeOption::text(text))
         }),
         "App::PropertyIntegerList" => items("I", "v", &integer),
+        "App::PropertyMap" => {
+            let [root] = property.values() else {
+                return None;
+            };
+            (root.tag == "Map"
+                && root.attributes.len() == 1
+                && root.attributes.get("count").map(String::as_str) == Some("0"))
+            .then_some(NativeOption::List(Vec::new()))
+        }
         _ => None,
     }
 }
