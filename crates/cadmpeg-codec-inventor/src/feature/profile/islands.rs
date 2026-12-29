@@ -444,11 +444,24 @@ fn curve_crossings(left: LoopCurve, right: LoopCurve) -> Vec<Point2> {
     }
 }
 
+fn is_open_end(curve: LoopCurve, point: Point2) -> bool {
+    !matches!(curve, LoopCurve::Circle { .. })
+        && curve
+            .ends()
+            .iter()
+            .any(|end| distance(*end, point) <= EPS_PROFILE_WIRE_POINT_MM)
+}
+
 fn curves_cross_properly(left: LoopCurve, right: LoopCurve) -> bool {
-    let (le, re) = (left.ends(), right.ends());
-    curve_crossings(left, right)
-        .into_iter()
-        .any(|p| left.touches(p) && right.touches(p) && !shared_end(le, re, p))
+    let pts = curve_crossings(left, right);
+    let tangent = !matches!(
+        (left, right),
+        (LoopCurve::Line { .. }, LoopCurve::Line { .. })
+    ) && (pts.len() < 2 || distance(pts[0], pts[1]) <= EPS_PROFILE_WIRE_POINT_MM);
+    !tangent
+        && pts.into_iter().any(|p| {
+            left.touches(p) && right.touches(p) && !is_open_end(left, p) && !is_open_end(right, p)
+        })
 }
 
 pub(super) fn curves_meet(left: LoopCurve, right: LoopCurve) -> bool {

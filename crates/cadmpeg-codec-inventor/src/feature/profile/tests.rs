@@ -1452,6 +1452,64 @@ fn ring_nesting_refuses_two_curve_self_intersection_and_between_probe_crossing()
 }
 
 #[test]
+fn ring_nesting_allows_hole_sharing_arc_with_outer_circle() {
+    let outer = vec![LoopCurve::Circle {
+        center: Point2::new(0.0, 0.0),
+        radius: PositiveLength::new(10.0).expect("radius"),
+    }];
+    // Upper half-circle arc of radius 10 joined by a horizontal chord along y = 6.
+    // The chord endpoints lie on the outer circle (not its seam at angle 0), and
+    // the arc lies on the outer circle itself.
+    let angle = (0.6_f64).asin();
+    let end_angle = std::f64::consts::PI - angle;
+    let x = 10.0 * angle.cos();
+    let shared_hole = vec![
+        LoopCurve::Arc {
+            center: Point2::new(0.0, 0.0),
+            radius: PositiveLength::new(10.0).expect("radius"),
+            start_angle: angle,
+            sweep: end_angle - angle,
+        },
+        LoopCurve::Line {
+            start: Point2::new(-x, 6.0),
+            end: Point2::new(x, 6.0),
+        },
+    ];
+    let nesting = super::ring_nesting(&[outer.clone(), shared_hole])
+        .expect("hole sharing an arc with a full circle must remain valid");
+    assert_eq!(nesting.parent(1), Some(0));
+
+    let tangent_circle = vec![LoopCurve::Circle {
+        center: Point2::new(0.0, 5.0),
+        radius: PositiveLength::new(5.0).expect("radius"),
+    }];
+    let nesting = super::ring_nesting(&[outer.clone(), tangent_circle])
+        .expect("internally tangent circle must remain valid");
+    assert_eq!(nesting.parent(1), Some(0));
+
+    // A chord that continues strictly past the outer circle crosses properly and is refused.
+    let crossing_loop = vec![
+        LoopCurve::Line {
+            start: Point2::new(-12.0, 6.0),
+            end: Point2::new(12.0, 6.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(12.0, 6.0),
+            end: Point2::new(12.0, 12.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(12.0, 12.0),
+            end: Point2::new(-12.0, 12.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(-12.0, 12.0),
+            end: Point2::new(-12.0, 6.0),
+        },
+    ];
+    assert!(super::ring_nesting(&[outer, crossing_loop]).is_none());
+}
+
+#[test]
 fn trimmed_marked_regions_honor_explicit_inner_marks() {
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(
