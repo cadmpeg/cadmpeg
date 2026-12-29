@@ -12586,6 +12586,58 @@ Each type below is given by the JSON Schema of its wire form, generated from the
         "curve",
         "curve_endpoints"
       ]
+    },
+    {
+      "description": "Exact 3D boundary curve paired with its unit-offset normal curve.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "exact"
+        },
+        "curve": {
+          "description": "Boundary curve.",
+          "$ref": "#/$defs/CurveId"
+        },
+        "curve_endpoints": {
+          "description": "Optional native curve parameter endpoints stored by the\nrevision-gated layout.",
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "offset_curve": {
+          "description": "Offset curve displaced along the adjacent surface normal\n(`curve + normal`).",
+          "$ref": "#/$defs/CurveId"
+        },
+        "offset_curve_endpoints": {
+          "description": "Optional native offset-curve parameter endpoints stored by the\nrevision-gated layout.",
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "curve",
+        "curve_endpoints",
+        "offset_curve",
+        "offset_curve_endpoints"
+      ]
     }
   ]
 }

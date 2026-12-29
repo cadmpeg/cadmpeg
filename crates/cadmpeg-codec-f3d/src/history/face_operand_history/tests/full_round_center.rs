@@ -4,11 +4,16 @@
 
 use super::deleted_group::{bind_member, operation_scope};
 use super::prior_feature::without_face;
+use crate::history::face_operand_history::FaceOperandTransition;
+use crate::history::full_round_center::bind_full_round_center;
 use crate::loss::F3dLossCode;
-use crate::test_support::history::{changed_boundary_operand, tetrahedron_topology};
+use crate::test_support::history::{
+    changed_boundary_operand, cut_history, face_name_tag, tetrahedron_topology,
+};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalEnvelope, AsmHistoricalPlane, AsmHistoricalTopology,
+    HeldTopologies,
 };
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -55,6 +60,11 @@ fn full_rounds_scope(centers: &[[f64; 3]]) -> DesignParameterScope {
     };
     slot.full_rounds = Some(json::from_value(list).unwrap());
     scope
+}
+
+/// [`full_rounds_scope`] with one full round.
+fn full_round_scope(center: [f64; 3]) -> DesignParameterScope {
+    full_rounds_scope(&[center])
 }
 
 /// A body whose faces 100 to 102 lie side by side in the plane z = 20, and
@@ -129,4 +139,116 @@ fn the_stored_point_of_a_full_round_selects_its_deleted_center_face() {
     let past = [0.4, 2.4, 3.0];
     assert_eq!(at(&[past, [0.4, 0.4, 3.0]]), (vec![], vec![]));
     assert_eq!(at(&[past, [0.4, 0.4, 2.0]]), (vec![103], center_point));
+}
+
+/// The states before and after an operation that deletes the faces `deleted`.
+/// The faces `named` carry the name of prefix operand zero.
+fn named_states(named: &[i64], deleted: &[i64]) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
+    let mut previous = body();
+    previous.persistent_subentity_tags = named
+        .iter()
+        .map(|&face| face_name_tag(face, "face0", &[0]))
+        .collect();
+    let mut result = previous.clone();
+    for &face in deleted {
+        result = without_face(&result, face);
+        result.face_surfaces.retain(|row| row.entity != face);
+        result.face_envelopes.retain(|row| row.entity != face);
+    }
+    (previous, result)
+}
+
+/// The faces and the loss codes of a member of `scope` between the
+/// [`named_states`].
+fn selected_by_names(
+    scope: &DesignParameterScope,
+    named: &[i64],
+    deleted: &[i64],
+    nodes: bool,
+) -> (Vec<i64>, Vec<LossKind>) {
+    let mut operand = changed_boundary_operand();
+    if !nodes {
+        operand.recipe_nodes.clear();
+    }
+    bind_member(scope, &[21], operand, named_states(named, deleted), &[])
+}
+
+#[test]
+fn a_center_face_that_left_its_stored_point_is_the_deleted_face_with_its_names() {
+    // The point lies on no carrier.
+    let scope = full_round_scope([0.4, 0.4, 2.5]);
+    let own_name = vec![F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind()];
+    for nodes in [true, false] {
+        let case =
+            |named: &[i64], deleted: &[i64]| selected_by_names(&scope, named, deleted, nodes);
+        assert_eq!(case(&[101], &[101, 103]), (vec![101], own_name.clone()));
+        assert_eq!(case(&[101], &[103]), (vec![], vec![]), "the face stays");
+        assert_eq!(case(&[100, 101], &[101, 103]), (vec![], vec![]));
+        assert_eq!(case(&[], &[101, 103]), (vec![], vec![]));
+    }
+}
+
+#[test]
+fn the_stored_point_goes_before_the_names() {
+    let scope = full_round_scope([0.4, 0.4, 3.0]);
+    let center_point = vec![F3dLossCode::FeatureFilletFullRoundCenterPointAssumed.kind()];
+    assert_eq!(
+        selected_by_names(&scope, &[101], &[101, 103], false),
+        (vec![103], center_point.clone())
+    );
+    // The point past the ends of face 103 shows its plane alone.
+    let scope = full_round_scope([0.4, 2.4, 3.0]);
+    let own_name = vec![F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind()];
+    for (named, selected) in [
+        (&[101][..], (vec![101], own_name)),
+        (&[103][..], (vec![103], center_point.clone())),
+        (&[100, 101][..], (vec![103], center_point)),
+    ] {
+        assert_eq!(
+            selected_by_names(&scope, named, &[100, 101, 103], false),
+            selected,
+            "{named:?}"
+        );
+    }
+}
+
+#[test]
+fn a_center_face_with_several_recipe_faces_is_the_deleted_face_with_its_names() {
+    let (previous, result) = named_states(&[101], &[101, 103]);
+    let history = cut_history(previous.clone(), result);
+    let histories = Vec::new();
+    let mut operand = changed_boundary_operand();
+    operand.resolved_face_slots = vec![100, 101];
+    let loss = bind_full_round_center(
+        &mut operand,
+        &FaceOperandTransition {
+            scope: &full_round_scope([0.4, 0.4, 2.5]),
+            history: &history,
+            state: &history.states()[0],
+            previous: &history.states()[1],
+            topology: &previous,
+            held: &HeldTopologies::new(&histories),
+        },
+    );
+    assert_eq!(operand.resolved_face_slots, [101]);
+    assert_eq!(
+        loss.map(|loss| loss.code),
+        Some(F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind())
+    );
+}
+
+#[test]
+fn a_loft_section_without_a_face_is_the_deleted_face_with_its_names() {
+    let scope = operation_scope(DesignFeatureKind::Loft);
+    let own_name = vec![F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind()];
+    let case = |named: &[i64], deleted: &[i64]| selected_by_names(&scope, named, deleted, false);
+    assert_eq!(case(&[101], &[101, 103]), (vec![101], own_name));
+    assert_eq!(case(&[101], &[103]), (vec![], vec![]));
+    assert_eq!(case(&[100, 101], &[101, 103]), (vec![], vec![]));
+    assert_eq!(case(&[101, 103], &[101, 103]), (vec![], vec![]));
+    let shell = operation_scope(DesignFeatureKind::Shell);
+    assert_eq!(
+        selected_by_names(&shell, &[101], &[101, 103], false),
+        (vec![], vec![])
+    );
 }

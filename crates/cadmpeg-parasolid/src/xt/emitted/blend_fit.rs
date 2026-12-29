@@ -42,7 +42,7 @@ const CHECK_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
 const ANGLE_TURN: [f64; 2] = [-std::f64::consts::PI, std::f64::consts::PI];
 /// Equal steps over the local window around the last inverted spine parameter.
 const LOCAL_SPINE_STEPS: u32 = 16;
-const SOLVED_SPINE_BYTES: u64 = 16 * 1024 * 1024;
+pub(super) const SOLVED_SPINE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct BlendFit {
@@ -301,6 +301,45 @@ impl Default for SolvedSpines {
             memo: RwLock::default(),
             budget: Budget::with_caps(SOLVED_SPINE_BYTES, usize::MAX),
         }
+    }
+}
+
+impl SolvedSpines {
+    pub(super) fn budget(&self) -> &Budget {
+        &self.budget
+    }
+
+    #[cfg(test)]
+    pub(super) fn remember(
+        &self,
+        ctx: &DecodeContext<'_>,
+        word: u64,
+        bytes: u64,
+        calls: &Cell<usize>,
+    ) -> Result<(), CodecError> {
+        let mut key = CompactInputKey::default();
+        if key.add(std::iter::once(word)).is_none() {
+            return Ok(());
+        }
+        self.budget
+            .solve_guarded(
+                (ctx, None),
+                (&[&self.memo], &self.memo),
+                Some(key),
+                |_, trace| ctx.accept_trace(trace),
+                || {
+                    calls.set(calls.get() + 1);
+                    Ok(Arc::new(SolvedSpine {
+                        spine: None,
+                        center_solves: 0,
+                        foot_miss: None,
+                        member_nurbs_seeds: [None, None],
+                        side_blends: Vec::new(),
+                    }))
+                },
+                |_| Some(bytes),
+            )
+            .map(drop)
     }
 }
 

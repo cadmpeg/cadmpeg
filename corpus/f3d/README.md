@@ -43,6 +43,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `occurrence_ground_pin_suppressed.f3d` | `isGroundToParent` of both occurrences turned off, `isGrounded` of `B:1` turned on, and its timeline item `Pin1` suppressed; the API reads `isGrounded` false |
 | `occurrence_ground_pin_nested.f3d` | `A:1`, and component `S` with `S:1` at `(0, 60, 0) mm` that holds `P:1` and `Q:1`. `A:1` and `P:1` are pinned, `Q:1` is grounded to its parent, and a rigid as-built joint connects `P:1` to `Q:1`. A rigid joint that needs `S:1` to move by `30 mm` fails with a conflict |
 
+### Assembly constraints
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box with occurrence `A:1` at identity; component `B` is a `10 mm` cube with occurrence `B:1` at `(50, 0, 0) mm`. One constraint relates the bottom face of `B:1`, picked first, to the top face of `A:1`. The API read back the parameter of the constraint and the solved occurrence transforms.
+
+| File | Description |
+| --- | --- |
+| `assembly_constraint_angle.f3d` | Angle of `0 deg`; the outward normals of the faces are opposed and no occurrence moves |
+| `assembly_constraint_mate_offset.f3d` | Offset of `5 mm`; `B:1` moves to `(0, 0, 15) mm` |
+
 ### Rigid as-built joint and rigid group
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box with occurrence `A:1` at identity; component `B` is a `10 mm` cube with occurrence `B:1` at `(50, 0, 0) mm`. The API read back the joint, the group, and its members.

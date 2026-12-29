@@ -13,7 +13,7 @@ length and its ASCII bytes, then a big-endian u32 schema-token length and its
 ASCII bytes. `SCH_<modeller>_<schema>` selects that schema directly; its final
 component is a decimal schema number.
 `SCH_<modeller>_<schema>_<base>` selects embedded schema edits relative to
-`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, and §2.3 gives the pre-11004 direct schema field lists for `7007`, `9003`, `9008`, and `10004`. An embedded
+`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, and §2.3 gives the pre-11004 direct schema field lists for `1012`, `3000`, `4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`, and `10004`. An embedded
 token declares its base component. An
 embedded-schema header adds the maximum node type as a big-endian u16. The
 following big-endian u32 is the user-field size.
@@ -183,8 +183,8 @@ of both schemas keeps its base-13006 field list.
 
 ### 2.3 Pre-11004 direct schema field lists
 
-Direct transmit streams for schemas `7007`, `9003`, `9008`, and `10004` derive
-from base 11004 by omitting fields added in later schemas:
+Direct transmit streams for schemas `1012`, `3000`, `4035`, `4039`, `5054`,
+`5059`, `7007`, `9003`, `9008`, and `10004` derive from base 11004:
 
 | Schema | Differences from base 11004 |
 | ---: | --- |
@@ -192,6 +192,10 @@ from base 11004 by omitting fields added in later schemas:
 | 9008 | schema 10004 with `BODY` (12) omitting `nom_geom_state` (22 fields) |
 | 9003 | schema 9008 with `LIST` (70) omitting `notransmit` (11 fields) |
 | 7007 | schema 9003 with `BODY` (12) also omitting `owner` (21 fields) |
+| 5054, 5059 | `BODY` (12) holds 18 fields with `res_size`, `res_linear`, `key`, integer `state`, `ref_instance`, `next`, `previous`, integer `body_type`, `shell`, `boundary_surface`, `boundary_curve`, `boundary_point`; `SHELL` (13) omits `region` and `front_face` (7 fields); `FACE` (14) omits `next_front`, `previous_front`, `front_shell` and moves `tolerance`, `next_on_surface`, `previous_on_surface` after `sense` (11 fields); `EDGE` (16) omits `owner` and moves `tolerance`, `next_on_curve`, `previous_on_curve` after `curve` (9 fields); `FIN` (17) holds 7 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`, `curve`); `VERTEX` (18) omits `owner` (7 fields); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) carries 13 `legal_owners` flags |
+| 4035, 4039 | schema 3000 with `BODY` (12) adding trailing `tolerance`, `boundary_surface`, and `boundary_curve` (18 fields); `FIN` (17) adding `curve` (7 pointers); and `LINE` (30), `CIRCLE` (31), `ELLIPSE` (32), `B_CURVE` (35), `INTERSECTION` (38), and `CP_CURVE` (48) inserting `tolerance` after `sense` |
+| 3000 | `BODY` (12) holds 15 fields (`highest_node_id`, `attributes_features`, `attribute_chains`, `surface`, `curve`, `point`, `res_size`, `res_linear`, `key`, byte `state`, `ref_instance`, `next`, `previous`, byte `body_type`, `shell`); `SHELL` (13) holds 10 fields (`node_id`, `attributes_features`, `body`, `next`, `face`, `edge`, `vertex`, `surface`, `curve`, `point`); `FACE` (14) holds 8 fields (to `sense`); `EDGE` (16) holds 6 fields (`node_id`, `attributes_features`, `halfedge`, `previous`, `next`, `curve`); `FIN` (17) holds 6 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`); `VERTEX` (18) holds 6 fields (to `point`); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) places `type_id` before `identifier` and carries 12 `legal_owners` flags |
+| 1012 | schema 3000 with `CIRCLE` (31), `PLANE` (50), `CYLINDER` (51), `CONE` (52), and `TORUS` (54) omitting `x_axis`; `SPHERE` (53) omitting `axis` and `x_axis`; `INTERSECTION` (38) omitting `chart` (10 fields); and `ATTRIB_DEF` (80) carrying `node_id` and `type_id` without `next` or `identifier` (12 `legal_owners` flags) |
 
 ## 3. Host stream extraction
 
@@ -211,10 +215,12 @@ directly on the next line without inserting a separator. In `**PART1;`, `FORMAT=
 the binary form and `FORMAT=text` names the text form. A line that
 starts with `**END_OF_HEADER` and continues with `*` ends the preamble.
 
-In the binary form (`.x_b`), the stream of §1 and §2 starts at the byte after
-the end-of-header line and continues to the end of the file. The stream is
-neutral binary (§1) or bare binary (§1.1). In the text form
-(`.x_t`), the text stream of §3.2 starts at the same byte.
+In the binary form (`.x_b`, `.xmt_bin`), the stream of §1 and §2 starts at the
+byte after the end-of-header line and continues to the end of the file. The
+stream is neutral binary (§1) or bare binary (§1.1). In the text form
+(`.x_t`, `.xmt_txt`), the text stream of §3.2 starts at the same byte. The long
+companion extensions `.xmt_bin` and `.xmt_txt` use the same preamble and stream
+grammar as `.x_b` and `.x_t`, respectively.
 
 ### 3.2 Text transmit stream
 
@@ -250,6 +256,7 @@ A node states these tokens in the binary order of §2:
 | Declared field name and type name | String. |
 | Declared pointer class | Decimal. |
 | Declared extent | Decimal extent: `0` scalar, `1` variable, a greater value a fixed array. |
+| Declared variable-field transmit flag | Logical (`T` for one, `F` for zero), with no separator. |
 | Variable count | Decimal. |
 | Node index and pointer `p` | Decimal logical index: the encoded index minus one. `0` is the null reference. |
 | `u`, `n`, `w`, `d` | Decimal. A negative decimal holds the two's-complement value of the field width. |
@@ -259,8 +266,9 @@ A node states these tokens in the binary order of §2:
 | `i`, `v`, `h`, `b` | The component reals in order. A null token in place of a vector states a vector whose three reals are the null real. |
 
 A real token holds at most 16 significant digits. It reads as the binary64
-value nearest to its decimal value. The terminator is the node type `1` and the
-null index `0`.
+value nearest to its decimal value. When the header declares a nonzero
+`user_fields` count, each non-terminator node is followed by that many decimal
+integer words. The terminator is the node type `1` and the null index `0`.
 
 Example: `70 11 CI9 list_type0 0 1 uI10 notransmit0 0 1 lCCCDCCDI12
 finger_index0 0 1 dI12 finger_block1012 0 CZ5 0 4 T2 0 0 2 20 1 9 9` is the
@@ -1068,7 +1076,7 @@ parameter-space interior; endpoint inversion does not define that interior.
 A coedge pcurve taken from an intersection side carries the intersection
 parameter range as its pcurve range when that range differs from the pcurve's
 knot domain.
-The BODY `body_type` byte is the kind of the body: `1` solid, `2` wire, `3` sheet, and `6` general. A body whose BODY record states another value, or whose BODY record is not stored, is solid when every assembled EDGE has exactly two FIN uses in that body. A body with faces and any other edge-use count is a sheet body.
+The BODY `body_type` byte is the kind of the body: `1` solid, `2` wire, `3` sheet, and `6` general. A body whose BODY record states another value, or whose BODY record is not stored, is solid when each assembled EDGE has as many `+` FIN uses as `-` FIN uses in that body. A body with faces and any other balance of edge uses is a sheet body. A body without faces is a wire body.
 
 A SHELL, LOOP, FIN, or EDGE reference that stores node `0` names no node: it is the null reference. An EDGE whose FIN reference is null takes the first FIN, in physical order, that names the EDGE.
 

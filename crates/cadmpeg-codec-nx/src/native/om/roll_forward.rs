@@ -237,8 +237,10 @@ impl OmRollForwardStateTable {
             })?;
 
             groups.push(OmRollForwardStateGroup {
-                id: format!(
-                    "nx:feature-history:roll-forward-state-group#{section_ordinal:010}-{ordinal:010}"
+                id: super::om_padded_state_id(
+                    "nx:feature-history:roll-forward-state-group#",
+                    section_ordinal,
+                    ordinal,
                 ),
                 frame,
             });

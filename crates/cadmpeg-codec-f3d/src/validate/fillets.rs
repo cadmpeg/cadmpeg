@@ -112,7 +112,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                     let explicit_pair_order = scope
                         .and_then(|scope| scope.fillet_sets())
                         .is_some_and(|list| {
-                            list.sets.iter().any(|set| {
+                            list.treating_sets().iter().any(|set| {
                                 set.group_record_index == assignment.group_record_index
                                     && matches!(
                                         set.law,
@@ -165,7 +165,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
             && scope
                 .and_then(|scope| scope.fillet_sets())
                 .is_none_or(|list| {
-                    list.sets
+                    list.treating_sets()
                         .iter()
                         .filter(|set| set.group_record_index == assignment.group_record_index)
                         .all(|set| {
@@ -221,35 +221,23 @@ pub(super) fn validate_fillet_sets<'a>(
                 })
                 .is_some_and(|parameter| parameter.source_kind() == kind)
         };
-        let compact_frame = |set: &records::feature::fillet_set::DesignFilletSet| {
-            usize::try_from(set.frame_length) == Ok(crate::layout::fillet_set_compact_constant::LEN)
-        };
-        let flags_admitted = (list.form
-            != records::feature::fillet_set::DesignFilletSetListForm::Compact
-            || list.rolling_ball_corner)
-            && list.sets.iter().all(|set| {
-                set.curvature_continuity.is_some()
-                    == (set.tangent_chain.is_some() && !compact_frame(set))
-            });
-        let valid = flags_admitted
-            && list.sets.iter().all(|set| {
-                let options_valid = set.options_match_law()
-                    && set.frame_length_matches_law()
-                    && (!set.has_implicit_ordinal() || list.sets.len() == 1);
-                let mut owners = HashSet::new();
-                options_valid
-                    && set
-                        .law
-                        .owner_roles()
-                        .chain(
-                            set.tangency_weight_owner_record_index
-                                .map(|owner| (owner, "TangencyWeight")),
-                        )
-                        .all(|(owner, kind)| owners.insert(owner) && owned_kind(owner, kind))
-                    && scope.names_record(set.group_record_index)
-            })
-            && design::design_feature_family(&scope.kind())
-                == Some(design::DesignFeatureFamily::Fillet);
+        let valid = list.sets.iter().all(|set| {
+            let options_valid = set.options_match_law()
+                && set.frame_length_matches_law()
+                && (!set.has_implicit_ordinal() || list.sets.len() == 1);
+            let mut owners = HashSet::new();
+            options_valid
+                && set
+                    .law
+                    .owner_roles()
+                    .chain(
+                        set.tangency_weight_owner_record_index
+                            .map(|owner| (owner, "TangencyWeight")),
+                    )
+                    .all(|(owner, kind)| owners.insert(owner) && owned_kind(owner, kind))
+                && scope.names_record(set.group_record_index)
+        }) && design::design_feature_family(&scope.kind())
+            == Some(design::DesignFeatureFamily::Fillet);
         if !valid {
             push_constant_finding(
                 findings,
@@ -259,7 +247,7 @@ pub(super) fn validate_fillet_sets<'a>(
             );
         } else if list.supports_set_law_projection() {
             assigned_groups.extend(
-                list.sets
+                list.treating_sets()
                     .iter()
                     .map(|set| (native_stream, set.group_record_index)),
             );

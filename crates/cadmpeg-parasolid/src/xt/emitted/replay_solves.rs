@@ -53,7 +53,7 @@ use crate::xt::emitted::project::nurbs::inverse::{
 };
 use crate::xt::emitted::project::{nurbs_parameter_at_point, InverseResolution};
 use crate::xt::emitted::{fit, support};
-use crate::xt::flight::{lock, Claim, Flights, Landing};
+use crate::xt::flight::{evict_oldest_until, lock, run_recorded_flight, Claim, Flights};
 
 type ChartEdgeRange = ([f64; 2], bool, f64);
 
@@ -542,29 +542,24 @@ impl<K: Eq + std::hash::Hash, V: Copy> CompactMemo<K, V> {
         if self.entries.contains_key(&key) {
             return;
         }
-        while self.entries.len() >= COMPACT_CACHE_ENTRIES {
-            if self.exhausted == Some(state) {
-                return;
-            }
-            let oldest = self
-                .entries
-                .values()
-                .map(|entry| entry.used.load(Ordering::Relaxed))
-                .filter(|&used| used < min_active)
-                .min()
-                .or_else(|| {
-                    self.entries
-                        .values()
-                        .map(|entry| entry.used.load(Ordering::Relaxed))
-                        .filter(|&used| used < state)
-                        .min()
-                });
-            let Some(oldest) = oldest else {
-                self.exhausted = Some(state);
-                return;
-            };
-            self.entries
-                .retain(|_, entry| entry.used.load(Ordering::Relaxed) != oldest);
+        if !evict_oldest_until(
+            &mut self.entries,
+            state,
+            &mut self.exhausted,
+            &[min_active, state],
+            |entries| entries.len() >= COMPACT_CACHE_ENTRIES,
+            |entries, bound| {
+                entries
+                    .values()
+                    .map(|entry| entry.used.load(Ordering::Relaxed))
+                    .filter(|&used| used < bound)
+                    .min()
+            },
+            |entries, oldest| {
+                entries.retain(|_, entry| entry.used.load(Ordering::Relaxed) != oldest);
+            },
+        ) {
+            return;
         }
         if self.entries.try_reserve(1).is_ok() {
             self.entries.insert(
@@ -768,25 +763,20 @@ impl ReplaySolves {
             .fetch_add(1, Ordering::Relaxed)
     }
 
-    pub(crate) fn is_fin_endpoint_running(&self, key: &CompactInputKey) -> bool {
-        read_lock(&self.shared.fin_endpoints)
-            .running
-            .runs_elsewhere(key)
-    }
-
-    pub(crate) fn fin_endpoint(
+    pub(crate) fn store_fin_endpoint(
         &self,
         ctx: &DecodeContext<'_>,
-        key: Option<CompactInputKey>,
-        run: impl FnOnce() -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit>,
-    ) -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit> {
-        self.shared.fin_budget.solve_with_wait(
-            (ctx, Some(&self.shared.waiting_flights)),
-            (&[&self.shared.fin_endpoints], &self.shared.fin_endpoints),
-            key,
-            run,
+        key: CompactInputKey,
+        result: Option<[Point3; 2]>,
+        trace: DecodeTrace,
+    ) {
+        self.shared.fin_budget.store(
+            ctx,
+            &[&self.shared.fin_endpoints],
+            &self.shared.fin_endpoints,
+            (key, result, trace),
             |_| Some(u64_from_index(std::mem::size_of::<Option<[Point3; 2]>>())),
-        )
+        );
     }
 
     pub(crate) fn lookup_restate_chart_edge(
@@ -977,6 +967,7 @@ impl ReplaySolves {
     }
 
     fn advance_state(&self, ordinal: u64, min_active: u64) {
+        self.shared.projections.set_min_active(min_active);
         self.shared
             .compact_state
             .fetch_max(ordinal, Ordering::Relaxed);
@@ -990,6 +981,7 @@ impl ReplaySolves {
     }
 
     fn set_min_active(&self, min_active: u64) {
+        self.shared.projections.set_min_active(min_active);
         self.shared
             .compact_min_active
             .store(min_active, Ordering::Relaxed);
@@ -1014,6 +1006,7 @@ impl ReplaySolves {
             &self.shared.parsed_nurbs_budget,
             &self.shared.intersection_support_uv_budget,
             &self.shared.point_chart_budget,
+            self.shared.spines.budget(),
         ] {
             visit(budget);
         }
@@ -1275,6 +1268,28 @@ impl ReplaySolves {
         self.fit(ctx, &self.shared.charts, key, run, |chart| {
             chart_bytes(chart.as_deref())
         })
+    }
+
+    pub(crate) fn try_warm_chart_arc_shared(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: &CompactInputKey,
+        run: impl FnOnce() -> Result<Option<Arc<RefinedChart>>, CodecError>,
+    ) -> Result<bool, CodecError> {
+        let mut key = *key;
+        if key.add([1].into_iter()).is_none() {
+            return Ok(false);
+        }
+        let members: [&dyn Generations; 3] = [
+            &self.shared.sections,
+            &self.shared.rolling,
+            &self.shared.charts,
+        ];
+        self.shared
+            .fits
+            .try_warm(ctx, (&members, &self.shared.charts), key, run, |chart| {
+                chart_bytes(chart.as_deref())
+            })
     }
 
     pub(crate) fn pcurve_on_cache(
@@ -1762,15 +1777,57 @@ impl Budget {
             Ok(Claim::Run(flight)) => flight,
         };
         let release = key.clone();
-        let mut landing = Landing::new(flight, || write_lock(memo).running.release(&release));
-        let (result, trace) = ctx.record_trace(run);
-        let result = result?;
-        if ctx.resource_refusal().is_none() {
-            let trace = Arc::new(trace);
-            landing.share((result.clone(), Arc::clone(&trace)));
-            self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
+        run_recorded_flight(
+            ctx,
+            flight,
+            || write_lock(memo).running.release(&release),
+            run,
+            |result, trace| {
+                let shared = (result.clone(), Arc::clone(&trace));
+                self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
+                Some(shared)
+            },
+        )
+    }
+
+    pub(super) fn try_warm<T: Clone, K: MemoKey, E>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        (group, memo): (&[&dyn Generations], &RwLock<Memo<T, K>>),
+        key: K,
+        run: impl FnOnce() -> Result<T, E>,
+        heap_bytes: impl FnOnce(&T) -> Option<u64>,
+    ) -> Result<bool, E> {
+        let state = self.state.load(Ordering::Relaxed);
+        {
+            let memo = read_lock(memo);
+            if memo.entries.contains_key(&key) || memo.running.runs_elsewhere(&key) {
+                return Ok(false);
+            }
         }
-        Ok(result)
+        let flight = {
+            let mut memo = write_lock(memo);
+            if memo.entries.contains_key(&key) {
+                return Ok(false);
+            }
+            match memo.running.claim(key.clone()) {
+                Claim::Run(flight) => flight,
+                Claim::Wait(_) | Claim::Direct => return Ok(false),
+            }
+        };
+        let release = key.clone();
+        run_recorded_flight(
+            ctx,
+            flight,
+            || write_lock(memo).running.release(&release),
+            run,
+            |result, trace| {
+                let shared = (result.clone(), Arc::clone(&trace));
+                self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
+                Some(shared)
+            },
+        )?;
+        Ok(true)
     }
 
     fn make_room(&self, held: &mut Held, group: &[&dyn Generations], bytes: u64) -> bool {
@@ -1779,31 +1836,29 @@ impl Budget {
         }
         let state = self.state.load(Ordering::Relaxed);
         let min_active = self.min_active.load(Ordering::Relaxed);
-        while held.entries >= self.max_entries || held.bytes > self.max_bytes - bytes {
-            if held.exhausted == Some(state) {
-                return false;
-            }
-            let oldest = group
-                .iter()
-                .filter_map(|memo| memo.oldest_before(min_active))
-                .min()
-                .or_else(|| {
-                    group
-                        .iter()
-                        .filter_map(|memo| memo.oldest_before(state))
-                        .min()
-                });
-            let Some(oldest) = oldest else {
-                held.exhausted = Some(state);
-                return false;
-            };
-            for memo in group {
-                let (bytes, count) = memo.evict(oldest);
-                held.bytes -= bytes;
-                held.entries -= count;
-            }
-        }
-        true
+        let mut counters = (&mut held.bytes, &mut held.entries);
+        evict_oldest_until(
+            &mut counters,
+            state,
+            &mut held.exhausted,
+            &[min_active, state],
+            |(held_bytes, held_entries)| {
+                **held_entries >= self.max_entries || **held_bytes > self.max_bytes - bytes
+            },
+            |_, bound| {
+                group
+                    .iter()
+                    .filter_map(|memo| memo.oldest_before(bound))
+                    .min()
+            },
+            |(held_bytes, held_entries), oldest| {
+                for memo in group {
+                    let (bytes, count) = memo.evict(oldest);
+                    **held_bytes -= bytes;
+                    **held_entries -= count;
+                }
+            },
+        )
     }
 }
 

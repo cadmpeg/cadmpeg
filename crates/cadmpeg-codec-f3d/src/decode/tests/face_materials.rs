@@ -73,8 +73,12 @@ fn distinct_face_material_revisions_report_loss_without_selecting_by_order() {
             .or(assignment(FACE_GUID, VISUAL).color);
         let mut assignments = tokens.map(|token| assignment(FACE_GUID, token)).to_vec();
         assignments.push(assignment(OTHER_GUID, VISUAL));
-        let losses = super::super::resolve_face_appearance_bindings(&mut ir, &assignments)
-            .expect("distinct visual tokens are admitted");
+        let losses = super::super::resolve_face_appearance_bindings(
+            &mut ir,
+            &assignments,
+            &std::collections::BTreeSet::new(),
+        )
+        .expect("distinct visual tokens are admitted");
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code.local_code(),
@@ -109,6 +113,7 @@ fn a_face_guid_of_several_bodies_takes_the_entry_of_its_own_body() {
         let losses = super::super::resolve_face_appearance_bindings(
             &mut ir,
             &order.map(|index| entries[index].clone()),
+            &std::collections::BTreeSet::new(),
         )
         .expect("the entry of the own body");
         let [binding] = ir.model.appearance_bindings.as_slice() else {
@@ -167,8 +172,12 @@ fn an_own_entry_holds_over_one_whose_token_differs_in_letter_case() {
                 }
                 ir.model.appearances[0].base_color = Color::new(0.5, 0.5, 0.5, 1.0);
                 ir.model.appearances[1].base_color = asset_color;
-                let losses = super::super::resolve_face_appearance_bindings(&mut ir, &entries)
-                    .expect("the entries are admitted");
+                let losses = super::super::resolve_face_appearance_bindings(
+                    &mut ir,
+                    &entries,
+                    &std::collections::BTreeSet::new(),
+                )
+                .expect("the entries are admitted");
                 let [binding] = ir.model.appearance_bindings.as_slice() else {
                     panic!("one binding")
                 };
@@ -200,8 +209,12 @@ fn a_malformed_face_material_attribute_charges_a_loss() {
         let mut ir = model();
         ir.model.attributes[0].values = values;
         let entries = [FACE_GUID, OTHER_GUID].map(|guid| assignment(guid, VISUAL));
-        let losses = super::super::resolve_face_appearance_bindings(&mut ir, &entries)
-            .expect("the other face keeps its appearance");
+        let losses = super::super::resolve_face_appearance_bindings(
+            &mut ir,
+            &entries,
+            &std::collections::BTreeSet::new(),
+        )
+        .expect("the other face keeps its appearance");
         let [binding] = ir.model.appearance_bindings.as_slice() else {
             panic!("one binding")
         };
@@ -224,9 +237,12 @@ fn a_malformed_face_material_attribute_charges_a_loss() {
 fn repeated_complete_face_material_token_binds_once_without_loss() {
     let mut ir = model();
     let assignment = assignment(FACE_GUID, VISUAL);
-    let losses =
-        super::super::resolve_face_appearance_bindings(&mut ir, &[assignment.clone(), assignment])
-            .expect("equal complete tokens identify one candidate");
+    let losses = super::super::resolve_face_appearance_bindings(
+        &mut ir,
+        &[assignment.clone(), assignment],
+        &std::collections::BTreeSet::new(),
+    )
+    .expect("equal complete tokens identify one candidate");
     assert!(losses.is_empty());
     assert_eq!(ir.model.appearance_bindings.len(), 1);
     assert_eq!(

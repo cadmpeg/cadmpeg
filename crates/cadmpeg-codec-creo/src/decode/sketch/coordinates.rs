@@ -463,7 +463,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         else {
             continue;
         };
-        if matches!(relation.sign, 0 | 1 | 0xf6) {
+        if matches!(relation.sign, -1..=1) {
             linear_dimension_candidates.push((first, second, coordinate, magnitude, relation.sign));
         }
     }
@@ -472,7 +472,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         .filter_map(|&(first, second, coordinate, magnitude, sign)| {
             let delta = match sign {
                 1 => magnitude,
-                0xf6 => -magnitude,
+                -1 => -magnitude,
                 _ => return None,
             };
             Some((first, second, coordinate, delta))
@@ -1576,7 +1576,7 @@ mod tests {
                         [Some(15), Some(0), Some(0), Some(0)],
                     ]),
                     sign: 1,
-                    dimension_id: 0,
+                    dimension_id: Some(0),
                     relation_type: 14,
                     body: Vec::new(),
                     offset: 0,
@@ -1681,7 +1681,7 @@ mod tests {
                         [Some(15), Some(16), Some(15), Some(1)],
                     ]),
                     sign: 1,
-                    dimension_id: 0,
+                    dimension_id: Some(0),
                     relation_type: 0,
                     body: Vec::new(),
                     offset: 0,
@@ -1818,7 +1818,7 @@ mod tests {
                             [Some(15), Some(16), Some(15), Some(1)],
                         ]),
                         sign: 1,
-                        dimension_id: 0,
+                        dimension_id: Some(0),
                         relation_type: 0,
                         body: Vec::new(),
                         offset: 0,
@@ -1833,7 +1833,7 @@ mod tests {
                             [Some(15), Some(16), Some(15), Some(1)],
                         ]),
                         sign: 1,
-                        dimension_id: 1,
+                        dimension_id: Some(1),
                         relation_type: 0,
                         body: Vec::new(),
                         offset: 0,
@@ -1848,7 +1848,7 @@ mod tests {
                             [Some(15), Some(16), Some(15), Some(1)],
                         ]),
                         sign: 1,
-                        dimension_id: 2,
+                        dimension_id: Some(2),
                         relation_type: 0,
                         body: Vec::new(),
                         offset: 0,

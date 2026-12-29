@@ -189,6 +189,7 @@ fn operation(name: &str) -> FeatureOperation {
         },
         _ if name.starts_with("facets") => family(OperationFamily::Mesh),
         _ if name.starts_with("mesh") => native("Base Mesh Feature"),
+        _ if name.starts_with("form") => family(OperationFamily::Form),
         _ => family(OperationFamily::Extrude),
     }
 }
@@ -197,6 +198,7 @@ fn native(kind: &str) -> FeatureOperation {
     FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
         marker: None,
+        geometry: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }

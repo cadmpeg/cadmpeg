@@ -81,7 +81,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
         return Ok(Restated::unchanged(ir));
     }
     let index = TopologyIndex::new(ir);
-    let source = ownership::SourceOwnership::build(token, ir);
+    let source = ownership::SourceOwnership::build(ctx, token, ir)?;
     let mut free = FreeRecords::default();
     let mut restated = BTreeSet::new();
     let mut losses = Vec::new();

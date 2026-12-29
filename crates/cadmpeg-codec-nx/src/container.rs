@@ -242,6 +242,14 @@ impl Region {
     }
 }
 
+pub(crate) fn indexed_om_search_bound_reason(entry_name: &str) -> String {
+    format!(
+        "The indexed object-model section search in {entry_name} reached its work bound of {}; \
+         its remaining sections were skipped.",
+        crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK,
+    )
+}
+
 impl<'a> Container<'a> {
     pub(crate) fn deviation_losses(&self) -> Vec<LossNote> {
         let note = |deviation: &str| NxLossCode::ContainerNoncanonical.note(deviation.to_owned());
@@ -568,17 +576,42 @@ impl<'a> Container<'a> {
                         );
                     }
                 }
+                let control_forms = sections
+                    .iter()
+                    .map(|(_, section)| {
+                        section.as_offset_only().and_then(|(control, _, records)| {
+                            crate::om::offset_store_control_form(
+                                control.bytes,
+                                records.first().map(|record| record.bytes),
+                            )
+                        })
+                    })
+                    .collect();
                 IndexedSectionCache::Borrowed {
                     sections,
                     blocks,
+                    control_forms,
                     bounded_entries,
                 }
             }
             SourceImage::Owned(bytes) => {
                 let (_, layouts, bounded_entries) =
                     parse_indexed_section_cache(bytes, &self.entries, true);
+                let control_forms = layouts
+                    .iter()
+                    .map(|(_, layout)| {
+                        let section = layout.materialize();
+                        section.as_offset_only().and_then(|(control, _, records)| {
+                            crate::om::offset_store_control_form(
+                                control.bytes,
+                                records.first().map(|record| record.bytes),
+                            )
+                        })
+                    })
+                    .collect();
                 IndexedSectionCache::Owned {
                     layouts,
+                    control_forms,
                     bounded_entries,
                 }
             }
@@ -597,6 +630,24 @@ impl<'a> Container<'a> {
             .iter()
             .filter_map(|index| self.entries.get(*index))
             .collect()
+    }
+
+    pub(crate) fn bounded_indexed_om_entry_indices(&self) -> std::collections::BTreeSet<usize> {
+        let (IndexedSectionCache::Borrowed {
+            bounded_entries, ..
+        }
+        | IndexedSectionCache::Owned {
+            bounded_entries, ..
+        }) = self.indexed_section_cache();
+        bounded_entries.iter().copied().collect()
+    }
+
+    pub(crate) fn offset_store_control_forms(
+        &self,
+    ) -> &[Option<crate::om::OffsetStoreControlForm>] {
+        let (IndexedSectionCache::Borrowed { control_forms, .. }
+        | IndexedSectionCache::Owned { control_forms, .. }) = self.indexed_section_cache();
+        control_forms.as_slice()
     }
 
     pub(crate) fn indexed_om_sections(&self) -> Vec<(EntryRef<'_>, crate::om::IndexedSection<'_>)> {
@@ -638,17 +689,56 @@ impl<'a> Container<'a> {
             .collect()
     }
 
-    fn external_reference_payloads(&self) -> Vec<(&DirEntry, &[u8])> {
+    pub(crate) fn external_reference_entry_keys(&self) -> BTreeMap<usize, String> {
+        let mut indices_by_name = BTreeMap::<&str, Vec<usize>>::new();
+        let mut all_names = std::collections::BTreeSet::<&str>::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            if entry.content() != EntryContent::ExternalReferences {
+                continue;
+            }
+            all_names.insert(entry.name.as_str());
+            indices_by_name
+                .entry(entry.name.as_str())
+                .or_default()
+                .push(index);
+        }
+        let mut keys = BTreeMap::new();
+        for (name, indices) in indices_by_name {
+            if indices.len() <= 1 {
+                continue;
+            }
+            let mut next = 0usize;
+            for index in indices {
+                let candidate = loop {
+                    let s = format!("{name}-{next}");
+                    next += 1;
+                    if !all_names.contains(s.as_str()) {
+                        break s;
+                    }
+                };
+                keys.insert(index, candidate);
+            }
+        }
+        keys
+    }
+
+    fn external_reference_payloads(&self) -> Vec<(EntryRef<'_>, &[u8])> {
         self.entries
             .iter()
-            .filter(|entry| entry.content() == EntryContent::ExternalReferences)
-            .filter_map(|entry| Some((entry, entry.payload_in(&self.data)?.1)))
+            .enumerate()
+            .filter(|(_, entry)| entry.content() == EntryContent::ExternalReferences)
+            .filter_map(|(index, entry)| {
+                Some((
+                    EntryRef::new(&self.entries, index)?,
+                    entry.payload_in(&self.data)?.1,
+                ))
+            })
             .collect()
     }
 
     fn collect_external_references<'b, T, I>(
         &'b self,
-        parse: impl Fn(&'b DirEntry, &'b [u8]) -> I,
+        parse: impl Fn(EntryRef<'b>, &'b [u8]) -> I,
     ) -> Vec<T>
     where
         I: IntoIterator<Item = T>,
@@ -659,7 +749,7 @@ impl<'a> Container<'a> {
             .collect()
     }
 
-    pub(crate) fn external_reference_strings(&self) -> Vec<(&DirEntry, usize, String)> {
+    pub(crate) fn external_reference_strings(&self) -> Vec<(EntryRef<'_>, usize, String)> {
         self.collect_external_references(|entry, payload| {
             parse_extref_string_table(payload)
                 .into_iter()
@@ -668,7 +758,7 @@ impl<'a> Container<'a> {
         })
     }
 
-    pub(crate) fn external_reference_records(&self) -> Vec<(&DirEntry, ExtrefRecord)> {
+    pub(crate) fn external_reference_records(&self) -> Vec<(EntryRef<'_>, ExtrefRecord)> {
         self.collect_external_references(|entry, payload| {
             parse_extref_records(payload)
                 .into_iter()
@@ -677,14 +767,11 @@ impl<'a> Container<'a> {
     }
 
     pub(crate) fn part_external_reference_entries(&self) -> Option<(Vec<String>, Vec<[u32; 4]>)> {
-        let mut payloads = self
-            .external_reference_payloads()
-            .into_iter()
-            .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES);
-        let (_, payload) = payloads.next()?;
-        if payloads.next().is_some() {
-            return None;
-        }
+        let (_, payload) = crate::om::unique_candidate(
+            self.external_reference_payloads()
+                .into_iter()
+                .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES),
+        )?;
         let (_, strings) = parse_extref_string_table(payload)?;
         let mut entries = Vec::new();
         for record in parse_extref_record_index(payload)? {
@@ -703,7 +790,7 @@ impl<'a> Container<'a> {
 
     pub(crate) fn external_reference_indexed_records(
         &self,
-    ) -> Vec<(&DirEntry, ExtrefIndexedRecord)> {
+    ) -> Vec<(EntryRef<'_>, ExtrefIndexedRecord)> {
         self.collect_external_references(|entry, payload| {
             parse_extref_record_index(payload)
                 .into_iter()
@@ -1082,10 +1169,12 @@ pub(crate) enum IndexedSectionCache<'a> {
     Borrowed {
         sections: Vec<(usize, crate::om::IndexedSection<'a>)>,
         blocks: BTreeMap<String, (&'a [u8], u64)>,
+        control_forms: Vec<Option<crate::om::OffsetStoreControlForm>>,
         bounded_entries: Vec<usize>,
     },
     Owned {
         layouts: Vec<(usize, crate::om::cache::IndexedSectionLayout)>,
+        control_forms: Vec<Option<crate::om::OffsetStoreControlForm>>,
         bounded_entries: Vec<usize>,
     },
 }
