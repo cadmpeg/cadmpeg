@@ -762,9 +762,13 @@ with centre, axis vector and ratio at offsets 10 through 42 and direction at
 offset 50, matching `CLSID_JEllipArc2d` without angles, but has not met the
 evidence threshold across designs. `CLSID_JMTopologyProxy` operands in sketch
 relations carry `0x02 93 42 02`, `0x02 93 43 02`, `0x04 93 41 06`,
-`0x04 93 48 00` (reference planes), `0x06 93 C0 02` (coordinate systems and
-profile points), and `0x0e 93 20 00` headers; `CLSID_JOffsetCns2d` pairs proxy
-sources with projected or offset sketch curves. Coordinate-system proxies (`0x06 93 C0 02`, selector `0x40`), slotted
+`0x04 93 48 00` (reference planes), `0x04 93 49 02` (profile curves), `0x06 93 C0 02` (coordinate systems and
+profile points), and `0x0e 93 20 00` headers. `CLSID_JOffsetCns2d` records whose
+source entries are all `CLSID_JMTopologyProxy` objects carrying one unique
+embedded 2D line, circle, or arc marker under headers `0x02 93 42 02`,
+`0x02 93 43 02`, `0x02 93 47 02`, or `0x04 93 49 02` resolve to derived sketch
+entities (`Project` at zero offset or `Offset` at one uniform non-zero signed
+distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 93 C0 02`, selector `0x40`), slotted
 coordinate-system proxies (`0x02 93 43 02`, selector `0x1`, header at offset
 `16` or `20` with duplicated source slots at `len - 176` and `len - 148`
 matching the identifier after the tag), and perpendicular reference-plane

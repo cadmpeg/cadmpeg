@@ -3671,11 +3671,12 @@ fn push_untransferred_pcurve_loss(
     face_id: u32,
     record: impl std::fmt::Display,
 ) {
-    let message = format!(
-        "VisibGeom curve row {curve_id} on face {face_id} states no \
-     pcurve carrier: {record}"
+    crate::loss::CreoLossCode::VisibGeomCurveUntransferred.push(
+        losses,
+        format_args!(
+            "VisibGeom curve row {curve_id} on face {face_id} states no pcurve carrier: {record}"
+        ),
     );
-    losses.push(crate::loss::CreoLossCode::VisibGeomCurveUntransferred.note(message));
 }
 
 /// Withdraw the unresolved-carrier losses of `curve_id`: a carrier that every

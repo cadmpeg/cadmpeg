@@ -56,9 +56,7 @@ fn field_readings(
         RowReading::Packed => packed_field(payload, offset, limit),
         RowReading::Compact => None,
     };
-    let (value, end) = psb::compact_int(payload, offset);
-    let compact = (end > offset).then_some((value, end));
-    packed.into_iter().chain(compact)
+    packed.into_iter().chain(psb::compact_int(payload, offset))
 }
 
 fn row_field(
