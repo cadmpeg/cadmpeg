@@ -2528,11 +2528,48 @@ mod tests {
         assert!(!notes.iter().any(|n| {
             n.code == crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.kind()
         }));
-        let prov = annotations
-            .annotations()
-            .provenance
-            .get(ir.geometry.pcurves[1].id.as_str())
-            .expect("projected plane annotation");
-        assert_eq!(prov.stream(), "consolidated_b20");
+        assert!(notes.iter().any(|n| {
+            n.code == crate::loss::CatiaLossCode::GeometryPlanePcurveProjected.kind()
+                && n.message.contains("offset 200")
+        }));
+        assert_eq!(
+            annotations
+                .annotations()
+                .exactness
+                .get(ir.geometry.pcurves[1].id.as_str()),
+            Some(&cadmpeg_ir::Exactness::Derived)
+        );
+        // Unprojected class-25 plane pcurve still emits GeometryParameterMapAccuracyInferred.
+        let mut ir = make_ir();
+        let mut annotations = AnnotationBuilder::new();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let plans = vec![Plan {
+            edge: 0,
+            curve: 0,
+            procedure: 0,
+            face_pcurves: Vec::new(),
+            curve_cache: SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                    .expect("line"),
+            ),
+            curve_range: ParameterInterval::new([0.0, 1.0]).expect("interval"),
+            plane_pcurve: Some(pcurve("consolidated_b20", 300, 3.0e-5)),
+            plane_projection_gap: None,
+        }];
+        crate::test_support::with_service_context(|ctx| {
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
+            emit_plans(
+                &mut ir,
+                &mut annotations,
+                plans,
+                &mut refusal,
+                &mut admission,
+            )
+        })
+        .expect("emit plane plan");
+        assert!(refusal.take_notes().iter().any(|n| {
+            n.code == crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.kind()
+                && n.message.contains("offset 300")
+        }));
     }
 }

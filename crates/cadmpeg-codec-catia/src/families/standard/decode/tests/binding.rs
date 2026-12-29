@@ -793,7 +793,7 @@ fn merge_e5_freeform_geometries_withholds_conflicts_and_prefers_exact() {
 fn merge_e5_freeform_geometries_withholds_conflicting_exact_and_charges_assumed() {
     let exact = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
     let other = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 2.0));
-    let mut geometries = HashMap::from([(7, exact.clone()), (9, exact)]);
+    let mut geometries = HashMap::from([(7, exact)]);
     let mut e5_tags = std::collections::HashSet::new();
     let mut assumed_tags = std::collections::HashSet::new();
     merge_e5_freeform_geometries(
