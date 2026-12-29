@@ -517,7 +517,7 @@ impl<'r, 'a> Placements<'r, 'a> {
         let origin = self.reference_point(definition, ORIGIN)?;
         let direction = *self.direction(definition)?.as_raw();
         let normal = *support.normal.as_raw();
-        let h = UnitVector3::normalized(direction - normal.scale(direction.dot(normal)))?;
+        let h = support.normal.perpendicular_direction(direction)?;
         Some(FrameAt {
             origin: origin - normal.scale((origin - support.origin).dot(normal)),
             axes: [
