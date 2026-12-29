@@ -179,3 +179,59 @@ fn a_script_object_with_a_string_map_mode_does_not_refuse_the_document() {
         .iter()
         .any(|feature| crate::test_support::of_object(feature, "Box")));
 }
+
+#[test]
+fn primitive_with_both_support_names_retains_attachment_and_stays_native() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="PartDesign::Feature" name="Base" id="1"/>
+ <Object type="Part::Box" name="Box" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Base"><Properties Count="0"/></Object>
+ <Object name="Box"><Properties Count="8">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Base" sub="Face1"/></LinkSubList></Property>
+  <Property name="Support" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Base" sub="Face2"/></LinkSubList></Property>
+  <Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="AttachmentOffset" type="App::PropertyPlacement"><PropertyPlacement Px="2" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let namespace = result.ir().native.namespace_any("fcstd").expect("native");
+    let attachments = namespace
+        .arena_as::<crate::native::AttachmentRecord>("attachments")
+        .expect("attachments");
+    let attachment = attachments
+        .iter()
+        .find(|record| record.object == "fcstd:native:object#Box")
+        .expect("Box attachment record must be retained");
+    assert_eq!(
+        attachment.supports[0]
+            .as_ref()
+            .expect("support")
+            .subelements(),
+        ["Face1"]
+    );
+    assert_eq!(
+        attachment.map_mode.map(|mode| mode.to_string()),
+        Some("5".to_owned())
+    );
+    assert_eq!(
+        attachment.placement().expect("placement").rows()[0][3],
+        10.0
+    );
+    assert_eq!(attachment.offset().expect("offset").rows()[0][3], 2.0);
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
+            .note("")
+            .code));
+}
