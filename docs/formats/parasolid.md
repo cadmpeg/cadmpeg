@@ -13,7 +13,7 @@ length and its ASCII bytes, then a big-endian u32 schema-token length and its
 ASCII bytes. `SCH_<modeller>_<schema>` selects that schema directly; its final
 component is a decimal schema number.
 `SCH_<modeller>_<schema>_<base>` selects embedded schema edits relative to
-`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, §2.3 gives the pre-11004 direct schema field lists for `1012`, `3000`, `4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`, and `10004`, and §2.4 gives the schema-35001 field lists. An embedded
+`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, §2.3 gives the pre-11004 direct schema field lists for `1012`, `3000`, `4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`, and `10004`, §2.4 gives the schema-34001 and schema-35001 field lists, and §2.5 gives the schema-12006 and schema-19008 field lists. An embedded
 token declares its base component. An
 embedded-schema header adds the maximum node type as a big-endian u16. The
 following big-endian u32 is the user-field size.
@@ -192,7 +192,7 @@ Direct transmit streams for schemas `1012`, `3000`, `4035`, `4039`, `5054`,
 | 9008 | schema 10004 with `BODY` (12) omitting `nom_geom_state` (22 fields) |
 | 9003 | schema 9008 with `LIST` (70) omitting `notransmit` (11 fields) |
 | 7007 | schema 9003 with `BODY` (12) also omitting `owner` (21 fields) |
-| 5054, 5059 | `BODY` (12) holds 18 fields with `res_size`, `res_linear`, `key`, integer `state`, `ref_instance`, `next`, `previous`, integer `body_type`, `shell`, `boundary_surface`, `boundary_curve`, `boundary_point`; `SHELL` (13) omits `region` and `front_face` (7 fields); `FACE` (14) omits `next_front`, `previous_front`, `front_shell` and moves `tolerance`, `next_on_surface`, `previous_on_surface` after `sense` (11 fields); `EDGE` (16) omits `owner` and moves `tolerance`, `next_on_curve`, `previous_on_curve` after `curve` (9 fields); `FIN` (17) holds 7 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`, `curve`); `VERTEX` (18) omits `owner` (7 fields); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) carries 13 `legal_owners` flags |
+| 5054, 5059 | `BODY` (12) holds 18 fields with `res_size`, `res_linear`, `key`, integer `state`, `ref_instance`, `next`, `previous`, integer `body_type`, `shell`, `boundary_surface`, `boundary_curve`, `boundary_point`; `SHELL` (13) omits `region` and `front_face` (7 fields); `FACE` (14) omits `next_front`, `previous_front`, `front_shell` and moves `tolerance`, `next_on_surface`, `previous_on_surface` after `sense` (11 fields); `EDGE` (16) omits `owner` and moves `tolerance`, `next_on_curve`, `previous_on_curve` after `curve` (9 fields); `FIN` (17) holds 7 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`, `curve`); `VERTEX` (18) omits `owner` (7 fields); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) places `type_id` before `identifier` and carries 12 `legal_owners` flags |
 | 4035, 4039 | schema 3000 with `BODY` (12) adding trailing `tolerance`, `boundary_surface`, and `boundary_curve` (18 fields); `FIN` (17) adding `curve` (7 pointers); and `LINE` (30), `CIRCLE` (31), `ELLIPSE` (32), `B_CURVE` (35), `INTERSECTION` (38), and `CP_CURVE` (48) inserting `tolerance` after `sense` |
 | 3000 | `BODY` (12) holds 15 fields (`highest_node_id`, `attributes_features`, `attribute_chains`, `surface`, `curve`, `point`, `res_size`, `res_linear`, `key`, byte `state`, `ref_instance`, `next`, `previous`, byte `body_type`, `shell`); `SHELL` (13) holds 10 fields (`node_id`, `attributes_features`, `body`, `next`, `face`, `edge`, `vertex`, `surface`, `curve`, `point`); `FACE` (14) holds 8 fields (to `sense`); `EDGE` (16) holds 6 fields (`node_id`, `attributes_features`, `halfedge`, `previous`, `next`, `curve`); `FIN` (17) holds 6 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`); `VERTEX` (18) holds 6 fields (to `point`); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) places `type_id` before `identifier` and carries 12 `legal_owners` flags |
 | 1012 | schema 3000 with `CIRCLE` (31), `PLANE` (50), `CYLINDER` (51), `CONE` (52), and `TORUS` (54) omitting `x_axis`; `SPHERE` (53) omitting `axis` and `x_axis`; `INTERSECTION` (38) omitting `chart` (10 fields); and `ATTRIB_DEF` (80) carrying `node_id` and `type_id` without `next` or `identifier` (12 `legal_owners` flags) |
@@ -219,9 +219,9 @@ referenced by `SHELL.region`, typed `S` when `BODY.body_type` is `1` and `V`
 otherwise); for each shell with a non-null `face`, its `edge` and `vertex`
 pointers move onto the owning `BODY` and clear to null on `SHELL`.
 
-### 2.4 Schema-35001 field lists
+### 2.4 Schema-34001 and schema-35001 field lists
 
-A direct transmit stream declaring schema `35001` uses the schema-30100 field
+A direct transmit stream declaring schema `34001` or `35001` uses the schema-30100 field
 lists (§2.1) with these differences:
 
 | Type | Name | Effective fields in wire order |
@@ -231,6 +231,19 @@ lists (§2.1) with these differences:
 | 80 | ATTRIB_DEF | the base-13006 list with 16 `legal_owners` flags |
 
 Every other type keeps its schema-30100 field list.
+
+### 2.5 Schema-12006 and schema-19008 field lists
+
+A direct transmit stream declaring schema `12006` uses the base-11004 field lists
+with `CURVE_DATA` (135) taking the two-field base-13006 list (`self_int`,
+`analytic_form`).
+
+A direct transmit stream declaring schema `19008` uses the base-13006 field lists
+with `BODY` (12) taking the 27-field list that adds `index_map_offset`,
+`index_map`, `node_id_index_map`, and `schema_embedding_map` after `vertex`
+(without `mesh`, `polyline`, `boundary_mesh`, `boundary_polyline`, `child`,
+`lowest_node_id`, or `mesh_offset_data`), and `LIST` (70) and
+`POINTER_LIS_BLOCK` (74) taking their schema-30100 lists (§2.1).
 
 ## 3. Host stream extraction
 

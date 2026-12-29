@@ -347,8 +347,10 @@ fn a_configuration_stream_keeps_the_features_that_stand_in_place() {
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&empty, &arena, &policy).unwrap();
     let classes = std::collections::BTreeMap::new();
-    let walk = crate::carchive::walk_configuration(&ctx, &classes, &empty, Some(17000), &[]);
-    let mut walk = walk.unwrap().expect("the stream holds a count");
+    let opening = crate::carchive::Opening::stated(&empty).expect("the stream holds a count");
+    let mut walk =
+        crate::carchive::walk_configuration(&ctx, &classes, &empty, opening, Some(17000), &[])
+            .unwrap();
     walk.nested_features = vec![crate::carchive::reader::NestedFeature {
         parent: 33,
         at: 20,

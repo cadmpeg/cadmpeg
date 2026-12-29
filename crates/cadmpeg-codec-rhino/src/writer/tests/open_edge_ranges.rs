@@ -247,8 +247,25 @@ fn a_stated_range_face_with_a_pcurve_far_off_its_edge_is_written() {
         EdgeCarrier::new(Some(ir.geometry.curves[0].id.clone()), Some([3.0, 7.0]))
             .expect("a range");
     let ir = with_first_pcurve(ir, 1.0);
-    let (decoded, losses) = written(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
+    let (report, decoded) = super::write_and_decode(&ir, crate::RhinoArchiveVersion::V8);
+    let losses = report
+        .losses
+        .iter()
+        .map(|loss| format!("{}: {}", loss.code, loss.message))
+        .collect::<Vec<_>>();
+    assert!(
+        decoded.ir().geometry.faces.is_empty(),
+        "inconsistent Brep must not commit faces: {losses:?}"
+    );
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::TopologyBrepFallback.kind()),
+        "{:?}",
+        decoded.report().losses
+    );
     assert!(
         losses
             .iter()
