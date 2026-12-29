@@ -1904,33 +1904,35 @@ fn placement_instruction_rows(
         }
         let mut cursor = after_class + 1;
         let kind = next_solver_int(payload, &mut cursor)?;
-        let (zero_offset, offset_unread, after_offset) = if payload.get(cursor) == Some(&0x18) {
-            (true, false, cursor + 1)
-        } else {
-            let (value, next) = decode_variable_scalar(payload, cursor, payload.len(), &cache);
-            match value {
-                ScalarLane::Value(scalar) if next > cursor => (scalar == 0.0, false, next),
-                ScalarLane::OpaqueFullWidth if next > cursor => (false, true, next),
-                _ => {
-                    let in_slot = (marker == table_start || prev_row_end == Some(marker))
-                        && emitted < table_count;
-                    if !in_slot {
-                        return None;
+        let (zero_offset, offset_unread, after_offset) = match payload.get(cursor) {
+            Some(&0x18) => (true, false, cursor + 1),
+            Some(&0x10) => (false, false, cursor + 1),
+            _ => {
+                let (value, next) = decode_variable_scalar(payload, cursor, payload.len(), &cache);
+                match value {
+                    ScalarLane::Value(scalar) if next > cursor => (scalar == 0.0, false, next),
+                    ScalarLane::OpaqueFullWidth if next > cursor => (false, true, next),
+                    _ => {
+                        let in_slot = (marker == table_start || prev_row_end == Some(marker))
+                            && emitted < table_count;
+                        if !in_slot {
+                            return None;
+                        }
+                        emitted += 1;
+                        prev_row_end = None;
+                        return Some(FeaturePlacementInstruction {
+                            kind,
+                            zero_offset: false,
+                            offset_unread: true,
+                            dimension_id: None,
+                            reference_id: None,
+                            geometry1_id: None,
+                            geometry2_id: None,
+                            member1: 0,
+                            member2: 0,
+                            offset: definition_offset + marker,
+                        });
                     }
-                    emitted += 1;
-                    prev_row_end = None;
-                    return Some(FeaturePlacementInstruction {
-                        kind,
-                        zero_offset: false,
-                        offset_unread: true,
-                        dimension_id: None,
-                        reference_id: None,
-                        geometry1_id: None,
-                        geometry2_id: None,
-                        member1: 0,
-                        member2: 0,
-                        offset: definition_offset + marker,
-                    });
                 }
             }
         };

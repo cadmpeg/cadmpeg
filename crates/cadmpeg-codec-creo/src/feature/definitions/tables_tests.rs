@@ -237,3 +237,26 @@ fn placement_instruction_unread_offset_ignores_stray_patterns_outside_rows() {
     assert!(!rows[0].zero_offset);
     assert_eq!(rows[0].geometry1_id, Some(5));
 }
+
+#[test]
+fn placement_instruction_decodes_negative_unit_offset_token() {
+    // Prototype declares count 1 (f8 01); a real non-contiguous row carrying
+    // the one-byte negative-unit offset token (0x10) must still decode with
+    // all six trailing fields intact and no unread-offset flag.
+    let mut payload = b"place_instruction_ptrs\0\xf0\xf8\x01\xf7\x22\xfb\xe2".to_vec();
+    payload.extend_from_slice(&[0x00, 0x00]); // gap after prototype header
+    payload.extend_from_slice(&[
+        0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xff, 0x10, 0xf6, 0xf6, 0x04, 0x8b, 0x53, 0x00, 0x00,
+    ]);
+    let rows: Vec<_> = super::placement_instruction_rows(&payload, 0).collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, 511);
+    assert!(!rows[0].zero_offset);
+    assert!(!rows[0].offset_unread);
+    assert_eq!(rows[0].dimension_id, None);
+    assert_eq!(rows[0].reference_id, None);
+    assert_eq!(rows[0].geometry1_id, Some(4));
+    assert_eq!(rows[0].geometry2_id, Some(0x0b53));
+    assert_eq!(rows[0].member1, 0);
+    assert_eq!(rows[0].member2, 0);
+}
