@@ -5091,10 +5091,16 @@ impl<'r> Reader<'r, '_> {
             }
         }
         // Separate transient speculative forks from permanent committed walks and
-        // pooled archive residency so committed Pass-1 walks cannot permanently
-        // latch `serial_oversized`.
+        // pooled archive residency for the global coordinator so committed Pass-1
+        // walks cannot permanently latch `serial_oversized`. Speculative workers
+        // share `config.ledger` so nested member waves stay bounded together.
         let spec_budget = config.ledger.budget_bytes().min(SPECULATIVE_LEDGER_BYTES);
-        let speculative_ledger = MemoryLedger::with_budget(spec_budget);
+        let decoupled_spec_ledger = config.authority == ExecutionAuthority::GlobalCoordinator;
+        let speculative_ledger = if decoupled_spec_ledger {
+            MemoryLedger::with_budget(spec_budget)
+        } else {
+            config.ledger.clone()
+        };
 
         let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
         let mut held_normal: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
@@ -5168,10 +5174,15 @@ impl<'r> Reader<'r, '_> {
                         let reservation = match spec_ledger.try_reserve(est_bytes) {
                             Some(res) => res,
                             None => {
-                                if let Some((pool, _)) = &active_pool {
-                                    pool.evict_unpinned_to_fit(est_bytes);
-                                }
-                                match spec_ledger.try_reserve(est_bytes) {
+                                let retried = if decoupled_spec_ledger {
+                                    None
+                                } else {
+                                    if let Some((pool, _)) = &active_pool {
+                                        pool.evict_unpinned_to_fit(est_bytes);
+                                    }
+                                    spec_ledger.try_reserve(est_bytes)
+                                };
+                                match retried {
                                     Some(res) => res,
                                     None => {
                                         drop(stored_walk);
@@ -5429,6 +5440,7 @@ impl<'r> Reader<'r, '_> {
                     };
                     let mut batch = Vec::with_capacity(wave_cap.min(pending_misses));
                     let mut heavy_in_wave = held_heavy.len();
+                    let mut normal_in_flight = held_normal.len();
                     let mut heavy_raw_bytes: u64 = held_heavy
                         .keys()
                         .map(|&i| u64_from_index(histories[i].blob.len()))
@@ -5446,6 +5458,7 @@ impl<'r> Reader<'r, '_> {
                         }
                     } else if remaining_normal.contains(&index) {
                         batch.push(index);
+                        normal_in_flight += 1;
                     }
                     if batch.len() < wave_cap && heavy_in_wave < heavy_wave_cap {
                         let mut heavy_candidates: Vec<usize> = remaining_heavy
@@ -5473,14 +5486,18 @@ impl<'r> Reader<'r, '_> {
                         }
                     }
                     for &candidate in &remaining_normal {
-                        if batch.len() >= wave_cap {
+                        if batch.len() >= wave_cap
+                            || (normal_in_flight >= wave_cap && batch.len() >= 2)
+                        {
                             break;
                         }
                         if candidate != index {
                             batch.push(candidate);
+                            normal_in_flight += 1;
                         }
                     }
                     if batch.len() > 1 && batch.contains(&index) {
+                        batch.sort_unstable();
                         for &i in &batch {
                             remaining_normal.remove(&i);
                             remaining_heavy.remove(&i);
@@ -5603,7 +5620,7 @@ impl<'r> Reader<'r, '_> {
                             }
                         }
                         let reservation = config.ledger.reserve_mandatory(needed_bytes);
-                        if spec_budget != u64::MAX
+                        if config.ledger.budget_bytes() != u64::MAX
                             && (needed_bytes > (spec_budget / 4) * 3
                                 || speculative_ledger.live_bytes() > (spec_budget / 4) * 3)
                         {

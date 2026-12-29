@@ -580,7 +580,7 @@ impl HistoryArchivePool {
     /// until total unpinned Tier-2 bytes fit within `max_unpinned_tier2_bytes`.
     /// Returns the number of bytes evicted.
     pub(crate) fn trim_unpinned_tier2(&self, max_unpinned_tier2_bytes: u64) -> u64 {
-        if self.counters.unpinned_tier2_bytes() <= max_unpinned_tier2_bytes {
+        if self.counters.resident_tier2_bytes.load(Ordering::Acquire) <= max_unpinned_tier2_bytes {
             return 0;
         }
         let mut inner = self.write();
