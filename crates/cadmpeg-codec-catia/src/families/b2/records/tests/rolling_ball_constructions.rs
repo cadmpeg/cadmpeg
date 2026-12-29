@@ -42,3 +42,18 @@ fn rolling_ball_construction_refuses_wrong_target_and_source_gap() {
     let records = crate::wire::records::consolidated_records(&bytes);
     assert!(super::super::b2_rolling_ball_constructions_from_records(&bytes, &records).is_empty());
 }
+
+#[test]
+fn rolling_ball_construction_accepts_terminal_control_05() {
+    let (mut bytes, _) = construction_stream();
+    let last = bytes.len() - 2;
+    assert_eq!(bytes[last], 0x01);
+    bytes[last] = 0x05;
+    let records = crate::wire::records::consolidated_records(&bytes);
+    let found = super::super::b2_rolling_ball_constructions_from_records(&bytes, &records);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].terminal_control,
+        super::super::CatiaOwnerChartTerminalControl::Control05
+    );
+}

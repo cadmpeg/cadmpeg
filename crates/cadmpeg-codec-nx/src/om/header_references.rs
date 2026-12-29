@@ -7,10 +7,20 @@ use super::reference_index::FeatureReferenceToken;
 
 /// Position in the four-reference operation header.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+    cadmpeg_derive::WireCode,
 )]
 #[serde(try_from = "u8", into = "u8")]
 #[repr(u8)]
+#[wire(repr = u8, method = number, error = "input_slot/input_slots: expected 0..=3")]
 pub(crate) enum HeaderSlot {
     Zero = 0,
     One = 1,
@@ -20,35 +30,8 @@ pub(crate) enum HeaderSlot {
 
 impl HeaderSlot {
     pub(crate) const ALL: [Self; 4] = [Self::Zero, Self::One, Self::Two, Self::Three];
-    pub(crate) fn number(self) -> u8 {
-        match self {
-            HeaderSlot::Zero => 0,
-            HeaderSlot::One => 1,
-            HeaderSlot::Two => 2,
-            HeaderSlot::Three => 3,
-        }
-    }
     pub(crate) fn index(self) -> usize {
         usize::from(self.number())
-    }
-}
-
-impl From<HeaderSlot> for u8 {
-    fn from(value: HeaderSlot) -> Self {
-        value.number()
-    }
-}
-
-impl TryFrom<u8> for HeaderSlot {
-    type Error = &'static str;
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Zero),
-            1 => Ok(Self::One),
-            2 => Ok(Self::Two),
-            3 => Ok(Self::Three),
-            _ => Err("input_slot/input_slots: expected 0..=3"),
-        }
     }
 }
 

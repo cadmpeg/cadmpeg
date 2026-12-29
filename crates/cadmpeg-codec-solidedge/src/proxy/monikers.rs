@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Sequential `0x93`-tagged moniker header framing for `CLSID_JMTopologyProxy`
+//! Sequential moniker header framing for `CLSID_JMTopologyProxy`
 //! objects (`docs/formats/solidedge.md` §7.6).
 
 use cadmpeg_core::decode::{bounded_len, View};
@@ -16,10 +16,11 @@ const PAIR_BYTES: usize = 8;
 /// geometry class identifier: `0xFF`, 16-byte GUID, `u32 1`, `u32 count`,
 /// `u32 flag`, `u8 2`.
 const FOOTER_BYTES: usize = 30;
-/// Maximum nesting depth for recursive `0x93` wrapper and list records.
+/// Maximum nesting depth for recursive wrapper and list records.
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 32;
-const TAG_MONIKER: u8 = 0x93;
+/// Bit set in every variant byte whose node forms are known (§7.6).
+const VARIANT_FLAG: u8 = 0x80;
 /// Version byte of `0x01`/`0x02` moniker records.
 const MONIKER_VERSION: u8 = 0x02;
 /// Sentinel bytes in `0x01`/`0x02` moniker records.
@@ -41,14 +42,14 @@ const FOOTER_FLAG_OFFSET: usize = 25;
 const FOOTER_END_OFFSET: usize = 29;
 const FOOTER_END_VALUE: u8 = 0x02;
 
-/// A parsed `0x02 93 42 02` edge moniker record.
+/// A parsed `0x02 vv 42 02` edge moniker record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedEdgeMoniker {
     pub(crate) guids: Vec<[u8; GUID_BYTES]>,
     pub(crate) sides: [Vec<(u32, u32)>; 2],
 }
 
-/// A parsed `0x01 93 42 02` face moniker record.
+/// A parsed `0x01 vv 42 02` face moniker record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedFaceMoniker {
     pub(crate) guids: Vec<[u8; GUID_BYTES]>,
@@ -56,11 +57,11 @@ pub(crate) struct ParsedFaceMoniker {
 }
 
 const SMOOTH_EDGE_SEQ_NAME: &[u8] = b"SEGetSmoothEdgeSeq\0";
-/// Flag pair stored on `0x07 93 20 00` selector wrapper nodes.
+/// Flag pair stored on `0x07 vv 20 00` selector wrapper nodes.
 const SELECTOR_WRAPPER_FLAGS: [u8; 2] = [0x01, 0x01];
 
 /// One leaf record yielded by walking a proxy header sequentially, paired with
-/// its direct `0x07 93 20 00` selector name when flags equal `[0x01, 0x01]`.
+/// its direct `0x07 vv 20 00` selector name when flags equal `[0x01, 0x01]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FramedLeaf<'a> {
     leaf: Leaf<'a>,
@@ -78,7 +79,7 @@ enum Leaf<'a> {
 }
 
 impl<'a> Leaf<'a> {
-    /// The bytes of a `0x02 93 42 02` record.
+    /// The bytes of a `0x02 vv 42 02` record.
     fn edge(self) -> Option<&'a [u8]> {
         match self {
             Self::Edge42(raw) => Some(raw),
@@ -86,13 +87,18 @@ impl<'a> Leaf<'a> {
         }
     }
 
-    /// The bytes of a `0x01 93 42 02` record.
+    /// The bytes of a `0x01 vv 42 02` record.
     fn face(self) -> Option<&'a [u8]> {
         match self {
             Self::Face42(raw) => Some(raw),
             _ => None,
         }
     }
+}
+
+/// Whether `byte`, stored after a node kind, names a variant with known node forms.
+pub(crate) fn is_read_variant(byte: u8) -> bool {
+    byte & VARIANT_FLAG != 0
 }
 
 /// The byte offset of the `0xC8` root marker right after the PSM object frame.
@@ -108,6 +114,16 @@ fn header_start(bytes: &[u8]) -> Option<usize> {
     };
     let start = len_at.checked_add(WORD)?;
     (bytes.get(start) == Some(&topology_proxy::MARKER_VALUE)).then_some(start)
+}
+
+/// Whether a `0x01 vv 00 00` list node starts at `pos`.
+fn starts_list(bytes: &[u8], pos: usize) -> bool {
+    bytes
+        .get(pos..)
+        .and_then(<[u8]>::first_chunk)
+        .is_some_and(|&[kind, variant, tag, layout]| {
+            [kind, tag, layout] == [0x01, 0x00, 0x00] && is_read_variant(variant)
+        })
 }
 
 fn read_pair_list(
@@ -157,7 +173,7 @@ fn skip_pair_lists(
     Some(pos)
 }
 
-/// Walk one `0x93`-tagged node starting at `pos` and ending at or before
+/// Walk one moniker node starting at `pos` and ending at or before
 /// `limit`, pushing leaf moniker records in stored order.
 fn walk_node<'a>(
     bytes: &'a [u8],
@@ -176,7 +192,7 @@ fn walk_node<'a>(
             return None;
         }
         let kind = *bytes.get(pos)?;
-        if *bytes.get(pos.checked_add(1)?)? != TAG_MONIKER {
+        if !is_read_variant(*bytes.get(pos.checked_add(1)?)?) {
             return None;
         }
         if kind == 0x01
@@ -214,7 +230,7 @@ fn walk_node<'a>(
             let mut cursor = after_tag;
             let mut blocks = 0_usize;
             while limit.checked_sub(cursor).is_some_and(|rem| rem >= 4)
-                && bytes.get(cursor..cursor + 4) == Some(&[0x01, TAG_MONIKER, 0x00, 0x00])
+                && starts_list(bytes, cursor)
             {
                 cursor = walk_node(bytes, cursor, limit, step + 1, leaves)?;
                 blocks += 1;
@@ -351,11 +367,11 @@ fn walk_header(bytes: &[u8], first_class_at: usize, stated: usize) -> Option<Vec
 /// Which moniker records to extract from a sequentially framed proxy header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MonikerQuery {
-    /// `0x02 93 42 02` edge monikers matching `stated` 1-to-1.
+    /// `0x02 vv 42 02` edge monikers matching `stated` 1-to-1.
     Edge,
-    /// `0x01 93 42 02` face monikers matching `stated` 1-to-1.
+    /// `0x01 vv 42 02` face monikers matching `stated` 1-to-1.
     Face,
-    /// `0x02 93 42 02` start-edge monikers wrapped by `SEGetSmoothEdgeSeq`
+    /// `0x02 vv 42 02` start-edge monikers wrapped by `SEGetSmoothEdgeSeq`
     /// whose leaf count differs from `stated` (§7.6).
     SmoothEdgeSeq,
 }
@@ -393,7 +409,9 @@ pub(crate) fn monikers(
 /// Validate a `0x42` moniker record prefix and read its GUID array.
 fn parse_42_head(raw: &[u8], kind: u8) -> Option<(Vec<[u8; GUID_BYTES]>, usize)> {
     if raw.len() < MONIKER_PREFIX_BYTES
-        || raw.get(..4) != Some(&[kind, TAG_MONIKER, 0x42, MONIKER_VERSION])
+        || raw.first() != Some(&kind)
+        || !raw.get(1).copied().is_some_and(is_read_variant)
+        || raw.get(2..4) != Some(&[0x42, MONIKER_VERSION])
         || raw.get(8..12) != Some(&MONIKER_SENTINEL)
         || raw.get(12) != Some(&MONIKER_GUID_FLAG)
     {
@@ -402,7 +420,7 @@ fn parse_42_head(raw: &[u8], kind: u8) -> Option<(Vec<[u8; GUID_BYTES]>, usize)>
     read_guids(raw, MONIKER_GUID_COUNT_OFFSET, raw.len())
 }
 
-/// Parse one preserved `0x02 93 42 02` edge moniker slice.
+/// Parse one preserved `0x02 vv 42 02` edge moniker slice.
 pub(crate) fn parse_edge_moniker(raw: &[u8]) -> Option<ParsedEdgeMoniker> {
     let (guids, after_guids) = parse_42_head(raw, 0x02)?;
     let (side0, after_first) = read_pair_list(raw, after_guids, raw.len(), guids.len(), true)?;
@@ -413,7 +431,7 @@ pub(crate) fn parse_edge_moniker(raw: &[u8]) -> Option<ParsedEdgeMoniker> {
     })
 }
 
-/// Parse one preserved `0x01 93 42 02` face moniker slice.
+/// Parse one preserved `0x01 vv 42 02` face moniker slice.
 pub(crate) fn parse_face_moniker(raw: &[u8]) -> Option<ParsedFaceMoniker> {
     let (guids, after_guids) = parse_42_head(raw, 0x01)?;
     let (pairs, end) = read_pair_list(raw, after_guids, raw.len(), guids.len(), true)?;
