@@ -568,6 +568,10 @@ fn a_spatial_typed_frame_yields_to_the_planar_relations_that_it_cannot_replace()
 
 #[test]
 fn spatial_fallback_preserves_frame_driven_state() {
+    use crate::design::sketches::{SketchEntity, SketchGeometry};
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::math::Point2;
+
     let mut spatial = Spatial::new("Linear Dimension-2", &[]);
     spatial.parameter = spatial
         .parameter
@@ -578,15 +582,20 @@ fn spatial_fallback_preserves_frame_driven_state() {
             },
         )
         .unwrap();
+    // Spatial line has length 25 mm (does not match 10 mm frame), while the planar
+    // entity has length 10 mm so source_constraints emits DistanceLoci and the
+    // spatial pass drops it into the companion-payload missing-parameter fallback.
     spatial = spatial.with_line(50, [[0.0, 0.0, 0.0], [25.0, 0.0, 0.0]]);
-    let mut bytes = vec![0; 129];
-    bytes[97..105].copy_from_slice(&1.0_f64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend([0; 16]);
-    bytes.extend([1, 0]);
+    let bytes = measured(1, 1.0);
     let mut driven = frame_of(FIRST, &[50], bytes);
     driven.owner_reference = SKETCH_ENTITY;
     let placement = placement();
+    let planar_line = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:planar-line#50").unwrap(),
+        crate::record_ids::neutral_sketch_id(&placement),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
+    )
+    .with_native_ref(Some(spatial.curves[0].id.clone()));
     let sketch = SpatialSketch {
         id: neutral_spatial_sketch_id(&placement),
         name: None,
@@ -607,7 +616,7 @@ fn spatial_fallback_preserves_frame_driven_state() {
             recipe_records: &[],
             points: &spatial.points,
             curves: &spatial.curves,
-            entities: &[],
+            entities: &[planar_line],
         },
         &[sketch],
         &spatial.entities,
@@ -616,5 +625,10 @@ fn spatial_fallback_preserves_frame_driven_state() {
     let [constraint] = read.constraints.as_slice() else {
         panic!("one constraint: {:#?}", read.constraints);
     };
+    assert!(
+        constraint.id.as_str().ends_with("companion-payload"),
+        "expected missing-parameter fallback constraint, got {}",
+        constraint.id
+    );
     assert_eq!(constraint.driving, Some(false));
 }
