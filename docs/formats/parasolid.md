@@ -13,7 +13,7 @@ length and its ASCII bytes, then a big-endian u32 schema-token length and its
 ASCII bytes. `SCH_<modeller>_<schema>` selects that schema directly; its final
 component is a decimal schema number.
 `SCH_<modeller>_<schema>_<base>` selects embedded schema edits relative to
-`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, and §2.3 gives the pre-11004 direct schema field lists for `1012`, `3000`, `4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`, and `10004`. An embedded
+`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, §2.3 gives the pre-11004 direct schema field lists for `1012`, `3000`, `4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`, and `10004`, and §2.4 gives the schema-35001 field lists. An embedded
 token declares its base component. An
 embedded-schema header adds the maximum node type as a big-endian u16. The
 following big-endian u32 is the user-field size.
@@ -196,6 +196,41 @@ Direct transmit streams for schemas `1012`, `3000`, `4035`, `4039`, `5054`,
 | 4035, 4039 | schema 3000 with `BODY` (12) adding trailing `tolerance`, `boundary_surface`, and `boundary_curve` (18 fields); `FIN` (17) adding `curve` (7 pointers); and `LINE` (30), `CIRCLE` (31), `ELLIPSE` (32), `B_CURVE` (35), `INTERSECTION` (38), and `CP_CURVE` (48) inserting `tolerance` after `sense` |
 | 3000 | `BODY` (12) holds 15 fields (`highest_node_id`, `attributes_features`, `attribute_chains`, `surface`, `curve`, `point`, `res_size`, `res_linear`, `key`, byte `state`, `ref_instance`, `next`, `previous`, byte `body_type`, `shell`); `SHELL` (13) holds 10 fields (`node_id`, `attributes_features`, `body`, `next`, `face`, `edge`, `vertex`, `surface`, `curve`, `point`); `FACE` (14) holds 8 fields (to `sense`); `EDGE` (16) holds 6 fields (`node_id`, `attributes_features`, `halfedge`, `previous`, `next`, `curve`); `FIN` (17) holds 6 pointers (`loop`, `forward`, `backward`, `vertex`, `other`, `edge`); `VERTEX` (18) holds 6 fields (to `point`); `CHART` (40) omits `base_scale` (6 fields); `LIST` (70) omits `notransmit` (11 fields); `ATTRIB_DEF` (80) places `type_id` before `identifier` and carries 12 `legal_owners` flags |
 | 1012 | schema 3000 with `CIRCLE` (31), `PLANE` (50), `CYLINDER` (51), `CONE` (52), and `TORUS` (54) omitting `x_axis`; `SPHERE` (53) omitting `axis` and `x_axis`; `INTERSECTION` (38) omitting `chart` (10 fields); and `ATTRIB_DEF` (80) carrying `node_id` and `type_id` without `next` or `identifier` (12 `legal_owners` flags) |
+
+For transfer through the shared base-11004 fixed-record layout, framed transmit
+streams declaring schemas `1012`, `3000`, `4035`, `4039`, `5054`, and `5059`
+map each differing node type by field name into its base-11004 field list:
+absent pointers become null, absent tolerances become the null real, absent
+`CHART.base_scale` becomes `1.0`, absent `BODY.nom_geom_state` and
+`LIST.notransmit` become `0`, integer `BODY.{state,body_type}` narrow to bytes,
+`ATTRIB_DEF.legal_owners` pads with false flags to 14 entries, absent curve or
+surface `x_axis` fields take an orthonormal axis perpendicular to `normal` or
+`axis` (and absent `SPHERE.axis` takes `(0, 0, 1)`), and curve `tolerance`
+fields are omitted. For `FIN` (17), vertex-loop fins take sense `?`; edge fins follow §5.3
+(`fin.vertex` is the end vertex, `fin.other_fin.vertex` or
+`fin.backward.vertex` is the start vertex, and the sense is relative to the
+curve's common-header sense), deriving `+`/`-` from `LINE` direction or
+`CIRCLE`/`ELLIPSE` cross product where endpoints distinguish the direction, and
+pairing unresolved partners oppositely. Because pre-7007 schemas carry no
+`REGION` (19) records and store `edge` and `vertex` chain heads on `SHELL`
+(13) rather than `BODY` (12), each body with shells receives one synthesized
+base-11004 `REGION` per shell (linked in a chain under `BODY.region` and
+referenced by `SHELL.region`, typed `S` when `BODY.body_type` is `1` and `V`
+otherwise); for each shell with a non-null `face`, its `edge` and `vertex`
+pointers move onto the owning `BODY` and clear to null on `SHELL`.
+
+### 2.4 Schema-35001 field lists
+
+A direct transmit stream declaring schema `35001` uses the schema-30100 field
+lists (§2.1) with these differences:
+
+| Type | Name | Effective fields in wire order |
+| ---: | --- | --- |
+| 12 | BODY | the 36-field list adding `lattice` before `surface` and `boundary_lattice` before `boundary_surface` |
+| 19 | REGION | the schema-30100 REGION list with one pointer inserted between `shell` and `type` (9 fields) |
+| 80 | ATTRIB_DEF | the base-13006 list with 16 `legal_owners` flags |
+
+Every other type keeps its schema-30100 field list.
 
 ## 3. Host stream extraction
 

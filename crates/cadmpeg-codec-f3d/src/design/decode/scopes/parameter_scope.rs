@@ -3560,7 +3560,7 @@ fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {
         && typed_canvas_reference(
             tail,
             typed_canvas_tail::FIRST_COMPANION,
-            "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA",
+            crate::design::registrations::TRACKED_RESULTS_TABLE.guid,
         )
         .is_some_and(|index| index != 0)
         && View::u32_le_at(tail, typed_canvas_tail::HISTORY_STATE) == Some(u32::MAX)

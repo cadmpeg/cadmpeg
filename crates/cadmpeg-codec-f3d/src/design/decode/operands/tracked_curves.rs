@@ -19,30 +19,8 @@ pub(crate) struct TrackedCurve {
     pub(crate) ends: [Vec<u64>; 2],
 }
 
-struct Registration {
-    guid: &'static str,
-    base: &'static str,
-    module: &'static str,
-    version: u32,
-}
-
-const TABLE: Registration = Registration {
-    guid: "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA",
-    base: "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
-    module: "Fusion",
-    version: 2,
-};
-const ENTRY: Registration = Registration {
-    guid: "335CC7BD-BBE5-40AA-9E8C-5EC99D427A3A",
-    base: "5C069ACB-169F-4555-9792-815B4671DDA0",
-    module: "EntityTracking",
-    version: 0,
-};
-const CURVE: Registration = Registration {
-    guid: "2DEE34BE-FA70-4D54-979C-164D86FDA786",
-    base: "70F5E801-1E8E-436E-8A09-36487F8A2859",
-    module: "EntityTracking",
-    version: 2,
+use crate::design::registrations::{
+    Registration, TRACKED_RESULTS_TABLE, TRACKING_CARRIER, TRACKING_WRAPPER,
 };
 
 const REFERENCE_LENGTHS: [usize; 2] = [11, cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN];
@@ -74,8 +52,7 @@ impl<'a> Records<'a> {
             return None;
         }
         let (_, row) = self.meta.tagged_type(header.design_class_tag()?.as_str())?;
-        if !row.is_registered_as((kind.guid, kind.version, kind.module)) || !row.has_base(kind.base)
-        {
+        if !kind.matches(row) {
             return None;
         }
         let mut view = View::over_retained(self.bytes);
@@ -94,7 +71,7 @@ impl<'a> Records<'a> {
         tail.skip(usize::try_from(label).ok()?.checked_mul(2)?)?;
         (tail.u32_le()? == 0).then_some(())?;
         tail.skip(3)?;
-        let mut table = self.body(local_reference(&mut tail)?, &TABLE)?;
+        let mut table = self.body(local_reference(&mut tail)?, &TRACKED_RESULTS_TABLE)?;
         (table.take(10)? == [0; 10]).then_some(())?;
         let count = table.u32_le()?;
         let count = table
@@ -110,9 +87,9 @@ impl<'a> Records<'a> {
     }
 
     fn curve(&self, entry: u32) -> Option<TrackedCurve> {
-        let mut entry = self.body(entry, &ENTRY)?;
+        let mut entry = self.body(entry, &TRACKING_WRAPPER)?;
         skip_empty_prologue(&mut entry)?;
-        let mut record = self.body(local_reference(&mut entry)?, &CURVE)?;
+        let mut record = self.body(local_reference(&mut entry)?, &TRACKING_CARRIER)?;
         (record.take(10)? == [0; 10]).then_some(())?;
         if [record.u32_le()?, record.u32_le()?, record.u32_le()?] != [1, 0, 1]
             || !matches!(record.u32_le()?, 2 | 3)
