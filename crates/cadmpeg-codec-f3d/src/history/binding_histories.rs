@@ -735,6 +735,7 @@ pub(crate) struct PostRelatedHistoryInputs<'a> {
     pub(crate) design_types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+    pub(crate) model_blobs: &'a [String],
 }
 
 pub(crate) struct PostRelatedHistoryOutputs {
@@ -796,6 +797,7 @@ fn bind_post_related_history_sweep_workers(
         design_types,
         histories,
         scope_histories,
+        model_blobs,
     } = inputs;
 
     let (shell_plan, shell_jobs) = super::shell_walls::prepare_shell_wall_selections(
@@ -994,8 +996,12 @@ fn bind_post_related_history_sweep_workers(
     };
     let vertex_losses =
         super::vertex_recipes::finish_vertex_recipe_history(vertex_plan, vertex_outcomes, scopes);
-    let datum_inputs =
-        super::datum_inputs::finish_datum_inputs(datum_picks, datum_outcomes, scopes);
+    let datum_inputs = super::datum_inputs::finish_datum_inputs(
+        datum_picks,
+        datum_outcomes,
+        scopes,
+        (histories, model_blobs),
+    );
     let mirror_losses = super::selection::finish_mirror_selection_planes(
         mirror_plan,
         mirror_outcomes,
@@ -1416,6 +1422,7 @@ mod tests {
                             design_types: &[],
                             histories: &histories,
                             scope_histories: &scope_histories,
+                            model_blobs: &[],
                         },
                     )
                     .unwrap();

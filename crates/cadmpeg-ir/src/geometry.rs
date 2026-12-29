@@ -312,6 +312,22 @@ impl SolvedSurfaceGeometry {
         }
     }
 
+    /// Whether this carrier is a sphere or a torus through every placement.
+    /// A face can cover one whole, so a face on it that states no loop closes.
+    #[must_use]
+    pub fn sphere_or_torus(&self) -> bool {
+        match self {
+            Self::Sphere(_) | Self::Torus(_) => true,
+            Self::Transformed(placed) => placed.basis().sphere_or_torus(),
+            Self::Plane(_)
+            | Self::Cylinder(_)
+            | Self::Cone(_)
+            | Self::Nurbs(_)
+            | Self::Polygonal(_)
+            | Self::Unknown { .. } => false,
+        }
+    }
+
     /// A point and the direction of the axis that a cylinder, a cone or a
     /// torus turns about.
     #[must_use]

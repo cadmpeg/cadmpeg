@@ -14,7 +14,7 @@ use super::distance::{
 };
 use super::CONFUSION;
 
-const RULED_OUT: f64 = 1e-5;
+use crate::native::POSITION_TOLERANCE_MM as RULED_OUT;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Refusal {

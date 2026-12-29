@@ -104,8 +104,9 @@ pub(super) struct SolvedResults {
 
 impl SolvedResults {
     pub(super) fn new(frame: &SketchFrame, results: &[SketchGeometry]) -> Option<Self> {
-        let u = frame.u_axis.unit_nonzero()?;
-        let normal = frame.normal.unit_nonzero()?;
+        let unit = frame.unit()?;
+        let u = unit.u_axis.get();
+        let v = unit.v_axis();
         let curves = results
             .iter()
             .map(ResultCurve::new)
@@ -130,8 +131,8 @@ impl SolvedResults {
             }
         }
         Some(Self {
-            origin: *frame.origin.as_raw(),
-            axes: [u, normal.cross(u)],
+            origin: *unit.origin.as_raw(),
+            axes: [u, v],
             curves,
             ends: ends_by_cell,
             circles,

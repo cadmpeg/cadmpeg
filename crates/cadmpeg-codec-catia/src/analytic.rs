@@ -182,6 +182,28 @@ pub(crate) fn sphere_circle_expression_agrees(
         && near(latitude_span, std::f64::consts::TAU * scale)
 }
 
+/// Whether a sphere class-`1d` pcurve's chart bounds stay inside the sphere's
+/// azimuth range and start at its latitude chart origin.
+pub(crate) fn sphere_circle_within_chart(
+    u_bounds: [f64; 2],
+    v0: f64,
+    chart_scale: f64,
+    azimuth_range: [f64; 2],
+    chart_origin: f64,
+    u_relative_tolerance: f64,
+) -> bool {
+    let surface_u_bounds = azimuth_range.map(|angle| chart_scale * angle);
+    let u_scale = surface_u_bounds
+        .into_iter()
+        .chain(u_bounds)
+        .map(f64::abs)
+        .fold(1.0, f64::max);
+    let u_tolerance = u_relative_tolerance * u_scale;
+    u_bounds[0] >= surface_u_bounds[0] - u_tolerance
+        && u_bounds[1] <= surface_u_bounds[1] + u_tolerance
+        && (v0 - chart_origin).abs() <= SPHERE_CIRCLE_TOLERANCE
+}
+
 /// The intrinsic stations that the affine map of a sphere class-`1d` pcurve
 /// gives to the chart interval `range`.
 pub(crate) fn sphere_circle_stations(

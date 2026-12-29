@@ -8,9 +8,9 @@ use cadmpeg_ir::eval::foot::nearest_starts;
 use cadmpeg_ir::eval::swept::SweepMotion;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use crate::display_mesh::TopologyIndex;
 
@@ -22,8 +22,47 @@ const REFINEMENT_STEPS: u32 = 48;
 
 pub(crate) struct SweptCarrier<'a> {
     sweep: Sweep<'a>,
+    /// Signed distance of this surface from the sweep it moves. Zero is the sweep.
+    offset: f64,
     sections: Vec<(f64, Section)>,
     travels: Vec<f64>,
+}
+
+/// The solved directrix and motion of a linear sweep, an extrusion, an axis
+/// revolution or a revolution. A rolling-ball jet is not one of these.
+pub(crate) fn profile_motion<'a>(
+    topology: &TopologyIndex<'a>,
+    definition: &'a ProceduralSurfaceDefinition,
+) -> Option<(&'a SolvedCurveGeometry, SweepMotion)> {
+    let (directrix, motion) = match definition {
+        ProceduralSurfaceDefinition::LinearSweep(sweep) => (
+            sweep.directrix(),
+            SweepMotion::Line(sweep.direction().get()),
+        ),
+        ProceduralSurfaceDefinition::Extrusion(extrusion) => (
+            extrusion.directrix(),
+            SweepMotion::Line(extrusion.direction().get()),
+        ),
+        ProceduralSurfaceDefinition::AxisRevolution(sweep) => (
+            sweep.directrix(),
+            SweepMotion::Turn {
+                origin: sweep.axis_origin().get(),
+                axis: *sweep.axis_direction().as_raw(),
+            },
+        ),
+        ProceduralSurfaceDefinition::Revolution(revolution) => (
+            revolution.directrix(),
+            SweepMotion::Turn {
+                origin: revolution.axis_origin().get(),
+                axis: *revolution.axis_direction().as_raw(),
+            },
+        ),
+        _ => return None,
+    };
+    match topology.curve(directrix)? {
+        CurveGeometry::Solved(solved) => Some((solved, motion)),
+        CurveGeometry::Procedural { .. } => None,
+    }
 }
 
 enum Sweep<'a> {
@@ -49,24 +88,7 @@ impl<'a> SweptCarrier<'a> {
         let Some(definition) = topology.construction(construction) else {
             return Ok(None);
         };
-        let profile = |id: &CurveId, motion| match topology.curve(id)? {
-            CurveGeometry::Solved(solved) => {
-                Some((Sweep::Profile(solved, motion), profile_breaks(solved)))
-            }
-            CurveGeometry::Procedural { .. } => None,
-        };
         let swept = match definition {
-            ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-                let motion = SweepMotion::Line(sweep.direction().get());
-                profile(sweep.directrix(), motion)
-            }
-            ProceduralSurfaceDefinition::AxisRevolution(sweep) => {
-                let motion = SweepMotion::Turn {
-                    origin: sweep.axis_origin().get(),
-                    axis: *sweep.axis_direction().as_raw(),
-                };
-                profile(sweep.directrix(), motion)
-            }
             ProceduralSurfaceDefinition::RollingBallJet(jet) => Some((
                 Sweep::RollingBall(definition),
                 jet.stations()
@@ -74,43 +96,28 @@ impl<'a> SweptCarrier<'a> {
                     .map(|station| station.knot.get())
                     .collect(),
             )),
-            _ => None,
+            _ => profile_motion(topology, definition)
+                .map(|(solved, motion)| (Sweep::Profile(solved, motion), profile_breaks(solved))),
         };
         let Some((sweep, breaks)) = swept else {
             return Ok(None);
         };
-        let mut sections = Vec::new();
-        for span in breaks.windows(2) {
-            for index in 0..=SPAN_SECTIONS {
-                let (Some(index), Some(count)) =
-                    (f64_from_index(index), f64_from_index(SPAN_SECTIONS))
-                else {
-                    continue;
-                };
-                let parameter = span[0] + (span[1] - span[0]) * (index / count);
-                if let Some(section) = sweep.section(ctx, parameter.min(span[1]))? {
-                    sections.push((parameter.min(span[1]), section));
-                }
-            }
-        }
-        sections.dedup_by(|next, kept| next.0 == kept.0);
-        let steps = sections
-            .windows(2)
-            .map(|pair| TRAVEL_BOUND * sweep.step(&pair[0].1, &pair[1].1))
-            .collect::<Vec<_>>();
-        let travels = (0..sections.len())
-            .map(|index| {
-                let step = |at: Option<usize>| at.and_then(|at| steps.get(at)).copied();
-                step(index.checked_sub(1))
-                    .unwrap_or(0.0)
-                    .max(step(Some(index)).unwrap_or(0.0))
-            })
-            .collect();
-        Ok((!sections.is_empty()).then_some(SweptCarrier {
-            sweep,
-            sections,
-            travels,
-        }))
+        sample(ctx, sweep, &breaks, 0.0)
+    }
+
+    /// A sweep of `profile` by `motion`, at a signed `offset` along the sweep normal.
+    pub(crate) fn from_profile(
+        ctx: &DecodeContext<'_>,
+        profile: &'a SolvedCurveGeometry,
+        motion: SweepMotion,
+        offset: f64,
+    ) -> Result<Option<Self>, ResourceLimit> {
+        sample(
+            ctx,
+            Sweep::Profile(profile, motion),
+            &profile_breaks(profile),
+            offset,
+        )
     }
 
     pub(crate) fn holds(
@@ -146,7 +153,9 @@ impl<'a> SweptCarrier<'a> {
         if nearest <= enough {
             return Ok(nearest);
         }
-        for index in self.refined_minima(&distances, allowance) {
+        // Only prune base sweeps: an offset curve can bulge past TRAVEL_BOUND near a cusp.
+        let prune = (self.offset == 0.0).then_some(allowance).flatten();
+        for index in self.refined_minima(&distances, prune) {
             let parameter = |at: Option<usize>| {
                 at.and_then(|at| self.sections.get(at))
                     .unwrap_or(&self.sections[index])
@@ -160,7 +169,7 @@ impl<'a> SweptCarrier<'a> {
             let least = narrowed(bracket, from, REFINEMENT_STEPS, enough, |parameter| {
                 Ok(self
                     .sweep
-                    .section(ctx, parameter)?
+                    .section(ctx, parameter, self.offset)?
                     .map_or(f64::INFINITY, |section| {
                         self.sweep.distance(&section, point)
                     }))
@@ -187,6 +196,46 @@ impl<'a> SweptCarrier<'a> {
     }
 }
 
+fn sample<'a>(
+    ctx: &DecodeContext<'_>,
+    sweep: Sweep<'a>,
+    breaks: &[f64],
+    offset: f64,
+) -> Result<Option<SweptCarrier<'a>>, ResourceLimit> {
+    let mut sections = Vec::new();
+    for span in breaks.windows(2) {
+        for index in 0..=SPAN_SECTIONS {
+            let (Some(index), Some(count)) = (f64_from_index(index), f64_from_index(SPAN_SECTIONS))
+            else {
+                continue;
+            };
+            let parameter = span[0] + (span[1] - span[0]) * (index / count);
+            if let Some(section) = sweep.section(ctx, parameter.min(span[1]), offset)? {
+                sections.push((parameter.min(span[1]), section));
+            }
+        }
+    }
+    sections.dedup_by(|next, kept| next.0 == kept.0);
+    let steps = sections
+        .windows(2)
+        .map(|pair| TRAVEL_BOUND * sweep.step(&pair[0].1, &pair[1].1))
+        .collect::<Vec<_>>();
+    let travels = (0..sections.len())
+        .map(|index| {
+            let step = |at: Option<usize>| at.and_then(|at| steps.get(at)).copied();
+            step(index.checked_sub(1))
+                .unwrap_or(0.0)
+                .max(step(Some(index)).unwrap_or(0.0))
+        })
+        .collect();
+    Ok((!sections.is_empty()).then_some(SweptCarrier {
+        sweep,
+        offset,
+        sections,
+        travels,
+    }))
+}
+
 fn profile_breaks(profile: &SolvedCurveGeometry) -> Vec<f64> {
     match profile {
         SolvedCurveGeometry::Nurbs(nurbs) => {
@@ -206,13 +255,28 @@ impl Sweep<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         parameter: f64,
+        offset: f64,
     ) -> Result<Option<Section>, ResourceLimit> {
         use cadmpeg_ir::eval::finite_or_refusal;
         match self {
-            Self::Profile(profile, _) => Ok(finite_or_refusal(
-                cadmpeg_ir::eval::decode::curve_point(ctx, profile, parameter),
-            )?
-            .map(|point| Section::Swept(point.get()))),
+            Self::Profile(profile, motion) => {
+                let Some(on) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+                    ctx, profile, parameter,
+                ))?
+                else {
+                    return Ok(None);
+                };
+                if offset == 0.0 {
+                    return Ok(Some(Section::Swept(on.get())));
+                }
+                let Some(tangent) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_tangent(
+                    ctx, profile, parameter,
+                ))?
+                else {
+                    return Ok(None);
+                };
+                Ok(offset_point(*motion, on.get(), tangent.get(), offset).map(Section::Swept))
+            }
             Self::RollingBall(definition) => {
                 let mut arc = [Point3::new(0.0, 0.0, 0.0); 3];
                 for (point, transverse) in arc.iter_mut().zip([0.0, 0.5, 1.0]) {
@@ -248,6 +312,27 @@ impl Sweep<'_> {
             (Self::RollingBall(_), Section::Swept(profile)) => point.distance(*profile),
         }
     }
+}
+
+/// Point on the offset sweep at `from` moved by `offset` along the oriented
+/// sweep normal: `tangent × direction` for a line, `(axis × radial) × tangent`
+/// for a turn.
+fn offset_point(
+    motion: SweepMotion,
+    from: Point3,
+    tangent: Vector3,
+    offset: f64,
+) -> Option<Point3> {
+    let normal = match motion {
+        SweepMotion::Line(direction) => UnitVector3::normalized(tangent.cross(direction))?,
+        SweepMotion::Turn { origin, axis } => {
+            let du = UnitVector3::normalized(axis)?
+                .as_raw()
+                .cross(from.vector_from(origin));
+            UnitVector3::normalized(du.cross(tangent))?
+        }
+    };
+    FinitePoint3::new(from + normal.as_raw().scale(offset)).map(FinitePoint3::get)
 }
 
 fn arc_distance([start, middle, end]: [Point3; 3], point: Point3) -> f64 {

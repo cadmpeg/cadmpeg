@@ -157,6 +157,14 @@ impl Ids<'_> {
     fn pcurve(&self, face: usize, loop_: usize, position: usize) -> PcurveId {
         self.pcurve_key(Self::use_key(face, loop_, position))
     }
+
+    fn pcurve_piece(&self, face: usize, loop_: usize, position: usize, piece: usize) -> PcurveId {
+        if piece == 0 {
+            self.pcurve(face, loop_, position)
+        } else {
+            self.pcurve_key(Self::use_key(face, loop_, position).colon(piece))
+        }
+    }
 }
 
 fn index(value: u32, length: usize, what: &str) -> Result<usize, CodecError> {
@@ -394,29 +402,41 @@ pub(super) fn emit(
                                             .solved()?;
                                         let edge_curve =
                                             sink.geometry.curves[curve_index].geometry.solved()?;
-                                        carrier::analytic_pcurve(
+                                        carrier::analytic_pcurves(
                                             face_surface,
                                             edge_curve,
                                             interval,
                                             &brep.edges[edge].curve,
                                         )
-                                        .map(|geometry| (geometry, interval))
                                     });
                                 match derived {
-                                    Some((pcurve_geometry, [low, high])) => {
-                                        let pcurve = ids.pcurve(face, loop_index, position);
-                                        sink.geometry.pcurves.push(Pcurve {
-                                            id: pcurve.clone(),
-                                            geometry: pcurve_geometry,
-                                            metadata: PcurveMetadata::general(None, None, None),
-                                        });
-                                        sink.annotations.exactness(&pcurve, Exactness::Derived);
-                                        let range = if runs { [low, high] } else { [high, low] };
-                                        pcurves.push(PcurveUse {
-                                            parameter_range: DirectedParameterRange::new(range)
-                                                .ok(),
-                                            ..PcurveUse::new(pcurve)
-                                        });
+                                    Some(mut pieces) => {
+                                        if !runs {
+                                            pieces.reverse();
+                                        }
+                                        for (piece_index, (pcurve_geometry, [low, high])) in
+                                            pieces.into_iter().enumerate()
+                                        {
+                                            let pcurve = ids.pcurve_piece(
+                                                face,
+                                                loop_index,
+                                                position,
+                                                piece_index,
+                                            );
+                                            sink.geometry.pcurves.push(Pcurve {
+                                                id: pcurve.clone(),
+                                                geometry: pcurve_geometry,
+                                                metadata: PcurveMetadata::general(None, None, None),
+                                            });
+                                            sink.annotations.exactness(&pcurve, Exactness::Derived);
+                                            let range =
+                                                if runs { [low, high] } else { [high, low] };
+                                            pcurves.push(PcurveUse {
+                                                parameter_range: DirectedParameterRange::new(range)
+                                                    .ok(),
+                                                ..PcurveUse::new(pcurve)
+                                            });
+                                        }
                                     }
                                     None => omitted += 1,
                                 }

@@ -390,6 +390,49 @@ fn edge_picks_preserve_matching_monikers_verbatim() {
     assert_eq!(stored, vec![m0, m1]);
 }
 
+/// Replace the variant byte of the node that starts at `at`.
+fn with_variant(mut node: Vec<u8>, at: usize, variant: u8) -> Vec<u8> {
+    node[at + 1] = variant;
+    node
+}
+
+#[test]
+fn moniker_nodes_frame_for_every_variant_with_the_high_bit() {
+    let g0 = [0x11_u8; 16];
+    let framed = |list_variant: u8, leaf_variant: u8| {
+        let leaf = with_variant(
+            edge_moniker(0x42, &[g0], &[(0, 3)], &[(0, 4)]),
+            0,
+            leaf_variant,
+        );
+        let mut seq = vec![0x08, list_variant, 0x20, 0x00];
+        seq.extend(with_variant(
+            wrap_list(std::slice::from_ref(&leaf)),
+            0,
+            list_variant,
+        ));
+        let geometry = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec();
+        (framed_edge_proxy(false, &seq, 1, &geometry), leaf)
+    };
+    for (list_variant, leaf_variant) in [(0x80, 0x80), (0x80, 0x81), (0x8f, 0x8f), (0x93, 0x93)] {
+        let (bytes, leaf) = framed(list_variant, leaf_variant);
+        let (picks, read) = picks_of(&bytes);
+        assert!(read);
+        assert_eq!(
+            picks[0].native.as_ref().unwrap().value,
+            cadmpeg_ir::design::names::NativeNameValue::Bytes(
+                cadmpeg_ir::design::names::Base64Bytes(leaf.clone())
+            )
+        );
+        let parsed = super::monikers::parse_edge_moniker(&leaf).unwrap();
+        assert_eq!(parsed.sides, [vec![(0, 3)], vec![(0, 4)]]);
+    }
+    for (list_variant, leaf_variant) in [(0x02, 0x93), (0x93, 0x02)] {
+        let (bytes, _) = framed(list_variant, leaf_variant);
+        assert!(picks_of(&bytes).0.iter().all(|pick| pick.native.is_none()));
+    }
+}
+
 #[test]
 fn edge_picks_omit_monikers_when_counts_tags_or_indices_disagree() {
     let g0 = [0x33_u8; 16];

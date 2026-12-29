@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Named node kinds admitted by the deltas framing grammar.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
 #[repr(u8)]
+#[wire(repr = u8, try_from = u16, error = "unknown deltas node kind")]
 pub(crate) enum RecordKind {
     Body = 12,
     Shell = 13,
@@ -113,67 +114,6 @@ impl RecordKind {
             Self::SpCurve => "SP_CURVE",
             Self::GeometricOwner => "GEOMETRIC_OWNER",
             Self::SupportUv => "SUPPORT_UV",
-        }
-    }
-}
-
-impl TryFrom<u16> for RecordKind {
-    type Error = &'static str;
-    fn try_from(code: u16) -> Result<Self, Self::Error> {
-        match code {
-            12 => Ok(Self::Body),
-            13 => Ok(Self::Shell),
-            14 => Ok(Self::Face),
-            15 => Ok(Self::Loop),
-            16 => Ok(Self::Edge),
-            17 => Ok(Self::Fin),
-            18 => Ok(Self::Vertex),
-            19 => Ok(Self::Region),
-            29 => Ok(Self::Point),
-            30 => Ok(Self::Line),
-            31 => Ok(Self::Circle),
-            32 => Ok(Self::Ellipse),
-            38 => Ok(Self::Intersection),
-            40 => Ok(Self::Chart),
-            41 => Ok(Self::Limit),
-            45 => Ok(Self::BSplineVertices),
-            50 => Ok(Self::Plane),
-            51 => Ok(Self::Cylinder),
-            52 => Ok(Self::Cone),
-            53 => Ok(Self::Sphere),
-            54 => Ok(Self::Torus),
-            56 => Ok(Self::BlendSurf),
-            59 => Ok(Self::BlendBound),
-            60 => Ok(Self::OffsetSurf),
-            67 => Ok(Self::SweptSurf),
-            70 => Ok(Self::List),
-            74 => Ok(Self::PointerListBlock),
-            81 => Ok(Self::Attribute),
-            82 => Ok(Self::Entity52),
-            83 => Ok(Self::Entity53),
-            84 => Ok(Self::Entity54),
-            85 => Ok(Self::Entity55),
-            86 => Ok(Self::Entity56),
-            87 => Ok(Self::Entity57),
-            88 => Ok(Self::Entity58),
-            89 => Ok(Self::Entity59),
-            98 => Ok(Self::UnicodeValues),
-            90 => Ok(Self::Group),
-            91 => Ok(Self::MemberOfGroup),
-            101 => Ok(Self::World),
-            124 => Ok(Self::BSurface),
-            125 => Ok(Self::SurfaceData),
-            126 => Ok(Self::BSurfaceDescriptor),
-            127 => Ok(Self::KnotMult),
-            128 => Ok(Self::KnotSet),
-            133 => Ok(Self::TrimmedCurve),
-            134 => Ok(Self::BCurve),
-            135 => Ok(Self::CurveData),
-            136 => Ok(Self::BCurveDescriptor),
-            137 => Ok(Self::SpCurve),
-            141 => Ok(Self::GeometricOwner),
-            204 => Ok(Self::SupportUv),
-            _ => Err("unknown deltas node kind"),
         }
     }
 }
