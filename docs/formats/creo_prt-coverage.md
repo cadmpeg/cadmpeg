@@ -64,6 +64,21 @@ combinations and the admitted geometry and feature-family matrix have not
 been fixed. Until that matrix is closed and exercised by representative
 fixtures, scores above L1 remain blocked.
 
+### Colors and layers
+
+The reader projects referenced `NeuPrtSld` color rows as appearances and
+bindings to the part definition by assumption, or to a unique face.
+The part-owner assumption has its own loss note. Readable colors with no
+readable owner stay native with a loss note.
+Unknown component values remain native and charge a loss. `DispDataColor`
+labels use a unique complete-value match with an assumption note.
+Synthetic tests cover named and positional rows, scalar-lane restrictions,
+replay bounds, split faces, conflicting references, incomplete tables, and
+unmatched or ambiguous labels.
+The layer tables and saved layer states remain native. Appearance precedence,
+surface-side order, nonempty properties, textures, and ASCII display-color
+projection are not read.
+
 ### Release checks
 
 All seven saves select `creo:nd`. Each has three `ND:0:<Name>:1` entries for
