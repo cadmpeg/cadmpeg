@@ -545,6 +545,9 @@ fn complex_representation_items_reach_edge_based_wire_models() {
 #[test]
 fn complex_surface_curve_reads_pcurves_from_slot_one_only() {
     let source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('AP242'));\nENDSEC;\nDATA;\n\
+#16=UNSUPPORTED_CURVE();\n\
+#56=UNSUPPORTED_PCURVE();\n\
+#99=UNSUPPORTED_ENTITY();\n\
 #1=(CURVE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') SURFACE_CURVE((#99),(#56),.PCURVE_S1.));\n\
 #2=(CURVE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') SURFACE_CURVE('',#16,(#56),.PCURVE_S1.));\n\
 ENDSEC;\nEND-ISO-10303-21;\n";
