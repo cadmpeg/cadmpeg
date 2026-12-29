@@ -31,7 +31,7 @@ pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
 /// Result of [`CadIr::usable_state_or_error`].
 pub enum UsableState<'a> {
     /// A current evaluation at a requested position resolved.
-    Found(&'a Evaluation, ResolvedState),
+    Found(&'a Evaluation, Box<ResolvedState>),
     /// No evaluation resolved, and the first matching current evaluation failed.
     Failed(&'a Evaluation, StateResolutionError),
     /// No current evaluation matched a requested position.
@@ -367,7 +367,7 @@ impl CadIr {
     ) -> Result<Option<(&Evaluation, ResolvedState)>, ResourceLimit> {
         Ok(
             match self.usable_state_or_error(scope, configuration, positions, limits)? {
-                UsableState::Found(evaluation, state) => Some((evaluation, state)),
+                UsableState::Found(evaluation, state) => Some((evaluation, *state)),
                 UsableState::Failed(..) | UsableState::Absent => None,
             },
         )
@@ -428,7 +428,7 @@ impl CadIr {
             }
             let evaluation = &evaluations[index];
             match self.resolved_evaluation_state(&evaluation.id, limits) {
-                Ok(state) => return Ok(UsableState::Found(evaluation, state)),
+                Ok(state) => return Ok(UsableState::Found(evaluation, Box::new(state))),
                 Err(error) => {
                     if let Some(limit) = error.resource_limit() {
                         return Err(limit);

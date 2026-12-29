@@ -1064,7 +1064,7 @@ pub(in crate::writer::generate) fn state_at_marker(
         .map_err(CodecError::ResourceLimit)?
     {
         cadmpeg_ir::queries::state_view::UsableState::Found(evaluation, state) => {
-            (evaluation, state)
+            (evaluation, *state)
         }
         cadmpeg_ir::queries::state_view::UsableState::Failed(evaluation, error) => {
             return Ok((
