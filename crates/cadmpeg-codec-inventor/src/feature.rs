@@ -839,7 +839,7 @@ pub(crate) fn inventory(
                     })
                 }),
                 type_id => feature_property_parser(type_id)
-                    .or_else(|| derived::parser(type_id, record.payload, version))
+                    .or_else(|| derived::parser(type_id, version))
                     .map_or_else(
                         || Ok(()),
                         |parser| {

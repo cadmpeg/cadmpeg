@@ -1041,3 +1041,47 @@ fn shell_with_native_faces_emits_loss() {
     let notes = native_losses(std::slice::from_ref(&feature));
     assert!(!notes.is_empty());
 }
+
+#[test]
+fn thread_with_native_or_unresolved_faces_emits_loss() {
+    let ctx = context();
+    let (_, mut feature) = fixture(&ctx, [&[41], &[43]]);
+    let cases = [
+        (FaceRead::Native("native".to_owned()), true),
+        (
+            FaceRead::Historical {
+                faces: Vec::new(),
+                unresolved: vec!["missing".to_owned()],
+                native: "native".to_owned(),
+            },
+            true,
+        ),
+        (
+            FaceRead::Historical {
+                faces: Vec::new(),
+                unresolved: Vec::new(),
+                native: "native".to_owned(),
+            },
+            false,
+        ),
+    ];
+    for (face, expected) in cases {
+        retarget(
+            &mut feature,
+            "thread",
+            Operation::Thread {
+                face,
+                standard: None,
+                designation: None,
+                diameter: None,
+                pitch: None,
+                decimal_comma_assumed: false,
+            },
+        );
+        let notes = native_losses(std::slice::from_ref(&feature));
+        assert_eq!(notes.len(), usize::from(expected));
+        if let Some(note) = notes.first() {
+            assert_eq!(note.code.local_code(), "feature.thread-definition-partial");
+        }
+    }
+}

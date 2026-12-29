@@ -514,13 +514,7 @@ pub(super) fn selected(
 }
 
 fn face_name_family(family: &str) -> bool {
-    !matches!(
-        family,
-        "INV_NMX_FEATURE_TAG"
-            | "INV_NMX_SPLIT_VERTEX_TAG"
-            | "INV_NMX_SPLIT_EDGE_TAG"
-            | "INV_NMX_SPLIT_FACE_TAG"
-    )
+    family != "INV_NMX_FEATURE_TAG" && !super::edge_selection::SPLIT_NAME_FAMILIES.contains(&family)
 }
 
 fn feature_tag_sources(record: &Record, schema: u32) -> Option<(i64, Vec<u32>)> {
@@ -835,12 +829,15 @@ fn state_admitted(kind: Kind, face: &SelectedFace, own_source: u32) -> bool {
     }
 }
 
-pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let has_native_face = |faces: &FaceRead| match faces {
+pub(super) fn has_native_face(faces: &FaceRead) -> bool {
+    match faces {
         FaceRead::Native(_) => true,
         FaceRead::Historical { unresolved, .. } => !unresolved.is_empty(),
         FaceRead::Empty => false,
-    };
+    }
+}
+
+pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let move_count = operations
         .values()
         .filter(|operation| {
@@ -854,9 +851,16 @@ pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::
                 && operation.all_faces().into_iter().any(has_native_face)
         })
         .count();
+    let thread_count = operations
+        .values()
+        .filter(|operation| {
+            matches!(operation, Operation::Thread { face: faces, .. } if has_native_face(faces))
+        })
+        .count();
     let mut notes = Vec::new();
     notes.extend(crate::loss::InventorLossCode::FeatureMoveFaceSelectionNative.counted(move_count, |count| format!("Retained {count} Move Face feature(s) with face operands that do not join exactly one stored face revision.")));
     notes.extend(crate::loss::InventorLossCode::FeatureShellOperandsNative.counted(shell_count, |count| format!("Retained native face selections on {count} Shell feature(s) whose removed or override faces do not join stored face revisions.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureThreadDefinitionPartial.counted(thread_count, |count| format!("Retained native face selections on {count} Thread feature(s) whose faces do not join stored face revisions.")));
     for operation in operations.values() {
         for end in super::extrusion::terminations(operation) {
             if matches!(

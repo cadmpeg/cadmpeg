@@ -40,7 +40,7 @@ impl NativeReason {
             Self::Axis => "slot 2 requires its Coil axis controls and orientation",
             Self::Extent => "slot 5 requires a supported Coil extent enumeration",
             Self::Operands => {
-                "shape parameters, end options, profile join, or result body are unresolved"
+                "slot 3 axis-orientation boolean, shape parameters, end options, profile join, or result body are unresolved"
             }
         }
     }

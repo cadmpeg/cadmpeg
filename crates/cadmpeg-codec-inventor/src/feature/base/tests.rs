@@ -358,5 +358,5 @@ fn plain_base_with_absent_source_body_emits_loss() {
     };
     let (transferred, codes) = project_records_without_final_body((design, base), &states);
     assert_eq!(transferred, 0);
-    assert_eq!(codes.len(), 2);
+    assert_eq!(codes, vec![state_loss(); 2]);
 }

@@ -305,15 +305,19 @@ pub(crate) fn project(
     inventory: &crate::feature::FeatureInventory,
     states: Option<&dyn ResultStates>,
 ) -> Result<(), CodecError> {
-    let lookup = super::InventoryLookup::new(inventory);
-    join_input_states(ctx, nodes, operations, inventory, &lookup, states)?;
+    let lookup = std::cell::OnceCell::new();
+    let get_lookup = || lookup.get_or_init(|| super::InventoryLookup::new(inventory));
+    join_input_states(ctx, nodes, operations, inventory, get_lookup, states)?;
     if inventory.edge_inputs.historical.is_empty()
         && inventory.edge_inputs.input_state.borrow().is_empty()
     {
         return Ok(());
     }
-    let (sources_map, properties, by_ordinal) =
-        (&lookup.sources, &lookup.properties, &lookup.by_ordinal);
+    let super::InventoryLookup {
+        sources: sources_map,
+        properties,
+        by_ordinal,
+    } = get_lookup();
     let input_state = inventory.edge_inputs.input_state.borrow();
     for node in nodes {
         let (Some(Some(source)), Some(operation)) = (
@@ -427,12 +431,12 @@ pub(crate) fn project(
     Ok(())
 }
 
-fn join_input_states(
+fn join_input_states<'a>(
     ctx: &DecodeContext<'_>,
     nodes: &[Node],
     operations: &Operations,
-    inventory: &crate::feature::FeatureInventory,
-    lookup: &super::InventoryLookup<'_>,
+    inventory: &'a crate::feature::FeatureInventory,
+    get_lookup: impl FnOnce() -> &'a super::InventoryLookup<'a>,
     states: Option<&dyn ResultStates>,
 ) -> Result<(), CodecError> {
     let Some(join) = inventory.edge_inputs.state_join.as_ref() else {
@@ -441,8 +445,11 @@ fn join_input_states(
     let Some(closed) = states.and_then(|states| states.chain()) else {
         return Ok(());
     };
-    let (sources_map, properties, by_ordinal) =
-        (&lookup.sources, &lookup.properties, &lookup.by_ordinal);
+    let super::InventoryLookup {
+        sources: sources_map,
+        properties,
+        by_ordinal,
+    } = get_lookup();
     let mut wanted = Vec::new();
     for node in nodes {
         let Some(operation) = operations.get(&node.record) else {
@@ -587,7 +594,16 @@ pub(super) fn joined_losses(
     ];
     rows.into_iter()
         .filter_map(|(join, assumed, code, detail)| {
-            let keys = joined_keys(inventory, join, assumed);
+            let mut keys = joined_keys(inventory, join, assumed);
+            if code == InventorLossCode::FeatureEdgeSampleFitted {
+                keys.extend(
+                    inventory
+                        .edge_inputs
+                        .fitted_geometry
+                        .iter()
+                        .map(|(_, key)| *key),
+                );
+            }
             code.counted(features_selecting(operations, &keys), |count| {
                 format!("{count} feature(s) {detail}")
             })

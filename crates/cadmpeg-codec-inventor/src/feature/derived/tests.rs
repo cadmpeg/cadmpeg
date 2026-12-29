@@ -199,7 +199,7 @@ fn derived_parser_dispatches_malformed_v19_component_for_issue_reporting() {
     let arena = DecodeArena::new();
     let (ctx, root) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
-    let parse_fn = super::parser(super::COMPONENT_TYPE, root, 19)
+    let parse_fn = super::parser(super::COMPONENT_TYPE, 19)
         .expect("v19 component type must dispatch for issue reporting");
     assert!(matches!(
         parse_fn(&ctx, root, 19),

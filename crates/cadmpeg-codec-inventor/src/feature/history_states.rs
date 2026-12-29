@@ -49,7 +49,7 @@ pub(crate) fn creates_body(kind: &str) -> bool {
 }
 pub(crate) const LOFT_TAG: &str = "loft";
 
-const SCHEMA_44_FAMILIES: [&str; 11] = [
+const SCHEMA_44_FAMILIES: [&str; 8] = [
     "INV_NMX_GEN_TAG",
     "INV_NMX_BASE_TAG",
     "INV_NMX_IMPORT_TAG",
@@ -58,9 +58,6 @@ const SCHEMA_44_FAMILIES: [&str; 11] = [
     "INV_NMX_BEND_TAG",
     "INV_NMX_BLEND_TAG",
     "INV_NMX_FEATURE_TAG",
-    "INV_NMX_SPLIT_VERTEX_TAG",
-    "INV_NMX_SPLIT_EDGE_TAG",
-    "INV_NMX_SPLIT_FACE_TAG",
 ];
 const NAMING_TAG_CHAIN: [&str; 3] = ["NMx_Brep_tag", "NamingMatching", "attrib"];
 
@@ -116,7 +113,10 @@ pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
         return None;
     }
     let naming = NamingAttribute::of_record(record)?;
-    if naming.custom && !SCHEMA_44_FAMILIES.contains(&naming.family) {
+    if naming.custom
+        && !SCHEMA_44_FAMILIES.contains(&naming.family)
+        && !super::edge_selection::SPLIT_NAME_FAMILIES.contains(&naming.family)
+    {
         return None;
     }
     Some((naming.schema, naming.sources()?))

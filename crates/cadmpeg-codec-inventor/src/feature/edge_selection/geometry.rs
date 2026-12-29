@@ -362,7 +362,7 @@ pub(super) fn selected(
     subtypes: &SubtypeTable,
     selectors: &[Selector],
     names: &HashMap<EdgeKey, Option<EdgeName>>,
-) -> Result<HashMap<EdgeKey, EdgeGeometry>, CodecError> {
+) -> Result<HashMap<EdgeKey, (EdgeGeometry, bool)>, CodecError> {
     let mut out = HashMap::new();
     for selector in selectors {
         if !matches!(names.get(&selector.edge), Some(Some(_))) {
@@ -374,16 +374,18 @@ pub(super) fn selected(
         let mut owners = owners.keys().copied().collect::<Vec<_>>();
         owners.sort_unstable();
         let mut samples = Vec::with_capacity(owners.len());
+        let mut fitted = false;
         let mut complete = true;
         for owner in &owners {
             let Some(edge) = by_index.get(owner) else {
                 complete = false;
                 break;
             };
-            let Some((geometry, _)) = revision(ctx, edge, by_index, subtypes)? else {
+            let Some((geometry, approximation)) = revision(ctx, edge, by_index, subtypes)? else {
                 complete = false;
                 break;
             };
+            fitted |= approximation;
             samples.push(geometry);
         }
         if !complete {
@@ -391,7 +393,7 @@ pub(super) fn selected(
         }
         if let Some(first) = samples.first() {
             if samples.iter().all(|sample| first.same_as(sample)) {
-                out.insert(selector.edge, first.clone());
+                out.insert(selector.edge, (first.clone(), fitted));
             }
         }
     }

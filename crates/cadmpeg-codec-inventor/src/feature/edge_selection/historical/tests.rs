@@ -804,3 +804,42 @@ fn direct_selector_accepts_up_to_cap_generators_and_refuses_beyond_or_invalid() 
             .is_none()
     );
 }
+
+#[test]
+fn fitted_geometry_emits_sample_fitted_loss() {
+    let ctx = crate::native::test_ctx();
+    let (mut inventory, mut feature) = fixture(&ctx, false);
+    let ((token, key), edge) = inventory
+        .edge_inputs
+        .historical
+        .drain()
+        .next()
+        .expect("edge");
+    feature.operation = Operation::Fillet {
+        sets: vec![FilletSet {
+            stations: Vec::new(),
+            edges: EdgeRead::Historical {
+                edges: vec![InputEdge {
+                    selector: key,
+                    sample: edge.geometry,
+                }],
+                native: "native".to_owned(),
+            },
+            radius: PositiveLength::new(2.0).expect("radius"),
+        }],
+    };
+    assert!(joined_loss(
+        &inventory,
+        std::slice::from_ref(&feature),
+        crate::loss::InventorLossCode::FeatureEdgeSampleFitted,
+    )
+    .is_none());
+    inventory.edge_inputs.fitted_geometry.insert((token, key));
+    let loss = joined_loss(
+        &inventory,
+        std::slice::from_ref(&feature),
+        crate::loss::InventorLossCode::FeatureEdgeSampleFitted,
+    )
+    .expect("fitted geometry loss");
+    assert_eq!(loss.code.local_code(), "feature.edge-sample-fitted");
+}

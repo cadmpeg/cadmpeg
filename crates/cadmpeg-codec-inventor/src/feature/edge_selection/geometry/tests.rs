@@ -764,5 +764,67 @@ fn selected_samples_ellipse_edge_revision() {
         &names,
     )
     .expect("no resource refusal");
-    assert!(sampled.contains_key(&key));
+    assert_eq!(sampled.get(&key).map(|(_, fitted)| *fitted), Some(false));
+}
+
+#[test]
+fn selected_preserves_fitted_flag_for_procedural_spline_edge() {
+    let mut spec = quadratic([0.5, 1.5]);
+    spec.construction = "off_int_cur";
+    spec.fit = Some(1.0e-4);
+    let mut records = spline_records(&spec);
+    records.push(record(
+        7,
+        "ATTRIB_CUSTOM-attrib",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(1),
+            Token::Str("INV_NMX_MATCHED_ATTRIB".to_owned()),
+            Token::Long(1),
+            Token::Long(44),
+            Token::Long(1),
+            Token::Long(10),
+            Token::Long(-1),
+            Token::Long(20),
+            Token::Long(0),
+        ],
+    ));
+    let key = EdgeKey {
+        item: 5,
+        source: 10,
+    };
+    let selector = Selector {
+        edge: key,
+        generator: 1,
+        key: 20,
+    };
+    let names = HashMap::from([(
+        key,
+        Some(EdgeName {
+            generator: 1,
+            family: "INV_NMX_GEN_TAG".to_owned(),
+            associative_id: 1,
+            role: 10,
+        }),
+    )]);
+    let by_index = super::super::records_by_index(&records);
+    let matches = super::super::MatchedOwners::of(&records, 44, 0, |owner| {
+        by_index
+            .get(&owner)
+            .is_some_and(|record| super::super::is_edge(record))
+    });
+    let subtypes = SubtypeTable::from_records(&records);
+    let sampled = selected(
+        &crate::native::test_ctx(),
+        &by_index,
+        &matches,
+        &subtypes,
+        &[selector],
+        &names,
+    )
+    .expect("no resource refusal");
+    assert_eq!(sampled.get(&key).map(|(_, fitted)| *fitted), Some(true));
 }

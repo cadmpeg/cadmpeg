@@ -34,6 +34,7 @@ pub(crate) mod historical;
 pub(super) struct EdgeInventory {
     pub(super) names: HashMap<(String, historical::EdgeKey), Option<EdgeName>>,
     pub(super) geometry: HashMap<(String, historical::EdgeKey), geometry::EdgeGeometry>,
+    pub(super) fitted_geometry: HashSet<(String, historical::EdgeKey)>,
     pub(super) generated_sources: Option<HashMap<u32, SourceNames>>,
     pub(super) generated_sources_complete: bool,
     pub(super) historical: HashMap<(String, historical::EdgeKey), historical::SelectedEdge>,
@@ -164,11 +165,17 @@ pub(super) const fn legacy_schema(schema: u32) -> bool {
     matches!(schema, 38 | 40 | 41 | 42)
 }
 
+pub(super) const SPLIT_NAME_FAMILIES: [&str; 3] = [
+    "INV_NMX_SPLIT_VERTEX_TAG",
+    "INV_NMX_SPLIT_EDGE_TAG",
+    "INV_NMX_SPLIT_FACE_TAG",
+];
+
 pub(super) fn source_names(record: &Record, schema: u32) -> Option<(i64, &str, HashSet<u32>)> {
     let naming = NamingAttribute::of_record(record)?;
     if naming.custom {
         if !matches!(schema, 41 | 44)
-            || !matches!(
+            || (!matches!(
                 naming.family,
                 "INV_NMX_GEN_TAG"
                     | "INV_NMX_SWEEPGENERATED_TAG"
@@ -176,10 +183,7 @@ pub(super) fn source_names(record: &Record, schema: u32) -> Option<(i64, &str, H
                     | "INV_NMX_FLANGE_TAG"
                     | "INV_NMX_BEND_TAG"
                     | "INV_NMX_FEATURE_TAG"
-                    | "INV_NMX_SPLIT_VERTEX_TAG"
-                    | "INV_NMX_SPLIT_EDGE_TAG"
-                    | "INV_NMX_SPLIT_FACE_TAG"
-            )
+            ) && !SPLIT_NAME_FAMILIES.contains(&naming.family))
         {
             return None;
         }
@@ -722,21 +726,25 @@ pub(super) fn inventory(
     }
     let (names, match_qualifier_assumed, sweep_tail_assumed) =
         names(&records, &edge_matches, &selectors, carrier.schema);
-    let geometry = match (sample_geometry, &subtypes) {
-        (true, Some(subtypes)) => {
+    let (mut geometry, mut fitted_geometry) = (HashMap::new(), HashSet::new());
+    if let (true, Some(subtypes)) = (sample_geometry, &subtypes) {
+        for (edge, (sample, fitted)) in
             geometry::selected(ctx, &by_index, &edge_matches, subtypes, &selectors, &names)?
-                .into_iter()
-                .map(|(edge, geometry)| ((token.clone(), edge), geometry))
-                .collect()
+        {
+            let key = (token.clone(), edge);
+            if fitted {
+                fitted_geometry.insert(key.clone());
+            }
+            geometry.insert(key, sample);
         }
-        _ => HashMap::new(),
-    };
+    }
     Ok(EdgeInventory {
         names: names
             .into_iter()
             .map(|(edge, name)| ((token.clone(), edge), name))
             .collect(),
         geometry,
+        fitted_geometry,
         selectors: state_selectors,
         state_join,
         generated_sources,

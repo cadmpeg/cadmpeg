@@ -60,11 +60,7 @@ impl Property {
     }
 }
 
-pub(super) fn parser(
-    type_id: [u8; 16],
-    _source: View<'_>,
-    version: u8,
-) -> Option<super::PropertyParser> {
+pub(super) fn parser(type_id: [u8; 16], version: u8) -> Option<super::PropertyParser> {
     match type_id {
         SOURCE_TYPE if version == 16 || Shape::of(version).is_some() => Some(parse_source),
         COMPONENT_TYPE if Shape::of(version).is_some() => Some(parse_component),
