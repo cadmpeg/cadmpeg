@@ -6174,31 +6174,22 @@ pub(super) fn feature_sketch_construction_inputs(
 ) -> Result<Vec<FeatureSketchConstructionInputs>, CodecError> {
     let mut inputs = Vec::new();
     for sketch in sketches {
-        let mut field = references
-            .iter()
-            .filter(|reference| reference.operation_label == sketch.operation_label)
-            .collect::<Vec<_>>();
-        field.sort_by_key(|left| left.position.ordinal());
+        let Some(field) = ordered_by_ordinal(
+            references,
+            &sketch.operation_label,
+            |reference| &reference.operation_label,
+            |reference| reference.position.ordinal(),
+        ) else {
+            continue;
+        };
         let Some((terminal, members)) = field.split_last() else {
             continue;
         };
         let expected_len = usize::from(terminal.position.declared_count().effective().get());
-        if field.len() != expected_len {
-            continue;
-        }
-        let mut valid = true;
-        for (ordinal, reference) in field.iter().enumerate() {
-            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                CodecError::malformed("NX sketch construction reference ordinal exceeds u32")
-            })?;
-            if reference.position.declared_count() != terminal.position.declared_count()
-                || reference.position.ordinal() != ordinal
-            {
-                valid = false;
-                break;
-            }
-        }
-        if !valid
+        if field.len() != expected_len
+            || field.iter().any(|reference| {
+                reference.position.declared_count() != terminal.position.declared_count()
+            })
             || members
                 .iter()
                 .any(|reference| reference.data_block.is_none())
