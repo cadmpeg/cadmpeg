@@ -97,6 +97,7 @@ fn cyclic_unlisted_scopes_yield_ambiguous_instead_of_error() {
             .try_edit(|draft| {
                 draft.history_state_id = Some(current);
                 draft.previous_history_state_id = Some(previous);
+                draft.layout_fixture_tail();
             })
             .expect("state ids");
         scope

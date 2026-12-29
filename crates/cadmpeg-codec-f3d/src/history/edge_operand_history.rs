@@ -1216,7 +1216,7 @@ fn bind_edge_operand_transition<'a>(
                 .recipe_structure
                 .as_ref()
                 .and_then(|structure| structure.sides.first())
-                .and_then(|side| side.reference_ordinals())
+                .and_then(cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide::reference_ordinals)
                 .into_iter()
                 .flatten()
                 .filter_map(|ordinal| lanes.get(ordinal))

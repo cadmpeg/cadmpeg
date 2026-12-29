@@ -81,12 +81,10 @@ struct StateChange<'a> {
 impl StateChange<'_> {
     fn limit_plane(&self, face: i64, offset: Offset) -> Result<Option<Plane>, Unsettled> {
         let plane = exact_plane(self.before, face).and_then(AsmHistoricalPlane::point_normal);
-        let Offset::Outward(distance) = offset else {
-            return match offset {
-                Offset::None => Ok(plane),
-                Offset::Unread => Err(Unsettled),
-                Offset::Outward(_) => unreachable!(),
-            };
+        let distance = match offset {
+            Offset::None => return Ok(plane),
+            Offset::Unread => return Err(Unsettled),
+            Offset::Outward(distance) => distance,
         };
         let (origin, normal) = plane.ok_or(Unsettled)?;
         let direction = self

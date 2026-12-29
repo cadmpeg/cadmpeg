@@ -178,9 +178,7 @@ impl<'a> Inputs<'a> {
             return None;
         };
         let (sweep, start) = travel.sweep(frame)?;
-        let Some(start) = start else {
-            return None;
-        };
+        let start = start?;
         let state = extrude_selection_state(scope, self.scope_histories, self.histories)?;
         let history = &self.histories[state.history];
         let current = &history.states()[state.state];
