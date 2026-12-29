@@ -23,7 +23,7 @@ use cadmpeg_ir::design::configuration::Overrides;
 use cadmpeg_ir::design::feature::FeatureDefinition;
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Finding;
-use cadmpeg_ir::tolerances::Tolerances;
+use cadmpeg_ir::units::Tolerances;
 
 pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let design = &records.ir.design;

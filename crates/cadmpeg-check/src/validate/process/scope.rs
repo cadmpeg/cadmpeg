@@ -116,7 +116,7 @@ fn check_record<'w, 'a>(
         .found
         .unplaced
         .iter()
-        .all(|at| lists.insert(at.rsplit_once('/').map_or("", |(list, _)| list)))
+        .all(|at| lists.insert(at.0.split_last().map_or(&[][..], |(_, parent)| parent)))
     {
         super::error(
             findings,

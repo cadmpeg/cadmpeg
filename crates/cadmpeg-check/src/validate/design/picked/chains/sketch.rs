@@ -59,9 +59,12 @@ fn spatial_ends(piece: &BoundedCurve) -> Option<Ends> {
         };
         let point = |t| match curve_point(EvaluationAdmission::Standard, geometry, t) {
             Ok(point) => Some(point.get()),
-            Err(cadmpeg_ir::eval::EvaluationFailure::Resource(_))
-            | Err(cadmpeg_ir::eval::EvaluationFailure::NonFinite(_))
-            | Err(cadmpeg_ir::eval::EvaluationFailure::NoValue) => None,
+            Err(
+                cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(_)
+                | cadmpeg_ir::eval::EvaluationFailure::WorkExhausted
+                | cadmpeg_ir::eval::EvaluationFailure::NonFinite(_)
+                | cadmpeg_ir::eval::EvaluationFailure::NoValue,
+            ) => None,
         };
         Some(Ends::Two(point(start)?, point(end)?))
     };

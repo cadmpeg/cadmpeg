@@ -200,9 +200,8 @@ fn a_duplicate_increment_error_does_not_suppress_dangling_reference() {
         Increment, LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
     };
     use cadmpeg_ir::design::selection::Picks;
-    use cadmpeg_ir::scalar::PositiveLength;
     let mut ir = document();
-    let missing = id("parameter", "missing");
+    let missing: cadmpeg_ir::design::ids::ParameterId = id("parameter", "missing");
     let run = PatternRun {
         increments: vec![
             Increment::new(missing.clone()),
@@ -211,7 +210,9 @@ fn a_duplicate_increment_error_does_not_suppress_dangling_reference() {
         ..PatternRun::new(
             Spacing::Pitch {
                 count: Some(Dimension::Literal(2)),
-                pitch: Some(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
+                pitch: Some(Dimension::Literal(
+                    cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+                )),
             },
             None,
         )
