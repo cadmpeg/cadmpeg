@@ -2688,13 +2688,11 @@ fn admit_pcurve<'a>(
     if pcurve.native_tail_flags().is_some() {
         return Err(unsupported("has tail flags"));
     }
-    let domain = convert::use_interval(use_, pcurve, edge_domain)
+    let mut domain = convert::use_interval(use_, pcurve, edge_domain)
         .map_err(|_| unsupported("states no parameter interval"))?;
-    let domain = if domain[0] > domain[1] {
-        [domain[1], domain[0]]
-    } else {
-        domain
-    };
+    if domain[0] > domain[1] {
+        domain = [domain[1], domain[0]];
+    }
     if domain[0].partial_cmp(&domain[1]) != Some(std::cmp::Ordering::Less) {
         return Err(unsupported("has an empty or decreasing parameter interval"));
     }
@@ -2733,11 +2731,19 @@ fn admit_pcurve<'a>(
                 curve.knots(),
                 curve.pole_count(),
             );
-            if curve.periodic() || knot_domain != Some(domain) {
+            let Some(kd) = knot_domain.filter(|_| !curve.periodic()) else {
+                return Err(unsupported(
+                    "is not a nonperiodic NURBS curve over its whole knot domain",
+                ));
+            };
+            let slack =
+                cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING * (kd[1] - kd[0]).max(1.0);
+            if (domain[0] - kd[0]).abs() > slack || (domain[1] - kd[1]).abs() > slack {
                 return Err(unsupported(
                     "is not a nonperiodic NURBS curve over its whole knot domain",
                 ));
             }
+            domain = kd;
             if reversed {
                 let [Some(start), Some(end)] = domain.map(FiniteReal::new) else {
                     return Err(unsupported("has a non-finite parameter interval"));

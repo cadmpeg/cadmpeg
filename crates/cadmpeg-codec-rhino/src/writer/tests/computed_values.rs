@@ -149,3 +149,48 @@ fn brep_scope_keeps_loop_vertex_and_vertex_pcurve_and_mirror_reverses_it() {
         "vertex pcurve must reverse on mirrored body"
     );
 }
+
+#[test]
+fn admit_pcurve_accepts_use_range_within_rounding_of_knot_domain() {
+    use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
+    use cadmpeg_ir::ids::PcurveId;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
+    use cadmpeg_ir::topology::PcurveUse;
+
+    let lo = 1.982_011_485_064_447_7_f64;
+    let hi = 2.411_853_222_428_135_3_f64;
+    let nurbs = PcurveNurbs::from_lanes(
+        1,
+        vec![lo, lo, hi, hi],
+        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+        None,
+        false,
+    )
+    .expect("pcurve nurbs");
+    let pcurve = Pcurve {
+        id: PcurveId::mint("test:rounding:pcurve#0").expect("id"),
+        geometry: PcurveGeometry::Nurbs { nurbs },
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    let use_ = PcurveUse {
+        parameter_range: Some(
+            DirectedParameterRange::new([lo + 8.882e-16, hi + 8.882e-16]).expect("range"),
+        ),
+        ..PcurveUse::new(pcurve.id.clone())
+    };
+    let admitted = super::super::admit_pcurve(None, &use_, &pcurve, false)
+        .expect("use range within rounding must admit the pcurve");
+    assert_eq!(admitted.domain, [lo, hi]);
+    let sub = PcurveUse {
+        parameter_range: Some(DirectedParameterRange::new([lo + 0.05, hi]).expect("range")),
+        ..PcurveUse::new(pcurve.id.clone())
+    };
+    assert!(
+        matches!(
+            super::super::admit_pcurve(None, &sub, &pcurve, false),
+            Err(cadmpeg_core::CodecError::NotImplemented(_))
+        ),
+        "genuine sub-interval must still be refused"
+    );
+}
