@@ -1270,7 +1270,7 @@ fn a_parameter_companion_with_a_nonzero_byte_in_its_zero_run_reports_a_loss() {
             record_index: 44,
             scope_record_index: 12,
             local_ordinal: 0,
-            evaluated_value: 6.0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(6.0).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 45,
             owned_ordinal: 0,

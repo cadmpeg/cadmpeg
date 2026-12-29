@@ -161,7 +161,7 @@ fn place_stored_matrix<'a>(
     placements: &'a [DesignPlacementConstruction],
 ) -> LongSupport<'a> {
     let resolved = (|| {
-        let local = scope.coil_transform()?;
+        let local = scope.coil_transform().ok_or(false)?;
         if scope.kind() != DesignFeatureKind::CoilPrimitive
             || !matches!(scope.reference_members().len(), 8 | 10)
             || scope.coil_placement().is_some()
