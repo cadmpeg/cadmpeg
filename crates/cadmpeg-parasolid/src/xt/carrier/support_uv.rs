@@ -1020,6 +1020,9 @@ pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
         return Ok(());
     }
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    if workers > 1 && pending.len() >= 4 {
+        model_index.warm_procedural();
+    }
     let mut tasks = Vec::new();
     for (procedural_id, samples, fit_tolerance, serialized) in pending {
         let fit_tolerance = fit_tolerance.max(LINEAR_RESOLUTION_MM);
@@ -1554,6 +1557,9 @@ pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
             blend_frames: super::blend::BlendSurfaceFrameCache,
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        if workers > 1 && pending.len() >= 4 {
+            index.warm_procedural();
+        }
         let owners = ir.geometry.procedural_curve_owners();
         let mut invalid = Vec::new();
         let mut endpoint_witnesses: EndpointWitnesses = BTreeMap::new();
@@ -2103,6 +2109,9 @@ fn complete_support_uv_wave(
     let geometry_exhausted = geometry_budget.exhausted();
     if !support_uv_budget_exhausted(support_budget) && !geometry_exhausted {
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        if workers > 1 && pending.len() >= 4 {
+            model_index.warm_procedural();
+        }
         let owners = ir.geometry.procedural_curve_owners();
         let mut tasks = Vec::new();
         for (procedural_id, samples, fit_tolerance, serialized) in pending {
@@ -2744,6 +2753,8 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
     let projections = super::geometry_work::projections::Projections::current();
     let mut cursor = 0usize;
     let mut prefetched: VecDeque<PrefetchedSlot<R>> = VecDeque::with_capacity(window);
+    let mut unwarmed: HashSet<&SurfaceId, FastBuildHasher> =
+        HashSet::with_hasher(FastBuildHasher::default());
 
     while cursor < tasks.len() {
         while matches!(prefetched.front(), Some(PrefetchedSlot::Ready(_))) {
@@ -2788,7 +2799,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
             HashSet::with_hasher(FastBuildHasher::default());
         launch.push(0);
         for surface in conflict_surfaces(&tasks[cursor]).into_iter().flatten() {
-            if !is_warm(grids, surface) {
+            if !is_warm(grids, surface) && !unwarmed.contains(surface) {
                 claimed_cold.insert(surface);
             }
         }
@@ -2812,7 +2823,10 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
                 let surfaces = conflict_surfaces(&tasks[cursor + off]);
                 let mut conflict = false;
                 for surface in surfaces.into_iter().flatten() {
-                    if !is_warm(grids, surface) && claimed_cold.contains(surface) {
+                    if !is_warm(grids, surface)
+                        && !unwarmed.contains(surface)
+                        && claimed_cold.contains(surface)
+                    {
                         conflict = true;
                         break;
                     }
@@ -2821,7 +2835,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
                     continue;
                 }
                 for surface in surfaces.into_iter().flatten() {
-                    if !is_warm(grids, surface) {
+                    if !is_warm(grids, surface) && !unwarmed.contains(surface) {
                         claimed_cold.insert(surface);
                     }
                 }
@@ -2829,7 +2843,8 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
             }
         }
 
-        if launch.len() < 4 {
+        if launch.len() < 2 {
+            let checked = conflict_surfaces(&tasks[cursor]);
             prefetched.pop_front();
             if !commit_conflict_aware_step(
                 grids,
@@ -2840,6 +2855,11 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
                 &mut take,
             )? {
                 return Ok(());
+            }
+            for surface in checked.into_iter().flatten() {
+                if !is_warm(grids, surface) {
+                    unwarmed.insert(surface);
+                }
             }
             cursor += 1;
             continue;
@@ -5421,6 +5441,10 @@ pub(super) fn restate_departures(
             })
             .collect();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let workers = cadmpeg_core::parallelism();
+        if workers > 1 && held.len() >= 2 {
+            index.warm_procedural();
+        }
         let budget =
             GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
         let measured = |lanes: &[(&DepartureStatement, &PcurveGeometry)]| {
@@ -5428,11 +5452,16 @@ pub(super) fn restate_departures(
                 .iter()
                 .map(|(statement, geometry)| statement.lane(geometry))
                 .collect();
+            let schedule = if lanes.len() >= 2 {
+                Schedule::at_once(workers)
+            } else {
+                Schedule::default()
+            };
             measure_departures(
                 &index,
                 &budget,
                 &mut matched,
-                Schedule::default(),
+                schedule,
                 Some(std::time::Instant::now()),
             )?;
             Ok::<_, ResourceLimit>(
@@ -5679,7 +5708,13 @@ fn measure_departures(
         done += 1;
     }
     let rest = &mut statements[done..];
-    let min_parallel = if started.is_none() { 8 } else { 4 };
+    let min_parallel = if started.is_none() {
+        8
+    } else if schedule.serial_span.is_zero() {
+        2
+    } else {
+        4
+    };
     if rest.len() < min_parallel || schedule.workers <= 1 {
         for statement in rest {
             statement.finish(index, budget)?;
