@@ -1218,9 +1218,7 @@ fn decode_container<'a>(
         }
     }
     ir.set_native_unknowns(ctx, "inventor", &[])?;
-    let mut geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let mut geometry_transferred = ir.has_transferred_geometry();
     let body_ids = ir
         .geometry
         .bodies
