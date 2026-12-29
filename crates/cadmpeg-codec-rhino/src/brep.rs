@@ -1793,7 +1793,7 @@ fn read_mesh_slot_loop(
     archive: ArchiveVersion,
     face_count: usize,
     read_present: fn(&mut BoundedReader<'_>) -> Result<bool, crate::chunks::FramingError>,
-    label: &str,
+    label: &'static str,
     children: &mut Vec<Range<usize>>,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<Option<RawBrepMesh>>, GeometryError> {
@@ -2238,7 +2238,7 @@ fn read_mesh_sides(
             &mut child,
             archive,
             face_count,
-            BoundedReader::bool,
+            |r| r.bool(),
             "Brep mesh cache slot",
             &mut children,
             warnings,
