@@ -295,3 +295,140 @@ fn disagreeing_curve_endpoint_records_a_loss() {
         "expected SectionEndpointUnjoined when a curve endpoint disagrees with its stored point: {losses:?}"
     );
 }
+
+#[test]
+fn a_section_point_requires_construction_on_every_incident_row() {
+    let line = |key, construction, ends: &[u32]| SectionEntity {
+        construction,
+        ..curve(
+            key,
+            SectionGeometry::Native {
+                native_kind: NonBlankString::new("line").expect("kind"),
+            },
+            ends,
+        )
+    };
+    for other in [None, Some(false), Some(true)] {
+        let section = section_of(vec![
+            line("diagonal", Some(true), &[1, 2]),
+            line("side", other, &[2, 3]),
+        ]);
+        let mut points = Points::new(&section, Anchor::Current, &mut Vec::new()).expect("points");
+        let mut losses = Vec::new();
+        points.classify(&section, &mut losses);
+        assert_eq!(
+            points.minted.get(&minted(1)).expect("start").construction,
+            Some(true)
+        );
+        assert_eq!(
+            points.minted.get(&minted(2)).expect("joint").construction,
+            (other == Some(true)).then_some(true)
+        );
+        points.classify(&section, &mut losses);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|note| note.code == CreoLossCode::FeatureSectionConstructionInferred.kind())
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn real_or_unread_rows_do_not_infer_construction_points() {
+    for construction in [None, Some(false), Some(true)] {
+        let section = section_of(vec![SectionEntity {
+            construction,
+            ..curve(
+                "line",
+                SectionGeometry::Native {
+                    native_kind: NonBlankString::new("line").expect("kind"),
+                },
+                &[1, 2],
+            )
+        }]);
+        let mut points = Points::new(&section, Anchor::Current, &mut Vec::new()).expect("points");
+        let mut losses = Vec::new();
+        points.classify(&section, &mut losses);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|note| note.code == CreoLossCode::FeatureSectionConstructionInferred.kind())
+                .count(),
+            usize::from(construction == Some(true))
+        );
+        assert!(points
+            .minted
+            .values()
+            .all(|point| point.construction == (construction == Some(true)).then_some(true)));
+    }
+}
+
+#[test]
+fn a_center_without_an_endpoint_record_has_no_construction_class() {
+    let section = section_of(vec![SectionEntity {
+        construction: Some(true),
+        ..curve(
+            "circle",
+            SectionGeometry::Native {
+                native_kind: NonBlankString::new("circle").expect("kind"),
+            },
+            &[],
+        )
+    }]);
+    let mut points = Points::new(&section, Anchor::Current, &mut Vec::new()).expect("points");
+    let center = points
+        .at(&id("circle"), CurvePoint::Center)
+        .expect("center");
+    let mut losses = Vec::new();
+    points.classify(&section, &mut losses);
+    assert_eq!(
+        points
+            .minted
+            .get(&center)
+            .expect("center entity")
+            .construction,
+        None
+    );
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn stored_class_wins_over_outline_membership_and_unread_class_uses_it() {
+    for stored in [None, Some(false), Some(true)] {
+        for outlined in [false, true] {
+            let mut section = section_of(vec![SectionEntity {
+                construction: stored,
+                ..curve(
+                    "line",
+                    SectionGeometry::Native {
+                        native_kind: NonBlankString::new("line").expect("kind"),
+                    },
+                    &[],
+                )
+            }]);
+            if outlined {
+                section
+                    .profiles
+                    .push(vec![crate::decode::section::SectionUse {
+                        entity: id("line"),
+                        reversed: false,
+                    }]);
+            }
+            let curve = section.curves.first().expect("curve");
+            let mut losses = Vec::new();
+            let entity = project_entity(&section, curve, &mut losses).expect("project entity");
+            assert_eq!(
+                losses
+                    .iter()
+                    .filter(
+                        |note| note.code == CreoLossCode::FeatureSectionConstructionInferred.kind()
+                    )
+                    .count(),
+                usize::from(stored.is_none())
+            );
+            assert_eq!(entity.construction, Some(stored.unwrap_or(!outlined)));
+        }
+    }
+}

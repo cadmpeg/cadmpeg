@@ -11,7 +11,6 @@ use super::super::feature_history::dimensions::feature_relation_table_expected_r
 use super::super::sketch_ids::{
     definition_id_counts, feature_definition_has_sketch_design, model_sketch_id_with_counts,
 };
-use super::super::sketch_transfer::transfer::expected_segment_rows;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -44,7 +43,7 @@ pub(in crate::decode) fn give_up_unread_section_rows(
     let mut parts = PartsAtOffset::default();
     let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
-        let tables = unread_tables(&counts, definition)?;
+        let tables = unread_tables(&counts, definition);
         if tables.is_empty() {
             continue;
         }
@@ -89,7 +88,7 @@ pub(in crate::decode) fn give_up_unread_section_rows(
 fn unread_tables(
     counts: &std::collections::BTreeMap<u32, usize>,
     definition: &FeatureDefinition,
-) -> Result<Vec<UnreadRows>, CodecError> {
+) -> Vec<UnreadRows> {
     let mut tables = Vec::new();
     if let Some(table) = &definition.segments {
         if feature_definition_has_sketch_design(definition)
@@ -99,7 +98,7 @@ fn unread_tables(
                 code: CreoLossCode::SectionSegmentMissing,
                 offset: table.offset,
                 rows_end: Some(table.rows.rows_end()),
-                expected: expected_segment_rows(definition.identity.id(), table)?,
+                expected: cadmpeg_core::decode::index_from_u32(table.declared_count),
                 decoded: table.rows.len(),
             });
         }
@@ -139,7 +138,7 @@ fn unread_tables(
         });
     }
     tables.retain(|rows| rows.decoded < rows.expected);
-    Ok(tables)
+    tables
 }
 
 fn solver_rows<T>(code: CreoLossCode, table: &SolverSubtable<T>) -> Option<UnreadRows> {
@@ -210,10 +209,7 @@ fn decoded_offsets(definition: &FeatureDefinition) -> BTreeSet<usize> {
 
 /// Charges the section and cross-section rows of `scan` that have no decoded
 /// value, by the byte offset of their table.
-pub(super) fn push_undecoded_row_losses(
-    losses: &mut Vec<LossNote>,
-    scan: &ContainerScan,
-) -> Result<(), CodecError> {
+pub(super) fn push_undecoded_row_losses(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
     let mut unread = Vec::new();
     let [mut malformed, mut opaque, mut dimensions] = [const { Vec::new() }; 3];
     let name = |names: &mut Vec<String>, offset: usize, count: usize| {
@@ -223,7 +219,7 @@ pub(super) fn push_undecoded_row_losses(
     };
     let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
-        unread.extend(unread_tables(&counts, definition)?);
+        unread.extend(unread_tables(&counts, definition));
         if let Some(table) = &definition.relations {
             let bad = feature_relation_table_expected_rows(table).is_none();
             name(&mut malformed, table.offset, usize::from(bad));
@@ -306,7 +302,6 @@ pub(super) fn push_undecoded_row_losses(
     ] {
         losses.extend(code.notes_naming(text, &names));
     }
-    Ok(())
 }
 
 pub(super) fn push_configuration_driver_loss(
@@ -462,7 +457,7 @@ mod tests {
         }
         scan.features.definitions = vec![definition_with_short_tables(), second];
         let mut losses = Vec::new();
-        push_undecoded_row_losses(&mut losses, &scan).expect("losses");
+        push_undecoded_row_losses(&mut losses, &scan);
         let named = |code: CreoLossCode| {
             let notes = losses.iter().filter(|loss| loss.code == code.kind());
             notes

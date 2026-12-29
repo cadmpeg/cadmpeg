@@ -152,7 +152,7 @@ pub(in super::super) fn build_report(
 
     push_carrier_transfer_notes(&mut losses, scan, &coverage, container_only);
     push_structural_layer_notes(&mut losses, scan, &coverage, brep_diagnostics);
-    push_undecoded_row_losses(&mut losses, scan)?;
+    push_undecoded_row_losses(&mut losses, scan);
     push_configuration_driver_loss(&mut losses, scan.framing.family_table);
     if !container_only {
         push_unevaluated_expression_losses(&mut losses, scan);
