@@ -2096,7 +2096,7 @@ pub(super) struct FeatureSketchPayloadFixedPair {
     /// Zero-based frame order within the payload.
     pub(super) ordinal: u32,
     /// Ordered values reconstructed from the `30` shifted-binary64 atoms and scaled by `1/4`.
-    #[serde(flatten, with = "crate::om::sketch_scalar::pair_wire")]
+    #[serde(flatten, with = "crate::om::fixed::pair_wire")]
     values: [SketchScaledAtom; 2],
     /// Closed pair framing and checked payload position.
     #[serde(flatten)]
