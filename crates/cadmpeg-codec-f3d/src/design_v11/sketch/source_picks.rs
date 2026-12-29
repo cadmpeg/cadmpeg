@@ -302,6 +302,14 @@ mod tests {
         }
     }
 
+    /// What a pick states of the place of its source.
+    #[derive(Debug, PartialEq)]
+    enum Place {
+        Unknown,
+        Here,
+        Of(PickContext),
+    }
+
     /// The context of the pick, where the occurrence of the part is `height` mm
     /// above the root component.
     fn context(derivation: &SketchDerivation, height: f64) -> Option<PickContext> {
@@ -313,16 +321,19 @@ mod tests {
         height: f64,
         owner: impl FnOnce(&mut Document) -> Option<ProductDefinitionId>,
     ) -> Option<PickContext> {
-        stated_in(derivation, height, owner).flatten()
+        match stated_in(derivation, height, owner) {
+            Place::Of(context) => Some(context),
+            Place::Unknown | Place::Here => None,
+        }
     }
 
     /// As [`context`], where the Sketch feature has the component that `owner`
-    /// gives. `None` where the pick states no place of the source.
+    /// gives.
     fn stated_in(
         derivation: &SketchDerivation,
         height: f64,
         owner: impl FnOnce(&mut Document) -> Option<ProductDefinitionId>,
-    ) -> Option<Option<PickContext>> {
+    ) -> Place {
         let record = if derivation.assumed_source.is_some() {
             GROUP
         } else {
@@ -347,9 +358,11 @@ mod tests {
                 &document.records.design_parameter_scopes,
             );
             let picks = SourcePicks::new(&sources, read, &components);
-            let pick = picks.0.get(&(STREAM, i64::from(record)))?;
+            let Some(pick) = picks.0.get(&(STREAM, i64::from(record))) else {
+                return Place::Unknown;
+            };
             assert!(pick.datum.is_none());
-            Some(pick.context.clone())
+            pick.context.clone().map_or(Place::Here, Place::Of)
         })
     }
 
@@ -364,7 +377,7 @@ mod tests {
                 "{assumed}"
             );
             let unknown = derivation(assumed, &[], &["2"]);
-            assert_eq!(stated_in(&unknown, 17.0, |_| None), None);
+            assert_eq!(stated_in(&unknown, 17.0, |_| None), Place::Unknown);
         }
     }
 
@@ -387,7 +400,7 @@ mod tests {
                 document.member_owner = Some(part(document));
                 document.member_owner.clone()
             });
-            assert_eq!(member, Some(None));
+            assert_eq!(member, Place::Here);
             let plain = context_in(&stored(), 17.0, |document| Some(part(document)));
             assert!(plain.is_some());
         }
@@ -403,7 +416,7 @@ mod tests {
     #[test]
     fn a_moved_occurrence_states_only_a_source_that_the_recipe_names() {
         let moved = derivation(true, &[], &["1"]);
-        assert_eq!(stated_in(&moved, 20.0, |_| None), None);
+        assert_eq!(stated_in(&moved, 20.0, |_| None), Place::Unknown);
         assert_eq!(
             context(&derivation(false, &[], &["1"]), 20.0),
             Some(PickContext::Occurrence(placed_at("1")))

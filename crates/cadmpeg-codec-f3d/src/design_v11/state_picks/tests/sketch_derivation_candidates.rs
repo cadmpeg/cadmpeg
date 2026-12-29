@@ -88,7 +88,6 @@ fn bind(
 
 /// Bind the pick with the context `context`, where the projection states the
 /// place of the source if `placed`.
-
 fn bind_in_context(
     live_faces: &[&str],
     (occurrence_records, transform): (&[u32], Option<cadmpeg_ir::transform::Transform>),
