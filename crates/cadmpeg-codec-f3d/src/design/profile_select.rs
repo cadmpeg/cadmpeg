@@ -1093,6 +1093,7 @@ fn bind_one_extrude_profile_selection_indexed(
         let mut historical_face_sketch_info: Option<(String, String)> = None;
         let mut historical_face_offset_info: Option<f64> = None;
         let mut curved_face_note: Option<cadmpeg_ir::report::loss::LossNote> = None;
+        let mut untyped_local_id_note: Option<cadmpeg_ir::report::loss::LossNote> = None;
         let mut absent_curves_read = false;
         let mut planar_source = None;
         let mut turned_profile = false;
@@ -1241,6 +1242,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             effective_previous_history_state_id,
                             scoped_histories,
                             &mut curved_face_note,
+                            &mut untyped_local_id_note,
                         )
                     };
                     if let Some(selection) = faces {
@@ -2436,6 +2438,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 .or_insert(prof_indices);
         }
         losses.extend(curved_face_note);
+        losses.extend(untyped_local_id_note);
         if let Some(face_off) = historical_face_offset_info {
             if face_off.abs() > 1.0e-4 {
                 properties
@@ -2789,6 +2792,7 @@ fn historical_face_profile_selection(
     previous_state_id: Option<i64>,
     scoped_histories: &[cadmpeg_f3d_native::history_records::AsmHistory],
     curved_face_note: &mut Option<cadmpeg_ir::report::loss::LossNote>,
+    untyped_local_id_note: &mut Option<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<crate::design::profiles::PlanarProfileRef> {
     use crate::design::profiles::PlanarProfileRef;
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -2811,6 +2815,7 @@ fn historical_face_profile_selection(
     let stream = groups.first().and_then(|group| native_stream(&group.id))?;
     let carriers = face_profile_sets::FacePlanes::of(&topology);
     let mut selected_faces = Vec::new();
+    let mut untyped_members = 0usize;
     for group in groups {
         if native_stream(&group.id) != Some(stream) {
             return None;
@@ -2836,6 +2841,7 @@ fn historical_face_profile_selection(
                             return None;
                         }
                     }
+                    untyped_members += 1;
                     matched_faces?
                 }
             };
@@ -2870,7 +2876,16 @@ fn historical_face_profile_selection(
         return None;
     }
     let group_ids: Vec<_> = groups.iter().map(|group| group.id.clone()).collect();
-    PlanarProfileRef::historical_faces(previous_state_id, selected_faces, group_ids).ok()
+    let selected =
+        PlanarProfileRef::historical_faces(previous_state_id, selected_faces, group_ids).ok()?;
+    if untyped_members > 0 {
+        *untyped_local_id_note = Some(
+            crate::loss::F3dLossCode::FeatureProfileUntypedLocalIdAssumed.note(format!(
+                "{untyped_members} Extrude selection member(s) had no historical entity kind and resolved uniquely by local_id across ASM entity kinds."
+            )),
+        );
+    }
+    Some(selected)
 }
 
 fn compose_same_sketch_profile_group(

@@ -1229,12 +1229,14 @@ fn historical_face_profile_of(curved: bool) -> Option<PlanarProfileRef> {
         },
     );
     let mut note = None;
+    let mut untyped_note = None;
     let profile = super::super::historical_face_profile_selection(
         &[&group],
         &[member],
         Some(0),
         std::slice::from_ref(&history),
         &mut note,
+        &mut untyped_note,
     );
     assert_eq!(
         note.map(|note| note.code),

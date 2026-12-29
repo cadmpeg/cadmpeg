@@ -749,6 +749,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfileRegionHoleInferred,
     FeatureProfileRegionDivisionAssumed,
     FeatureProfileRegionDivisionSkipped,
+    FeatureProfileUntypedLocalIdAssumed,
     FeatureProfileTransitionRegionAssumed,
     FeatureProfilePartsOutlineAssumed,
     FeatureProfileLengthenedLineAssumed,
@@ -1890,6 +1891,7 @@ impl F3dLossCode {
             Self::FeatureProfileRegionHoleInferred => "feature.profile-region-hole-inferred",
             Self::FeatureProfileRegionDivisionAssumed => "feature.profile-region-division-assumed",
             Self::FeatureProfileRegionDivisionSkipped => "feature.profile-region-division-skipped",
+            Self::FeatureProfileUntypedLocalIdAssumed => "feature.profile-untyped-local-id-assumed",
             Self::FeatureProfileTransitionRegionAssumed => {
                 "feature.profile-transition-region-assumed"
             }
@@ -2966,6 +2968,7 @@ impl F3dLossCode {
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
             | Self::FeatureProfileRegionDivisionSkipped
+            | Self::FeatureProfileUntypedLocalIdAssumed
             | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfilePartsOutlineAssumed
             | Self::FeatureProfileLengthenedLineAssumed
@@ -3761,6 +3764,7 @@ impl F3dLossCode {
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
             | Self::FeatureProfileRegionDivisionSkipped
+            | Self::FeatureProfileUntypedLocalIdAssumed
             | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfilePartsOutlineAssumed
             | Self::FeatureProfileLengthenedLineAssumed

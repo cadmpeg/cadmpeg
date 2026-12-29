@@ -228,6 +228,20 @@ fn unlooped_curve_crossing_outer_leaves_the_regions_undivided() {
 }
 
 #[test]
+fn chord_with_outside_endpoints_and_midpoint_blocks_division() {
+    let (sketch, mut entities) = circles(&[(0.0, 4.0), (0.0, 1.0)]);
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#outside-samples-chord").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::line(Point2::new(-10.0, 3.5), Point2::new(3.0, 3.5)).unwrap(),
+    ));
+    assert_eq!(
+        divide(&sketch, &entities, &[loops(0, &[])]),
+        LoopDivision::Refused
+    );
+}
+
+#[test]
 fn unrelated_text_and_exterior_touching_curve_do_not_block_division() {
     let (sketch, mut entities) = circles(&[(0.0, 4.0), (0.0, 1.0)]);
     entities.push(SketchEntity::new(

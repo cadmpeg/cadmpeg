@@ -3,14 +3,16 @@
 //! nesting.
 
 use super::{
-    certified_curve_pieces, nested_or_apart, padded_bounds, profile_boundaries, provably_disjoint,
-    strict_nesting, ProfileBoundary, ProfileGeometryWork,
+    analytic_segment_intersections, certified_curve_pieces, certified_pieces_separated,
+    nested_or_apart, padded_bounds, profile_boundaries, provably_disjoint, strict_nesting,
+    CertifiedPiece, ProfileBoundary, ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::boxes_overlap;
-use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::segment::{directed_angle_parameter, on_circle, PlanarSegment};
 use std::collections::HashSet;
 
 #[derive(Debug, PartialEq)]
@@ -119,11 +121,11 @@ pub(in crate::design) fn atomic_loop_regions(
         .flatten()
         .map(|u| &u.entity)
         .collect();
-    let enters_outer = entities
-        .iter()
+    let enters_outer = work
+        .sketch_members(sketch, entities)
+        .into_iter()
         .filter(|e| {
-            e.sketch == sketch.id
-                && !e.construction
+            !e.construction
                 && !used.contains(e.id())
                 && matches!(
                     &e.geometry,
@@ -146,17 +148,100 @@ pub(in crate::design) fn atomic_loop_regions(
                 return true;
             };
             overlapping.into_iter().any(|o| {
-                pieces.iter().any(|p| {
-                    p.samples()
-                        .into_iter()
-                        .any(|pt| boundaries[o].contains_point(pt) == Some(true))
-                })
+                pieces
+                    .iter()
+                    .any(|piece| piece_enters_boundary(piece, &boundaries[o]))
             })
         });
     if enters_outer {
         LoopDivision::Refused
     } else {
         LoopDivision::Divided(atomic)
+    }
+}
+
+const MIN_INTERIOR_SPAN_PARAM: f64 = 1.0e-12;
+
+fn piece_enters_boundary(piece: &CertifiedPiece, boundary: &ProfileBoundary) -> bool {
+    if certified_pieces_separated(
+        std::slice::from_ref(piece),
+        &boundary.pieces,
+        boundary.tolerance,
+    ) {
+        return boundary.contains_point(piece.start()) == Some(true);
+    }
+    let CertifiedPiece::Exact(segment) = piece else {
+        return true;
+    };
+    let mut cuts = vec![0.0_f64, 1.0_f64];
+    for other in &boundary.pieces {
+        let CertifiedPiece::Exact(other_seg) = other else {
+            return true;
+        };
+        let Some(hits) = analytic_segment_intersections(segment, other_seg) else {
+            return true;
+        };
+        for point in hits.into_iter().flatten() {
+            if let Some(t) = segment_parameter(segment, point) {
+                cuts.push(t);
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    cuts.windows(2).any(|pair| {
+        if pair[1] - pair[0] <= MIN_INTERIOR_SPAN_PARAM {
+            return false;
+        }
+        let mid = 0.5 * (pair[0] + pair[1]);
+        segment_point_at(segment, mid).is_none_or(|pt| boundary.contains_point(pt) == Some(true))
+    })
+}
+
+fn segment_parameter(segment: &PlanarSegment, point: Point2) -> Option<f64> {
+    match segment {
+        PlanarSegment::Line { start, end } => {
+            let (dx, dy) = (end.u - start.u, end.v - start.v);
+            let len_sq = dx * dx + dy * dy;
+            if len_sq == 0.0 || !len_sq.is_finite() {
+                return None;
+            }
+            let t = (dx * (point.u - start.u) + dy * (point.v - start.v)) / len_sq;
+            (0.0..=1.0).contains(&t).then_some(t)
+        }
+        PlanarSegment::Arc {
+            center,
+            start_angle,
+            end_angle,
+            ..
+        } => {
+            let angle = (point.v - center.v).atan2(point.u - center.u);
+            directed_angle_parameter(angle, *start_angle, *end_angle)
+        }
+    }
+}
+
+fn segment_point_at(segment: &PlanarSegment, t: f64) -> Option<Point2> {
+    match segment {
+        PlanarSegment::Line { start, end } => {
+            let point = Point2::new(
+                start.u + t * (end.u - start.u),
+                start.v + t * (end.v - start.v),
+            );
+            point.is_finite().then_some(point)
+        }
+        PlanarSegment::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            let point = on_circle(
+                *center,
+                radius.get(),
+                start_angle + t * (end_angle - start_angle),
+            );
+            point.is_finite().then_some(point)
+        }
     }
 }
 
