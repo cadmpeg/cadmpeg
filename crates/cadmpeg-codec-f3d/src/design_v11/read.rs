@@ -27,7 +27,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
     PickContext, PickDomain, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm,
-    Selection, SelectionRule, UnresolvedPick, Witness,
+    Selection, SelectionRule, StepRef, UnresolvedPick, Witness,
 };
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
@@ -2011,10 +2011,40 @@ impl<'a> Read<'a> {
         occurrence: &OccurrenceId,
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
-        Some(Picked {
-            context: Some(PickContext::Occurrence(self.path(occurrence, component)?)),
-            ..Picked::new(PickTarget::Component)
-        })
+        self.path(occurrence, component).map(component_pick)
+    }
+
+    /// The pick of the component `occurrence` in a feature of `component`, and
+    /// the placement there of the component that contains it. The occurrence
+    /// keys `keys` lead to it and tell the placements of its container apart.
+    pub(super) fn held_component(
+        &self,
+        keys: &[DesignOccurrenceKey],
+        occurrence: &OccurrenceId,
+        component: Option<&'a ProductDefinitionId>,
+    ) -> Option<(Picked, Option<Transform>)> {
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let owner = component.unwrap_or(definition);
+        let last = StepRef::Occurrence(occurrence.clone());
+        let named = (0..keys.len()).find_map(|from| {
+            let keys = keys.get(from..)?;
+            let (_, above) = keys.split_last()?;
+            let named = places.named(keys, owner)?;
+            if named.path.0.last()?.occurrence != last {
+                return None;
+            }
+            Some((named.path, places.named(above, owner)?.placement))
+        });
+        let (path, placement) = match named {
+            Some(named) => named,
+            None => (
+                places.path(occurrence, owner)?,
+                places.holder_placement(occurrence, owner),
+            ),
+        };
+        Some((component_pick(path), placement))
     }
 
     pub(super) fn datum(&self, plane: &DesignParameterScope) -> Option<Picked> {
@@ -2524,6 +2554,7 @@ impl<'a> Read<'a> {
             .copied()
     }
 
+    /// The root component is the own component of a scope of the document.
     pub(super) fn is_foreign_origin_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2535,10 +2566,15 @@ impl<'a> Read<'a> {
             return false;
         };
         let identity = selection.primary_identity;
+        let own = self.origin_entity(scope, identity).or_else(|| {
+            matches!(scope.product_owner, Some(DesignScopeOwner::Document))
+                .then(|| self.root_origin_entity(scope, identity))
+                .flatten()
+        });
         matches!(
             classify_origin_entity(self.index.design_types, stream, identity),
             OriginClassification::Origin(OriginEntity::Plane(_))
-        ) && self.origin_entity(scope, identity).is_none()
+        ) && own.is_none()
     }
 
     pub(super) fn root_origin_entity(
@@ -2689,6 +2725,52 @@ impl<'a> Read<'a> {
         if let Some(entity @ OriginEntity::Plane(_)) = self.origin_entity(scope, identity) {
             return Some(origin_pick(selection.record_index, entity));
         }
+        self.constructed_plane(scope, stream, identity)
+    }
+
+    /// The pick of the plane that the record `record` selects by its entity
+    /// identity `identity`, in a feature of `component`, or of the definition
+    /// of the scope: an origin plane of that component, or a work plane, with
+    /// the context of a plane of another component. A component without a
+    /// naming-space UUID stands for the root component of the stream.
+    pub(super) fn identified_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        component: Option<&ProductDefinitionId>,
+        record: u32,
+        identity: u64,
+    ) -> Option<Picked> {
+        let stream = native_stream(&scope.id)?;
+        let sole = || self.index.origins.get(stream)?.get(&identity).copied();
+        let entity = match component.and_then(definition_component_uuid) {
+            None => sole().or_else(|| self.root_origin_entity(scope, identity)),
+            Some(uuid) => self
+                .index
+                .component_origins
+                .get(stream)
+                .and_then(|origins| origins.get(&uuid)?.get(&identity).copied())
+                .or_else(sole),
+        };
+        if let Some(entity @ OriginEntity::Plane(_)) = entity {
+            return Some(origin_pick(record, entity));
+        }
+        let pick = self.constructed_plane(scope, stream, identity)?;
+        let plane = self.work_plane_for_identity(scope, identity)?;
+        Some(Picked {
+            context: self.datum_context(plane, component),
+            ..pick
+        })
+    }
+
+    /// The pick of the work plane at the record after `identity`, where the
+    /// type table lists `identity` as a construction plane and as no origin
+    /// entity.
+    fn constructed_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        stream: &str,
+        identity: u64,
+    ) -> Option<Picked> {
         if classify_origin_entity(self.index.design_types, stream, identity)
             != OriginClassification::NotOrigin
             || !is_construction_plane_entity(self.index.design_types, stream, identity)
@@ -3805,6 +3887,13 @@ fn definition_component_uuid(id: &ProductDefinitionId) -> Option<String> {
     let (prefix, uuid) = trimmed.rsplit_once("model:component#")?;
     let valid_prefix = prefix.is_empty() || prefix.ends_with([':', '@', '/']);
     (valid_prefix && !uuid.is_empty() && !uuid.contains('/')).then(|| uuid.to_ascii_lowercase())
+}
+
+fn component_pick(path: OccurrencePath) -> Picked {
+    Picked {
+        context: Some(PickContext::Occurrence(path)),
+        ..Picked::new(PickTarget::Component)
+    }
 }
 
 fn principal(entity: OriginEntity) -> PickTarget {

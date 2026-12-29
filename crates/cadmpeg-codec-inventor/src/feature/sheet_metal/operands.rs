@@ -682,7 +682,9 @@ pub(crate) fn selection_sources<'a>(
         if collection_items(&collection.kind)?.is_empty() {
             continue;
         }
-        for (item, source) in historical::selection_sources(collection, &property)? {
+        for (item, source) in
+            historical::sources(collection, &property, historical::EmptyItems::Reject)?
+        {
             let key = EdgeKey::new(item, source)?;
             if sources.contains(&key) {
                 return None;
