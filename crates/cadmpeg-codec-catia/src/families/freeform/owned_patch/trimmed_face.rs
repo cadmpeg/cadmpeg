@@ -732,7 +732,6 @@ where
             Some(value)
         })?;
         let base_idx = (self.resolve)(support, base_ref)?;
-        let base_rec = self.records.get(base_idx)?;
         if base_idx == support {
             return None;
         }
@@ -1018,18 +1017,15 @@ where
                     if scalars.result_class != Some((Family::A, 0x32)) {
                         return None;
                     }
-                    let result = require_result
-                        .then(|| {
-                            let target =
-                                self.records.get((self.resolve)(current, bridge.result?)?)?;
-                            ((target.family(), target.class()) == (Family::A, 0x32))
-                                .then_some(target)
-                        })
-                        .transpose()?
-                        .flatten();
-                    if require_result && result.is_none() {
-                        return None;
-                    }
+                    let result = if require_result {
+                        let target = self.records.get((self.resolve)(current, bridge.result?)?)?;
+                        if (target.family(), target.class()) != (Family::A, 0x32) {
+                            return None;
+                        }
+                        Some(target)
+                    } else {
+                        None
+                    };
                     passed.push((current, scalars.distance.get(), result));
                     current = (self.resolve)(current, bridge.support)?;
                 }

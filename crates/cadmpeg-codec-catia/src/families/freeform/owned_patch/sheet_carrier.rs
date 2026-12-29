@@ -181,7 +181,7 @@ impl Carrier<'_> {
 
     /// This carrier with every point moved by `transform`.
     pub(super) fn moved(self, transform: &Transform) -> Option<Self> {
-        let mut transform_surface = |mut surface: NurbsSurface| {
+        let transform_surface = |mut surface: NurbsSurface| {
             surface
                 .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
                 .ok()?;

@@ -6,6 +6,7 @@ use crate::families::b2::records::counted_owner_payload_and_tail;
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::owner_closure::counted_face_references;
 use crate::families::knot_lane::KnotLane;
+use crate::wire::bytes::allocation_reference;
 use crate::wire::records::{ConsolidatedRecord, SourceExtent};
 
 const LIMIT_EXCESS_MM: f64 = 1.0e-6;

@@ -715,7 +715,7 @@ pub(super) fn cylinder_helix(
         }
         let mapped = endpoints.map(|point| neutral_pcurve_point(point, surface, None));
         let [Some(start_uv), Some(end_uv)] = mapped else {
-            return Ok(None);
+            return None;
         };
         let angles = [start_uv.u, end_uv.u];
         let delta_angle = angles[1] - angles[0];

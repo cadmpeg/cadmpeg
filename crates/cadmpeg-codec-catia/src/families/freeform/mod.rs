@@ -320,7 +320,6 @@ fn consolidated_face_count(
     sources: &[Vec<crate::wire::records::SourceExtent>],
     records: &[crate::wire::records::ConsolidatedRecord],
 ) -> usize {
-    use crate::families::b5::graph::AXIS_SYSTEM_CARRIERS;
     use crate::families::consolidated::allocation::AllocationJournal;
     use crate::families::freeform::owned_patch::sheet_group::shown_wires::{
         axis_system_carrier_start, is_axis_system_group,
