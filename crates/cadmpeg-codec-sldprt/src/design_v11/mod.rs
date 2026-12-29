@@ -437,7 +437,7 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
-    let votes = StreamVotes::new(active);
+    let mut votes = StreamVotes::new(active);
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes, &votes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     readings
@@ -521,7 +521,7 @@ pub(crate) fn project(
                     lane,
                     (form_padding, part_version),
                     witnessed,
-                    &votes,
+                    &mut votes,
                 )?,
                 ir.tolerances,
             ),
@@ -534,8 +534,9 @@ pub(crate) fn project(
         lanes,
         (form_padding, part_version),
         witnessed,
-        &votes,
+        &mut votes,
     )?;
+    losses.extend(votes.loss());
     let current = configurations.active.as_ref();
     if let Some((_, read)) = configured.iter_mut().find(|(id, _)| current == Some(id)) {
         read.objects.inherit(&objects);
@@ -1293,7 +1294,7 @@ pub(crate) fn project(
             .single_point
             .into_iter()
             .chain(sketches.not_applied)
-            .chain(sketches.projection_rows)
+            .chain(sketches.stated_rows)
             .collect(),
         annotations: annotations.build(),
     })

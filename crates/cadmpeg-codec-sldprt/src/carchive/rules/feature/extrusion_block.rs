@@ -8,7 +8,7 @@ use super::dimension::DISPLAY;
 use super::{is76, isclass, objat, ver_or};
 use crate::carchive::reader::{bad, Reader, Res};
 use crate::carchive::start_blocks::{
-    drafted_tail_at, DRAFTED_COMPACT, DRAFTED_LONG, DRAFTED_SECOND_SLOT, DRAFTED_SHORT,
+    DRAFTED_COMPACT, DRAFTED_LONG, DRAFTED_SECOND_SLOT, DRAFTED_SHORT,
 };
 use crate::layout::extrusion_start_block as extrusion_block_layout;
 
@@ -26,24 +26,22 @@ const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
 const COMPACT_TAIL_SINCE: u32 = 10000;
 
 pub(super) fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
-    let t = reader.slice(reader.p, 34);
+    let t = reader.slice(reader.p, DRAFTED_LONG.len);
     if ver_or(reader, 99999) >= COMPACT_TAIL_SINCE
-        && reader.zeros(reader.p, DRAFTED_COMPACT.1)
-        && reader.pu32(reader.p + DRAFTED_COMPACT.1)? == DRAFTED_COMPACT.3
-        && drafted_tail_at(t, 0, DRAFTED_COMPACT)
-        && objat(reader, reader.p + DRAFTED_COMPACT.0)
-        && isclass(reader, reader.p + DRAFTED_COMPACT.0, &["moFromEndSpec_c"])?
+        && DRAFTED_COMPACT.at(t, 0)
+        && objat(reader, reader.p + DRAFTED_COMPACT.len)
+        && isclass(reader, reader.p + DRAFTED_COMPACT.len, &["moFromEndSpec_c"])?
     {
-        return Ok(Some(DRAFTED_COMPACT.0));
+        return Ok(Some(DRAFTED_COMPACT.len));
     }
-    if drafted_tail_at(t, 0, DRAFTED_LONG) {
-        return Ok(Some(DRAFTED_LONG.0));
+    if DRAFTED_LONG.at(t, 0) {
+        return Ok(Some(DRAFTED_LONG.len));
     }
-    Ok((drafted_tail_at(t, 0, DRAFTED_SHORT)
+    Ok((DRAFTED_SHORT.at(t, 0)
         && ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
-        && objat(reader, reader.p + DRAFTED_SHORT.0)
-        && isclass(reader, reader.p + DRAFTED_SHORT.0, &["moFromEndSpec_c"])?)
-    .then_some(DRAFTED_SHORT.0))
+        && objat(reader, reader.p + DRAFTED_SHORT.len)
+        && isclass(reader, reader.p + DRAFTED_SHORT.len, &["moFromEndSpec_c"])?)
+    .then_some(DRAFTED_SHORT.len))
 }
 
 pub(super) fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
@@ -69,15 +67,15 @@ pub(crate) const EXTRUSION_OVERLAP_VERSION: u32 = 9000;
 /// bytes after the pointer slot, in a file of `swVersion` 9000: twenty zero bytes, u32 `1` and four
 /// zero bytes before a `moFromEndSpec_c` object. Later files end the block with the compact tail.
 pub(super) fn second_slot_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
-    let tail = reader.slice(reader.p, DRAFTED_SECOND_SLOT.0);
+    let tail = reader.slice(reader.p, DRAFTED_SECOND_SLOT.len);
     Ok((ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
-        && drafted_tail_at(tail, 0, DRAFTED_SECOND_SLOT)
+        && DRAFTED_SECOND_SLOT.at(tail, 0)
         && isclass(
             reader,
-            reader.p + DRAFTED_SECOND_SLOT.0,
+            reader.p + DRAFTED_SECOND_SLOT.len,
             &["moFromEndSpec_c"],
         )?)
-    .then_some(DRAFTED_SECOND_SLOT.0))
+    .then_some(DRAFTED_SECOND_SLOT.len))
 }
 
 pub(super) fn face_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {

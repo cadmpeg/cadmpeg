@@ -110,7 +110,7 @@ fn owner_related_records_skip_the_zero_scope_sentinel() {
                 record_index,
                 scope_record_index,
                 local_ordinal: 0,
-                evaluated_value: 0.06,
+                evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(0.06).unwrap(),
                 evaluated_value_offset: u64::from(record_index) * 200 + 40,
                 parameter_record_index: record_index + 1,
                 owned_ordinal: 0,

@@ -93,7 +93,7 @@ pub(crate) fn pattern_operands<'a>(
     histories: &'a [FeatureHistory],
     lanes: &'a [FeatureInputLane],
     part_version: Option<u32>,
-    votes: &super::stream_votes::StreamVotes,
+    votes: &mut super::stream_votes::StreamVotes,
 ) -> Result<HashMap<String, PatternOperands<'a>>, CodecError> {
     let metadata_ids = history_metadata_ids(histories);
     let records = histories
@@ -218,43 +218,40 @@ pub(crate) fn pattern_operands<'a>(
         }
     }
     for (id, readings) in linear_directions {
-        if let Some(pattern) = patterns.get_mut(&id) {
-            pattern.directions = settle_directions(votes, &readings);
+        let Some(pattern) = patterns.get_mut(&id) else {
+            continue;
+        };
+        let line_readings: Vec<_> = readings
+            .iter()
+            .map(|(lane, dirs)| (*lane, Some(dirs.iter().map(|d| d.line).collect::<Vec<_>>())))
+            .collect();
+        let Some(chosen) = votes.settle(id.as_str(), &line_readings) else {
+            continue;
+        };
+        let active = readings.iter().any(|(lane, _)| votes.is_active(lane));
+        let mut chosen_dirs = readings
+            .iter()
+            .filter(|(lane, dirs)| {
+                (!active || votes.is_active(lane))
+                    && dirs.iter().map(|d| d.line).eq(chosen.iter().copied())
+            })
+            .map(|(_, dirs)| dirs);
+        let Some(mut merged) = chosen_dirs.next().cloned() else {
+            continue;
+        };
+        for dirs in chosen_dirs {
+            for (known, dir) in merged.iter_mut().zip(dirs) {
+                if known.reversed != dir.reversed {
+                    known.reversed = None;
+                }
+                if known.segment != dir.segment {
+                    known.segment = None;
+                }
+            }
         }
+        pattern.directions = merged;
     }
     Ok(patterns)
-}
-
-fn settle_directions(
-    votes: &super::stream_votes::StreamVotes,
-    readings: &[(&FeatureInputLane, Vec<PatternDirection>)],
-) -> Vec<PatternDirection> {
-    if let Some((_, active)) = readings.iter().find(|(lane, _)| votes.is_active(lane)) {
-        return active.clone();
-    }
-    let Some((_, first)) = readings.first() else {
-        return Vec::new();
-    };
-    let mut merged = first.clone();
-    for (_, lane) in &readings[1..] {
-        let same_lines = merged.len() == lane.len()
-            && merged
-                .iter()
-                .zip(lane)
-                .all(|(known, lane)| known.line == lane.line);
-        if !same_lines {
-            return Vec::new();
-        }
-        for (known, lane) in merged.iter_mut().zip(lane) {
-            if known.reversed != lane.reversed {
-                known.reversed = None;
-            }
-            if known.segment != lane.segment {
-                known.segment = None;
-            }
-        }
-    }
-    merged
 }
 
 fn extend<T: PartialEq>(known: &mut Vec<T>, values: impl IntoIterator<Item = T>) {

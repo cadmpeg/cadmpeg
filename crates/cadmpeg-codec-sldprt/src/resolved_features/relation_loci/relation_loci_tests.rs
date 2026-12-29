@@ -398,8 +398,7 @@ fn collinear_pieces_pick_the_first_line_pair_and_charge_a_loss() {
     let markers = [m1, m2];
     let markers_by_id = markers.iter().map(|m| (m.id(), m)).collect();
     let parameter = length_parameter(10.0);
-    let mut losses = Vec::new();
-    let found = super::typed_relation_definition_with_profile_axis(
+    let (found, loss) = super::typed_relation_definition_with_profile_axis(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &relation,
         Some(&parameter),
@@ -409,7 +408,7 @@ fn collinear_pieces_pick_the_first_line_pair_and_charge_a_loss() {
         },
         &markers_by_id,
         &MarkerLoci::new(loci, &markers_by_id),
-        (None, &mut losses),
+        None,
     )
     .unwrap();
     assert!(matches!(
@@ -417,10 +416,77 @@ fn collinear_pieces_pick_the_first_line_pair_and_charge_a_loss() {
         Some(SketchConstraintDefinitionInput::Distance { .. })
     ));
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::SldprtLossCode::SketchSecondReading.kind()),
-        "{losses:?}"
+        loss.as_ref().is_some_and(
+            |loss| loss.code == crate::loss::SldprtLossCode::SketchSecondReading.kind()
+        ),
+        "{loss:?}"
+    );
+}
+
+#[test]
+fn collinear_pieces_pick_the_first_angle_pair_and_charge_a_loss() {
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let piece_a = line_entity(
+        "synthetic:test:id#angle-piece-a",
+        &sketch,
+        Point2::new(0.0, 0.0),
+        Point2::new(5.0, 0.0),
+    );
+    let piece_b = line_entity(
+        "synthetic:test:id#angle-piece-b",
+        &sketch,
+        Point2::new(10.0, 0.0),
+        Point2::new(15.0, 0.0),
+    );
+    let angled = line_entity(
+        "synthetic:test:id#angled",
+        &sketch,
+        Point2::new(0.0, 0.0),
+        Point2::new(0.0, 10.0),
+    );
+    let m1 = marker("m1", 0, 0, SketchInputKind::LineOrCircle, None);
+    let m2 = marker("m2", 1, 1, SketchInputKind::LineOrCircle, None);
+    let mut relation = dynamic_relation(FeatureInputRelationFamily::Angle, [1, 2]);
+    relation.operands[0].entity_ref = Some("m1".into());
+    relation.operands[1].entity_ref = Some("m2".into());
+    let mut loci = HashMap::new();
+    loci.insert(
+        "m1".into(),
+        vec![
+            SketchLocus::Entity(piece_a.id().clone()),
+            SketchLocus::Entity(piece_b.id().clone()),
+        ],
+    );
+    loci.insert("m2".into(), vec![SketchLocus::Entity(angled.id().clone())]);
+    let markers = [m1, m2];
+    let markers_by_id = markers.iter().map(|m| (m.id(), m)).collect();
+    let parameter = dimension_parameter(
+        "90",
+        ParameterValue::Angle(cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_2).unwrap()),
+    );
+    let (found, loss) = super::typed_relation_definition_with_profile_axis(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &relation,
+        Some(&parameter),
+        crate::resolved_features::roster::SketchRelationEntities {
+            sketch: &sketch,
+            sketch_entities: &[piece_a.clone(), piece_b, angled.clone()],
+        },
+        &markers_by_id,
+        &MarkerLoci::new(loci, &markers_by_id),
+        None,
+    )
+    .unwrap();
+    assert!(matches!(
+        found,
+        Some(SketchConstraintDefinitionInput::Angle { first, second, .. })
+            if first == *piece_a.id() && second == *angled.id()
+    ));
+    assert!(
+        loss.as_ref().is_some_and(
+            |loss| loss.code == crate::loss::SldprtLossCode::SketchSecondReading.kind()
+        ),
+        "{loss:?}"
     );
 }
 

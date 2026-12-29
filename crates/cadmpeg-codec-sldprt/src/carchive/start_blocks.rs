@@ -60,49 +60,62 @@ pub(crate) fn zeros_at(payload: &[u8], offset: usize, len: usize) -> bool {
         .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
 }
 
-pub(crate) type Tail = (usize, usize, usize, u32, bool);
-pub(crate) const DRAFTED_SHORT: Tail = {
-    use crate::layout::extrusion_drafted_short_tail as t;
-    (
-        t::LEN,
-        t::FLAG - t::LEADING_ZEROS,
-        t::TRAILING_ZEROS,
-        t::FLAG_VALUE,
-        false,
-    )
-};
-pub(crate) const DRAFTED_COMPACT: Tail = {
-    use crate::layout::extrusion_drafted_compact_tail as t;
-    (
-        t::LEN,
-        t::FLAG - t::LEADING_ZEROS,
-        t::TRAILING_ZEROS,
-        t::FLAG_VALUE,
-        false,
-    )
-};
-pub(crate) const DRAFTED_LONG: Tail = (34, DRAFTED_SHORT.1, DRAFTED_SHORT.2, DRAFTED_SHORT.3, true);
-pub(crate) const DRAFTED_SECOND_SLOT: Tail = {
-    use crate::layout::extrusion_drafted_second_slot_tail as t;
-    (t::LEN, t::FLAG, t::TRAILING_ZEROS, t::FLAG_VALUE, false)
-};
-pub(crate) const DRAFTED_TAILS: [Tail; 4] = [
-    DRAFTED_SHORT,
-    DRAFTED_COMPACT,
-    DRAFTED_LONG,
-    DRAFTED_SECOND_SLOT,
-];
-
-/// Whether a drafted extrusion tail at `start` matches `tail` (`(len, flag, trailing, value, allow_zero)`).
-pub(crate) fn drafted_tail_at(payload: &[u8], start: usize, tail: Tail) -> bool {
-    let (len, flag, trailing, value, allow_zero) = tail;
-    let Some(word) = View::u32_le_at(payload, start + flag) else {
-        return false;
-    };
-    zeros_at(payload, start, flag)
-        && (word == value || (allow_zero && word == 0))
-        && zeros_at(payload, start + trailing, len - trailing)
+#[derive(Clone, Copy)]
+pub(crate) struct DraftedTail {
+    pub(crate) len: usize,
+    flag: usize,
+    trailing: usize,
+    value: u32,
+    allow_zero: bool,
 }
+
+impl DraftedTail {
+    /// Whether this drafted extrusion tail matches `payload` at `start`.
+    pub(crate) fn at(self, payload: &[u8], start: usize) -> bool {
+        let Some(word) = View::u32_le_at(payload, start + self.flag) else {
+            return false;
+        };
+        zeros_at(payload, start, self.flag)
+            && (word == self.value || (self.allow_zero && word == 0))
+            && zeros_at(payload, start + self.trailing, self.len - self.trailing)
+    }
+}
+
+pub(crate) const DRAFTED_SHORT: DraftedTail = {
+    use crate::layout::extrusion_drafted_short_tail as t;
+    DraftedTail {
+        len: t::LEN,
+        flag: t::FLAG - t::LEADING_ZEROS,
+        trailing: t::TRAILING_ZEROS,
+        value: t::FLAG_VALUE,
+        allow_zero: false,
+    }
+};
+pub(crate) const DRAFTED_COMPACT: DraftedTail = {
+    use crate::layout::extrusion_drafted_compact_tail as t;
+    DraftedTail {
+        len: t::LEN,
+        flag: t::FLAG - t::LEADING_ZEROS,
+        trailing: t::TRAILING_ZEROS,
+        value: t::FLAG_VALUE,
+        allow_zero: false,
+    }
+};
+pub(crate) const DRAFTED_LONG: DraftedTail = DraftedTail {
+    len: 34,
+    allow_zero: true,
+    ..DRAFTED_SHORT
+};
+pub(crate) const DRAFTED_SECOND_SLOT: DraftedTail = {
+    use crate::layout::extrusion_drafted_second_slot_tail as t;
+    DraftedTail {
+        len: t::LEN,
+        flag: t::FLAG,
+        trailing: t::TRAILING_ZEROS,
+        value: t::FLAG_VALUE,
+        allow_zero: false,
+    }
+};
 
 pub(crate) fn vertex_block(payload: &[u8], block: usize) -> Option<([f64; 3], usize)> {
     use crate::layout::extrusion_vertex_block_head as head;

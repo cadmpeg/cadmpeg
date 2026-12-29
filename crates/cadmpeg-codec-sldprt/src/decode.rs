@@ -1214,6 +1214,7 @@ fn unprojected_sketch_relation_records(
                 sketch_feature_refs.contains(relation.feature_ref.as_str())
                     && owned_instances.contains_key(&relation.id)
                     && !projected.contains(relation.id.as_str())
+                    && !read.row_relations.unapplied.contains(&relation.id)
             })
             .count();
         let bindings = lane
@@ -1258,16 +1259,26 @@ fn unprojected_sketch_relation_records(
             })
             .map(SketchInputEntity::offset)
             .collect::<HashSet<_>>();
-        let table_rows = relation_table::lane_tables(&lane.native_payload)
-            .iter()
-            .filter(|sketch| {
-                let mut points = sketch.points.iter().copied().map(u64_from_index);
-                !points.any(|point| of_another_object.contains(&point))
-            })
-            .flat_map(|sketch| &sketch.rows)
-            .map(|row| relation_table::row_id(lane_key, row.offset))
-            .filter(|id| !constraint_ids.contains(id.as_str()))
-            .count();
+        let unowned = |row: &&crate::design_read::relations::UnownedRow| {
+            let of_sketch = row.feature.as_deref();
+            of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature))
+                && !constraint_ids.contains(row.id.as_str())
+        };
+        let walked = read.row_relations.unowned.get(&lane.id);
+        let walked = walked.map(|rows| rows.iter().filter(unowned).count());
+        let scanned = || {
+            relation_table::lane_tables(&lane.native_payload)
+                .iter()
+                .filter(|sketch| {
+                    let mut points = sketch.points.iter().copied().map(u64_from_index);
+                    !points.any(|point| of_another_object.contains(&point))
+                })
+                .flat_map(|sketch| &sketch.rows)
+                .map(|row| relation_table::row_id(lane_key, row.offset))
+                .filter(|id| !constraint_ids.contains(id.as_str()))
+                .count()
+        };
+        let table_rows = walked.unwrap_or_else(scanned);
         total += instances + bindings + markers + table_rows;
     }
     total
@@ -3074,6 +3085,13 @@ fn build_ir(
         &lanes,
         linear,
     )?;
+    crate::resolved_features::bindings::bind_shared_sketch_objects(
+        &histories,
+        &mut supplemental_config_lanes,
+        &lanes,
+        &exact_profiles,
+        linear,
+    )?;
     let native_annotations = if ctx.wants_native("sldprt") {
         &mut annotations
     } else {
@@ -3181,6 +3199,13 @@ fn build_ir(
                 linear,
             )?,
         );
+        crate::resolved_features::bindings::bind_shared_sketch_objects(
+            &histories,
+            &mut supplemental_config_lanes,
+            &lanes,
+            &exact_profiles,
+            linear,
+        )?;
         plane_bindings.extend(
             crate::resolved_features::profiles::project_compact_sketch_profiles_with_cache(
                 ctx,
@@ -3330,10 +3355,10 @@ fn build_ir(
             held_handles,
             &mut pmi_losses,
         );
-        let rows =
+        let (rows, relation_losses) =
             crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
                 ctx,
-                (&mut read.sketch_constraints, &mut pmi_losses),
+                &mut read.sketch_constraints,
                 &read.sketches,
                 &read.nodes,
                 &read.sketch_entities,
@@ -3347,6 +3372,7 @@ fn build_ir(
                     },
                 },
             )?;
+        pmi_losses.extend(relation_losses);
         read.row_relations.extend(rows);
         crate::resolved_features::relation_geometry::project_spatial_relation_bindings(
             &mut read.spatial_sketch_constraints,

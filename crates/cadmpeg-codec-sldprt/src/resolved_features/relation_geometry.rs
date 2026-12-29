@@ -2200,7 +2200,7 @@ pub(crate) fn project_relation_bindings(
 ) -> Result<RowRelations, cadmpeg_core::CodecError> {
     project_relation_bindings_with_cache(
         ctx,
-        (constraints, &mut Vec::new()),
+        constraints,
         sketches,
         nodes,
         sketch_entities,
@@ -2210,20 +2210,19 @@ pub(crate) fn project_relation_bindings(
             context: super::lane_cache::CachedLaneContext::default(),
         },
     )
+    .map(|(rows, _)| rows)
 }
 
 pub(crate) fn project_relation_bindings_with_cache(
     ctx: &DecodeContext<'_>,
-    (constraints, losses): (
-        &mut Vec<SketchConstraint>,
-        &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    ),
+    constraints: &mut Vec<SketchConstraint>,
     sketches: &[Sketch],
     nodes: &[Node],
     sketch_entities: &[SketchEntity],
     parameters: &[Parameter],
     input_lanes: super::lane_cache::CachedLanes<'_, '_, '_>,
-) -> Result<RowRelations, cadmpeg_core::CodecError> {
+) -> Result<(RowRelations, Vec<cadmpeg_ir::report::loss::LossNote>), cadmpeg_core::CodecError> {
+    let mut losses = Vec::new();
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
     let placement = MarkerPlacement::new(nodes, sketches, sketch_entities, lanes);
@@ -2294,7 +2293,7 @@ pub(crate) fn project_relation_bindings_with_cache(
             entities.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
             entities.dedup();
             entities.retain(|entity| entity_sketches.get(entity.as_str()) == Some(sketch));
-            let typed_definition = match relation.family {
+            let (typed_definition, relation_loss) = match relation.family {
                 FeatureInputRelationFamily::PointPointHorizontalDistance
                 | FeatureInputRelationFamily::PointPointVerticalDistance => {
                     profile_axis_for_relation(
@@ -2312,11 +2311,11 @@ pub(crate) fn project_relation_bindings_with_cache(
                             },
                             markers_by_id,
                             &loci_by_marker,
-                            (Some(profile_axis), losses),
+                            Some(profile_axis),
                         )
                     })
                     .transpose()?
-                    .flatten()
+                    .unwrap_or((None, None))
                 }
                 _ => typed_relation_definition_with_profile_axis(
                     ctx,
@@ -2328,9 +2327,10 @@ pub(crate) fn project_relation_bindings_with_cache(
                     },
                     markers_by_id,
                     &loci_by_marker,
-                    (None, losses),
+                    None,
                 )?,
             };
+            losses.extend(relation_loss);
             let typed_definition = typed_definition
                 .filter(|definition| names_only_own_entities(definition, sketch, &entity_sketches));
             let typed_definition = match typed_definition {
@@ -2469,12 +2469,15 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
     }
-    Ok(super::relation_table::project_relation_tables_with_cache(
-        input_lanes.context,
-        constraints,
-        &placement.sketches_by_feature,
-        sketch_entities,
-        lanes,
+    Ok((
+        super::relation_table::project_relation_tables_with_cache(
+            input_lanes.context,
+            constraints,
+            &placement.sketches_by_feature,
+            sketch_entities,
+            lanes,
+        ),
+        losses,
     ))
 }
 

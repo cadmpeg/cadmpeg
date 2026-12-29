@@ -824,7 +824,7 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
-            evaluated_value: 2.0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 20,
             owned_ordinal: 0,

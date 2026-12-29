@@ -88,10 +88,19 @@ fn start_at(payload: &[u8], object: usize) -> Option<(usize, u32)> {
 }
 
 fn drafted_tail_ends_at(payload: &[u8], end: usize) -> bool {
-    use crate::carchive::start_blocks::{drafted_tail_at, DRAFTED_TAILS};
-    DRAFTED_TAILS.into_iter().any(|t| {
-        end.checked_sub(t.0)
-            .is_some_and(|s| drafted_tail_at(payload, s, t))
+    use crate::carchive::start_blocks::{
+        DRAFTED_COMPACT, DRAFTED_LONG, DRAFTED_SECOND_SLOT, DRAFTED_SHORT,
+    };
+    [
+        DRAFTED_SHORT,
+        DRAFTED_COMPACT,
+        DRAFTED_LONG,
+        DRAFTED_SECOND_SLOT,
+    ]
+    .into_iter()
+    .any(|tail| {
+        end.checked_sub(tail.len)
+            .is_some_and(|start| tail.at(payload, start))
     })
 }
 

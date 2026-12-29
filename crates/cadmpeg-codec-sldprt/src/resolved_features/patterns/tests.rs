@@ -102,7 +102,7 @@ impl Part {
             std::slice::from_ref(&history),
             std::slice::from_ref(&lane),
             None,
-            &crate::resolved_features::stream_votes::StreamVotes::new(None),
+            &mut crate::resolved_features::stream_votes::StreamVotes::new(None),
         )
         .unwrap();
         check(&operands["feature-10"], &self.payload);
@@ -223,32 +223,114 @@ fn lined(line: UnitVector3, reversed: Option<bool>) -> PatternDirection {
     }
 }
 
+fn pattern_lane(
+    id: &str,
+    slot: &str,
+    payload: Vec<u8>,
+    extra_names: Vec<FeatureInputName>,
+) -> FeatureInputLane {
+    let mut names: Vec<_> = [
+        (50, 5),
+        (100, 6),
+        (150, 7),
+        (200, 8),
+        (START, PATTERN),
+        (END, 30),
+        (900, 40),
+    ]
+    .into_iter()
+    .map(|(offset, source): (usize, u32)| FeatureInputName {
+        id: format!("name-{offset}"),
+        parent: id.into(),
+        ordinal: 0,
+        offset: u64::try_from(offset).unwrap(),
+        value: format!("Feature{source}"),
+        object_id: ObjectId::try_from(source).ok(),
+    })
+    .collect();
+    names.extend(extra_names);
+    FeatureInputLane {
+        id: id.into(),
+        configuration: Some(slot.into()),
+        native_payload: payload.into(),
+        names,
+        ..bare_lane(id)
+    }
+}
+
+fn display_direction_lane(id: &str, slot: &str, axis: [f64; 3]) -> FeatureInputLane {
+    let mut payload = vec![FILLER; 1000];
+    let at = 300;
+    payload[at + 32..at + 40].copy_from_slice(&0.01_f64.to_le_bytes());
+    for (i, value) in axis.into_iter().enumerate() {
+        payload[at + 161 + i * 8..at + 169 + i * 8].copy_from_slice(&value.to_le_bytes());
+    }
+    let d3 = FeatureInputName {
+        id: "d3".into(),
+        parent: id.into(),
+        ordinal: 0,
+        offset: u64::try_from(at).unwrap(),
+        value: "D3".into(),
+        object_id: Some(ObjectId::Absent),
+    };
+    pattern_lane(id, slot, payload, vec![d3])
+}
+
+fn settled_pattern(
+    active: Option<usize>,
+    lanes: &[FeatureInputLane],
+) -> (
+    Vec<PatternDirection>,
+    Option<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let mut pattern = feature(PATTERN, "moLPattern_c");
+    pattern.parameters.insert("D3".into(), "10".into());
+    let history = FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            feature(5, "moExtrusion_c"),
+            feature(6, "moExtrusion_c"),
+            feature(7, "moExtrusion_c"),
+            feature(8, "moLPattern_c"),
+            pattern,
+            feature(30, "moExtrusion_c"),
+            feature(40, "moExtrusion_c"),
+        ],
+    };
+    let mut votes = crate::resolved_features::stream_votes::StreamVotes::new(active);
+    let operands =
+        pattern_operands(&[], std::slice::from_ref(&history), lanes, None, &mut votes).unwrap();
+    let directions = operands
+        .get("feature-10")
+        .map(|op| op.directions.clone())
+        .unwrap_or_default();
+    (directions, votes.loss())
+}
+
+fn block_lane(id: &str, slot: &str, flags: Option<[u8; 2]>, axis: [f64; 3]) -> FeatureInputLane {
+    let mut part = Part::new("moLPattern_c").at(340, &block(2, 16, axis));
+    if let Some([first, second]) = flags {
+        part = part.at(260, &head(first, second));
+    }
+    pattern_lane(id, slot, part.payload, Vec::new())
+}
+
 #[test]
 fn lanes_that_disagree_on_a_segment_leave_it_unread() {
-    use crate::resolved_features::stream_votes::StreamVotes;
-    let first = crate::test_support::history::bare_lane("0");
-    let second = crate::test_support::history::bare_lane("1");
-    let votes = StreamVotes::new(None);
-    assert_eq!(
-        super::settle_directions(
-            &votes,
-            &[
-                (&first, vec![lined(UnitVector3::X_AXIS, Some(false))]),
-                (&second, vec![lined(UnitVector3::X_AXIS, Some(false))]),
-            ]
-        ),
-        [lined(UnitVector3::X_AXIS, Some(false))]
-    );
-    assert_eq!(
-        super::settle_directions(
-            &votes,
-            &[
-                (&first, vec![lined(UnitVector3::X_AXIS, Some(false))]),
-                (&second, vec![direction(UnitVector3::X_AXIS, Some(false))]),
-            ]
-        ),
-        [direction(UnitVector3::X_AXIS, Some(false))]
-    );
+    let lanes = [
+        block_lane("0", "0", Some([0, 1]), [1.0, 0.0, 0.0]),
+        display_direction_lane("1", "1", [1.0, 0.0, 0.0]),
+    ];
+    let (both_block, loss) = settled_pattern(None, &lanes[..1]);
+    assert_eq!(both_block, [lined(UnitVector3::X_AXIS, Some(false))]);
+    assert!(loss.is_none());
+    let (mixed, loss) = settled_pattern(None, &lanes);
+    assert_eq!(mixed, [direction(UnitVector3::X_AXIS, None)]);
+    assert!(loss.is_none());
 }
 
 #[test]
@@ -269,54 +351,53 @@ fn opposite_directions_on_one_line_stay_two_directions() {
 
 #[test]
 fn lanes_that_disagree_on_a_flag_leave_its_sense_unread() {
-    use crate::resolved_features::stream_votes::StreamVotes;
-    let x = |reversed| direction(UnitVector3::X_AXIS, reversed);
-    let first = crate::test_support::history::bare_lane("0");
-    let second = crate::test_support::history::bare_lane("1");
-    let votes = StreamVotes::new(None);
-    assert_eq!(
-        super::settle_directions(
-            &votes,
-            &[
-                (&first, vec![x(Some(false))]),
-                (&second, vec![x(Some(true))])
-            ]
-        ),
-        [x(None)]
+    let (dirs, loss) = settled_pattern(
+        None,
+        &[
+            block_lane("0", "0", Some([0, 1]), [1.0, 0.0, 0.0]),
+            block_lane("1", "1", Some([1, 0]), [1.0, 0.0, 0.0]),
+        ],
     );
-    assert_eq!(
-        super::settle_directions(
-            &votes,
-            &[(&first, vec![x(Some(false))]), (&second, vec![x(None)])]
-        ),
-        [x(None)]
+    assert_eq!(dirs, [lined(UnitVector3::X_AXIS, None)]);
+    assert!(loss.is_none());
+    let (dirs, loss) = settled_pattern(
+        None,
+        &[
+            block_lane("0", "0", Some([0, 1]), [1.0, 0.0, 0.0]),
+            block_lane("1", "1", None, [1.0, 0.0, 0.0]),
+        ],
     );
-    let both = vec![x(Some(false)), x(Some(true))];
-    assert_eq!(
-        super::settle_directions(&votes, &[(&first, both.clone()), (&second, both.clone())]),
-        both
-    );
+    assert_eq!(dirs, [lined(UnitVector3::X_AXIS, None)]);
+    assert!(loss.is_none());
 }
 
 #[test]
-fn lanes_with_different_pattern_lines_do_not_make_a_second_run() {
-    use crate::resolved_features::stream_votes::StreamVotes;
-    let stream = |slot: &str| crate::records::FeatureInputLane {
-        configuration: Some(slot.to_owned()),
-        ..crate::test_support::history::bare_lane(slot)
-    };
-    let (first, second) = (stream("0"), stream("1"));
-    let readings = [
-        (&first, vec![direction(UnitVector3::X_AXIS, Some(false))]),
-        (&second, vec![direction(UnitVector3::Y_AXIS, Some(false))]),
+fn conflicting_readings_inside_the_active_stream_leave_directions_empty() {
+    let lanes = [
+        block_lane("0", "0", Some([0, 1]), [1.0, 0.0, 0.0]),
+        block_lane("0", "0", Some([0, 1]), [0.0, 1.0, 0.0]),
+        block_lane("1", "1", Some([0, 1]), [1.0, 0.0, 0.0]),
     ];
-    assert!(super::settle_directions(&StreamVotes::new(None), &readings).is_empty());
-    assert_eq!(
-        super::settle_directions(&StreamVotes::new(Some(0)), &readings),
-        [direction(UnitVector3::X_AXIS, Some(false))]
+    let (dirs, loss) = settled_pattern(Some(0), &lanes);
+    assert!(dirs.is_empty(), "{dirs:?}");
+    assert!(loss.is_none());
+}
+
+#[test]
+fn lanes_with_different_pattern_lines_assume_the_first_and_charge_a_loss() {
+    let lanes = [
+        block_lane("0", "0", Some([0, 1]), [1.0, 0.0, 0.0]),
+        block_lane("1", "1", Some([0, 1]), [0.0, 1.0, 0.0]),
+    ];
+    let (dirs, loss) = settled_pattern(None, &lanes);
+    assert_eq!(dirs, [lined(UnitVector3::X_AXIS, Some(false))]);
+    assert!(
+        loss.as_ref().is_some_and(|loss| {
+            loss.code == crate::loss::SldprtLossCode::FeatureStreamReadingAssumed.kind()
+        }),
+        "{loss:?}"
     );
-    assert_eq!(
-        super::settle_directions(&StreamVotes::new(Some(1)), &readings),
-        [direction(UnitVector3::Y_AXIS, Some(false))]
-    );
+    let (dirs, loss) = settled_pattern(Some(1), &lanes);
+    assert_eq!(dirs, [lined(UnitVector3::Y_AXIS, Some(false))]);
+    assert!(loss.is_none());
 }

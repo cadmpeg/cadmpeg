@@ -76,7 +76,7 @@ impl<'a> Objects<'a> {
         lanes: &'a [FeatureInputLane],
         (form_padding, part_version): (Option<usize>, Option<u32>),
         witnessed: Witnessed<'a>,
-        votes: &StreamVotes,
+        votes: &mut StreamVotes,
     ) -> Result<Self, CodecError> {
         let lane_names = named_lanes(lanes);
         let positions = HolePositionSketches::new(histories, lanes);
