@@ -752,3 +752,42 @@ fn given_up_history_body_emits_one_loss_without_split_base_attribution() {
     assert_eq!(notes[0].count, Some(1));
     assert_eq!(notes[1].entity.as_deref(), Some(body.as_str()));
 }
+
+#[test]
+fn frame_carrier_reads_acis_and_asm_history_chains() {
+    use cadmpeg_asm::kernel_header::KernelFamily;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let asm_stream =
+        crate::test_support::history_carrier::introducing_carrier_bytes(RefWidth::Four, 38, 17, 9);
+    let mut acis_stream = asm_stream.clone();
+    assert!(acis_stream.starts_with(b"ASM BinaryFile4"));
+    acis_stream[..b"ACIS BinaryFile".len()].copy_from_slice(b"ACIS BinaryFile");
+    acis_stream[15..19].copy_from_slice(&21_800_u32.to_le_bytes());
+
+    for (family, stream) in [
+        (KernelFamily::Asm, asm_stream),
+        (KernelFamily::Acis, acis_stream),
+    ] {
+        let payload = crate::test_support::history_carrier::framed_carrier(&stream);
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&payload, &arena, &policy).expect("carrier fits policy");
+        let carrier =
+            crate::kernel::parse_carrier(view, &cadmpeg_ir::identity_key!("seg"), 1, 0, 18)
+                .expect("carrier parses");
+        assert_eq!(carrier.family, family);
+        let Framing::Framed(framed) = frame_carrier(&ctx, &carrier).expect("frame carrier") else {
+            panic!("expected {family:?} carrier history chain to frame");
+        };
+        let Prepared::Ready(chain) =
+            prepare(&ctx, &framed, carrier.bytes.window(), RefWidth::Four, None).expect("prepare")
+        else {
+            panic!("expected {family:?} carrier history chain to prepare");
+        };
+        let Reading::Read(index) = index_chain(&chain, 38, MAX_STATE_SCAN_WORK) else {
+            panic!("expected {family:?} carrier history chain to index");
+        };
+        assert_eq!(index.first.get(&17), Some(&1));
+    }
+}
