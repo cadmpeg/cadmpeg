@@ -482,18 +482,25 @@ fn property_link_sub_support_sets_flat_face_in_file_order() {
             .iter()
             .any(|loss| loss.code == unresolved);
         assert_eq!(has_unresolved, !expected_placed, "{label}");
-        let primitive = result
-            .ir()
-            .design
-            .features
+        let objects = namespace
+            .arena_as::<crate::native::ObjectRecord>("objects")
+            .expect("objects");
+        let properties = namespace
+            .arena_as::<crate::native::PropertyRecord>("properties")
+            .expect("properties");
+        let nodes = namespace
+            .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
+            .expect("product_nodes");
+        let by_owner = crate::native::properties_by_owner(&properties);
+        let parents = crate::product::ParentMap::new(&nodes, &objects, &by_owner);
+        let box_object = objects
             .iter()
-            .find(|feature| crate::test_support::of_object(feature, "Box"))
-            .expect("Box feature");
-        let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
-            &primitive.definition.operation
-        else {
-            panic!("{label}: expected Primitive");
-        };
-        assert_eq!(primitive.placement.is_some(), expected_placed, "{label}");
+            .find(|object| object.id() == "fcstd:native:object#Box")
+            .expect("Box object");
+        assert_eq!(
+            crate::design::primitive_placement::resolve(box_object, &parents, &by_owner).is_some(),
+            expected_placed,
+            "{label}"
+        );
     }
 }
