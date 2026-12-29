@@ -257,3 +257,61 @@ fn a_design_keeps_a_sourced_frame_only_of_a_component_that_no_other_frame_places
         (vec![401, 402, 403, 404, 600], 1)
     );
 }
+
+fn carriers_of(records: &[Vec<u8>]) -> Vec<crate::xref::ComponentPathCarrier> {
+    let mut bulk = Vec::new();
+    let mut rows = Vec::new();
+    for (entity, record) in (100_u64..).zip(records) {
+        rows.push((entity, cadmpeg_core::decode::u64_from_index(bulk.len())));
+        bulk.extend_from_slice(record);
+    }
+    let entities: Vec<_> = rows.iter().map(|(entity, _)| *entity).collect();
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(
+            crate::xref::COMPONENT_PATH_TYPE_GUID,
+            "",
+            0,
+            "CommonData",
+            &entities,
+        )],
+        &rows,
+    );
+    let meta = crate::metastream::parse(&meta, "MetaStream.dat").unwrap();
+    let index = crate::metastream::RecordIndex::new(&bulk, &meta).unwrap();
+    crate::xref::component_path_carriers(&index, Some(crate::metastream::MODERN_SERIALIZER_MAGIC))
+}
+
+#[test]
+fn bytes_after_the_last_component_path_record_are_no_part_of_it() {
+    let record = |entity: u64, tagged: bool| {
+        let mut bytes =
+            path_carrier_with_tail(entity, &[(10, 0), (11, 0)], translation(0.5), tagged);
+        bytes[4..7].copy_from_slice(b"256");
+        bytes
+    };
+    for tagged in [true, false] {
+        let first = record(100, tagged);
+        let last = record(101, tagged);
+        for residue in [
+            vec![0; 11],
+            vec![0, 0, 1],
+            vec![0xff; 40],
+            local_reference(9),
+            // The end of an earlier copy of the record.
+            last[last.len() - 60..].to_vec(),
+            // A whole earlier copy.
+            last.clone(),
+        ] {
+            let carriers = carriers_of(&[first.clone(), [last.as_slice(), &residue].concat()]);
+            let [_, carrier] = &carriers[..] else {
+                panic!("{} carriers", carriers.len());
+            };
+            assert_eq!(carrier.carrier_record_index, 101);
+            assert_eq!(carrier.transform, Some(translation(0.5)));
+            assert_eq!(carrier.frame_bytes, last);
+            // Before another primary record the same bytes belong to the record.
+            let carriers = carriers_of(&[[first.as_slice(), &residue].concat(), last.clone()]);
+            assert_eq!(carriers.len(), 1);
+        }
+    }
+}
