@@ -645,8 +645,12 @@ fn an_origin_plane_entity_reports_no_undecoded_display_name_loss() {
     zip.write_all(&record).unwrap();
     let archive = zip.finish().unwrap().into_inner();
 
+    let types = crate::test_support::origin_types::origin_design_types(
+        &cadmpeg_f3d_native::ids::native_scope(meta_stream),
+        7,
+    );
     with_scan(&archive, |scan| {
-        let losses = super::bind_constructed_planes(scan, &mut [], &[]);
+        let losses = super::bind_constructed_planes(scan, &mut [], &types);
         assert!(losses.is_empty(), "unexpected losses: {losses:?}");
     });
 }

@@ -242,32 +242,6 @@ fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
     }
 }
 
-fn is_origin_plane(framed_bytes: &[u8]) -> bool {
-    use crate::layout::constructed_plane_entity_body as body;
-    use crate::layout::constructed_plane_entity_prefix as prefix;
-    let Some(after_geometry) = PropertyBlock::read(framed_bytes, prefix::PROPERTY_PRESENCE)
-        .map(|block| block.end())
-        .and_then(|start| start.checked_add(body::ENTITY_ID_CODE_UNIT_COUNT))
-    else {
-        return false;
-    };
-    let (Some(marker_end), Some(word_end), Some(name_at)) = (
-        after_geometry.checked_add(5),
-        after_geometry.checked_add(9),
-        after_geometry.checked_add(10),
-    ) else {
-        return false;
-    };
-    if framed_bytes.get(after_geometry..marker_end) != Some(&[0; 5])
-        || cadmpeg_core::decode::View::u32_le_at(framed_bytes, marker_end) != Some(u32::MAX)
-        || framed_bytes.get(word_end) != Some(&1)
-    {
-        return false;
-    }
-    cadmpeg_f3d_native::bytes::lp_utf16_bounded(framed_bytes, name_at, 2..=2)
-        .is_some_and(|(name, _)| matches!(name.as_str(), "XY" | "XZ" | "YZ"))
-}
-
 fn constructed_plane_scope(
     framed_bytes: &[u8],
     entity_id: u64,
@@ -340,9 +314,13 @@ struct ConstructedPlaneEntity {
 
 fn decode_constructed_plane_entities(
     scan: &crate::container::ContainerScan,
+    types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
     unread: &mut NamedRecords,
 ) -> Result<Vec<ConstructedPlaneEntity>, cadmpeg_core::CodecError> {
-    use crate::design::decode::meta::{metadata_for_bulk_stream, scan_typed_primary_frames};
+    use crate::design::decode::meta::{
+        classify_origin_entity, metadata_for_bulk_stream, scan_typed_primary_frames,
+        OriginClassification, OriginEntity,
+    };
     use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_GEOMETRY;
 
     let mut out = Vec::new();
@@ -354,6 +332,13 @@ fn decode_constructed_plane_entities(
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
+        let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
+        let is_origin_plane = |entity: u64| {
+            matches!(
+                classify_origin_entity(types, &scope, entity),
+                OriginClassification::Origin(OriginEntity::Plane(_))
+            )
+        };
         let typed = scan_typed_primary_frames(
             scan,
             &entry.name,
@@ -362,9 +347,14 @@ fn decode_constructed_plane_entities(
             "work-plane",
         )?;
         for (entity, _) in typed.refused {
-            unread.push(&format!("record {entity} of {}", entry.name));
+            if !is_origin_plane(entity) {
+                unread.push(&format!("record {entity} of {}", entry.name));
+            }
         }
         for frame in typed.frames {
+            if is_origin_plane(frame.entity_id) {
+                continue;
+            }
             if frame.design_type.module != DESIGN_MODULE_GEOMETRY
                 || !frame
                     .design_type
@@ -385,9 +375,7 @@ fn decode_constructed_plane_entities(
             let Some((scope_record_index, display_name)) =
                 constructed_plane_scope(framed_bytes, frame.entity_id, version)
             else {
-                if version != WORK_PLANE_FEATURE_NAME_VERSION || !is_origin_plane(framed_bytes) {
-                    unread.push(&format!("record {} of {}", frame.entity_id, entry.name));
-                }
+                unread.push(&format!("record {} of {}", frame.entity_id, entry.name));
                 continue;
             };
 
@@ -477,7 +465,7 @@ pub(crate) fn bind_constructed_planes(
     types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let mut unread = NamedRecords::default();
-    let entities = match decode_constructed_plane_entities(scan, &mut unread) {
+    let entities = match decode_constructed_plane_entities(scan, types, &mut unread) {
         Ok(entities) => entities,
         Err(error) => {
             return vec![
