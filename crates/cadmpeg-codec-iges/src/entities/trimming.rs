@@ -53,7 +53,7 @@ use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::cmp::Ordering;
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 // resource-cap: MAX_BOUNDARY_CLUSTER_ENDPOINTS = 4
 pub(super) const MAX_BOUNDARY_CLUSTER_ENDPOINTS: usize = 16_384;
@@ -2260,11 +2260,16 @@ fn refined_pcurve_hull(
     const MAX_SUBDIV_SPANS: usize = 1024;
 
     let spans = restricted_pcurve_spans(nurbs, range)?;
-    let mut stack: Vec<(Vec<[f64; 4]>, u8)> =
+    let mut queue: VecDeque<(Vec<[f64; 4]>, u8)> =
         spans.into_iter().map(|span| (span.controls, 0)).collect();
     let mut hull = Vec::new();
     let mut subdivisions = 0_usize;
-    while let Some((controls, depth)) = stack.pop() {
+    let axis_excess = |pair: [f64; 2], axis: usize| {
+        (limits[axis][0] - pair[axis])
+            .max(pair[axis] - limits[axis][1])
+            .max(0.0)
+    };
+    while let Some((controls, depth)) = queue.pop_front() {
         let points: Vec<[f64; 2]> = controls
             .iter()
             .map(project_pcurve_control)
@@ -2278,6 +2283,21 @@ fn refined_pcurve_hull(
             points.iter().all(|pair| pair[axis] < limits[axis][0])
                 || points.iter().all(|pair| pair[axis] > limits[axis][1])
         });
+        let stop_beyond = all_beyond_one_side
+            && match mode {
+                HullRefinement::StopWhenOutside => true,
+                HullRefinement::RefineToDepth => (0..2).all(|axis| {
+                    let end_max = points
+                        .first()
+                        .zip(points.last())
+                        .map_or(0.0, |(&first, &last)| {
+                            axis_excess(first, axis).max(axis_excess(last, axis))
+                        });
+                    points
+                        .iter()
+                        .all(|&pair| axis_excess(pair, axis) <= end_max)
+                }),
+            };
         let endpoints_within = mode != HullRefinement::StopWhenOutside
             || points
                 .first()
@@ -2285,7 +2305,7 @@ fn refined_pcurve_hull(
                 .is_some_and(|(&first, &last)| {
                     first == clamped(first, limits) && last == clamped(last, limits)
                 });
-        if !all_beyond_one_side
+        if !stop_beyond
             && endpoints_within
             && controls.len() >= 3
             && depth < MAX_SUBDIV_DEPTH
@@ -2293,8 +2313,8 @@ fn refined_pcurve_hull(
         {
             let [left, right] = bezier::split(&controls, 0.5);
             subdivisions += 1;
-            stack.push((right, depth + 1));
-            stack.push((left, depth + 1));
+            queue.push_back((left, depth + 1));
+            queue.push_back((right, depth + 1));
             continue;
         }
         hull.extend(points);
@@ -2990,8 +3010,8 @@ fn evaluate_pcurve_endpoints(
 }
 
 enum SupportJoin {
-    Forward,
-    Reversed(Vec<Sense>),
+    Forward { closed: bool },
+    Reversed { senses: Vec<Sense>, closed: bool },
     Disjoined,
 }
 
@@ -3030,10 +3050,12 @@ fn pcurve_joins_on_support(
     .collect(&curve_id, 0);
     if let Ok(Some(pieces)) = pieces {
         let pcurves: Vec<_> = pieces.into_iter().map(|(pcurve, _)| pcurve).collect();
-        if evaluate_pcurve_endpoints(carrier_index, &surface_id, &pcurves, [resolution; 2], ctx)?
-            .is_some()
+        if let Some((first, last)) =
+            evaluate_pcurve_endpoints(carrier_index, &surface_id, &pcurves, [resolution; 2], ctx)?
         {
-            return Ok(SupportJoin::Forward);
+            return Ok(SupportJoin::Forward {
+                closed: close(first.get(), last.get(), resolution),
+            });
         }
     } else if let Err(error) = pieces {
         error.non_resource()?;
@@ -3074,10 +3096,26 @@ fn pcurve_joins_on_support(
     let Some(senses) = super::composite::joining_senses(&mapped, resolution) else {
         return Ok(SupportJoin::Disjoined);
     };
+    let (Some(&(first_start, first_end)), Some(&(last_start, last_end))) =
+        (mapped.first(), mapped.last())
+    else {
+        return Ok(SupportJoin::Disjoined);
+    };
+    let first = match senses.first().copied() {
+        Some(Sense::Forward) => first_start,
+        Some(Sense::Reversed) => first_end,
+        None => return Ok(SupportJoin::Disjoined),
+    };
+    let last = match senses.last().copied() {
+        Some(Sense::Forward) => last_end,
+        Some(Sense::Reversed) => last_start,
+        None => return Ok(SupportJoin::Disjoined),
+    };
+    let closed = close(first.get(), last.get(), resolution);
     if senses.contains(&Sense::Reversed) {
-        Ok(SupportJoin::Reversed(senses))
+        Ok(SupportJoin::Reversed { senses, closed })
     } else {
-        Ok(SupportJoin::Forward)
+        Ok(SupportJoin::Forward { closed })
     }
 }
 
@@ -5235,7 +5273,7 @@ pub(super) fn project(
         }
     }
 
-    let mut reversed_composites = Vec::new();
+    let mut joined_composites = Vec::new();
     for sequence in sequences.unjoined_composites() {
         let supports: BTreeSet<u32> = boundaries
             .values()
@@ -5250,6 +5288,7 @@ pub(super) fn project(
         let mut forward = !supports.is_empty();
         let mut reversed_senses: Option<Vec<Sense>> = None;
         let mut consistent_reversal = !supports.is_empty();
+        let mut all_closed = !supports.is_empty();
         for support in supports {
             match pcurve_joins_on_support(
                 *sequence,
@@ -5259,11 +5298,13 @@ pub(super) fn project(
                 global,
                 ctx,
             )? {
-                SupportJoin::Forward => {
+                SupportJoin::Forward { closed } => {
                     consistent_reversal = false;
+                    all_closed &= closed;
                 }
-                SupportJoin::Reversed(senses) => {
+                SupportJoin::Reversed { senses, closed } => {
                     forward = false;
+                    all_closed &= closed;
                     match &reversed_senses {
                         None => reversed_senses = Some(senses),
                         Some(existing) if existing == &senses => {}
@@ -5273,10 +5314,12 @@ pub(super) fn project(
                 SupportJoin::Disjoined => {
                     forward = false;
                     consistent_reversal = false;
+                    all_closed = false;
                 }
             }
         }
         if forward {
+            joined_composites.push((*sequence, None, all_closed));
             continue;
         }
         if let (Some(entry), true, Some(senses)) =
@@ -5292,15 +5335,15 @@ pub(super) fn project(
                 reversed,
                 senses.len(),
             );
-            reversed_composites.push((*sequence, senses));
+            joined_composites.push((*sequence, Some(senses), all_closed));
         } else if let Some(entry) = entries.get(*sequence) {
             super::composite::charge_unjoined_composite(&mut losses, entry);
         }
     }
-    if !reversed_composites.is_empty() {
+    if !joined_composites.is_empty() {
         drop(edges_by_curve);
         drop(carrier_index);
-        for (sequence, senses) in reversed_composites {
+        for (sequence, senses, closed) in joined_composites {
             let curve_id = crate::ids::curve(&crate::ids::Stem::directory(sequence));
             if let Some(cadmpeg_ir::geometry::CurveGeometry::Solved(
                 SolvedCurveGeometry::Composite { segments, .. },
@@ -5311,9 +5354,26 @@ pub(super) fn project(
                 .find(|curve| curve.id == curve_id)
                 .map(|curve| &mut curve.geometry)
             {
-                if segments.len() == senses.len() {
-                    for (segment, sense) in segments.iter_mut().zip(senses) {
-                        segment.same_sense = sense == Sense::Forward;
+                let count = segments.len();
+                if let Some(senses) = senses {
+                    if count == senses.len() {
+                        for (index, (segment, sense)) in segments.iter_mut().zip(senses).enumerate()
+                        {
+                            segment.same_sense = sense == Sense::Forward;
+                            segment.transition = if index + 1 < count || closed {
+                                cadmpeg_ir::geometry::CompositeCurveTransition::Continuous
+                            } else {
+                                cadmpeg_ir::geometry::CompositeCurveTransition::Discontinuous
+                            };
+                        }
+                    }
+                } else {
+                    for (index, segment) in segments.iter_mut().enumerate() {
+                        segment.transition = if index + 1 < count || closed {
+                            cadmpeg_ir::geometry::CompositeCurveTransition::Continuous
+                        } else {
+                            cadmpeg_ir::geometry::CompositeCurveTransition::Discontinuous
+                        };
                     }
                 }
             }
