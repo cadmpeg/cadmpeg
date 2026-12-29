@@ -2442,8 +2442,11 @@ mod tests {
             let edge_id = cadmpeg_ir::ids::EdgeId::mint("catia:test:edge#0").expect("id");
             let loop_id = cadmpeg_ir::ids::LoopId::mint("catia:test:loop#0").expect("id");
             let coedge_id = cadmpeg_ir::ids::CoedgeId::mint("catia:test:coedge#0").expect("id");
-            let context = IntcurveSupportContext::without_discontinuities(Vec::new(), [0.0, 1.0])
-                .expect("context");
+            let context = IntcurveSupportContext::without_discontinuities(
+                [IntcurveSupportSide::new(), IntcurveSupportSide::new()],
+                [0.0, 1.0],
+            )
+            .expect("context");
             ir.geometry.curves.push(Curve::new(
                 curve_id.clone(),
                 CurveGeometry::Procedural {
