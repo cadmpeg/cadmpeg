@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::{contains, find_from, find_in};
-use cadmpeg_core::decode::{bounded_len, index_from_u32};
+use cadmpeg_core::decode::bounded_len;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -813,17 +813,55 @@ fn positional_datum_geometry_table_at(
                 .then_some(())?;
             cursor = after_class + 1;
         }
-        let (entry_id, after_id) = psb::reference_id(body, cursor).ok()?;
+        let (entry_id, after_id) = psb::wide_reference_id(body, cursor)?;
         entry_ids.push(entry_id);
-        cursor = after_id;
-        if body.get(cursor) == Some(&0xf6) {
-            cursor += 1;
-        } else {
-            let (_, after_dimension) = psb::reference_id(body, cursor).ok()?;
-            cursor = after_dimension;
-        }
+        cursor = after_datum_dimension(body, after_id)?;
     }
     Some(Ok((count, entry_ids)))
+}
+
+/// The offset after the dimension identifier of a datum entry; `f6` is null.
+fn after_datum_dimension(body: &[u8], cursor: usize) -> Option<usize> {
+    if body.get(cursor) == Some(&0xf6) {
+        cursor.checked_add(1)
+    } else {
+        psb::reference_id(body, cursor).ok().map(|(_, next)| next)
+    }
+}
+
+/// The datum identifiers of a named `dtm_id_tab`. The first entry has names.
+/// Each later entry has names or the form of a positional table.
+fn named_datum_entries(
+    body: &[u8],
+    mut cursor: usize,
+    count: u32,
+    entity_class: u32,
+) -> Option<Vec<u32>> {
+    const DATUM: &[u8] = b"\xe0\x01dtm_id\0";
+    const DIMENSION: &[u8] = b"\xe0\x01dim_id\0";
+    let mut entries = Vec::new();
+    for index in 0..count {
+        let rest = body.get(cursor..)?;
+        if rest.starts_with(DATUM) {
+            let (entry, next) = psb::wide_reference_id(body, cursor.checked_add(DATUM.len())?)?;
+            entries.push(entry);
+            cursor = next;
+            if body.get(cursor..)?.starts_with(DIMENSION) {
+                cursor = after_datum_dimension(body, cursor.checked_add(DIMENSION.len())?)?;
+            }
+        } else {
+            (index > 0
+                && matches!(rest.first(), Some(0xf1 | 0xf2))
+                && rest.get(1) == Some(&psb::token::ENTITY_REF))
+            .then_some(())?;
+            let (class, after_class) = psb::reference_id(body, cursor.checked_add(2)?).ok()?;
+            (class == entity_class && body.get(after_class) == Some(&0xe2)).then_some(())?;
+            let (entry, next) = psb::wide_reference_id(body, after_class.checked_add(1)?)?;
+            entries.push(entry);
+            cursor = after_datum_dimension(body, next)?;
+        }
+    }
+    Some(entries)
 }
 
 fn geometry_table_at(
@@ -849,22 +887,7 @@ fn geometry_table_at(
         after_class += 1;
     }
     if let FeatureGeometryTableKind::DatumIds(ids) = &mut kind {
-        let mut entries = Vec::new();
-        let mut entry_cursor = after_class;
-        for _ in 0..count {
-            const ENTRY: &[u8] = b"\xe0\x01dtm_id\0";
-            if body.get(entry_cursor..entry_cursor + ENTRY.len()) != Some(ENTRY) {
-                entries.clear();
-                break;
-            }
-            let Some((entry, next)) = psb::compact_int(body, entry_cursor + ENTRY.len()) else {
-                entries.clear();
-                break;
-            };
-            entries.push(entry);
-            entry_cursor = next;
-        }
-        *ids = (entries.len() == index_from_u32(count)).then_some(entries);
+        *ids = named_datum_entries(body, after_class, count, entity_class);
     }
     Some(Ok((count, entity_class, kind)))
 }
