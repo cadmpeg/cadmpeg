@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, stated from its record.
 
-mod agreement;
+pub(super) mod agreement;
 mod body;
 mod body_move;
 mod chamfer_witness;
@@ -153,6 +153,18 @@ impl Out {
             .chain(self.revolves.profiles.picked.iter())
             .cloned()
             .collect()
+    }
+
+    pub(super) fn passed_over_contours(&self) -> Vec<(FeatureId, Option<String>)> {
+        let extrudes = self.extrudes.profiles.passed_over.iter();
+        let revolves = self.revolves.profiles.passed_over.iter();
+        extrudes.chain(revolves).cloned().collect()
+    }
+
+    pub(super) fn unmatched_contours(&self) -> Vec<(FeatureId, Option<String>)> {
+        let extrudes = self.extrudes.profiles.unmatched.iter();
+        let revolves = self.revolves.profiles.unmatched.iter();
+        extrudes.chain(revolves).cloned().collect()
     }
 
     pub(super) fn extrude_profiles_differ(
