@@ -2354,11 +2354,12 @@ pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
 
 pub(super) fn surface_parameter_records<'a>(
     scan: &'a ContainerScan,
-    rows: impl IntoIterator<Item = &'a crate::surface::SurfaceRow> + Clone,
+    rows: impl IntoIterator<Item = &'a crate::surface::SurfaceRow, IntoIter: Clone>,
     parameters: impl IntoIterator<Item = &'a crate::surface::SurfaceParameterRecord> + Clone,
     namespace: &str,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<CreoSurfaceParameterRecord<'a>> {
+    let rows = rows.into_iter();
     let unique = cadmpeg_core::decode::unique_keys(
         parameters
             .clone()
@@ -2369,11 +2370,7 @@ pub(super) fn surface_parameter_records<'a>(
     let mut records = Vec::new();
     for record in parameters {
         let Some(row) = crate::surface::unique_surface_row(rows.clone(), record.surface_id) else {
-            let (code, reason) = if rows
-                .clone()
-                .into_iter()
-                .any(|row| row.id == record.surface_id)
-            {
+            let (code, reason) = if rows.clone().any(|row| row.id == record.surface_id) {
                 (
                     crate::loss::CreoLossCode::SurfaceRowRepeated,
                     "matches more than one surface row",
