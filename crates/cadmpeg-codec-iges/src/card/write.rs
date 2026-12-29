@@ -18,6 +18,7 @@ pub(crate) struct CardWriter {
     fault: fn(&'static str) -> CodecError,
 }
 
+#[derive(Clone, Copy)]
 enum LeadingSection {
     Start,
     Directory,
