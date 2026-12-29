@@ -479,6 +479,15 @@ impl<'a> ProductPlan<'a> {
                         def.id.as_str().to_owned(),
                         "omits its name, which no top-level 3DM record holds".to_owned(),
                     ));
+                } else if cut_name != raw_name
+                    && self
+                        .single_root_body_name
+                        .is_none_or(|(_, fallback)| fallback != raw_name)
+                {
+                    self.omitted_definition_values.push((
+                        def.id.as_str().to_owned(),
+                        "truncated its name at a NUL character".to_owned(),
+                    ));
                 }
             }
             if let Some(raw_desc) = def

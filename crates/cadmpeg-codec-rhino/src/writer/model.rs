@@ -100,6 +100,16 @@ pub(super) struct WritableVertex<'a> {
 }
 
 impl WritableVertex<'_> {
+    fn source_trim_end(&self, tolerance: f64) -> TrimEnd {
+        TrimEnd {
+            point: self.point,
+            reach: self
+                .source
+                .tolerance
+                .map_or(tolerance, |own| own.get().max(tolerance)),
+        }
+    }
+
     fn trim_end(&self, tolerance: f64) -> TrimEnd {
         TrimEnd {
             point: self.point,
@@ -611,6 +621,8 @@ impl<'a> WritableModel<'a> {
         let mut trim_misses = Vec::new();
         let mut edges = Vec::new();
         let mut used_curves = BTreeSet::new();
+        let mut widened_tolerances: Vec<Option<cadmpeg_ir::scalar::PositiveLength>> =
+            vec![None; vertices.len()];
         for edge in ordered_edges {
             let curve_id = edge.curve().ok_or_else(|| {
                 CodecError::NotImplemented(format!(
@@ -729,18 +741,17 @@ impl<'a> WritableModel<'a> {
             let tolerance = stated_write_tolerance(edge.tolerance, ir);
             let mut invalid = false;
             for (vertex, expected) in [(start, expected_start), (end, expected_end)] {
-                let trim_end = vertices[vertex].trim_end(tolerance);
+                let trim_end = vertices[vertex].source_trim_end(tolerance);
                 if close_point(trim_end.point, expected, trim_end.reach) {
                     continue;
                 }
                 if per_axis_close(trim_end.point, expected, trim_end.reach) {
                     let distance = trim_end.point.distance(expected);
                     if let Some(widened) = cadmpeg_ir::scalar::PositiveLength::new(distance) {
-                        if vertices[vertex]
-                            .tolerance
+                        if widened_tolerances[vertex]
                             .is_none_or(|current| widened.get() > current.get())
                         {
-                            vertices[vertex].tolerance = Some(widened);
+                            widened_tolerances[vertex] = Some(widened);
                         }
                     }
                     findings.push(RhinoLossCode::VertexToleranceWidened.note(format!(
@@ -775,6 +786,16 @@ impl<'a> WritableModel<'a> {
                 curve: geometry,
                 uses: Vec::new(),
             });
+        }
+        for (vertex, widened) in vertices.iter_mut().zip(widened_tolerances) {
+            if let Some(widened) = widened {
+                if vertex
+                    .tolerance
+                    .is_none_or(|current| widened.get() > current.get())
+                {
+                    vertex.tolerance = Some(widened);
+                }
+            }
         }
         if layout == Layout::MultiFace && used_curves.len() != geometry.curves.len() {
             return Err(CodecError::NotImplemented(

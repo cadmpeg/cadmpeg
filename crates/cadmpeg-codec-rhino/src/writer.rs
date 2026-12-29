@@ -1900,12 +1900,10 @@ fn prepare_write(
             Some(owner) if !owner.shared => owner.body.id.as_str(),
             _ => surface.id.as_str(),
         };
-        let name = body.and_then(|body| {
-            written_name(body_object_name(
-                body,
-                product_plan.fallback_body_name(body.id.as_str()),
-            ))
+        let raw_name = body.and_then(|body| {
+            body_object_name(body, product_plan.fallback_body_name(body.id.as_str()))
         });
+        let name = written_name(raw_name);
         let named = match owner {
             Some(owner) => format!("cage {} of body {}", surface.id, owner.body.id),
             None => surface.id.as_str().to_owned(),
@@ -1923,6 +1921,9 @@ fn prepare_write(
         let Some(written) = records.write_admitted(&named, built)? else {
             continue;
         };
+        if raw_name != name {
+            cut_names.push(identity.to_owned());
+        }
         if let Some(owner) = owner {
             product_plan.record_body_object(
                 owner.body.id.as_str(),
