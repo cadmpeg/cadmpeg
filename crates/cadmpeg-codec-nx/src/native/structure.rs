@@ -1184,18 +1184,38 @@ mod tests {
             let (_, _, occurrences) = read_roster(&container(roster(&parts)));
             assert_eq!(occurrences.as_slice().len(), 3, "{lane_state:?}");
         }
-        for (lane_state, references) in [
-            (&[1][..], &[1, 2, 0xff, 0xff, 0xff, 0xff][..]),
-            (&[1, 2, 0][..], &[1, 2, 0xff, 0xff, 0xff, 0xff][..]),
-            (&[1, 1, 0][..], &[1, 2, 0xff, 0xff, 0xff][..]),
-            (&[1, 1, 0][..], &[1, 1, 0xff, 0xff, 0xff][..]),
+        for (lane_state, references, cause, why) in [
+            (
+                &[1][..],
+                &[1, 2, 0xff, 0xff, 0xff, 0xff][..],
+                cadmpeg_ir::unknown::part::Cause::Undecoded,
+                UNDECODED_COMPONENT_ROSTER,
+            ),
+            (
+                &[1, 2, 0][..],
+                &[1, 2, 0xff, 0xff, 0xff, 0xff][..],
+                cadmpeg_ir::unknown::part::Cause::Undecoded,
+                UNDECODED_COMPONENT_ROSTER,
+            ),
+            (
+                &[1, 1, 0][..],
+                &[1, 2, 0xff, 0xff, 0xff][..],
+                cadmpeg_ir::unknown::part::Cause::Unreadable,
+                INCOMPLETE_COMPONENT_ROSTER,
+            ),
+            (
+                &[1, 1, 0][..],
+                &[1, 1, 0xff, 0xff, 0xff][..],
+                cadmpeg_ir::unknown::part::Cause::Unreadable,
+                INCOMPLETE_COMPONENT_ROSTER,
+            ),
         ] {
             let parts = RosterParts {
                 lane_state,
                 references,
                 ..unanchored_roster()
             };
-            assert_no_roster(&container(roster(&parts)), INCOMPLETE_COMPONENT_ROSTER);
+            assert_no_roster_with_cause(&container(roster(&parts)), cause, why);
         }
     }
 
@@ -1223,7 +1243,11 @@ mod tests {
             .position(|window| window == lane)
             .unwrap();
         bytes.splice(at..at + lane.len(), [1, 0x80, 4, b'9', b':', b'1']);
-        assert_no_roster(&container(bytes), INCOMPLETE_COMPONENT_ROSTER);
+        assert_no_roster_with_cause(
+            &container(bytes),
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+            UNDECODED_COMPONENT_ROSTER,
+        );
     }
 
     #[test]
