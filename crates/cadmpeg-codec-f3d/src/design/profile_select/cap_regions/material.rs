@@ -37,7 +37,7 @@ use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 use super::{
     atomic_sketch_regions, boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance,
-    edge_piece, full_circle, length, oriented_loops, refined_samples, ring_bounds, sides_of_middle,
+    edge_piece, full_circle, oriented_loops, refined_samples, ring_bounds, sides_of_middle,
     unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame,
     Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
 };
@@ -1713,7 +1713,7 @@ fn asked_sides<'h, 'k>(
         let named = on_left.and_then(beside);
         let across = on_left.and_then(|left| beside(!left));
         Asked {
-            length: length(&side.piece),
+            length: side.piece.length(),
             around: &holders[&side.key],
             named,
             is_one_sided: (named, across) == (Some(Named::Here), Some(Named::Across)),
