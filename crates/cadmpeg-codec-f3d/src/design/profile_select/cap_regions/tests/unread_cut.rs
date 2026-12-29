@@ -34,30 +34,38 @@ fn island() -> Ring {
     rectangle((4.0, 4.0), (8.0, 7.0))
 }
 
-/// The faces of a state. The first face stays through the step, and one of its
-/// edges has no carrier: the face plane at `unread` is not read.
-fn state(unread: f64, first: i64, faces: &[(f64, Vec<Ring>)]) -> AsmHistoricalTopology {
+/// Apart from `outline`, on the plate.
+fn aside() -> Ring {
+    rectangle((14.0, 0.0), (18.0, 4.0))
+}
+
+type Face = (f64, Vec<Ring>);
+
+/// The faces of a state. A face apart from the plate stays on each `unread` plane
+/// through the step. One of its edges has no carrier, so the plane is not read.
+fn state(unread: &[f64], first: i64, faces: &[Face]) -> AsmHistoricalTopology {
     let apart = rectangle((40.0, 40.0), (44.0, 44.0));
-    let rows = std::iter::once((first, unread, vec![apart]))
-        .chain(
-            faces
-                .iter()
-                .zip(first + 1..)
-                .map(|((height, loops), face)| (face, *height, loops.clone())),
-        )
+    let rows = unread
+        .iter()
+        .map(|height| (*height, vec![apart.clone()]))
+        .chain(faces.iter().cloned())
+        .zip(first..)
+        .map(|((height, loops), face)| (face, height, loops))
         .collect::<Vec<_>>();
     let mut topology = plane_faces(&rows);
-    topology.curve_axes.remove(1);
+    for face in (0..unread.len()).rev() {
+        topology.curve_axes.remove(4 * face + 1);
+    }
     topology
 }
 
-/// How many regions a cut states, and whether it charges the unread face. The profile picks `outline`, and
-/// the Sketch also holds the curves of `inner`.
+/// How many regions a cut states, and whether it charges the unread face. The
+/// profile picks `outline`, and the Sketch also holds the curves of `inner`.
 fn cut(
     scope: RemovedScope,
-    inner: &[(f64, f64)],
-    unread: f64,
-    [before, after]: [&[(f64, Vec<Ring>)]; 2],
+    inner: &[Ring],
+    unread: &[f64],
+    [before, after]: [&[Face]; 2],
 ) -> Option<(usize, bool)> {
     let mut sketch = xy_sketch();
     let mut entities = polygon("outline", &outline());
@@ -68,7 +76,9 @@ fn cut(
             reversed: false,
         })
         .collect()];
-    entities.extend(polygon("inner", inner));
+    for (index, ring) in inner.iter().enumerate() {
+        entities.extend(polygon(&format!("inner-{index}"), ring));
+    }
     let history = cut_history(state(unread, 1, before), state(unread, 11, after));
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let work = ProfileGeometryWork::new();
@@ -102,78 +112,140 @@ fn cut(
 fn an_older_pocket_beside_the_removed_region_stays_out_of_the_profile() {
     let before = vec![plate(), notch()];
     let after = vec![plate(), outline()];
-    assert_eq!(
-        cut(
-            RemovedScope::BeyondProfile,
-            &notch(),
-            0.0,
-            [
-                &[(0.0, before.clone()), (LOWER, before)],
-                &[(0.0, after.clone()), (LOWER, after)],
-            ],
-        ),
-        Some((1, true))
+    let stated = cut(
+        RemovedScope::BeyondProfile,
+        &[notch()],
+        &[0.0],
+        [
+            &[(0.0, before.clone()), (LOWER, before)],
+            &[(0.0, after.clone()), (LOWER, after)],
+        ],
     );
+    assert_eq!(stated, Some((1, true)));
 }
 
 #[test]
 fn an_unread_face_that_loses_material_beside_the_regions_refuses_them() {
     let after = vec![plate(), outline()];
-    assert_eq!(
-        cut(
-            RemovedScope::BeyondProfile,
-            &notch(),
-            0.0,
-            [
-                &[(0.0, vec![plate()]), (LOWER, vec![plate(), notch()])],
-                &[(0.0, after.clone()), (LOWER, after)],
-            ],
-        ),
-        None
-    );
-}
-
-/// The step deletes a face on the unread plane, over `inner`.
-fn cut_with_a_deleted_face(inner: &Ring) -> Option<(usize, bool)> {
-    cut(
+    let stated = cut(
         RemovedScope::BeyondProfile,
-        inner,
-        RAISED,
+        &[notch()],
+        &[0.0],
         [
-            &[
-                (RAISED, vec![inner.clone()]),
-                (LOWER, vec![plate(), inner.clone()]),
-            ],
-            &[(LOWER, vec![plate(), outline()])],
+            &[(0.0, vec![plate()]), (LOWER, vec![plate(), notch()])],
+            &[(0.0, after.clone()), (LOWER, after)],
         ],
-    )
+    );
+    assert_eq!(stated, None);
 }
 
 #[test]
 fn an_unread_plane_that_loses_a_face_beside_the_regions_refuses_them() {
-    assert_eq!(cut_with_a_deleted_face(&notch()), None);
+    let stated = cut(
+        RemovedScope::BeyondProfile,
+        &[notch()],
+        &[RAISED],
+        [
+            &[(RAISED, vec![notch()]), (LOWER, vec![plate(), notch()])],
+            &[(LOWER, vec![plate(), outline()])],
+        ],
+    );
+    assert_eq!(stated, None);
 }
 
 #[test]
 fn an_unread_plane_that_loses_a_face_inside_the_regions_refuses_them() {
-    assert_eq!(cut_with_a_deleted_face(&island()), None);
+    let stated = cut(
+        RemovedScope::StoredProfile,
+        &[island()],
+        &[RAISED],
+        [
+            &[(RAISED, vec![island()]), (LOWER, vec![plate(), island()])],
+            &[(LOWER, vec![plate(), outline()])],
+        ],
+    );
+    assert_eq!(stated, None);
+}
+
+/// A cut around the island, which stays. The faces `before` and `after` are beside
+/// it, and the loops `open` are open in the read face in both states.
+fn cut_around_the_island(
+    open: &[Ring],
+    unread: &[f64],
+    [before, after]: [Vec<Face>; 2],
+) -> Option<(usize, bool)> {
+    let read = |loops: &[Ring]| (LOWER, [&[plate()][..], loops, open].concat());
+    let before = [vec![read(&[])], before].concat();
+    let after = [vec![read(&[outline()]), (LOWER, vec![island()])], after].concat();
+    cut(
+        RemovedScope::StoredProfile,
+        &[island(), aside()],
+        unread,
+        [&before, &after],
+    )
+}
+
+#[test]
+fn a_cut_around_an_island_leaves_it_out_of_the_profile() {
+    let before = vec![(0.0, vec![plate()])];
+    let after = vec![(0.0, vec![plate(), outline()]), (0.0, vec![island()])];
+    assert_eq!(
+        cut_around_the_island(&[], &[0.0], [before, after]),
+        Some((1, true))
+    );
 }
 
 #[test]
 fn a_removed_region_that_other_curves_bound_refuses_the_stored_profile() {
+    let cut_out = vec![plate(), aside(), outline()];
+    let before = [(0.0, vec![plate(), aside()]), (LOWER, vec![plate()])];
+    let after = [
+        (0.0, cut_out.clone()),
+        (0.0, vec![island()]),
+        (LOWER, cut_out),
+        (LOWER, vec![island()]),
+    ];
+    let stated = cut(
+        RemovedScope::StoredProfile,
+        &[island(), aside()],
+        &[0.0],
+        [&before, &after],
+    );
+    assert_eq!(stated, None);
+}
+
+#[test]
+fn a_lost_edge_that_leaves_the_regions_between_its_ends_refuses_them() {
+    let across = vec![(2.0, 2.0), (16.0, 5.0), (2.0, 8.0)];
+    let before = vec![(RAISED, vec![across])];
     assert_eq!(
-        cut(
-            RemovedScope::StoredProfile,
-            &island(),
-            0.0,
-            [
-                &[(0.0, vec![plate()]), (LOWER, vec![plate()])],
-                &[
-                    (0.0, vec![plate(), outline()]),
-                    (LOWER, vec![plate(), outline()]),
-                ],
-            ],
-        ),
+        cut_around_the_island(&[], &[RAISED], [before, Vec::new()]),
+        None
+    );
+}
+
+#[test]
+fn an_edge_on_another_unread_plane_does_not_keep_a_lost_face() {
+    let before = vec![(0.0, vec![plate(), aside()]), (RAISED, vec![aside()])];
+    let after = vec![
+        (0.0, vec![plate(), aside(), outline()]),
+        (0.0, vec![island()]),
+    ];
+    assert_eq!(
+        cut_around_the_island(&[aside()], &[0.0, RAISED], [before, after]),
+        None
+    );
+}
+
+#[test]
+fn a_lost_face_in_a_hole_of_its_neighbor_refuses_the_regions() {
+    let before = vec![(0.0, vec![plate(), aside()]), (0.0, vec![aside()])];
+    let after = vec![
+        (0.0, vec![plate(), aside(), outline()]),
+        (0.0, vec![island()]),
+    ];
+    assert_eq!(
+        cut_around_the_island(&[aside()], &[0.0], [before, after]),
         None
     );
 }

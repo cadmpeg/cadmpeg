@@ -8,93 +8,120 @@ use super::{
     oriented_loops, parallel_plane, ring_uses, HistoricalTopologyIndex, ParallelPlane, PlaneFrame,
     Sampled, Step,
 };
-use crate::design::geometry::ProfileGeometryWork;
+use crate::design::geometry::{analytic_segment_intersections, ProfileGeometryWork};
+use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
-/// An edge of a changed face on an unread plane.
-struct FaceEdge {
-    edge: i64,
-    ends: [Point3; 2],
-    /// `None` when no proven carrier gives the curve.
-    piece: Option<PlanarSegment>,
+/// The edges of the changed faces on one plane in one state.
+#[derive(Default)]
+struct PlaneEdges {
+    pieces: Vec<PlanarSegment>,
+    /// The edges for which no proven carrier gives the curve.
+    unread: Vec<(i64, [Point3; 2])>,
 }
 
-impl FaceEdge {
-    fn is_in(&self, others: &[Self], tolerance: f64) -> bool {
-        let close = |a: Point3, b: Point3| a.vector_from(b).norm() <= tolerance;
-        let [from, to] = self.ends;
-        others.iter().any(|other| {
-            let [start, end] = other.ends;
-            other.edge == self.edge
-                && (close(from, start) && close(to, end) || close(from, end) && close(to, start))
-        })
-    }
-}
-
-/// The edges of the `changed` faces on the planes `gaps`. `None` when a loop of
-/// such a face is not read.
-fn edges_at(
-    gaps: &[(f64, bool)],
-    frame: &PlaneFrame,
-    topology: &AsmHistoricalTopology,
-    changed: [&[i64]; 2],
-    tolerance: f64,
-) -> Option<Vec<FaceEdge>> {
-    let index = HistoricalTopologyIndex::new(topology);
-    let mut edges = Vec::new();
-    for face in changed.into_iter().flatten() {
-        let ParallelPlane::At(point) = parallel_plane(&index, *face, frame.normal) else {
-            continue;
-        };
-        let offset = frame.height(point);
-        if !gaps
-            .iter()
-            .any(|(gap, _)| (gap - offset).abs() <= tolerance)
-        {
-            continue;
-        }
-        for (edge, from, to) in oriented_loops(&index, *face)?.into_iter().flatten() {
-            let piece = edge_piece(frame, &index, *face, edge, (from, to), tolerance)
-                .and_then(|(piece, assumed)| assumed.is_none().then_some(piece));
-            let is_point = piece.is_some_and(|piece| piece.length() <= tolerance)
-                && !edge_is_closed(&index, edge)?;
-            if !is_point {
-                edges.push(FaceEdge {
-                    edge,
-                    ends: [from, to],
-                    piece,
-                });
+impl PlaneEdges {
+    /// `None` when a loop of a `changed` face on the plane at `height` is not read.
+    fn at(
+        height: f64,
+        frame: &PlaneFrame,
+        index: &HistoricalTopologyIndex<'_>,
+        changed: [&[i64]; 2],
+        tolerance: f64,
+    ) -> Option<Self> {
+        let mut edges = Self::default();
+        for face in changed.into_iter().flatten() {
+            let ParallelPlane::At(point) = parallel_plane(index, *face, frame.normal) else {
+                continue;
+            };
+            if (height - frame.height(point)).abs() > tolerance {
+                continue;
+            }
+            for (edge, from, to) in oriented_loops(index, *face)?.into_iter().flatten() {
+                match edge_piece(frame, index, *face, edge, (from, to), tolerance) {
+                    Some((piece, None)) => {
+                        if piece.length() > tolerance || edge_is_closed(index, edge)? {
+                            edges.pieces.push(piece);
+                        }
+                    }
+                    _ => edges.unread.push((edge, [from, to])),
+                }
             }
         }
+        Some(edges)
     }
-    Some(edges)
+
+    /// Whether both states hold the same unread edges, each equally often.
+    fn has_unread_of(&self, other: &Self, tolerance: f64) -> bool {
+        let close = |a: Point3, b: Point3| a.vector_from(b).norm() <= tolerance;
+        let same = |row: (i64, [Point3; 2]), other: (i64, [Point3; 2])| {
+            let ((edge, [from, to]), (other, [start, end])) = (row, other);
+            edge == other
+                && (close(from, start) && close(to, end) || close(from, end) && close(to, start))
+        };
+        let count =
+            |edges: &Self, row| edges.unread.iter().filter(|edge| same(row, **edge)).count();
+        self.unread.len() == other.unread.len()
+            && self
+                .unread
+                .iter()
+                .all(|row| count(self, *row) == count(other, *row))
+    }
 }
 
-/// The pieces of `edges` that `others` does not hold as the same edges. `None`
-/// when the curve of one is not read.
-fn changed_pieces(
-    edges: &[FaceEdge],
-    others: &[FaceEdge],
-    tolerance: f64,
-) -> Option<Vec<PlanarSegment>> {
-    edges
+fn is_same(a: &PlanarSegment, b: &PlanarSegment, tolerance: f64) -> bool {
+    a.same_points(b, |p, q| distance(p, q) <= tolerance)
+}
+
+/// The parts of `pieces` that lie on one piece alone. An edge between two faces of
+/// one plane bounds no material.
+fn sole_parts(pieces: &[PlanarSegment], breaks: &[Point2], tolerance: f64) -> Vec<PlanarSegment> {
+    let parts = parts_of(pieces, breaks, tolerance);
+    parts
         .iter()
-        .filter(|edge| !edge.is_in(others, tolerance))
-        .map(|edge| edge.piece)
+        .enumerate()
+        .filter(|(index, part)| {
+            !parts
+                .iter()
+                .enumerate()
+                .any(|(other, shared)| other != *index && is_same(part, shared, tolerance))
+        })
+        .map(|(_, part)| *part)
         .collect()
+}
+
+fn parts_of(pieces: &[PlanarSegment], breaks: &[Point2], tolerance: f64) -> Vec<PlanarSegment> {
+    pieces
+        .iter()
+        .flat_map(|piece| split_piece(piece, breaks, tolerance))
+        .collect()
+}
+
+/// The ends of `pieces` and the points where two of them meet.
+fn joints(pieces: &[PlanarSegment]) -> Vec<Point2> {
+    let mut points = Vec::new();
+    for (index, piece) in pieces.iter().enumerate() {
+        let (start, end) = piece.ends();
+        points.extend([start, end]);
+        for other in &pieces[..index] {
+            let crossings = analytic_segment_intersections(piece, other).unwrap_or_default();
+            points.extend(crossings.into_iter().flatten());
+        }
+    }
+    points
 }
 
 /// Whether the changed faces on the planes `gaps` lose no material beside the
 /// `selected` regions.
 ///
-/// The boundary of an area that a face loses runs along edges that the face gains
-/// and edges that it loses. Each part of a gained edge lies on the outline of the
-/// selected regions or on an old edge. Each part of a lost edge lies in the
-/// selected regions or on a new edge. The boundary of another lost area is then
-/// on the outline of the selected regions alone, which `encloses_undecided` finds.
+/// On each plane, the boundary of an area that is lost runs along edges that the
+/// faces gain and edges that they lose. Each gained part of an edge lies on the
+/// outline of the selected regions, and each lost part lies in them. The boundary
+/// of another lost area is then on this outline alone, which `encloses_undecided`
+/// finds.
 pub(super) fn confirms(
     (step, before): (&Step<'_>, &AsmHistoricalTopology),
     gaps: &[(f64, bool)],
@@ -106,89 +133,108 @@ pub(super) fn confirms(
 ) -> bool {
     let frame = PlaneFrame::of_sketch(sketch);
     let faces = &step.transition.topology.faces;
-    let old = edges_at(
-        gaps,
-        &frame,
-        before,
-        [&faces.deleted, &faces.updated],
-        tolerance,
-    );
-    let new = edges_at(
-        gaps,
-        &frame,
-        &step.after,
-        [&faces.inserted, &faces.updated],
-        tolerance,
-    );
-    let outline = region_pieces(sampled, selected, entities, work);
-    let (Some(old), Some(new), Some(outline)) = (old, new, outline) else {
-        return false;
-    };
-    if !work.charge_walks(old.len().checked_mul(new.len())) {
-        return false;
-    }
-    let (Some(lost), Some(gained)) = (
-        changed_pieces(&old, &new, tolerance),
-        changed_pieces(&new, &old, tolerance),
-    ) else {
-        return false;
-    };
-    let outline = outline
+    let outline = region_pieces(sampled, selected, entities, work)
         .into_iter()
-        .map(|(_, piece)| piece)
-        .collect::<Vec<_>>();
-    let pieces_of = |edges: &[FaceEdge]| {
-        edges
-            .iter()
-            .filter_map(|edge| edge.piece)
-            .collect::<Vec<_>>()
-    };
-    let (old, new) = (pieces_of(&old), pieces_of(&new));
-    let breaks = outline
-        .iter()
-        .chain(&old)
-        .chain(&new)
-        .flat_map(|piece| {
-            let (start, end) = piece.ends();
-            [start, end]
-        })
-        .collect::<Vec<_>>();
-    if !work.charge_walks(breaks.len().checked_mul(lost.len() + gained.len())) {
+        .map(|row| row.piece)
+        .collect::<Option<Vec<_>>>();
+    let Some(outline) = outline else {
         return false;
-    }
-    let on = |pieces: &[PlanarSegment], point: Point2| {
-        pieces
-            .iter()
-            .any(|piece| piece.distance(point) <= tolerance)
     };
-    let parts = |piece: &PlanarSegment| split_piece(piece, &breaks, tolerance);
-    gained.iter().flat_map(parts).all(|part| {
-        let middle = part.middle();
-        on(&outline, middle) || on(&old, middle)
-    }) && lost.iter().flat_map(parts).all(|part| {
-        let middle = part.middle();
-        on(&new, middle)
-            || on(&outline, middle)
-            || carrier_pieces_contain(&outline, middle, tolerance)
+    let states = [
+        (before, [faces.deleted.as_slice(), &faces.updated]),
+        (&*step.after, [faces.inserted.as_slice(), &faces.updated]),
+    ]
+    .map(|(topology, changed)| (HistoricalTopologyIndex::new(topology), changed));
+    let mut heights: Vec<f64> = Vec::new();
+    for (height, _) in gaps {
+        if heights
+            .iter()
+            .all(|other| (height - other).abs() > tolerance)
+        {
+            heights.push(*height);
+        }
+    }
+    heights.iter().all(|height| {
+        let [old, new] = states
+            .each_ref()
+            .map(|(index, changed)| PlaneEdges::at(*height, &frame, index, *changed, tolerance));
+        let (Some(old), Some(new)) = (old, new) else {
+            return false;
+        };
+        old.has_unread_of(&new, tolerance)
+            && loses_within(&outline, [&old.pieces, &new.pieces], tolerance, work)
     }) && !encloses_undecided(sampled, (selected, undecided), entities, tolerance, work)
 }
 
-/// The boundary pieces of `regions`. `None` when one is no line and no arc.
-fn region_pieces(
-    sampled: &[Sampled<'_>],
+/// Whether the edges `new` gained in place of `old` lie on `outline`, and the lost
+/// ones in the area inside it.
+fn loses_within(
+    outline: &[PlanarSegment],
+    [old, new]: [&[PlanarSegment]; 2],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> bool {
+    let all = [outline, old, new].concat();
+    if !work.charge_walks(all.len().checked_mul(all.len())) {
+        return false;
+    }
+    let breaks = joints(&all);
+    let [old, new] = [old, new].map(|pieces| sole_parts(pieces, &breaks, tolerance));
+    let around = parts_of(outline, &breaks, tolerance);
+    let compared = old.len().checked_add(new.len()).and_then(|edges| {
+        let others = edges.checked_add(around.len())?;
+        edges.checked_mul(others)
+    });
+    if !work.charge_walks(compared) {
+        return false;
+    }
+    let holds = |parts: &[PlanarSegment], part: &PlanarSegment| {
+        parts.iter().any(|other| is_same(part, other, tolerance))
+    };
+    new.iter()
+        .all(|part| holds(&old, part) || holds(&around, part))
+        && old.iter().all(|part| {
+            holds(&new, part)
+                || holds(&around, part)
+                || carrier_pieces_contain(outline, part.middle(), tolerance)
+        })
+}
+
+/// A piece of the boundary of a region.
+struct RegionPiece<'s> {
+    region: usize,
+    usage: &'s SketchProfileBoundaryUse,
+    /// `None` for a curve that is no line and no arc.
+    piece: Option<PlanarSegment>,
+}
+
+impl RegionPiece<'_> {
+    fn is_same(&self, other: &Self, tolerance: f64) -> bool {
+        match (&self.piece, &other.piece) {
+            (Some(piece), Some(shared)) => is_same(piece, shared, tolerance),
+            _ => self.usage.sorted_interval_key() == other.usage.sorted_interval_key(),
+        }
+    }
+}
+
+fn region_pieces<'s>(
+    sampled: &'s [Sampled<'_>],
     regions: &[usize],
     entities: &[SketchEntity],
     work: &ProfileGeometryWork,
-) -> Option<Vec<(usize, PlanarSegment)>> {
+) -> Vec<RegionPiece<'s>> {
     regions
         .iter()
         .flat_map(|&region| ring_uses(sampled, region).map(move |(usage, _)| (region, usage)))
-        .map(|(region, usage)| Some((region, boundary_use_carrier(usage, entities, Some(work))?)))
+        .map(|(region, usage)| RegionPiece {
+            region,
+            usage,
+            piece: boundary_use_carrier(usage, entities, Some(work)),
+        })
         .collect()
 }
 
 /// Whether the `selected` regions run around an area of `undecided` regions.
-/// The answer is `true` when the boundary of an undecided region is not read.
 fn encloses_undecided(
     sampled: &[Sampled<'_>],
     (selected, undecided): (&[usize], &[usize]),
@@ -196,34 +242,28 @@ fn encloses_undecided(
     tolerance: f64,
     work: &ProfileGeometryWork,
 ) -> bool {
-    let (Some(outline), Some(pieces)) = (
-        region_pieces(sampled, selected, entities, work),
-        region_pieces(sampled, undecided, entities, work),
-    ) else {
-        return true;
-    };
+    let outline = region_pieces(sampled, selected, entities, work);
+    let pieces = region_pieces(sampled, undecided, entities, work);
     let compared = outline.len().checked_add(pieces.len());
     if !work.charge_walks(compared.and_then(|all| all.checked_mul(pieces.len()))) {
         return true;
     }
-    let same =
-        |a: &PlanarSegment, b: &PlanarSegment| a.same_points(b, |p, q| distance(p, q) <= tolerance);
     let mut open = Vec::new();
-    let mut joints = Vec::new();
-    for (region, piece) in &pieces {
-        let neighbor = pieces
+    let mut neighbors = Vec::new();
+    for piece in &pieces {
+        let beside = pieces
             .iter()
-            .find(|(other, shared)| other != region && same(piece, shared));
-        match neighbor {
-            Some((other, _)) => joints.push((*region, *other)),
-            None if outline.iter().any(|(_, shared)| same(piece, shared)) => {}
-            None => open.push(*region),
+            .find(|other| other.region != piece.region && other.is_same(piece, tolerance));
+        if let Some(other) = beside {
+            neighbors.push((piece.region, other.region));
+        } else if !outline.iter().any(|other| other.is_same(piece, tolerance)) {
+            open.push(piece.region);
         }
     }
     let mut next = 0;
     while let Some(&region) = open.get(next) {
         next += 1;
-        for &(from, to) in &joints {
+        for &(from, to) in &neighbors {
             if from == region && !open.contains(&to) {
                 open.push(to);
             }
