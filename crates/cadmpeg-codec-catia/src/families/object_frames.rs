@@ -101,10 +101,7 @@ impl Iterator for ObjectFrames<'_> {
             self.children.start = child.end;
             return Some(child);
         }
-        let joined = std::mem::take(&mut self.joined)
-            .then(|| ObjectFrame::at(self.bytes, after_coordinates(self.bytes, self.position)))
-            .flatten();
-        let frame = joined.or_else(|| next_frame(self.bytes, self.position))?;
+        let (frame, _) = next_after(self.bytes, self.position, std::mem::take(&mut self.joined))?;
         self.position = frame.end;
         self.joined = true;
         if frame.family == 0xa8 {
@@ -125,6 +122,15 @@ pub(in crate::families) fn object_stream_frames(
         joined: true,
         children: 0..0,
     }
+}
+
+fn next_after(bytes: &[u8], position: usize, try_join: bool) -> Option<(ObjectFrame, bool)> {
+    if try_join {
+        if let Some(frame) = ObjectFrame::at(bytes, after_coordinates(bytes, position)) {
+            return Some((frame, true));
+        }
+    }
+    next_frame(bytes, position).map(|frame| (frame, false))
 }
 
 fn next_frame(bytes: &[u8], position: usize) -> Option<ObjectFrame> {
@@ -149,18 +155,17 @@ fn after_coordinates(bytes: &[u8], mut position: usize) -> usize {
 
 pub(in crate::families) fn object_stream_run_ranges(bytes: &[u8]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    let mut next = ObjectFrame::at(bytes, 0).or_else(|| next_frame(bytes, 0));
+    let mut next = next_after(bytes, 0, true).map(|(frame, _)| frame);
     while let Some(first) = next {
         let mut position = first.end;
-        loop {
-            position = after_coordinates(bytes, position);
-            let Some(frame) = ObjectFrame::at(bytes, position) else {
-                break;
-            };
-            position = frame.end;
-        }
+        next = loop {
+            match next_after(bytes, position, true) {
+                Some((frame, true)) => position = frame.end,
+                Some((frame, false)) => break Some(frame),
+                None => break None,
+            }
+        };
         ranges.push(first.start..position);
-        next = next_frame(bytes, position);
     }
     ranges
 }

@@ -191,6 +191,36 @@ pub(in crate::families::standard::decode) fn bounded_ellipse_branch(
 #[cfg(test)]
 mod tests;
 
+/// Project `witness` radially onto `cylinder`, then axially onto the plane of `ellipse`.
+pub(super) fn project_witness_to_cylinder_ellipse(
+    witness: Point3,
+    cylinder: &cadmpeg_ir::geometry::analytic::CylinderSurface,
+    ellipse: &cadmpeg_ir::geometry::analytic::EllipseCurve,
+    min_radial_norm: f64,
+) -> Option<Point3> {
+    let axis = *cylinder.frame().axis().as_raw();
+    let normal = *ellipse.frame().axis().as_raw();
+    let axis_dot_normal = axis.dot(normal);
+    if !axis_dot_normal.is_finite()
+        || axis_dot_normal.abs() <= super::CYLINDER_PLANE_CONIC_TOLERANCE
+    {
+        return None;
+    }
+    let origin = cylinder.origin().get();
+    let offset = witness.vector_from(origin);
+    let radial = offset - axis.scale(offset.dot(axis));
+    let norm = radial.norm();
+    if !norm.is_finite() || norm <= min_radial_norm {
+        return None;
+    }
+    let radial_point = origin.translated(radial.scale(cylinder.radius().get() / norm), 1.0);
+    let axial = ellipse.center().get().vector_from(radial_point).dot(normal) / axis_dot_normal;
+    if !axial.is_finite() {
+        return None;
+    }
+    Some(radial_point.translated(axis, axial))
+}
+
 pub(in crate::families::standard::decode) fn witnessed_cylinder_ellipse_branch(
     ellipse: cadmpeg_ir::geometry::analytic::EllipseCurve,
     cylinder: &cadmpeg_ir::geometry::analytic::CylinderSurface,
@@ -199,27 +229,7 @@ pub(in crate::families::standard::decode) fn witnessed_cylinder_ellipse_branch(
     bounds: &[Option<StandardFaceBounds>; 2],
 ) -> Option<(cadmpeg_ir::geometry::analytic::EllipseCurve, [f64; 2], f64)> {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    let axis = *cylinder.frame().axis().as_raw();
-    let normal = *ellipse.frame().axis().as_raw();
-    let axis_dot_normal = axis.dot(normal);
-    if axis_dot_normal.abs() <= super::CYLINDER_PLANE_CONIC_TOLERANCE {
-        return None;
-    }
-    let origin = cylinder.origin().get();
-    let offset = witness.vector_from(origin);
-    let radial = offset - axis.scale(offset.dot(axis));
-    let norm = radial.norm();
-    if !norm.is_finite() || norm == 0.0 {
-        return None;
-    }
-    let direction = radial.scale(cylinder.radius().get() / norm);
-    let radial_point = Point3::new(
-        origin.x + direction.x,
-        origin.y + direction.y,
-        origin.z + direction.z,
-    );
-    let axial = ellipse.center().get().vector_from(radial_point).dot(normal) / axis_dot_normal;
-    let point = radial_point.translated(axis, axial);
+    let point = project_witness_to_cylinder_ellipse(witness, cylinder, &ellipse, 0.0)?;
     let mut geometry = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse));
     let range = super::standard_oriented_analytic_curve_parameter_range(
         &mut geometry,

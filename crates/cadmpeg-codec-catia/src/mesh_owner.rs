@@ -47,7 +47,17 @@ pub(crate) fn bind_and_orient(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     bind(ctx, ir)?;
-    crate::families::standard::shell_gauge::orient_shells(ctx, ir)?;
+    let conflicted = crate::families::standard::shell_gauge::orient_shells(ctx, ir)?;
+    if conflicted > 0 {
+        losses.push(
+            crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.note_count(
+                conflicted,
+                format!(
+                    "{conflicted} boundary component(s) have contradicting orientation votes; their stored loop directions were kept"
+                ),
+            ),
+        );
+    }
     let unresolved = crate::cavity_shells::nest(ir, annotations);
     if unresolved > 0 {
         losses.push(

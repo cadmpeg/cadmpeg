@@ -211,6 +211,17 @@ pub(super) fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
     let mut ends = Vec::with_capacity(tables.rows.len());
     let mut incident = Vec::with_capacity(tables.rows.len());
     let mut curves = Vec::with_capacity(tables.rows.len());
+    let mut face_x = faces
+        .iter()
+        .enumerate()
+        .map(|(index, face)| {
+            let (center, half) = (face.aabb_center[0], face.aabb_half[0]);
+            let pad = CARRIER_TOL
+                .max(3.0 * f64::from(f32::EPSILON) * 1.0_f64.max(center.abs()).max(half.abs()));
+            (center - half - pad, center + half + pad, index)
+        })
+        .collect::<Vec<_>>();
+    face_x.sort_by(|a, b| a.0.total_cmp(&b.0));
     for row in &tables.rows {
         let start = vertex_index(&tables.vertices, row.first()?)?;
         let end = vertex_index(&tables.vertices, row.last()?)?;
@@ -218,7 +229,7 @@ pub(super) fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
             return None;
         }
         ends.push((start, end));
-        incident.push(bind_row(row, &faces)?);
+        incident.push(bind_row(row, &faces, &face_x)?);
         curves.push(curve_form(row)?);
     }
     fill_plane_normals(&mut faces, &incident, &tables.rows, trims.as_deref())?;
@@ -335,10 +346,25 @@ fn fill_plane_normals(
     Some(())
 }
 
-fn bind_row(row: &[[f64; 3]], faces: &[FaceCarrier]) -> Option<[usize; 2]> {
+fn bind_row(
+    row: &[[f64; 3]],
+    faces: &[FaceCarrier],
+    face_x: &[(f64, f64, usize)],
+) -> Option<[usize; 2]> {
+    let (row_min_x, row_max_x) = row
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p[0]), hi.max(p[0]))
+        });
+    let row_pad = CARRIER_TOL
+        .max(3.0 * f64::from(f32::EPSILON) * 1.0_f64.max(row_min_x.abs()).max(row_max_x.abs()));
+    let (row_lo, row_hi) = (row_min_x - row_pad, row_max_x + row_pad);
     let mut hits = Vec::new();
-    for (index, face) in faces.iter().enumerate() {
-        if row.iter().all(|point| on_face(*point, face)) {
+    for &(face_lo, face_hi, index) in face_x {
+        if face_lo > row_hi {
+            break;
+        }
+        if face_hi >= row_lo && row.iter().all(|point| on_face(*point, &faces[index])) {
             hits.push(index);
         }
     }

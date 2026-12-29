@@ -369,6 +369,16 @@ fn close(spine: &Spine, mut planes: Vec<Plane>) -> Option<ClosedSolid> {
         incident.push(common_planes(row, &planes)?);
         ends.push((start, end));
     }
+    let components = cadmpeg_ir::disjoint_set::labels(
+        planes.len(),
+        incident
+            .iter()
+            .enumerate()
+            .flat_map(|(edge, faces)| [(faces[0], edge), (faces[1], edge)]),
+    );
+    if components.iter().any(|&group| group != 0) {
+        return None;
+    }
     orient_outward(&spine.vertices, &mut planes)?;
     let rings = face_rings(&ends, &incident, &spine.vertices, &planes)?;
     if !endpoint_box_matches(&spine.vertices, &ends) {

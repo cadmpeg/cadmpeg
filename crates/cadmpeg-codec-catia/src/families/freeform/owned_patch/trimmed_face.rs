@@ -951,6 +951,11 @@ where
         refusal: &mut LaneRefusals,
     ) -> Option<(PcurveGeometry, [f64; 2])> {
         let spline = ChartSpline::read(payload(self.bytes, record)?)?;
+        if spline.inferred_degree.is_some() {
+            if let Some(offset) = (self.physical)(record.byte_offset()) {
+                refusal.push_nurbs_interiors_inferred(offset, [spline.inferred_degree, None]);
+            }
+        }
         if spline.terminal_inferred {
             refusal.push_pcurve_terminal_reading((self.physical)(record.byte_offset())?, 2);
         }

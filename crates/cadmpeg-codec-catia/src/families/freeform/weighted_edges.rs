@@ -57,6 +57,7 @@ struct FacePcurve {
     source_family: &'static str,
     isoparametric: Option<bool>,
     terminal_inferred: bool,
+    fit_tolerance: Option<FitTolerance>,
 }
 
 fn source_family(record: &ConsolidatedRecord) -> &'static str {
@@ -250,6 +251,12 @@ fn decode_representation_candidates(
                 .payload_bytes(data, sources)
                 .and_then(|payload| ChartSpline::read(&payload))
             {
+                if spline.inferred_degree.is_some() {
+                    refusal.push_nurbs_interiors_inferred(
+                        record.byte_offset(),
+                        [spline.inferred_degree, None],
+                    );
+                }
                 out.push(RepresentationCandidate {
                     pcurve: PcurveGeometry::Nurbs {
                         nurbs: spline.nurbs,
@@ -653,6 +660,7 @@ fn build_general_lifted_plan(
                         source_pos: rep.byte_offset(),
                         source_family: source_family(rep),
                         terminal_inferred,
+                        fit_tolerance: None,
                     });
                 match &mut chosen {
                     None => {
@@ -683,7 +691,7 @@ fn build_general_lifted_plan(
                     }
                 }
             }
-            let Some((mut lifted, _)) = super::standard_carriers::lift_pcurve_to_3d(
+            let Some((mut lifted, fit_tolerance)) = super::standard_carriers::lift_pcurve_to_3d(
                 ctx,
                 &pcurve_raw,
                 &eval_surface,
@@ -807,6 +815,7 @@ fn build_general_lifted_plan(
                     source_pos: rep.byte_offset(),
                     source_family: source_family(rep),
                     terminal_inferred,
+                    fit_tolerance: fit_tolerance.and_then(|tol| FitTolerance::try_new(tol).ok()),
                 });
             match &mut chosen {
                 None => {
@@ -1415,6 +1424,7 @@ pub(in crate::families) fn attach_with_journal(
                             source_pos: line.byte_offset(),
                             source_family: "consolidated_b18",
                             terminal_inferred: false,
+                            fit_tolerance: None,
                         });
                     }
                     continue;
@@ -1607,9 +1617,18 @@ pub(in crate::families) fn attach_with_journal(
                     curve_cache = lifted;
                     curve_range = source_range;
                     if ir.geometry.coedges[plane_coedges[0]].pcurves.is_empty() {
-                        plane_pcurve = pcurve.map(|pcurve| {
-                            (plane_coedges[0], pcurve, source_range, other.byte_offset())
-                        });
+                        if let Some((projected, bound)) =
+                            super::weighted_plane::project_curve(&curve_cache, face_plane, refusal)
+                        {
+                            plane_projection_gap = Some(bound.get());
+                            plane_fit_tolerance = Some(bound);
+                            plane_pcurve = Some((
+                                plane_coedges[0],
+                                projected,
+                                curve_range,
+                                other.byte_offset(),
+                            ));
+                        }
                     }
                     break;
                 }
@@ -1662,6 +1681,7 @@ pub(in crate::families) fn attach_with_journal(
                             source_pos: line.byte_offset(),
                             source_family: "consolidated_b18",
                             terminal_inferred: false,
+                            fit_tolerance: None,
                         }]
                     } else {
                         Vec::new()
@@ -1723,7 +1743,7 @@ pub(in crate::families) fn attach_with_journal(
                 pcurve.source_family,
                 "weighted_surface_curve",
                 pcurve.isoparametric,
-                None,
+                pcurve.fit_tolerance,
                 None,
             )
         });

@@ -28,6 +28,11 @@ use crate::layout::zero_entity_pcurve_2171 as pcurve_2171;
 use crate::layout::zero_entity_vertex_owner_5d06 as vertex_5d06;
 use crate::wire::bytes::{f64_le, f64_point, f64_vector};
 
+/// The element at one-based `ordinal` in `records`.
+pub(crate) fn by_ordinal<T>(records: &[T], ordinal: u32) -> Option<&T> {
+    records.get(usize::try_from(ordinal.checked_sub(1)?).ok()?)
+}
+
 /// A directly decoded analytic carrier in the zero-entity `a9 03` stream.
 #[derive(Debug, Clone)]
 pub(in crate::families::zero_entity) struct ZeroEntitySurface {

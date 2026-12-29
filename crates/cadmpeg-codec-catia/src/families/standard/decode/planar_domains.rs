@@ -143,6 +143,18 @@ pub(super) fn repair(
         }
     }
     let settled = |index: usize| !unsettled[flips.groups[index]];
+    let dropped_roles = roles
+        .iter()
+        .filter(|(_, role)| !role.stated().all(|id| settled(places.loops[id])))
+        .count();
+    let dropped_plans = plans
+        .iter()
+        .filter(|(index, _, _)| !settled(*index))
+        .count();
+    let dropped = dropped_roles.max(dropped_plans);
+    if dropped > 0 {
+        refusal.push_boundary_direction_assumed(dropped);
+    }
     plans.retain(|(index, _, _)| settled(*index));
     roles.retain(|(_, role)| role.stated().all(|id| settled(places.loops[id])));
     let changed = roles

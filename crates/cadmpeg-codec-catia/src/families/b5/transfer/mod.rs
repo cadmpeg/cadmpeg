@@ -287,7 +287,14 @@ pub(in crate::families) fn transfer_groups(
         graph.chart_senses.clone_from(&group.chart_senses);
         graph.complete = group.complete && graph.faces.len() == group.faces.len() && graph.closes();
         let plan = if graph.complete {
-            build_plan(admission.context(), graph, payload, refusal)?
+            match build_plan(admission.context(), graph, payload, refusal)? {
+                PlanOutcome::Planned(plan) => Some(plan),
+                PlanOutcome::Withheld(withheld) => {
+                    refusal.push_b5_faces_withheld(&withheld);
+                    None
+                }
+                PlanOutcome::Refused => None,
+            }
         } else {
             None
         };
@@ -354,10 +361,40 @@ pub(in crate::families) fn transfer(
     if !graph.complete {
         return Ok(false);
     }
-    let Some(plan) = build_plan(admission.context(), graph, payload, refusal)? else {
-        return Ok(false);
-    };
-    emit(ir, annotations, graph, plan, payload, refusal, admission)
+    match build_plan(admission.context(), graph, payload, refusal)? {
+        PlanOutcome::Planned(plan) => {
+            emit(ir, annotations, graph, plan, payload, refusal, admission)
+        }
+        PlanOutcome::Withheld(withheld) => {
+            refusal.push_b5_faces_withheld(&withheld);
+            let bad: HashSet<u32> = withheld.iter().copied().collect();
+            if graph.faces.iter().all(|face| bad.contains(&face.object_id)) {
+                return Ok(false);
+            }
+            let mut filtered = graph.clone();
+            filtered.faces.retain(|face| !bad.contains(&face.object_id));
+            let kept_loops: HashSet<u32> = filtered
+                .faces
+                .iter()
+                .flat_map(|face| face.loops.iter().copied())
+                .collect();
+            filtered.loops.retain(|id, _| kept_loops.contains(id));
+            filtered.chart_senses.retain(|id, _| !bad.contains(id));
+            match build_plan(admission.context(), &filtered, payload, refusal)? {
+                PlanOutcome::Planned(plan) => emit(
+                    ir,
+                    annotations,
+                    &filtered,
+                    plan,
+                    payload,
+                    refusal,
+                    admission,
+                ),
+                PlanOutcome::Withheld(_) | PlanOutcome::Refused => Ok(false),
+            }
+        }
+        PlanOutcome::Refused => Ok(false),
+    }
 }
 
 fn emit(
@@ -472,13 +509,19 @@ fn referenced_surface_ids(
     referenced
 }
 
+enum PlanOutcome {
+    Planned(TransferPlan),
+    Withheld(Vec<u32>),
+    Refused,
+}
+
 fn build_plan(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
     payload: &UnknownId,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<TransferPlan>, cadmpeg_core::CodecError> {
-    (|| -> Option<Result<TransferPlan, cadmpeg_core::CodecError>> {
+) -> Result<PlanOutcome, cadmpeg_core::CodecError> {
+    match (|| -> Option<Result<PlanOutcome, cadmpeg_core::CodecError>> {
         macro_rules! admitted {
             ($result:expr) => {
                 match $result {
@@ -804,8 +847,17 @@ fn build_plan(
             }
         }
         let loop_orientation = match orient_loop_members(ctx, graph, loop_senses) {
-            Ok(Some(orientation)) => orientation,
-            Ok(None) => return None,
+            Ok(faces::LoopOrientation::Oriented(orientation)) => orientation,
+            Ok(faces::LoopOrientation::Withheld(bad_loops)) => {
+                let withheld_faces = graph
+                    .faces
+                    .iter()
+                    .filter(|face| face.loops.iter().any(|id| bad_loops.contains(id)))
+                    .map(|face| face.object_id)
+                    .collect();
+                return Some(Ok(PlanOutcome::Withheld(withheld_faces)));
+            }
+            Ok(faces::LoopOrientation::Refused) => return None,
             Err(error) => return Some(Err(error)),
         };
         let mut face_senses =
@@ -890,7 +942,7 @@ fn build_plan(
         if !unspanned_pcurves.is_empty() {
             refusal.push_b5_pcurves_unspanned(&Vec::from_iter(unspanned_pcurves));
         }
-        Some(Ok(TransferPlan {
+        Some(Ok(PlanOutcome::Planned(TransferPlan {
             ownership,
             face_senses,
             surface_plan,
@@ -903,9 +955,11 @@ fn build_plan(
             exact_support_edges,
             exact_support_curves,
             used_vertices,
-        }))
-    })()
-    .transpose()
+        })))
+    })() {
+        Some(result) => result,
+        None => Ok(PlanOutcome::Refused),
+    }
 }
 
 fn resolved_neutral_surface(

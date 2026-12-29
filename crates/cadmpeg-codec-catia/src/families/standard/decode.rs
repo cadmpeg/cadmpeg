@@ -1671,15 +1671,11 @@ fn freeform_tag_surfaces(
     let (e5_stream, file_offset) = scan.e5_stream();
     let carriers =
         associate_standard_freeform_e5_surfaces(ctx, records, e5_stream, &file_offset, refusal)?;
-    let assumed = carriers.values().filter(|(_, assumed)| *assumed).count();
-    if assumed > 0 {
-        refusal.push_e5_nurbs_form_assumed(assumed);
+    let (mut e5_tags, mut assumed_tags) = (HashSet::new(), HashSet::new());
+    merge_e5_freeform_geometries(&mut surfaces, &mut e5_tags, &mut assumed_tags, carriers);
+    if !assumed_tags.is_empty() {
+        refusal.push_e5_nurbs_form_assumed(assumed_tags.len());
     }
-    surfaces.extend(
-        carriers
-            .into_iter()
-            .map(|(tag, (geometry, _))| (tag, geometry)),
-    );
     Ok(surfaces)
 }
 
@@ -4386,13 +4382,13 @@ fn standard_limit_curve_bindings(
     curves: &[NurbsCurve],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<Vec<StandardLimitCurveBinding>>, CodecError> {
-    const VERTEX_MATCH_TOLERANCE: f64 = 2e-3;
-
     let mut curve_points = Vec::new();
 
     for (curve_index, curve) in curves.iter().enumerate() {
         let mut row = Vec::new();
-        let Some(search) = LimitCurvePointSearch::new(curve, VERTEX_MATCH_TOLERANCE) else {
+        let Some(search) =
+            LimitCurvePointSearch::new(curve, crate::families::ENDPOINT_MATCH_TOLERANCE_MM)
+        else {
             curve_points.push(row);
             continue;
         };
@@ -5328,6 +5324,23 @@ fn emit_standard_topology(
         edge_endpoints,
         vertex_position,
     )?;
+    let mut set_directed_range =
+        |row: usize, range: [f64; 2], keep_flag: bool| -> Result<(), CodecError> {
+            let edge = &mut ir.geometry.edges[row];
+            let want_reversed = range[0] > range[1];
+            let need_swap = if keep_flag {
+                want_reversed != edge_reversed[row]
+            } else {
+                want_reversed
+            };
+            if !apply_edge_range(edge, ordered_range(range), need_swap)? || !keep_flag {
+                annotations.derived(&edge.id, "carrier.param_range")?;
+            }
+            if keep_flag || want_reversed {
+                edge_reversed[row] = want_reversed;
+            }
+            Ok(())
+        };
     for (&row, &arc) in &cylindrical_arc_ranges {
         let Some(arc) = arc else {
             let edge = &mut ir.geometry.edges[row];
@@ -5343,13 +5356,7 @@ fn emit_standard_topology(
         if arc.antipodal_inferred {
             refusal.push_antipodal_semicircle_inferred(supports[row].pos);
         }
-        let edge = &mut ir.geometry.edges[row];
-        let want_reversed = arc.range[0] > arc.range[1];
-        let need_swap = want_reversed != edge_reversed[row];
-        if !apply_edge_range(edge, ordered_range(arc.range), need_swap)? {
-            annotations.derived(&edge.id, "carrier.param_range")?;
-        }
-        edge_reversed[row] = want_reversed;
+        set_directed_range(row, arc.range, true)?;
     }
     for (row, fallback) in deferred_conics {
         if ir.geometry.edges[row].param_range().is_some() {
@@ -5360,13 +5367,7 @@ fn emit_standard_topology(
             ir.geometry.curves[curve_idx].geometry =
                 CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(fallback.ellipse));
         }
-        let edge = &mut ir.geometry.edges[row];
-        let decreasing = fallback.range[0] > fallback.range[1];
-        apply_edge_range(edge, ordered_range(fallback.range), decreasing)?;
-        if decreasing {
-            edge_reversed[row] = true;
-        }
-        annotations.derived(&edge.id, "carrier.param_range")?;
+        set_directed_range(row, fallback.range, false)?;
     }
     let recharted = {
         let provenance = &annotations.annotations().provenance;
@@ -5704,8 +5705,6 @@ fn standard_native_support_endpoint_pair(
     points: &[Point],
     ends: [usize; 2],
 ) -> Result<Option<[usize; 2]>, cadmpeg_core::decode::ResourceLimit> {
-    const VERTEX_MATCH_TOLERANCE: f64 = 2e-3;
-
     if points.is_empty() {
         return Ok(None);
     }
@@ -5740,7 +5739,8 @@ fn standard_native_support_endpoint_pair(
         let mut selected = None;
         for candidate in ends {
             if points.get(candidate).is_some_and(|point| {
-                point.position().get().distance_squared(expected).sqrt() <= VERTEX_MATCH_TOLERANCE
+                point.position().get().distance_squared(expected).sqrt()
+                    <= crate::families::ENDPOINT_MATCH_TOLERANCE_MM
             }) {
                 if selected.is_some() {
                     return None;
@@ -5821,8 +5821,17 @@ fn point_on_nurbs_surface(
     point: Point3,
     surface: &NurbsSurface,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    point_on_nurbs_surface_in_box(ctx, point, surface, PoleBox::of_surface(surface))
+}
+
+fn point_on_nurbs_surface_in_box(
+    ctx: &DecodeContext<'_>,
+    point: Point3,
+    surface: &NurbsSurface,
+    bounds: Option<PoleBox>,
+) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
     let reach = NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point, 1.0));
-    if PoleBox::of_surface(surface).is_some_and(|bounds| bounds.excludes(point, reach)) {
+    if bounds.is_some_and(|bounds| bounds.excludes(point, reach)) {
         return Ok(false);
     }
     let mut parameters = surface.nearest_pole_parameters(point);

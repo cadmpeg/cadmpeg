@@ -1408,9 +1408,7 @@ impl StatedCarriers<'_> {
                         self.sources,
                         carrier,
                         refusal,
-                    )
-                    .ok()
-                    .flatten()
+                    )?
                     .map(|surface| surface.geometry)
                     {
                         Some(nurbs) => Some(nurbs),
@@ -2328,10 +2326,17 @@ impl<'a> CarrierResolver<'a> {
                     nurbs,
                     range,
                     terminal_inferred,
+                    inferred_degree,
                 }) = ChartSpline::read(&payload)
                 else {
                     return Ok(None);
                 };
+                if inferred_degree.is_some() {
+                    refusal.push_nurbs_interiors_inferred(
+                        record.byte_offset(),
+                        [inferred_degree, None],
+                    );
+                }
                 let Some(support_record) = self.journal.resolve_reference(curve_index, support)
                 else {
                     return Ok(None);

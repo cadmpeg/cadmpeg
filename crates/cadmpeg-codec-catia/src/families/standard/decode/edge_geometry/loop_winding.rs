@@ -306,6 +306,9 @@ pub(super) fn arcs_to_turn(edges: &[LoopEdge], limit: &WindingTolerance) -> Opti
         let mut valid = Vec::new();
         let mut box_improved = Vec::new();
         for &(idx, flip) in &candidates {
+            if edges.iter().filter(|e| e.edge == edges[idx].edge).count() != 1 {
+                continue;
+            }
             let eval = evaluate_uv_loop(edges, &[idx]);
             let [before, after] = flip.box_gap;
             if eval.u_span > span_limit {

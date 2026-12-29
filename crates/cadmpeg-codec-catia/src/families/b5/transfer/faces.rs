@@ -141,11 +141,17 @@ pub(super) fn ownership_plan(
     }))
 }
 
+pub(super) enum LoopOrientation {
+    Oriented(BTreeMap<u32, OrientedLoop>),
+    Withheld(HashSet<u32>),
+    Refused,
+}
+
 pub(super) fn orient_loop_members(
     ctx: &DecodeContext<'_>,
     graph: &B5Graph,
     mut reversed: BTreeMap<u32, Vec<bool>>,
-) -> Result<Option<BTreeMap<u32, OrientedLoop>>, CodecError> {
+) -> Result<LoopOrientation, CodecError> {
     let mut loop_ids = Vec::new();
 
     loop_ids.extend(graph.loops.keys().copied());
@@ -161,7 +167,7 @@ pub(super) fn orient_loop_members(
                 .is_none_or(|senses| senses.len() != graph.loops[loop_id].members.len())
         })
     {
-        return Ok(None);
+        return Ok(LoopOrientation::Refused);
     }
 
     let mut uses = HashMap::<u32, Vec<(usize, bool)>>::new();
@@ -182,6 +188,7 @@ pub(super) fn orient_loop_members(
     };
     let mut roster_flips =
         ctx.alloc_filled(loop_ids.len(), None, "catia b5 roster loop orientations")?;
+    let mut conflicted_nodes = Vec::new();
     for face in &graph.faces {
         let nodes = || face.loops.iter().filter_map(|id| node_by_loop.get(id));
         if let Some(sense) = graph.chart_senses.get(&face.object_id) {
@@ -191,7 +198,7 @@ pub(super) fn orient_loop_members(
                     .replace(expected)
                     .is_some_and(|previous| previous != expected)
                 {
-                    return Ok(None);
+                    conflicted_nodes.push(node);
                 }
             }
         }
@@ -200,19 +207,33 @@ pub(super) fn orient_loop_members(
         }
     }
 
-    let flips = disjoint_set::flips(&roster_flips, pairs);
-    let off_roster = roster_flips
-        .iter()
-        .zip(&flips.flipped)
-        .any(|(roster, flipped)| roster.is_some_and(|roster| roster != *flipped));
-    if off_roster || !flips.conflicts.is_empty() {
-        return Ok(None);
+    let flips = disjoint_set::flips(&roster_flips, pairs.iter().copied());
+    let mut unsettled = vec![false; loop_ids.len()];
+    for node in conflicted_nodes {
+        unsettled[flips.groups[node]] = true;
+    }
+    for &position in &flips.conflicts {
+        unsettled[flips.groups[pairs[position].0]] = true;
+    }
+    for (node, (roster, flipped)) in roster_flips.iter().zip(&flips.flipped).enumerate() {
+        if roster.is_some_and(|roster| roster != *flipped) {
+            unsettled[flips.groups[node]] = true;
+        }
+    }
+    if unsettled.iter().any(|&flag| flag) {
+        let withheld = loop_ids
+            .iter()
+            .enumerate()
+            .filter(|(node, _)| unsettled[flips.groups[*node]])
+            .map(|(_, &loop_id)| loop_id)
+            .collect();
+        return Ok(LoopOrientation::Withheld(withheld));
     }
 
     let mut oriented = BTreeMap::new();
     for (loop_id, flipped) in loop_ids.into_iter().zip(flips.flipped) {
         let Some(senses) = reversed.remove(&loop_id) else {
-            return Ok(None);
+            return Ok(LoopOrientation::Refused);
         };
         let pcurve_senses = graph.loops[&loop_id].pcurve_senses();
         let members = senses
@@ -225,7 +246,7 @@ pub(super) fn orient_loop_members(
             .collect::<Vec<_>>();
         oriented.insert(loop_id, OrientedLoop { flipped, members });
     }
-    Ok(Some(oriented))
+    Ok(LoopOrientation::Oriented(oriented))
 }
 
 fn b5_face_loops(
@@ -585,8 +606,10 @@ mod tests {
                 &mut crate::nurbs::LaneRefusals::new(),
             )
         })
-        .expect("bounded native transfer planning")
-        .expect("closed shell of two opposite faces");
+        .expect("bounded native transfer planning");
+        let super::super::PlanOutcome::Planned(plan) = plan else {
+            panic!("closed shell of two opposite faces");
+        };
         let &[first, second] = plan.face_senses.as_slice() else {
             panic!("two planned faces");
         };

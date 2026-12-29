@@ -483,7 +483,7 @@ pub(in crate::families::standard::decode) fn ranges(
         }
 
         let mut broke_pair = false;
-        'pair_search: for (face_idx, face_topology) in topology.faces().iter().enumerate() {
+        for (face_idx, face_topology) in topology.faces().iter().enumerate() {
             for boundary in face_topology.boundaries() {
                 let [u0, u1] = boundary.coedges() else {
                     continue;
@@ -545,7 +545,6 @@ pub(in crate::families::standard::decode) fn ranges(
                     &mut conflicted,
                 ) {
                     broke_pair = true;
-                    break 'pair_search;
                 }
             }
         }
@@ -995,7 +994,8 @@ fn rebuild_flipped_planar_circle_pcurve(
     };
     let normal = *plane.frame().axis().as_raw();
     let center = circle.center().get();
-    if circle.frame().axis().as_raw().cross(normal).norm() > PLANE_CIRCLE_TOL
+    if circle.frame().axis().as_raw().cross(normal).norm() * circle.radius().get()
+        > PLANE_CIRCLE_TOL
         || center.vector_from(plane.origin().get()).dot(normal).abs() > PLANE_CIRCLE_TOL
     {
         return None;
@@ -1369,32 +1369,20 @@ fn ellipse_range_from_cylinder_witnesses(
     witnesses: &[Point3],
     bounds: &[StandardFaceBounds],
 ) -> Option<[f64; 2]> {
-    let cyl_axis = *cylinder.frame().axis().as_raw();
-    let cyl_origin = cylinder.origin().get();
-    let cyl_radius = cylinder.radius().get();
-    let normal = *ellipse.frame().axis().as_raw();
-    let axis_dot_normal = cyl_axis.dot(normal);
-    if !axis_dot_normal.is_finite() || axis_dot_normal.abs() <= CYLINDER_PLANE_CONIC_TOLERANCE {
-        return None;
-    }
     let conic = SolvedCurveGeometry::Ellipse(*ellipse);
     let (pos, neg) = conic_arcs(&conic, ends)?;
 
     let mut saw_pos = false;
     let mut saw_neg = false;
     for &w in witnesses {
-        let offset = w.vector_from(cyl_origin);
-        let radial = offset - cyl_axis.scale(offset.dot(cyl_axis));
-        let norm = radial.norm();
-        if !norm.is_finite() || norm <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
+        let Some(projected) = super::arc_bounds::project_witness_to_cylinder_ellipse(
+            w,
+            cylinder,
+            ellipse,
+            ANALYTIC_CURVE_ENDPOINT_TOLERANCE,
+        ) else {
             continue;
-        }
-        let radial_point = cyl_origin.translated(radial.scale(cyl_radius / norm), 1.0);
-        let axial = ellipse.center().get().vector_from(radial_point).dot(normal) / axis_dot_normal;
-        if !axial.is_finite() {
-            continue;
-        }
-        let projected = radial_point.translated(cyl_axis, axial);
+        };
         let Some(theta) = conic_angle_within(&conic, projected, ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
         else {
             continue;
@@ -1559,24 +1547,32 @@ fn assign_antipodal_semicircle_pair(
     if let (Some(f0), Some(f1)) = (other_face(e0), other_face(e1)) {
         if f0 != f1 {
             let (pos1, neg1) = circle_arcs(c1, ends1)?;
-            if let (Some(r0), Some(r1)) = (
-                pick_from_center(c0, pos0, neg0, f0),
-                pick_from_center(c1, pos1, neg1, f1),
-            ) {
-                let comp1 = complementary_circle_range(
-                    c0,
-                    [r0[0].min(r0[1]), r0[0].max(r0[1])],
-                    c1,
-                    ends1,
-                )?;
-                if (comp1[0] - r1[0]).abs() <= EPS_STANDARD_DECODE_GEOMETRY
-                    && (comp1[1] - r1[1]).abs() <= EPS_STANDARD_DECODE_GEOMETRY
-                {
-                    return Some(AntipodalAssignment {
-                        ranges: [r0, r1],
-                        inferred: false,
-                    });
+            let pick0 = pick_from_center(c0, pos0, neg0, f0);
+            let pick1 = pick_from_center(c1, pos1, neg1, f1);
+            let comp = |circle, r: [f64; 2], other_circle, other_ends| {
+                complementary_circle_range(
+                    circle,
+                    [r[0].min(r[1]), r[0].max(r[1])],
+                    other_circle,
+                    other_ends,
+                )
+            };
+            let settled = match (pick0, pick1) {
+                (Some(r0), Some(r1)) => {
+                    let comp1 = comp(c0, r0, c1, ends1)?;
+                    ((comp1[0] - r1[0]).abs() <= EPS_STANDARD_DECODE_GEOMETRY
+                        && (comp1[1] - r1[1]).abs() <= EPS_STANDARD_DECODE_GEOMETRY)
+                        .then_some([r0, r1])
                 }
+                (Some(r0), None) => Some([r0, comp(c0, r0, c1, ends1)?]),
+                (None, Some(r1)) => Some([comp(c1, r1, c0, ends0)?, r1]),
+                (None, None) => None,
+            };
+            if let Some(ranges) = settled {
+                return Some(AntipodalAssignment {
+                    ranges,
+                    inferred: false,
+                });
             }
         }
     }

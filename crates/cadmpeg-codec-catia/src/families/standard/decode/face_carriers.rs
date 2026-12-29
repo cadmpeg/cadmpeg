@@ -14,8 +14,7 @@ use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::{annotations::AnnotationStorage, AnnotationBuilder};
 
 use super::{
-    has_unknown_surface, invariant_face_carrier_bindings, point_on_nurbs_surface,
-    NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
+    has_unknown_surface, invariant_face_carrier_bindings, NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
 };
 use crate::face_family::FaceFamilies;
 use crate::families::a5a8::records::FreeformSurface;
@@ -207,8 +206,9 @@ fn holds_all(
     points: &[Point3],
     carrier: &FreeformSurface,
 ) -> Result<bool, CodecError> {
+    let bounds = cadmpeg_ir::eval::pole_box::PoleBox::of_surface(&carrier.geometry);
     for point in points {
-        if !point_on_nurbs_surface(ctx, *point, &carrier.geometry)? {
+        if !super::point_on_nurbs_surface_in_box(ctx, *point, &carrier.geometry, bounds)? {
             return Ok(false);
         }
     }

@@ -26,7 +26,7 @@ const MIN_DISPLAY_NORMAL_DOT: f64 = 0.3;
 pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
     ir: &mut CadIr,
-) -> Result<(), CodecError> {
+) -> Result<usize, CodecError> {
     let admission = admission.into();
     let index = Places::new(ir);
     let triangles = face_triangle_map(ir);
@@ -44,6 +44,7 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     let mut directed = HashSet::new();
     let mut undisplayed = Vec::new();
     let mut reverse = Vec::new();
+    let mut conflicted = 0;
     for component in loop_components(ir, &index) {
         let mut total = LoopVotes::default();
         for vote in component.iter().filter_map(|loop_id| votes.get(loop_id)) {
@@ -54,6 +55,7 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
             continue;
         }
         let Some(along) = total.along() else {
+            conflicted += 1;
             continue;
         };
         if !along {
@@ -64,11 +66,17 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     let wanted = undisplayed.iter().flatten().collect();
     let readings = planar_loop_readings(admission, ir, &index, &wanted)?;
     for component in undisplayed {
-        let mut follows = component
-            .iter()
-            .filter_map(|loop_id| readings.get(loop_id))
-            .peekable();
-        if follows.peek().is_some() && follows.all(|follows| !follows) {
+        let (mut saw_true, mut saw_false) = (false, false);
+        for &follows in component.iter().filter_map(|loop_id| readings.get(loop_id)) {
+            if follows {
+                saw_true = true;
+            } else {
+                saw_false = true;
+            }
+        }
+        if saw_true && saw_false {
+            conflicted += 1;
+        } else if saw_false {
             reverse.extend(component);
         }
     }
@@ -94,7 +102,7 @@ pub(crate) fn orient_shells<'ctx, 'arena: 'ctx>(
     for (face_index, sense) in senses {
         ir.geometry.faces[face_index].sense = sense;
     }
-    Ok(())
+    Ok(conflicted)
 }
 
 #[derive(Default)]
@@ -160,7 +168,10 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
         };
         let mut rings = Vec::new();
         for loop_id in face.loops.stated() {
-            let Some(ring) = index.loop_ring(admission, ir, loop_id)? else {
+            let Some(ring) = index
+                .loop_ring(admission, ir, loop_id)?
+                .filter(|ring| !ring.has_chord)
+            else {
                 rings.clear();
                 break;
             };
