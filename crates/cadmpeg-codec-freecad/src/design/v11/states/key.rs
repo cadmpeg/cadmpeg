@@ -112,7 +112,7 @@ impl<'a> Key<'a> {
         if value.is_finite() {
             self.out.push(b'e');
             let value = if self.unsigned_zero {
-                value + 0.0
+                cadmpeg_ir::math::normalize_zero(value)
             } else {
                 value
             };

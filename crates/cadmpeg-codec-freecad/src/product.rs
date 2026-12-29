@@ -929,6 +929,7 @@ pub(crate) fn definition_shape_owners<'a>(
         .collect())
 }
 
+/// Position residual (mm) and axis-matrix residual for matching object and body transforms.
 const EPS_RESIDUAL: f64 = 1.0e-9;
 const EPS_RESIDUAL_AXES: f64 = 1.0e-12;
 
