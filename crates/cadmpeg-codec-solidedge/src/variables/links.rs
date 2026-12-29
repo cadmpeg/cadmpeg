@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, FilletSet, FilletSize, HoleHead, HoleShape, ThreadLength,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, SheetMetalKind};
 use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
 use cadmpeg_ir::design::options::{SymmetricMeasure, Thickness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -27,8 +27,8 @@ use crate::dressup::{
 use crate::extents::extrude_profile_shift;
 use crate::feature_list::{construction_function, feature_id, function_span};
 use crate::layout::{
-    chamfer_slots, construction_extrude_slots, contour_slots, extent_slots, helix_options,
-    hole_slots, insert_bend_slots, revolve_slots, scale_body, thin_wall_slots,
+    chamfer_slots, construction_extrude_slots, contour_slots, corner_slots, extent_slots,
+    helix_options, hole_slots, insert_bend_slots, revolve_slots, scale_body, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -74,6 +74,8 @@ enum FeatureInput {
     ContourFlangeExtent,
     ContourFlangeBendRadius,
     ContourFlangeThickness,
+    CornerReliefDiameter,
+    CornerReliefWidth,
     ScaleFactor(usize),
 }
 
@@ -260,6 +262,20 @@ const PARAM_LINKS: &[ParamSlotSpec] = &[
         offset: SlotOffset::Fixed(contour_slots::THICKNESS),
         input: FeatureInput::ContourFlangeThickness,
         input_name: "thickness",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
+        function: "JMCloseCornerAssocFunction",
+        offset: SlotOffset::Fixed(corner_slots::SIZE),
+        input: FeatureInput::CornerReliefDiameter,
+        input_name: "corner relief diameter",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
+        function: "JMCloseCornerAssocFunction",
+        offset: SlotOffset::Fixed(corner_slots::SIDE),
+        input: FeatureInput::CornerReliefWidth,
+        input_name: "corner relief width",
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
@@ -729,6 +745,29 @@ fn resolve_feature_slot(
             {
                 if let Dimension::Literal(len) = *dim {
                     ctx.bind(dim, len.get(), LEN_POS, param, param_value, losses);
+                }
+            }
+        }
+        (
+            input @ (FeatureInput::CornerReliefDiameter | FeatureInput::CornerReliefWidth),
+            FeatureOperation::SheetMetal(sheet),
+        ) => {
+            if let SheetMetalKind::CornerSeam {
+                relief: Some(relief),
+                ..
+            } = &mut sheet.kind
+            {
+                let dim = match (input, relief) {
+                    (FeatureInput::CornerReliefDiameter, CornerRelief::Round { diameter }) => {
+                        diameter
+                    }
+                    (FeatureInput::CornerReliefWidth, CornerRelief::Square { width }) => width,
+                    _ => return,
+                };
+                if let Some(dim @ Dimension::Literal(_)) = dim {
+                    if let Dimension::Literal(len) = *dim {
+                        ctx.bind(dim, len.get(), LEN_POS, param, param_value, losses);
+                    }
                 }
             }
         }

@@ -27,6 +27,7 @@ use super::ops::dressup::{
     Chamfer, Decal, Dome, Draft, Emboss, EmbossEffect, Fillet, Hole, Offset, OffsetResult,
     ShellFeature, Thicken, Thread,
 };
+use super::ops::fabrication::{CellField, LivingHinge, PlateJoint};
 use super::ops::shared::Joint;
 use super::ops::sheet_metal::SheetMetal;
 use super::ops::surface::{
@@ -342,6 +343,12 @@ pub enum FeatureOperation {
     TransformBodies(Box<TransformBodies>),
     /// A flex (§6.5).
     Flex(Box<Flex>),
+    /// A field of repeated cells (§6.4).
+    CellField(Box<CellField>),
+    /// A living hinge (§6.4).
+    LivingHinge(Box<LivingHinge>),
+    /// A joint of plates (§6.4).
+    PlateJoint(Box<PlateJoint>),
     /// A move of faces (§6.5).
     MoveFaces(Box<MoveFaces>),
     /// A deletion of faces (§6.5).
@@ -628,6 +635,9 @@ impl FeatureOperation {
             Self::RigidGroup(_) => OperationFamily::RigidGroup,
             Self::ComponentPattern(_) => OperationFamily::ComponentPattern,
             Self::MirrorComponents(_) => OperationFamily::MirrorComponents,
+            Self::CellField(_) => OperationFamily::CellField,
+            Self::LivingHinge(_) => OperationFamily::LivingHinge,
+            Self::PlateJoint(_) => OperationFamily::PlateJoint,
             Self::MaterialRemoval => OperationFamily::MaterialRemoval,
             Self::Unresolved { family, .. } => *family,
             Self::Stored { .. } | Self::Native { .. } => return None,
@@ -813,6 +823,12 @@ pub enum OperationFamily {
     TransformBodies,
     /// A flex.
     Flex,
+    /// A field of repeated cells.
+    CellField,
+    /// A living hinge.
+    LivingHinge,
+    /// A joint of plates.
+    PlateJoint,
     /// A move of faces.
     MoveFaces,
     /// A deletion of faces.
@@ -942,6 +958,9 @@ macro_rules! built {
             | FeatureOperation::Extract(_)
             | FeatureOperation::TransformBodies(_)
             | FeatureOperation::Flex(_)
+            | FeatureOperation::CellField(_)
+            | FeatureOperation::LivingHinge(_)
+            | FeatureOperation::PlateJoint(_)
             | FeatureOperation::MoveFaces(_)
             | FeatureOperation::DeleteFaces(_)
             | FeatureOperation::ReplaceFaces(_)
@@ -986,6 +1005,7 @@ macro_rules! option_field {
             Datum, Extrude, Revolve, Sweep, HelicalSweep, Rib, Primitive, Loft, Fillet, Chamfer,
             Shell, Draft, Thicken, Offset, Hole, Thread, Emboss, Dome, Decal, Pattern,
             TemplateInstance, Combine, Split, DeleteBodies, ReverseBodies, Extract, TransformBodies, Flex,
+            CellField, LivingHinge, PlateJoint,
             MoveFaces, DeleteFaces, ReplaceFaces, Graft, Patch, Knit, Unsew, UnsewFaces, Extend,
             ImplicitSweep, BoundaryFill, Curve, Form, SheetMetal, Mesh, Place, PlaceSet, Joint,
             RigidGroup, ComponentPattern, MirrorComponents,

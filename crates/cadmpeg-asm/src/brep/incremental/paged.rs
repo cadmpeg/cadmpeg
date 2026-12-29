@@ -65,6 +65,22 @@ enum Node<K, V> {
     },
 }
 
+struct SplitResult<K, V> {
+    up_keys: Vec<K>,
+    up_vals: Vec<V>,
+    rights: Vec<Arc<Node<K, V>>>,
+}
+
+impl<K, V> SplitResult<K, V> {
+    fn empty() -> Self {
+        Self {
+            up_keys: Vec::new(),
+            up_vals: Vec::new(),
+            rights: Vec::new(),
+        }
+    }
+}
+
 enum InsertOutcome<K, V> {
     Replaced(V),
     Inserted,
@@ -186,6 +202,219 @@ impl<K: Ord + Copy, V: Clone> Node<K, V> {
                     }
                 },
             },
+        }
+    }
+
+    fn insert_batch_sorted(&mut self, items: &[(K, V)], inserted: &mut usize) -> SplitResult<K, V> {
+        if items.is_empty() {
+            return SplitResult::empty();
+        }
+        match self {
+            Self::Leaf { keys, values } => {
+                let mut merged_k = Vec::with_capacity(keys.len() + items.len());
+                let mut merged_v = Vec::with_capacity(values.len() + items.len());
+                let mut i = 0_usize;
+                let mut j = 0_usize;
+                while i < keys.len() && j < items.len() {
+                    match keys[i].cmp(&items[j].0) {
+                        std::cmp::Ordering::Less => {
+                            merged_k.push(keys[i]);
+                            merged_v.push(values[i].clone());
+                            i += 1;
+                        }
+                        std::cmp::Ordering::Greater => {
+                            merged_k.push(items[j].0);
+                            merged_v.push(items[j].1.clone());
+                            *inserted += 1;
+                            j += 1;
+                        }
+                        std::cmp::Ordering::Equal => {
+                            merged_k.push(items[j].0);
+                            merged_v.push(items[j].1.clone());
+                            i += 1;
+                            j += 1;
+                        }
+                    }
+                }
+                while i < keys.len() {
+                    merged_k.push(keys[i]);
+                    merged_v.push(values[i].clone());
+                    i += 1;
+                }
+                while j < items.len() {
+                    merged_k.push(items[j].0);
+                    merged_v.push(items[j].1.clone());
+                    *inserted += 1;
+                    j += 1;
+                }
+                if merged_k.len() <= MAX_KEYS {
+                    *keys = merged_k;
+                    *values = merged_v;
+                    return SplitResult::empty();
+                }
+                let total = merged_k.len();
+                let parts = (total + 1).div_ceil(MAX_KEYS + 1);
+                let seps = parts - 1;
+                let payload = total - seps;
+                let base = payload / parts;
+                let rem = payload % parts;
+                let mut cursor = 0_usize;
+                let mut up_keys = Vec::with_capacity(seps);
+                let mut up_vals = Vec::with_capacity(seps);
+                let mut rights = Vec::with_capacity(seps);
+                let mut k_iter = merged_k.into_iter();
+                let mut v_iter = merged_v.into_iter();
+                let take_n =
+                    |ki: &mut std::vec::IntoIter<K>, vi: &mut std::vec::IntoIter<V>, n: usize| {
+                        let mut ks = Vec::with_capacity(n);
+                        let mut vs = Vec::with_capacity(n);
+                        for _ in 0..n {
+                            if let (Some(k), Some(v)) = (ki.next(), vi.next()) {
+                                ks.push(k);
+                                vs.push(v);
+                            }
+                        }
+                        (ks, vs)
+                    };
+                for part in 0..parts {
+                    let count = base + usize::from(part < rem);
+                    let (pk, pv) = take_n(&mut k_iter, &mut v_iter, count);
+                    cursor += count;
+                    if part == 0 {
+                        *keys = pk;
+                        *values = pv;
+                    } else {
+                        rights.push(Arc::new(Self::Leaf {
+                            keys: pk,
+                            values: pv,
+                        }));
+                    }
+                    if part < seps {
+                        if let (Some(sk), Some(sv)) = (k_iter.next(), v_iter.next()) {
+                            up_keys.push(sk);
+                            up_vals.push(sv);
+                            cursor += 1;
+                        }
+                    }
+                }
+                debug_assert_eq!(cursor, total);
+                SplitResult {
+                    up_keys,
+                    up_vals,
+                    rights,
+                }
+            }
+            Self::Internal {
+                keys,
+                values,
+                children,
+            } => {
+                let mut new_keys = Vec::with_capacity(keys.len());
+                let mut new_vals = Vec::with_capacity(values.len());
+                let mut new_children = Vec::with_capacity(children.len());
+                let mut pos = 0_usize;
+                let old_keys = std::mem::take(keys);
+                let old_vals = std::mem::take(values);
+                let old_children = std::mem::take(children);
+                let mut val_iter = old_vals.into_iter();
+                let mut child_iter = old_children.into_iter();
+                for sep_k in old_keys {
+                    let sep_v = val_iter.next();
+                    let mut child = child_iter.next();
+                    let start = pos;
+                    while pos < items.len() && items[pos].0 < sep_k {
+                        pos += 1;
+                    }
+                    if let Some(mut ch_arc) = child.take() {
+                        let split = if pos > start {
+                            Arc::make_mut(&mut ch_arc)
+                                .insert_batch_sorted(&items[start..pos], inserted)
+                        } else {
+                            SplitResult::empty()
+                        };
+                        new_children.push(ch_arc);
+                        new_keys.extend(split.up_keys);
+                        new_vals.extend(split.up_vals);
+                        new_children.extend(split.rights);
+                    }
+                    if pos < items.len() && items[pos].0 == sep_k {
+                        new_keys.push(sep_k);
+                        new_vals.push(items[pos].1.clone());
+                        pos += 1;
+                    } else if let Some(sv) = sep_v {
+                        new_keys.push(sep_k);
+                        new_vals.push(sv);
+                    }
+                }
+                if let Some(mut last_ch) = child_iter.next() {
+                    let split = if pos < items.len() {
+                        Arc::make_mut(&mut last_ch).insert_batch_sorted(&items[pos..], inserted)
+                    } else {
+                        SplitResult::empty()
+                    };
+                    new_children.push(last_ch);
+                    new_keys.extend(split.up_keys);
+                    new_vals.extend(split.up_vals);
+                    new_children.extend(split.rights);
+                }
+                if new_keys.len() <= MAX_KEYS {
+                    *keys = new_keys;
+                    *values = new_vals;
+                    *children = new_children;
+                    return SplitResult::empty();
+                }
+                let total = new_keys.len();
+                let parts = (total + 1).div_ceil(MAX_KEYS + 1);
+                let seps = parts - 1;
+                let payload = total - seps;
+                let base = payload / parts;
+                let rem = payload % parts;
+                let mut up_keys = Vec::with_capacity(seps);
+                let mut up_vals = Vec::with_capacity(seps);
+                let mut rights = Vec::with_capacity(seps);
+                let mut ki = new_keys.into_iter();
+                let mut vi = new_vals.into_iter();
+                let mut ci = new_children.into_iter();
+                for part in 0..parts {
+                    let count = base + usize::from(part < rem);
+                    let mut pk = Vec::with_capacity(count);
+                    let mut pv = Vec::with_capacity(count);
+                    let mut pc = Vec::with_capacity(count + 1);
+                    for _ in 0..count {
+                        if let (Some(k), Some(v)) = (ki.next(), vi.next()) {
+                            pk.push(k);
+                            pv.push(v);
+                        }
+                    }
+                    for _ in 0..=count {
+                        if let Some(c) = ci.next() {
+                            pc.push(c);
+                        }
+                    }
+                    if part == 0 {
+                        *keys = pk;
+                        *values = pv;
+                        *children = pc;
+                    } else {
+                        rights.push(Arc::new(Self::Internal {
+                            keys: pk,
+                            values: pv,
+                            children: pc,
+                        }));
+                    }
+                    if part < seps {
+                        if let (Some(sk), Some(sv)) = (ki.next(), vi.next()) {
+                            up_keys.push(sk);
+                            up_vals.push(sv);
+                        }
+                    }
+                }
+                SplitResult {
+                    up_keys,
+                    up_vals,
+                    rights,
+                }
+            }
         }
     }
 
@@ -494,6 +723,86 @@ impl<K: Ord + Copy, V: Clone> PagedMap<K, V> {
         }
     }
 
+    /// Insert a strictly ascending, deduplicated slice of `(K, V)` pairs,
+    /// cloning each touched node at most once.
+    pub(crate) fn insert_batch_sorted(&mut self, items: &[(K, V)]) {
+        if items.is_empty() {
+            return;
+        }
+        let mut inserted = 0_usize;
+        let root_arc = self.root.get_or_insert_with(|| Arc::new(Node::new_leaf()));
+        let mut split = Arc::make_mut(root_arc).insert_batch_sorted(items, &mut inserted);
+        while !split.up_keys.is_empty() {
+            let Some(left) = self.root.take() else {
+                break;
+            };
+            let mut children = Vec::with_capacity(split.rights.len() + 1);
+            children.push(left);
+            children.extend(split.rights);
+            let total = split.up_keys.len();
+            if total <= MAX_KEYS {
+                self.root = Some(Arc::new(Node::Internal {
+                    keys: split.up_keys,
+                    values: split.up_vals,
+                    children,
+                }));
+                break;
+            }
+            let parts = (total + 1).div_ceil(MAX_KEYS + 1);
+            let seps = parts - 1;
+            let payload = total - seps;
+            let base = payload / parts;
+            let rem = payload % parts;
+            let mut up_keys = Vec::with_capacity(seps);
+            let mut up_vals = Vec::with_capacity(seps);
+            let mut rights = Vec::with_capacity(parts);
+            let mut ki = split.up_keys.into_iter();
+            let mut vi = split.up_vals.into_iter();
+            let mut ci = children.into_iter();
+            let mut first = None;
+            for part in 0..parts {
+                let count = base + usize::from(part < rem);
+                let mut pk = Vec::with_capacity(count);
+                let mut pv = Vec::with_capacity(count);
+                let mut pc = Vec::with_capacity(count + 1);
+                for _ in 0..count {
+                    if let (Some(k), Some(v)) = (ki.next(), vi.next()) {
+                        pk.push(k);
+                        pv.push(v);
+                    }
+                }
+                for _ in 0..=count {
+                    if let Some(c) = ci.next() {
+                        pc.push(c);
+                    }
+                }
+                let node = Arc::new(Node::Internal {
+                    keys: pk,
+                    values: pv,
+                    children: pc,
+                });
+                if part == 0 {
+                    first = Some(node);
+                } else {
+                    rights.push(node);
+                }
+                if part < seps {
+                    if let (Some(sk), Some(sv)) = (ki.next(), vi.next()) {
+                        up_keys.push(sk);
+                        up_vals.push(sv);
+                    }
+                }
+            }
+            self.root = first;
+            split = SplitResult {
+                up_keys,
+                up_vals,
+                rights,
+            };
+        }
+        self.len += inserted;
+    }
+
     pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
         let root_arc = self.root.as_mut()?;
         let removed = Arc::make_mut(root_arc).remove(key)?;
@@ -710,6 +1019,10 @@ impl<T> PagedArena<T> {
 
     pub(crate) fn insert(&mut self, key: OrderKey, value: Arc<T>) -> Option<Arc<T>> {
         self.map.insert(key, value)
+    }
+
+    pub(crate) fn insert_batch_sorted(&mut self, items: &[(OrderKey, Arc<T>)]) {
+        self.map.insert_batch_sorted(items);
     }
 
     pub(crate) fn remove(&mut self, key: OrderKey) -> Option<Arc<T>> {
@@ -1051,6 +1364,67 @@ impl<V: Clone> SlotPagedMap<V> {
                 self.len += 1;
             }
             prev
+        }
+    }
+
+    /// Insert a sorted slice of `(slot, value)` pairs, performing at most one
+    /// `Arc::make_mut` clone per touched `SuperChunk` and `LeafChunk`.
+    pub fn insert_batch_sorted(&mut self, items: impl IntoIterator<Item = (i64, V)>) {
+        let mut iter = items.into_iter().peekable();
+        let mut prev_dense: Option<usize> = None;
+        while let Some(&(slot, _)) = iter.peek() {
+            let Some(idx) = dense_slot_index(slot) else {
+                if let Some((s, v)) = iter.next() {
+                    self.insert(s, v);
+                }
+                continue;
+            };
+            if prev_dense.is_some_and(|p| idx < p) {
+                if let Some((s, v)) = iter.next() {
+                    self.insert(s, v);
+                }
+                continue;
+            }
+            let super_idx = idx >> SLOT_SUPER_SHIFT;
+            if super_idx >= self.top.len() {
+                self.top.resize_with(super_idx + 1, || None);
+            }
+            let super_arc = self.top[super_idx].get_or_insert_with(|| Arc::new(SuperChunk::new()));
+            let super_mut = Arc::make_mut(super_arc);
+            while let Some(&(next_slot, _)) = iter.peek() {
+                let Some(next_idx) = dense_slot_index(next_slot) else {
+                    break;
+                };
+                if prev_dense.is_some_and(|p| next_idx < p) {
+                    break;
+                }
+                if (next_idx >> SLOT_SUPER_SHIFT) != super_idx {
+                    break;
+                }
+                let sub_idx = (next_idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+                super_mut.present |= 1_u64 << sub_idx;
+                let leaf_arc =
+                    super_mut.leaves[sub_idx].get_or_insert_with(|| Arc::new(LeafChunk::new()));
+                let leaf_mut = Arc::make_mut(leaf_arc);
+                while let Some(&(leaf_slot, _)) = iter.peek() {
+                    let Some(leaf_idx) = dense_slot_index(leaf_slot) else {
+                        break;
+                    };
+                    if prev_dense.is_some_and(|p| leaf_idx < p) {
+                        break;
+                    }
+                    if (leaf_idx >> SLOT_LEAF_BITS) != (next_idx >> SLOT_LEAF_BITS) {
+                        break;
+                    }
+                    if let Some((_, val)) = iter.next() {
+                        let bit_idx = leaf_idx & SLOT_LEAF_MASK;
+                        if leaf_mut.insert(bit_idx, val).is_none() {
+                            self.len += 1;
+                        }
+                        prev_dense = Some(leaf_idx);
+                    }
+                }
+            }
         }
     }
 
@@ -1629,6 +2003,53 @@ impl SlotPagedSet {
         }
     }
 
+    /// Build a [`SlotPagedSet`] directly from a strictly ascending iterator of
+    /// slots without per-element `Arc::make_mut` clones.
+    pub(crate) fn from_sorted_iter(iter: impl IntoIterator<Item = i64>) -> Self {
+        let mut set = Self::new();
+        let mut cur_chunk_idx: Option<usize> = None;
+        let mut cur_chunk: Option<BitChunk> = None;
+        let mut last_dense: Option<usize> = None;
+        let flush = |set: &mut Self,
+                     cur_chunk_idx: &mut Option<usize>,
+                     cur_chunk: &mut Option<BitChunk>| {
+            if let (Some(cidx), Some(chunk)) = (cur_chunk_idx.take(), cur_chunk.take()) {
+                if chunk.count != 0 {
+                    if cidx >= set.chunks.len() {
+                        set.chunks.resize_with(cidx + 1, || None);
+                    }
+                    set.chunks[cidx] = Some(Arc::new(chunk));
+                }
+            }
+        };
+        for slot in iter {
+            if let Some(idx) = dense_slot_index(slot) {
+                if last_dense.is_none_or(|prev| idx > prev) {
+                    let cidx = idx >> SLOT_SUPER_SHIFT;
+                    let word_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+                    let bit_idx = idx & SLOT_LEAF_MASK;
+                    if cur_chunk_idx != Some(cidx) {
+                        flush(&mut set, &mut cur_chunk_idx, &mut cur_chunk);
+                        cur_chunk_idx = Some(cidx);
+                        cur_chunk = Some(BitChunk::new());
+                    }
+                    if let Some(chunk) = cur_chunk.as_mut() {
+                        chunk.words[word_idx] |= 1_u64 << bit_idx;
+                        chunk.count += 1;
+                    }
+                    last_dense = Some(idx);
+                    set.len += 1;
+                    continue;
+                }
+            }
+            flush(&mut set, &mut cur_chunk_idx, &mut cur_chunk);
+            last_dense = Some(usize::MAX);
+            set.insert(slot);
+        }
+        flush(&mut set, &mut cur_chunk_idx, &mut cur_chunk);
+        set
+    }
+
     pub(crate) fn insert(&mut self, slot: i64) -> bool {
         if let Some(idx) = dense_slot_index(slot) {
             let chunk_idx = idx >> SLOT_SUPER_SHIFT;
@@ -1853,6 +2274,18 @@ pub(crate) enum SmallRevSet<T> {
 }
 
 impl<T: Copy + Ord> SmallRevSet<T> {
+    #[must_use]
+    pub(crate) fn from_sorted_dedup(vals: &[T]) -> Self {
+        match vals {
+            [] => Self::Empty,
+            [a] => Self::One(*a),
+            [a, b] => Self::Two([*a, *b]),
+            [a, b, c] => Self::Three([*a, *b, *c]),
+            [a, b, c, d] => Self::Four([*a, *b, *c, *d]),
+            many => Self::Many(Arc::new(many.to_vec())),
+        }
+    }
+
     #[must_use]
     #[inline]
     pub(crate) const fn new() -> Self {

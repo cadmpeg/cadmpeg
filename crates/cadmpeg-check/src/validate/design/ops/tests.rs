@@ -1424,6 +1424,7 @@ mod options;
 mod own_sketches;
 mod partly_read;
 mod pattern_coordinates;
+mod plate_joints;
 mod reverse_bodies;
 mod run_ranges;
 mod sketch_blocks;

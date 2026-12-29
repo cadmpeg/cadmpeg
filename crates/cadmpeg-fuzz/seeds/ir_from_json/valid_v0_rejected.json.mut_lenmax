@@ -24,10 +24,9 @@
     "loops": [],
     "coedges": [],
     "edges": [],
-    "vertices":ÿÿÿÿ
+    "vertices": [],
     "points": [],
-    "surfaces": [],
-    "curves": [],
+    "surfaces": [],ÿÿÿÿ "curves": [],
     "subds": [],
     "pcurves": [],
     "procedural_surfaces": [],
@@ -52,7 +51,8 @@
     "physics_scenes": [],
     "solver_settings": [],
     "declared_measures": [],
-    "point_clouds": []
+    "point_clouds": [],
+    "saved_views": []
   },
   "design": {
     "scopes": [],
@@ -72,6 +72,12 @@
     "arrangements": [],
     "publications": [],
     "evaluations": [],
+    "welds": [],
+    "cable_routes": [],
+    "motion_studies": [],
+    "motion_traces": [],
+    "contact_sets": [],
+    "configuration_rules": [],
     "names": []
   },
   "process": {
