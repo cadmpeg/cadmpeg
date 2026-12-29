@@ -259,23 +259,24 @@ fn placement_instruction_decodes_unit_offset_tokens_and_bounds_e3_blocks() {
     ];
     // Prototype-only block (count 1) yields 0 rows and 0 missing.
     payload.extend_from_slice(b"place_instruction_ptrs\0\xf0\xf8\x01\xf7\x22\xfb\xe3");
-    payload.extend_from_slice(&[0x00, 0x00]);
-    // Block with count 2 carrying 0x0f (+1.0) in the offset column.
-    payload.extend_from_slice(&[0xf8, 0x02, 0xf7, 0x22, 0xfb, 0xe3, 0x00, 0x00]);
+    // Block with count 2 carrying 0x0f (+1.0) in the offset column (follows `f6 01`).
+    payload.extend_from_slice(&[0xf6, 0x01, 0xf8, 0x02, 0xf7, 0x22, 0xfb, 0xe3]);
     payload.extend_from_slice(&[
         0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xfe, 0x0f, 0xf6, 0xf6, 0x02, 0x80, 0x29, 0x00, 0x00,
     ]);
-    // Block with count 2 carrying 0x10 (-1.0) in the offset column.
-    payload.extend_from_slice(&[0xf8, 0x02, 0xf7, 0x22, 0xfb, 0xe3, 0x00, 0x00]);
+    // Back-to-back block with count 2 carrying 0x10 (-1.0) in the offset column.
+    payload.extend_from_slice(&[0xf8, 0x02, 0xf7, 0x22, 0xfb, 0xe3]);
     payload.extend_from_slice(&[
         0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xff, 0x10, 0xf6, 0xf6, 0x04, 0x8b, 0x53, 0x00, 0x00,
     ]);
-    // Second row inside the same count-2 block exceeds block_max = count - 1 = 1 and is ignored.
+    // Extra row after the count-2 block ends is ignored.
     payload.extend_from_slice(&[
         0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xff, 0x18, 0xf6, 0xf6, 0x07, 0x07, 0x00, 0x00,
     ]);
-    // Block with count 2 containing no decodable row reports 1 missing row.
-    payload.extend_from_slice(&[0xf8, 0x02, 0xf7, 0x22, 0xfb, 0xe3, 0x00, 0x00]);
+    // Empty count-2 block after `f6 01` reports 1 missing row.
+    payload.extend_from_slice(&[
+        0xf6, 0x01, 0xf8, 0x02, 0xf7, 0x22, 0xfb, 0xe3, 0xf2, 0xf7, 0x22,
+    ]);
 
     let scan = super::placement_instruction_rows(&payload, 0);
     assert_eq!(scan.missing_rows, 1);
@@ -305,22 +306,52 @@ fn placement_instruction_decodes_unit_offset_tokens_and_bounds_e3_blocks() {
 }
 
 #[test]
-fn placement_instruction_decodes_bare_e3_continuation_rows_in_count4_block() {
-    // Count 4 declares 3 rows: row 1 with `f1 f7 22 e3`, rows 2 and 3 omitting
-    // `f1 f7 22` and beginning with bare `e3`.
+fn placement_instruction_walks_two_real_shaped_fb_e3_blocks_and_ignores_unrelated() {
+    // One `attr + plin_info_arr (1 ui_step item) + attr + uv` tail.
+    let tail: &[u8] = &[
+        0x00, 0xe6, 0xf8, 0x01, 0xf7, 0x15, 0xfb, 0xe3, 0xf7, 0x16, 0x06, 0xf7, 0x17, 0xe3, 0xf5,
+        0x64, 0x00, 0x18, 0xe4,
+    ];
+    // First block: count 4 (3 rows), using real-shaped row 0 (`f7 23 ...`) and tails.
     let mut payload = b"place_instruction_ptrs\0\xf0\xf8\x04\xf7\x22\xfb\xe3".to_vec();
-    payload.extend_from_slice(&[0x00, 0x00]); // prototype gap
-                                              // Row 1: offset 0x18 (Zero)
+    // Row 0 (positional prototype row).
+    payload.extend_from_slice(&[
+        0xf7, 0x23, 0x81, 0xfd, 0x18, 0xf6, 0xf6, 0x02, 0x04, 0x00, 0x00,
+    ]);
+    payload.extend_from_slice(tail);
+    // Row 1: offset 0x18 (Zero).
     payload.extend_from_slice(&[
         0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xfe, 0x18, 0xf6, 0xf6, 0x02, 0x05, 0x00, 0x00,
     ]);
-    // Row 2: bare e3, offset 0x0f (+1.0)
+    payload.extend_from_slice(tail);
+    // Row 2: bare e3, offset 0x0f (+1.0), non-zero scalar UV pair (`0x2f 0x14 0x00` = 5.0, `0x0f` = 1.0).
     payload.extend_from_slice(&[0xe3, 0x81, 0xfe, 0x0f, 0xf6, 0xf6, 0x02, 0x06, 0x00, 0x00]);
-    // Row 3: bare e3, offset 0x10 (-1.0)
+    payload.extend_from_slice(&[
+        0x00, 0xe6, 0xf8, 0x01, 0xf7, 0x15, 0xfb, 0xe3, 0xf7, 0x16, 0x06, 0xf7, 0x17, 0xe3, 0xf5,
+        0x64, 0x00, 0x2f, 0x14, 0x00, 0x0f,
+    ]);
+    // Row 3: bare e3, offset 0x10 (-1.0), closes with `f2 f7 22`.
     payload.extend_from_slice(&[0xe3, 0x81, 0xff, 0x10, 0xf6, 0xf6, 0x04, 0x07, 0x00, 0x00]);
+    payload.extend_from_slice(tail);
+    payload.extend_from_slice(&[0xf2, 0xf7, 0x22]);
+
+    // Second block back-to-back: count 2 (1 row).
+    payload.extend_from_slice(&[0xf8, 0x02, 0xf7, 0x22, 0xfb, 0xe3]);
+    payload.extend_from_slice(&[
+        0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xfe, 0x0d, 0xf6, 0xf6, 0x02, 0x08, 0x00, 0x00,
+    ]);
+    payload.extend_from_slice(tail);
+    payload.extend_from_slice(&[0xf2, 0xf7, 0x22]);
+
+    // Unrelated later `fb e3` block of the same class (not contiguous, not after `f6 00`/`f6 01`).
+    payload.extend_from_slice(&[0x00, 0x02, 0xf8, 0x02, 0xf7, 0x22, 0xfb, 0xe3]);
+    payload.extend_from_slice(&[
+        0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xff, 0x18, 0xf6, 0xf6, 0x09, 0x09, 0x00, 0x00,
+    ]);
+
     let scan = super::placement_instruction_rows(&payload, 0);
     assert_eq!(scan.missing_rows, 0);
-    assert_eq!(scan.instructions.len(), 3);
+    assert_eq!(scan.instructions.len(), 4);
     assert_eq!(
         scan.instructions[0].offset_value,
         super::PlacementInstructionOffset::Zero
@@ -329,26 +360,46 @@ fn placement_instruction_decodes_bare_e3_continuation_rows_in_count4_block() {
         scan.instructions[1].offset_value,
         super::PlacementInstructionOffset::Value(1.0)
     );
-    assert_eq!(scan.instructions[1].geometry2_id, Some(6));
     assert_eq!(
         scan.instructions[2].offset_value,
         super::PlacementInstructionOffset::Value(-1.0)
     );
-    assert_eq!(scan.instructions[2].geometry2_id, Some(7));
+    assert_eq!(
+        scan.instructions[3].offset_value,
+        super::PlacementInstructionOffset::Value(0.25)
+    );
+    assert_eq!(scan.instructions[3].geometry2_id, Some(8));
+}
+
+#[test]
+fn placement_instruction_f2_f7_stops_before_row_1_in_fb_e3_block() {
+    let mut payload = b"place_instruction_ptrs\0\xf0\xf8\x02\xf7\x22\xfb\xe3".to_vec();
+    payload.extend_from_slice(&[0xf2, 0xf7, 0x22]);
+    // Stray row after block close must not be read.
+    payload.extend_from_slice(&[
+        0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xff, 0x18, 0xf6, 0xf6, 0x09, 0x0a, 0x00, 0x00,
+    ]);
+    let scan = super::placement_instruction_rows(&payload, 0);
+    assert!(scan.instructions.is_empty());
+    assert_eq!(scan.missing_rows, 1);
 }
 
 #[test]
 fn placement_instruction_damaged_middle_continuation_row_counts_missing() {
-    // Count 4 declares 3 rows; row 2 is truncated after its offset so rows 2
-    // and 3 are counted in missing_rows (declared - decoded == 3 - 1 == 2).
+    let tail: &[u8] = &[
+        0x00, 0xe6, 0xf8, 0x01, 0xf7, 0x15, 0xfb, 0xe3, 0xf7, 0x16, 0x06, 0xf7, 0x17, 0xe3, 0xf5,
+        0x64, 0x00, 0x18, 0xe4,
+    ];
+    // Count 4 declares 3 rows; row 2 is truncated after its offset so the walk
+    // stops cleanly with row 1 kept and missing_rows == 3 - 1 == 2.
     let mut payload = b"place_instruction_ptrs\0\xf0\xf8\x04\xf7\x22\xfb\xe3".to_vec();
-    payload.extend_from_slice(&[0x00, 0x00]);
     payload.extend_from_slice(&[
         0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xfe, 0x18, 0xf6, 0xf6, 0x02, 0x05, 0x00, 0x00,
     ]);
+    payload.extend_from_slice(tail);
     // Damaged row 2 (missing trailing fields).
     payload.extend_from_slice(&[0xe3, 0x81, 0xfe, 0x0f]);
-    // Row 3 after damaged row 2.
+    // Valid row 3 after damaged row 2 (must not be reached by skipping).
     payload.extend_from_slice(&[0xe3, 0x81, 0xff, 0x10, 0xf6, 0xf6, 0x04, 0x07, 0x00, 0x00]);
     let scan = super::placement_instruction_rows(&payload, 0);
     assert_eq!(scan.instructions.len(), 1);
@@ -357,14 +408,19 @@ fn placement_instruction_damaged_middle_continuation_row_counts_missing() {
 
 #[test]
 fn placement_instruction_e3_block_stops_at_later_fb_e2_table() {
+    let tail: &[u8] = &[
+        0x00, 0xe6, 0xf8, 0x01, 0xf7, 0x15, 0xfb, 0xe3, 0xf7, 0x16, 0x06, 0xf7, 0x17, 0xe3, 0xf5,
+        0x64, 0x00, 0x18, 0xe4,
+    ];
     // An `fb e3` block declaring 2 rows (count 3) contains only 1 row, followed
-    // by a later `fb e2` table of the same class; the `fb e3` scan must stop
-    // before the `fb e2` table and report 1 missing row instead of absorbing it.
+    // by a later `fb e2` table of the same class; the walk stops at `f2 f7 22`
+    // and reports 1 missing row instead of absorbing the `fb e2` table.
     let mut payload = b"place_instruction_ptrs\0\xf0\xf8\x03\xf7\x22\xfb\xe3".to_vec();
-    payload.extend_from_slice(&[0x00, 0x00]);
     payload.extend_from_slice(&[
         0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xfe, 0x18, 0xf6, 0xf6, 0x02, 0x05, 0x00, 0x00,
     ]);
+    payload.extend_from_slice(tail);
+    payload.extend_from_slice(&[0xf2, 0xf7, 0x22]);
     // Later `fb e2` table of the same class 0x22.
     payload.extend_from_slice(&[0xf8, 0x01, 0xf7, 0x22, 0xfb, 0xe2]);
     payload.extend_from_slice(&[
