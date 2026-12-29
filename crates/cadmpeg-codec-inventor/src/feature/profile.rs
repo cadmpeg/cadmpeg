@@ -1115,6 +1115,7 @@ pub(super) enum ProfileMode<'a> {
 fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
     islands::simple_disjoint_nesting(
         rings,
+        false,
         |left, right| islands::curves_meet(*left, *right),
         |curve, t| curve.sample(t),
         |curve, point| curve.touches(point),

@@ -1359,6 +1359,28 @@ fn ring_nesting_refuses_crossing_loop_with_interior_samples() {
 }
 
 #[test]
+fn ring_nesting_allows_adjacent_loops_sharing_an_edge() {
+    let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        let corners = [
+            Point2::new(x0, y0),
+            Point2::new(x1, y0),
+            Point2::new(x1, y1),
+            Point2::new(x0, y1),
+        ];
+        (0..4)
+            .map(|i| LoopCurve::Line {
+                start: corners[i],
+                end: corners[(i + 1) % 4],
+            })
+            .collect::<Vec<_>>()
+    };
+    let nesting = super::ring_nesting(&[rect(0.0, 0.0, 10.0, 10.0), rect(10.0, 0.0, 20.0, 10.0)])
+        .expect("adjacent loops share an edge without crossing");
+    assert_eq!(nesting.parent(0), None);
+    assert_eq!(nesting.parent(1), None);
+}
+
+#[test]
 fn trimmed_marked_regions_honor_explicit_inner_marks() {
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(

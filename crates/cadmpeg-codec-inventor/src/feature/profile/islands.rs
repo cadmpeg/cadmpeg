@@ -132,6 +132,7 @@ fn split_encloses(curves: &[SplitCurve], point: Point2) -> bool {
 
 pub(super) fn simple_disjoint_nesting<T>(
     rings: &[Vec<T>],
+    reject_meeting: bool,
     meet: impl Fn(&T, &T) -> bool,
     sample: impl Fn(&T, f64) -> Point2,
     touches: impl Fn(&T, Point2) -> bool,
@@ -144,20 +145,21 @@ pub(super) fn simple_disjoint_nesting<T>(
                 .any(|i| ((i + 2)..n).any(|j| !(i == 0 && j == n - 1) && meet(&ring[i], &ring[j])))
     };
     if rings.iter().any(|ring| self_intersects(ring))
-        || (0..rings.len()).any(|a| {
-            ((a + 1)..rings.len()).any(|b| {
-                rings[a]
-                    .iter()
-                    .any(|left| rings[b].iter().any(|right| meet(left, right)))
-            })
-        })
+        || (reject_meeting
+            && (0..rings.len()).any(|a| {
+                ((a + 1)..rings.len()).any(|b| {
+                    rings[a]
+                        .iter()
+                        .any(|left| rings[b].iter().any(|right| meet(left, right)))
+                })
+            }))
     {
         return None;
     }
     Nesting::try_new(rings.len(), |outer, inner| {
         let mut contained = None;
         for curve in &rings[inner] {
-            for t in [0.25, 0.5, 0.75] {
+            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let point = sample(curve, t);
                 if rings[outer].iter().any(|other| touches(other, point)) {
                     continue;
@@ -203,6 +205,7 @@ impl ProfileIndex<'_> {
             .collect::<Option<Vec<_>>>()?;
         let Some(nesting) = simple_disjoint_nesting(
             &curves,
+            true,
             split_curves_meet,
             SplitCurve::sample,
             SplitCurve::touches,
