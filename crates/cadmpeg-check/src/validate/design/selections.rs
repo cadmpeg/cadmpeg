@@ -36,7 +36,8 @@ use super::matching::Matchers;
 use super::ops::sketches::check_region_pick;
 use super::states::{Extent, States};
 use super::walk::{with_limits, PicksView, SelectionView, TermView};
-use super::{error, record_finding, warning, Held, Holder};
+use super::{error, warning, Held, Holder};
+use crate::validate::record_finding;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey, PositionKey};
 
 #[derive(Clone, Copy)]
