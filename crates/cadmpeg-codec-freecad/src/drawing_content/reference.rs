@@ -22,7 +22,7 @@ pub(super) struct Sources<'a> {
 }
 
 impl<'a> Sources<'a> {
-    pub(super) fn new(geometry: &'a cadmpeg_ir::document::Topology) -> Self {
+    pub(super) fn new(geometry: &'a cadmpeg_ir::brep::Topology) -> Self {
         let points = geometry
             .points
             .iter()
