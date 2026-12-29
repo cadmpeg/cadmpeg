@@ -204,3 +204,29 @@ fn a_sweep_whose_curve_selection_closes_no_ring_has_a_loss() {
         (Vec::new(), vec![unresolved.to_string()])
     );
 }
+
+/// The fifth curve was moved away after the pick.
+#[test]
+fn a_sweep_with_a_changed_curve_is_read_with_its_loss() {
+    let shapes = vec![
+        line((0.0, 0.0), (2.0, 0.0)),
+        line((2.0, 0.0), (2.0, 1.0)),
+        line((2.0, 1.0), (0.0, 1.0)),
+        line((0.0, 1.0), (0.0, 0.0)),
+        line((0.0, -3.0), (2.0, -3.0)),
+    ];
+    let mut entries = whole(&[1, 2, 3, 4]);
+    entries.push((5, [0, 2, 3]));
+    let picked = DesignProfileRegionGroup {
+        region: exterior(&entries),
+        further: Vec::new(),
+    };
+    let changed = F3dLossCode::FeatureProfileChangedCurveAssumed.kind();
+    assert_eq!(
+        sections(shapes, picked),
+        (
+            vec![BTreeSet::from([1, 2, 3, 4])],
+            vec![changed.to_string()]
+        )
+    );
+}
