@@ -434,6 +434,8 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
     ];
     let mut flipped = inferred(1, 0);
     flipped.fields.z_flip.value = 1;
+    let mut unknown_version = inferred(1, 0);
+    unknown_version.type_version = 7;
     let mut second = inferred(1, 0);
     second.record_index = 101;
     let mut plain = version_four_placement();
@@ -442,12 +444,25 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
     let both = vec![100, 41, 300, 101, 302, 303, 304, 305];
     let elsewhere = vec![100, 300, 301, 302, 41, 303, 304, 305];
     let beside = vec![100, 101, 300, 301, 41, 303, 304, 305];
-    for (references, placements, placed, charged) in [
-        (used.clone(), vec![inferred(1, 0)], true, true),
-        (used, vec![flipped], false, false),
-        (both, vec![inferred(1, 0), second], false, false),
-        (elsewhere, vec![inferred(1, 0)], false, false),
-        (beside, vec![inferred(1, 0), plain], true, false),
+    let inferred_code = F3dLossCode::CoilInferredAxisAssumed.kind();
+    let refused_code = F3dLossCode::CoilSupportRefusedAssumed.kind();
+    for (references, placements, placed, expected_loss) in [
+        (
+            used.clone(),
+            vec![inferred(1, 0)],
+            true,
+            Some(inferred_code),
+        ),
+        (used.clone(), vec![flipped], false, Some(refused_code)),
+        (used, vec![unknown_version], false, Some(refused_code)),
+        (
+            both,
+            vec![inferred(1, 0), second],
+            false,
+            Some(refused_code),
+        ),
+        (elsewhere, vec![inferred(1, 0)], false, None),
+        (beside, vec![inferred(1, 0), plain], true, None),
     ] {
         let label = format!("{references:?}");
         let mut scope = version_twelve(scope.clone(), 578, references);
@@ -465,10 +480,9 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
             assert_eq!(rows, local, "{label}");
         }
         let codes = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
-        let code = F3dLossCode::CoilInferredAxisAssumed.kind();
         assert_eq!(
             codes,
-            charged.then_some(code).into_iter().collect::<Vec<_>>(),
+            expected_loss.into_iter().collect::<Vec<_>>(),
             "{label}"
         );
     }

@@ -150,45 +150,112 @@ fn resolved_placement<'a>(
     Some((bound, placement))
 }
 
-fn supported_long_frame<'a>(
+enum LongSupport<'a> {
+    Placed(SketchPlacementMatrix, &'a DesignPlacementConstruction),
+    Refused,
+    Absent,
+}
+
+enum PlacedLongMatrix<'a> {
+    Placed(&'a DesignPlacementConstruction),
+    SupportRefused,
+    None,
+}
+
+fn resolve_long_support<'a>(
     scope: &DesignParameterScope,
     placements: &'a [DesignPlacementConstruction],
-) -> Option<(SketchPlacementMatrix, &'a DesignPlacementConstruction)> {
-    let local = scope.coil_transform()?;
+) -> LongSupport<'a> {
+    let Some(local) = scope.coil_transform() else {
+        return LongSupport::Absent;
+    };
     if scope.kind() != DesignFeatureKind::CoilPrimitive
         || !matches!(scope.reference_members().len(), 8 | 10)
         || scope.coil_placement().is_some()
     {
-        return None;
+        return LongSupport::Absent;
     }
-    let placement = sole([3usize, 1].into_iter().filter_map(|ordinal| {
+    let mut candidates = [3usize, 1].into_iter().filter_map(|ordinal| {
         let index = *scope.reference_members().values().nth(ordinal)?;
         super::sole_record(scope, index, placements)
-    }))
-    .filter(|placement| admits_inferred_axes(placement))?;
-    let support = Transform::from_matrix(super::checked_solved_frame(placement)?.value.rows())?;
-    let local = Transform::from_matrix(local.transform.rows())?;
-    let rows = support.compose(local).ok()?.rows();
-    let placed = SketchPlacementMatrix::try_from(rows).ok()?;
-    placed.is_right_handed().then_some((placed, placement))
+    });
+    let Some(placement) = candidates.next() else {
+        return LongSupport::Absent;
+    };
+    if candidates.next().is_some() || !admits_inferred_axes(placement) {
+        return LongSupport::Refused;
+    }
+    let Some(support) = super::checked_solved_frame(placement)
+        .and_then(|frame| Transform::from_matrix(frame.value.rows()))
+    else {
+        return LongSupport::Refused;
+    };
+    let Some(local) = Transform::from_matrix(local.transform.rows()) else {
+        return LongSupport::Refused;
+    };
+    let Some(placed) = support
+        .compose(local)
+        .ok()
+        .and_then(|composed| SketchPlacementMatrix::try_from(composed.rows()).ok())
+        .filter(SketchPlacementMatrix::is_right_handed)
+    else {
+        return LongSupport::Refused;
+    };
+    LongSupport::Placed(placed, placement)
 }
 
+#[cfg(test)]
+fn supported_long_frame<'a>(
+    scope: &DesignParameterScope,
+    placements: &'a [DesignPlacementConstruction],
+) -> Option<(SketchPlacementMatrix, &'a DesignPlacementConstruction)> {
+    match resolve_long_support(scope, placements) {
+        LongSupport::Placed(placed, support) => Some((placed, support)),
+        LongSupport::Refused | LongSupport::Absent => None,
+    }
+}
+
+fn place_stored_matrix_outcome<'a>(
+    scope: &mut DesignParameterScope,
+    placements: &'a [DesignPlacementConstruction],
+) -> PlacedLongMatrix<'a> {
+    let resolved = resolve_long_support(scope, placements);
+    let DesignScopePayloadMut::CoilPrimitive(Some(coil)) = scope.payload_mut() else {
+        return PlacedLongMatrix::None;
+    };
+    match resolved {
+        LongSupport::Placed(placed, support) => {
+            if let Some(frame) = coil.transform.as_mut() {
+                frame.transform = placed;
+                return PlacedLongMatrix::Placed(support);
+            }
+            PlacedLongMatrix::None
+        }
+        LongSupport::Refused => {
+            if matches!(coil.extent, Some(MaybeRecordedValue::Located(_))) {
+                coil.transform = None;
+                return PlacedLongMatrix::None;
+            }
+            PlacedLongMatrix::SupportRefused
+        }
+        LongSupport::Absent => {
+            if matches!(coil.extent, Some(MaybeRecordedValue::Located(_))) {
+                coil.transform = None;
+            }
+            PlacedLongMatrix::None
+        }
+    }
+}
+
+#[cfg(test)]
 fn place_stored_matrix<'a>(
     scope: &mut DesignParameterScope,
     placements: &'a [DesignPlacementConstruction],
 ) -> Option<&'a DesignPlacementConstruction> {
-    let placed = supported_long_frame(scope, placements);
-    let DesignScopePayloadMut::CoilPrimitive(Some(coil)) = scope.payload_mut() else {
-        return None;
-    };
-    if let Some((placed, support)) = placed {
-        coil.transform.as_mut()?.transform = placed;
-        return Some(support);
+    match place_stored_matrix_outcome(scope, placements) {
+        PlacedLongMatrix::Placed(support) => Some(support),
+        PlacedLongMatrix::SupportRefused | PlacedLongMatrix::None => None,
     }
-    if matches!(coil.extent, Some(MaybeRecordedValue::Located(_))) {
-        coil.transform = None;
-    }
-    None
 }
 
 pub(crate) fn bind(
@@ -199,8 +266,17 @@ pub(crate) fn bind(
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut losses = Vec::new();
     for scope in scopes.iter_mut() {
-        if let Some(support) = place_stored_matrix(scope, placements) {
-            losses.extend(inferred_axis_loss(scope, support));
+        match place_stored_matrix_outcome(scope, placements) {
+            PlacedLongMatrix::Placed(support) => {
+                losses.extend(inferred_axis_loss(scope, support));
+            }
+            PlacedLongMatrix::SupportRefused => {
+                losses.push(F3dLossCode::CoilSupportRefusedAssumed.note(format!(
+                    "CoilPrimitive {} keeps its local matrix because its support placement was refused.",
+                    scope.id
+                )));
+            }
+            PlacedLongMatrix::None => {}
         }
         if scope.kind() != DesignFeatureKind::CoilPrimitive
             || scope.coil_placement().is_some()

@@ -166,6 +166,7 @@ pub(crate) enum F3dLossCode {
     CoilShortControlsAssumed,
     CoilSupportSelectionAssumed,
     CoilInferredAxisAssumed,
+    CoilSupportRefusedAssumed,
     ConfigurationMemberUnassigned,
     ConfigurationRuleUnbound,
     ConfigurationActiveRowUnbound,
@@ -1191,6 +1192,7 @@ impl F3dLossCode {
             Self::CoilShortControlsAssumed => "feature.coil-short-controls-assumed",
             Self::CoilSupportSelectionAssumed => "feature.coil-support-selection-assumed",
             Self::CoilInferredAxisAssumed => "feature.coil-inferred-axis-assumed",
+            Self::CoilSupportRefusedAssumed => "feature.coil-support-refused-assumed",
             Self::ConfigurationMemberUnassigned => "configuration.member-unassigned",
             Self::ConfigurationRuleUnbound => "configuration.rule-unbound",
             Self::ConfigurationActiveRowUnbound => "configuration.active-row-unbound",
@@ -2502,6 +2504,7 @@ impl F3dLossCode {
             | Self::CoilShortControlsAssumed
             | Self::CoilSupportSelectionAssumed
             | Self::CoilInferredAxisAssumed
+            | Self::CoilSupportRefusedAssumed
             | Self::ConfigurationMemberUnassigned
             | Self::ConfigurationRuleUnbound
             | Self::ConfigurationActiveRowUnbound
@@ -3319,6 +3322,7 @@ impl F3dLossCode {
             | Self::CoilShortControlsAssumed
             | Self::CoilSupportSelectionAssumed
             | Self::CoilInferredAxisAssumed
+            | Self::CoilSupportRefusedAssumed
             | Self::OperationPoseApplied
             | Self::OperationPoseVersionAssumed
             | Self::OperationPoseFrameAssumed
@@ -4290,6 +4294,7 @@ mod tests {
                 "feature.coil-short-controls-assumed",
                 "feature.coil-support-selection-assumed",
                 "feature.coil-inferred-axis-assumed",
+                "feature.coil-support-refused-assumed",
                 "configuration.member-unassigned",
                 "configuration.rule-unbound",
                 "configuration.active-row-unbound",
