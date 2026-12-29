@@ -1241,7 +1241,7 @@ pub fn delta_state_offsets(bytes: &[u8], width: RefWidth) -> Vec<usize> {
         }
     }
     let mut offsets = Vec::new();
-    let _ = crate::sab::walk_record_headers(bytes, pos, width, false, |_, prev_term, chain| {
+    if crate::sab::walk_record_headers(bytes, pos, width, false, |_, prev_term, chain| {
         if chain == [b"delta_state".as_slice()] {
             if let Some(term_pos) = prev_term {
                 if bytes
@@ -1253,7 +1253,11 @@ pub fn delta_state_offsets(bytes: &[u8], width: RefWidth) -> Vec<usize> {
             }
         }
         false
-    });
+    })
+    .is_none()
+    {
+        return offsets;
+    }
     offsets
 }
 
