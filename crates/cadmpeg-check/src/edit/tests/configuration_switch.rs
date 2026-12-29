@@ -731,7 +731,7 @@ fn switching_to_a_status_only_failed_evaluation_keeps_its_status_and_consumes_it
     document
         .design
         .evaluations
-        .retain(|evaluation| evaluation.id != id("evaluation", 6));
+        .retain(|evaluation| evaluation.id != id("evaluation", 5));
     let at = document.design.scopes[0].current[0].at.clone();
     let mut failed = evaluation(9, Evaluated::State(at), Some(configuration(2)), None);
     failed.status = EvaluationStatus::Failed;

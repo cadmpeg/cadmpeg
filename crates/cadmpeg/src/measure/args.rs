@@ -12,8 +12,9 @@ use crate::application::refusal::ApplicationError;
 use crate::selection::{select, Candidate, Selector};
 
 fn kind_parser() -> impl clap::builder::TypedValueParser<Value = SurfaceKind> {
-    PossibleValuesParser::new(SurfaceKind::ALL.map(SurfaceKind::as_str))
-        .map(|text| SurfaceKind::parse(&text).expect("admitted by PossibleValuesParser"))
+    PossibleValuesParser::new(SurfaceKind::ALL.map(SurfaceKind::as_str)).try_map(|text| {
+        SurfaceKind::parse(&text).ok_or_else(|| format!("unknown surface kind: {text}"))
+    })
 }
 
 #[derive(Debug, Clone)]
