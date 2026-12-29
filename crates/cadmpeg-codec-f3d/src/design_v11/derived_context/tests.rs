@@ -549,6 +549,12 @@ fn an_item_states_an_empty_body_list_only_where_the_file_lists_no_body() {
             .expect("the omitted operands");
         let names_frame = omitted.message.contains("the frame of the derived bodies");
         assert_eq!(names_frame, !stated, "{}", omitted.message);
+        let assumed = losses
+            .iter()
+            .find(|loss| loss.code == F3dLossCode::FeatureDerivedSourceAssumed.kind())
+            .expect("the assumed readings");
+        let names_container = assumed.message.contains("empty Body container");
+        assert_eq!(names_container, stated, "{}", assumed.message);
     }
 }
 

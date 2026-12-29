@@ -408,10 +408,15 @@ pub(super) fn link_items(
                     .collect::<Vec<_>>()
                     .join(", ")
             )));
-            losses.push(
-                F3dLossCode::FeatureDerivedSourceAssumed
-                    .note(format!("feature {}: {}.", feature.id, link.assumed)),
-            );
+            let no_body = if frame.is_none() {
+                " Its empty Body container is read as a derive without a result body (DR-4509)."
+            } else {
+                ""
+            };
+            losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+                "feature {}: {}.{no_body}",
+                feature.id, link.assumed
+            )));
             marks.push(Mark {
                 owner: MarkOwner::Feature(feature.id.clone()),
                 field: link.field.to_owned(),
