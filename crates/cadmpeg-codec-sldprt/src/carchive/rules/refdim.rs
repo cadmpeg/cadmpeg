@@ -4,11 +4,13 @@ use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{f64s, isclass, objat};
 use super::frame::frame_end;
 
+use crate::layout::reference_dimension_prefix as ref_dim_prefix;
+
 const REF_DIM_LABEL_LEAD: usize = 20;
 
 const REF_DIM_LABEL_REACH: usize = 512;
 
-const REF_DIM_FRAME_FLAG: usize = 16;
+const REF_DIM_FRAME_FLAG: usize = ref_dim_prefix::FRAME_FLAG - ref_dim_prefix::ZEROS;
 
 const REF_DIM_TAIL: usize = 11;
 

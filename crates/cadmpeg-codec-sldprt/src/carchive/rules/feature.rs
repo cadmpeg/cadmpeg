@@ -7808,7 +7808,7 @@ pub(crate) fn framed_tail_from(
             super::sketch::blob(reader)?;
             continue;
         }
-        let mut frame = framed_end_at(reader, owner.as_deref(), frame_reach);
+        let frame = framed_end_at(reader, owner.as_deref(), frame_reach);
         let reach = frame
             .and_then(|frame| frame.checked_sub(reader.p))
             .map_or(BEND_VIEW_REACH, |span| BEND_VIEW_REACH.max(span));
