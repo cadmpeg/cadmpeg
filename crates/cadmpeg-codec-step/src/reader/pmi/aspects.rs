@@ -627,11 +627,7 @@ fn item_usage(
     record: &RawRecord,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(u64, Vec<u64>)>, CodecError> {
-    if record.partials.iter().any(|partial| {
-        partial
-            .name
-            .starts_with("DRAUGHTING_MODEL_ITEM_ASSOCIATION")
-    }) {
+    if record.any_partial(|name| name.starts_with("DRAUGHTING_MODEL_ITEM_ASSOCIATION")) {
         return Ok(None);
     }
     let Some(parameters) = [
@@ -653,10 +649,10 @@ fn item_usage(
 
 fn aspect_relationship(record: &RawRecord) -> Option<(u64, u64)> {
     let partial = record.partial("SHAPE_ASPECT_RELATIONSHIP")?;
-    let specific = record.partials.iter().any(|partial| {
-        is_dimension_name(&partial.name)
-            || partial.name == "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
-            || partial.name == "SHAPE_ASPECT_DERIVING_RELATIONSHIP"
+    let specific = record.any_partial(|name| {
+        is_dimension_name(name)
+            || name == "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
+            || name == "SHAPE_ASPECT_DERIVING_RELATIONSHIP"
     });
     if specific {
         return None;

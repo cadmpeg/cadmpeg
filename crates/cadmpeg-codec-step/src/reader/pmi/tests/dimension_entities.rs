@@ -312,7 +312,7 @@ fn incomplete_dimensional_limits_record_a_loss() {
 fn complex_shape_dimension_representation_reads_items_from_representation_partial() {
     let result = decode_inline(
         "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
-#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#14)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));
 #5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
 #6=SHAPE_ASPECT('from','',#5,.T.);
 #7=SHAPE_ASPECT('to','',#5,.T.);
@@ -320,6 +320,7 @@ fn complex_shape_dimension_representation_reads_items_from_representation_partia
 #11=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(12.5),#1) REPRESENTATION_ITEM('nominal value'));
 #12=(REPRESENTATION('offset value',(#11),#2) SHAPE_DIMENSION_REPRESENTATION());
 #13=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#10,#12);
+#14=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(POSITIVE_LENGTH_MEASURE(99.0),#1) REPRESENTATION_ITEM('nominal value'));
 #99=UNRESOLVED_PRODUCT();",
     );
     let dimensions = dimensions(result.ir());

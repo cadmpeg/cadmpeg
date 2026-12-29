@@ -3215,15 +3215,12 @@ pub(super) fn non_point_geometry(record: &RawRecord) -> Option<&'static str> {
 }
 
 fn is_apll_leader_line(record: &RawRecord) -> bool {
-    record.partials.iter().any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "ANNOTATION_PLACEHOLDER_LEADER_LINE"
-                | "ANNOTATION_TO_ANNOTATION_LEADER_LINE"
-                | "ANNOTATION_TO_MODEL_LEADER_LINE"
-                | "AUXILIARY_LEADER_LINE"
-        )
-    })
+    record.has_any_partial(&[
+        "ANNOTATION_PLACEHOLDER_LEADER_LINE",
+        "ANNOTATION_TO_ANNOTATION_LEADER_LINE",
+        "ANNOTATION_TO_MODEL_LEADER_LINE",
+        "AUXILIARY_LEADER_LINE",
+    ])
 }
 
 fn first_named_list<'a>(

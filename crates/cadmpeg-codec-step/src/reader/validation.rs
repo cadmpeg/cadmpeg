@@ -435,14 +435,7 @@ fn stated(
 ) -> Option<Stated> {
     let name = item_name(record)
         .and_then(|value| {
-            decode_text(
-                exchange,
-                value,
-                losses,
-                id,
-                "validation item name",
-                StepLossCode::MetadataStringInvalid,
-            )
+            super::decode_metadata_text(exchange, value, losses, id, "validation item name")
         })?
         .to_ascii_lowercase();
     if let Some(point) = record.partial("CARTESIAN_POINT") {
@@ -478,14 +471,7 @@ fn stated(
 }
 
 fn item_name(record: &RawRecord) -> Option<&Value> {
-    [
-        "REPRESENTATION_ITEM",
-        "MEASURE_REPRESENTATION_ITEM",
-        "CARTESIAN_POINT",
-    ]
-    .into_iter()
-    .find_map(|name| record.partial(name))
-    .and_then(|partial| partial.parameters.first())
+    super::item_name_value(record, &["MEASURE_REPRESENTATION_ITEM", "CARTESIAN_POINT"])
 }
 
 /// Decimal place power (`exponent - fractional_digits`) of a Part 21 real
