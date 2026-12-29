@@ -160,8 +160,8 @@ fn stored_regions(
         return None;
     };
     let mut regions = Vec::new();
-    for member in member_selections(group, selection.paths.profile_curves) {
-        for group in &member?.groups {
+    for member in member_selections(group, selection.paths.profile_curves)? {
+        for group in &member.groups {
             regions.push(StoredRegion::of_selection(group)?);
         }
     }
