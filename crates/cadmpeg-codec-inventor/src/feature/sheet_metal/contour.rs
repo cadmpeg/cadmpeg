@@ -533,26 +533,24 @@ fn source_options(
 
 pub(in crate::feature) type Refusals = super::refusal::Refusals<PlateRefusal>;
 
-impl Refusals {
-    pub(in crate::feature) fn losses(
-        &self,
-        nodes: crate::feature::node::Nodes<'_>,
-    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        self.native_losses(nodes, |node, refusal| {
-            let attachment = match refusal {
-                PlateRefusal::EdgeAttached(count) => {
-                    format!("; decoded attachment selects {count} input edge(s)")
-                }
-                _ => String::new(),
-            };
-            crate::loss::InventorLossCode::FeatureSheetMetalContourFlangeRefused.note(format!(
-                "The legacy feature record of {} and its bend and corner stay native: the first refused contour-flange check is {}{}.",
-                node.id,
-                refusal.detail(),
-                attachment
-            ))
-        })
-    }
+pub(in crate::feature) fn losses(
+    refusals: &Refusals,
+    nodes: crate::feature::node::Nodes<'_>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    refusals.native_losses(nodes, |node, refusal| {
+        let attachment = match refusal {
+            PlateRefusal::EdgeAttached(count) => {
+                format!("; decoded attachment selects {count} input edge(s)")
+            }
+            _ => String::new(),
+        };
+        crate::loss::InventorLossCode::FeatureSheetMetalContourFlangeRefused.note(format!(
+            "The legacy feature record of {} and its bend and corner stay native: the first refused contour-flange check is {}{}.",
+            node.id,
+            refusal.detail(),
+            attachment
+        ))
+    })
 }
 
 pub(crate) fn is_child(flanges: &[Flange], source: &PmDcFeature) -> bool {

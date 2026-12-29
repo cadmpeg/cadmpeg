@@ -929,7 +929,7 @@ fn add_property_references(
             references.extend(definition.references());
         }
         PmDcFeaturePropertyKind::SheetMetal { definition } => {
-            references.extend(definition.references());
+            references.extend(definition.typed_references().into_iter().map(|(r, _)| r));
         }
         PmDcFeaturePropertyKind::References { items, .. } => {
             references.extend(items.references());

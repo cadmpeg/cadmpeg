@@ -454,7 +454,7 @@ fn parse_attachment_selections(
 }
 
 impl SheetMetalProperty {
-    fn typed_references(&self) -> Vec<(PmDcReference, [u8; 16])> {
+    pub(crate) fn typed_references(&self) -> Vec<(PmDcReference, [u8; 16])> {
         let param = PARAMETER_TYPE;
         let bool_ = super::BOOLEAN_TYPE;
         match self {

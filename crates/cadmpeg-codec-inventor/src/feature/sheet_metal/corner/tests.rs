@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::feature::sheet_metal::SheetMetalProperty;
 use crate::feature::PmDcFeaturePropertyKind as Kind;
 use crate::test_support::sheet_metal::{feature, list, property, reference};
 

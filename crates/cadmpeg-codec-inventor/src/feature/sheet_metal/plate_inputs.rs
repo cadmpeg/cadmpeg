@@ -187,10 +187,9 @@ mod tests {
                 interior: FinitePoint3::new(Point3::new(end_x * 0.5, 0.0, 0.0)).expect("mid"),
                 tangent: UnitVector3::X_AXIS,
             },
-            generator_mismatch: false,
-            owner_geometry_identical: false,
-            match_qualifier_assumed: false,
-            sweep_tail_assumed: false,
+            faces: None,
+            qualifier_assumed: false,
+            fitted: false,
         }
     }
 

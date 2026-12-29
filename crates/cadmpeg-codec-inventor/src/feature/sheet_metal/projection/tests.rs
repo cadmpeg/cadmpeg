@@ -88,7 +88,7 @@ fn plate_notes(
     nodes: &[Node],
     operations: &Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    refusals.losses(Nodes { nodes, operations })
+    losses(refusals, Nodes { nodes, operations })
 }
 
 fn nodes(items: &[HistoryItem<'_>]) -> Vec<Node> {

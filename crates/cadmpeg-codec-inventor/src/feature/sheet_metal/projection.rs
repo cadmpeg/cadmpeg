@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Separate attached-plate and bend history operations.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::{
     decode::{unique_index, DecodeContext},
@@ -25,8 +25,7 @@ use crate::feature::operation::{
 use crate::feature::result::FeatureResult;
 use crate::feature::{
     body_result, feature_result, length_reference, resolve_property, FeatureInventory, HistoryItem,
-    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    ProjectionIndex,
+    PmDcFeature, PmDcFeatureProperty, ProjectionIndex,
 };
 use crate::label::PmDcFeatureLabel;
 use crate::record_identity::records_by_id;
@@ -629,7 +628,8 @@ pub(in crate::feature) fn reject_unresolved_inputs(
         if complete {
             continue;
         }
-        refusals.record(
+        record_refusal(
+            refusals,
             item.operation(operations),
             &item.node,
             PlateRefusal::InputProducer,
@@ -686,56 +686,59 @@ fn historical_producers(
 
 pub(in crate::feature) type Refusals = super::refusal::Refusals<PlateRefusal>;
 
-impl Refusals {
-    fn record(&mut self, operation: Option<&Operation>, node: &Node, refusal: PlateRefusal) {
-        if let Some(Operation::AttachedPlate { .. }) = operation {
-            self.insert(node.record.clone(), refusal);
-        }
+fn record_refusal(
+    refusals: &mut Refusals,
+    operation: Option<&Operation>,
+    node: &Node,
+    refusal: PlateRefusal,
+) {
+    if let Some(Operation::AttachedPlate { .. }) = operation {
+        refusals.insert(node.record.clone(), refusal);
     }
+}
 
-    pub(in crate::feature) fn losses(
-        &self,
-        nodes: crate::feature::node::Nodes<'_>,
-    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        nodes
-            .nodes
-            .iter()
-            .filter_map(|node| {
-                let refusal = self.get(node.record.as_str())?;
-                if matches!(
-                    node.operation(nodes.operations),
-                    Some(Operation::WallWithUnreadAttachment { .. })
-                ) {
-                    return Some(
-                        crate::loss::InventorLossCode::FeatureSheetMetalWallAttachmentRefused.note(
-                            format!(
-                                "Projected {} as a wall with an unread attachment: the first refused attached-plate check is {}.",
-                                node.id,
-                                refusal.detail()
-                            ),
+pub(in crate::feature) fn losses(
+    refusals: &Refusals,
+    nodes: crate::feature::node::Nodes<'_>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    nodes
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let refusal = refusals.get(node.record.as_str())?;
+            if matches!(
+                node.operation(nodes.operations),
+                Some(Operation::WallWithUnreadAttachment { .. })
+            ) {
+                return Some(
+                    crate::loss::InventorLossCode::FeatureSheetMetalWallAttachmentRefused.note(
+                        format!(
+                            "Projected {} as a wall with an unread attachment: the first refused attached-plate check is {}.",
+                            node.id,
+                            refusal.detail()
                         ),
-                    );
-                }
-                node.native(nodes.operations)?;
-                if *refusal == PlateRefusal::AttachmentNotStored {
-                    return Some(
-                        crate::loss::InventorLossCode::FeatureSheetMetalPlateAttachmentNotStored
-                            .note(format!(
-                                "Retained {} as native: the plate stores no attachment selection.",
-                                node.id
-                            )),
-                    );
-                }
-                Some(
-                    crate::loss::InventorLossCode::FeatureSheetMetalPlateRefused.note(format!(
-                        "Retained {} as native: the first refused attached-plate check is {}.",
-                        node.id,
-                        refusal.detail()
-                    )),
-                )
-            })
-            .collect()
-    }
+                    ),
+                );
+            }
+            node.native(nodes.operations)?;
+            if *refusal == PlateRefusal::AttachmentNotStored {
+                return Some(
+                    crate::loss::InventorLossCode::FeatureSheetMetalPlateAttachmentNotStored
+                        .note(format!(
+                            "Retained {} as native: the plate stores no attachment selection.",
+                            node.id
+                        )),
+                );
+            }
+            Some(
+                crate::loss::InventorLossCode::FeatureSheetMetalPlateRefused.note(format!(
+                    "Retained {} as native: the first refused attached-plate check is {}.",
+                    node.id,
+                    refusal.detail()
+                )),
+            )
+        })
+        .collect()
 }
 
 fn generator_index(
@@ -818,7 +821,8 @@ pub(in crate::feature) fn reject_incomplete_pairs(
             _ => continue,
         };
         if !complete {
-            refusals.record(
+            record_refusal(
+                refusals,
                 item.operation(operations),
                 &item.node,
                 PlateRefusal::BendPair,

@@ -35,7 +35,7 @@ pub(crate) struct EdgeGeometry {
 }
 
 impl EdgeGeometry {
-    pub(super) fn same_as(&self, other: &Self) -> bool {
+    pub(in crate::feature) fn same_as(&self, other: &Self) -> bool {
         let near =
             |a: FinitePoint3, b: FinitePoint3| a.as_raw().distance(*b.as_raw()) <= EPS_POINT_MM;
         let (a, b) = (self.tangent.as_raw(), other.tangent.as_raw());

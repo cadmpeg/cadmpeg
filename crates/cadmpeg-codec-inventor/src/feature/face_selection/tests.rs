@@ -1069,7 +1069,7 @@ fn wrapped_subident_surface_and_face_are_recognized() {
     live_records.push(plane(3));
     let live_index = super::super::edge_selection::records_by_index(&live_records);
     let mut wrapped_surface_tokens = vec![Token::SubIdent("plane-surface".into())];
-    wrapped_surface_tokens.extend(plane(3).tokens);
+    wrapped_surface_tokens.extend(plane(3).tokens.iter().cloned());
     let wrapped_surface = record(3, "End-of-ASM-History-Section", wrapped_surface_tokens);
     let mut wrapped_records = live_records.clone();
     let last = wrapped_records.len() - 1;

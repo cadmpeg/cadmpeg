@@ -73,7 +73,7 @@ pub(crate) mod pattern;
 pub(crate) mod profile;
 pub(crate) mod result;
 use profile::ProfileMode;
-mod revolve;
+pub(crate) mod revolve;
 mod sheet_cut;
 pub(crate) mod sheet_metal;
 pub(crate) mod shell;
@@ -3201,10 +3201,9 @@ pub(crate) fn project(
             .into_iter()
             .chain(bend_part::retained_loss(bends_with_options))
             .collect(),
-        plate_losses: plate_refusals
-            .losses(read)
+        plate_losses: sheet_metal::projection::losses(&plate_refusals, read)
             .into_iter()
-            .chain(contour_refusals.losses(read))
+            .chain(sheet_metal::contour::losses(&contour_refusals, read))
             .chain(fold_refusals.losses(read))
             .chain(sheet_metal::face_losses(&face_refusals, read))
             .chain(sheet_metal::unexplained_losses(inventory, read, |id| {

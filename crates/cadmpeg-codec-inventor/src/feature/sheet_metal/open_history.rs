@@ -32,7 +32,12 @@ impl<'h, 'a> OpenHistory<'h, 'a> {
         oldest: u32,
         work_limit: usize,
         mut select_state: impl FnMut(u32, &WorkBudget) -> Result<Option<T>, Cut>,
-        mut on_state: impl FnMut(StateRef, &HashMap<i64, i64>, &mut HashMap<EdgeKey, SelectedEdge>, T),
+        mut on_state: impl FnMut(
+            StateRef,
+            &std::collections::BTreeMap<i64, i64>,
+            &mut HashMap<EdgeKey, SelectedEdge>,
+            T,
+        ),
     ) -> Result<Option<Walked>, CodecError> {
         let Some(stream) = self.chain.stream() else {
             return Ok(None);
