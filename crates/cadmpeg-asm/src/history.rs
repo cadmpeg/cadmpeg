@@ -627,18 +627,8 @@ impl SlotVersions {
     /// Undo `state`'s bulletin-board changes on this version map without
     /// archived-id validation.
     pub fn apply_undo(&mut self, state: &DeltaStateView<'_>) {
-        for change in &state.changes {
-            match *change {
-                EntityChange::Update { old, new } => {
-                    self.insert(new, old);
-                }
-                EntityChange::Insert { new } => {
-                    self.remove(new);
-                }
-                EntityChange::Delete { old } => {
-                    self.insert(old, old);
-                }
-            }
+        for &change in &state.changes {
+            undo_change(self, change, None);
         }
     }
 }
@@ -746,23 +736,33 @@ impl<'a> ArchivedIds<'a> {
     }
 
     fn rewind(&self, versions: &mut impl VersionMap, changes: &[EntityChange]) -> bool {
-        changes.iter().all(|&change| match change {
-            EntityChange::Update { old, new } => {
-                let undone = versions.contains_slot(new) && self.contains(old);
-                if undone {
-                    versions.set_slot(new, old);
-                }
-                undone
+        changes
+            .iter()
+            .all(|&change| undo_change(versions, change, Some(self)))
+    }
+}
+
+fn undo_change(
+    versions: &mut impl VersionMap,
+    change: EntityChange,
+    archived: Option<&ArchivedIds<'_>>,
+) -> bool {
+    match change {
+        EntityChange::Update { old, new } => {
+            let ok = archived.is_none_or(|a| versions.contains_slot(new) && a.contains(old));
+            if ok {
+                versions.set_slot(new, old);
             }
-            EntityChange::Insert { new } => versions.remove_slot(new),
-            EntityChange::Delete { old } => {
-                let undone = !versions.contains_slot(old) && self.contains(old);
-                if undone {
-                    versions.set_slot(old, old);
-                }
-                undone
+            ok
+        }
+        EntityChange::Insert { new } => versions.remove_slot(new),
+        EntityChange::Delete { old } => {
+            let ok = archived.is_none_or(|a| !versions.contains_slot(old) && a.contains(old));
+            if ok {
+                versions.set_slot(old, old);
             }
-        })
+            ok
+        }
     }
 }
 
@@ -865,8 +865,9 @@ fn frame_archived(
 
 /// The span of the solved records of a stream.
 pub(crate) fn active_span(bytes: &[u8]) -> Option<std::ops::Range<usize>> {
-    let start = crate::asm_header::record_stream_start(bytes)?;
-    Some(start..crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len()))
+    let header = crate::kernel_header::BinaryHeader::parse(bytes)?;
+    let start = header.record_stream_start(bytes)?;
+    Some(start..header.solved_record_limit(bytes).unwrap_or(bytes.len()))
 }
 
 /// Whether a solved span of `framed` records holds the `active` ones of the
@@ -1218,8 +1219,44 @@ pub const DELTA_STATE_MARKER: &[u8] = b"\x11\x0d\x0bdelta_state";
 const HEADER_TAGS: [u8; 8] = [0x04, 0x04, 0x04, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c];
 
 /// Byte offsets of every `delta_state` marker of a history stream, in stream order.
-pub fn delta_state_offsets(bytes: &[u8]) -> Vec<usize> {
-    cadmpeg_core::bytes::find_iter(bytes, DELTA_STATE_MARKER).collect()
+///
+/// Walks SAB tokens from a token boundary so marker bytes inside a string or
+/// numeric payload cannot forge a state offset.
+pub fn delta_state_offsets(bytes: &[u8], width: RefWidth) -> Vec<usize> {
+    let mut pos = 0usize;
+    if bytes.first() == Some(&0)
+        && crate::kernel_header::BinaryHeader::parse(bytes).is_none()
+        && crate::sab::lex(bytes, 0, width).is_err()
+    {
+        pos = bytes
+            .iter()
+            .position(|&byte| byte != 0)
+            .unwrap_or(bytes.len());
+    }
+    if let Some(header) = crate::kernel_header::BinaryHeader::parse(&bytes[pos..]) {
+        if header.width == width {
+            let Some(start) = header.record_stream_start(&bytes[pos..]) else {
+                return Vec::new();
+            };
+            pos += start;
+        }
+    }
+    let mut offsets = Vec::new();
+    // discarded-value: keep offsets collected before a lex error
+    let _ = crate::sab::walk_record_headers(bytes, pos, width, false, |_, prev_term, chain| {
+        if chain == [b"delta_state".as_slice()] {
+            if let Some(term_pos) = prev_term {
+                if bytes
+                    .get(term_pos..)
+                    .is_some_and(|tail| tail.starts_with(DELTA_STATE_MARKER))
+                {
+                    offsets.push(term_pos);
+                }
+            }
+        }
+        false
+    });
+    offsets
 }
 
 /// Fixed integer header of one `delta_state` record.
@@ -1504,7 +1541,7 @@ fn frame_history_chain_inner(
     width: RefWidth,
     mut preframed: Option<&mut PreframedRecords>,
 ) -> Result<ChainFraming, CodecError> {
-    let offsets = delta_state_offsets(bytes);
+    let offsets = delta_state_offsets(bytes, width);
     let Some(&start) = offsets.first() else {
         return Ok(ChainFraming::Absent);
     };

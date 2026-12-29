@@ -79,6 +79,8 @@ pub(super) struct Out {
     surface_words: Vec<FeatureId>,
     /// The offsets of faces whose side rests on their reversal flag.
     offset_sides: Vec<FeatureId>,
+    /// The shells taken to have their walls inside.
+    shell_sides: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
     /// The drafts whose object names parting edges and no face.
     draft_edges: Vec<FeatureId>,
@@ -447,6 +449,16 @@ impl Out {
             )),
             );
         }
+        if !self.shell_sides.is_empty() {
+            let features = self.shell_sides.iter();
+            notes.push(SldprtLossCode::DesignShellSideAssumed.note(format!(
+                "{} shells have zero bytes after their thickness and are taken to have their \
+                 walls inside the body, as the stored solids of such shells show; no field that \
+                 states the side is known: {}",
+                self.shell_sides.len(),
+                NamedCount::of(features)
+            )));
+        }
         if !self.offset_sides.is_empty() {
             let features = self.offset_sides.iter();
             notes.push(SldprtLossCode::DesignOffsetSideAssumed.note(format!(
@@ -461,7 +473,7 @@ impl Out {
             let features = self.surface_words.iter();
             notes.push(SldprtLossCode::DesignSurfaceWordsAssumed.note(format!(
                 "the closing words of a surface feature are read as its solid, its merge or its \
-                 closed gap, and the boxes of a trim as the pieces that it \
+                 closed gap, the flag of a cut by a surface as the side that it keeps, and the boxes of a trim as the pieces that it \
                  keeps, because the features that follow agree with this reading; {} features \
                  rest on it: {}",
                 self.surface_words.len(),

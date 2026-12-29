@@ -317,3 +317,45 @@ fn entity_version_walker_and_slot_versions_match_walk_and_handle_edge_slots() {
         assert!(!walker.finish());
     }
 }
+
+/// A string payload that holds the `delta_state` marker bytes is not a state.
+/// `frame_history_chain` keeps the real state (`asm.md` §3, history partition).
+#[test]
+fn a_string_token_holding_the_delta_state_marker_stays_framed() {
+    let width = RefWidth::Eight;
+    let mut bytes = Vec::new();
+    crate::test_support::carrier::put_name(&mut bytes, "face");
+    let marker = DELTA_STATE_MARKER;
+    bytes.push(0x07);
+    bytes.push(u8::try_from(marker.len()).unwrap());
+    bytes.extend_from_slice(marker);
+    bytes.push(0x11);
+    bytes.extend(delta_state(width, [10, 1, 0, -1, -1, 0, -1, -1], &[]));
+    let ChainFraming::Framed(chain) = frame_chain(&bytes, width).expect("no operation error")
+    else {
+        panic!("a string token holding the delta_state marker leaves the chain framed");
+    };
+    assert_eq!(chain.states.len(), 1);
+    assert_eq!(chain.states[0].header.state_id, 10);
+}
+
+#[test]
+fn active_span_frames_acis_binary_headers_at_history_boundary() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"ACIS BinaryFile");
+    bytes.extend_from_slice(&700_u32.to_le_bytes());
+    bytes.resize(crate::layout::acisheader_binaryfile4::LEN, 0);
+    bytes[crate::layout::acisheader_binaryfile4::FLAGS] |= 1;
+    for _ in 0..3 {
+        bytes.extend_from_slice(&[0x07, 0]);
+    }
+    for _ in 0..3 {
+        crate::test_support::carrier::put_double(&mut bytes, 1.0);
+    }
+    let start = bytes.len();
+    crate::test_support::carrier::put_plain(&mut bytes, RefWidth::Four, "point", &[]);
+    let end = bytes.len();
+    crate::test_support::carrier::put_name(&mut bytes, "Begin-of-ACIS-History-Data");
+    bytes.push(0x11);
+    assert_eq!(active_span(&bytes), Some(start..end));
+}

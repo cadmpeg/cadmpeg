@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::carriers::StreamCarriers;
-use cadmpeg_asm::brep::inspect_with_source_carriers;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
+use cadmpeg_asm::brep::{inspect, DecodeOptions, SubtypeSource};
 use cadmpeg_asm::history::content::{payload, same_content};
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
@@ -143,12 +143,6 @@ pub(crate) enum Open {
     Kind,
     Edge,
     Rule,
-}
-
-impl Outcome {
-    pub(crate) fn not_closed(&self) -> usize {
-        self.open.iter().sum()
-    }
 }
 
 fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
@@ -320,14 +314,16 @@ pub(crate) fn build(
             let budget = if priority { &head_work } else { &extra_work };
             let (state, candidates) = if budget.charge_by(work_units(versions.len())) {
                 match with_state_table(ctx, source.archive, versions, |state_ctx, table| {
-                    let decoded = inspect_with_source_carriers(
+                    let decoded = inspect(
                         state_ctx,
                         table,
-                        bytes,
-                        Some(&header.metadata),
-                        &carriers,
-                        &stream,
-                        cadmpeg_asm::asm_format!("inventor"),
+                        DecodeOptions {
+                            header: Some(&header.metadata),
+                            source_bytes: Some(bytes),
+                            subtypes: SubtypeSource::Carriers(&carriers),
+                            stream: &stream,
+                            format: cadmpeg_asm::asm_format!("inventor"),
+                        },
                     );
                     carriers.end_table();
                     let mut brep = decoded?;

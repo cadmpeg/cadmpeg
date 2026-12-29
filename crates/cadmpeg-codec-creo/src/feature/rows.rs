@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::{contains, find_from, find_in};
-use cadmpeg_core::decode::{bounded_len, index_from_u32};
+use cadmpeg_core::decode::bounded_len;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -813,17 +813,55 @@ fn positional_datum_geometry_table_at(
                 .then_some(())?;
             cursor = after_class + 1;
         }
-        let (entry_id, after_id) = psb::reference_id(body, cursor).ok()?;
+        let (entry_id, after_id) = psb::wide_reference_id(body, cursor)?;
         entry_ids.push(entry_id);
-        cursor = after_id;
-        if body.get(cursor) == Some(&0xf6) {
-            cursor += 1;
-        } else {
-            let (_, after_dimension) = psb::reference_id(body, cursor).ok()?;
-            cursor = after_dimension;
-        }
+        cursor = after_datum_dimension(body, after_id)?;
     }
     Some(Ok((count, entry_ids)))
+}
+
+/// The offset after the dimension identifier of a datum entry; `f6` is null.
+fn after_datum_dimension(body: &[u8], cursor: usize) -> Option<usize> {
+    if body.get(cursor) == Some(&0xf6) {
+        cursor.checked_add(1)
+    } else {
+        psb::reference_id(body, cursor).ok().map(|(_, next)| next)
+    }
+}
+
+/// The datum identifiers of a named `dtm_id_tab`. The first entry has names.
+/// Each later entry has names or the form of a positional table.
+fn named_datum_entries(
+    body: &[u8],
+    mut cursor: usize,
+    count: u32,
+    entity_class: u32,
+) -> Option<Vec<u32>> {
+    const DATUM: &[u8] = b"\xe0\x01dtm_id\0";
+    const DIMENSION: &[u8] = b"\xe0\x01dim_id\0";
+    let mut entries = Vec::new();
+    for index in 0..count {
+        let rest = body.get(cursor..)?;
+        if rest.starts_with(DATUM) {
+            let (entry, next) = psb::wide_reference_id(body, cursor.checked_add(DATUM.len())?)?;
+            entries.push(entry);
+            cursor = next;
+            if body.get(cursor..)?.starts_with(DIMENSION) {
+                cursor = after_datum_dimension(body, cursor.checked_add(DIMENSION.len())?)?;
+            }
+        } else {
+            (index > 0
+                && matches!(rest.first(), Some(0xf1 | 0xf2))
+                && rest.get(1) == Some(&psb::token::ENTITY_REF))
+            .then_some(())?;
+            let (class, after_class) = psb::reference_id(body, cursor.checked_add(2)?).ok()?;
+            (class == entity_class && body.get(after_class) == Some(&0xe2)).then_some(())?;
+            let (entry, next) = psb::wide_reference_id(body, after_class.checked_add(1)?)?;
+            entries.push(entry);
+            cursor = after_datum_dimension(body, next)?;
+        }
+    }
+    Some(entries)
 }
 
 fn geometry_table_at(
@@ -849,22 +887,7 @@ fn geometry_table_at(
         after_class += 1;
     }
     if let FeatureGeometryTableKind::DatumIds(ids) = &mut kind {
-        let mut entries = Vec::new();
-        let mut entry_cursor = after_class;
-        for _ in 0..count {
-            const ENTRY: &[u8] = b"\xe0\x01dtm_id\0";
-            if body.get(entry_cursor..entry_cursor + ENTRY.len()) != Some(ENTRY) {
-                entries.clear();
-                break;
-            }
-            let Some((entry, next)) = psb::compact_int(body, entry_cursor + ENTRY.len()) else {
-                entries.clear();
-                break;
-            };
-            entries.push(entry);
-            entry_cursor = next;
-        }
-        *ids = (entries.len() == index_from_u32(count)).then_some(entries);
+        *ids = named_datum_entries(body, after_class, count, entity_class);
     }
     Some(Ok((count, entity_class, kind)))
 }
@@ -1616,10 +1639,28 @@ struct ParsedLoopHistoryEntry {
     pub(super) end_offset: usize,
 }
 
-fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(f64, usize)> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum RevolutionAngle {
+    OneSided(f64),
+    Symmetric(f64),
+}
+
+impl RevolutionAngle {
+    pub(crate) fn degrees(self) -> f64 {
+        match self {
+            Self::OneSided(degrees) | Self::Symmetric(degrees) => degrees,
+        }
+    }
+}
+
+fn to_angle_degrees(
+    row: &FeatureRow,
+    dimensions: &[ModelDimension],
+) -> Option<(RevolutionAngle, usize)> {
     const PARAMETER_CHOICE_PREFIX: &[u8] = &[0x83, 0xdf, 0xf6, 0xe3];
     const INACTIVE_BLEND_AND_DEPTH: &[u8] = &[0x00, 0x00];
     const TO_ANGLE_MODE: &[u8] = &[0xea, 0x44, 0x00, 0x00];
+    const SYMMETRIC_MODE: &[u8] = &[0xeb, 0x20, 0x04, 0x00, 0x00];
     if !matches!(
         row.root_schema_class,
         Some(SchemaClass::Cut | SchemaClass::Protrusion)
@@ -1636,19 +1677,37 @@ fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(
     )?
     .checked_add(PARAMETER_CHOICE_PREFIX.len())?;
     let angle_start = choice_start.checked_add(INACTIVE_BLEND_AND_DEPTH.len())?;
-    let angle_end = angle_start.checked_add(TO_ANGLE_MODE.len())?;
-    if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH)
-        || row.body.get(angle_start..angle_end) != Some(TO_ANGLE_MODE)
-    {
+    if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH) {
         return None;
     }
+    let symmetric = if row
+        .body
+        .get(angle_start..angle_start.checked_add(TO_ANGLE_MODE.len())?)
+        == Some(TO_ANGLE_MODE)
+    {
+        false
+    } else if row
+        .body
+        .get(angle_start..angle_start.checked_add(SYMMETRIC_MODE.len())?)
+        == Some(SYMMETRIC_MODE)
+    {
+        true
+    } else {
+        return None;
+    };
     let mut angles = dimensions.iter().filter(|dimension| {
         dimension.feature_id == Some(row.feature_id) && dimension.dim_type == ANGULAR_DIMENSION_TYPE
     });
     let (Some(angle), None) = (angles.next(), angles.next()) else {
         return None;
     };
-    Some((angle.value?, row.body_offset.checked_add(angle_start)?))
+    let value = angle.value?;
+    let angle = if symmetric {
+        RevolutionAngle::Symmetric(value)
+    } else {
+        RevolutionAngle::OneSided(value)
+    };
+    Some((angle, row.body_offset.checked_add(angle_start)?))
 }
 
 const FULL_TURN_DEGREES: f64 = 360.0;
@@ -1659,7 +1718,8 @@ pub(crate) fn revolution_extents(
 ) -> Vec<FeatureRevolutionExtent> {
     let mut result = Vec::new();
     for row in rows {
-        let Some((degrees, offset)) = to_angle_degrees(row, dimensions) else {
+        let Some((RevolutionAngle::OneSided(degrees), offset)) = to_angle_degrees(row, dimensions)
+        else {
             continue;
         };
         if degrees != FULL_TURN_DEGREES {
@@ -1674,18 +1734,18 @@ pub(crate) fn revolution_extents(
     result
 }
 
-pub(crate) fn partial_revolution_degrees(
+pub(crate) fn partial_revolution_angle(
     rows: &[FeatureRow],
     dimensions: &[ModelDimension],
     feature_id: u32,
-) -> Option<f64> {
+) -> Option<RevolutionAngle> {
     let angles = rows
         .iter()
         .filter(|row| row.feature_id == feature_id)
-        .map(|row| to_angle_degrees(row, dimensions).map(|(degrees, _)| degrees));
+        .map(|row| to_angle_degrees(row, dimensions).map(|(angle, _)| angle));
     crate::uniqueness::all_equal(angles)
         .flatten()
-        .filter(|angle| *angle > 0.0 && *angle < FULL_TURN_DEGREES)
+        .filter(|angle| angle.degrees() > 0.0 && angle.degrees() < FULL_TURN_DEGREES)
 }
 
 #[cfg(test)]

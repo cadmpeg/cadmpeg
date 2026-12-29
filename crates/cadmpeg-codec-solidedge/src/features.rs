@@ -1229,6 +1229,42 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     ir.separate_unproduced_bodies();
 }
 
+fn charge_assembly_copy_reading(ir: &CadIr, losses: &mut Vec<LossNote>) {
+    for feature in &ir.design.features {
+        let FeatureOperation::MirrorComponents(mirror) = &feature.definition.operation else {
+            continue;
+        };
+        if mirror
+            .source_settings
+            .contains_key(&cadmpeg_ir::codec_name!(
+                "solidedge:inferred-result-objects"
+            ))
+        {
+            losses.push(SolidEdgeLossCode::AssemblyCopyAssumed.note(format!(
+                "assembly mirror {} infers the reversal of a result from the seed and result placements, because its external reference does not read",
+                feature.id,
+            )));
+        }
+        if mirror
+            .source_settings
+            .contains_key(&cadmpeg_ir::codec_name!(
+                "solidedge:unstated-pivot-result-objects"
+            ))
+            || mirror
+                .source_settings
+                .contains_key(&cadmpeg_ir::codec_name!("solidedge:native-seed-objects"))
+            || mirror
+                .source_settings
+                .contains_key(&cadmpeg_ir::codec_name!("solidedge:native-result-objects"))
+        {
+            losses.push(SolidEdgeLossCode::AssemblyCopyOperandsPending.note(format!(
+                "assembly mirror {} leaves a reversal pivot, linked seed identifiers or unread results native",
+                feature.id,
+            )));
+        }
+    }
+}
+
 fn assembly_copies(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1460,6 +1496,7 @@ pub(crate) fn project<'a>(
     losses: &mut Vec<LossNote>,
 ) -> Result<crate::face_names::ProducerLinks, CodecError> {
     let (cluster, types) = psm;
+    charge_assembly_copy_reading(ir, losses);
     if types.finite_relations() > 0 {
         losses.push(SolidEdgeLossCode::FeatureTypeRelationUnread.note(format!(
             "{} type declaration(s) store a finite relation word; the class relationship it \
@@ -1661,6 +1698,19 @@ pub(crate) fn project<'a>(
     if targets_at_end {
         let records = crate::body_records::body_records(cluster, types).unwrap_or_default();
         part_copy::state_bodies(&listed, &records, &stored.keys, ir, losses);
+        let constructions = crate::body_records::recorded_bodies(
+            cluster,
+            types,
+            crate::body_records::KIND_CONSTRUCTION,
+        )
+        .unwrap_or_default();
+        crate::construction_features::state_result_bodies(
+            &listed,
+            &constructions,
+            &stored.keys,
+            ir,
+            losses,
+        );
         let one_design_body = match design_entries {
             DesignEntries::Sole => true,
             DesignEntries::Absent => stored.sole,

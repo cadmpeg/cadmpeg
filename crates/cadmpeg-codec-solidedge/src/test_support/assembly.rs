@@ -1133,3 +1133,32 @@ pub(crate) fn plane_pick_bytes(point: [f64; 3], normal: [f64; 3]) -> Vec<u8> {
     }
     bytes
 }
+
+impl OccurrenceSpec {
+    pub(crate) fn copy_external_body(
+        &self,
+        flags: u32,
+        kind: u32,
+        point_m: [f64; 3],
+        normal: [f64; 3],
+    ) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 251];
+        bytes[56..60].copy_from_slice(&flags.to_le_bytes());
+        for (index, value) in self.rotation.into_iter().enumerate() {
+            bytes[68 + index * 8..76 + index * 8].copy_from_slice(&value.to_le_bytes());
+        }
+        for (index, value) in self.translation.into_iter().enumerate() {
+            bytes[140 + index * 8..148 + index * 8].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[164..172].copy_from_slice(&1.0_f64.to_le_bytes());
+        bytes[172] = 1;
+        bytes[175..179].copy_from_slice(&kind.to_le_bytes());
+        for (index, value) in point_m.into_iter().enumerate() {
+            bytes[179 + index * 8..187 + index * 8].copy_from_slice(&value.to_le_bytes());
+        }
+        for (index, value) in normal.into_iter().enumerate() {
+            bytes[203 + index * 8..211 + index * 8].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[8..].to_vec()
+    }
+}
