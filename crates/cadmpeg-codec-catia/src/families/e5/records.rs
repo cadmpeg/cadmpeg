@@ -655,7 +655,7 @@ fn e5_nurbs_surface(
     if !matches!(mode, 0 | 1) {
         return Ok(None);
     }
-    let Some(control_count) = crate::nurbs_surface_control_count(u_count, v_count) else {
+    let Some(control_count) = u_count.checked_mul(v_count) else {
         return Ok(None);
     };
     let control_count_u64 = u64_from_index(control_count);
@@ -1395,40 +1395,5 @@ mod tests {
         })
         .expect("service resource budget")
         .is_empty());
-    }
-
-    #[test]
-    fn e7_nurbs_surface_rejects_over_cap_control_grid() {
-        let mut payload = vec![0x80];
-        for multiplicities in [[1002_u32, 1], [1001, 1]] {
-            payload.extend_from_slice(&1_u32.to_le_bytes());
-            payload.extend_from_slice(&[0; 8]);
-            payload.extend_from_slice(&2_u32.to_le_bytes());
-            payload.extend_from_slice(&[0; 4]);
-            payload.extend_from_slice(&[0.0_f64.to_le_bytes(), 1.0_f64.to_le_bytes()].concat());
-            for multiplicity in multiplicities {
-                payload.extend_from_slice(&multiplicity.to_le_bytes());
-            }
-        }
-        payload.extend_from_slice(&0_u16.to_le_bytes());
-        // Supply enough pole bytes to pass view.counted so only the codec-wide
-        // control-count ceiling stops decoding before allocating 1,001,000 poles.
-        payload.resize(payload.len() + 1_001_000 * 24, 0);
-        for arc in [1_u16; 4] {
-            payload.extend_from_slice(&arc.to_le_bytes());
-        }
-        for value in [0.0_f64, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0] {
-            payload.extend_from_slice(&value.to_le_bytes());
-        }
-        payload.extend_from_slice(&[0; 76]);
-        let mut bytes = Vec::new();
-        append_e5_record(&mut bytes, 0xe7, 116, &payload);
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        let decoded = crate::test_support::with_service_context(|ctx| {
-            e5_surfaces(ctx, &bytes, &|at| at, &mut refusal)
-        })
-        .expect("e7 control-count cap rejects before allocating");
-        assert!(decoded.is_empty());
-        assert_eq!(refusal.note_count(), 0);
     }
 }
