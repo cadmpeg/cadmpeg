@@ -23,7 +23,6 @@ use cadmpeg_ir::numeric::planar::{
     line_crossing, same_circle,
 };
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::PositiveLength;
 
 use super::{distance, polar, LoopCurve, LoopRegion, ProfileIndex, EPS_PROFILE_WIRE_POINT_MM};
 use crate::sketch::read::{CurveUse, ReadEntity, ReadSketch};
@@ -234,7 +233,7 @@ impl ProfileIndex<'_> {
                     let (le, re) = (ends_of(&a), ends_of(&b));
                     let mut work = MAX_PAIR_EVALS;
                     a.crossings(None, &b, None, EPS_PROFILE_WIRE_POINT_MM, &mut work)
-                        .is_none_or(|pts| pts.into_iter().any(|(_, _, p)| !shared_end(le, re, p)))
+                        .is_none_or(|pts| pts.into_iter().any(|p| !shared_end(le, re, p)))
                 }
             },
             split_curves_meet,
@@ -497,7 +496,6 @@ pub(super) fn curves_meet(left: LoopCurve, right: LoopCurve) -> bool {
                 );
             }
         }
-        _ => {}
     }
     candidates
         .into_iter()
