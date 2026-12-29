@@ -106,6 +106,9 @@ type NurbsSeedEntry = (
     Option<[usize; 2]>,
 );
 
+/// The side and the index of a member, and the sign of its normal that the ball lies on.
+type MemberSideEntry = ((usize, usize), Option<f64>);
+
 type SavedNurbsSeed = (usize, usize, cadmpeg_ir::math::Point2, Option<[usize; 2]>);
 
 pub(crate) struct BlendGeometry<'a, 'ctx> {
@@ -121,6 +124,7 @@ pub(crate) struct BlendGeometry<'a, 'ctx> {
     nurbs_seeds: RefCell<Vec<NurbsSeedEntry>>,
     exact_spines: RefCell<Vec<ExactSpineEntry>>,
     exact_tracks: RefCell<Vec<ExactTrackEntry>>,
+    member_sides: RefCell<Vec<MemberSideEntry>>,
     solved_spines: &'a SolvedSpines,
     /// The samples of a spine without a closed form, once a point is inverted.
     /// `None` inside where the spine has no samples.
@@ -349,6 +353,12 @@ impl SolvedSpine {
             for (_, track) in &state.exact_tracks {
                 bytes = bytes.checked_add(exact_spine_bytes(track.as_deref())?)?;
             }
+            bytes = bytes.checked_add(u64_from_index(
+                state
+                    .member_sides
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<MemberSideEntry>())?,
+            ))?;
         }
         Some(bytes)
     }
@@ -387,6 +397,7 @@ struct BlendState {
     nurbs_seeds: Vec<SavedNurbsSeed>,
     exact_spines: Vec<ExactSpineEntry>,
     exact_tracks: Vec<ExactTrackEntry>,
+    member_sides: Vec<MemberSideEntry>,
     failure: Option<FitFailure>,
     foot_miss: Option<usize>,
 }
@@ -412,6 +423,7 @@ impl BlendState {
             nurbs_seeds,
             exact_spines: blend.exact_spines.borrow().clone(),
             exact_tracks: blend.exact_tracks.borrow().clone(),
+            member_sides: blend.member_sides.borrow().clone(),
             failure: blend.failure.get(),
             foot_miss: blend.foot_miss.get(),
         })
@@ -440,6 +452,10 @@ impl BlendState {
             .exact_tracks
             .borrow_mut()
             .clone_from(&self.exact_tracks);
+        blend
+            .member_sides
+            .borrow_mut()
+            .clone_from(&self.member_sides);
         blend.failure.set(self.failure);
         blend.foot_miss.set(self.foot_miss);
     }
@@ -839,6 +855,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             nurbs_seeds,
             exact_spines,
             exact_tracks,
+            // They follow from the spine and the sides, which the key holds.
+            member_sides: _,
             solved_spines: _,
             spine_samples: _,
             polyline: _,
@@ -927,6 +945,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             nurbs_seeds: RefCell::new(Vec::new()),
             exact_spines: RefCell::new(Vec::new()),
             exact_tracks: RefCell::new(Vec::new()),
+            member_sides: RefCell::new(Vec::new()),
             solved_spines,
             spine_samples: OnceCell::new(),
             polyline: SpinePolyline::of(spine),
@@ -1952,7 +1971,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if let Some((_, spine)) = self.exact_spines.borrow().iter().find(|(k, _)| *k == key) {
             return spine.clone();
         }
-        let solved = self.shared_spine(nurbs, self.candidates(members)?);
+        let sides = self.candidates(members)?;
+        for (slot, member) in sides.into_iter().enumerate() {
+            self.member_side(slot, member);
+        }
+        let solved = self.shared_spine(nurbs, sides);
         self.exact_spines.borrow_mut().push((key, solved.clone()));
         solved
     }
@@ -2309,6 +2332,47 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         Some(())
     }
 
+    /// The sign of the normal of the surface `member` that the ball lies on, read
+    /// at the points of a polyline spine, which are stored centers. A chord between
+    /// them can run past the surface to its other side.
+    fn member_side(&self, slot: usize, member: &Side<'a, 'ctx>) -> Option<f64> {
+        let polyline = self.polyline.as_ref()?;
+        if !matches!(member, Side::Surface(_) | Side::Offset { .. }) {
+            return None;
+        }
+        let index = self.sides[slot]
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, member))?;
+        let key = (slot, index);
+        if let Some((_, side)) = self
+            .member_sides
+            .borrow()
+            .iter()
+            .find(|(known, _)| *known == key)
+        {
+            return *side;
+        }
+        let seeds = self.nurbs_seeds.take();
+        let mut side = None;
+        let mut turns = false;
+        for &center in &polyline.points {
+            let Some((foot, normal)) = self.side_normal(member, center) else {
+                continue;
+            };
+            let gap = center.vector_from(foot);
+            if (gap.norm() - self.radius).abs() > self.radius / 4.0 {
+                continue;
+            }
+            let at = normal_side(gap, normal);
+            turns |= side.is_some_and(|known: f64| known != at);
+            side = Some(at);
+        }
+        self.nurbs_seeds.replace(seeds);
+        let side = side.filter(|_| !turns);
+        self.member_sides.borrow_mut().push((key, side));
+        side
+    }
+
     #[cfg(test)]
     fn solve_center(&self, s: f64, members: [&Side<'a, 'ctx>; 2]) -> Option<Point3> {
         let hoisted_feet = [
@@ -2344,6 +2408,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if solves > MAX_CENTER_SOLVES {
             return None;
         }
+        let stored_sides = [0, 1].map(|slot| self.member_side(slot, members[slot]));
         let mut current = self.spine_point(s)?;
         let mut last_step = f64::INFINITY;
         for _ in 0..MAX_CENTER_STEPS {
@@ -2360,11 +2425,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     self.foot_miss.set(Some(slot));
                     return None;
                 };
-                let side = if current.vector_from(foot).dot(normal) < 0.0 {
-                    -1.0
-                } else {
-                    1.0
-                };
+                let side = stored_sides[slot]
+                    .unwrap_or_else(|| normal_side(current.vector_from(foot), normal));
                 let offset = Point3::new(
                     foot.x + normal.x * side * self.radius,
                     foot.y + normal.y * side * self.radius,
@@ -2525,6 +2587,15 @@ fn hermite_patch(start: &Node, end: &Node) -> BlendPatch {
     BlendPatch {
         range: [start.0, end.0],
         poles: [start.1, ahead, behind, end.1],
+    }
+}
+
+/// The sign of `normal` that `gap`, from a foot to a ball center, runs along.
+fn normal_side(gap: cadmpeg_ir::math::Vector3, normal: cadmpeg_ir::math::Vector3) -> f64 {
+    if gap.dot(normal) < 0.0 {
+        -1.0
+    } else {
+        1.0
     }
 }
 
@@ -3201,6 +3272,43 @@ mod tests {
         let fitted = geometry.fit(ends(&vertices)).unwrap();
         assert_eq!(fitted.surface.pole_grid(), prior.surface.pole_grid());
         assert_eq!(fitted.surface.u_knots(), prior.surface.u_knots());
+    }
+
+    #[test]
+    fn a_ball_stays_on_its_side_of_a_wall_that_a_spine_chord_crosses() {
+        let floor = floor_plane();
+        let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        ));
+        let (sin, cos) = std::f64::consts::FRAC_PI_6.sin_cos();
+        // The middle of the chord lies inside the cylinder, the ball outside it.
+        assert!(11.0 * cos < 10.0);
+        let spine = polyline(
+            &[0.0, 1.0],
+            &[
+                Point3::new(11.0 * cos, -11.0 * sin, 1.0),
+                Point3::new(11.0 * cos, 11.0 * sin, 1.0),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+            1.0,
+            &solved_spines,
+        );
+        let center = geometry.center(0.5).unwrap();
+        assert!(center.distance(Point3::new(11.0, 0.0, 1.0)) < 1.0e-9);
     }
 
     #[test]
