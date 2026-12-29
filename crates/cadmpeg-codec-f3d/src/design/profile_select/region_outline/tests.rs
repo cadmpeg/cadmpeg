@@ -168,6 +168,23 @@ fn full_circle_split_across_zero_normalizes_to_zero_tau() {
         &shifted_fwd,
         std::slice::from_ref(&circle)
     ));
+    // Shift the interior seam by 1 ULP so `joined` leaves two pieces and `outline`
+    // enters the `wrapped` branch before normalizing to `[0, TAU]`.
+    let seam_hi = f64::from_bits(5.0_f64.to_bits() + 1);
+    let wrapped_fwd = [region(vec![
+        edge("arc", [seam_hi, 0.3 + TAU], false),
+        edge("arc", [0.3, 5.0], false),
+    ])];
+    assert!(boundaries_agree(
+        &wrapped_fwd,
+        &zero_tau,
+        std::slice::from_ref(&circle)
+    ));
+    assert!(boundaries_agree(
+        &wrapped_fwd,
+        &shifted_fwd,
+        std::slice::from_ref(&circle)
+    ));
     let split_desc = [region(vec![
         edge("arc", [0.3 + TAU, 5.0], false),
         edge("arc", [5.0, 0.3], false),
@@ -181,6 +198,20 @@ fn full_circle_split_across_zero_normalizes_to_zero_tau() {
     ));
     assert!(boundaries_agree(
         &split_desc,
+        &shifted_desc,
+        std::slice::from_ref(&circle)
+    ));
+    let wrapped_desc = [region(vec![
+        edge("arc", [0.3 + TAU, seam_hi], false),
+        edge("arc", [5.0, 0.3], false),
+    ])];
+    assert!(boundaries_agree(
+        &wrapped_desc,
+        &tau_zero,
+        std::slice::from_ref(&circle)
+    ));
+    assert!(boundaries_agree(
+        &wrapped_desc,
         &shifted_desc,
         std::slice::from_ref(&circle)
     ));
