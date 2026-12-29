@@ -1945,11 +1945,6 @@ fn prepare_write(
                 .or_default()
                 .push(surface.id.as_str());
         }
-        if let Some(owner) = owner {
-            if owner.body.name.as_deref() != name {
-                cut_names.push(identity.to_owned());
-            }
-        }
         if written.form == subd::CageForm::ControlMesh {
             cage_losses.control_meshes.push(named);
             continue;
