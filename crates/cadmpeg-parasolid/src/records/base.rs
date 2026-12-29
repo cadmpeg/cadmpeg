@@ -62,9 +62,11 @@ pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Ite
         }
         AssumedFieldLists::V9008 => kinds.any(pre11004::assumes_9008),
         AssumedFieldLists::V10004 => kinds.any(pre11004::assumes_10004),
-        AssumedFieldLists::V11004 | AssumedFieldLists::V16100 | AssumedFieldLists::V30100 => true,
-        AssumedFieldLists::V12006 => kinds.any(v12006::assumes),
-        AssumedFieldLists::V19008 => kinds.any(v19008::assumes),
+        AssumedFieldLists::V11004
+        | AssumedFieldLists::V12006
+        | AssumedFieldLists::V16100
+        | AssumedFieldLists::V19008
+        | AssumedFieldLists::V30100 => true,
         AssumedFieldLists::V26105 => kinds.any(v26105::assumes),
         AssumedFieldLists::V30000 => kinds.any(v30000::assumes),
         AssumedFieldLists::V35001 => kinds.any(v35001::assumes),

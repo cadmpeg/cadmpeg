@@ -14,10 +14,6 @@ pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
     })
 }
 
-pub(super) const fn assumes(kind: u16) -> bool {
-    matches!(kind, 12 | 70 | 74)
-}
-
 /// Positions in `v30100::BODY`. Schema 19008 omits `mesh`, `polyline`,
 /// `boundary_mesh`, `boundary_polyline`, `child`, `lowest_node_id`, and
 /// `mesh_offset_data`.

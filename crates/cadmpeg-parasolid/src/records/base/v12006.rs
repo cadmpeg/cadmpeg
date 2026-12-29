@@ -10,7 +10,3 @@ pub(super) fn fields(kind: u16) -> Option<&'static [BorrowedField<'static>]> {
         _ => super::fields(super::BaseVersion::V11004, kind),
     }
 }
-
-pub(super) const fn assumes(kind: u16) -> bool {
-    kind == 135
-}
