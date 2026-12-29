@@ -3113,8 +3113,12 @@ mod tests {
             IntcurveSupportContext, IntcurveSupportSide,
         };
         use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-        use cadmpeg_ir::geometry::ProceduralCurve;
+        use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+        use cadmpeg_ir::geometry::{
+            ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
         use cadmpeg_ir::math::{Point2, Vector3};
 
         let plane = |key: &str, normal: Vector3, u_axis: Vector3| {
@@ -3199,6 +3203,6 @@ mod tests {
         assert!(context.sides()[1].pcurve.is_none());
         assert!(losses
             .iter()
-            .any(|loss| loss.code == SolidEdgeLossCode::EdgePcurveUnattached.kind()));
+            .any(|loss| loss.code == SolidEdgeLossCode::EdgePcurveUnattached.note("").code));
     }
 }
