@@ -121,10 +121,14 @@ pub(super) fn revolve(
             direction: UnitVector3::normalized_nonzero(axis.direction.into())?,
         })))
     });
-    let span = value.angle.and_then(|angle| {
-        Some(Span::one_side(Limit::Amount(Dimension::Literal(
-            Angle::new(angle.get())?,
-        ))))
+    let span = value.angle.and_then(|angle| match angle {
+        operation::RevolveAngle::OneSided(angle) => Some(Span::one_side(Limit::Amount(
+            Dimension::Literal(Angle::new(angle.get())?),
+        ))),
+        operation::RevolveAngle::Symmetric(angle) => Some(Span::symmetric(
+            Dimension::Literal(Angle::new(angle.get())?),
+            SymmetricMeasure::Total,
+        )),
     });
     let output = output(value.effect, value.solid);
     Projected {

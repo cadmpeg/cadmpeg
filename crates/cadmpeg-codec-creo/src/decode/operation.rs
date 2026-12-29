@@ -136,11 +136,17 @@ pub(super) struct RevolutionAxis {
     pub(super) direction: NonzeroVector3,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum RevolveAngle {
+    OneSided(PositiveAngle),
+    Symmetric(PositiveAngle),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Revolve {
     pub(super) profile: Profile,
     pub(super) axis: Option<RevolutionAxis>,
-    pub(super) angle: Option<PositiveAngle>,
+    pub(super) angle: Option<RevolveAngle>,
     pub(super) effect: Effect,
     pub(super) solid: Option<bool>,
 }
