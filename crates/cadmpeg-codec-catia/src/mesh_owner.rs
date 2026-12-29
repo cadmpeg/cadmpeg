@@ -44,10 +44,22 @@ pub(crate) fn bind_and_orient(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut Annotations,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     bind(ctx, ir)?;
     crate::families::standard::shell_gauge::orient_shells(ctx, ir)?;
-    crate::cavity_shells::nest(ir, annotations);
+    let unresolved = crate::cavity_shells::nest(ir, annotations);
+    if unresolved > 0 {
+        losses.push(
+            crate::loss::CatiaLossCode::TopologyShellSideUnresolved.note_count(
+                unresolved,
+                format!(
+                "{unresolved} closed shell(s) in multi-region solid bodies lack display triangles, \
+                 so their side was not determined"
+            ),
+            ),
+        );
+    }
     Ok(())
 }
 
@@ -371,7 +383,7 @@ mod tests {
             add_sheet(&mut ir, "low", 0.0);
             add_mesh_turned(&mut ir, 0.0, 0.0, reversed);
             crate::test_support::with_service_context(|ctx| {
-                super::bind_and_orient(ctx, &mut ir, &mut Annotations::default())
+                super::bind_and_orient(ctx, &mut ir, &mut Annotations::default(), &mut Vec::new())
             })
             .expect("bind and orient");
             assert_eq!(ir.geometry.faces[0].sense, expected);

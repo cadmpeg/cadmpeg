@@ -216,28 +216,16 @@ pub(crate) fn decode_dimension_recipe_records(
             else {
                 continue;
             };
-            let Some(program_offset) = recipe_offset
-                .checked_add(construction_recipe_family_name_len(recipe.kind))
-                .filter(|offset| *offset < record_end)
-            else {
-                continue;
-            };
-            let Some((prefix_offset, prefix_bytes)) = recipe_record_prefix(
+            let Some(envelope) = recipe_envelope(
                 bytes,
                 at,
                 recipe_offset,
                 construction_recipe_family_name_len(recipe.kind),
+                record_end,
+                usize::MAX,
             ) else {
                 continue;
             };
-            let Ok(prefix_offset) = u64::try_from(prefix_offset) else {
-                continue;
-            };
-            let references = decode_recipe_references(prefix_bytes, prefix_offset);
-            let Some(program) = contiguous_i32_program(bytes, program_offset, record_end) else {
-                continue;
-            };
-            let prefix_bytes = prefix_bytes.to_vec();
             let class_tag = class_tag.to_owned();
             let Ok(class_tag) =
                 cadmpeg_f3d_native::records::references::DesignClassTag::try_from(class_tag)
@@ -248,7 +236,7 @@ pub(crate) fn decode_dimension_recipe_records(
                 u32::try_from(recipe_ordinal),
                 u64::try_from(at),
                 u64::try_from(record_end - at),
-                u64::try_from(program_offset),
+                u64::try_from(envelope.program_at),
             ) else {
                 continue;
             };
@@ -269,11 +257,11 @@ pub(crate) fn decode_dimension_recipe_records(
                 class_tag,
                 record_index,
                 frame_length,
-                prefix_offset,
-                prefix_bytes: prefix_bytes.into(),
-                references,
+                prefix_offset: envelope.prefix_offset,
+                prefix_bytes: envelope.prefix_bytes.into(),
+                references: envelope.references,
                 program_offset,
-                program,
+                program: envelope.program,
                 matching_edge_operand_ids: Vec::new(),
             });
         }
@@ -1164,6 +1152,41 @@ pub(super) fn contiguous_i32_program(bytes: &[u8], start: usize, end: usize) -> 
     Some(program)
 }
 
+pub(super) struct RecipeEnvelope {
+    pub(super) prefix_offset: u64,
+    pub(super) prefix_bytes: Vec<u8>,
+    pub(super) references: Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference>,
+    pub(super) program_at: usize,
+    pub(super) program: Vec<i32>,
+}
+
+/// Prefix, selector references and i32 program of one construction recipe.
+/// A program longer than `max_program_bytes` is not that recipe.
+pub(super) fn recipe_envelope(
+    bytes: &[u8],
+    record_at: usize,
+    recipe_at: usize,
+    family_name_len: usize,
+    program_end: usize,
+    max_program_bytes: usize,
+) -> Option<RecipeEnvelope> {
+    let (prefix_at, prefix) = recipe_record_prefix(bytes, record_at, recipe_at, family_name_len)?;
+    let prefix_offset = u64::try_from(prefix_at).ok()?;
+    let program_at = recipe_at.checked_add(family_name_len)?;
+    if program_end.checked_sub(program_at)? > max_program_bytes {
+        return None;
+    }
+    let references = decode_recipe_references(prefix, prefix_offset);
+    let program = contiguous_i32_program(bytes, program_at, program_end)?;
+    Some(RecipeEnvelope {
+        prefix_offset,
+        prefix_bytes: prefix.to_vec(),
+        references,
+        program_at,
+        program,
+    })
+}
+
 pub(crate) fn decode_dimension_locus_pairs(
     inputs: &DimensionDecodeInputs<'_>,
 ) -> Result<Vec<DesignDimensionLocusPair>, CodecError> {
@@ -1841,8 +1864,7 @@ pub(crate) fn decode_dimension_annotation_frames(
                 }
             }
         }
-        let mut registered = Vec::new();
-        let mut repeating = Vec::new();
+        let mut candidates = Vec::new();
         for record in registered_dimension_frames(scan, &entry.name)? {
             let (start, end) = (record.start, record.end);
             if decoded.get(&(stream, u64_from_index(start))) == Some(&false) {
@@ -1871,23 +1893,42 @@ pub(crate) fn decode_dimension_annotation_frames(
             }) else {
                 continue;
             };
+            frame.id = design_record_id(
+                &entry.name,
+                ":design-dimension-annotation-frame#",
+                frame.byte_offset(),
+            );
+            candidates.push(frame);
+        }
+        let parameters_by_record = parameter_of_owner
+            .iter()
+            .map(|((scope, _), parameter)| ((*scope, parameter.record_index), *parameter))
+            .collect::<HashMap<_, _>>();
+        let readings = crate::design::dimensions::annotation_frame_readings(
+            stream,
+            out.iter()
+                .filter(|frame| native_stream(&frame.id) == Some(stream))
+                .chain(&candidates),
+            owners,
+            &parameters_by_record,
+        );
+        let mut registered = Vec::new();
+        let mut repeating = Vec::new();
+        for frame in candidates {
             let repeats = parameter_of_owner
                 .get(&(stream, frame.governing_owner_record_index))
                 .is_some_and(|parameter| {
                     crate::design::dimensions::repeats_a_radial_size(
+                        stream,
                         parameter,
                         curves_of_owner
                             .get(&(stream, frame.owner_reference))
                             .into_iter()
                             .flatten()
                             .copied(),
+                        &readings,
                     )
                 });
-            frame.id = design_record_id(
-                &entry.name,
-                ":design-dimension-annotation-frame#",
-                frame.byte_offset(),
-            );
             if repeats {
                 repeating.push(frame);
             } else {
@@ -1899,6 +1940,7 @@ pub(crate) fn decode_dimension_annotation_frames(
             owners,
             parameters: &parameter_of_owner,
             curves,
+            readings: &readings,
         }
         .with_own_circle(
             out.iter()

@@ -243,11 +243,8 @@ fn coordinate(property: &PropertyRecord, attribute: &str) -> Option<f64> {
 }
 
 pub(super) fn vector(property: &PropertyRecord) -> Option<[f64; 3]> {
-    Some([
-        component(property, "x")?,
-        component(property, "y")?,
-        component(property, "z")?,
-    ])
+    crate::facts::vector_value(property.values().first()?)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
 }
 
 pub(super) fn point(property: &PropertyRecord) -> Option<FinitePoint3> {

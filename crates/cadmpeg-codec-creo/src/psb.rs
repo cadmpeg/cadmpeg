@@ -320,6 +320,12 @@ pub(crate) fn nullable_compact_int(data: &[u8], offset: usize) -> Option<(Option
     Some((Some(value), next))
 }
 
+pub(crate) fn canonical_packed_int(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
+    matches!(payload.get(offset), Some(0xc0..=0xdf)).then_some(())?;
+    let (value, end) = packed_compact_int(payload, offset)?;
+    (value >= 0x4000).then_some((value, end))
+}
+
 pub(crate) fn packed_compact_int(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
     match *payload.get(offset)? {
         head @ 0xc0..=0xdf => {
@@ -436,24 +442,29 @@ pub(crate) const GEOMETRY_ARRAY_LABELS: [&[u8]; 4] = [
     b"srf_array\0",
 ];
 
+/// An identifier in the canonical [`reference_id`] form, or in the packed form
+/// `c0..df XX YY` when the two-byte form cannot hold its value.
+pub(crate) fn wide_reference_id(data: &[u8], offset: usize) -> Option<(u32, usize)> {
+    match data.get(offset)? {
+        0xc0..=0xdf => packed_compact_int(data, offset).filter(|&(value, _)| value >= 0x4000),
+        _ => reference_id(data, offset).ok(),
+    }
+}
+
 pub(crate) fn reference_id(data: &[u8], offset: usize) -> Result<(u32, usize), &'static str> {
     let Some(&head) = data.get(offset) else {
         return Err("reference id is truncated");
     };
-    match head {
-        0..=0x7f => Ok((u32::from(head), offset + 1)),
-        0x80..=0xbf => {
-            let Some(&tail) = data.get(offset + 1) else {
-                return Err("two-byte reference id is truncated");
-            };
-            let value = ((u32::from(head - 0x80)) << 8) | u32::from(tail);
-            if value < 0x80 {
-                return Err("reference id uses a non-canonical two-byte form");
-            }
-            Ok((value, offset + 2))
-        }
-        _ => Err("control byte cannot start a reference id"),
+    if head >= 0xc0 {
+        return Err("control byte cannot start a reference id");
     }
+    let Some((value, end)) = compact_int(data, offset) else {
+        return Err("two-byte reference id is truncated");
+    };
+    if head >= 0x80 && value < 0x80 {
+        return Err("reference id uses a non-canonical two-byte form");
+    }
+    Ok((value, end))
 }
 
 /// 3-byte short-form float prefix table ([spec §3.3](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#23-scalar-tokens)): `prefix -> (ieee_byte0,
@@ -604,7 +615,18 @@ mod tests {
             Err("control byte cannot start a reference id")
         );
     }
-    use super::{reference_id, short_form_float, tokens, Token, TokenKind};
+    use super::{reference_id, short_form_float, tokens, wide_reference_id, Token, TokenKind};
+
+    #[test]
+    fn wide_reference_ids_pack_only_values_beyond_the_two_byte_form() {
+        assert_eq!(wide_reference_id(&[0x7f], 0), Some((127, 1)));
+        assert_eq!(wide_reference_id(&[0xbf, 0xff], 0), Some((16_383, 2)));
+        assert_eq!(wide_reference_id(&[0xc0, 0x40, 0], 0), Some((16_384, 3)));
+        assert_eq!(wide_reference_id(&[0xc0, 0x3f, 0xff], 0), None);
+        assert_eq!(wide_reference_id(&[0xc0, 0x40], 0), None);
+        assert_eq!(wide_reference_id(&[0x80, 0x7f], 0), None);
+        assert_eq!(wide_reference_id(&[0xe1], 0), None);
+    }
 
     #[test]
     fn reference_ids_are_canonical_and_strict() {

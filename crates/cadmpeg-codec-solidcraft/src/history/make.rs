@@ -7,7 +7,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{
-    ContainerId, FeatureId, ParameterId, SketchConstraintId, SketchEntityId, SketchId,
+    CableRouteId, ConfigurationRulesId, ContactSetId, ContainerId, FeatureId, MotionStudyId,
+    MotionTraceId, ParameterId, SketchConstraintId, SketchEntityId, SketchId, WeldId,
 };
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{
@@ -42,6 +43,12 @@ minter!(parameter_id, ParameterId, "parameter");
 minter!(product_id, ProductDefinitionId, "product");
 minter!(occurrence_id, OccurrenceId, "occurrence");
 minter!(attribute_id, AttributeId, "attribute");
+minter!(weld_id, WeldId, "weld");
+minter!(route_id, CableRouteId, "cable-route");
+minter!(study_id, MotionStudyId, "motion-study");
+minter!(trace_id, MotionTraceId, "motion-trace");
+minter!(contact_id, ContactSetId, "contact-set");
+minter!(rules_id, ConfigurationRulesId, "configuration-rules");
 
 pub(super) fn container_id(key: &str) -> Option<ContainerId> {
     ContainerId::mint(format!("solidcraft:design:container#{key}")).ok()

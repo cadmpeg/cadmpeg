@@ -15,7 +15,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteVector3;
-use cadmpeg_ir::scalar::{FiniteVector, UnitVector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
 
 use crate::chunks::{chunk_at, open_long_chunk, ArchiveVersion, BoundedReader, Chunk};
@@ -26,7 +26,7 @@ use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
 use crate::nurbs_join::exact_nurbs;
 use crate::settings::{interval, point, vector, MillimeterScale};
-use crate::wire::Uuid;
+use crate::wire::{increasing_interval, Uuid};
 
 const EPS_EXTRUSION_POSITION: f64 = 1.0e-8;
 
@@ -151,7 +151,11 @@ pub(crate) fn decode(
             unscaled.charge(error(reader.position(), "scaled extrusion path is invalid"))
         })?
         .get();
-    let trim = increasing_interval(interval(&mut reader)?.0, reader.position(), "path trim")?;
+    let trim = increasing_interval(
+        interval(&mut reader)?.0,
+        reader.position(),
+        "extrusion path trim is invalid",
+    )?;
     if trim[0] < 0.0 || trim[1] > 1.0 {
         return Err(error(
             reader.position(),
@@ -167,7 +171,11 @@ pub(crate) fn decode(
         crate::wire::vector(vector(&mut reader)?.0.get()),
         crate::wire::vector(vector(&mut reader)?.0.get()),
     ];
-    increasing_interval(interval(&mut reader)?.0, reader.position(), "path domain")?;
+    increasing_interval(
+        interval(&mut reader)?.0,
+        reader.position(),
+        "extrusion path domain is invalid",
+    )?;
     reader.bool_with_writer_version(writer_version)?;
     let profile_count = if minor >= 1 { reader.i32()? } else { 1 };
     if profile_count <= 0 {
@@ -931,18 +939,6 @@ fn require_anonymous_version(
         ));
     }
     Ok(())
-}
-
-fn increasing_interval(
-    value: FiniteVector<2>,
-    offset: usize,
-    name: &str,
-) -> Result<FiniteVector<2>, GeometryError> {
-    if value[0] < value[1] {
-        Ok(value)
-    } else {
-        Err(error(offset, format!("extrusion {name} is invalid")))
-    }
 }
 
 fn require_unit(value: Vector3, offset: usize, name: &str) -> Result<(), GeometryError> {

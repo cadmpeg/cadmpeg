@@ -186,7 +186,7 @@ pub(super) fn decode(
     if has_saved {
         drawings.extend(reader.saved_views(ir)?);
     }
-    reader.check_view_count();
+    reader.check_view_count(ir);
     drawings.sort_by_key(|(offset, _)| *offset);
     ir.model
         .drawings

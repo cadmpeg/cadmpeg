@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::{contains, find_from, find_in};
-use cadmpeg_core::decode::{bounded_len, index_from_u32};
+use cadmpeg_core::decode::bounded_len;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -289,108 +289,112 @@ const CHOICE_LABELS: &[&[u8]] = &[
     b"misc_choice",
 ];
 
-pub(crate) fn section_owner_rows(payload: &[u8], stream_offset: usize) -> Vec<FeatureRow> {
-    let header_end = payload.first().filter(|byte| **byte == b'#').and_then(|_| {
-        payload
-            .iter()
-            .position(|byte| *byte == b'\n')?
-            .checked_add(1)
-    });
-    let mut heads = Vec::new();
-    for offset in 0..payload.len() {
-        if offset != 0
-            && header_end != Some(offset)
-            && !payload
-                .get(..offset)
-                .is_some_and(|head| head.ends_with(b"\xe3"))
-        {
-            continue;
-        }
-        let Some((id, body_start)) = psb::packed_compact_int(payload, offset) else {
-            continue;
-        };
-        let Some(body) = payload.get(body_start..) else {
-            continue;
-        };
-        let Some(attributes) = body.iter().take(16).position(|byte| *byte == 0xe3) else {
-            continue;
-        };
-        let Some(schema_start) = attributes.checked_add(2) else {
-            continue;
-        };
-        if attributes < 2
-            || body.get(attributes.checked_add(1).unwrap_or(body.len())) != Some(&0xf6)
-        {
-            continue;
-        }
-        let Some((class, end)) = psb::compact_int(body, schema_start) else {
-            continue;
-        };
-        if id != 0 && class >= 911 && body.get(end) == Some(&0xe1) {
-            heads.push((offset, body_start, id, SchemaClass::from(class)));
-        }
-    }
-    heads
+/// The feature identifier and schema class of a row head at `offset` that no
+/// list of features needs to confirm: nothing but the attribute bytes stands
+/// between a nonzero identifier and its schema marker, and the schema class is
+/// one that rows use.
+fn row_head(payload: &[u8], offset: usize) -> Option<(u32, SchemaClass)> {
+    const LOWEST_ROW_CLASS: u32 = 911;
+    let (id, body_start) = psb::wide_reference_id(payload, offset)?;
+    let body = payload.get(body_start..)?;
+    let marker = body
         .iter()
-        .enumerate()
-        .filter_map(|(index, &(offset, body_start, feature_id, class))| {
-            let end = heads
-                .get(index.checked_add(1)?)
-                .map_or(payload.len(), |head| head.0);
-            Some(FeatureRow {
-                feature_id,
-                root_schema_class: Some(class),
-                stream_offset,
-                body: FeatureRowBody::try_from(payload.get(body_start..end)?.to_vec()).ok()?,
-                body_offset: stream_offset.checked_add(body_start)?,
-                offset: stream_offset.checked_add(offset)?,
-            })
-        })
-        .collect()
+        .take(16)
+        .position(|&byte| byte == psb::token::COMPOUND_CLOSE)
+        .filter(|&length| length >= 2)?;
+    (id != 0 && body.get(marker + 1) == Some(&0xf6)).then_some(())?;
+    let (class, after) = psb::compact_int(body, marker + 2)?;
+    (class >= LOWEST_ROW_CLASS && body.get(after) == Some(&0xe1))
+        .then_some((id, SchemaClass::from(class)))
 }
 
+/// The offsets where a row can start: the stream start, the end of the section
+/// header line, and every byte after a compound close.
+fn row_boundaries(payload: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    let header_end = payload
+        .first()
+        .filter(|&&byte| byte == b'#')
+        .and_then(|_| payload.iter().position(|&byte| byte == b'\n'))
+        .map(|newline| newline + 1);
+    (0..payload.len()).filter(move |&offset| {
+        offset == 0
+            || header_end == Some(offset)
+            || payload.get(offset - 1) == Some(&psb::token::COMPOUND_CLOSE)
+    })
+}
+
+/// The offset and feature identifier of every row head.
+fn row_heads(payload: &[u8]) -> impl Iterator<Item = (usize, u32)> + '_ {
+    row_boundaries(payload)
+        .filter_map(|offset| row_head(payload, offset).map(|(id, _)| (offset, id)))
+}
+
+/// Decode every row that has a row head, whether or not a list names its
+/// feature. Each row ends at the next row head.
+pub(crate) fn section_owner_rows(payload: &[u8], stream_offset: usize) -> Vec<FeatureRow> {
+    let heads: Vec<_> = row_heads(payload).collect();
+    let ends = heads
+        .iter()
+        .skip(1)
+        .map(|&(next, _)| next)
+        .chain([payload.len()]);
+    let spans = heads
+        .iter()
+        .zip(ends)
+        .map(|(&(start, id), end)| (start, end, id))
+        .collect();
+    rows_in_spans(payload, spans, stream_offset)
+}
+
+/// The rows of the features in `feature_ids`. A row ends at the next row head,
+/// also when that head belongs to a feature outside `feature_ids`.
 pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usize, usize, u32)> {
-    let section_header_end = if payload.first() == Some(&b'#') {
-        payload
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map(|newline| newline + 1)
-    } else {
-        None
-    };
+    split_row_spans(payload, feature_ids).0
+}
+
+type RowSpans = Vec<(usize, usize, u32)>;
+
+/// The rows of the features in `feature_ids`, and the rows of all others.
+fn split_row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> (RowSpans, RowSpans) {
+    let other_starts: BTreeMap<_, _> = row_heads(payload)
+        .filter(|(_, id)| !feature_ids.contains(id))
+        .collect();
     let mut starts = Vec::new();
-    for offset in 0..payload.len() {
-        let Ok((id, after)) = psb::reference_id(payload, offset) else {
+    for offset in row_boundaries(payload) {
+        let Some((id, after)) = psb::wide_reference_id(payload, offset) else {
             continue;
         };
         let Some(prefix_end) = after.checked_add(16) else {
             continue;
         };
         let prefix_end = prefix_end.min(payload.len());
-        let starts_at_row_boundary = offset == 0
-            || section_header_end == Some(offset)
-            || (offset > 0 && payload[offset - 1] == psb::token::COMPOUND_CLOSE);
-        if starts_at_row_boundary
-            && feature_ids.contains(&id)
-            && payload.get(after..after + 2).is_some()
-        {
-            let schema_class = row_root_schema_class(payload, offset, prefix_end).or_else(|| {
-                row_root_schema_class(payload, offset, payload.len())
-                    .filter(|schema| *schema == SchemaClass::Hole)
-            });
+        if feature_ids.contains(&id) && payload.get(after..after + 2).is_some() {
+            let schema_class = row_root_schema_class(payload, offset, prefix_end)
+                .or_else(|| {
+                    row_root_schema_class(payload, offset, payload.len())
+                        .filter(|schema| *schema == SchemaClass::Hole)
+                })
+                .or_else(|| row_head(payload, offset).map(|(_, class)| class));
             if let Some(schema_class) = schema_class {
                 starts.push((offset, id, schema_class == SchemaClass::Hole));
             }
         }
     }
     starts.sort_unstable_by(Ord::cmp);
+    let next_other = |start: usize| {
+        other_starts
+            .range(start + 1..)
+            .next()
+            .map_or(payload.len(), |(&next, _)| next)
+    };
     let mut seen_ids = BTreeSet::new();
     let mut seen_schema_classes = BTreeSet::new();
     let mut retained_spans = Vec::new();
     for (index, &(start, id, hole)) in starts.iter().enumerate() {
         let candidate_end = starts
             .get(index + 1)
-            .map_or(payload.len(), |&(next, _, _)| next);
+            .map_or(payload.len(), |&(next, _, _)| next)
+            .min(next_other(start));
         let schema_class = row_root_schema_class(payload, start, candidate_end);
         if hole && schema_class != Some(SchemaClass::Hole) {
             continue;
@@ -402,11 +406,22 @@ pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usi
             retained_spans.push((start, candidate_end, id));
         }
     }
-    retained_spans
+    let other_spans = other_starts
+        .iter()
+        .map(|(&start, &id)| {
+            let next_listed = starts.partition_point(|&(next, _, _)| next <= start);
+            let end = starts
+                .get(next_listed)
+                .map_or(payload.len(), |&(next, _, _)| next)
+                .min(next_other(start));
+            (start, end, id)
+        })
+        .collect();
+    (retained_spans, other_spans)
 }
 
 fn row_root_schema_class(payload: &[u8], start: usize, end: usize) -> Option<SchemaClass> {
-    let (_, body_start) = psb::reference_id(payload, start).ok()?;
+    let (_, body_start) = psb::wide_reference_id(payload, start)?;
     let body = payload.get(body_start..end)?;
     body[..body.len().min(16)]
         .windows(2)
@@ -424,9 +439,24 @@ pub(crate) fn rows(
     feature_ids: &BTreeSet<u32>,
     stream_offset: usize,
 ) -> Vec<FeatureRow> {
+    rows_in_spans(payload, row_spans(payload, feature_ids), stream_offset)
+}
+
+/// Decode the rows of the features outside `feature_ids`. They state no model
+/// feature. Their bytes can hold saved sections.
+pub(crate) fn unlisted_rows(
+    payload: &[u8],
+    feature_ids: &BTreeSet<u32>,
+    stream_offset: usize,
+) -> Vec<FeatureRow> {
+    let (_, spans) = split_row_spans(payload, feature_ids);
+    rows_in_spans(payload, spans, stream_offset)
+}
+
+fn rows_in_spans(payload: &[u8], spans: RowSpans, stream_offset: usize) -> Vec<FeatureRow> {
     let mut decoded = Vec::new();
-    for (start, end, feature_id) in row_spans(payload, feature_ids) {
-        let Ok((_, body_start)) = psb::reference_id(payload, start) else {
+    for (start, end, feature_id) in spans {
+        let Some((_, body_start)) = psb::wide_reference_id(payload, start) else {
             continue;
         };
         let Some(body) = payload.get(body_start..end).filter(|body| body.len() >= 2) else {
@@ -434,7 +464,8 @@ pub(crate) fn rows(
         };
         decoded.push(FeatureRow {
             feature_id,
-            root_schema_class: row_root_schema_class(payload, start, end),
+            root_schema_class: row_root_schema_class(payload, start, end)
+                .or_else(|| row_head(payload, start).map(|(_, class)| class)),
             stream_offset,
             body: FeatureRowBody(body.to_vec()),
             body_offset: stream_offset + body_start,
@@ -782,17 +813,55 @@ fn positional_datum_geometry_table_at(
                 .then_some(())?;
             cursor = after_class + 1;
         }
-        let (entry_id, after_id) = psb::reference_id(body, cursor).ok()?;
+        let (entry_id, after_id) = psb::wide_reference_id(body, cursor)?;
         entry_ids.push(entry_id);
-        cursor = after_id;
-        if body.get(cursor) == Some(&0xf6) {
-            cursor += 1;
-        } else {
-            let (_, after_dimension) = psb::reference_id(body, cursor).ok()?;
-            cursor = after_dimension;
-        }
+        cursor = after_datum_dimension(body, after_id)?;
     }
     Some(Ok((count, entry_ids)))
+}
+
+/// The offset after the dimension identifier of a datum entry; `f6` is null.
+fn after_datum_dimension(body: &[u8], cursor: usize) -> Option<usize> {
+    if body.get(cursor) == Some(&0xf6) {
+        cursor.checked_add(1)
+    } else {
+        psb::reference_id(body, cursor).ok().map(|(_, next)| next)
+    }
+}
+
+/// The datum identifiers of a named `dtm_id_tab`. The first entry has names.
+/// Each later entry has names or the form of a positional table.
+fn named_datum_entries(
+    body: &[u8],
+    mut cursor: usize,
+    count: u32,
+    entity_class: u32,
+) -> Option<Vec<u32>> {
+    const DATUM: &[u8] = b"\xe0\x01dtm_id\0";
+    const DIMENSION: &[u8] = b"\xe0\x01dim_id\0";
+    let mut entries = Vec::new();
+    for index in 0..count {
+        let rest = body.get(cursor..)?;
+        if rest.starts_with(DATUM) {
+            let (entry, next) = psb::wide_reference_id(body, cursor.checked_add(DATUM.len())?)?;
+            entries.push(entry);
+            cursor = next;
+            if body.get(cursor..)?.starts_with(DIMENSION) {
+                cursor = after_datum_dimension(body, cursor.checked_add(DIMENSION.len())?)?;
+            }
+        } else {
+            (index > 0
+                && matches!(rest.first(), Some(0xf1 | 0xf2))
+                && rest.get(1) == Some(&psb::token::ENTITY_REF))
+            .then_some(())?;
+            let (class, after_class) = psb::reference_id(body, cursor.checked_add(2)?).ok()?;
+            (class == entity_class && body.get(after_class) == Some(&0xe2)).then_some(())?;
+            let (entry, next) = psb::wide_reference_id(body, after_class.checked_add(1)?)?;
+            entries.push(entry);
+            cursor = after_datum_dimension(body, next)?;
+        }
+    }
+    Some(entries)
 }
 
 fn geometry_table_at(
@@ -818,22 +887,7 @@ fn geometry_table_at(
         after_class += 1;
     }
     if let FeatureGeometryTableKind::DatumIds(ids) = &mut kind {
-        let mut entries = Vec::new();
-        let mut entry_cursor = after_class;
-        for _ in 0..count {
-            const ENTRY: &[u8] = b"\xe0\x01dtm_id\0";
-            if body.get(entry_cursor..entry_cursor + ENTRY.len()) != Some(ENTRY) {
-                entries.clear();
-                break;
-            }
-            let Some((entry, next)) = psb::compact_int(body, entry_cursor + ENTRY.len()) else {
-                entries.clear();
-                break;
-            };
-            entries.push(entry);
-            entry_cursor = next;
-        }
-        *ids = (entries.len() == index_from_u32(count)).then_some(entries);
+        *ids = named_datum_entries(body, after_class, count, entity_class);
     }
     Some(Ok((count, entity_class, kind)))
 }
@@ -1585,10 +1639,28 @@ struct ParsedLoopHistoryEntry {
     pub(super) end_offset: usize,
 }
 
-fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(f64, usize)> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum RevolutionAngle {
+    OneSided(f64),
+    Symmetric(f64),
+}
+
+impl RevolutionAngle {
+    pub(crate) fn degrees(self) -> f64 {
+        match self {
+            Self::OneSided(degrees) | Self::Symmetric(degrees) => degrees,
+        }
+    }
+}
+
+fn to_angle_degrees(
+    row: &FeatureRow,
+    dimensions: &[ModelDimension],
+) -> Option<(RevolutionAngle, usize)> {
     const PARAMETER_CHOICE_PREFIX: &[u8] = &[0x83, 0xdf, 0xf6, 0xe3];
     const INACTIVE_BLEND_AND_DEPTH: &[u8] = &[0x00, 0x00];
     const TO_ANGLE_MODE: &[u8] = &[0xea, 0x44, 0x00, 0x00];
+    const SYMMETRIC_MODE: &[u8] = &[0xeb, 0x20, 0x04, 0x00, 0x00];
     if !matches!(
         row.root_schema_class,
         Some(SchemaClass::Cut | SchemaClass::Protrusion)
@@ -1605,19 +1677,37 @@ fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(
     )?
     .checked_add(PARAMETER_CHOICE_PREFIX.len())?;
     let angle_start = choice_start.checked_add(INACTIVE_BLEND_AND_DEPTH.len())?;
-    let angle_end = angle_start.checked_add(TO_ANGLE_MODE.len())?;
-    if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH)
-        || row.body.get(angle_start..angle_end) != Some(TO_ANGLE_MODE)
-    {
+    if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH) {
         return None;
     }
+    let symmetric = if row
+        .body
+        .get(angle_start..angle_start.checked_add(TO_ANGLE_MODE.len())?)
+        == Some(TO_ANGLE_MODE)
+    {
+        false
+    } else if row
+        .body
+        .get(angle_start..angle_start.checked_add(SYMMETRIC_MODE.len())?)
+        == Some(SYMMETRIC_MODE)
+    {
+        true
+    } else {
+        return None;
+    };
     let mut angles = dimensions.iter().filter(|dimension| {
         dimension.feature_id == Some(row.feature_id) && dimension.dim_type == ANGULAR_DIMENSION_TYPE
     });
     let (Some(angle), None) = (angles.next(), angles.next()) else {
         return None;
     };
-    Some((angle.value?, row.body_offset.checked_add(angle_start)?))
+    let value = angle.value?;
+    let angle = if symmetric {
+        RevolutionAngle::Symmetric(value)
+    } else {
+        RevolutionAngle::OneSided(value)
+    };
+    Some((angle, row.body_offset.checked_add(angle_start)?))
 }
 
 const FULL_TURN_DEGREES: f64 = 360.0;
@@ -1628,7 +1718,8 @@ pub(crate) fn revolution_extents(
 ) -> Vec<FeatureRevolutionExtent> {
     let mut result = Vec::new();
     for row in rows {
-        let Some((degrees, offset)) = to_angle_degrees(row, dimensions) else {
+        let Some((RevolutionAngle::OneSided(degrees), offset)) = to_angle_degrees(row, dimensions)
+        else {
             continue;
         };
         if degrees != FULL_TURN_DEGREES {
@@ -1643,18 +1734,18 @@ pub(crate) fn revolution_extents(
     result
 }
 
-pub(crate) fn partial_revolution_degrees(
+pub(crate) fn partial_revolution_angle(
     rows: &[FeatureRow],
     dimensions: &[ModelDimension],
     feature_id: u32,
-) -> Option<f64> {
+) -> Option<RevolutionAngle> {
     let angles = rows
         .iter()
         .filter(|row| row.feature_id == feature_id)
-        .map(|row| to_angle_degrees(row, dimensions).map(|(degrees, _)| degrees));
+        .map(|row| to_angle_degrees(row, dimensions).map(|(angle, _)| angle));
     crate::uniqueness::all_equal(angles)
         .flatten()
-        .filter(|angle| *angle > 0.0 && *angle < FULL_TURN_DEGREES)
+        .filter(|angle| angle.degrees() > 0.0 && angle.degrees() < FULL_TURN_DEGREES)
 }
 
 #[cfg(test)]

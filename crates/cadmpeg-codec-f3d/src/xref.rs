@@ -64,7 +64,6 @@ const COMPONENT_REFERENCE_ENTRY: &str = "ComponentReferenceData.json";
 const OCCURRENCE_PLACEMENT_TYPE_GUID: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 /// `CommonData` component-path carriers (spec §1.4).
 pub(crate) const COMPONENT_PATH_TYPE_GUID: &str = "3B6814F4-D87B-46BD-AD9D-0BE07880F7BB";
-const UNTYPED_REFERENCE_LEN: usize = 11;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct XrefTable {
@@ -711,7 +710,7 @@ fn single_match(matches: Vec<&XrefReference>) -> InsertReferenceMatch<'_> {
 }
 
 pub(crate) fn component_insert_scope_reference<'a>(
-    references: &'a [XrefReference],
+    references: impl IntoIterator<Item = &'a XrefReference>,
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
 ) -> InsertReferenceMatch<'a> {
     let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
@@ -727,7 +726,7 @@ pub(crate) fn component_insert_scope_reference<'a>(
         return InsertReferenceMatch::None;
     };
     let matches = references
-        .iter()
+        .into_iter()
         .filter(|reference| {
             reference.placement_source.as_ref().is_some_and(|source| {
                 source.stream == stream && source.carrier_record_index == carrier
@@ -738,7 +737,7 @@ pub(crate) fn component_insert_scope_reference<'a>(
 }
 
 pub(crate) fn component_insert_reference<'a>(
-    references: &'a [XrefReference],
+    references: impl IntoIterator<Item = &'a XrefReference>,
     stream: &str,
     construction: &DesignComponentInsertConstruction,
 ) -> InsertReferenceMatch<'a> {
@@ -747,7 +746,7 @@ pub(crate) fn component_insert_reference<'a>(
         .as_ref()
         .is_some_and(|placement| placement.carrier_offset.is_none());
     let matches = references
-        .iter()
+        .into_iter()
         .filter(|reference| {
             reference.neutron_role.as_str() == construction.neutron_role
                 && reference.placement_source.as_ref().is_some_and(|source| {
@@ -1146,7 +1145,7 @@ where
         .filter(|(construction_stream, construction)| {
             *construction_stream == stream
                 && construction.neutron_role == role
-                && !construction.carrier_moved()
+                && !construction.carrier_moved
         })
         .map(|(_, construction)| {
             (
@@ -1238,13 +1237,27 @@ fn component_path_records(index: &RecordIndex<'_>) -> Vec<IndexedRecord> {
 }
 
 fn component_path_len(body: &[u8]) -> Option<usize> {
-    let content = body.iter().rposition(|byte| *byte != 0)? + 1;
-    let longest = body.len().min(content + UNTYPED_REFERENCE_LEN);
-    (content..=longest).find(|len| {
-        body.get(..*len)
-            .and_then(component_path_closing_chain)
-            .is_some_and(|chain| chain.closings_name_records)
-    })
+    let (_, at) = occurrence_path_members(body)?;
+    let placement = at.checked_add(1)?;
+    let mut lengths = std::collections::BTreeSet::new();
+    // An identity marker, a marker and a matrix, or a matrix alone.
+    for placement_len in [1, 129, 128] {
+        let tail = placement.checked_add(placement_len)?;
+        for magic in [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)] {
+            let Some((len, _)) = placement_tail_end(body, tail, magic, false) else {
+                continue;
+            };
+            if body
+                .get(..len)
+                .and_then(component_path_closing_chain)
+                .is_some_and(|chain| chain.closings_name_records)
+            {
+                lengths.insert(len);
+            }
+        }
+    }
+    let len = lengths.pop_first()?;
+    lengths.is_empty().then_some(len)
 }
 
 fn typed_records(index: &RecordIndex<'_>, module: &str, type_guid: &str) -> Vec<IndexedRecord> {
@@ -1429,11 +1442,11 @@ fn occurrence_placement(
     let Some(record_index) = View::u32_le_at(body, 7) else {
         return Ok(None);
     };
-    let Some((link_name, _)) = grouped_component_insert_identity(body, 0, body.len(), record_index)
+    let Some(identity) = grouped_component_insert_identity(body, 0, body.len(), record_index)
     else {
         return Ok(None);
     };
-    let link_names = vec![link_name.to_string()];
+    let link_names = vec![identity.role.to_string()];
     Ok(Some(OccurrencePlacement {
         frame_bytes: Vec::new(),
         occurrence_guid: None,
@@ -1461,6 +1474,7 @@ fn repeated_target_occurrence_placement(
 
 struct RepeatedTargetPlacementDetails {
     occurrence_guid: cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    occurrence_guid_offset: usize,
     carrier_record_index: u64,
     owner: XrefLocalOwner,
     link_names: Vec<String>,
@@ -1848,8 +1862,7 @@ fn legacy_attributed_placement_generation(
     let control = View::u16_le_at(members, legacy_members::CONTROL)?;
     let ordinal = View::u32_le_at(members, legacy_members::ORDINAL)?;
     if (control != legacy_members::CONTROL_VALUE
-        && !(control == legacy_identity_control::CONTROL_VALUE
-            && (leading_placement || properties.count() != 0)))
+        && control != legacy_identity_control::CONTROL_VALUE)
         || ordinal == 0
         || members.get(member_offset(legacy_members::REFERENCE_SEPARATOR))
             != Some(&legacy_members::REFERENCE_SEPARATOR_VALUE)
@@ -2056,6 +2069,7 @@ fn repeated_target_occurrence_placement_details(
     if !is_guid_relaxed(&metadata_guid) {
         return Ok(None);
     }
+    let occurrence_guid_offset = next + 4;
     let (occurrence_guid, next) = xref_some!(lp_utf16_bounded(body, next, 36..=36));
     let occurrence_guid = xref_some!(occurrence_guid.try_into().ok());
     at = next;
@@ -2115,6 +2129,7 @@ fn repeated_target_occurrence_placement_details(
     Ok(
         (target != 0 && at == body.len()).then_some(RepeatedTargetPlacementDetails {
             occurrence_guid,
+            occurrence_guid_offset,
             carrier_record_index: xref_some!(View::u64_le_at(body, 7)),
             owner: XrefLocalOwner { target, type_guid },
             link_names,
@@ -2229,15 +2244,22 @@ pub(crate) fn repeated_target_component_insert_carrier(
     )))
 }
 
-/// The role of a grouped identity carrier, and its offset. The class tag is
-/// the row of the record type in the table of its segment, so the members
-/// alone select the form (f3d.md §3.1).
+pub(crate) struct GroupedInsertIdentity<'a> {
+    pub(crate) role: Utf16View<'a>,
+    pub(crate) role_offset: usize,
+    occurrence_key: Utf16View<'a>,
+    occurrence_key_offset: usize,
+}
+
+/// The role and the occurrence key of a grouped identity carrier. The class
+/// tag is the row of the record type in the table of its segment, so the
+/// members alone select the form (f3d.md §3.1).
 pub(crate) fn grouped_component_insert_identity(
     bytes: &[u8],
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-) -> Option<(Utf16View<'_>, usize)> {
+) -> Option<GroupedInsertIdentity<'_>> {
     const ROLE_LEN: std::ops::RangeInclusive<usize> = 36..=256;
     const AFTER_ROLE_VALUE: &[u8] = &[0, 0, 0, 0, 1, 0, 0, 0];
     const MARKER_AFTER_METADATA: &[u8] = &[0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
@@ -2302,8 +2324,9 @@ pub(crate) fn grouped_component_insert_identity(
         return None;
     }
     at = next;
-    let (metadata_guid_b, next) = lp_utf16_bounded_view(bytes, at, 36..=36, Utf16Controls::Allow)?;
-    if !metadata_guid_b.is_guid_relaxed() {
+    let occurrence_key_offset = at + 4;
+    let (occurrence_key, next) = lp_utf16_bounded_view(bytes, at, 36..=36, Utf16Controls::Allow)?;
+    if !occurrence_key.is_guid_relaxed() {
         return None;
     }
     at = next;
@@ -2359,7 +2382,12 @@ pub(crate) fn grouped_component_insert_identity(
     if bytes.get(at..at + CLOSURE.len())? != CLOSURE || at + CLOSURE.len() != relation_at {
         return None;
     }
-    Some((role, first_role_at + 4))
+    Some(GroupedInsertIdentity {
+        role,
+        role_offset: first_role_at + 4,
+        occurrence_key,
+        occurrence_key_offset,
+    })
 }
 
 fn modern_occurrence_placement(
@@ -2741,8 +2769,7 @@ pub(crate) fn legacy_placement_target(body: &[u8]) -> Option<(u64, u64)> {
         return Some((target.entity, target.source_occurrence_identity));
     }
     legacy_occurrence_placement_details(body)?;
-    let (_, target) = legacy_occurrence_prefix(body, false)?;
-    target
+    legacy_occurrence_prefix(body, false)?.target
 }
 
 pub(crate) fn legacy_source_occurrence_identity(body: &[u8]) -> Option<u64> {
@@ -3215,18 +3242,11 @@ pub(crate) fn local_component_path_pose(
 ) -> Option<LocalComponentPathPose> {
     use cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind as Kind;
     let (members, at) = occurrence_path_members(body)?;
-    let [(component, component_discriminator), (occurrence, occurrence_discriminator)] =
-        members.as_slice()
-    else {
+    let [(component, _), (occurrence, _)] = members.as_slice() else {
         return None;
     };
     let ((component_record_index, component_type), (occurrence_record_index, occurrence_type)) =
         (component.local()?, occurrence.local()?);
-    if (component_type.is_some() && *component_discriminator == 0)
-        || (occurrence_type.is_some() && *occurrence_discriminator == 0)
-    {
-        return None;
-    }
     if !Kind::Component.admits_inline_type(component_type)
         || !Kind::Occurrence.admits_inline_type(occurrence_type)
     {
@@ -3291,9 +3311,6 @@ pub(crate) fn component_path_carrier(
             Some(_) if Kind::Occurrence.admits_inline_type(inline_type) => Some(Kind::Occurrence),
             Some(_) => return None,
         };
-        if inline_kind.is_some() && *discriminator == 0 {
-            return None;
-        }
         if record_index == 0 {
             return None;
         }
@@ -3331,10 +3348,37 @@ pub(crate) fn component_path_carriers(
 pub(crate) fn unadmitted_local_component_paths(
     index: &RecordIndex<'_>,
     serializer_magic: Option<u32>,
-) -> usize {
+) -> Vec<UnadmittedLocalPath> {
     component_path_bodies(index)
-        .filter(|body| local_component_path_unadmitted(body, serializer_magic))
-        .count()
+        .filter_map(|body| unadmitted_local_component_path(body, serializer_magic))
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnadmittedLocalPath {
+    pub(crate) carrier_record_index: u64,
+    pub(crate) elements: Vec<u64>,
+}
+
+pub(crate) fn unadmitted_local_component_path(
+    body: &[u8],
+    serializer_magic: Option<u32>,
+) -> Option<UnadmittedLocalPath> {
+    if !local_component_path_unadmitted(body, serializer_magic) {
+        return None;
+    }
+    let (members, _) = occurrence_path_members(body)?;
+    let elements = members
+        .iter()
+        .map(|(element, _)| element.local().map(|(record_index, _)| record_index))
+        .collect::<Option<Vec<_>>>()?;
+    Some(UnadmittedLocalPath {
+        carrier_record_index: u64::from(View::u32_le_at(
+            body,
+            crate::layout::indexed_design_record_header::RECORD_INDEX,
+        )?),
+        elements,
+    })
 }
 
 pub(crate) fn stored_component_paths(index: &RecordIndex<'_>) -> usize {
@@ -3418,7 +3462,11 @@ pub(crate) fn identity_component_insert_carrier(
     if View::u64_le_at(body, 7)? != u64::from(carrier_record_index) {
         return None;
     }
-    let (mut at, target) = legacy_occurrence_prefix(body, true)?;
+    let LegacyOccurrencePrefix {
+        end: mut at,
+        target,
+        ..
+    } = legacy_occurrence_prefix(body, true)?;
     if target.is_none() || body.get(at) != Some(&1) {
         return None;
     }
@@ -3456,7 +3504,11 @@ pub(crate) fn stores_insertion_frame(body: &[u8]) -> bool {
 type LegacyPlacementDetails<'a> = (Utf16View<'a>, usize, Option<(usize, [[f64; 4]; 4])>);
 
 fn legacy_occurrence_placement_details(body: &[u8]) -> Option<LegacyPlacementDetails<'_>> {
-    let (mut at, target) = legacy_occurrence_prefix(body, false)?;
+    let LegacyOccurrencePrefix {
+        end: mut at,
+        target,
+        ..
+    } = legacy_occurrence_prefix(body, false)?;
     target?;
     let identity_marker = *body.get(at)?;
     at += 1;
@@ -3510,7 +3562,7 @@ pub(crate) fn legacy_typed_component_insert_carrier(
 }
 
 fn legacy_occurrence_role(body: &[u8]) -> Option<Utf16View<'_>> {
-    let (mut at, _) = legacy_occurrence_prefix(body, false)?;
+    let mut at = legacy_occurrence_prefix(body, false)?.end;
     match *body.get(at)? {
         1 => at += 1,
         0 => at = at.checked_add(129)?,
@@ -3543,7 +3595,74 @@ fn legacy_closing_role(body: &[u8]) -> Option<Utf16View<'_>> {
     })
 }
 
-fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<(usize, Option<(u64, u64)>)> {
+type LocatedOccurrenceKey = cadmpeg_f3d_native::records::identity::Located<
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    usize,
+>;
+
+/// The occurrence key of an occurrence placement record and the offset of its
+/// text in `body`.
+pub(crate) fn placement_occurrence_key(
+    body: &[u8],
+) -> Result<Option<LocatedOccurrenceKey>, CodecError> {
+    if let Some(details) = legacy_external_placement_details(body) {
+        return Ok(Some(LocatedOccurrenceKey {
+            value: details.occurrence_guid,
+            offset: details.occurrence_guid_offset,
+        }));
+    }
+    if let Some(details) = repeated_target_occurrence_placement_details(body)? {
+        return Ok(Some(LocatedOccurrenceKey {
+            value: details.occurrence_guid,
+            offset: details.occurrence_guid_offset,
+        }));
+    }
+    let Some(record) = View::u32_le_at(body, 7) else {
+        return Ok(None);
+    };
+    let grouped = grouped_component_insert_identity(body, 0, body.len(), record)
+        .map(|identity| (identity.occurrence_key, identity.occurrence_key_offset));
+    let prefixed = || {
+        let insert = legacy_occurrence_placement_details(body).is_none();
+        if insert {
+            identity_component_insert_carrier(body, 0, body.len(), record)?;
+        }
+        let key_at = legacy_occurrence_prefix(body, insert)?.key_at;
+        let (key, _) = lp_utf16_bounded_view(body, key_at, 36..=36, Utf16Controls::Allow)?;
+        Some((key, key_at + 4))
+    };
+    Ok(grouped.or_else(prefixed).and_then(|(key, offset)| {
+        Some(LocatedOccurrenceKey {
+            value: key.to_string().try_into().ok()?,
+            offset,
+        })
+    }))
+}
+
+/// Whether the carrier `body` has none of the forms in which the key of an
+/// external occurrence is settled. An identity insertion carrier with control
+/// word 1 also has the frame of an external placement; its key stays an
+/// assumption.
+pub(crate) fn assumes_occurrence_key(body: &[u8]) -> Result<bool, CodecError> {
+    if let Some(details) = legacy_external_placement_details(body) {
+        return Ok(details.grounded_to_parent == Some(true)
+            && u32::try_from(details.carrier_record_index).is_ok_and(|record| {
+                identity_component_insert_carrier(body, 0, body.len(), record).is_some()
+            }));
+    }
+    Ok(repeated_target_occurrence_placement_details(body)?.is_none())
+}
+
+struct LegacyOccurrencePrefix {
+    /// The offset after the second target reference.
+    end: usize,
+    /// The entity and the source identity that both target references name.
+    target: Option<(u64, u64)>,
+    /// The offset of the length word of the occurrence key.
+    key_at: usize,
+}
+
+fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<LegacyOccurrencePrefix> {
     let (_class_tag, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
     let mut at = after_tag.checked_add(8)?;
     let (name, after_name) = lp_ascii_strict(body, at, 0..=256)?;
@@ -3591,7 +3710,9 @@ fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<(usize, Option<
         }
         at += 4;
     }
+    let mut key_at = at;
     for _ in 0..2 {
+        key_at = at;
         let (guid, next) = lp_utf16_bounded_view(body, at, 36..=36, Utf16Controls::Allow)?;
         if !guid.is_guid_relaxed() {
             return None;
@@ -3618,10 +3739,12 @@ fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<(usize, Option<
         && first_target
             .type_guid
             .eq_ignore_ascii_case(second_target.type_guid);
-    Some((
-        at,
-        targets_match.then_some((first_target.entity, first_target.source_occurrence_identity)),
-    ))
+    Some(LegacyOccurrencePrefix {
+        end: at,
+        target: targets_match
+            .then_some((first_target.entity, first_target.source_occurrence_identity)),
+        key_at,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -3723,10 +3846,23 @@ fn occurrence_path_members(body: &[u8]) -> Option<(PathMembers, usize)> {
 
 fn placement_tail_with(
     body: &[u8],
-    mut at: usize,
+    at: usize,
     serializer_magic: Option<u32>,
     allow_legacy: bool,
 ) -> Option<bool> {
+    placement_tail_end(body, at, serializer_magic, allow_legacy).and_then(
+        |(end, closings_name_records)| (end == body.len()).then_some(closings_name_records),
+    )
+}
+
+/// The end of the reference runs that close a placement, and whether both
+/// closing references are non-null with a target other than `0`.
+fn placement_tail_end(
+    body: &[u8],
+    mut at: usize,
+    serializer_magic: Option<u32>,
+    allow_legacy: bool,
+) -> Option<(usize, bool)> {
     let count = usize::try_from(View::u32_le_at(body, at)?).ok()?;
     if count > 256 {
         return None;
@@ -3756,11 +3892,10 @@ fn placement_tail_with(
         take_reference(body, &mut at)?,
         take_reference(body, &mut at)?,
     ];
-    (at == body.len()).then(|| {
-        closings
-            .iter()
-            .all(|closing| closing.target().is_some_and(|target| target != 0))
-    })
+    let closings_name_records = closings
+        .iter()
+        .all(|closing| closing.target().is_some_and(|target| target != 0));
+    Some((at, closings_name_records))
 }
 
 /// The matrix at `at` where `T` admits it.

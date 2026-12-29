@@ -15,6 +15,12 @@ use super::{features, rows, text, topology, Mapping};
 const PATH_CONNECTION_TOLERANCE_MM: f64 = 1e-6;
 const PATH_CONNECTION_WORK_LIMIT: usize = 1_000_000;
 
+pub(super) fn strip_path_operation_suffix(id: &str) -> Option<&str> {
+    [".wireOp", ".opHelix"]
+        .iter()
+        .find_map(|suffix| id.strip_suffix(suffix))
+}
+
 pub(super) fn validate_record(feature: &Value) -> Reading<()> {
     read_record(feature).map_err(|refusal| Refusal::new(Cause::Parameters, refusal))
 }

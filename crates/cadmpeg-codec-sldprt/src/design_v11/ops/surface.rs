@@ -32,9 +32,11 @@ use cadmpeg_ir::scalar::{
 use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
+use crate::carchive::reader::WalkedEntity;
 use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
 use crate::records::classify;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 
@@ -121,7 +123,7 @@ const UNTRIM_CLASS: &str = "moUnTrimRefSurf_c";
 fn untrim(mut reader: Reader<'_>) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
     let context = reader.context;
-    let walked = context.read.extension(reader.record);
+    let walked = context.read.held(reader.record, ExactProfiles::extension);
     let stored = walked.map_or(&[][..], |(walked, _)| &walked.edges);
     let whole_faces = stored
         .iter()
@@ -168,7 +170,10 @@ pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
         return untrim(reader);
     }
     let mut native_options = NativeOptions::new();
-    let walked = reader.context.read.extension(reader.record);
+    let walked = reader
+        .context
+        .read
+        .held(reader.record, ExactProfiles::extension);
     let edges = walked.filter(|(walked, _)| !walked.edges.is_empty());
     let edges = edges.and_then(|(walked, _)| {
         let edges = walked.edges.iter();
@@ -254,8 +259,14 @@ pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
     } else {
         reader.unread("the merge, the solid and the tolerance of a knit");
     }
-    // One stored selection is not yet the set that a knit joins.
-    let elements = match reader.walked_list() {
+    // One stored selection is not yet the set that a knit joins, except where the knit closes the
+    // one surface into a solid.
+    let closes = matches!(words, Some((Solidify::IfClosed, ..)));
+    let several = |elements: &OrderedSelection| match &elements.picks {
+        Picks::Named(picks) => closes || picks.as_slice().len() > 1,
+        _ => true,
+    };
+    let elements = match reader.walked_list().filter(several) {
         Some(elements) => elements,
         None if reader.context.read.faces(reader.record).len() < 2 => {
             reader.unread_picks("the elements of a knit")
@@ -300,9 +311,11 @@ fn contact_condition(word: u32) -> Option<SectionCondition> {
 
 fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
     let read = reader.context.read;
-    let last = read.curve_contacts(reader.record).last()?;
+    let last = read
+        .listed(reader.record, ExactProfiles::curve_contacts)
+        .last()?;
     let list = sole(
-        read.reference_lists(reader.record)
+        read.listed(reader.record, ExactProfiles::reference_lists)
             .iter()
             .filter(|list| list.at > last.end),
     )?;
@@ -318,7 +331,10 @@ fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
 }
 
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
-    let contacts = reader.context.read.curve_contacts(reader.record);
+    let contacts = reader
+        .context
+        .read
+        .listed(reader.record, ExactProfiles::curve_contacts);
     let mut outer = Vec::new();
     for contact in contacts {
         let condition = contact.condition.and_then(contact_condition);
@@ -392,7 +408,7 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
             return Some(sketch);
         }
     }
-    let edges = read.surface_edges(reader.record);
+    let edges = read.held_list(reader.record, ExactProfiles::edges_in);
     let edges = edges.filter(|edges| !edges.is_empty());
     let edges = edges.map(|edges| edges.into_iter().map(|edge| reader.entity(edge)));
     if let Some(edges) = edges.and_then(picks::named) {
@@ -407,7 +423,56 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
     Some(boundary)
 }
 
+/// A composite curve, which joins the sketches, curves and edges that the list
+/// of its object names, or else all that the object names, in stream order.
+fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
+    let read = reader.context.read;
+    let elements = match read.listed(reader.record, ExactProfiles::reference_lists) {
+        [] => {
+            let elements = read.components(reader.record)?.into_iter();
+            elements.map(|element| reader.entity(element)).collect()
+        }
+        lists => {
+            let items = match lists {
+                [list] => list.items.as_deref()?,
+                // A second list repeats the members of the first in another order.
+                [list, other] => {
+                    let (items, others) = (list.items.as_deref()?, other.items.as_deref()?);
+                    same_members(items, others).then_some(items)?
+                }
+                _ => return None,
+            };
+            reader.listed(items)?.into_iter().map(Some).collect()
+        }
+    };
+    let elements: Vec<_> = elements;
+    let elements = picks::named(elements.into_iter())?;
+    // One curve joins no other.
+    if !matches!(&elements, Picks::Named(elements) if elements.as_slice().len() >= 2) {
+        return None;
+    }
+    Some(FeatureOperation::Knit(Box::new(Knit::new(
+        reader.selection(elements),
+        SheetOutput::new(),
+    ))))
+}
+
+/// Whether two lists have the same members, each as many times, in any order.
+fn same_members(items: &[Option<WalkedEntity>], others: &[Option<WalkedEntity>]) -> bool {
+    let mut others = others.iter().collect::<Vec<_>>();
+    let mut take = |item: &Option<WalkedEntity>| {
+        let held = others.iter().position(|other| *other == item);
+        held.map(|held| others.swap_remove(held)).is_some()
+    };
+    items.iter().all(&mut take) && others.is_empty()
+}
+
 pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
+    if classify(reader.record) == Some(FeatureClass::CompositeCurve) {
+        if let Some(composite) = composite(&mut reader) {
+            return composite;
+        }
+    }
     let mut native_options = NativeOptions::new();
     let definition = match classify(reader.record) {
         Some(FeatureClass::Helix) => {

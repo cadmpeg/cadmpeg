@@ -7,7 +7,7 @@ use cadmpeg_f3d_native::records::feature::patterns::RectangularPatternSearchCap;
 use cadmpeg_f3d_native::records::feature::patterns::MAX_RECTANGULAR_PATTERN_INSTANCES;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-fn rectangular_instance_fixture() -> (
+pub(super) fn rectangular_instance_fixture() -> (
     Vec<u8>,
     crate::metastream::IndexedRecordOffsets,
     DesignParameterScope,

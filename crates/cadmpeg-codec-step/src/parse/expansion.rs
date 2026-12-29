@@ -373,8 +373,9 @@ fn local_anchor(uri: &str, anchors: &BTreeMap<&str, usize>) -> Option<usize> {
 
 /// Sets each circular reference between anchor values to `$`, as ISO
 /// 10303-21:2016 clause 10.2 requires. A reference is circular when the
-/// anchor that it names leads back to the anchor that holds it.
-pub(super) fn null_circular_anchor_references(anchors: &mut [AnchorEntry]) {
+/// anchor that it names leads back to the anchor that holds it. Returns one
+/// `(offset, message)` diagnostic per cycle set.
+pub(super) fn null_circular_anchor_references(anchors: &mut [AnchorEntry]) -> Vec<(usize, String)> {
     fn targets(value: &Value, anchors: &BTreeMap<&str, usize>, found: &mut Vec<usize>) {
         match value {
             Value::Resource(uri) => found.extend(local_anchor(uri, anchors)),
@@ -387,16 +388,21 @@ pub(super) fn null_circular_anchor_references(anchors: &mut [AnchorEntry]) {
             _ => {}
         }
     }
-    fn null(value: &mut Value, circular: &impl Fn(&str) -> bool) {
+    fn null(value: &mut Value, circular: &impl Fn(&str) -> bool) -> bool {
         match value {
-            Value::Resource(uri) if circular(uri) => *value = Value::Omitted,
+            Value::Resource(uri) if circular(uri) => {
+                *value = Value::Omitted;
+                true
+            }
             Value::List(values) => {
+                let mut changed = false;
                 for value in values {
-                    null(value, circular);
+                    changed |= null(value, circular);
                 }
+                changed
             }
             Value::Typed(_, value) => null(value, circular),
-            _ => {}
+            _ => false,
         }
     }
     let names = anchors
@@ -413,12 +419,46 @@ pub(super) fn null_circular_anchor_references(anchors: &mut [AnchorEntry]) {
         targets(&anchors[index].value, &indices, &mut found);
         found
     });
+    let mut diagnostics = Vec::new();
     for set in cycles.sets {
+        let mut nulled = false;
         for &index in &set {
-            null(&mut anchors[index].value, &|uri| {
+            nulled |= null(&mut anchors[index].value, &|uri| {
                 local_anchor(uri, &indices).is_some_and(|target| set.binary_search(&target).is_ok())
             });
         }
+        if nulled {
+            let first = set[0];
+            let members = set
+                .iter()
+                .map(|&index| format!("<{}>", names[index]))
+                .collect::<Vec<_>>()
+                .join(", ");
+            diagnostics.push((
+                anchors[first].span.start,
+                format!("circular anchor reference ({members}); set to $"),
+            ));
+        }
+    }
+    diagnostics
+}
+
+fn resolve_compound(
+    value: &Value,
+    mut step: impl FnMut(&Value) -> Result<Value, ResolveError>,
+) -> Result<Option<Value>, ResolveError> {
+    match value {
+        Value::List(values) => {
+            let mut resolved = Vec::new();
+            for child in values {
+                resolved.push(step(child)?);
+            }
+            Ok(Some(Value::List(resolved.into())))
+        }
+        Value::Typed(name, nested) => {
+            Ok(Some(Value::Typed(name.to_owned(), Box::new(step(nested)?))))
+        }
+        _ => Ok(None),
     }
 }
 
@@ -515,45 +555,32 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
             }
             return expanded;
         }
-        match value {
-            Value::List(values) => {
-                let mut nodes = 1usize;
-                let mut expanded_nodes = 0usize;
-                let mut resolved = Vec::new();
-                for value in values {
-                    let remaining = nodes_left
-                        .checked_sub(expanded_nodes)
-                        .ok_or_else(|| self.limits.node_limit_error())?;
-                    let (value, child_nodes, child_expanded_nodes) =
-                        self.resolve(value, in_anchor, remaining)?;
-                    nodes = nodes
-                        .checked_add(child_nodes)
-                        .ok_or_else(|| self.limits.node_limit_error())?;
-                    expanded_nodes = expanded_nodes
-                        .checked_add(child_expanded_nodes)
-                        .ok_or_else(|| self.limits.node_limit_error())?;
-                    resolved.push(value);
-                }
-                Ok((Value::List(resolved.into()), nodes, expanded_nodes))
-            }
-            Value::Typed(name, nested) => {
-                if in_anchor {
-                    self.limits.charge_payload(node_payload(value))?;
-                }
-                let (value, nodes, expanded_nodes) = self.resolve(nested, in_anchor, nodes_left)?;
-                let nodes = nodes
-                    .checked_add(1)
-                    .ok_or_else(|| self.limits.node_limit_error())?;
-                let value = Value::Typed(name.to_owned(), Box::new(value));
-                Ok((value, nodes, expanded_nodes))
-            }
-            value => {
-                if in_anchor {
-                    self.limits.charge_payload(node_payload(value))?;
-                }
-                Ok((try_clone_value(value, self.budget)?, 1, 0))
-            }
+        if in_anchor {
+            self.limits.charge_payload(node_payload(value))?;
         }
+        let (mut nodes, mut expanded_nodes) = (1usize, 0usize);
+        let label = self.limits.label;
+        let node_err = || {
+            ResolveError::Bounded(ExpansionBound::plain(format!(
+                "{label} expansion exceeds {MAX_EXPANDED_NODES} value nodes"
+            )))
+        };
+        let resolved = resolve_compound(value, |child| {
+            let remaining = nodes_left
+                .checked_sub(expanded_nodes)
+                .ok_or_else(node_err)?;
+            let (child, child_nodes, child_expanded) = self.resolve(child, in_anchor, remaining)?;
+            nodes = nodes.checked_add(child_nodes).ok_or_else(node_err)?;
+            expanded_nodes = expanded_nodes
+                .checked_add(child_expanded)
+                .ok_or_else(node_err)?;
+            Ok(child)
+        })?;
+        let resolved = match resolved {
+            Some(value) => value,
+            None => try_clone_value(value, self.budget)?,
+        };
+        Ok((resolved, nodes, expanded_nodes))
     }
 
     fn expand(
@@ -618,6 +645,7 @@ pub(super) struct ReferenceResolver<'a, 'ctx, 'arena> {
     omitted_anchors: &'a BTreeMap<String, usize>,
     stack: Vec<ReferenceName>,
     used: BTreeMap<ReferenceName, (usize, u64)>,
+    pub(super) unresolved: BTreeMap<ReferenceName, String>,
     pub(super) limits: ExpansionLimits<ReferenceName>,
     budget: &'ctx DecodeContext<'arena>,
 }
@@ -639,9 +667,19 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
             omitted_anchors,
             stack: Vec::new(),
             used: BTreeMap::new(),
+            unresolved: BTreeMap::new(),
             limits: ExpansionLimits::new("external reference", payload_limit),
             budget,
         }
+    }
+
+    fn note_unresolved(
+        &mut self,
+        key: ReferenceName,
+        reason: String,
+    ) -> Result<Value, ResolveError> {
+        self.unresolved.entry(key).or_insert(reason);
+        self.clone_leaf(&Value::Omitted)
     }
 
     fn clone_leaf(&mut self, value: &Value) -> Result<Value, ResolveError> {
@@ -664,7 +702,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
             return self.clone_leaf(original);
         }
         if self.stack.contains(&key) {
-            return self.clone_leaf(&Value::Omitted);
+            return self.note_unresolved(key, format!("circular reference through <{fragment}>"));
         }
         if self.omitted_anchors.contains_key(fragment) {
             return Err(ResolveError::Bounded(
@@ -675,7 +713,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
             return if is_guid_hyphenated(fragment) {
                 self.clone_leaf(original)
             } else {
-                self.clone_leaf(&Value::Omitted)
+                self.note_unresolved(key, format!("missing local anchor <{fragment}>"))
             };
         };
         let top_level = self.stack.is_empty();
@@ -703,11 +741,17 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
             return if uri.contains('#') {
                 self.clone_leaf(original)
             } else {
-                self.clone_leaf(&Value::Omitted)
+                self.note_unresolved(
+                    key,
+                    format!("anchor <{fragment}> resolved to a URI without a fragment"),
+                )
             };
         }
         if !reference_target_matches(key, &resolved) {
-            return self.clone_leaf(&Value::Omitted);
+            return self.note_unresolved(
+                key,
+                format!("anchor <{fragment}> target kind does not match {key}"),
+            );
         }
         Ok(resolved)
     }
@@ -767,23 +811,18 @@ impl NameExpansion for ReferenceResolver<'_, '_, '_> {
             Value::ExternalReference(id) => {
                 self.resolve_occurrence(ReferenceName::Value(*id), value)
             }
-            Value::List(values) => {
+            _ => {
                 self.consume_materialized_node(value)?;
-                if !self.stack.is_empty() && values.len() > self.limits.remaining_nodes {
-                    return Err(self.limits.node_limit_error());
+                if let Value::List(values) = value {
+                    if !self.stack.is_empty() && values.len() > self.limits.remaining_nodes {
+                        return Err(self.limits.node_limit_error());
+                    }
                 }
-                let mut resolved = Vec::new();
-                for value in values {
-                    resolved.push(self.resolve_value(value)?);
+                match resolve_compound(value, |child| self.resolve_value(child))? {
+                    Some(value) => Ok(value),
+                    None => Ok(try_clone_value(value, self.budget)?),
                 }
-                Ok(Value::List(resolved.into()))
             }
-            Value::Typed(name, nested) => {
-                self.consume_materialized_node(value)?;
-                let resolved = self.resolve_value(nested)?;
-                Ok(Value::Typed(name.to_owned(), Box::new(resolved)))
-            }
-            _ => self.clone_leaf(value),
         }
     }
 }

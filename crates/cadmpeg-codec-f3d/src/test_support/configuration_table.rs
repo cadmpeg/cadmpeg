@@ -452,22 +452,19 @@ impl Natives {
             &[],
         );
         super::zip_fixture::with_scan(&archive, |scan| {
-            super::with_decode_context(|ctx| {
-                crate::decode::attach_design(
-                    ctx,
-                    scan,
-                    &mut native,
-                    &crate::history::owners::AttachInputs {
-                        sketches: &crate::design::sketches::Sketches::default(),
-                        parameters: &parameters,
-                        scope_histories: &std::collections::HashMap::new(),
-                        inactive_outputs: &std::collections::BTreeSet::new(),
-                        history_owners: &std::collections::HashMap::new(),
-                    },
-                    &mut ir,
-                    &mut Vec::new(),
-                )
-            })
+            crate::decode::attach_design(
+                scan,
+                &mut native,
+                &crate::history::owners::AttachInputs {
+                    sketches: &crate::design::sketches::Sketches::default(),
+                    parameters: &parameters,
+                    scope_histories: &std::collections::HashMap::new(),
+                    inactive_outputs: &std::collections::BTreeSet::new(),
+                    history_owners: &std::collections::HashMap::new(),
+                },
+                &mut ir,
+                &mut Vec::new(),
+            )
         })
         .unwrap();
         self.scopes = native.design_parameter_scopes;

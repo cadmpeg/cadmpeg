@@ -115,6 +115,39 @@ fn a_header_inside_a_prototype_parameter_does_not_repeat_the_id_of_a_row() {
 }
 
 #[test]
+fn empty_surface_table_ignores_header_shaped_bytes_in_curve_table() {
+    let mut payload = b"srf_array\0\xf8\x00crv_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    assert!(rows(&payload).is_empty());
+}
+
+#[test]
+fn curve_table_collision_does_not_drop_real_surface_row() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x01");
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    let found = rows(&payload);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, 7);
+}
+
+#[test]
+fn overfull_surface_array_reports_overfull_reading() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&[8, 0x24, 5, 0x01, 0, 0]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x00");
+
+    let (found, readings) = crate::surface::rows_with_packed_readings(&payload);
+    assert!(found.is_empty());
+    assert!(readings.iter().any(|reading| {
+        reading.kept == crate::surface::KeptRowReading::Overfull { declared: 1 }
+            && reading.replaced == 2
+    }));
+}
+
+#[test]
 fn a_header_inside_a_prototype_parameter_gap_does_not_remove_a_real_row() {
     let payload = b"srf_array\0\xf8\x01srf_prim_ptr(torus)\0\xe3\
         \xe0\x02radius1\0\x0e\xe3\x07\x26\x04\x01\x00\x00\
@@ -138,6 +171,7 @@ fn contour_records_report_a_loss_for_a_truncated_contour_chain() {
     assert_eq!(parsed_rows.len(), 1);
     let mut losses = Vec::new();
     let mut contours = Vec::new();
+    let mut unresolved = crate::surface::UnresolvedContourChains::default();
     super::with_decode_ctx(&payload, |ctx| {
         crate::surface::parameter_records_for_rows_cached(
             ctx,
@@ -145,10 +179,11 @@ fn contour_records_report_a_loss_for_a_truncated_contour_chain() {
             &payload,
             &parsed_rows,
             &[],
-            Some(&mut contours),
+            Some((&mut contours, &mut unresolved)),
             &mut losses,
         )
     });
+    unresolved.finish(&mut losses);
     assert!(contours.is_empty());
     assert!(
         losses.iter().any(
@@ -173,6 +208,7 @@ fn contour_records_use_frame_bounded_row_end_when_parameter_pass_spans_past_fram
     assert_eq!(parsed_rows.len(), 2);
     let mut losses = Vec::new();
     let mut contours = Vec::new();
+    let mut unresolved = crate::surface::UnresolvedContourChains::default();
     super::with_decode_ctx(&payload, |ctx| {
         crate::surface::parameter_records_for_rows_cached(
             ctx,
@@ -180,10 +216,11 @@ fn contour_records_use_frame_bounded_row_end_when_parameter_pass_spans_past_fram
             &payload,
             &parsed_rows,
             &[],
-            Some(&mut contours),
+            Some((&mut contours, &mut unresolved)),
             &mut losses,
         )
     });
+    unresolved.finish(&mut losses);
     assert_eq!(contours.len(), 1);
     assert_eq!(contours[0].surface_id, 7);
     assert_eq!(contours[0].curve_header_id, 1);
@@ -214,6 +251,7 @@ fn contour_chain_keeps_prior_contours_and_reports_truncation() {
     assert_eq!(parsed_rows.len(), 1);
     let mut losses = Vec::new();
     let mut contours = Vec::new();
+    let mut unresolved = crate::surface::UnresolvedContourChains::default();
     super::with_decode_ctx(&payload, |ctx| {
         crate::surface::parameter_records_for_rows_cached(
             ctx,
@@ -221,15 +259,174 @@ fn contour_chain_keeps_prior_contours_and_reports_truncation() {
             &payload,
             &parsed_rows,
             &[],
-            Some(&mut contours),
+            Some((&mut contours, &mut unresolved)),
             &mut losses,
         )
     });
+    unresolved.finish(&mut losses);
     assert_eq!(contours.len(), 1);
     assert_eq!(contours[0].curve_header_id, 7);
     assert!(losses
         .iter()
         .any(|loss| loss.code == crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind()));
+}
+
+#[test]
+fn multiple_unresolved_contour_chains_collapse_to_one_counted_loss() {
+    let mut payload = b"srf_array\0\xf8\x02".to_vec();
+    // Row 7: truncated contour chain (kept 0).
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0x18, 0xe3, 0x18, 0xe3]);
+    payload.extend_from_slice(&[0x80, 0x01, 0x01, 0x18]);
+    // Row 8: one valid contour followed by invalid header byte (kept 1).
+    payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0, 0, 0x18, 0xe3, 0x18, 0xe3]);
+    payload.extend_from_slice(&[0x80, 0x07, 0x01, 0x18, 0x18, 0x18, 0x18, 0xe3, 0xff]);
+    let parsed_rows = rows(&payload);
+    assert_eq!(parsed_rows.len(), 2);
+    let mut losses = vec![crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.note("unrelated")];
+    let mut contours = Vec::new();
+    let mut unresolved = crate::surface::UnresolvedContourChains::default();
+    super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::parameter_records_for_rows_cached(
+            ctx,
+            &crate::scalar::ScalarCache::from_section(&payload),
+            &payload,
+            &parsed_rows,
+            &[],
+            Some((&mut contours, &mut unresolved)),
+            &mut losses,
+        )
+    });
+    assert!(
+        losses.iter().all(
+            |loss| loss.code != crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind()
+        ),
+        "accumulator should not emit per-row contour notes before finish"
+    );
+    // Simulate a second section pass sharing the same accumulator.
+    super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::parameter_records_for_rows_cached(
+            ctx,
+            &crate::scalar::ScalarCache::from_section(&payload),
+            &payload,
+            &parsed_rows[..1],
+            &[],
+            Some((&mut contours, &mut unresolved)),
+            &mut losses,
+        )
+    });
+    unresolved.finish(&mut losses);
+    assert_eq!(contours.len(), 1);
+    assert_eq!(contours[0].curve_header_id, 7);
+    let kind = crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind();
+    let contour_losses: Vec<_> = losses.iter().filter(|loss| loss.code == kind).collect();
+    assert_eq!(contour_losses.len(), 1);
+    assert_eq!(contour_losses[0].count, Some(3));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.kind()));
+}
+
+#[test]
+fn damaged_first_contour_reports_a_loss_while_absent_tails_do_not() {
+    let kind = crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind();
+    let decode = |tail: &[u8]| {
+        let mut payload = b"srf_array\0\xf8\x01".to_vec();
+        payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+        payload.extend_from_slice(tail);
+        let parsed_rows = rows(&payload);
+        assert_eq!(parsed_rows.len(), 1);
+        let mut losses = Vec::new();
+        let mut contours = Vec::new();
+        let mut unresolved = crate::surface::UnresolvedContourChains::default();
+        super::with_decode_ctx(&payload, |ctx| {
+            crate::surface::parameter_records_for_rows_cached(
+                ctx,
+                &crate::scalar::ScalarCache::from_section(&payload),
+                &payload,
+                &parsed_rows,
+                &[],
+                Some((&mut contours, &mut unresolved)),
+                &mut losses,
+            )
+        });
+        unresolved.finish(&mut losses);
+        (contours, losses)
+    };
+    // Complete 10-slot plane envelope + 12-slot identity local_sys closed by e1 e3.
+    let mut complete_plane_null_contour = vec![
+        0x18, 0x18, 0x0f, 0x0f, 0x18, 0x18, 0x18, 0x0f, 0x0f, 0x18, 0xe3, // 10-slot envelope
+        0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x0f, 0x18, 0x18,
+        0x18, // 12-slot local_sys
+        0xe1, 0xe3, // null contour close
+        0x84, 0x32, 0xe1, 0xe3, // datum tail
+    ];
+    let (contours, losses) = decode(&complete_plane_null_contour);
+    assert!(contours.is_empty());
+    assert!(!losses.iter().any(|loss| loss.code == kind));
+    // Verify plane_rows::read_row actually recognized the null_contour close.
+    let plane_body_len = complete_plane_null_contour.len() - 4;
+    let plane_row =
+        crate::surface::plane_rows::read_body(&complete_plane_null_contour[..plane_body_len])
+            .expect("valid complete plane row");
+    assert!(plane_row.compound_closed && plane_row.null_contour);
+    // Even trailing bytes that look like a damaged contour after null_contour stay ignored.
+    complete_plane_null_contour.truncate(plane_body_len);
+    complete_plane_null_contour.extend_from_slice(&[0x80, 0x01, 0x99]);
+    let (contours, losses) = decode(&complete_plane_null_contour);
+    assert!(contours.is_empty());
+    assert!(!losses.iter().any(|loss| loss.code == kind));
+
+    for (name, tail) in [
+        (
+            "invalid trv byte",
+            &[0x18, 0xe3, 0x18, 0xe3, 0x80, 0x01, 0x99][..],
+        ),
+        (
+            "truncated 2-byte header",
+            &[0x18, 0xe3, 0x18, 0xe3, 0x80][..],
+        ),
+        (
+            "zero 2-byte header id",
+            &[
+                0x18, 0xe3, 0x18, 0xe3, 0x80, 0x00, 0x01, 0x18, 0x18, 0x18, 0x18, 0xe1,
+            ][..],
+        ),
+        (
+            "preceding scalar ending in 0xe1 before damaged contour",
+            &[
+                0x18, 0xe3, 0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe1, 0xe3, 0x80, 0x01, 0x99,
+            ][..],
+        ),
+    ] {
+        let (contours, losses) = decode(tail);
+        assert!(contours.is_empty(), "{name}: expected no contours");
+        assert!(
+            losses.iter().any(|loss| loss.code == kind),
+            "{name}: expected SurfaceContourChainUnresolved, got {losses:?}"
+        );
+    }
+    for (name, tail) in [
+        (
+            "row tail e1",
+            &[0x18, 0xe3, 0x18, 0xe3, 0xe1, 0x01, 0x02][..],
+        ),
+        ("null contour pointer", &[0x18, 0xe3, 0x18, 0xe3, 0xf1][..]),
+        (
+            "exact datum id-e1-e3 tail",
+            &[0x18, 0xe3, 0x18, 0xe3, 0x84, 0x32, 0xe1, 0xe3][..],
+        ),
+        (
+            "exact datum id-e1-f4 tail",
+            &[0x18, 0xe3, 0x18, 0xe3, 0x84, 0x36, 0xe1, 0xf4, 0x05][..],
+        ),
+    ] {
+        let (contours, losses) = decode(tail);
+        assert!(contours.is_empty(), "{name}: expected no contours");
+        assert!(
+            !losses.iter().any(|loss| loss.code == kind),
+            "{name}: expected no SurfaceContourChainUnresolved, got {losses:?}"
+        );
+    }
 }
 
 #[test]

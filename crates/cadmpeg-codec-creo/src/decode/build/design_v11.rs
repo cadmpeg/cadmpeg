@@ -52,7 +52,11 @@ pub(super) fn project(
 ) -> Result<(), CodecError> {
     let timeline = carriers.features().iter().collect::<Vec<_>>();
     let occurrences = assembly_occurrence_designs(scan, ir, definition)?;
-    if timeline.is_empty() && carriers.sections().is_empty() && occurrences.is_empty() {
+    if timeline.is_empty()
+        && carriers.sections().is_empty()
+        && carriers.parameters().is_empty()
+        && occurrences.is_empty()
+    {
         return Ok(());
     }
     let length_unit = scan
@@ -60,6 +64,7 @@ pub(super) fn project(
         .principal_unit
         .and_then(PrincipalUnitSystem::length_unit)
         .unwrap_or(UnitSymbol::Mm);
+    super::ir::push_length_unit_assumed_loss(scan, carriers, false, losses);
     let owners = sketches::Owners::new(scan, &timeline, carriers.sections())?;
     let mut names = names::Names::new(scan, timeline.iter().map(|record| &record.id));
     names.retain_witnesses(ir);
@@ -194,8 +199,7 @@ pub(super) fn project(
             matches!(
                 operation,
                 Operation::Shell { removed, thickness, side, .. }
-                    if *removed == crate::decode::operation::Faces::Unread || removed.is_native()
-                        || thickness.is_none() || side.is_none()
+                    if super::coverage::shell_incomplete(removed, *thickness, side.as_ref())
             )
         },
     );
@@ -267,12 +271,6 @@ fn definition_bodies(ir: &CadIr, definition: &ProductDefinitionId) -> Vec<BodyId
         .collect()
 }
 
-/// The scope of the model: one ordered timeline with the features its rows
-/// list, in their order, and one group with the sections no feature lists.
-/// The decoder reads no insert position (part 11, entry B.94), so the rollback
-/// is unstated and the current geometry is the timeline's current state at
-/// `After(Container(timeline))` (§5.3). A scope with no timeline has no current
-/// state (§5.2).
 fn assembly_occurrence_designs(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -291,11 +289,7 @@ fn assembly_occurrence_designs(
     let mut identifiers = BTreeSet::new();
     let mut designs = BTreeMap::new();
     for member in components.members() {
-        let key = if identifiers.insert(member.id) {
-            format!("member-{}", member.id)
-        } else {
-            format!("member-{}@{}", member.id, member.offset)
-        };
+        let key = crate::decode::assembly::member_occurrence_key(&mut identifiers, member);
         let id = crate::identity::compose_checked::<OccurrenceId>(
             &crate::identity::MODEL_OCCURRENCE,
             &key,
@@ -321,6 +315,12 @@ fn assembly_occurrence_designs(
     Ok(designs)
 }
 
+/// The scope of the model: one ordered timeline with the features its rows
+/// list, in their order, and one group with the sections no feature lists.
+/// The decoder reads no insert position (part 11, entry B.94), so the rollback
+/// is unstated and the current geometry is the timeline's current state at
+/// `After(Container(timeline))` (§5.3). A scope with no timeline has no current
+/// state (§5.2).
 fn project_scope(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -404,20 +404,25 @@ fn active_features(
     timeline: &[&FeatureRecord],
     names: &names::Names,
 ) -> BTreeSet<FeatureId> {
-    use crate::uniqueness::exactly_one;
     use cadmpeg_ir::design::names::NameKind;
 
-    let held: BTreeSet<_> = (ir.geometry.bodies.iter())
+    let wanted: BTreeSet<&BodyId> = bodies.iter().collect();
+    let held: BTreeSet<_> = ir
+        .geometry
+        .bodies
+        .iter()
         .map(|body| &body.id)
-        .filter(|body| bodies.contains(body))
+        .filter(|body| wanted.contains(body))
         .collect();
+    let unique_timeline =
+        cadmpeg_core::decode::unique_index(timeline.iter().map(|record| (&record.id, *record)));
     ir.geometry
         .faces_of_bodies(|body| held.contains(body))
         .filter_map(|face| {
             let surface =
                 crate::identity::numbered_identity(face.surface.as_str(), names::SURFACE)?;
             let producer = names.producer(NameKind::Surface, surface)?;
-            exactly_one(timeline.iter().filter(|record| record.id == producer))?;
+            unique_timeline.get(&producer).copied().flatten()?;
             Some(producer)
         })
         .collect()
