@@ -808,6 +808,20 @@ impl ExactProfiles {
             .map(|held| &held.guides[..])
     }
 
+    /// The parts of its sketch that the one profile feature named `name` that the walk of the
+    /// lane `lane` read takes.
+    pub(crate) fn selection(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedSelection> {
+        sole::unanimous(
+            self.slice(lane, |walk| &walk.selections)
+                .iter()
+                .filter(|held| held.name == name),
+        )
+    }
+
     pub(crate) fn thread_values(
         &self,
         lane: &str,
