@@ -115,6 +115,8 @@ impl Trim {
     }
 }
 
+type RollingOffsetChain<'r, T> = (T, Vec<(usize, f64, Option<&'r ConsolidatedRecord>)>);
+
 #[derive(Default)]
 pub(super) struct RollingSupports {
     /// `(base_radius, offset_sum)` from a support record to its terminal
@@ -995,7 +997,7 @@ where
         cache: &mut HashMap<usize, Option<T>>,
         require_result: bool,
         base_value: impl Fn(f64) -> T,
-    ) -> Option<(T, Vec<(usize, f64, Option<&ConsolidatedRecord>)>)> {
+    ) -> Option<RollingOffsetChain<'_, T>> {
         let mut passed = Vec::new();
         let mut current = support;
         let base = loop {
