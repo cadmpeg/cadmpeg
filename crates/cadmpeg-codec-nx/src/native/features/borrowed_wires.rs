@@ -145,7 +145,7 @@ pub(super) struct Binary64LaneWire {
 impl Binary64LaneWire {
     #[cfg(test)]
     pub(super) fn from_lane(
-        lane: FramedScalarRun<crate::om::discriminators::ConstructionBinary64Frame, u64>,
+        lane: &FramedScalarRun<crate::om::discriminators::ConstructionBinary64Frame, u64>,
         source_offset: u64,
     ) -> Self {
         Self {

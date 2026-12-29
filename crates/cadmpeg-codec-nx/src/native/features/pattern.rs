@@ -244,7 +244,7 @@ impl From<FeaturePatternConstructionBinary64Lane> for FeaturePatternConstruction
             operation_label: record.operation_label,
             construction_payload: record.construction_payload,
             ordinal: record.ordinal,
-            lane: Binary64LaneWire::from_lane(record.lane, record.source_offset),
+            lane: Binary64LaneWire::from_lane(&record.lane, record.source_offset),
         }
     }
 }

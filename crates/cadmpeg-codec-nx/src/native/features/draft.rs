@@ -271,7 +271,7 @@ impl From<FeatureDraftConstructionBinary64Lane> for FeatureDraftConstructionBina
             operation_label: record.operation_label,
             graph_payload: record.graph_payload,
             ordinal: record.ordinal,
-            lane: Binary64LaneWire::from_lane(record.lane, record.source_offset),
+            lane: Binary64LaneWire::from_lane(&record.lane, record.source_offset),
         }
     }
 }
