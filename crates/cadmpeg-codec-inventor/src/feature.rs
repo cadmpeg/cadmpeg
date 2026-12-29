@@ -1163,6 +1163,7 @@ fn parse_terminator(
 pub(super) type PropertyParser =
     for<'a> fn(&DecodeContext<'a>, View<'a>, u8) -> Result<PmDcFeaturePropertyPayload, CodecError>;
 
+#[derive(Clone, Copy)]
 pub(super) enum PropertyDispatch {
     Cursor(
         &'static str,

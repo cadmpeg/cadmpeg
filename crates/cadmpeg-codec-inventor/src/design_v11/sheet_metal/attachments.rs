@@ -124,7 +124,7 @@ pub(crate) fn definition<'a>(
     }))))
 }
 
-pub(crate) fn project(
+pub(in crate::design_v11) fn project(
     ir: &mut CadIr,
     inventory: &FeatureInventory,
     index: &crate::design_v11::FinishIndex<'_>,
