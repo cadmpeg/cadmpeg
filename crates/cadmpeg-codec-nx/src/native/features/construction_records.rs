@@ -3,9 +3,7 @@
 use super::block_reference::{BlockReferencePosition, FeatureBlockConstructionReference};
 use super::body_scalar_triple::FeatureOperationBodyScalarTriple;
 use super::extrude_32::{FeatureExtrude32Construction, FeatureExtrudePayload32Branch};
-use super::named_interval::{
-    bit_identical_point_groups, name_intervals, point_name, point_scalars,
-};
+use super::named_interval::{bit_identical_point_groups, name_intervals, named_point};
 use super::object_frame::DataBlockObjectFrame;
 use super::payload_content::blocks_share_one_store;
 use super::payload_content::FeaturePayloadContent;
@@ -183,25 +181,19 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
             "CPROJ_CMB" => FeatureProjectedCurveKind::Combined,
             _ => continue,
         };
-        let mut field = Vec::new();
-
-        for reference in references
-            .iter()
-            .filter(|reference| reference.operation_label == operation_label)
-        {
-            field.push(reference);
-        }
-        field.sort_by_key(|first| first.ordinal);
+        let Some(field) = super::ordered_by_ordinal(
+            references,
+            operation_label,
+            |reference| &reference.operation_label,
+            |reference| reference.ordinal,
+        ) else {
+            continue;
+        };
         let complete_count = match operation_kind {
             FeatureProjectedCurveKind::Projected => field.len() >= 3 && field.len() % 2 == 1,
             FeatureProjectedCurveKind::Combined => matches!(field.len(), 10 | 68),
         };
-        if !complete_count
-            || field
-                .iter()
-                .enumerate()
-                .any(|(ordinal, reference)| u32::try_from(ordinal).ok() != Some(reference.ordinal))
-        {
+        if !complete_count {
             continue;
         }
         let mut data_blocks = Vec::new();
@@ -1115,18 +1107,14 @@ pub(in crate::native) fn feature_extrude_construction_profiles(
         .collect::<BTreeSet<_>>();
     let mut profiles = Vec::new();
     for operation_label in operations {
-        let mut operation_references = references
-            .iter()
-            .filter(|reference| reference.operation_label == operation_label)
-            .collect::<Vec<_>>();
-        operation_references.sort_by_key(|first| first.ordinal);
-        if operation_references
-            .iter()
-            .enumerate()
-            .any(|(ordinal, reference)| u32::try_from(ordinal) != Ok(reference.ordinal))
-        {
+        let Some(operation_references) = super::ordered_by_ordinal(
+            references,
+            operation_label,
+            |reference| &reference.operation_label,
+            |reference| reference.ordinal,
+        ) else {
             continue;
-        }
+        };
         if operation_references.iter().any(|reference| {
             reference.data_block.is_none() || reference.witness_source_offset.is_none()
         }) {
@@ -1229,18 +1217,14 @@ pub(in crate::native) fn feature_extrude_32_constructions(
             continue;
         };
 
-        let mut profile = references
-            .iter()
-            .filter(|reference| reference.operation_label == operation_label)
-            .collect::<Vec<_>>();
-        profile.sort_by_key(|first| first.ordinal);
-        if profile
-            .iter()
-            .enumerate()
-            .any(|(ordinal, reference)| u32::try_from(ordinal) != Ok(reference.ordinal))
-        {
+        let Some(profile) = super::ordered_by_ordinal(
+            references,
+            operation_label,
+            |reference| &reference.operation_label,
+            |reference| reference.ordinal,
+        ) else {
             continue;
-        }
+        };
         let Some(members) = profile
             .iter()
             .map(|reference| {
@@ -1344,18 +1328,21 @@ pub(in crate::native) fn feature_block_constructions(
         .collect::<BTreeSet<_>>();
     let mut constructions = Vec::new();
     for operation_label in operations {
-        let mut field = references
-            .iter()
-            .filter(|reference| reference.operation_label == operation_label)
-            .collect::<Vec<_>>();
-        field.sort_by_key(|first| first.position.ordinal());
+        let Some(field) = super::ordered_by_ordinal(
+            references,
+            operation_label,
+            |reference| &reference.operation_label,
+            |reference| reference.position.ordinal(),
+        ) else {
+            continue;
+        };
         let Ok(field): Result<[_; 19], _> = field.try_into() else {
             continue;
         };
-        if field.iter().enumerate().any(|(ordinal, reference)| {
-            u32::try_from(ordinal) != Ok(reference.position.ordinal())
-                || reference.control != field[0].control
-        }) {
+        if field
+            .iter()
+            .any(|reference| reference.control != field[0].control)
+        {
             continue;
         }
         let [members @ .., terminal] = &field;
@@ -1522,36 +1509,23 @@ pub(in crate::native) fn feature_block_payload_points(
     let mut points = Vec::new();
 
     for record in records {
-        let Some(name) = point_name(
+        let Some(point) = named_point(
             names,
-            &record.name_field,
-            &record.operation_label,
-            &record.construction_payload,
-        ) else {
-            continue;
-        };
-        let Some([first, second]) = point_scalars(
             scalars,
+            &record.name_field,
             &record.scalar_fields,
             &record.operation_label,
             &record.construction_payload,
         ) else {
             continue;
         };
-        let id = format!("{}-point", record.id);
-        let operation_label = record.operation_label.clone();
-        let named_record = record.id.clone();
-        let name = name.to_owned();
-        let first_id = first.id.clone();
-        let second_id = second.id.clone();
-
         points.push(FeatureBlockPayloadPoint {
-            id,
-            operation_label,
-            named_record,
-            name,
-            scalar_fields: [first_id, second_id],
-            coordinates: [first.scalar.value(), second.scalar.value()].into(),
+            id: format!("{}-point", record.id),
+            operation_label: record.operation_label.clone(),
+            named_record: record.id.clone(),
+            name: point.name.to_owned(),
+            scalar_fields: point.scalar_fields,
+            coordinates: point.coordinates,
         });
     }
     points
@@ -1761,6 +1735,56 @@ pub(super) fn format_offset_data_block_id(section_ordinal: usize, object_index: 
     )
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct OffsetStoreLengths {
+    longest: Option<(usize, usize)>,
+    second_len: usize,
+}
+
+impl OffsetStoreLengths {
+    pub(super) fn new(
+        indexed: &[(
+            crate::container::entry_ref::EntryRef<'_>,
+            crate::om::IndexedSection<'_>,
+        )],
+    ) -> Self {
+        let mut longest: Option<(usize, usize)> = None;
+        let mut second_len = 0;
+        for (section_ordinal, (_, candidate)) in indexed.iter().enumerate() {
+            let Some((_, _, records)) = candidate.as_offset_only() else {
+                continue;
+            };
+            let len = records.len();
+            match longest {
+                Some((_, best_len)) if len >= best_len => {
+                    second_len = best_len;
+                    longest = Some((section_ordinal, len));
+                }
+                None => longest = Some((section_ordinal, len)),
+                Some(_) if len > second_len => second_len = len,
+                Some(_) => {}
+            }
+        }
+        Self {
+            longest,
+            second_len,
+        }
+    }
+
+    pub(super) fn unique_store(self, object_indices: &[u32]) -> Option<usize> {
+        let (store, best_len) = self.longest?;
+        let mut max_ordinal = 0;
+        for &object_index in object_indices {
+            if object_index == 0 {
+                return None;
+            }
+            max_ordinal = max_ordinal.max(usize::try_from(object_index).ok()?);
+        }
+        (!object_indices.is_empty() && max_ordinal <= best_len && max_ordinal > self.second_len)
+            .then_some(store)
+    }
+}
+
 pub(super) fn unique_offset_data_store(
     indexed: &[(
         crate::container::entry_ref::EntryRef<'_>,
@@ -1768,23 +1792,7 @@ pub(super) fn unique_offset_data_store(
     )],
     object_indices: &[u32],
 ) -> Option<usize> {
-    if object_indices.is_empty() || object_indices.contains(&0) {
-        return None;
-    }
-    crate::om::unique_candidate(indexed.iter().enumerate().filter_map(
-        |(section_ordinal, (_, candidate))| {
-            candidate
-                .as_offset_only()
-                .is_some_and(|(_, _, records)| {
-                    object_indices.iter().all(|object_index| {
-                        usize::try_from(*object_index)
-                            .ok()
-                            .is_some_and(|ordinal| ordinal <= records.len())
-                    })
-                })
-                .then_some(section_ordinal)
-        },
-    ))
+    OffsetStoreLengths::new(indexed).unique_store(object_indices)
 }
 
 use cadmpeg_core::decode::DecodeContext;

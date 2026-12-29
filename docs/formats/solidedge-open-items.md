@@ -259,7 +259,7 @@ the opaque prefix and name-extension fields.
 
 **Question.** Which slot of §15.5 states the corner relief of a base contour flange?
 
-**Known.** The slots from offset 292 on hold relief and corner codes, among them 57, 44, 76, 5, 79 and 80, and are the same in every stored base contour flange.
+**Known.** The slots from offset 292 on hold the code `57`, whose meaning is not known, and the miter and bend-method fields of §15.5. The attached contour flange (§15.8) stores its bend-relief and corner-relief fields between these; the base contour flange stores no such slots.
 
 **Need.** A base contour flange with a different corner relief. The interface that creates a base contour flange has no relief argument.
 
@@ -484,9 +484,17 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which stored fields carry the unread sheet-metal rule parameters, bend methods, relief controls, and secondary flange/hem/contour-flange/corner operands?
 
-**Known.** Undecoded or unstated sheet-metal fields cover the sheet-metal rule, bend method, bend operand, bend value, corner relief, base tab, flange options, hem options, contour-flange options, and corner options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`). A close corner states a `CornerSeam` when its selection names two edges (§15.7). Not known are which seam form closure `103` is, which wall overlaps with closure `104`, which length the relief size is, and which entities the selection of the corner names in general.
+**Known.** The contour-flange bend-method and miter slots are stated in §15.5 and §15.9. Exact document-variable relations select the rule values. Unresolved sheet-metal fields include native miter and corner treatments, sheet-metal rule operands, bend operands, base-tab operands, flange options and hem options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`). A close corner states a `CornerSeam` when its selection names two edges (§15.7). Not known are which seam form closure `103` is, which wall overlaps with closure `104`, which length the relief size is, and which entities the selection of the corner names in general.
 
 **Need.** Save a baseline sheet-metal part with one base tab, flange, hem, contour flange, and corner treatment, then save one variant per changed rule or feature option (bend method, bend allowance/deduction, relief type, flange width/offset, hem style, corner break). Compare the changed slots in the sheet-metal rule and function objects.
+
+### DR-5497. Contour flange end controls
+
+**Question.** Which directions do the miter side codes of a contour flange select, and what do its unread slots hold?
+
+**Known.** The miter side codes are `1` and `2`; the type and angle fields of each end state the two end controls (§15.5, §15.8). An attached contour flange stores a scalar at offset 856 and codes at offsets 320, 600, 628, 712 and 772 that are not read.
+
+**Need.** Save a contour flange with the miter side of one end changed, then with its cut type changed. Compare the end fields.
 
 ### DR-4065E. Unread secondary and tertiary unit settings
 
@@ -624,9 +632,9 @@ folded and flattened states.
 
 ### DR-4517. Remaining moniker tags, `CLSID_JFaceSet` producers, and delta replay
 
-**Question.** What do the third pair list and non-body GUIDs of `0x02 93 43 02`, the extra pair lists of `0x46`, the `0x8B` variant tag byte, and the `0x0C 93 20 00` / `0x01 09 93 20 00` face wrappers represent; can `CLSID_JFaceSet` objects link to a feature; and how do `STREAM<n>.D_B` deltas supply `Anchor::Input` evaluations?
+**Question.** What do the third pair list and non-body GUIDs of `0x02 vv 43 02`, the extra pair lists of `0x46`, the value of the variant byte `vv`, and the `0x0C vv 20 00` / `0x01 09 vv 20 00` face wrappers represent; can `CLSID_JFaceSet` objects link to a feature; and how do `STREAM<n>.D_B` deltas supply `Anchor::Input` evaluations?
 
-**Known.** Section 7.6 defines the sequential `0x93`-tagged proxy header grammar, the 30-byte footer, how `0x02 93 42 02` and `0x01 93 42 02` monikers resolve against `MONIKER/GUID_TABLE_ATTRIB`, `MONIKER/MONIKER_DATA_ATTRIB`, and `SolidEdge/MNKR_ATTR_CID` (§12.1), and how `SEGetSmoothEdgeSeq` wrappers over `0x02 93 42 02` start edges emit `Picks::Rule` with G1 propagation and `resolved` witnesses. Section 12.1 defines how `CLSID_JMGroup` carrier and copy `CLSID_JMPart` identifiers map to `TopoName::Generated` and `TopoName::Instance`. `SDL/TYSA_BLEND_ID` sits on surface nodes and carries a six-character marker and blend or chamfer parameters rather than feature identifiers. `0x02 93 43 02` frames three pair lists whose GUIDs do not appear in body GUID tables. `0x02 93 46 02` frames two pair lists, two `u32` counts `k1` and `k2`, and `k1 + k2` pair lists; `0x01 93 46 02` frames one pair list, `u32 k`, and `k` pair lists. The `0x8B` tag byte replaces `0x93` on single-edge headers, and `0x0C 93 20 00` with `0x01 09 93 20 00` wraps region-face selections. Every `SolidEdge/MNKR_ATTR_CID` identifier resolves in `PSMcluster0` through `PSMclustertable`; remaining faces without a structured `TopoName` carry a `CLSID_JFaceSet` owned by `CLSID_JFaceSetOwner` under `Part Graphic Support Object` in documents without a single established base stored-body owner at `Rollback::End`, an unlisted feature outside the navigator, a feature under an unread rollback, or no attribute, and charge `face.producer-unlinked`. Because `SolidEdge/MNKR_ATTR_CID` carries no per-face role or generator, picks whose sides share a feature name stay native with `feature.pick-name-ambiguous`, and ambiguous two-sided `TopoName::Bounded` picks also charge `feature.pick-name-ambiguous`. Because `STREAM<n>.D_B` delta replay is not implemented, `Anchor::Input` picks carry no `resolved` entities.
+**Known.** Section 7.6 defines the sequential proxy header grammar, which the variants `0x80` through `0x93` share, the 30-byte footer, how `0x02 vv 42 02` and `0x01 vv 42 02` monikers resolve against `MONIKER/GUID_TABLE_ATTRIB`, `MONIKER/MONIKER_DATA_ATTRIB`, and `SolidEdge/MNKR_ATTR_CID` (§12.1), and how `SEGetSmoothEdgeSeq` wrappers over `0x02 vv 42 02` start edges emit `Picks::Rule` with G1 propagation and `resolved` witnesses. Section 12.1 defines how `CLSID_JMGroup` carrier and copy `CLSID_JMPart` identifiers map to `TopoName::Generated` and `TopoName::Instance`. `SDL/TYSA_BLEND_ID` sits on surface nodes and carries a six-character marker and blend or chamfer parameters rather than feature identifiers. `0x02 vv 43 02` frames three pair lists whose GUIDs do not appear in body GUID tables. `0x02 vv 46 02` frames two pair lists, two `u32` counts `k1` and `k2`, and `k1 + k2` pair lists; `0x01 vv 46 02` frames one pair list, `u32 k`, and `k` pair lists. Headers with the variant bytes `0x00` and `0x02` use other node forms and stay unread. `0x0C vv 20 00` with `0x01 09 vv 20 00` wraps region-face selections. Every `SolidEdge/MNKR_ATTR_CID` identifier resolves in `PSMcluster0` through `PSMclustertable`; remaining faces without a structured `TopoName` carry a `CLSID_JFaceSet` owned by `CLSID_JFaceSetOwner` under `Part Graphic Support Object` in documents without a single established base stored-body owner at `Rollback::End`, an unlisted feature outside the navigator, a feature under an unread rollback, or no attribute, and charge `face.producer-unlinked`. Because `SolidEdge/MNKR_ATTR_CID` carries no per-face role or generator, picks whose sides share a feature name stay native with `feature.pick-name-ambiguous`, and ambiguous two-sided `TopoName::Bounded` picks also charge `feature.pick-name-ambiguous`. Because `STREAM<n>.D_B` delta replay is not implemented, `Anchor::Input` picks carry no `resolved` entities.
 
 **Need.** Save a part with a round on a chain of tangent arcs and spline edges, a chamfer whose edge removes an entire adjacent face, a reference-geometry edge pick, a region-face binding, and a later cut that splits a surviving face, then compare the proxy `0x42`/`0x43`/`0x46`/`0x0C` records, the `MONIKER/*` and `SolidEdge/MNKR_ATTR_CID` attributes on every face, and the `STREAM<n>.D_B` delta stream.
 
@@ -727,26 +735,26 @@ ellipses and holes in alignment records. `CLSID_JEllipse2d` stores 55 bytes
 with centre, axis vector and ratio at offsets 10 through 42 and direction at
 offset 50, matching `CLSID_JEllipArc2d` without angles, but has not met the
 evidence threshold across designs. `CLSID_JMTopologyProxy` operands in sketch
-relations carry `0x02 93 42 02`, `0x02 93 43 02`, `0x04 93 41 06`,
-`0x04 93 48 00` (reference planes), `0x04 93 49 02` (profile curves), `0x06 93 C0 02` (coordinate systems and
-profile points), and `0x0e 93 20 00` headers. `CLSID_JOffsetCns2d` records whose
+relations carry `0x02 vv 42 02`, `0x02 vv 43 02`, `0x04 vv 41 06`,
+`0x04 vv 48 00` (reference planes), `0x04 vv 49 02` (profile curves), `0x06 vv C0 02` (coordinate systems and
+profile points), and `0x0e vv 20 00` headers. `CLSID_JOffsetCns2d` records whose
 source entries are all `CLSID_JMTopologyProxy` objects carrying one unique
-embedded 2D line, circle, or arc marker under headers `0x02 93 42 02`,
-`0x02 93 43 02`, `0x02 93 47 02`, or `0x04 93 49 02` resolve to derived sketch
+embedded 2D line, circle, or arc marker under headers `0x02 vv 42 02`,
+`0x02 vv 43 02`, `0x02 vv 47 02`, or `0x04 vv 49 02` resolve to derived sketch
 entities (`Project` at zero offset or `Offset` at one uniform non-zero signed
-distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 93 C0 02`, selector `0x40`), slotted
-coordinate-system proxies (`0x02 93 43 02`, selector `0x1`, header at offset
-`16` or `20` with duplicated source slots at `len - 176` and `len - 148`
+distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
+coordinate-system proxies (`0x02 vv 43 02`, selector `0x1`, header at offset
+`16` or `20` with duplicated source slots near its end
 matching the identifier after the tag), and perpendicular reference-plane
-proxies (`0x04 93 48 00`, selector `0x20`, legacy offsets `368`/`396` or
+proxies (`0x04 vv 48 00`, selector `0x20`, legacy offsets `368`/`396` or
 slotted header at offset `16` or `20`) whose origins project onto `(0, 0)` of
 the sketch frame resolve to `Operand::Frame(PrincipalEntity::Origin)` in
 `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d`, and `CLSID_JAlignVt2d` when
-geometrically confirmed; an unlisted slotted `0x02 93 43 02` coordinate system
+geometrically confirmed; an unlisted slotted `0x02 vv 43 02` coordinate system
 at the world origin projects as `Operand::Model(PrincipalEntity::Origin)` when
-off the sketch frame origin. Perpendicular reference-plane proxies (`C8 04 93 48 00`
-at offset `16` or `20` with duplicated source-plane slots at `len - 176` and
-`len - 148`) referencing a principal plane or earlier listed datum plane also
+off the sketch frame origin. Perpendicular reference-plane proxies (`C8 04 vv 48 00`
+at offset `16` or `20` with duplicated source-plane slots near
+its end) referencing a principal plane or earlier listed datum plane also
 resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
 `CLSID_JColinear2d`, `CLSID_JPointOn2d`, `CLSID_JTangent2d`, and linear
 `CLSID_JDim` when geometrically confirmed. The neutral IR `Operand::Model` carries
@@ -901,11 +909,11 @@ bytes, operand entries and trailing value block.
 
 ### DR-4539. Roundable-edge selectors, `0x02 93 46 06` edge monikers, and non-full-turn circular patterns
 
-**Question.** What exact selection rule do `SEGetRoundableEdgeSeq` and `JMGetRoundableEdgesOfFace2` encode, how does `0x02 93 46 06` frame its pair lists, what turning direction do partial clockwise circular patterns follow, and what occurrence order do two-run linear and partial clockwise circular `JMSmartPatternFunction` groups use for their result groups?
+**Question.** What exact selection rule do `SEGetRoundableEdgeSeq` and `JMGetRoundableEdgesOfFace2` encode, how does `0x02 vv 46 06` frame its pair lists, what turning direction do partial clockwise circular patterns follow, and what occurrence order do two-run linear and partial clockwise circular `JMSmartPatternFunction` groups use for their result groups?
 
-**Known.** Section 7.6 emits `Picks::Rule` with G1 propagation for `SEGetSmoothEdgeSeq` proxies over `0x02 93 42 02` start edges. `SEGetRoundableEdgeSeq` wraps `0x02 93 42 02` or `0x02 93 46 02` start edges with flag bytes `01 01` and can turn sharp corners, so it is not G1 propagation. `JMGetRoundableEdgesOfFace2` wraps one `0x01 93 42 02` face moniker with flag bytes `01 01` and can omit edges of that face, so it is not `SelectionRule::Of` over all edges of the face. Both keep `Picks::Named` with their geometry witnesses. An edge moniker variant uses prefix `0x02 93 46 06` instead of `0x02 93 46 02` and leaves its header unframed. Section 8.1 uses the `CLSID_JArc2d` direction byte at offset `34` to order full-turn circular `JMSmartPatternFunction` result groups; partial clockwise circular and two-run linear `JMSmartPatternFunction` groups emit `TopoName::Generated` for the pattern feature without guessing an instance index. For full-turn circular patterns, the `CLSID_JArc2d` endpoints on `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction` arcs step a constant small gap along the stored direction (`1` counter-clockwise, `0` clockwise), which does not distinguish turning directions on the resulting solid. Because no partial clockwise circular pattern is confirmed against a solid, the decoder keeps counter-clockwise turns about the profile normal for partial circular patterns with direction byte `0` (`count > 1`, `count * step` more than `1e-4` rad from a full turn) and charges `feature.pattern-sense-assumed` for `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`. Assembly circular patterns (§9.14) keep their layout native with explicit per-copy placements.
+**Known.** Section 7.6 emits `Picks::Rule` with G1 propagation for `SEGetSmoothEdgeSeq` proxies over `0x02 vv 42 02` start edges. `SEGetRoundableEdgeSeq` wraps `0x02 vv 42 02` or `0x02 vv 46 02` start edges with flag bytes `01 01` and can turn sharp corners, so it is not G1 propagation. `JMGetRoundableEdgesOfFace2` wraps one `0x01 vv 42 02` face moniker with flag bytes `01 01` and can omit edges of that face, so it is not `SelectionRule::Of` over all edges of the face. Both keep `Picks::Named` with their geometry witnesses. An edge moniker variant uses prefix `0x02 vv 46 06` instead of `0x02 vv 46 02` and leaves its header unframed. Section 8.1 uses the `CLSID_JArc2d` direction byte at offset `34` to order full-turn circular `JMSmartPatternFunction` result groups; partial clockwise circular and two-run linear `JMSmartPatternFunction` groups emit `TopoName::Generated` for the pattern feature without guessing an instance index. For full-turn circular patterns, the `CLSID_JArc2d` endpoints on `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction` arcs step a constant small gap along the stored direction (`1` counter-clockwise, `0` clockwise), which does not distinguish turning directions on the resulting solid. Because no partial clockwise circular pattern is confirmed against a solid, the decoder keeps counter-clockwise turns about the profile normal for partial circular patterns with direction byte `0` (`count > 1`, `count * step` more than `1e-4` rad from a full turn) and charges `feature.pattern-sense-assumed` for `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`. Assembly circular patterns (§9.14) keep their layout native with explicit per-copy placements.
 
-**Need.** Save a part with a round using `SEGetRoundableEdgeSeq` across a sharp corner and a round using `JMGetRoundableEdgesOfFace2` on a face with both sharp and tangent edges; parts with partial clockwise circular patterns using `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`; a part with a two-run linear smart pattern; and a part storing a `0x02 93 46 06` edge moniker. Compare the proxy headers, `CLSID_JArc2d` direction bytes and endpoints, solid instance positions, result-group occurrence names, and geometry witnesses.
+**Need.** Save a part with a round using `SEGetRoundableEdgeSeq` across a sharp corner and a round using `JMGetRoundableEdgesOfFace2` on a face with both sharp and tangent edges; parts with partial clockwise circular patterns using `JMFastPatternFunction`, `JMBodyPatternFunction`, and `JMSmartPatternFunction`; a part with a two-run linear smart pattern; and a part storing a `0x02 vv 46 06` edge moniker. Compare the proxy headers, `CLSID_JArc2d` direction bytes and endpoints, solid instance positions, result-group occurrence names, and geometry witnesses.
 
 ### DR-4540. Empty `JMFastMirrorFunction` seed lists and per-face copy identity in fast patterns and fast mirrors
 

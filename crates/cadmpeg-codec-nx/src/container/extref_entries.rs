@@ -4,10 +4,21 @@
 use cadmpeg_core::decode::View;
 
 use crate::layout::extrefstream_handle_set_record as handle_set;
+use crate::om::state_index::StateIndexToken;
 
 const HANDLE_TOKEN_LEN: usize = 5;
 const HANDLE_TOKEN_TAG: u8 = 0xe0;
 const ENTRY_MARKER: u8 = 1;
+
+/// The length of the token that states `handles` handles: one byte below 127,
+/// and two bytes up to 4095. `None` for a number that neither form states.
+pub(super) fn count_token_len(handles: usize) -> Option<usize> {
+    match handles {
+        1..=0x7e => Some(1),
+        0x7f..=0x0fff => Some(2),
+        _ => None,
+    }
+}
 
 fn tail_token_len(lead: u8) -> Option<usize> {
     match lead {
@@ -20,7 +31,7 @@ fn tail_token_len(lead: u8) -> Option<usize> {
 }
 
 fn entry_prefix<'a>(view: &mut View<'a>) -> Option<([u32; 4], &'a [u8])> {
-    let header = view.take(handle_set::LEN - handle_set::MARKER_A)?;
+    let header = view.take(handle_set::COUNT - handle_set::MARKER_A)?;
     if header.first() != Some(&ENTRY_MARKER) {
         return None;
     }
@@ -31,18 +42,22 @@ fn entry_prefix<'a>(view: &mut View<'a>) -> Option<([u32; 4], &'a [u8])> {
     if header.get(handle_set::MARKER_B - handle_set::MARKER_A) != Some(&ENTRY_MARKER) {
         return None;
     }
-    let count = header
-        .get(handle_set::COUNT - handle_set::MARKER_A)
-        .copied()
-        .filter(|count| *count >= 2)?;
-    let handle_token_count = usize::from(count - 1);
+    let token = StateIndexToken::read_at(view.unread(), 0)?;
+    let handle_token_count = usize::try_from(token.object_number()?)
+        .ok()
+        .filter(|count| *count > 0)?;
+    let count_len = count_token_len(handle_token_count)?;
+    let count = view.take(count_len)?;
+    if count != token.raw() {
+        return None;
+    }
     let handle_bytes = view.take(handle_token_count.checked_mul(HANDLE_TOKEN_LEN)?)?;
     for token in handle_bytes.as_chunks::<HANDLE_TOKEN_LEN>().0 {
         if token[0] != HANDLE_TOKEN_TAG {
             return None;
         }
     }
-    if view.u8()? != count {
+    if view.take(count_len)? != count {
         return None;
     }
     Some((slots, handle_bytes))
@@ -59,7 +74,7 @@ pub(super) struct ParsedExtrefRecord<'a> {
     pub(super) declared_count: u16,
     pub(super) entries: Vec<ParsedExtrefEntry<'a>>,
     /// Whether the entries are the declared ones and fill the record.
-    complete: bool,
+    pub(super) complete: bool,
 }
 
 /// Skip the tokens of an entry tail. `None` where a byte starts no token.

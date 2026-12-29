@@ -6,7 +6,7 @@ use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::reference::references;
-use super::source_entities::{first_entities, SourceEntity};
+use super::source_entities::{first_entities, impl_from_source_entity, SourceEntity};
 use super::{named_parameter, RecordExt, ValueExt};
 use crate::reader::instance_is_lost;
 use cadmpeg_core::decode::DecodeContext;
@@ -142,7 +142,6 @@ pub(super) fn decode(
         }
     }
     let mut appearance_ids = BTreeMap::<(u64, u64), AppearanceId>::new();
-    let mut hidden_style_ids = BTreeSet::new();
     let mut hidden_layer_ids = BTreeSet::new();
     let mut hidden_occurrence_indices = BTreeSet::new();
     let mut deferred_invisibility = BTreeMap::<u64, (bool, BTreeSet<u64>, BTreeSet<u64>)>::new();
@@ -163,80 +162,82 @@ pub(super) fn decode(
         let mut supported = true;
         let mut style_targets = BTreeSet::new();
         let mut layer_targets = BTreeSet::new();
-        for target in items.iter().filter_map(ValueExt::reference) {
-            if exchange
-                .records()
-                .get(target)
-                .is_some_and(|record| record.partial("PRESENTATION_LAYER_ASSIGNMENT").is_some())
-            {
-                hidden_layer_ids.insert(target);
-                layer_targets.insert(target);
-                continue;
-            }
-            if let Some(target_record) = exchange.records().get(target) {
-                if cdorsi_has_no_color_style(target_record, exchange, ctx)? {
-                    if let Some(occurrence_idx) = invisible_occurrence_index(
-                        target,
-                        exchange,
-                        &occurrence_indices_by_id,
-                        &cdsr_by_relationship,
-                    ) {
-                        hidden_occurrence_indices.insert(occurrence_idx);
-                        typed.insert(target);
-                        continue;
+        for item in items {
+            for target in references(item, ctx) {
+                let target = target?;
+                if exchange
+                    .records()
+                    .get(target)
+                    .is_some_and(|record| record.partial("PRESENTATION_LAYER_ASSIGNMENT").is_some())
+                {
+                    hidden_layer_ids.insert(target);
+                    layer_targets.insert(target);
+                    continue;
+                }
+                if let Some(target_record) = exchange.records().get(target) {
+                    if cdorsi_has_no_color_style(target_record, exchange, ctx)? {
+                        if let Some(occurrence_idx) = invisible_occurrence_index(
+                            target,
+                            exchange,
+                            &occurrence_indices_by_id,
+                            &cdsr_by_relationship,
+                        ) {
+                            hidden_occurrence_indices.insert(occurrence_idx);
+                            typed.insert(target);
+                            continue;
+                        }
                     }
                 }
-            }
-            if exchange
-                .records()
-                .get(target)
-                .is_some_and(|record| styled_item_parts(record).is_some())
-            {
-                hidden_style_ids.insert(target);
-                style_targets.insert(target);
-                continue;
-            }
-            if exchange
-                .records()
-                .get(target)
-                .is_some_and(super::drawing::is_supported_invisibility_target)
-                || super::drawing::is_saved_view(target, exchange)
-            {
-                continue;
-            }
-            if exchange
-                .records()
-                .get(target)
-                .is_some_and(super::pmi::is_supported_invisibility_target)
-            {
-                continue;
-            }
-            let mesh_id = TessellationId::from(ids::tessellation(kind!("mesh"), target));
-            if let Some(&index) = mesh_indices.get(&mesh_id) {
-                let mesh = &mut ir.model.tessellations[index];
-                if let Meshed::Definition { visible, .. } = &mut mesh.of {
-                    *visible = Some(false);
+                if exchange
+                    .records()
+                    .get(target)
+                    .is_some_and(|record| styled_item_parts(record).is_some())
+                {
+                    style_targets.insert(target);
+                    continue;
                 }
-                continue;
-            }
-            if let Some(body) = body_meshes.get(&mesh_id) {
-                hidden_body_meshes.push((id, target, body));
-                continue;
-            }
-            let (body_ids, target_supported) =
-                invisible_body_ids(target, exchange, topology, &body_indices, ctx)?;
-            let mut hidden = false;
-            for body_id in body_ids {
-                if let Some(index) = body_indices.get(body_id.as_str()) {
-                    ir.geometry.bodies[*index].visible = Some(false);
-                    hidden = true;
+                if exchange
+                    .records()
+                    .get(target)
+                    .is_some_and(super::drawing::is_supported_invisibility_target)
+                    || super::drawing::is_saved_view(target, exchange)
+                {
+                    continue;
                 }
-            }
-            if !target_supported || !hidden {
-                losses.push(StepLossCode::DecodeWarning.note(format!(
-                    "INVISIBILITY #{id} targets unsupported item #{target}"
-                )));
-                supported = false;
+                if exchange
+                    .records()
+                    .get(target)
+                    .is_some_and(super::pmi::is_supported_invisibility_target)
+                {
+                    continue;
+                }
+                let mesh_id = TessellationId::from(ids::tessellation(kind!("mesh"), target));
+                if let Some(&index) = mesh_indices.get(&mesh_id) {
+                    let mesh = &mut ir.model.tessellations[index];
+                    if let Meshed::Definition { visible, .. } = &mut mesh.of {
+                        *visible = Some(false);
+                    }
+                    continue;
+                }
+                if let Some(body) = body_meshes.get(&mesh_id) {
+                    hidden_body_meshes.push((id, target, body));
+                    continue;
+                }
+                let (body_ids, target_supported) =
+                    invisible_body_ids(target, exchange, topology, &body_indices, ctx)?;
+                let mut hidden = false;
+                for body_id in body_ids {
+                    if let Some(index) = body_indices.get(body_id.as_str()) {
+                        ir.geometry.bodies[*index].visible = Some(false);
+                        hidden = true;
+                    }
+                }
+                if !target_supported || !hidden {
+                    losses.push(StepLossCode::DecodeWarning.note(format!(
+                        "INVISIBILITY #{id} targets unsupported item #{target}"
+                    )));
+                    supported = false;
+                }
             }
         }
         if style_targets.is_empty() && layer_targets.is_empty() && supported {
@@ -406,7 +407,6 @@ pub(super) fn decode(
             exchange,
             topology,
             entity_ids: &entity_ids,
-            hidden_style_ids: &hidden_style_ids,
             cdsr_by_relationship: &cdsr_by_relationship,
             ir,
             occurrence_graph: None,
@@ -495,7 +495,7 @@ pub(super) fn decode(
             ir.model.appearance_bindings.push(AppearanceBinding {
                 precedence,
                 source_entity_id,
-                visible: planned.visible,
+                visible: None,
                 ..AppearanceBinding::new(
                     ids::presentation(kind!("binding"), key).into(),
                     InstanceTarget {
@@ -689,7 +689,6 @@ struct PlannedBinding {
     target: AppearanceTarget,
     path: Option<OccurrencePath>,
     color: ColorCandidate,
-    visible: Option<bool>,
 }
 
 struct PlannedDrop {
@@ -758,7 +757,6 @@ struct StyleResolver<'a, 'ir, 'ctx> {
     exchange: &'a Exchange,
     topology: &'a TopologyData,
     entity_ids: &'a EntityIds<'ir>,
-    hidden_style_ids: &'a BTreeSet<u64>,
     cdsr_by_relationship: &'a BTreeMap<u64, Option<u64>>,
     ir: &'ir CadIr,
     occurrence_graph: Option<context::OccurrenceGraph<'ir>>,
@@ -906,8 +904,6 @@ impl StyleResolver<'_, '_, '_> {
             &mut BTreeSet::new(),
             self.ctx,
         )?;
-        let mut style_hidden_cached: Option<Option<bool>> =
-            self.hidden_style_ids.is_empty().then_some(None);
         let mut transferred = false;
         let mut transferred_targets = BTreeSet::new();
         for (ordinal, step) in target_steps.into_iter().enumerate() {
@@ -940,20 +936,6 @@ impl StyleResolver<'_, '_, '_> {
                     )));
                 continue;
             }
-            let visible = if let Some(cached) = style_hidden_cached {
-                cached
-            } else {
-                let computed = style_is_hidden(
-                    style_id,
-                    self.hidden_style_ids,
-                    self.exchange,
-                    &mut BTreeSet::new(),
-                    self.ctx,
-                )?
-                .then_some(false);
-                style_hidden_cached = Some(computed);
-                computed
-            };
             for (target_ordinal, target) in targets.into_iter().enumerate() {
                 resolved.bindings.push(PlannedBinding {
                     context_style_id: None,
@@ -964,7 +946,6 @@ impl StyleResolver<'_, '_, '_> {
                     target,
                     path: None,
                     color: candidate.clone(),
-                    visible,
                 });
                 transferred = true;
                 transferred_targets.insert(step);
@@ -1065,8 +1046,6 @@ impl StyleResolver<'_, '_, '_> {
             &mut BTreeSet::new(),
             self.ctx,
         )?;
-        let mut style_hidden_cached: Option<Option<bool>> =
-            self.hidden_style_ids.is_empty().then_some(None);
         let mut transferred_paths = BTreeSet::new();
         let mut transferred_targets = BTreeSet::new();
         let mut any_supported_target = false;
@@ -1111,20 +1090,6 @@ impl StyleResolver<'_, '_, '_> {
                     {
                         continue;
                     }
-                    let visible = if let Some(cached) = style_hidden_cached {
-                        cached
-                    } else {
-                        let computed = style_is_hidden(
-                            style_id,
-                            self.hidden_style_ids,
-                            self.exchange,
-                            &mut BTreeSet::new(),
-                            self.ctx,
-                        )?
-                        .then_some(false);
-                        style_hidden_cached = Some(computed);
-                        computed
-                    };
                     transferred_paths.insert(path.clone());
                     transferred_targets.insert(step);
                     resolved.bindings.push(PlannedBinding {
@@ -1136,7 +1101,6 @@ impl StyleResolver<'_, '_, '_> {
                         target: target.clone(),
                         path: Some(path),
                         color: candidate.clone(),
-                        visible,
                     });
                 }
             }
@@ -1414,8 +1378,6 @@ impl StyleResolver<'_, '_, '_> {
             }
         }
 
-        let mut style_hidden_cached: Option<Option<bool>> =
-            self.hidden_style_ids.is_empty().then_some(None);
         let mut transferred_paths = BTreeSet::new();
         let mut any_claimed_branch = !empty_branch_claims.is_empty();
         resolved.claims.extend(empty_branch_claims);
@@ -1450,20 +1412,6 @@ impl StyleResolver<'_, '_, '_> {
                     {
                         continue;
                     }
-                    let visible = if let Some(cached) = style_hidden_cached {
-                        cached
-                    } else {
-                        let computed = style_is_hidden(
-                            style_id,
-                            self.hidden_style_ids,
-                            self.exchange,
-                            &mut BTreeSet::new(),
-                            self.ctx,
-                        )?
-                        .then_some(false);
-                        style_hidden_cached = Some(computed);
-                        computed
-                    };
                     transferred_paths.insert(path.clone());
                     resolved.bindings.push(PlannedBinding {
                         context_style_id: Some(branch.psbc_id),
@@ -1474,7 +1422,6 @@ impl StyleResolver<'_, '_, '_> {
                         target: target.clone(),
                         path: Some(path),
                         color: branch.candidate.clone(),
-                        visible,
                     });
                 }
             }
@@ -1830,35 +1777,9 @@ fn expand_style_targets(
     Ok(targets)
 }
 
-impl From<SourceEntity> for AppearanceTarget {
-    fn from(entity: SourceEntity) -> Self {
-        match entity {
-            SourceEntity::Body(body) => Self::Body(body),
-            SourceEntity::Face(face) => Self::Face(face),
-            SourceEntity::Edge(edge) => Self::Edge(edge),
-            SourceEntity::Vertex(vertex) => Self::Vertex(vertex),
-            SourceEntity::Point(point) => Self::Point(point),
-            SourceEntity::Curve(curve) => Self::Curve(curve),
-            SourceEntity::Surface(surface) => Self::Surface(surface),
-            SourceEntity::Mesh(mesh) => Self::Tessellation(mesh),
-        }
-    }
-}
+impl_from_source_entity!(tuple AppearanceTarget);
 
-impl From<SourceEntity> for PresentationItem {
-    fn from(entity: SourceEntity) -> Self {
-        match entity {
-            SourceEntity::Body(body) => Self::Body { body },
-            SourceEntity::Face(face) => Self::Face { face },
-            SourceEntity::Edge(edge) => Self::Edge { edge },
-            SourceEntity::Vertex(vertex) => Self::Vertex { vertex },
-            SourceEntity::Point(point) => Self::Point { point },
-            SourceEntity::Curve(curve) => Self::Curve { curve },
-            SourceEntity::Surface(surface) => Self::Surface { surface },
-            SourceEntity::Mesh(tessellation) => Self::Tessellation { tessellation },
-        }
-    }
-}
+impl_from_source_entity!(named PresentationItem);
 
 fn appearance_targets(
     id: u64,
@@ -2386,6 +2307,20 @@ fn find_color(
     if active.contains(&id) {
         return Ok(None);
     }
+    let record_domain = record.partials.iter().find_map(|partial| {
+        if partial.name.starts_with("SURFACE_STYLE") {
+            Some(StyleDomain::Surface)
+        } else if partial.name == "CURVE_STYLE" {
+            Some(StyleDomain::Curve)
+        } else if partial.name == "POINT_STYLE" {
+            Some(StyleDomain::Point)
+        } else {
+            None
+        }
+    });
+    if record_domain.is_some_and(|candidate| domain != StyleDomain::Any && candidate != domain) {
+        return Ok(None);
+    }
     let _nested = ctx.enter_nested("step_presentation_color_walk")?;
     active.insert(id);
     let transparency = if domain == StyleDomain::Surface {
@@ -2411,42 +2346,6 @@ fn find_color(
                 .then_some(partial.name.as_str())
             })
         });
-        let record_domain = record.partials.iter().find_map(|partial| {
-            if partial.name.starts_with("SURFACE_STYLE") {
-                Some(StyleDomain::Surface)
-            } else if partial.name == "CURVE_STYLE" {
-                Some(StyleDomain::Curve)
-            } else if partial.name == "POINT_STYLE" {
-                Some(StyleDomain::Point)
-            } else {
-                None
-            }
-        });
-        let incompatible = record_domain
-            .is_some_and(|candidate| domain != StyleDomain::Any && candidate != domain);
-        if incompatible {
-            for reference in record
-                .partials
-                .iter()
-                .flat_map(|partial| partial.parameters.iter())
-                .flat_map(|value| references(value, ctx))
-            {
-                let reference = reference?;
-                find_color(
-                    reference,
-                    exchange,
-                    domain,
-                    ColorSearchState {
-                        active: &mut *active,
-                        cache: &mut *cache,
-                        losses: &mut *losses,
-                        invalid_surface_sides: &mut *invalid_surface_sides,
-                    },
-                    ctx,
-                )?;
-            }
-            return Ok(None);
-        }
         match name {
             Some("COLOUR_RGB") => {
                 let Some(rgb) = record
@@ -2796,6 +2695,36 @@ fn record_style_domain(
     if has_point {
         return Ok(StyleDomain::Point);
     }
+    let has_surface = record.partials.iter().any(|partial| {
+        let name = partial.name.as_str();
+        !matches!(
+            name,
+            "WIRE_SHELL"
+                | "BOUNDARY_CURVE_OF_B_SPLINE_OR_RECTANGULAR_COMPOSITE_SURFACE"
+                | "COMPOSITE_CURVE_ON_SURFACE"
+                | "BOUNDED_SURFACE_CURVE"
+                | "SURFACE_CURVE"
+                | "SURFACE_STYLE_SEGMENTATION_CURVE"
+        ) && (name.contains("FACE")
+            || name.contains("SOLID")
+            || name.contains("SHELL")
+            || matches!(
+                name,
+                "PLANE"
+                    | "CYLINDER"
+                    | "CONE"
+                    | "SPHERE"
+                    | "TORUS"
+                    | "DEGENERATE_TORUS"
+                    | "BREP_WITH_VOIDS"
+                    | "ECCENTRIC_CONE"
+                    | "RIGHT_CIRCULAR_CONE"
+                    | "RIGHT_CIRCULAR_CYLINDER"
+            ))
+    });
+    if has_surface {
+        return Ok(StyleDomain::Surface);
+    }
     let has_curve = record.partials.iter().any(|partial| {
         let name = partial.name.as_str();
         name.contains("CURVE")
@@ -2803,50 +2732,20 @@ fn record_style_domain(
             || name.contains("_LINE")
             || matches!(
                 name,
-                "LINE" | "POLYLINE" | "CIRCLE" | "ELLIPSE" | "HYPERBOLA" | "PARABOLA"
+                "LINE"
+                    | "POLYLINE"
+                    | "CIRCLE"
+                    | "ELLIPSE"
+                    | "HYPERBOLA"
+                    | "PARABOLA"
+                    | "WIRE_SHELL"
             )
     });
-    if has_curve {
-        return Ok(StyleDomain::Curve);
-    }
-    Ok(
-        if record.partials.iter().any(|partial| {
-            let name = partial.name.as_str();
-            name.contains("FACE")
-                || name.contains("SURFACE")
-                || name.contains("SOLID")
-                || name.contains("SHELL")
-                || matches!(
-                    name,
-                    "PLANE" | "CYLINDER" | "CONE" | "SPHERE" | "TORUS" | "DEGENERATE_TORUS"
-                )
-        }) {
-            StyleDomain::Surface
-        } else {
-            StyleDomain::Any
-        },
-    )
-}
-
-fn style_is_hidden(
-    id: u64,
-    hidden_style_ids: &BTreeSet<u64>,
-    exchange: &Exchange,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    if hidden_style_ids.contains(&id) || active.contains(&id) {
-        return Ok(hidden_style_ids.contains(&id));
-    }
-    let _nested = ctx.enter_nested("step_presentation_hidden_style_walk")?;
-    active.insert(id);
-    let hidden = if let Some(base) = exchange.records().get(id).and_then(overridden_style) {
-        style_is_hidden(base, hidden_style_ids, exchange, active, ctx)?
+    Ok(if has_curve {
+        StyleDomain::Curve
     } else {
-        false
-    };
-    active.remove(&id);
-    Ok(hidden)
+        StyleDomain::Any
+    })
 }
 
 fn collect_style_ancestors(

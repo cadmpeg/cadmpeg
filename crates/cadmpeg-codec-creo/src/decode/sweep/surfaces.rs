@@ -6,13 +6,12 @@ use super::super::feature_history::link::{
     analytic_surface_id_for_feature, generated_surface_id_for_feature, surface_kind_for_geometry,
 };
 use super::super::native::annotate;
-use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::geometry::{
     resolved_section_segment_geometry, saved_section_entity_geometry,
 };
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch::radii::trim_segment_id;
-use super::super::sketch::skamp::complete_section_segment_rows;
+use super::super::sketch::skamp::section_segment_rows;
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -426,6 +425,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
+    let resolved_sections = source_carriers.resolved_sections();
     let mut transferred = 0;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(definition) =
@@ -444,9 +444,19 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
         };
         let unique_saved_ids = unique_saved_section_internal_ids(definition);
         let ambiguous_segment_ids = ambiguous_section_segment_external_ids(definition);
-        let points = resolved_section_points(ctx, definition)?;
+        let points = crate::decode::source_carriers::resolved_points_in_cache(
+            resolved_sections.as_deref(),
+            ctx,
+            definition,
+        )?;
         let solved = extrusion_solved_segment_ids(definition);
-        for segment in complete_section_segment_rows(definition)
+        let segments = definition
+            .segments
+            .as_ref()
+            .filter(|table| table.is_complete())
+            .map(|_| section_segment_rows(definition))
+            .unwrap_or_default();
+        for segment in segments
             .iter()
             .filter(|segment| solved.contains(&segment.external_id))
         {

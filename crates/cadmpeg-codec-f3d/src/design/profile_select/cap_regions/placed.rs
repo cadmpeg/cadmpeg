@@ -18,8 +18,8 @@ use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::transform::Transform;
 
 use super::{
-    distance, edge_piece, face_cap, face_outlines_cover_caps, length, oriented_loops,
-    parallel_plane, push_polyline, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, Step,
+    distance, edge_piece, face_cap, face_outlines_cover_caps, oriented_loops, parallel_plane,
+    push_polyline, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, Step,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{signed_polygon_area, ProfileGeometryWork};
@@ -244,7 +244,7 @@ fn uses_along(
     tolerance: f64,
     work: &ProfileGeometryWork,
 ) -> Option<Vec<SketchProfileBoundaryUse>> {
-    let length = length(edge);
+    let length = edge.length();
     if length <= tolerance || !work.charge_walks(Some(curves.len())) {
         return None;
     }

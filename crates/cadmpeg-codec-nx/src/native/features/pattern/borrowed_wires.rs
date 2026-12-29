@@ -120,7 +120,7 @@ impl Serialize for FeatureIdenticalInstanceOutputLane {
 
 #[derive(Clone)]
 struct PatternScalars<'a> {
-    rows: &'a super::PatternRows<crate::om::compact::LocatedCompactIndex<u64>, u64>,
+    rows: &'a super::PatternRows<u64>,
     at: usize,
 }
 
@@ -206,47 +206,28 @@ impl Serialize for super::FeaturePatternTransformLane {
             "raw_values",
             &IterWire(scalars.clone().map(RawPatternScalar)),
         )?;
-        match &self.rows {
-            super::PatternRows::Scalar(rows) => {
-                wire.serialize_entry(
-                    "selectors",
-                    &IterWire(rows.as_slice().iter().map(|row| row.selector.atom.value())),
-                )?;
-                wire.serialize_entry(
-                    "raw_selectors",
-                    &IterWire(rows.as_slice().iter().map(|row| {
-                        cadmpeg_ir::native::bytes::NativeBytes::from(row.selector.atom.raw())
-                    })),
-                )?;
-            }
-            super::PatternRows::Wide(rows) => {
-                wire.serialize_entry(
-                    "selectors",
-                    &IterWire(rows.as_slice().iter().map(|row| row.selector.atom.value())),
-                )?;
-                wire.serialize_entry(
-                    "raw_selectors",
-                    &IterWire(rows.as_slice().iter().map(|row| {
-                        cadmpeg_ir::native::bytes::NativeBytes::from(row.selector.atom.raw())
-                    })),
-                )?;
-            }
-        }
+        let ends = self.rows.instances();
+        wire.serialize_entry(
+            "places",
+            &IterWire(ends.iter().map(|end| end.instance.place())),
+        )?;
+        wire.serialize_entry("keys", &IterWire(ends.iter().map(|end| end.instance.key())))?;
+        wire.serialize_entry(
+            "raw_instances",
+            &IterWire(
+                ends.iter()
+                    .map(|end| cadmpeg_ir::native::bytes::NativeBytes::from(end.instance.raw())),
+            ),
+        )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.serialize_entry(
             "value_source_offsets",
             &IterWire(scalars.map(|value| value.offset)),
         )?;
-        match &self.rows {
-            super::PatternRows::Scalar(rows) => wire.serialize_entry(
-                "selector_source_offsets",
-                &IterWire(rows.as_slice().iter().map(|row| row.selector.offset)),
-            )?,
-            super::PatternRows::Wide(rows) => wire.serialize_entry(
-                "selector_source_offsets",
-                &IterWire(rows.as_slice().iter().map(|row| row.selector.offset)),
-            )?,
-        }
+        wire.serialize_entry(
+            "instance_source_offsets",
+            &IterWire(ends.iter().map(|end| end.offset)),
+        )?;
         wire.end()
     }
 }

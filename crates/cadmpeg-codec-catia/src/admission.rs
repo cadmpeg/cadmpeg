@@ -33,18 +33,24 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
         count: u64,
         operation: &'static str,
     ) -> Result<(), CodecError> {
-        match self.trial_base {
-            None => self.ctx.charge_entities(count, operation)?,
-            Some(base) => {
-                let limit = self.ctx.policy().limits.max_entities;
-                let left = limit.checked_sub(base + self.admitted);
-                if left.is_none_or(|left| count > left) {
-                    self.ctx.charge_entities(self.admitted, operation)?;
-                    self.ctx.charge_entities(count, operation)?;
-                }
+        if let Some(base) = self.trial_base {
+            let limit = self.ctx.policy().limits.max_entities;
+            let Some(used) = base.checked_add(self.admitted) else {
+                return Err(CodecError::malformed(
+                    "CATIA trial entity count overflows u64",
+                ));
+            };
+            if limit.checked_sub(used).is_none_or(|left| count > left) {
+                self.ctx.charge_entities(self.admitted, operation)?;
+                self.ctx.charge_entities(count, operation)?;
             }
+        } else {
+            self.ctx.charge_entities(count, operation)?;
         }
-        self.admitted += count;
+        self.admitted = self
+            .admitted
+            .checked_add(count)
+            .ok_or_else(|| CodecError::malformed("CATIA family entity count overflows u64"))?;
         Ok(())
     }
 
@@ -53,8 +59,13 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
         &mut self,
         transfer: impl FnOnce(&mut Self) -> Result<Option<T>, CodecError>,
     ) -> Result<Option<T>, CodecError> {
+        let trial_base = self
+            .trial_base
+            .unwrap_or(0)
+            .checked_add(self.admitted)
+            .ok_or_else(|| CodecError::malformed("CATIA trial entity count overflows u64"))?;
         let mut trial = Self {
-            trial_base: Some(self.trial_base.unwrap_or(0) + self.admitted),
+            trial_base: Some(trial_base),
             ..Self::new(self.ctx)
         };
         let kept = transfer(&mut trial)?;

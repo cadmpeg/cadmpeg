@@ -14,6 +14,7 @@ mod base;
 pub mod deltas;
 pub(crate) mod fields;
 pub mod group;
+pub mod normalize;
 pub mod primary;
 pub mod text;
 pub mod transcode;
@@ -109,6 +110,9 @@ pub enum AssumedFieldLists {
     V30000,
     /// Schema 30100: base 13006 with the schema-30100 edits and added types.
     V30100,
+    /// Schema 35001: schema 30100 with `BODY` lattice pointers, the extra
+    /// `REGION` pointer before `type`, and 16 `ATTRIB_DEF.legal_owners` flags.
+    V35001,
 }
 
 impl AssumedFieldLists {
@@ -128,6 +132,7 @@ impl AssumedFieldLists {
             26105 => Some(Self::V26105),
             30000 => Some(Self::V30000),
             30100..=32001 => Some(Self::V30100),
+            35001 => Some(Self::V35001),
             _ => None,
         }
     }
@@ -143,7 +148,9 @@ impl AssumedFieldLists {
             | Self::V9008
             | Self::V10004
             | Self::V11004 => BaseVersion::V11004,
-            Self::V16100 | Self::V26105 | Self::V30000 | Self::V30100 => BaseVersion::V13006,
+            Self::V16100 | Self::V26105 | Self::V30000 | Self::V30100 | Self::V35001 => {
+                BaseVersion::V13006
+            }
         }
     }
 }
@@ -166,6 +173,7 @@ impl std::fmt::Display for AssumedFieldLists {
                 f.write_str("schema 30000 with the schema-30100 mesh and polyline lists")
             }
             Self::V30100 => f.write_str("schema 30100"),
+            Self::V35001 => f.write_str("schema 35001 over schema 30100"),
         }
     }
 }

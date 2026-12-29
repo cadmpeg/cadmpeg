@@ -63,14 +63,21 @@ fn pmi_measure_id_walk_follows_the_session_depth_past_256_records() {
         let (ctx, _) =
             DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
         let mut measure_ids = BTreeSet::new();
-        super::super::collect_measure_ids(
-            &crate::parse::Value::Reference(1),
-            &exchange,
-            &mut BTreeSet::new(),
-            &mut measure_ids,
-            &ctx,
-        )
-        .map(|()| measure_ids)
+        let mut visited = BTreeSet::new();
+        let mut modifiers = BTreeSet::new();
+        let mut typed = std::collections::HashSet::new();
+        let mut losses = Vec::new();
+        let mut walk = super::super::CharacteristicWalk {
+            exchange: &exchange,
+            visited: &mut visited,
+            measure_ids: &mut measure_ids,
+            modifiers: &mut modifiers,
+            typed: &mut typed,
+            losses: &mut losses,
+            ctx: &ctx,
+        };
+        super::super::collect_measure_ids(&crate::parse::Value::Reference(1), &mut walk)
+            .map(|()| measure_ids)
     };
 
     assert_eq!(
