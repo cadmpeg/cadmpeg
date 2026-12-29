@@ -2601,9 +2601,9 @@ fn trim_vertex_entry_bounds(
     let entities_start = cursor;
     let mut value_count = 0usize;
     let mut vertex_id = None;
-    // A zero attribute byte ends the row, and a structural byte follows it. Of
-    // two zeros after the entities, the first is therefore vertex identifier
-    // zero and the second ends the row.
+    // A zero attribute byte ends the row, and only a structural byte can follow
+    // it. Of two zeros after the entities, the first is therefore vertex
+    // identifier zero and the second ends the row.
     while cursor < end {
         if payload.get(cursor) == Some(&0) {
             let zero_pair = cursor
@@ -2628,6 +2628,10 @@ fn trim_vertex_entry_bounds(
         }
     }
     if value_count < 3 || cursor >= end {
+        return None;
+    }
+    let follower = cursor.checked_add(1).and_then(|next| payload.get(next));
+    if follower.is_some_and(|&byte| byte < psb::token::NAMED_RECORD) {
         return None;
     }
     Some((value_count - 1, vertex_id?, cursor + 1, entities_start))
@@ -7199,11 +7203,10 @@ mod tests {
             super::trim_vertex_entry(&[3, 7, 17, 0, 0, 0xe2], 0, 6),
             Some((vec![3, 7, 17], 0, 5))
         );
-        // The row ends at the second zero, whatever follows it.
-        assert_eq!(
-            super::trim_vertex_entry(&[3, 7, 0, 0, 0, 0xe2], 0, 6),
-            Some((vec![3, 7], 0, 4))
-        );
+        // Only a structural byte can follow the row end.
+        assert_eq!(super::trim_vertex_entry(&[3, 7, 0, 0, 0, 0xe2], 0, 6), None);
+        assert_eq!(super::trim_vertex_entry(&[3, 7, 17, 0, 5], 0, 5), None);
+        assert_eq!(super::trim_vertex_entry(&[3, 7, 0, 0, 5], 0, 5), None);
         // One zero ends a row that names another vertex.
         assert_eq!(
             super::trim_vertex_entry(&[3, 7, 17, 0, 0xe2], 0, 5),

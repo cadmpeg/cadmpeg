@@ -7336,9 +7336,10 @@ ends that bucket. Bodies between these closes are entries of the first bucket.
 The named vertex entry stores its incident entity identifiers in `ent_ids` and
 its vertex identifier in `vertex_id`. Vertex identifier zero is an incidence
 identity. A positional entry without an array count ends at a zero attribute
-byte. A structural byte, never another zero, follows that attribute byte. Two
-zero bytes after two or more entity identifiers are therefore vertex identifier
-zero and the attribute byte.
+byte, and the byte after it is a structural byte of `e0` or above. Two zero
+bytes after two or more entity identifiers are therefore vertex identifier zero
+and the attribute byte. A body with any other byte after the attribute byte is
+not a complete entry.
 
 `vert_tab` chains bind a solved trim-vertex identifier to its incident `segtab` external identifiers. This vertex namespace is the namespace used by `ent_tab.start_vtx` and `ent_tab.end_vtx`. A trim vertex with exactly two incident carriers can be solved as their intersection evaluated from `var_arr` or the joined saved-section geometry; its identifier differs from a `segtab` point identifier. A neutral sketch line uses its `ent_tab` start and end intersections, not the untrimmed carrier endpoints.
 Both intersections must lie on an independently solved line carrier. A neutral
