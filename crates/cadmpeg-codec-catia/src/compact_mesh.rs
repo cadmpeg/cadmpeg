@@ -1087,7 +1087,7 @@ mod tests {
         let names = ir.model.tessellations[0]
             .triangle_groups()
             .iter()
-            .map(|group| group.name.as_deref())
+            .map(|group| group.source_id.as_deref())
             .collect::<Vec<_>>();
         assert_eq!(names, vec![Some("0"), Some("1")]);
     }
@@ -1095,11 +1095,11 @@ mod tests {
     #[test]
     fn model_surfaces_bounds_index_prunes_disjoint_nurbs_and_offset_surfaces() {
         use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-        use cadmpeg_ir::geometry::procedural_surfaces::{
-            ProceduralSurface, ProceduralSurfaceDefinition,
-        };
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
         use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
-        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+        use cadmpeg_ir::geometry::{
+            ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+        };
         use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
         use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::FiniteReal;
