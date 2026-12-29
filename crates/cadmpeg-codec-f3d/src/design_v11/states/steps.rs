@@ -295,6 +295,7 @@ pub(crate) struct Steps {
     pub(crate) changes: Vec<Change>,
     pub(crate) unnamed: bool,
     pub(crate) stops_at: Option<usize>,
+    #[cfg(test)]
     pub(crate) stops_chain: bool,
 }
 

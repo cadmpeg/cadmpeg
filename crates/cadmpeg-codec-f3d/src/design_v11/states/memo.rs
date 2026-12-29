@@ -251,6 +251,7 @@ impl StoredWalkSteps {
                 changes,
                 unnamed: self.unnamed,
                 stops_at: self.stops_at,
+                #[cfg(test)]
                 stops_chain: self.stops_chain,
             },
         }
