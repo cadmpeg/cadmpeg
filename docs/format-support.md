@@ -111,6 +111,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | BRL-CAD (`.g`)                                                | L0    |
 | Kubotek KeyCreator / CADKEY `.ckd`                            | L0    |
 | ASCON KOMPAS-3D `.m3d`, `.a3d`, and `.cdw`                    | L0    |
+| C3D Labs Geometric Kernel `.c3d`                              | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1841,6 +1842,33 @@ Content detection and strict ZIP/OLE2 cross-CAD disambiguation, `MetaInfo`/`Meta
 - **Write:** None.
 
 See [`formats/kompas.md`](formats/kompas.md) and [`formats/kompas-open-items.md`](formats/kompas-open-items.md).
+
+## C3D Labs Geometric Kernel `.c3d`
+
+**Container and kernel:** C3D Labs geometric modeling kernel standalone `.c3d` model streams (`MbModel`) in binary (`c3d:binary`), ASCII (`c3d:ascii`), and ZIP-wrapped (`c3d:zip`) forms, refusing unsupported or noncanonical framing under `c3d:unknown`.
+
+<!-- generated: dialects c3d -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `c3d:binary`  | detected | none  |
+| `c3d:ascii`   | detected | none  |
+| `c3d:zip`     | detected | none  |
+| `c3d:unknown` | refused  | none  |
+
+<!-- /generated: dialects c3d -->
+
+Content detection distinguishing C3D Labs binary, ASCII, and ZIP-wrapped `.c3d` model streams from unrelated biomechanics `.c3d`, generic/foreign CAD ZIP, OLE2/CFB, STEP, Parasolid, ACIS, and OpenCASCADE files, header/version/endianness/flag parsing, bounded section and RFC 1950 zlib stream inspection under `WorkBudget`, model metadata extraction, and explicit typed `c3d/*` losses establish L0. Opaque C3D internal B-rep topology (`MbSolid`/`MbFace`/`MbSurface`), curves, meshes, assemblies (`MbAssembly`/`MbInstance`), and attributes block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects versioned binary (`C3D\0` / `C3DB`), labeled binary/ASCII (`c3d:*`, `#C3D-V*`, `C3D V*`, `MbModel C3D`), and ZIP-wrapped `.c3d` model containers while strictly rejecting biomechanics `.c3d` (`0x50` header key), OLE2/CFB, STEP, Parasolid, ACIS, OCCT, generic/foreign ZIPs, and prose text. Refuses unsupported C3D framing variants under `c3d:unknown` (`UnsupportedDialect`).
+- **Metadata, sections, and losses:** Scans framed `C3DS`/ASCII sections, embedded RFC 1950 zlib streams, and C3D kernel class markers under `WorkBudget` and `DecodeContext` decompression caps; surfaces header/version/endianness/inventory and model metadata (`model_name`, `author`, `application`, `units`, `schema`, `created`, `comments`, `source_file`) on CADIR `SourceMeta`; and emits explicit typed losses (`c3d/brep.decode-pending`, `c3d/curves.decode-pending`, `c3d/mesh.decode-pending`, `c3d/assembly.decode-pending`, `c3d/attributes.decode-pending`).
+- **Write:** None.
+
+See [`formats/c3d.md`](formats/c3d.md) and [`formats/c3d-open-items.md`](formats/c3d-open-items.md).
 
 ## Maintaining these profiles
 
