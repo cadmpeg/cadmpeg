@@ -1974,4 +1974,28 @@ mod tests {
         };
         assert!(section_skamp_line_midpoint_sources(&definition, &midpoint).is_none());
     }
+
+    #[test]
+    fn saved_arc_with_one_missing_center_coordinate_supplies_midpoint() {
+        let arc = crate::feature::definitions::FeatureSavedArc {
+            entity_id: 1,
+            references: Vec::new(),
+            attributes: Vec::new(),
+            center: [Some(0.0), None, None],
+            endpoints: [
+                [Some(1.0), Some(0.0), Some(0.0)],
+                [Some(0.0), Some(1.0), Some(0.0)],
+            ],
+            parameters: [None, None],
+            radius: None,
+            body: Vec::new(),
+            offset: 0,
+        };
+        assert!(crate::decode::sketch::geometry::saved_arc_geometry(&arc).is_some());
+        let midpoint = super::saved_arc_midpoint(&arc).expect("saved arc midpoint");
+        let [u, v] = midpoint.get();
+        let expected = std::f64::consts::FRAC_1_SQRT_2;
+        assert!((u - expected).abs() < 1.0e-12, "got u={u}");
+        assert!((v - expected).abs() < 1.0e-12, "got v={v}");
+    }
 }
