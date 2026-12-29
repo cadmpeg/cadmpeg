@@ -2,7 +2,9 @@
 //! The MS-OLEPS form of a saved property set.
 
 use cadmpeg_container::property_set::frame::{Dictionary, NamePadding, PropertySetStream, Section};
-use cadmpeg_container::property_set::value::{StoredText, Value, ValueHeader, CODE_PAGE_UTF16};
+use cadmpeg_container::property_set::value::{
+    StoredText, Value, ValueHeader, CODE_PAGE_UTF16, VT_FILETIME,
+};
 use cadmpeg_container::property_set::{
     DOCUMENT_SUMMARY_INFORMATION, PID_DICTIONARY, SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
 };
@@ -51,6 +53,14 @@ fn user_defined(
 
 fn section_table(ctx: &DecodeContext<'_>, section: &Section<'_>) -> Result<Table, CodecError> {
     let slots = section.slots(ctx)?;
+    slots_table(ctx, section.property_count(), &slots)
+}
+
+fn slots_table(
+    ctx: &DecodeContext<'_>,
+    property_count: usize,
+    slots: &cadmpeg_container::property_set::frame::Slots<'_>,
+) -> Result<Table, CodecError> {
     if !slots.in_order {
         return Err(unsupported("saved-property directory offset order"));
     }
@@ -62,7 +72,7 @@ fn section_table(ctx: &DecodeContext<'_>, section: &Section<'_>) -> Result<Table
     {
         return Err(unsupported("saved-property dictionary identity"));
     }
-    let code_page = stated_code_page(&slots)?;
+    let code_page = stated_code_page(slots)?;
     let formulas = slots
         .iter()
         .map(|slot| slot.id)
@@ -70,7 +80,7 @@ fn section_table(ctx: &DecodeContext<'_>, section: &Section<'_>) -> Result<Table
         .collect::<HashSet<_>>();
     let mut table = Table {
         values: ctx.alloc_filled(
-            section.property_count(),
+            property_count,
             SavedValue {
                 pid: PID_DICTIONARY,
                 stored: Stored::Unread,
@@ -148,13 +158,16 @@ fn stored(ctx: &DecodeContext<'_>, slot: View<'_>, code_page: u16) -> Result<Sto
         21 => "ui8",
         30 => "lpstr",
         31 => "lpwstr",
+        VT_FILETIME => "filetime",
         _ => return Ok(Stored::Unread),
     };
     let integer = AttributeValue::Integer;
     let stored = match Value::read(&mut cursor, type_code, code_page)? {
         Value::Empty => Stored::Nil(kind),
         Value::Signed(value) => Stored::scalar(kind, integer(value)),
-        Value::Unsigned(value) => Stored::scalar(kind, i64::try_from(value).ok().map(integer)),
+        Value::Unsigned(value) | Value::Filetime(value) => {
+            Stored::scalar(kind, i64::try_from(value).ok().map(integer))
+        }
         Value::Float(value) => Stored::scalar(kind, AttributeValue::float(value)),
         Value::Bool(0) => Stored::scalar(kind, AttributeValue::Boolean(false)),
         Value::Bool(-1) => Stored::scalar(kind, AttributeValue::Boolean(true)),
@@ -247,6 +260,90 @@ pub(super) fn append_summary(
         }
     };
     for entry in set.sections() {
+        if entry.fmtid == USER_DEFINED_PROPERTIES {
+            let (section_count, slots) = match ctx.run_part(|| {
+                let section = Section::read(root, entry.offset)?;
+                let slots = section.slots(ctx)?;
+                Ok::<_, CodecError>((section.property_count(), slots))
+            })? {
+                Ok(pair) => pair,
+                Err(error) => {
+                    note_loss(
+                        losses,
+                        format!(
+                            "Summary stream {stream_name} user-defined section could not be read: {error}"
+                        ),
+                    );
+                    continue;
+                }
+            };
+            if !slots
+                .iter()
+                .any(|slot| slot.id > super::LAST_RESERVED_PID && slot.id < super::FIRST_SYSTEM_PID)
+            {
+                continue;
+            }
+            let mut table = match ctx.run_part(|| slots_table(ctx, section_count, &slots))? {
+                Ok(table) => table,
+                Err(error) => {
+                    note_loss(
+                        losses,
+                        format!(
+                            "Summary stream {stream_name} user-defined section could not be read: {error}"
+                        ),
+                    );
+                    continue;
+                }
+            };
+            for (name, selection) in table.selections() {
+                match selection {
+                    super::Selection::Property(property) => {
+                        let values = property.value.cloned().into_iter().collect();
+                        out.push(super::attribute(
+                            ctx,
+                            owner,
+                            &property,
+                            super::Statement {
+                                namespace: cadmpeg_ir::identity_namespace!(
+                                    "sldprt", "metadata", "summary"
+                                ),
+                                family: "summary_user_property",
+                                name: name.to_owned(),
+                                values,
+                            },
+                            annotations,
+                        )?);
+                    }
+                    super::Selection::Unusable(pid) => note_loss(
+                        losses,
+                        format!(
+                            "Summary stream {stream_name} user-defined property {pid} ({name}) has an unsupported value."
+                        ),
+                    ),
+                    super::Selection::SeveralIdentifiers => note_loss(
+                        losses,
+                        format!(
+                            "Summary stream {stream_name} user-defined property {name:?} names multiple identifiers."
+                        ),
+                    ),
+                    super::Selection::SeveralValues(pid) => note_loss(
+                        losses,
+                        format!(
+                            "Summary stream {stream_name} user-defined property {name:?} repeats identifier {pid}."
+                        ),
+                    ),
+                }
+            }
+            for pid in table.unnamed_pids() {
+                note_loss(
+                    losses,
+                    format!(
+                        "Summary stream {stream_name} user-defined PID {pid} has no dictionary name."
+                    ),
+                );
+            }
+            continue;
+        }
         let table = if entry.fmtid == SUMMARY_INFORMATION {
             SUMMARY_NAMES
         } else if entry.fmtid == DOCUMENT_SUMMARY_INFORMATION {
@@ -288,6 +385,14 @@ pub(super) fn append_summary(
             };
             match ctx.run_part(|| stored(ctx, slot.view, code_page))? {
                 Ok(Stored::Scalar { kind, value }) => {
+                    if kind == "filetime" && value == AttributeValue::Integer(0) {
+                        continue;
+                    }
+                    let kind = if entry.fmtid == SUMMARY_INFORMATION && slot.id == 10 {
+                        "duration"
+                    } else {
+                        kind
+                    };
                     let property = super::Property {
                         name,
                         pid: slot.id,
