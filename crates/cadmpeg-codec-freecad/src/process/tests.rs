@@ -1479,3 +1479,23 @@ fn a_toolpath_names_a_stored_property() {
         }
     }
 }
+
+#[test]
+fn a_cyclic_group_in_a_job_reports_a_loss() {
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
+    let group_a = link_list_property("Group", &["GroupA"]);
+    let ops = link_list_property("Group", &["GroupA"]);
+    let read = Read::new(
+        "",
+        &document(&[
+            ("Path::FeaturePython", "Job", &job),
+            ("App::DocumentObjectGroup", "Operations", &ops),
+            ("App::DocumentObjectGroup", "GroupA", &group_a),
+        ]),
+    );
+    assert!(
+        read.charged("GroupA"),
+        "expected cyclic group loss, got: {:?}",
+        read.losses
+    );
+}

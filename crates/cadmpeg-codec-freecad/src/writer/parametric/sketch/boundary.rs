@@ -137,4 +137,31 @@ mod tests {
             "{disconnected}"
         );
     }
+
+    #[test]
+    fn closed_loop_within_linear_tolerance_is_accepted() {
+        let rectangle = vec![
+            Curve::Line {
+                start: point(0.0, 0.0),
+                end: point(3.0, 0.0),
+                construction: false,
+            },
+            Curve::Line {
+                start: point(3.0, 1.0e-12),
+                end: point(3.0, 2.0),
+                construction: false,
+            },
+            Curve::Line {
+                start: point(3.0, 2.0),
+                end: point(0.0, 2.0),
+                construction: false,
+            },
+            Curve::Line {
+                start: point(0.0, 2.0),
+                end: point(0.0, 0.0),
+                construction: false,
+            },
+        ];
+        check(&rectangle).expect("endpoints differing by 1e-12 must close");
+    }
 }

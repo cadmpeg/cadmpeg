@@ -112,3 +112,40 @@ fn a_document_whose_shape_members_are_all_missing_decodes_without_bodies() {
         assert_eq!(names, ["Missing.brp", "Present.brp"], "{depth:?}");
     }
 }
+
+#[test]
+fn missing_mesh_kernel_costs_only_that_mesh_and_keeps_present_shape() {
+    let document = r#"<?xml version="1.0"?>
+<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
+<Objects Count="2">
+  <Object type="Part::Feature" name="Present"/>
+  <Object type="Mesh::Feature" name="MissingMesh"/>
+</Objects>
+<ObjectData Count="2">
+  <Object name="Present"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Present.brp"/></Property></Properties></Object>
+  <Object name="MissingMesh"><Properties Count="1"><Property name="Mesh" type="Mesh::PropertyMeshKernel"><Mesh file="Missing.bms"/></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let shape = box_shape();
+    let entries = [
+        ("Document.xml", document.as_bytes()),
+        ("Present.brp", shape.as_slice()),
+    ];
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive_entries(&entries)),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("a missing mesh member must not refuse the whole document");
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(decoded.ir().geometry.faces.len(), BOX_FACES);
+    let losses = missing_losses(&decoded);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.starts_with("Missing.bms is not in the document")),
+        "{losses:?}"
+    );
+}

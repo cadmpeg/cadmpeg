@@ -439,3 +439,114 @@ fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
         "brep/topology.wire-ownership-retained"
     );
 }
+
+fn transfer_text_brep(text: &str) -> cadmpeg_ir::document::CadIr {
+    let (shape_set, _) = crate::parse_text(text.as_bytes()).expect("parse text brep");
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let mut ir = cadmpeg_ir::document::CadIr::new(cadmpeg_ir::document::IrDocument::new(
+        cadmpeg_ir::codec_id!("brep"),
+    ));
+    let mut losses = Vec::new();
+    let payload = crate::BrepPayloadRef {
+        id: "test-payload",
+        payload: &shape_set,
+    };
+    super::transfer(
+        &ctx,
+        &mut ir,
+        payload,
+        "test-object",
+        &crate::tests::test_profile(),
+        &mut losses,
+    )
+    .expect("transfer text brep");
+    ir
+}
+
+#[test]
+fn polygon_pair_edge_emits_no_orphan_curve() {
+    let text = "CASCADE Topology V1, (c) Matra-Datavision\n\
+Locations 0\n\
+Curve2ds 0\n\
+Curves 0\n\
+Polygon3D 0\n\
+PolygonOnTriangulations 2\n\
+2 1 2 p 0.1 0\n\
+2 2 3 p 0.1 0\n\
+Surfaces 0\n\
+Triangulations 1\n\
+3 1 0 0.01 0 0 0 1 0 0 0 1 0 1 2 3\n\
+TShapes 3\n\
+Ve 0.001 0 0 0 0 0 1001000 *\n\
+Ve 0.001 1 0 0 0 0 1001000 *\n\
+Ed 0.001 1 1 0 7 1 2 1 0 0 1001000 +3 0 -2 0 *\n\
++1 0 *";
+    let ir = transfer_text_brep(text);
+    let referenced: std::collections::HashSet<&str> = ir
+        .topology
+        .edges
+        .iter()
+        .filter_map(|edge| edge.curve().map(|id| id.as_str()))
+        .chain(
+            ir.topology
+                .coedges
+                .iter()
+                .filter_map(|coedge| coedge.use_curve.as_ref().map(|id| id.as_str())),
+        )
+        .collect();
+    let orphans: Vec<&str> = ir
+        .geometry
+        .curves
+        .iter()
+        .map(|curve| curve.id.as_str())
+        .filter(|id| !referenced.contains(id))
+        .collect();
+    assert!(
+        orphans.is_empty(),
+        "expected no orphan curves from PolygonPair edge, found: {orphans:?}"
+    );
+}
+
+#[test]
+fn reflected_triangulation_face_polygonal_surface_matches_placed_winding() {
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::tessellation::TessellationMesh;
+    let text = "CASCADE Topology V1, (c) Matra-Datavision\n\
+Locations 1\n\
+1 -1 0 0 0 0 1 0 0 0 0 1 0\n\
+Curve2ds 0\n\
+Curves 0\n\
+Polygon3D 0\n\
+PolygonOnTriangulations 0\n\
+Surfaces 0\n\
+Triangulations 1\n\
+3 1 0 0.01 0 0 0 1 0 0 0 1 0 1 2 3\n\
+TShapes 1\n\
+Fa 0 0.001 0 0 2 1 1001000 *\n\
++1 1 *";
+    let ir = transfer_text_brep(text);
+    assert_eq!(ir.model.tessellations.len(), 1);
+    let TessellationMesh::List {
+        triangles: placed_tris,
+        ..
+    } = &ir.model.tessellations[0].mesh
+    else {
+        panic!("expected list tessellation");
+    };
+    let polygonal = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find_map(|surface| match surface.geometry.solved() {
+            Some(SolvedSurfaceGeometry::Polygonal(poly)) => Some(poly),
+            _ => None,
+        })
+        .expect("expected PolygonalSurface for triangulation-only face");
+    assert_eq!(
+        polygonal.triangles(),
+        placed_tris.as_slice(),
+        "PolygonalSurface triangle winding must match placed Tessellation winding on reflection"
+    );
+}
