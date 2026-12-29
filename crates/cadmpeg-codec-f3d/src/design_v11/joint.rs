@@ -332,9 +332,8 @@ impl<'a> Places<'a> {
         }
     }
 
-    /// The one place of `home` below `owner`. An occurrence that is out of the
-    /// product counts only where `home` has no other one.
-    fn present_place(
+    /// The one place of `home` below `owner` that is in the product.
+    fn active_place(
         &self,
         home: &ProductDefinitionId,
         owner: &ProductDefinitionId,
@@ -347,35 +346,41 @@ impl<'a> Places<'a> {
             .filter_map(|occurrence| self.path(&occurrence.id, owner));
         match (paths.next(), paths.next()) {
             (Some(path), None) => Some(path),
-            (None, _) => self.placement(home, owner).ok()?,
             _ => None,
         }
     }
 
     /// The transform from the frame of `home` to the frame of `own`, where each
-    /// of them has one place: `home` below `own`, or both below `assembly`.
+    /// of them has one place: `home` below `own`, or both below `assembly`. A
+    /// place that is out of the product counts only where no other one serves.
     pub(super) fn between(
         &self,
         home: &ProductDefinitionId,
         own: &ProductDefinitionId,
         assembly: &ProductDefinitionId,
     ) -> Option<Transform> {
-        let place = |held, owner| {
+        let place = |held, owner, active| {
             if held == owner {
                 return Some(Transform::identity());
             }
-            let path = self.present_place(held, owner)?;
+            let path = if active {
+                self.active_place(held, owner)?
+            } else {
+                self.placement(held, owner).ok()??
+            };
             let StepRef::Occurrence(last) = &path.0.last()?.occurrence else {
                 return None;
             };
             self.reached(last, owner)?.placement
         };
-        place(home, own).or_else(|| {
-            place(own, assembly)?
-                .try_inverse_affine()
-                .ok()?
-                .compose(place(home, assembly)?)
-                .ok()
+        [true, false].into_iter().find_map(|active| {
+            place(home, own, active).or_else(|| {
+                place(own, assembly, active)?
+                    .try_inverse_affine()
+                    .ok()?
+                    .compose(place(home, assembly, active)?)
+                    .ok()
+            })
         })
     }
 

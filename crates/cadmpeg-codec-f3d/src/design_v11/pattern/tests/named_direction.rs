@@ -409,10 +409,17 @@ fn a_suppressed_occurrence_is_no_second_place_of_a_component() {
         (pattern(16, X, WORK_AXIS), turned()),
         (circular(WORK_AXIS, 0.0), to_the_axis),
     ] {
-        for (suppressed, assumed) in [(Some(true), false), (None, true)] {
-            let mut document = across_document(scope.clone(), false, None, &["part", "second"]);
+        let both = &["part", "second"][..];
+        for (places, suppressed, assumed) in [
+            (both, [None, Some(true)], false),
+            (both, [None, None], true),
+            (&both[..1], [Some(true), None], false),
+        ] {
+            let mut document = across_document(scope.clone(), false, None, places);
             document.occurrences[0].transform = stands;
-            document.occurrences[1].suppressed = suppressed;
+            for (occurrence, state) in document.occurrences.iter_mut().zip(suppressed) {
+                occurrence.suppressed = state;
+            }
             let stated = document.stated();
             assert_eq!(stated.noted(MOVED) || stated.noted(CONTROLS), assumed);
         }
