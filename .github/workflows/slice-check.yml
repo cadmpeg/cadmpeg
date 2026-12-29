@@ -1,0 +1,38 @@
+name: Slice check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CADMPEG_THREADS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/pinned-rust
+        with:
+          components: rustfmt, clippy
+      - id: profiles
+        uses: ./.github/actions/cargo-profile-key
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stable
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
+      - uses: ./.github/actions/cargo-job-count
+      - name: commands
+        shell: bash
+        run: |
+          set +e
+          rc=0
+          echo '@@ 0 cargo test --config term.quiet=false -p cadmpeg-codec-onshape --lib -- symmetric_sheet_metal_extrusion_reads_symmetric_bound_and_total_distance revolve_validation_matches_design_for_near_full_turn_and_blind_bound'; cargo test --config term.quiet=false -p cadmpeg-codec-onshape --lib -- symmetric_sheet_metal_extrusion_reads_symmetric_bound_and_total_distance revolve_validation_matches_design_for_near_full_turn_and_blind_bound || rc=1
+          echo '@@ 1 cargo test --config term.quiet=false -p cadmpeg-codec-catia --lib -- an_active_pad_after_a_leading_inactive_bypass_pad_creates_a_new_body'; cargo test --config term.quiet=false -p cadmpeg-codec-catia --lib -- an_active_pad_after_a_leading_inactive_bypass_pad_creates_a_new_body || rc=1
+          exit $rc
