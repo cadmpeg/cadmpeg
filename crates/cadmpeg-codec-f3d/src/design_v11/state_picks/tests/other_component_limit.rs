@@ -157,7 +157,7 @@ fn a_pick_without_the_witness_of_its_limit_takes_the_face_that_its_operand_keeps
 #[test]
 fn unresolved_face_pick_gets_unresolved_reason() {
     use cadmpeg_ir::design::selection::{PickResolution, UnresolvedPick, UnresolvedPickReason};
-    let (pick, charged) = resolved(true, vec![999]);
+    let (pick, charged) = resolved(false, vec![999]);
     assert_eq!((pick.resolved, charged), (None, 1));
     assert_eq!(
         pick.resolution,

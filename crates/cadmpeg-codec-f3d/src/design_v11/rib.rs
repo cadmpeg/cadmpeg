@@ -216,7 +216,9 @@ fn states_zero<T>(
         .is_some_and(|owner| owner.evaluated_value().get() == 0.0);
     cached
         && match stated {
-            Dimension::Literal(_) => true,
+            Dimension::Literal(_) => source
+                .owner(record, &ValueKind::Quantity(quantity))
+                .is_none(),
             Dimension::Parameter(id) => source
                 .owner(record, &ValueKind::Quantity(quantity))
                 .is_some_and(|parameter| parameter.id == *id && literal_zero(parameter)),

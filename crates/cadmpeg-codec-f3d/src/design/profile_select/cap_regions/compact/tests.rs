@@ -1125,7 +1125,8 @@ fn intersect_candidate_reports_arrangement_skip_under_low_cap() {
         .collect::<HashSet<_>>();
     let (start, direction, extent) = two_down();
     crate::test_support::with_decode_context(|ctx| {
-        let work = ProfileGeometryWork::with_arrangement_work(0);
+        let mut work = ProfileGeometryWork::new();
+        work.isolated_limit = 0;
         let resolution = ScopedExtrudeProfileResolution {
             entities: &entities,
             spatial_entities: &[],

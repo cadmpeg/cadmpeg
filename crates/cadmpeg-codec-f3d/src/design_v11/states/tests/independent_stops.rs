@@ -175,7 +175,9 @@ fn independent_states_are_emitted_after_another_history_step_fails() {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let x = |at| points(vec![point("p", at)]);
     let y = |at| points(vec![point("q", at)]);
-    let outcome = run(
+    let outcome = run_stopping(
+        false,
+        &DecodePolicy::default(),
         &design,
         vec![
             bound(1, 1, None),
