@@ -10157,7 +10157,7 @@ pub(crate) mod assembly_wide_null_identity_87 {
 /// Spec §1.4. Record length 2 B.
 ///
 /// ```text
-/// Offsets are relative to the byte after the complete three-property attribute block. The identity selector is 1.
+/// Offsets are relative to the byte after the complete attribute block, empty or with properties. The identity selector is 1.
 /// ```
 pub(crate) mod legacy_attributed_external_placement_identity_control {
     /// Stated value of `control` (`u16`). Spec §1.4.
@@ -11299,6 +11299,10 @@ pub(crate) mod captured_position_v4_identity_locator {
 /// Byte offsets for the `captured_position_v4_path_wrapper` record.
 ///
 /// Spec §Captured component positions. Record length 37 B.
+///
+/// ```text
+/// The size is that of a wrapper with one path record. Each further path record adds an eleven-byte reference.
+/// ```
 pub(crate) mod captured_position_v4_path_wrapper {
     /// Offset of `marker` (`u8`). Spec §Captured component positions.
     pub(crate) const MARKER: usize = 21;

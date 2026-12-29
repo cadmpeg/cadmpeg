@@ -28,6 +28,8 @@ const OTHER_ASSET: &str = "9999abcd-2222-4333-8444-555555555555";
 const UNKEPT: &str = "ffffabcd-2222-4333-8444-555555555555";
 const URN: &str = "urn:adsk.wipprod:fs.file:vf.abc?version=3";
 const OTHER_URN: &str = "urn:adsk.wipprod:fs.file:vf.xyz?version=3";
+/// The Body-container owner record that `RECORD` names.
+const OWNER: u32 = 472;
 const TAG: [u8; 3] = *b"256";
 const KEY: u64 = 7;
 
@@ -127,7 +129,7 @@ fn frame(
     frame.fixed(&[0; 10]);
     frame.guid();
     frame.reference(482);
-    frame.reference(472);
+    frame.reference(OWNER);
     frame.guid();
     frame
         .bytes
@@ -253,6 +255,7 @@ fn a_record_states_the_document_that_it_names_and_the_scopes_of_both_runs() {
         assert_eq!(
             parse(&frame.bytes, RECORD, form),
             Some(Parsed {
+                owner_record: Some(OWNER),
                 ordinal: 2,
                 source_name: "Source v17".to_owned(),
                 source_asset: Some(ASSET.to_owned()),
@@ -833,6 +836,7 @@ fn operation_of(
     listed_sources: Vec<DesignDerivedListed>,
 ) -> Parsed {
     Parsed {
+        owner_record: None,
         ordinal: 5,
         source_name: "Source v17".to_owned(),
         source_asset: Some(ASSET.to_owned()),
@@ -1533,6 +1537,65 @@ fn a_record_reads_from_the_streams_of_its_own_segment() {
             vec![scope(DerivedContextForm::Key, 488, &[])]
         ))
     );
+}
+
+/// Whether the record of the scopes `plain` states an empty Body container,
+/// beside the owner record `OWNER` that names the container `named`, and the
+/// container 473 that lists `bodies` and names the owner `back`.
+fn empty_container(plain: &[u32], named: u32, bodies: &[u32], back: u32) -> bool {
+    use cadmpeg_f3d_native::records::body_ownership::roster::{OWNER_BASE_GUID, OWNER_GUID};
+    use cadmpeg_f3d_native::records::body_ownership::{CONTAINER_BASE_GUID, CONTAINER_GUID};
+    let mut bulk = frame(DerivedContextForm::Key, ASSET, plain, &[]).bytes;
+    let owner_at = u64::try_from(bulk.len()).unwrap();
+    indexed_header(&mut bulk, *b"258", OWNER);
+    bulk.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0]);
+    push_reference_u64(&mut bulk, u64::from(RECORD));
+    bulk.extend_from_slice(&[0; 8]);
+    bulk.extend_from_slice(&2u32.to_le_bytes());
+    for target in [named, RECORD, 474, 475] {
+        push_reference_u64(&mut bulk, u64::from(target));
+    }
+    bulk.extend_from_slice(&[0; 4]);
+    indexed_header(&mut bulk, *b"257", OWNER);
+    bulk.extend_from_slice(&[0; 9]);
+    push_reference_u64(&mut bulk, 460);
+    let container_at = u64::try_from(bulk.len()).unwrap();
+    indexed_header(&mut bulk, *b"259", 473);
+    bulk.extend_from_slice(&[7; 9]);
+    bulk.extend_from_slice(&u32::try_from(bodies.len()).unwrap().to_le_bytes());
+    for body in bodies {
+        push_reference_u64(&mut bulk, u64::from(*body));
+    }
+    push_reference_u64(&mut bulk, u64::from(back));
+    let rows: [Row; 5] = [
+        CONTEXT_ROW,
+        base_row(2),
+        (OWNER_GUID, OWNER_BASE_GUID, 1, "Fusion", &[472]),
+        (CONTAINER_GUID, CONTAINER_BASE_GUID, 4, "Body", &[473]),
+        (BODY_TYPE, "", 1, "Body", &[480]),
+    ];
+    let records = [(ENTITY, 0), (472, owner_at), (473, container_at)];
+    let meta = design_metastream_with_records(&rows, &records);
+    let read = contexts(&bulk, &meta, &[]);
+    let [context] = read.as_slice() else {
+        panic!("one record: {read:?}");
+    };
+    context.empty_body_container
+}
+
+#[test]
+fn a_record_without_a_scope_states_whether_its_container_lists_no_body() {
+    assert!(empty_container(&[], 473, &[], OWNER));
+    assert!(!empty_container(&[], 473, &[480], OWNER));
+    // The owner record names no container, or one that names another owner.
+    assert!(!empty_container(&[], 474, &[], OWNER));
+    assert!(!empty_container(&[], 473, &[], 471));
+    assert!(!empty_container(&[486], 473, &[], OWNER));
+    // The file holds neither record.
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[], &[]).bytes;
+    let read = decoded((&[CONTEXT_ROW, base_row(2)], &bytes), None);
+    assert_eq!(read.len(), 1);
+    assert!(!read[0].empty_body_container);
 }
 
 #[test]

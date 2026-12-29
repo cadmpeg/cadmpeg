@@ -490,10 +490,7 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
             }
             let fields = &placement.fields;
             if fields.plane_references.count.value != 0
-                || fields
-                    .edge_references
-                    .as_ref()
-                    .is_none_or(|edges| edges.count.value != 0)
+                || fields.names_edges()
                 || fields.values.count.value != 0
             {
                 return Err("its placement names references or values that the rule does not read");
@@ -701,10 +698,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
             return Err("its placement has no checked solved frame");
         }
         if fields.plane_references.count.value != 0
-            || fields
-                .edge_references
-                .as_ref()
-                .is_none_or(|edges| edges.count.value != 0)
+            || fields.names_edges()
             || source.scope.work_plane_reference().is_some()
         {
             return Err("its compact angle placement names unread references");
@@ -801,12 +795,7 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
         let [rotate] = fields.values.members.as_slice() else {
             return Err("its placement names no single RotateAngle owner");
         };
-        if fields.plane_references.count.value != 0
-            || fields
-                .edge_references
-                .as_ref()
-                .is_none_or(|edges| edges.count.value != 0)
-        {
+        if fields.plane_references.count.value != 0 || fields.names_edges() {
             return Err("its placement names references that the rule does not read");
         }
         if source.scope.work_plane_reference().is_some() {
@@ -1048,10 +1037,7 @@ fn path_rule_inputs(
             return Err("its placement names no single PathDistance owner");
         };
         if fields.plane_references.count.value != 0
-            || fields
-                .edge_references
-                .as_ref()
-                .is_none_or(|edges| edges.count.value != 0)
+            || fields.names_edges()
             || [&fields.origin, &fields.x_axis, &fields.z_axis]
                 .into_iter()
                 .any(|reference| !reference.is_null())
@@ -1212,6 +1198,14 @@ fn unread_rule(source: &Source<'_>) -> String {
     .unwrap_or_default()
 }
 
+fn lacks_edge_list(source: &Source<'_>) -> bool {
+    crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )
+    .is_some_and(|placement| placement.fields.edge_references.is_none())
+}
+
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
     let resolved = work_plane(scope, &source.read.tolerances);
@@ -1234,10 +1228,18 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                     .or_else(|| path_rule(source)),
             };
             let reading = match rule {
-                Some(Ok((_, inputs, unchecked))) => Ok((
-                    unchecked.map(|note| (F3dLossCode::WorkPlaneInputRolesUnchecked, note)),
-                    inputs,
-                )),
+                Some(Ok((_, inputs, unchecked))) => {
+                    if lacks_edge_list(source) {
+                        source.assume(
+                            F3dLossCode::WorkPlaneEdgeListAssumed,
+                            "the placement of the plane stores no edge-reference list, which is taken as naming no edge (DR-12)",
+                        );
+                    }
+                    Ok((
+                        unchecked.map(|note| (F3dLossCode::WorkPlaneInputRolesUnchecked, note)),
+                        inputs,
+                    ))
+                }
                 Some(Err(reason)) => Err(format!("; its inputs are not stated because {reason}")),
                 None => match plane_offset(source) {
                     Some(Ok(distance)) => {

@@ -868,23 +868,6 @@ pub(in super::super) fn arcs_intersect(
         })
 }
 
-fn planar_point_segment_distance(point: [f64; 2], segment: [[f64; 2]; 2]) -> f64 {
-    let direction = [segment[1][0] - segment[0][0], segment[1][1] - segment[0][1]];
-    let relative = [point[0] - segment[0][0], point[1] - segment[0][1]];
-    let length_squared = direction[0].mul_add(direction[0], direction[1] * direction[1]);
-    if length_squared == 0.0 {
-        return relative[0].hypot(relative[1]);
-    }
-    let parameter = (relative[0].mul_add(direction[0], relative[1] * direction[1])
-        / length_squared)
-        .clamp(0.0, 1.0);
-    let nearest = [
-        segment[0][0] + parameter * direction[0],
-        segment[0][1] + parameter * direction[1],
-    ];
-    (point[0] - nearest[0]).hypot(point[1] - nearest[1])
-}
-
 struct NurbsProfileSpan {
     start: f64,
     end: f64,
@@ -1002,9 +985,18 @@ fn append_nurbs_profile_span_with_midpoint(
         return Ok(Err(ProfileSamplingStop::Unresolved));
     };
     let chord = [span.start_point, span.end_point];
-    let flatness = planar_point_segment_distance(first_quarter_point, chord)
-        .max(planar_point_segment_distance(middle_point, chord))
-        .max(planar_point_segment_distance(third_quarter_point, chord));
+    let flatness =
+        cadmpeg_ir::math::array::segment_distance(first_quarter_point, chord[0], chord[1])
+            .max(cadmpeg_ir::math::array::segment_distance(
+                middle_point,
+                chord[0],
+                chord[1],
+            ))
+            .max(cadmpeg_ir::math::array::segment_distance(
+                third_quarter_point,
+                chord[0],
+                chord[1],
+            ));
     if !(flatness.is_finite() && span.tolerance.is_finite() && span.tolerance > 0.0) {
         return Ok(Err(ProfileSamplingStop::Unresolved));
     }

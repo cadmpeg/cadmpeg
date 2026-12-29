@@ -103,7 +103,12 @@ fn parser_resolves_local_value_reference_anchors_and_nulls_invalid_targets() {
         "ANCHOR;<length>=3.;<shape>=#2;ENDSEC;REFERENCE;@10=<#length>;@11=<#shape>;#12=<#missing>;#13=<external.step>;ENDSEC;DATA;#1=ITEM(@10,@11,#12,#13);#2=TARGET();ENDSEC;",
     );
 
-    assert!(diagnostics.is_empty());
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| { diagnostic.kind == ParseDiagnosticKind::ReferenceUnresolved }));
+    assert!(diagnostics.iter().any(|d| d.message.contains("@11")));
+    assert!(diagnostics.iter().any(|d| d.message.contains("#12")));
     assert_eq!(
         exchange.records()[&1].partials[0].parameters.as_slice(),
         vec![
@@ -133,7 +138,12 @@ fn parser_resolves_cyclic_local_references_to_null_values() {
         "ANCHOR;<cycle>=#10;ENDSEC;REFERENCE;#10=<#cycle>;ENDSEC;DATA;#1=ITEM(#10);ENDSEC;",
     );
 
-    assert!(diagnostics.is_empty());
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(
+        diagnostics[0].kind,
+        ParseDiagnosticKind::ReferenceUnresolved
+    );
+    assert!(diagnostics[0].message.contains("#10"), "{diagnostics:?}");
     assert_eq!(exchange.anchors()[0].value, Value::Omitted);
     assert_eq!(
         exchange.records()[&1].partials[0].parameters.as_slice(),
@@ -141,26 +151,33 @@ fn parser_resolves_cyclic_local_references_to_null_values() {
     );
 }
 
-fn resolved_anchors(anchors: &str, parameters: &str) -> (Vec<Value>, Vec<Value>) {
-    let (exchange, _) = parse_exchange(
+#[test]
+fn a_circular_anchor_that_nothing_names_is_null_and_reports_a_diagnostic() {
+    let (exchange, diagnostics) = parse_exchange(
         "4;2",
-        &format!("ANCHOR;{anchors}ENDSEC;DATA;#1=ITEM({parameters});ENDSEC;"),
+        "ANCHOR;<cycle>=<#cycle>;<good>=7;ENDSEC;DATA;#1=ITEM(<#good>);ENDSEC;",
     );
-    (
+    assert_eq!(
         exchange
             .anchors()
             .iter()
             .map(|anchor| anchor.value.clone())
-            .collect(),
-        exchange.records()[&1].partials[0].parameters.to_vec(),
-    )
-}
-
-#[test]
-fn a_circular_anchor_that_nothing_names_is_null_and_the_exchange_is_read() {
-    let (anchors, parameters) = resolved_anchors("<cycle>=<#cycle>;<good>=7;", "<#good>");
-    assert_eq!(anchors, [Value::Omitted, Value::Integer(7)]);
-    assert_eq!(parameters, [Value::Integer(7)]);
+            .collect::<Vec<_>>(),
+        [Value::Omitted, Value::Integer(7)]
+    );
+    assert_eq!(
+        exchange.records()[&1].partials[0].parameters.as_slice(),
+        [Value::Integer(7)]
+    );
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    assert_eq!(
+        diagnostics[0].kind,
+        ParseDiagnosticKind::ReferenceUnresolved
+    );
+    assert!(
+        diagnostics[0].message.contains("<cycle>"),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
@@ -171,9 +188,24 @@ fn each_circular_reference_between_anchors_is_null_in_every_order() {
     let null_and = |value| Value::List(vec![Value::Omitted, Value::Integer(value)].into());
     let expected = [null_and(1), null_and(2)];
     for source in [[a, b, outside], [b, a, outside], [outside, b, a]] {
-        let (_, parameters) = resolved_anchors(&source.concat(), "<#a>,<#b>,<#c>");
+        let (exchange, diagnostics) = parse_exchange(
+            "4;2",
+            &format!(
+                "ANCHOR;{}ENDSEC;DATA;#1=ITEM(<#a>,<#b>,<#c>);ENDSEC;",
+                source.concat()
+            ),
+        );
+        assert_eq!(diagnostics.len(), 1, "{source:?}: {diagnostics:?}");
         assert_eq!(
-            parameters,
+            diagnostics[0].kind,
+            ParseDiagnosticKind::ReferenceUnresolved
+        );
+        assert!(
+            diagnostics[0].message.contains("<a>") && diagnostics[0].message.contains("<b>"),
+            "{source:?}: {diagnostics:?}"
+        );
+        assert_eq!(
+            exchange.records()[&1].partials[0].parameters.to_vec(),
             [
                 expected[0].clone(),
                 expected[1].clone(),
@@ -316,11 +348,15 @@ fn parser_resolves_anchor_and_reference_chain_before_name_recovery() {
         "ANCHOR;<named>='anchored line';<number>=2.;ENDSEC;REFERENCE;@10=<#named>;@11=<#number>;@12=<#missing>;ENDSEC;DATA;#1=LINE('literal',#6,#7);#2=LINE(<#named>,#6,#7);#3=LINE(@10,#6,#7);#4=LINE(@11,#6,#7);#5=LINE(@12,#6,#7);#6=KNOWN();#7=KNOWN();ENDSEC;",
     );
 
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].offset, exchange.records()[&4].span.start);
-    assert!(diagnostics.iter().all(
-        |diagnostic| diagnostic.kind == crate::parse::ParseDiagnosticKind::EntityNameUnreadable
-    ));
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.kind == crate::parse::ParseDiagnosticKind::EntityNameUnreadable
+            && diagnostic.offset == exchange.records()[&4].span.start
+    }));
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.kind == ParseDiagnosticKind::ReferenceUnresolved
+            && diagnostic.message.contains("@12")
+    }));
     assert_eq!(
         exchange.records()[&1].partials[0].parameters[0],
         Value::String(b"literal".to_vec().into())

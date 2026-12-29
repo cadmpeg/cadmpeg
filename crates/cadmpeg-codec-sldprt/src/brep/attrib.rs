@@ -18,7 +18,7 @@ use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_parasolid::xt::attribute::{AttributeFacts, AttributeField, AttributeFieldValue};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use super::feature_source::FeatureSourceId;
 
@@ -230,26 +230,14 @@ pub(super) fn unique_payloads(payloads: Vec<(u32, Vec<u32>)>) -> Vec<(u32, Vec<u
     out
 }
 
-pub(super) fn body_modifiers(facts: &AttributeFacts) -> Vec<BodyModifier> {
-    let mut found = BTreeMap::<u32, Option<FeatureSourceId>>::new();
-    for (body_attr, values) in family_values(facts, LAST_BODY_MODIFIER, BODY_FIELDS) {
-        let stated = match values {
-            Some([value]) => FeatureSourceId::try_from(*value).ok(),
-            _ => None,
-        };
-        found
-            .entry(body_attr)
-            .and_modify(|held| *held = held.filter(|held| Some(*held) == stated))
-            .or_insert(stated);
-    }
-    found
-        .into_iter()
-        .filter_map(|(body_attr, feature_source_id)| {
-            Some(BodyModifier {
-                body_attr,
-                feature_source_id: feature_source_id?,
-                target: None,
-            })
+pub(super) fn body_modifiers(facts: &AttributeFacts) -> Vec<(u32, Option<FeatureSourceId>)> {
+    family_values(facts, LAST_BODY_MODIFIER, BODY_FIELDS)
+        .map(|(body_attr, values)| {
+            let stated = match values {
+                Some([value]) => FeatureSourceId::try_from(*value).ok(),
+                _ => None,
+            };
+            (body_attr, stated)
         })
         .collect()
 }

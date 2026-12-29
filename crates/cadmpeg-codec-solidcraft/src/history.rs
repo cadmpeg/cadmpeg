@@ -166,6 +166,8 @@ pub(crate) struct History {
     /// Whether the `timeline_groups` section holds content that no neutral
     /// folder states.
     pub(crate) unread_timeline_groups: bool,
+    /// Persistent face-name catalog from the decoded timeline.
+    pub(crate) face_names: names::FaceNameCatalog,
 }
 
 /// Decodes the product structure of `document` into `ir` and, at design depth,
@@ -331,12 +333,14 @@ pub(crate) fn decode(
         walk.design(params, outputs, assembled, folders)?;
         losses.extend(walk.tally.losses());
         let unread = walk.tally.unread();
+        let face_names = names::FaceNameCatalog::new(walk.faces, walk.order, walk.bodies);
         Ok(Projected {
             annotations,
             unread,
             unread_joints,
             unread_timeline_groups,
             unread_sections,
+            face_names,
         })
     })?;
     let unread = match projected {
@@ -345,6 +349,7 @@ pub(crate) fn decode(
             history.unread_joints = projected.unread_joints;
             history.unread_timeline_groups = projected.unread_timeline_groups;
             history.unread_sections = projected.unread_sections;
+            history.face_names = projected.face_names;
             projected.unread
         }
         None => {
@@ -377,6 +382,7 @@ struct Projected {
     unread_joints: bool,
     unread_timeline_groups: bool,
     unread_sections: BTreeSet<&'static str>,
+    face_names: names::FaceNameCatalog,
 }
 
 /// Where the parts of design records that no neutral record states go.

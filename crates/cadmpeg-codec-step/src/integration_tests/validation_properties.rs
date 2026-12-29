@@ -126,9 +126,21 @@ fn the_validation_properties_of_each_specimen_read_back() {
             "{name}: {losses:?}"
         );
         let reread_ir = read(bytes);
-        let mut reread = reread_ir.model.declared_measures.clone();
+        let mut reread: Vec<DeclaredMeasure> = reread_ir
+            .model
+            .declared_measures
+            .iter()
+            .filter(|m| !m.quantity.is_count())
+            .cloned()
+            .collect();
+        let source_geometric: Vec<&DeclaredMeasure> = source
+            .model
+            .declared_measures
+            .iter()
+            .filter(|m| !m.quantity.is_count())
+            .collect();
         let mut written = 0;
-        for measure in &source.model.declared_measures {
+        for measure in &source_geometric {
             if not_written
                 .iter()
                 .any(|loss| loss.message.contains(measure.id.as_str()))
@@ -151,9 +163,17 @@ fn the_validation_properties_of_each_specimen_read_back() {
             reread.remove(found);
         }
         assert!(reread.is_empty(), "{name}: extra measures {reread:?}");
+        let geometric_not_written = not_written
+            .iter()
+            .filter(|loss| {
+                source_geometric
+                    .iter()
+                    .any(|measure| loss.message.contains(measure.id.as_str()))
+            })
+            .count();
         assert_eq!(
-            written + not_written.len(),
-            source.model.declared_measures.len(),
+            written + geometric_not_written,
+            source_geometric.len(),
             "{name}"
         );
     }
