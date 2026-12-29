@@ -16,6 +16,16 @@ impl Sense {
             Self::Reversed => Self::Forward,
         }
     }
+
+    /// The two ends of a carrier in the order in which a use in this sense
+    /// reaches them.
+    #[must_use]
+    pub fn along<T>(self, [start, end]: [T; 2]) -> [T; 2] {
+        match self {
+            Self::Forward => [start, end],
+            Self::Reversed => [end, start],
+        }
+    }
 }
 
 /// Turns the pcurve uses of one coedge or pole the other way: the last comes

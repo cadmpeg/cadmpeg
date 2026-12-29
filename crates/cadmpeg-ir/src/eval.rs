@@ -553,9 +553,9 @@ fn rational_patch_parameter_segment(
         for (v, control) in row.iter().enumerate() {
             let index = u + v;
             let (Some(u_factor), Some(v_factor), Some(denominator)) = (
-                bezier::binomial_coefficient(patch.u_degree, u),
-                bezier::binomial_coefficient(patch.v_degree, v),
-                bezier::binomial_coefficient(degree, index),
+                crate::geometry::nurbs::bezier::binomial(patch.u_degree, u),
+                crate::geometry::nurbs::bezier::binomial(patch.v_degree, v),
+                crate::geometry::nurbs::bezier::binomial(degree, index),
             ) else {
                 return None;
             };
