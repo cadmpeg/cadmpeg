@@ -7225,10 +7225,16 @@ pub(crate) fn extline(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn onecontour(r: &mut Reader<'_>) -> Res<V> {
     let n = u32::from(r.u16()?);
+    let at = r.object_start();
     let mut out = r.list_storage(n, 2, "read SLDPRT archive object list")?;
+    let mut curves = Vec::new();
     for item in &mut out {
+        let [from, _] = r.hop_marks();
         *item = V::from(r.ptr(None)?);
+        curves.extend(r.contour_curve(from));
     }
+    let contour = crate::carchive::reader::WalkedContour { at, curves };
+    r.region_contours.push(contour);
     Ok(V::List(out))
 }
 
