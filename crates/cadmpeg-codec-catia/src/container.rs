@@ -1251,11 +1251,33 @@ const KIND_BY_CLASS: [(&str, V5DocumentKind); 8] = [
     ("CATSmaCont", V5DocumentKind::CatShape),
 ];
 
-const DATA_KIND_ORDER: [(&[usize], V5DocumentKind, Option<&[u8]>); 4] = [
-    (&[0, 4, 5], V5DocumentKind::CatPart, None),
-    (&[1, 2], V5DocumentKind::CatProduct, Some(b"CATProduct\0")),
-    (&[6, 7], V5DocumentKind::CatShape, Some(b"CATShape\0")),
-    (&[3], V5DocumentKind::CatDrawing, Some(b"CATDrawing\0")),
+struct DataKindRule {
+    indices: &'static [usize],
+    kind: V5DocumentKind,
+    marker: Option<&'static [u8]>,
+}
+
+const DATA_KIND_ORDER: [DataKindRule; 4] = [
+    DataKindRule {
+        indices: &[0, 4, 5],
+        kind: V5DocumentKind::CatPart,
+        marker: None,
+    },
+    DataKindRule {
+        indices: &[1, 2],
+        kind: V5DocumentKind::CatProduct,
+        marker: Some(b"CATProduct\0"),
+    },
+    DataKindRule {
+        indices: &[6, 7],
+        kind: V5DocumentKind::CatShape,
+        marker: Some(b"CATShape\0"),
+    },
+    DataKindRule {
+        indices: &[3],
+        kind: V5DocumentKind::CatDrawing,
+        marker: Some(b"CATDrawing\0"),
+    },
 ];
 
 fn kind_of(present: impl Fn(&str) -> bool) -> Option<V5DocumentKind> {
@@ -1306,15 +1328,18 @@ fn classify_v5_with_outer<S: AsRef<str>>(
         }
         if let Some(data_stream) = stream_bytes_from_outer(data, dir, "Data") {
             let ds = data_stream.as_ref();
-            for &(indices, kind, marker) in &DATA_KIND_ORDER {
-                let class_hit = indices
+            for rule in &DATA_KIND_ORDER {
+                let class_hit = rule
+                    .indices
                     .iter()
                     .any(|&index| find(ds, KIND_BY_CLASS[index].0.as_bytes()).is_some());
                 let product_hit =
-                    kind == V5DocumentKind::CatProduct && find(ds, b"ASMPRODUCT").is_some();
-                let marker_hit = marker.is_some_and(|m| contains_unprefixed_marker(ds, m, b'.'));
+                    rule.kind == V5DocumentKind::CatProduct && find(ds, b"ASMPRODUCT").is_some();
+                let marker_hit = rule
+                    .marker
+                    .is_some_and(|m| contains_unprefixed_marker(ds, m, b'.'));
                 if class_hit || product_hit || marker_hit {
-                    return kind;
+                    return rule.kind;
                 }
             }
         }
