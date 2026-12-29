@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use cadmpeg_ir::test_support::design::document;
 
-use super::super::fixture::{apart, design_findings};
+use super::super::fixture::apart;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, PlacedCurve, SolvedCurveGeometry};
@@ -62,14 +62,14 @@ fn corner(ir: &CadIr) -> (usize, usize, usize) {
 }
 
 fn fold_errors(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
-        .into_iter()
-        .filter(|finding| {
-            finding.severity == Severity::Error
-                && finding.rule.as_str() == "design.fold-straight-edge-picks"
-        })
-        .map(|finding| finding.message)
-        .collect()
+    crate::validate::design::fixture::design_rule_findings(
+        ir,
+        "design.fold-straight-edge-picks",
+        Some(Severity::Error),
+    )
+    .into_iter()
+    .map(|finding| finding.message)
+    .collect()
 }
 
 #[test]

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 
-use super::super::fixture::{apart, design_findings};
+use super::super::fixture::apart;
 use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -81,14 +81,7 @@ fn body(ir: &CadIr) -> EntityRef {
 }
 
 fn point(x: f64, y: f64, z: f64) -> Construction<kinds::Point> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: FinitePoint3::new(Point3::new(x, y, z)),
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(Vec::new(), FinitePoint3::new(Point3::new(x, y, z)))
 }
 
 fn positive(value: f64) -> Dimension<PositiveLength> {
@@ -212,9 +205,8 @@ fn set_kind(ir: &mut CadIr, kind: BodyKind) {
 }
 
 fn ruled(ir: &CadIr, rule: &str) -> Vec<String> {
-    design_findings(ir)
+    super::super::fixture::design_rule_findings(ir, rule, None)
         .into_iter()
-        .filter(|finding| finding.rule.as_str() == rule)
         .map(|finding| finding.message)
         .collect()
 }

@@ -1616,25 +1616,28 @@ fn check_region(
             ),
         );
     }
-    for boundary in region.outer.iter().chain(region.holes.iter().flatten()) {
-        if !names_region_curve(index, sketch, boundary) {
-            error(
+    check_uses(
+        index,
+        sketch,
+        region.outer.iter().chain(region.holes.iter().flatten()),
+        |fault, boundary| {
+            match fault {
+            UseFault::NotCurve => error(
                 findings,
                 at,
                 cadmpeg_ir::rule!("design.sketchregion-boundary-use-names-no-non", "a SketchRegion boundary use names {}, which is no non-construction curve of the sketch", boundary.entity.as_str()),
-            );
-        }
-        if !fragment_below_count(boundary) {
-            error(
+            ),
+            UseFault::FragmentOutOfRange => error(
                 findings,
                 at,
                 cadmpeg_ir::rule!(
                     "design.sketchregion-boundary-fragment-index-not-below",
                     "a SketchRegion boundary fragment's index is not below its count"
                 ),
-            );
+            ),
         }
-    }
+        },
+    );
 }
 
 fn check_loop_region(
@@ -1692,25 +1695,44 @@ fn check_loops(index: &DesignRecords<'_>, sketch: &Sketch, findings: &mut Vec<Fi
                 ),
             );
         }
-        for boundary in uses {
-            if !names_region_curve(index, &sketch.id, boundary) {
-                error(
-                    findings,
-                    at,
-                    cadmpeg_ir::rule!("design.sketch-loop-boundary-use-names-no-non", "a boundary use of loop {} of the sketch's loop inventory names {}, which is no non-construction curve of the sketch", position, boundary.entity.as_str()),
-                );
-            }
-            if !fragment_below_count(boundary) {
-                error(
-                    findings,
-                    at,
-                    cadmpeg_ir::rule!(
-                        "design.sketch-loop-boundary-fragment-index-not-below",
-                        "a boundary fragment of loop {} of the sketch's loop inventory has an index that is not below its count",
-                        position
-                    ),
-                );
-            }
+        check_uses(index, &sketch.id, uses, |fault, boundary| {
+            match fault {
+            UseFault::NotCurve => error(
+                findings,
+                at,
+                cadmpeg_ir::rule!("design.sketch-loop-boundary-use-names-no-non", "a boundary use of loop {} of the sketch's loop inventory names {}, which is no non-construction curve of the sketch", position, boundary.entity.as_str()),
+            ),
+            UseFault::FragmentOutOfRange => error(
+                findings,
+                at,
+                cadmpeg_ir::rule!(
+                    "design.sketch-loop-boundary-fragment-index-not-below",
+                    "a boundary fragment of loop {} of the sketch's loop inventory has an index that is not below its count",
+                    position
+                ),
+            ),
+        }
+        });
+    }
+}
+
+enum UseFault {
+    NotCurve,
+    FragmentOutOfRange,
+}
+
+fn check_uses<'a>(
+    index: &DesignRecords<'_>,
+    sketch: &SketchId,
+    uses: impl IntoIterator<Item = &'a BoundaryUse>,
+    mut on_fault: impl FnMut(UseFault, &BoundaryUse),
+) {
+    for boundary in uses {
+        if !names_region_curve(index, sketch, boundary) {
+            on_fault(UseFault::NotCurve, boundary);
+        }
+        if !fragment_below_count(boundary) {
+            on_fault(UseFault::FragmentOutOfRange, boundary);
         }
     }
 }
