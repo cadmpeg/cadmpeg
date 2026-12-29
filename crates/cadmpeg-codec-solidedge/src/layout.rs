@@ -3069,6 +3069,38 @@ pub(crate) mod dimension_older_358 {
     pub(crate) const VALUE: usize = 162;
 }
 
+/// Byte offsets for the `dimension_older_348` record.
+///
+/// Spec §7.1. Record length 166 B.
+pub(crate) mod dimension_older_348 {
+    /// Offset of `marker` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const MARKER: usize = 100;
+    /// Stated value of `marker` (`u32`). Spec §7.1.
+    pub(crate) const MARKER_VALUE: u32 = 0x0000_0001;
+    /// Offset of `target` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET: usize = 104;
+    /// Offset of `target_repeat` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET_REPEAT: usize = 154;
+    /// Offset of `value` (`f64`, little-endian). Spec §7.1.
+    pub(crate) const VALUE: usize = 158;
+}
+
+/// Byte offsets for the `dimension_legacy_317` record.
+///
+/// Spec §7.1. Record length 142 B.
+pub(crate) mod dimension_legacy_317 {
+    /// Offset of `marker` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const MARKER: usize = 92;
+    /// Stated value of `marker` (`u32`). Spec §7.1.
+    pub(crate) const MARKER_VALUE: u32 = 0x0000_0001;
+    /// Offset of `target` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET: usize = 96;
+    /// Offset of `target_repeat` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET_REPEAT: usize = 130;
+    /// Offset of `value` (`f64`, little-endian). Spec §7.1.
+    pub(crate) const VALUE: usize = 134;
+}
+
 /// Byte offsets for the `dimension_legacy_325` record.
 ///
 /// Spec §7.1. Record length 150 B.
@@ -3886,4 +3918,30 @@ pub(crate) mod attached_contour_slots {
     pub(crate) const BEND_DEDUCTION: usize = 940;
     /// Offset of `bend_allowance` (`u32`, little-endian). Spec §15.9.
     pub(crate) const BEND_ALLOWANCE: usize = 968;
+}
+
+/// Byte offsets for the `reference_plane_parent_slots` record.
+///
+/// Spec §8.2. Record length 268 B.
+///
+/// ```text
+/// Offsets are relative to the end of the counted construction function name.
+/// ```
+pub(crate) mod reference_plane_parent_slots {
+    /// Offset of `kind` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const KIND: usize = 40;
+    /// Offset of `first_parent` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const FIRST_PARENT: usize = 68;
+    /// Offset of `second_parent` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const SECOND_PARENT: usize = 96;
+    /// Offset of `edge` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const EDGE: usize = 124;
+    /// Offset of `measure` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const MEASURE: usize = 152;
+    /// Offset of `side` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const SIDE: usize = 180;
+    /// Offset of `edge_sense` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const EDGE_SENSE: usize = 208;
+    /// Offset of `key_point` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const KEY_POINT: usize = 264;
 }

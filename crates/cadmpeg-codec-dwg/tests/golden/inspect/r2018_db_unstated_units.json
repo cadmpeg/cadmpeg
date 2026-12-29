@@ -1,0 +1,95 @@
+{
+  "container_kind": "binary",
+  "entries": [
+    {
+      "attributes": {
+        "codepage": "30",
+        "container_generation": "r2004-paged",
+        "maintenance_version": "4",
+        "release": "R2018",
+        "version_tag": "AC1032"
+      },
+      "kind": "stored",
+      "name": "file-header",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 256
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:Header",
+      "role": "document",
+      "size": {
+        "kind": "exact",
+        "size": 254
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:Classes",
+      "role": "document",
+      "size": {
+        "kind": "exact",
+        "size": 31
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:Handles",
+      "role": "document",
+      "size": {
+        "kind": "exact",
+        "size": 14
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:AcDbObjects",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 73
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "codepage": "30",
+          "release": "R2018",
+          "version_tag": "AC1032"
+        },
+        "dialect": "dwg:ac1032"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "AutoCAD DWG AC1032 (R2018, r2004-paged, 4 section(s))",
+    "Paged section map: 5 physical page(s), 0 gap(s)"
+  ]
+}

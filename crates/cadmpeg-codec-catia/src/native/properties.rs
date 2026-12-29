@@ -115,6 +115,14 @@ impl<'a> Properties<'a> {
         }
     }
 
+    pub(crate) fn flag(&self, name: &str) -> Option<bool> {
+        match self.integer(name)? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
     fn values<T>(&self, name: &str, read: impl Fn(&Item<'a>) -> Option<T>) -> Option<Vec<T>> {
         let items = self.items(name);
         (!items.is_empty()).then(|| items.iter().map(read).collect())?
@@ -306,7 +314,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-pub(super) fn real(bytes: &[u8], at: usize) -> Option<(f64, usize)> {
+pub(crate) fn real(bytes: &[u8], at: usize) -> Option<(f64, usize)> {
     match bytes.get(at)? {
         0xe6 => Some((f64_le(bytes, at + 1)?.get(), at + 9)),
         0xe7 => Some((1.0, at + 1)),

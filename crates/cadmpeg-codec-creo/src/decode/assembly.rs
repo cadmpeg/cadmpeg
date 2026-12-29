@@ -27,6 +27,17 @@ pub(super) fn declares_assembly(version_line: &str) -> bool {
     version_line.split_ascii_whitespace().nth(1) == Some("ASSEMBLY")
 }
 
+pub(in crate::decode) fn member_occurrence_key(
+    identifiers: &mut BTreeSet<u32>,
+    member: &Member,
+) -> String {
+    if identifiers.insert(member.id) {
+        format!("member-{}", member.id)
+    } else {
+        format!("member-{}@{}", member.id, member.offset)
+    }
+}
+
 pub(super) fn transfer_assembly_members(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -66,11 +77,7 @@ pub(super) fn transfer_assembly_members(
     let mut unplaced = Vec::new();
     let mut identifiers = BTreeSet::new();
     for member in components.members() {
-        let key = if identifiers.insert(member.id) {
-            format!("member-{}", member.id)
-        } else {
-            format!("member-{}@{}", member.id, member.offset)
-        };
+        let key = member_occurrence_key(&mut identifiers, member);
         let id = crate::identity::compose_checked::<OccurrenceId>(
             &crate::identity::MODEL_OCCURRENCE,
             &key,

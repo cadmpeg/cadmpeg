@@ -578,6 +578,7 @@ pub(crate) enum SldprtLossCode {
     DesignScaleCenterAssumed,
     /// A sketch-driven pattern keeps two words of its object as native options.
     DesignSketchPatternWordNative,
+    DesignSketchPatternCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
     /// Sketch circles built from a dimension record that the design leaves
@@ -626,6 +627,8 @@ pub(crate) enum SldprtLossCode {
     /// first is read as the axis (open item DI-86).
     DesignRevolveAxisFirstLineAssumed,
     DesignRevolveProfileDiffers,
+    DesignProfileContourUnmatched,
+    DesignProfileContourPassedOver,
     DesignRevolveProfileUnchecked,
     DesignRevolveSenseAssumed,
     DesignRevolveSecondAngleAssumed,
@@ -1110,6 +1113,7 @@ impl SldprtLossCode {
             Self::DesignThickenWordsAssumed => "design.thicken-words-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignSketchPatternWordNative => "design.sketch-pattern-word-native",
+            Self::DesignSketchPatternCenterAssumed => "design.sketch-pattern-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1117,6 +1121,8 @@ impl SldprtLossCode {
             Self::DesignRevolveAxisDerived => "design.revolve-axis-derived",
             Self::DesignRevolveAxisFirstLineAssumed => "design.revolve-axis-first-line-assumed",
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
+            Self::DesignProfileContourUnmatched => "design.profile-contour-unmatched",
+            Self::DesignProfileContourPassedOver => "design.profile-contour-passed-over",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignRevolveSecondAngleAssumed => "design.revolve-second-angle-assumed",
@@ -1536,6 +1542,7 @@ impl SldprtLossCode {
             | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
+            | Self::DesignSketchPatternCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1564,6 +1571,8 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisFirstLineAssumed
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
+            | Self::DesignProfileContourUnmatched
+            | Self::DesignProfileContourPassedOver
             | Self::DesignRevolveSenseAssumed
             | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
@@ -1818,6 +1827,7 @@ impl SldprtLossCode {
             | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
+            | Self::DesignSketchPatternCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1845,6 +1855,8 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveAxisFirstLineAssumed
             | Self::DesignRevolveProfileDiffers
+            | Self::DesignProfileContourUnmatched
+            | Self::DesignProfileContourPassedOver
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
             | Self::DesignRevolveSecondAngleAssumed
@@ -2547,6 +2559,7 @@ mod tests {
                 "design.thicken-words-assumed",
                 "design.scale-center-assumed",
                 "design.sketch-pattern-word-native",
+                "design.sketch-pattern-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",
@@ -2574,6 +2587,8 @@ mod tests {
                 "design.revolve-axis-derived",
                 "design.revolve-axis-first-line-assumed",
                 "design.revolve-profile-differs",
+                "design.profile-contour-unmatched",
+                "design.profile-contour-passed-over",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",
                 "design.revolve-second-angle-assumed",

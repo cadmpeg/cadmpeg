@@ -32,7 +32,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use crate::feature_list::{
-    construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,
+    construction_function, feature_id, function_span, sketch_id, Kind, Listed, EXTRUDE_FUNCTION,
 };
 use crate::layout::{
     arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
@@ -286,13 +286,6 @@ pub(crate) fn extrusion_profiles(
         return Err("the extrusion lists a profile twice".to_owned());
     }
     Ok(profiles)
-}
-
-pub(crate) fn sketch_id(profile: u32) -> SketchId {
-    SketchId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch"),
-        profile,
-    )
 }
 
 pub(crate) fn sketch_profile_id(id: &SketchId) -> Option<u32> {

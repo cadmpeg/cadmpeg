@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{feature_sketch_record_id_in_scan, model_sketch_id, owning_feature_definition_ref};
+use super::{
+    definition_id_counts, feature_sketch_record_id, model_sketch_id_with_counts,
+    owning_feature_definition_ref_with_counts,
+};
 
 use crate::feature::definitions::{DefinitionIdentity, FeatureDefinition};
 use crate::test_support::blank_definition;
@@ -15,11 +18,15 @@ fn owning_definition_lookup_keeps_unique_owner_rule() {
     };
     scan.features.definitions.push(owned.clone());
     assert_eq!(
-        owning_feature_definition_ref(&scan, 40).as_deref(),
+        owning_feature_definition_ref_with_counts(&scan, &definition_id_counts(&scan), 40)
+            .as_deref(),
         Some("creo:featdefs:feature_definition#17")
     );
     scan.features.definitions.push(owned);
-    assert_eq!(owning_feature_definition_ref(&scan, 40), None);
+    assert_eq!(
+        owning_feature_definition_ref_with_counts(&scan, &definition_id_counts(&scan), 40),
+        None
+    );
 }
 
 #[test]
@@ -32,9 +39,10 @@ fn a_definition_without_an_identifier_is_named_by_its_bound_owner_or_its_offset(
             ..blank_definition(0, None)
         });
         let source = &scan.features.definitions[0];
+        let counts = definition_id_counts(&scan);
         [
-            feature_sketch_record_id_in_scan(&scan, source),
-            model_sketch_id(&scan, source)
+            feature_sketch_record_id(&counts, source),
+            model_sketch_id_with_counts(&counts, source)
                 .expect("build the model sketch identity")
                 .as_str()
                 .to_owned(),
