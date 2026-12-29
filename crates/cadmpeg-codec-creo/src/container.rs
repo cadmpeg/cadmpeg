@@ -312,6 +312,7 @@ pub(crate) struct FramingScan<'a> {
     pub(crate) census: GeomCensus,
     pub(crate) principal_unit: Option<legacy::PrincipalUnitSystem>,
     pub(crate) unit_heap_conflict: Option<UnitHeapConflict>,
+    pub(crate) binary_unit_conflict: bool,
     pub(crate) family_table: Option<FamilyTableRecord>,
     pub(crate) legacy_family_table: Option<crate::legacy_family::FamilyTable>,
     pub(crate) general_tolerance: Option<Result<crate::general_tolerance::Record, &'static str>>,
@@ -1532,6 +1533,12 @@ pub(crate) fn charge_packed_row_readings(
             surface::KeptRowReading::Neither => {
                 crate::loss::CreoLossCode::SurfaceRowRepeated.note(format!(
                     "{place} has {} rows that repeat the surface identifier of another row; none of them is kept",
+                    reading.replaced
+                ))
+            }
+            surface::KeptRowReading::Overfull { declared } => {
+                crate::loss::CreoLossCode::SurfaceArrayOverfull.note(format!(
+                    "{place} holds {} candidate rows, more than its declared count {declared}; all rows of the frame are withheld",
                     reading.replaced
                 ))
             }
@@ -2759,6 +2766,25 @@ pub(crate) fn scan_bytes<'a>(
                 .collect::<Vec<_>>(),
         ),
     );
+    let shared_legacy_offsets: Vec<usize> = legacy_ascii
+        .map(|framing| {
+            let mut offsets: Vec<usize> =
+                crate::legacy::ObjectTree::new(&framing.persistence.objects)
+                    .shared_offsets()
+                    .collect();
+            offsets.sort_unstable();
+            offsets
+        })
+        .unwrap_or_default();
+    local_work_cap_losses.extend(
+        crate::loss::CreoLossCode::LegacyGeometryUnread.notes_naming(
+            "Legacy object offsets shared by more than one record, so only those objects are withheld",
+            &shared_legacy_offsets
+                .iter()
+                .map(|offset| format!("offset {offset}"))
+                .collect::<Vec<_>>(),
+        ),
+    );
     let mut unowned_physical_geometry = BTreeSet::new();
     let model_geometry_sections = model_geometry_sections(sections, &mut unowned_physical_geometry);
     let census = geom_census(sections)?;
@@ -2800,6 +2826,7 @@ pub(crate) fn scan_bytes<'a>(
     .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
     .and_then(cadmpeg_ir::scalar::PositiveReal::new);
     let mut unit_heap_conflict = None;
+    let mut binary_unit_conflict = false;
     let principal_unit = match binary_principal_unit_in_sections(sections) {
         BinaryUnitSelection::Selected(unit) => Some(unit),
         BinaryUnitSelection::Absent | BinaryUnitSelection::Unsupported => {
@@ -2814,7 +2841,10 @@ pub(crate) fn scan_bytes<'a>(
                 None
             }
         }
-        BinaryUnitSelection::Conflicting => None,
+        BinaryUnitSelection::Conflicting => {
+            binary_unit_conflict = true;
+            None
+        }
     };
     let family_table = family_table(&data, sections);
     let legacy_family_table = legacy_ascii
@@ -2853,6 +2883,12 @@ pub(crate) fn scan_bytes<'a>(
         sections,
     );
     let loop_arrays = loop_array_scan(&loop_array_sections);
+    for frame in loop_arrays.frames.iter().filter(|frame| frame.overfull) {
+        local_work_cap_losses.push(crate::loss::CreoLossCode::LoopArrayOverfull.note(format!(
+            "lo_array frame at byte {} holds more rows than its declared count {}; its rows are withheld",
+            frame.offset, frame.declared_count
+        )));
+    }
     let (nonvisible_rows_per_section, mut nonvisible_surface_rows) =
         charged_surface_rows_per_section(
             nonvisible_geometry_sections.iter(),
@@ -3306,14 +3342,23 @@ pub(crate) fn scan_bytes<'a>(
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
     let mut datum_planes = datum_planes(sections, &mut local_work_cap_losses);
     let feature_operation_states = feature_operation_states(sections);
-    let model_dimensions = collect_section_records(
-        sections
-            .iter()
-            .filter(|section| matches!(section.section.name(), "FullMData" | "BasFullData")),
-        feature::dimensions::dimensions,
-        |r| r.offset,
-        |r, b| r.offset += b,
-    );
+    let mut model_dimensions = sections
+        .iter()
+        .filter(|section| matches!(section.section.name(), "FullMData" | "BasFullData"))
+        .flat_map(|section| {
+            let base = section.section.offset();
+            let mut rows = feature::dimensions::dimensions_with_losses(
+                section.region,
+                base,
+                &mut local_work_cap_losses,
+            );
+            for row in &mut rows {
+                row.offset += base;
+            }
+            rows
+        })
+        .collect::<Vec<_>>();
+    model_dimensions.sort_by_key(|row| row.offset);
     let feature_operations = feature::operations::project_states(&feature_operation_states);
     let feature_reference_names = feature_reference_names(sections);
     let structural_feature_ids =
@@ -3576,6 +3621,7 @@ pub(crate) fn scan_bytes<'a>(
             census,
             principal_unit,
             unit_heap_conflict,
+            binary_unit_conflict,
             family_table,
             legacy_family_table,
             general_tolerance,

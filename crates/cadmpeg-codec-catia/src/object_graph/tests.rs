@@ -1369,7 +1369,11 @@ fn failing_nested_graphs_stop_at_the_walk_allowance() {
     assert!(scan.bounded_candidates < LEVELS);
 
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    refusal.push_object_graph_scan_bounded(scan.bounded_candidates);
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::ObjectGraph,
+        scan.bounded_candidates,
+        super::MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE,
+    );
     let notes = refusal.take_notes();
     let [note] = notes.as_slice() else {
         panic!("one bounded object-graph scan");

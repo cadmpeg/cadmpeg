@@ -465,3 +465,38 @@ fn decode_links_design_objects_through_their_owner_record_group() {
         1
     );
 }
+
+#[test]
+fn duplicate_entity_ids_leave_storage_and_payload_references_unresolved() {
+    let bytes = sequential_entity_backed_object_graph(&[
+        object_graph_record(&[0x54, 0x01, 0x85, 0x82, 0x84], &[0x81, 0x84, 0xfe]),
+        object_graph_record(&[0x14, 0x01, 0x86, 0x82], &[0xfe]),
+        object_graph_record(&[0x14, 0x01, 0x87, 0x84], &[0xfe]),
+    ]);
+    let mut runs = crate::test_support::with_service_context(|ctx| {
+        crate::entity_table::parse_runs(ctx, &bytes).expect("parse runs")
+    })
+    .runs;
+    let mut entity_records = runs.pop().expect("one entity run");
+    let end = entity_records.last().expect("non-empty").pos
+        + entity_records.last().expect("non-empty").total_len();
+    let mut roots = std::collections::HashMap::new();
+    roots.insert(end + 1, entity_records.len());
+    let mut graphs = crate::object_graph::scan(&bytes, &roots).graphs;
+    let graph = graphs.pop().expect("one object graph");
+    let duplicate_id = entity_records[2].entity_id;
+    entity_records[1].entity_id = duplicate_id;
+    let (projected, _) =
+        crate::native::projection::native_object_graph(graph, entity_records, None, None);
+    let source = &projected.records[0];
+    assert_eq!(
+        source.storage.as_ref().and_then(|s| s.record.as_deref()),
+        None,
+        "ambiguous storage target must stay unresolved"
+    );
+    assert_eq!(
+        source.references[0].target(),
+        None,
+        "ambiguous payload reference must stay unresolved"
+    );
+}

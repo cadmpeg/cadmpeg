@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::shared::{
     MirrorLayout, PatternLayout, PatternRun, RunSides, ScaleLayout, Spacing,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::OrderedSelection;
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection};
 
 use crate::design::operand::ReadSelection;
 use crate::design::pattern::{
@@ -85,6 +85,26 @@ pub(super) fn state(
                 _ => PatternLayout::Composite(stages),
             }
         }
+        ReadLayout::Path(path) => PatternLayout::Path {
+            path: Selection::new(
+                Anchor::Current,
+                Picks::Named(
+                    Members::new(vec![pick(PickTarget::Sketch(path.path.clone()), None)]).ok()?,
+                ),
+            ),
+            run: PatternRun::new(
+                Spacing::Span {
+                    count: Some(layout.dimension(
+                        path.count_name.unwrap_or("Count"),
+                        path.count,
+                        f64::from(path.count),
+                    )),
+                    span: Some(Dimension::Literal(path.span)),
+                },
+                Some(RunSides::One),
+            ),
+            orientation: Some(InstanceOrientation::Fixed),
+        },
     };
     let Layout {
         unstated,

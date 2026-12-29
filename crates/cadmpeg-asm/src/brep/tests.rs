@@ -5,7 +5,8 @@
 use cadmpeg_test_support::edit;
 
 use super::dense::{
-    IdCache, ReachableBits, RecordTableView, R_EDGE, R_EMITTED_ATTR, R_EMITTED_SHELL, R_LOOP,
+    IdCache, ReachableBits, RecordTableView, R_CURVE, R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY,
+    R_EMITTED_ENTITY, R_EMITTED_SHELL, R_LOOP, R_POINT, R_SURFACE,
 };
 use super::emit::{emit_attributes_dense, emit_container_rows, emit_edges, CurveSenseRefs};
 use super::geometry::{
@@ -1473,6 +1474,7 @@ fn collapsed_edges_need_one_vertex_and_a_point_carrier() {
 }
 
 mod attribute_limits;
+mod carrier_attributes;
 
 #[test]
 fn a_body_of_single_sided_loopless_faces_is_a_solid() {

@@ -965,10 +965,13 @@ impl CodecBackend for FcstdCodec {
             product::copies::transfer(
                 ctx,
                 &mut product_layer,
-                &graph.objects,
-                &graph.properties,
-                &scan.data,
-                &entry_records,
+                product::copies::CopySources {
+                    objects: &graph.objects,
+                    properties: &graph.properties,
+                    entries: &scan.data,
+                    shapes: &entry_records,
+                },
+                design::is_design_object,
                 &mut transfer_losses,
             )?;
             let deferred = std::mem::take(&mut product_layer.deferred);
@@ -1121,6 +1124,7 @@ impl CodecBackend for FcstdCodec {
                         products: product_nodes,
                         topology: &topology_occurrences,
                         dropped: &graph.dropped,
+                        consumed_path_arrays: &product_layer.consumed_path_arrays,
                     },
                     &graph.properties,
                     &shape_payloads,
