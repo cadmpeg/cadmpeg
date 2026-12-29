@@ -409,9 +409,9 @@ impl Reading<'_> {
             return Ok(read);
         }
         let malformed = issues.malformed.iter();
-        Err(super::joined(malformed.map(|(property, reason)| {
-            format!("{property}: {reason}")
-        })))
+        Err(super::joined(
+            malformed.map(|(property, reason)| format!("{property}: {reason}")),
+        ))
     }
 
     fn name(&self, record: &mut Value, path: &str) {

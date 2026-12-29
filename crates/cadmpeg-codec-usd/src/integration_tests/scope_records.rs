@@ -38,7 +38,7 @@ def Xform "Part"
                 double cadmpeg:parameter:value = 2.5
                 uniform int4 cadmpeg:parameter:dimension = (1, 0, 0, 0)
                 uniform token cadmpeg:parameter:kind = "quantity"
-                uniform token cadmpeg:parameter:definition = "unset"
+                uniform token cadmpeg:parameter:definition = "driven"
             }
         }
         def CadmpegHistory "Timeline"
@@ -98,6 +98,10 @@ fn round_trip(ir: &CadIr) -> (String, CadIr) {
         .map(|loss| loss.message.as_str())
         .collect();
     assert_eq!(given_up, Vec::<&str>::new(), "{text}");
+    let unread = UsdLossCode::PropertyNotTransferred.kind();
+    let mut losses = back.report().losses.iter();
+    let unread = losses.find(|loss| loss.code == unread);
+    assert!(unread.is_none(), "{unread:?}");
     (text, back.ir().clone())
 }
 
@@ -406,4 +410,59 @@ def Material "Steel" (
         .losses
         .iter()
         .any(|loss| loss.code == UsdLossCode::AttributeValueMalformed.kind()));
+}
+
+/// The layer `text` with the prim `child` in the prim that `opening` opens.
+fn with_child(text: &str, opening: &str, child: &str) -> String {
+    let start = text.find(opening).expect("the prim");
+    let body = start + text[start..].find("{\n").expect("its body") + 2;
+    format!("{}{child}{}", &text[..body], &text[body..])
+}
+
+/// Spec §19.5: only a saved view with no `camera` member takes its child
+/// `Camera` prim.
+#[test]
+fn a_camera_that_no_record_takes_is_not_read() {
+    const UNUSABLE: [&str; 2] = [
+        "def Camera \"Broken\"\n{\n    float focusDistance = 0\n}\n",
+        "def Camera \"Broken\"\n{\n    token focusDistance = \"near\"\n}\n",
+    ];
+    let given_up = |text: &str| {
+        let result = decode(text);
+        let losses = result.report().losses.iter();
+        losses.filter(|loss| gives_up(&loss.code)).count()
+    };
+    let (mut ir, [definition, ..]) = part();
+    ir.model.occurrences[0].transform = Some(
+        cadmpeg_ir::transform::Transform::affine([
+            [1.0, 0.0, 0.0, 5.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .expect("a placement"),
+    );
+    ir.model.saved_views = vec![view(None, "Document")];
+    let (stated, _) = round_trip(&ir);
+    assert!(stated.contains("cadmpeg:op:camera"), "{stated}");
+    for child in UNUSABLE {
+        let text = with_child(&stated, "def CadmpegRecord \"Document\"", child);
+        assert_eq!(given_up(&text), 0, "{text}");
+        let result = decode(&text);
+        let [read] = result.ir().model.saved_views.as_slice() else {
+            panic!("{text}");
+        };
+        assert_eq!(read.camera, ir.model.saved_views[0].camera);
+        assert_eq!(read.section, ir.model.saved_views[0].section);
+
+        assert_eq!(given_up(&with_child(PART, "def CadmpegSketch", child)), 0);
+    }
+
+    let (mut ir, _) = part();
+    ir.model.saved_views = vec![view(Some(&definition), "Front")];
+    ir.model.saved_views[0].camera = None;
+    let (bare, _) = round_trip(&ir);
+    for child in UNUSABLE {
+        let text = with_child(&bare, "def CadmpegRecord \"Front\"", child);
+        assert_eq!(given_up(&text), 1, "{text}");
+    }
 }
