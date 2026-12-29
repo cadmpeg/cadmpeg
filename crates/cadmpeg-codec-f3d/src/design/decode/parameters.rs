@@ -105,6 +105,14 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
     {
         let bytes = scan.entry_bytes(&entry.name)?;
         let offsets = scan.design_record_offsets(&entry.name)?;
+        let primary = crate::metastream::primary_header_offsets(
+            super::meta::metadata_for_bulk_stream(scan, &entry.name)
+                .ok()
+                .flatten()
+                .as_ref()
+                .map(|meta| meta.records.as_slice())
+                .unwrap_or(&[]),
+        );
         let tail_targets = parameter_tail_targets(scan, &entry.name)?;
         let mut position = 0usize;
         let mut emitted_record_indices = HashSet::new();
@@ -119,11 +127,12 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
             let grammar = parse_design_parameter(frame)?;
             let refused = grammar.is_some() && tail_targets.refuses(frame);
             if let Some(parsed) = grammar.filter(|_| !refused) {
-                // The Design primary index exposes one live header for each
-                // logical record index. Keep the first serialized parameter
-                // frame so stale copies cannot create duplicate owner
-                // bindings or duplicate neutral parameter identities.
-                if emitted_record_indices.contains(&parsed.record_index) {
+                // The primary index names the live sibling. A header-shaped
+                // run at another offset is payload. An entity that index does
+                // not name keeps the earliest run.
+                if offsets.live_offset(&primary, parsed.record_index) != Some(at)
+                    || emitted_record_indices.contains(&parsed.record_index)
+                {
                     position = end;
                     continue;
                 }
