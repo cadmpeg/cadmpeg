@@ -3069,6 +3069,7 @@ pub(crate) fn scan_bytes<'a>(
             &mut cross_section_surface_contours,
             &mut local_work_cap_losses,
         )?;
+    surface::collapse_surface_contour_chain_losses(&mut local_work_cap_losses)?;
     let tabulated_cylinder_curve_replays = collect_section_records(
         model_geometry_sections.iter(),
         |bytes| surface::tabulated_cylinder_curve_replays(bytes, &mut local_work_cap_losses),
