@@ -40,8 +40,17 @@ pub(in super::super) fn saved_section_entity_fallback_allowed(
     let Some(segments) = definition.segments.as_ref() else {
         return true;
     };
-    !segments.rows.contains_id(external_id)
-        || matches!(segments.rows.get(external_id), Some(SegmentRow::Opaque(_)))
+    !segments.rows.contains_id(external_id) || unique_opaque_section_entity(definition, external_id)
+}
+
+pub(in super::super) fn unique_opaque_section_entity(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    entity_id: u32,
+) -> bool {
+    definition
+        .segments
+        .as_ref()
+        .is_some_and(|segments| matches!(segments.rows.get(entity_id), Some(SegmentRow::Opaque(_))))
 }
 
 pub(in super::super) fn saved_section_ordinary_geometry_allowed(
@@ -64,7 +73,7 @@ pub(in super::super) fn saved_section_line_witness_allowed(
         return true;
     };
     !segments.rows.contains_id(external_id)
-        || matches!(segments.rows.get(external_id), Some(SegmentRow::Opaque(_)))
+        || unique_opaque_section_entity(definition, external_id)
         || matches!(segments.rows.get(external_id), Some(SegmentRow::Ordinary(segment))
             if matches!(segment.kind, crate::feature::definitions::FeatureSegmentKind::Line(_)))
 }
@@ -72,29 +81,21 @@ pub(in super::super) fn saved_section_line_witness_allowed(
 pub(in super::super) fn unique_section_segment_external_ids(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> BTreeSet<u32> {
-    let mut ids = BTreeSet::new();
-    for id in definition
+    definition
         .segments
         .iter()
         .flat_map(|table| table.rows.unique_ids())
-    {
-        ids.insert(id);
-    }
-    ids
+        .collect()
 }
 
 pub(in super::super) fn ambiguous_section_segment_external_ids(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> BTreeSet<u32> {
-    let mut ids = BTreeSet::new();
-    for id in definition
+    definition
         .segments
         .iter()
         .flat_map(|table| table.rows.conflicting_ids())
-    {
-        ids.insert(id);
-    }
-    ids
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,26 +322,43 @@ pub(in super::super) fn saved_section_external_id(
     (!ambiguous_segment_ids.contains(&external_id)).then_some(external_id)
 }
 
+pub(super) fn section_entity_identity_suffix(
+    unique: bool,
+    external_id: u32,
+    offset: usize,
+    fallback_prefix: Option<&str>,
+) -> String {
+    if unique {
+        format!("{external_id}")
+    } else if let Some(prefix) = fallback_prefix {
+        format!("{prefix}:offset:{offset}")
+    } else {
+        format!("offset:{offset}")
+    }
+}
+
 pub(in super::super) fn section_segment_identity_suffix(
     unique_external_ids: &BTreeSet<u32>,
     segment: &crate::feature::definitions::FeatureSegment,
 ) -> String {
-    if unique_external_ids.contains(&segment.external_id) {
-        format!("{}", segment.external_id)
-    } else {
-        format!("offset:{}", segment.offset)
-    }
+    section_entity_identity_suffix(
+        unique_external_ids.contains(&segment.external_id),
+        segment.external_id,
+        segment.offset,
+        None,
+    )
 }
 
 pub(super) fn opaque_section_segment_identity_suffix(
     unique_external_ids: &BTreeSet<u32>,
     segment: &crate::feature::definitions::FeatureOpaqueSegment,
 ) -> String {
-    if unique_external_ids.contains(&segment.external_id) {
-        format!("{}", segment.external_id)
-    } else {
-        format!("opaque:offset:{}", segment.offset)
-    }
+    section_entity_identity_suffix(
+        unique_external_ids.contains(&segment.external_id),
+        segment.external_id,
+        segment.offset,
+        Some("opaque"),
+    )
 }
 
 #[cfg(test)]

@@ -95,6 +95,7 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
             face,
             crate::surface::SurfaceKind::Cylinder,
             1,
+            0,
         ));
         crate::decode::with_service_context(|ctx| {
             carriers.admit_surface(
@@ -238,7 +239,7 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
     let expected_z = end_point(angles[0])[2] * 25.4;
     let start_v = match &pcurve.geometry {
         PcurveGeometry::Nurbs { nurbs } => nurbs.control_points()[0].get().v,
-        PcurveGeometry::Line(line) => line.start.get().v,
+        PcurveGeometry::Line(line) => line.origin().get().v,
         other => panic!("expected sampled chart pcurve, got {other:?}"),
     };
     assert!(

@@ -37,7 +37,8 @@ use crate::decode::section::relation::{
 };
 use crate::decode::sketch_transfer::identity::{
     opaque_section_segment_identity_suffix, section_entity_external_ids,
-    section_segment_identity_suffix, unique_section_segment_external_ids,
+    section_entity_identity_suffix, section_segment_identity_suffix,
+    unique_section_segment_external_ids,
 };
 use crate::decode::sketch_transfer::loci::{
     section_point_locus, section_point_locus_pair, section_skamp_active, section_skamp_locus,
@@ -94,6 +95,19 @@ fn section_axis_distance_relation(
             parameter,
         },
     }
+}
+
+fn collect_equation_constraints<R>(
+    sketch: &SketchId,
+    rows: impl IntoIterator<Item = R>,
+    mut build: impl FnMut(R) -> Option<(u32, SectionRelationKind, Option<bool>, usize)>,
+) -> Vec<(SectionRelation, usize)> {
+    rows.into_iter()
+        .filter_map(|row| {
+            let (equation_id, definition, active, offset) = build(row)?;
+            equation_constraint(sketch, equation_id, definition, active, offset)
+        })
+        .collect()
 }
 
 fn equation_constraint(
@@ -179,15 +193,22 @@ fn incidence_joins_complete(relations: &crate::feature::definitions::FeatureRela
 /// The incidence rows that `triples_ptr` joins give to relations or equations
 /// by their identifiers.
 #[derive(Default)]
-pub(in super::super) struct JoinedIncidences<'a>(
-    BTreeMap<u32, &'a crate::feature::definitions::FeatureSkamp>,
-);
+pub(in super::super) struct JoinedIncidences<'a> {
+    by_id: BTreeMap<u32, &'a crate::feature::definitions::FeatureSkamp>,
+    repeated_relation_ids: Option<BTreeSet<u32>>,
+}
 
 impl<'a> JoinedIncidences<'a> {
     /// `None` where no single incidence belongs to `id`: the join is absent or
     /// doubled, or a joined table is incomplete.
     fn of(&self, id: u32) -> Option<&'a crate::feature::definitions::FeatureSkamp> {
-        self.0.get(&id).copied()
+        self.by_id.get(&id).copied()
+    }
+
+    pub(in super::super) fn relation_id_is_unique(&self, relation_id: u32) -> bool {
+        self.repeated_relation_ids
+            .as_ref()
+            .is_some_and(|repeated| !repeated.contains(&relation_id))
     }
 
     pub(in super::super) fn activity(&self, id: u32) -> Option<bool> {
@@ -216,12 +237,13 @@ impl<'a> JoinedIncidences<'a> {
                 cadmpeg_core::decode::insert_unique(&mut joins, id, skamp);
             }
         }
-        Self(
-            joins
+        Self {
+            by_id: joins
                 .into_iter()
                 .filter_map(|(id, skamp)| Some((id, (*incidences.get(&skamp?)?)?)))
                 .collect(),
-        )
+            repeated_relation_ids: None,
+        }
     }
 }
 
@@ -240,10 +262,12 @@ pub(in super::super) fn relation_incidences(
         return JoinedIncidences::default();
     };
     let mut incidences = JoinedIncidences::joined(relations, |triple| triple.relation_id);
-    for id in cadmpeg_core::decode::repeated_keys(relations.rows.iter().map(|row| row.relation_id))
-    {
-        incidences.0.remove(&id);
+    let repeated =
+        cadmpeg_core::decode::repeated_keys(relations.rows.iter().map(|row| row.relation_id));
+    for id in &repeated {
+        incidences.by_id.remove(id);
     }
+    incidences.repeated_relation_ids = Some(repeated);
     incidences
 }
 
@@ -372,12 +396,14 @@ fn section_segment_radius_bindings(
         }
     }
     for segment in segments.rows.circles() {
-        let suffix = if unique_segment_ids.contains(&segment.external_id) {
-            format!("{}", segment.external_id)
-        } else {
-            format!("circle:offset:{}", segment.offset)
-        };
-        let typed_circle = if unique_segment_ids.contains(&segment.external_id) {
+        let unique = unique_segment_ids.contains(&segment.external_id);
+        let suffix = section_entity_identity_suffix(
+            unique,
+            segment.external_id,
+            segment.offset,
+            Some("circle"),
+        );
+        let typed_circle = if unique {
             match (
                 usize::try_from(segment.radius_ref).ok(),
                 definition.dimensions.as_ref(),
@@ -660,37 +686,31 @@ pub(super) fn section_equation_function_six_distance_constraints_resolved(
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     let dimension_parameters = section_equation_radius_dimension_parameters(definition, sketch)?;
-    collect_constraint_candidates(
-        section_equation_function_six_distance_rows(definition, coordinates, &ambiguous_point_ids)
-            .into_iter()
-            .map(|equation| {
-                let Some(distance) = equation.constraint_distance() else {
-                    return Ok(None);
-                };
-                let Some((first, second)) =
-                    section_point_locus_pair(definition, sketch, equation.first, equation.second)
-                else {
-                    return Ok(None);
-                };
-                let parameter = section_equation_dimension_parameter(
-                    &dimension_parameters,
-                    equation.radius,
-                    distance.get(),
-                );
-                Ok(equation_constraint(
-                    sketch,
-                    equation.equation_id,
-                    SectionRelationKind::DistanceLociValue {
-                        first,
-                        second,
-                        distance: Length::from(distance),
-                        parameter,
-                    },
-                    equation.active,
-                    equation.offset,
-                ))
-            }),
-    )
+    Ok(collect_equation_constraints(
+        sketch,
+        section_equation_function_six_distance_rows(definition, coordinates, &ambiguous_point_ids),
+        |equation| {
+            let distance = equation.constraint_distance()?;
+            let (first, second) =
+                section_point_locus_pair(definition, sketch, equation.first, equation.second)?;
+            let parameter = section_equation_dimension_parameter(
+                &dimension_parameters,
+                equation.radius,
+                distance.get(),
+            );
+            Some((
+                equation.equation_id,
+                SectionRelationKind::DistanceLociValue {
+                    first,
+                    second,
+                    distance: Length::from(distance),
+                    parameter,
+                },
+                equation.active,
+                equation.offset,
+            ))
+        },
+    ))
 }
 
 pub(super) fn section_equation_function_forty_two_midpoint_coordinate_constraints_resolved(
@@ -699,43 +719,30 @@ pub(super) fn section_equation_function_forty_two_midpoint_coordinate_constraint
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
-    collect_constraint_candidates(
+    Ok(collect_equation_constraints(
+        sketch,
         section_equation_function_forty_two_midpoint_coordinate_rows(
             definition,
             coordinates,
             &ambiguous_point_ids,
-        )
-        .into_iter()
-        .map(|equation| {
-            let Some(value) = equation.value else {
-                return Ok(None);
-            };
-            if !value.is_finite() {
-                return Ok(None);
-            }
-            let Some((first, second)) =
-                section_point_locus_pair(definition, sketch, equation.first, equation.second)
-            else {
-                return Ok(None);
-            };
-            let axis = equation.coordinate;
-            let Some(value) = Length::new(value) else {
-                return Ok(None);
-            };
-            Ok(equation_constraint(
-                sketch,
+        ),
+        |equation| {
+            let value = equation.value.filter(|value| value.is_finite())?;
+            let (first, second) =
+                section_point_locus_pair(definition, sketch, equation.first, equation.second)?;
+            Some((
                 equation.equation_id,
                 SectionRelationKind::MidpointCoordinate {
                     first,
                     second,
-                    axis,
-                    value,
+                    axis: equation.coordinate,
+                    value: Length::new(value)?,
                 },
                 equation.active,
                 equation.offset,
             ))
-        }),
-    )
+        },
+    ))
 }
 
 pub(super) fn section_equation_function_thirty_one_point_coordinate_constraints_resolved(
@@ -744,88 +751,76 @@ pub(super) fn section_equation_function_thirty_one_point_coordinate_constraints_
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
-    collect_constraint_candidates(
+    Ok(collect_equation_constraints(
+        sketch,
         section_equation_function_thirty_one_point_coordinate_rows(
             definition,
             coordinates,
             &ambiguous_point_ids,
-        )
-        .into_iter()
-        .map(|equation| {
-            let [u, v] = equation.values;
-            let (Some(u), Some(v)) = (u, v) else {
-                return Ok(None);
+        ),
+        |equation| {
+            let [Some(u), Some(v)] = equation.values else {
+                return None;
             };
             if !u.is_finite() || !v.is_finite() {
-                return Ok(None);
+                return None;
             }
-            let Some(point) = section_point_locus(definition, sketch, equation.point) else {
-                return Ok(None);
-            };
-            let (Some(u), Some(v)) = (Length::new(u), Length::new(v)) else {
-                return Ok(None);
-            };
-            Ok(equation_constraint(
-                sketch,
+            let point = section_point_locus(definition, sketch, equation.point)?;
+            Some((
                 equation.equation_id,
                 SectionRelationKind::PointCoordinateValues {
                     point,
-                    values: [u, v],
+                    values: [Length::new(u)?, Length::new(v)?],
                 },
                 equation.active,
                 equation.offset,
             ))
-        }),
-    )
+        },
+    ))
 }
 
 pub(super) fn section_equation_function_sixteen_angle_difference_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    collect_constraint_candidates(
-        section_equation_function_sixteen_angle_difference_rows(definition)
-            .into_iter()
-            .map(|equation| {
-                let Some(value) = Angle::new(equation.value) else {
-                    return Ok(None);
-                };
-                Ok(equation_constraint(
-                    sketch,
-                    equation.equation_id,
-                    SectionRelationKind::AngleDifference {
-                        first: equation.first.1,
-                        second: equation.second.1,
-                        difference: equation.difference.1,
-                        value,
-                    },
-                    equation.active,
-                    equation.offset,
-                ))
-            }),
-    )
+    Ok(collect_equation_constraints(
+        sketch,
+        section_equation_function_sixteen_angle_difference_rows(definition),
+        |equation| {
+            Some((
+                equation.equation_id,
+                SectionRelationKind::AngleDifference {
+                    first: equation.first.1,
+                    second: equation.second.1,
+                    difference: equation.difference.1,
+                    value: Angle::new(equation.value)?,
+                },
+                equation.active,
+                equation.offset,
+            ))
+        },
+    ))
 }
 
 pub(super) fn section_equation_function_five_scalar_equality_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    collect_constraint_candidates(
-        section_equation_function_five_scalar_equality_rows(definition)
-            .into_iter()
-            .map(|equation| {
-                Ok(equation_constraint(
-                    sketch,
-                    equation.equation_id,
-                    SectionRelationKind::ScalarEquality {
-                        first: equation.first.1,
-                        second: equation.second.1,
-                    },
-                    equation.active,
-                    equation.offset,
-                ))
-            }),
-    )
+    Ok(collect_equation_constraints(
+        sketch,
+        section_equation_function_five_scalar_equality_rows(definition),
+        |equation| {
+            Some((
+                equation.equation_id,
+                SectionRelationKind::ScalarEquality {
+                    first: equation.first.1,
+                    second: equation.second.1,
+                },
+                equation.active,
+                equation.offset,
+            ))
+        },
+    ))
 }
 
 pub(super) fn section_equation_polar_distance_constraints_resolved(
@@ -835,46 +830,37 @@ pub(super) fn section_equation_polar_distance_constraints_resolved(
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     let dimension_parameters = section_equation_radius_dimension_parameters(definition, sketch)?;
-    collect_constraint_candidates(
-        section_equation_radial_constraint_rows(definition, coordinates, &ambiguous_point_ids)
-            .into_iter()
-            .map(|equation| {
-                let Some(distance) = equation.radius_value else {
-                    return Ok(None);
-                };
-                let angle = if distance.get() <= EPS_POLAR_ZERO {
-                    None
-                } else {
-                    let Some(angle) = equation.angle_value else {
-                        return Ok(None);
-                    };
-                    Some(angle)
-                };
-                let Some((first, second)) =
-                    section_point_locus_pair(definition, sketch, equation.first, equation.second)
-                else {
-                    return Ok(None);
-                };
-                let distance_parameter = section_equation_dimension_parameter(
-                    &dimension_parameters,
-                    equation.radius,
-                    distance.get(),
-                );
-                Ok(equation_constraint(
-                    sketch,
-                    equation.equation_id,
-                    SectionRelationKind::PolarDistance {
-                        first,
-                        second,
-                        distance: distance.into(),
-                        angle,
-                        distance_parameter,
-                    },
-                    equation.active,
-                    equation.offset,
-                ))
-            }),
-    )
+    Ok(collect_equation_constraints(
+        sketch,
+        section_equation_radial_constraint_rows(definition, coordinates, &ambiguous_point_ids),
+        |equation| {
+            let distance = equation.radius_value?;
+            let angle = if distance.get() <= EPS_POLAR_ZERO {
+                None
+            } else {
+                Some(equation.angle_value?)
+            };
+            let (first, second) =
+                section_point_locus_pair(definition, sketch, equation.first, equation.second)?;
+            let distance_parameter = section_equation_dimension_parameter(
+                &dimension_parameters,
+                equation.radius,
+                distance.get(),
+            );
+            Some((
+                equation.equation_id,
+                SectionRelationKind::PolarDistance {
+                    first,
+                    second,
+                    distance: distance.into(),
+                    angle,
+                    distance_parameter,
+                },
+                equation.active,
+                equation.offset,
+            ))
+        },
+    ))
 }
 
 fn native_equation_nonblank(
@@ -1154,21 +1140,7 @@ fn native_section_dimension_constraint_definition(
     let native_kind = cadmpeg_core::text::NonBlankString::new(native_kind).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("native relation kind must not be empty")
     })?;
-    let Some(relations) = definition.relations.as_ref() else {
-        return Ok(Some(SectionRelationKind::Native {
-            native_kind,
-            entities: Vec::new(),
-            parameter: None,
-            indexed: false,
-        }));
-    };
-    let unique_relation_id = feature_relation_table_complete(relations)
-        && relations
-            .rows
-            .iter()
-            .filter(|candidate| candidate.relation_id == relation.relation_id)
-            .count()
-            == 1;
+    let unique_relation_id = incidences.relation_id_is_unique(relation.relation_id);
     let parameter = match definition
         .dimensions
         .as_ref()
@@ -1532,13 +1504,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
         let mut coordinate_refusal = None;
         let candidate = (|| {
             Some({
-                let unique_relation_id = feature_relation_table_complete(relations)
-                    && relations
-                        .rows
-                        .iter()
-                        .filter(|candidate| candidate.relation_id == relation.relation_id)
-                        .count()
-                        == 1;
+                let unique_relation_id = incidences.relation_id_is_unique(relation.relation_id);
                 let dimension = match definition
                     .dimensions
                     .as_ref()

@@ -427,7 +427,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 "revolution_surface_construction",
                 Exactness::Derived,
             )?;
-            source_carriers.admit_procedural_surface(
+            source_carriers.admit_procedural(
                 ir,
                 &surface_id,
                 cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(

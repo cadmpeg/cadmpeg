@@ -6,11 +6,12 @@ use super::super::sketch::radii::trim_segment_id;
 use super::super::sketch::skamp::unique_decoded_section_segment;
 use super::super::sketch_ids::sketch_entity_id;
 use crate::decode::section::SectionUse;
-use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
+use crate::decode::sketch_transfer::identity::{
+    saved_section_entity_fallback_allowed, unique_opaque_section_entity,
+};
 use crate::decode::sketch_transfer::loci::{
     complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
-    section_skamp_active, unique_bounded_curve_segment, unique_centered_line_segment,
-    unique_circle_segment, unique_point_segment, unique_reference_line_segment,
+    section_skamp_active, unique_segment_row,
 };
 use crate::feature::definitions::{FeatureDefinition, FeatureRelationTable, FeatureSegmentKind};
 use crate::feature::segment_rows::SegmentRow;
@@ -241,13 +242,17 @@ fn section_skamp_has_proven_point_locus(
     item: &crate::feature::definitions::FeatureSkampItem,
 ) -> bool {
     if item.sense == 0 {
-        return unique_point_segment(definition, item.entity_id).is_some()
-            || unique_decoded_section_segment(definition, item.entity_id).is_some_and(|segment| {
+        return matches!(
+            unique_segment_row(definition, item.entity_id),
+            Some(SegmentRow::Point(_))
+        ) || unique_decoded_section_segment(definition, item.entity_id).is_some_and(
+            |segment| {
                 matches!(
                     segment.kind,
                     crate::feature::definitions::FeatureSegmentKind::Point(_)
                 ) && !section_degenerate_axis_line(definition, segment)
-            });
+            },
+        );
     }
     let solver_family =
         section_incidence_curve_family_evidence_without_type35(definition, item.entity_id);
@@ -274,21 +279,20 @@ fn section_skamp_has_proven_point_locus(
             )
         );
     }
-    if unique_centered_line_segment(definition, item.entity_id).is_some() {
-        return matches!(item.sense, 2..=4);
-    }
-    if let Some(segment) = unique_reference_line_segment(definition, item.entity_id) {
-        return match item.sense {
-            2 => segment.point_ids[0].is_some(),
-            3 => segment.point_ids[1].is_some(),
-            _ => false,
-        };
-    }
-    if unique_bounded_curve_segment(definition, item.entity_id).is_some() {
-        return matches!(item.sense, 2 | 3);
-    }
-    if unique_circle_segment(definition, item.entity_id).is_some() {
-        return item.sense == 4;
+    if let Some(row) = unique_segment_row(definition, item.entity_id) {
+        match row {
+            SegmentRow::CenteredLine(_) => return matches!(item.sense, 2..=4),
+            SegmentRow::ReferenceLine(segment) => {
+                return match item.sense {
+                    2 => segment.point_ids[0].is_some(),
+                    3 => segment.point_ids[1].is_some(),
+                    _ => false,
+                };
+            }
+            SegmentRow::BoundedCurve(_) => return matches!(item.sense, 2 | 3),
+            SegmentRow::Circle(_) => return item.sense == 4,
+            _ => {}
+        }
     }
     if !saved_section_entity_fallback_allowed(definition, item.entity_id) {
         return false;
@@ -367,20 +371,21 @@ fn section_incidence_curve_family_evidence_with_solver_roles(
     if section_entity_has_conic_owner(definition, entity_id) {
         return evidence;
     }
-    if complete_section_skamps(definition).any(|skamp| {
-        matches!(
+    let entity_is_target = unique_opaque_section_entity(definition, entity_id)
+        || solver_only_section_entity_offset(definition, entity_id).is_some();
+    let entity_is_solver_only = solver_only_section_entity_offset(definition, entity_id).is_some();
+    let extended_target = matches!(solver_roles, SolverRoles::Extended) && entity_is_target;
+    let type_zero_target = matches!(
+        solver_roles,
+        SolverRoles::WithoutType35Target | SolverRoles::Extended
+    ) && entity_is_target;
+    for skamp in complete_section_skamps(definition) {
+        if matches!(
             (skamp.kind, skamp.items.as_slice()),
             (1 | 2, [item]) if item.sense == 0 && item.entity_id == entity_id
-        )
-    }) {
-        evidence.insert(SectionEntityIncidenceFamily::Line);
-    }
-    for skamp in definition
-        .relations
-        .iter()
-        .filter(|relations| feature_skamp_table_complete(relations))
-        .flat_map(FeatureRelationTable::skamps)
-    {
+        ) {
+            evidence.insert(SectionEntityIncidenceFamily::Line);
+        }
         for item in &skamp.items {
             if item.entity_id == entity_id && matches!(item.sense, 2 | 3) {
                 evidence.insert(SectionEntityIncidenceFamily::BoundedCurve);
@@ -389,59 +394,48 @@ fn section_incidence_curve_family_evidence_with_solver_roles(
                 evidence.insert(SectionEntityIncidenceFamily::Circular);
             }
         }
-        if matches!(solver_roles, SolverRoles::Extended) {
-            let type35_target_role =
-                |target: &crate::feature::definitions::FeatureSkampItem,
-                 point: &crate::feature::definitions::FeatureSkampItem| {
-                    if target.sense != 0
-                        || (point.sense == 4
-                            && unique_centered_line_segment(definition, point.entity_id).is_some())
-                        || !section_skamp_has_proven_point_locus(definition, point)
-                    {
-                        return false;
-                    }
-                    unique_opaque_section_entity(definition, target.entity_id)
-                        || solver_only_section_entity_offset(definition, target.entity_id).is_some()
-                };
+        if extended_target {
             if let (35, [first, second]) = (skamp.kind, skamp.items.as_slice()) {
-                if (first.entity_id == entity_id && type35_target_role(first, second))
-                    || (second.entity_id == entity_id && type35_target_role(second, first))
-                {
+                let target_role =
+                    |target: &crate::feature::definitions::FeatureSkampItem,
+                     point: &crate::feature::definitions::FeatureSkampItem| {
+                        target.entity_id == entity_id
+                            && target.sense == 0
+                            && !(point.sense == 4
+                                && matches!(
+                                    unique_segment_row(definition, point.entity_id),
+                                    Some(SegmentRow::CenteredLine(_))
+                                ))
+                            && section_skamp_has_proven_point_locus(definition, point)
+                    };
+                if target_role(first, second) || target_role(second, first) {
                     evidence.insert(SectionEntityIncidenceFamily::LineOrArc);
                 }
             }
         }
-        if matches!(
-            solver_roles,
-            SolverRoles::WithoutType35Target | SolverRoles::Extended
-        ) {
-            let type_zero_point_role =
-                |target: &crate::feature::definitions::FeatureSkampItem,
-                 point: &crate::feature::definitions::FeatureSkampItem| {
-                    target.sense == 0
-                        && section_skamp_has_proven_point_locus(definition, point)
-                        && (unique_opaque_section_entity(definition, target.entity_id)
-                            || solver_only_section_entity_offset(definition, target.entity_id)
-                                .is_some())
-                };
+        if type_zero_target {
             if let (0, [first, second]) = (skamp.kind, skamp.items.as_slice()) {
-                if (first.entity_id == entity_id && type_zero_point_role(first, second))
-                    || (second.entity_id == entity_id && type_zero_point_role(second, first))
-                {
+                let point_role =
+                    |target: &crate::feature::definitions::FeatureSkampItem,
+                     point: &crate::feature::definitions::FeatureSkampItem| {
+                        target.entity_id == entity_id
+                            && target.sense == 0
+                            && section_skamp_has_proven_point_locus(definition, point)
+                    };
+                if point_role(first, second) || point_role(second, first) {
                     evidence.insert(SectionEntityIncidenceFamily::Point);
                 }
             }
         }
-        match (skamp.kind, skamp.items.as_slice()) {
-            (5 | 7 | 8, [first, second])
+        if entity_is_solver_only {
+            if let (5 | 7 | 8, [first, second]) = (skamp.kind, skamp.items.as_slice()) {
                 if first.sense == 0
                     && second.sense == 0
-                    && solver_only_section_entity_offset(definition, entity_id).is_some()
-                    && (first.entity_id == entity_id || second.entity_id == entity_id) =>
-            {
-                evidence.insert(SectionEntityIncidenceFamily::Line);
+                    && (first.entity_id == entity_id || second.entity_id == entity_id)
+                {
+                    evidence.insert(SectionEntityIncidenceFamily::Line);
+                }
             }
-            _ => {}
         }
         if section_skamp_active(skamp.status)
             && matches!((skamp.kind, skamp.items.as_slice()), (6, [first, second])
@@ -454,16 +448,6 @@ fn section_incidence_curve_family_evidence_with_solver_roles(
     }
     normalize_section_incidence_curve_family_evidence(&mut evidence);
     evidence
-}
-
-fn unique_opaque_section_entity(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    entity_id: u32,
-) -> bool {
-    definition
-        .segments
-        .as_ref()
-        .is_some_and(|segments| matches!(segments.rows.get(entity_id), Some(SegmentRow::Opaque(_))))
 }
 
 pub(in super::super) fn unique_section_incidence_curve_family(

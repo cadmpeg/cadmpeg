@@ -194,6 +194,7 @@ pub(super) struct SourceUnitCarriers {
     prototype_planes: BTreeSet<SurfaceId>,
     topology_bound_cylinders: BTreeMap<SurfaceId, bool>,
     curves: BTreeMap<CurveId, CurveGeometry>,
+    fallback_curve_indices: RefCell<Option<(usize, BTreeMap<CurveId, usize>)>>,
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
     sections: Vec<Section>,
     parameters: Vec<Parameter>,
@@ -222,6 +223,60 @@ pub(super) fn resolved_points_in_cache<'a>(
     ))
 }
 
+trait CarrierGeometry: Clone {
+    fn scale_solved(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        scale: PositiveReal,
+    ) -> Result<(), CodecError>;
+}
+
+impl CarrierGeometry for SurfaceGeometry {
+    fn scale_solved(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        scale: PositiveReal,
+    ) -> Result<(), CodecError> {
+        match self {
+            Self::Solved(solved) => {
+                crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)
+            }
+            Self::Procedural { .. } => Ok(()),
+        }
+    }
+}
+
+impl CarrierGeometry for CurveGeometry {
+    fn scale_solved(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        scale: PositiveReal,
+    ) -> Result<(), CodecError> {
+        match self {
+            Self::Solved(solved) => {
+                crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)
+            }
+            Self::Procedural { .. } => Ok(()),
+        }
+    }
+}
+
+trait ScaledProcedural: cadmpeg_ir::brep::procedural::ProceduralConstruction {
+    fn scale_mm(&mut self, scale: PositiveReal) -> Result<(), CodecError>;
+}
+
+impl ScaledProcedural for ProceduralSurface {
+    fn scale_mm(&mut self, scale: PositiveReal) -> Result<(), CodecError> {
+        crate::decode::build::units::scale_procedural_surface(self, scale)
+    }
+}
+
+impl ScaledProcedural for ProceduralCurve {
+    fn scale_mm(&mut self, scale: PositiveReal) -> Result<(), CodecError> {
+        crate::decode::build::units::scale_procedural_curve(self, scale)
+    }
+}
+
 impl SourceUnitCarriers {
     pub(super) fn new(length_scale_mm: Option<PositiveReal>) -> Self {
         Self {
@@ -234,6 +289,7 @@ impl SourceUnitCarriers {
             prototype_planes: BTreeSet::new(),
             topology_bound_cylinders: BTreeMap::new(),
             curves: BTreeMap::new(),
+            fallback_curve_indices: RefCell::new(None),
             edge_parameter_ranges: BTreeMap::new(),
             sections: Vec::new(),
             parameters: Vec::new(),
@@ -289,8 +345,11 @@ impl SourceUnitCarriers {
             .map_or(distance, |scale| distance * scale.get())
     }
 
-    fn scale_product_translation(&self, transform: &mut Transform) -> Result<(), CodecError> {
-        if let Some(scale) = self.length_scale_mm {
+    fn scale_product_translation(
+        &self,
+        transform: Option<&mut Transform>,
+    ) -> Result<(), CodecError> {
+        if let (Some(scale), Some(transform)) = (self.length_scale_mm, transform) {
             *transform = transform.scaled_translation(scale).ok_or_else(|| {
                 CodecError::NotImplemented(
                     "Creo product transform translation cannot be represented in millimeters"
@@ -302,9 +361,7 @@ impl SourceUnitCarriers {
     }
 
     pub(super) fn admit_body(&self, ir: &mut CadIr, mut body: Body) -> Result<(), CodecError> {
-        if let Some(transform) = body.transform.as_mut() {
-            self.scale_product_translation(transform)?;
-        }
+        self.scale_product_translation(body.transform.as_mut())?;
         ir.geometry.bodies.push(body);
         Ok(())
     }
@@ -314,9 +371,7 @@ impl SourceUnitCarriers {
         ir: &mut CadIr,
         mut occurrence: Occurrence,
     ) -> Result<(), CodecError> {
-        if let Some(transform) = occurrence.transform.as_mut() {
-            self.scale_product_translation(transform)?;
-        }
+        self.scale_product_translation(occurrence.transform.as_mut())?;
         ir.model.occurrences.push(occurrence);
         Ok(())
     }
@@ -540,6 +595,23 @@ impl SourceUnitCarriers {
         self.topology_bound_cylinders.get(id).copied()
     }
 
+    fn scale_and_store_carrier<Id: Ord, G: CarrierGeometry>(
+        scale_mm: Option<PositiveReal>,
+        map: &mut BTreeMap<Id, G>,
+        id: Id,
+        geometry: &mut G,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(), CodecError> {
+        let source_geometry = geometry.clone();
+        if let Some(scale) = scale_mm {
+            geometry
+                .scale_solved(ctx, scale)
+                .map_err(Self::unrepresentable_length)?;
+        }
+        map.insert(id, source_geometry);
+        Ok(())
+    }
+
     pub(super) fn admit_surface(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -549,14 +621,13 @@ impl SourceUnitCarriers {
         ctx.charge_entities(1, "admit Creo model surfaces")?;
         let source_id =
             SurfaceId::mint(surface.id.as_str().to_owned()).map_err(CodecError::malformed)?;
-        let source_geometry = surface.geometry.clone();
-        if let (Some(scale), SurfaceGeometry::Solved(geometry)) =
-            (self.length_scale_mm, &mut surface.geometry)
-        {
-            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)
-                .map_err(Self::unrepresentable_length)?;
-        }
-        self.surfaces.insert(source_id.clone(), source_geometry);
+        Self::scale_and_store_carrier(
+            self.length_scale_mm,
+            &mut self.surfaces,
+            source_id.clone(),
+            &mut surface.geometry,
+            ctx,
+        )?;
         let index = ir.geometry.surfaces.len();
         ir.geometry.surfaces.push(surface);
         self.surface_indices.insert(source_id, index);
@@ -710,18 +781,17 @@ impl SourceUnitCarriers {
     ) -> Result<(), CodecError> {
         let source_id =
             SurfaceId::mint(surface.id.as_str().to_owned()).map_err(CodecError::malformed)?;
-        let source_geometry = geometry.clone();
         self.topology_bound_planes.remove(&source_id);
         self.prototype_planes.remove(&source_id);
         self.topology_bound_cylinders.remove(&source_id);
-        if let (Some(scale), SurfaceGeometry::Solved(solved)) =
-            (self.length_scale_mm, &mut geometry)
-        {
-            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)
-                .map_err(Self::unrepresentable_length)?;
-        }
-        self.row_surface_tags.insert(source_id.clone(), tag);
-        self.surfaces.insert(source_id, source_geometry);
+        Self::scale_and_store_carrier(
+            self.length_scale_mm,
+            &mut self.surfaces,
+            source_id.clone(),
+            &mut geometry,
+            ctx,
+        )?;
+        self.row_surface_tags.insert(source_id, tag);
         surface.geometry = geometry;
         Ok(())
     }
@@ -735,14 +805,13 @@ impl SourceUnitCarriers {
         ctx.charge_entities(1, "admit Creo model curves")?;
         let source_id =
             CurveId::mint(curve.id.as_str().to_owned()).map_err(CodecError::malformed)?;
-        let source_geometry = curve.geometry.clone();
-        if let (Some(scale), CurveGeometry::Solved(geometry)) =
-            (self.length_scale_mm, &mut curve.geometry)
-        {
-            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)
-                .map_err(Self::unrepresentable_length)?;
-        }
-        self.curves.insert(source_id, source_geometry);
+        Self::scale_and_store_carrier(
+            self.length_scale_mm,
+            &mut self.curves,
+            source_id,
+            &mut curve.geometry,
+            ctx,
+        )?;
         ir.geometry.curves.push(curve);
         Ok(())
     }
@@ -759,13 +828,13 @@ impl SourceUnitCarriers {
     ) -> Result<(), CodecError> {
         let source_id =
             CurveId::mint(curve.id.as_str().to_owned()).map_err(CodecError::malformed)?;
-        let source_geometry = geometry.clone();
-        if let (Some(scale), CurveGeometry::Solved(solved)) = (self.length_scale_mm, &mut geometry)
-        {
-            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)
-                .map_err(Self::unrepresentable_length)?;
-        }
-        self.curves.insert(source_id, source_geometry);
+        Self::scale_and_store_carrier(
+            self.length_scale_mm,
+            &mut self.curves,
+            source_id,
+            &mut geometry,
+            ctx,
+        )?;
         curve.geometry = geometry;
         Ok(())
     }
@@ -835,13 +904,28 @@ impl SourceUnitCarriers {
         ir: &'a CadIr,
         curve_id: &CurveId,
     ) -> Option<&'a CurveGeometry> {
-        self.curves.get(curve_id).or_else(|| {
-            ir.geometry
+        if let Some(geometry) = self.curves.get(curve_id) {
+            return Some(geometry);
+        }
+        let mut cache = self.fallback_curve_indices.borrow_mut();
+        if !cache
+            .as_ref()
+            .is_some_and(|(len, _)| *len == ir.geometry.curves.len())
+        {
+            let index = ir
+                .geometry
                 .curves
                 .iter()
-                .find(|curve| curve.id == *curve_id)
-                .map(|curve| &curve.geometry)
-        })
+                .enumerate()
+                .map(|(i, curve)| (curve.id.clone(), i))
+                .collect();
+            *cache = Some((ir.geometry.curves.len(), index));
+        }
+        let position = cache.as_ref()?.1.get(curve_id).copied()?;
+        ir.geometry
+            .curves
+            .get(position)
+            .map(|curve| &curve.geometry)
     }
 
     pub(super) fn admit_edge(
@@ -981,31 +1065,15 @@ impl SourceUnitCarriers {
         Ok(true)
     }
 
-    pub(super) fn admit_procedural_surface(
+    pub(super) fn admit_procedural<P: ScaledProcedural>(
         &mut self,
         ir: &mut CadIr,
-        owner: &SurfaceId,
-        mut procedural: ProceduralSurface,
+        owner: &<P::Carrier as cadmpeg_ir::brep::procedural::ProceduralCarrier>::Id,
+        mut procedural: P,
     ) -> Result<(), CodecError> {
         if let Some(scale) = self.length_scale_mm {
-            crate::decode::build::units::scale_procedural_surface(&mut procedural, scale)?;
+            procedural.scale_mm(scale)?;
         }
-
-        self.procedural_index
-            .add(&mut ir.geometry, owner, procedural)?
-            .map_err(CodecError::malformed)
-    }
-
-    pub(super) fn admit_procedural_curve(
-        &mut self,
-        ir: &mut CadIr,
-        owner: &CurveId,
-        mut procedural: ProceduralCurve,
-    ) -> Result<(), CodecError> {
-        if let Some(scale) = self.length_scale_mm {
-            crate::decode::build::units::scale_procedural_curve(&mut procedural, scale)?;
-        }
-
         self.procedural_index
             .add(&mut ir.geometry, owner, procedural)?
             .map_err(CodecError::malformed)

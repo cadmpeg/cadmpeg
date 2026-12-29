@@ -390,7 +390,7 @@ fn saved_arc_parameters_agree(
         })
 }
 
-fn saved_arc_carrier(
+pub(in crate::decode) fn saved_arc_carrier(
     arc: &crate::feature::definitions::FeatureSavedArc,
 ) -> Option<SectionArcCarrier> {
     let [center_u, center_v, _] = arc.center;

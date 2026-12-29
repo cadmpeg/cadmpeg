@@ -33,8 +33,9 @@ use crate::decode::sketch_transfer::constraints::relation_incidences;
 use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
-    unique_circle_segment,
+    unique_segment_row,
 };
+use crate::feature::segment_rows::SegmentRow;
 
 const EPS_RADIUS_NONZERO: f64 = 1.0e-12;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
@@ -163,8 +164,10 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             .iter()
             .flat_map(|segments| segments.rows.circles())
             .filter(|segment| {
-                unique_circle_segment(definition, segment.external_id)
-                    .is_some_and(|candidate| candidate == *segment)
+                matches!(
+                    unique_segment_row(definition, segment.external_id),
+                    Some(SegmentRow::Circle(candidate)) if candidate == *segment
+                )
             })
         {
             let radius_id = circle.radius_ref;
@@ -415,7 +418,7 @@ fn section_skamp_radius_source(
     definition: &crate::feature::definitions::FeatureDefinition,
     item: &crate::feature::definitions::FeatureSkampItem,
 ) -> Option<SectionRadiusSource> {
-    if let Some(circle) = unique_circle_segment(definition, item.entity_id) {
+    if let Some(SegmentRow::Circle(circle)) = unique_segment_row(definition, item.entity_id) {
         return Some(SectionRadiusSource::Reference(circle.radius_ref));
     }
     if let Some(segment) = unique_decoded_section_segment(definition, item.entity_id) {

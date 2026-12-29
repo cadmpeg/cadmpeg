@@ -205,6 +205,7 @@ pub(crate) enum CreoLossCode {
     SectionDimensionValueUnresolved => ("section.dimension-value-unresolved", Warning, FeatureHistoryRetained),
     SectionDiameterValueUnresolved => ("section.diameter-value-unresolved", Warning, FeatureHistoryRetained),
     SectionDimensionBindingContradiction => ("section.dimension-binding-contradiction", Warning, FeatureHistoryRetained),
+    SectionConstraintDropped => ("section.constraint-dropped", Warning, FeatureHistoryRetained),
     ConfigurationDriverUnresolved => ("configuration.driver-unresolved", Warning, FeatureHistoryRetained),
     CurveExpressionProhibited => ("curve-expression.prohibited", Warning, FeatureHistoryRetained),
     CurveExpressionSolveUnresolved => ("curve-expression.solve-unresolved", Warning, FeatureHistoryRetained),

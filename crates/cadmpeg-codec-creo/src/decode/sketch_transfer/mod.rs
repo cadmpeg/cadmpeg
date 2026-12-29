@@ -12,3 +12,14 @@ pub(super) mod transfer;
 
 #[cfg(test)]
 pub(in crate::decode) mod conic_owner_tests;
+
+pub(super) fn push_charged<T>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    items: &mut Vec<T>,
+    item: T,
+    label: &'static str,
+) -> Result<(), cadmpeg_core::CodecError> {
+    ctx.charge_entities(1, label)?;
+    items.push(item);
+    Ok(())
+}

@@ -449,7 +449,12 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             ctx,
             definition,
         )?;
-        let solved = extrusion_solved_segment_ids(definition);
+        let solved: BTreeSet<u32> = definition
+            .trim_entities
+            .iter()
+            .flat_map(|trim_entities| &trim_entities.rows)
+            .filter_map(|row| trim_segment_id(definition, row))
+            .collect();
         let segments = definition
             .segments
             .as_ref()
@@ -705,21 +710,6 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
         }
     }
     Ok(transferred)
-}
-
-fn extrusion_solved_segment_ids(
-    definition: &crate::feature::definitions::FeatureDefinition,
-) -> BTreeSet<u32> {
-    let mut solved = BTreeSet::new();
-    for id in definition
-        .trim_entities
-        .iter()
-        .flat_map(|trim_entities| &trim_entities.rows)
-        .filter_map(|row| trim_segment_id(definition, row))
-    {
-        solved.insert(id);
-    }
-    solved
 }
 
 const EPS_ENVELOPE_AGREEMENT: f64 = 1.0e-9;
