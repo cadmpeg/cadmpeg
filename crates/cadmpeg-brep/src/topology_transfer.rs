@@ -1153,7 +1153,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
                             PolygonalSurface::from_scaled_deflection(
                                 mesh.vertices(),
-                                triangulation.triangles().to_vec(),
+                                mesh.triangles(),
                                 triangulation.deflection,
                                 *deflection_scale,
                             )
@@ -1518,7 +1518,8 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                 ));
             }
         };
-        let id = Self::polygon_curve_id(edge, ordinal)?;
+        let id = CurveId::mint(format!("{}:polygon:{}", edge.as_str(), ordinal + 1))
+            .map_err(CodecError::malformed)?;
         ir.geometry.curves.push(Curve {
             source_object: Some(self.source_association()?),
             ..Curve::new(
@@ -1539,11 +1540,6 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             let _ = self.indexed_polygon(polygons[1], *triangulation)?;
         }
         Ok(id)
-    }
-
-    fn polygon_curve_id(edge: &EdgeId, ordinal: usize) -> Result<CurveId, CodecError> {
-        CurveId::mint(format!("{}:polygon:{}", edge.as_str(), ordinal + 1))
-            .map_err(CodecError::malformed)
     }
 
     fn indexed_polygon(
