@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the body records of the model section.
 
-use super::{exported_streams, stated_colors, RecordSelection, StatedColors};
+use super::{exported_streams, stated_colors, states_no_body, RecordSelection, StatedColors};
 use crate::layout::segment_table_end as table_end;
 use crate::layout::segment_table_header as table_header;
 use crate::layout::segment_table_row as table_row;
@@ -98,6 +98,23 @@ fn a_body_is_current_when_a_record_names_its_segment() {
         record(0, EXPORTED, &[0x81, 0x2c], SHEET),
     ];
     assert_eq!(select(&records, &three_images()), Some(vec![0, 2]));
+}
+
+#[test]
+fn a_part_has_no_body_when_neither_a_segment_nor_a_record_states_one() {
+    let body = record(0, EXPORTED, &[12], SOLID);
+    let other_state = [&[0x47, 0x01, 0x07][..], &body[3..]].concat();
+    for (records, images, empty) in [
+        (vec![], vec![], true),
+        // A record with another state byte is no body record.
+        (vec![other_state], vec![(2, 5, Vec::new())], true),
+        (vec![], vec![(11, 16, owner())], false),
+        (vec![body], vec![], false),
+    ] {
+        let (payload, _) = part(&records, &images);
+        assert_eq!(states_no_body(&payload), empty);
+    }
+    assert!(!states_no_body(b"no segment index"));
 }
 
 #[test]

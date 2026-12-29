@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::Length;
 
 use super::super::swept::Context;
-use super::agreement::agrees;
+use super::agreement::{agrees, Reach};
 use super::picks::TEMPORARY_AXIS_CLASS;
 use super::sizes::LENGTH;
 use super::{Out, Reader};
@@ -66,6 +66,8 @@ pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) unnamed: Vec<SketchConstraintId>,
     /// The offsets whose dimension has another value than their geometry.
     pub(in crate::design_v11) unsized_offsets: Vec<SketchConstraintId>,
+    /// The points and the tangents on an ellipse past the ends of its arc.
+    pub(in crate::design_v11) past_arcs: Vec<SketchConstraintId>,
 }
 
 pub(in crate::design_v11) fn rows(
@@ -141,10 +143,14 @@ pub(in crate::design_v11) fn rows(
             let statement = relation(row.code, operands);
             let mut own = row.operands.iter();
             let own = own.all(|(_, place)| matches!(place, Place::Own(_)));
-            let statement = statement.filter(|statement| agrees(context, statement, own));
-            let Some(statement) = statement else {
+            let statement = statement
+                .and_then(|statement| Some((agrees(context, &statement, own)?, statement)));
+            let Some((reach, statement)) = statement else {
                 continue;
             };
+            if reach == Reach::Past {
+                stated.past_arcs.push(row.relation.clone());
+            }
             stated.relations.push((row.relation.clone(), statement));
         }
         if unnamed {
