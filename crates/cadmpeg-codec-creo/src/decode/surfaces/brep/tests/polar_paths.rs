@@ -252,7 +252,7 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
         annotations
             .provenance
             .iter()
-            .find(|(k, _)| k.to_string() == key)
+            .find(|(k, _)| *k == key)
             .and_then(|(_, note)| note.tag.as_deref())
     };
     let curve_key = format!("creo:visibgeom:curve#{curve_id}");
