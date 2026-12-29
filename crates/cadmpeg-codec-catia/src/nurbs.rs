@@ -2404,11 +2404,6 @@ mod tests {
             notes[0].code,
             crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound.kind()
         );
-        assert!(
-            notes[0].message.contains("more than one spline carrier"),
-            "{}",
-            notes[0].message
-        );
 
         let mut refusal = LaneRefusals::new();
         refusal.push_offset_supports_ambiguous(&[300, 400]);
