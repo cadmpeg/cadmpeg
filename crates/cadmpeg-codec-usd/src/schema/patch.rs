@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::schema::{index, integer, integers, reals, token, vector, vectors3, Issues};
+use crate::schema::{choice, index, integer, integers, reals, vector, vectors3, Issues};
 use crate::stage::{Prim, Resolved};
 
 /// One trim curve in the parameter space of its patch (§14.1).
@@ -28,6 +28,7 @@ pub(crate) struct PatchData {
     pub(crate) ranges: [Option<[f64; 2]>; 2],
     pub(crate) trims: Vec<Vec<TrimCurve>>,
     pub(crate) trims_malformed: bool,
+    pub(crate) unread_tokens: Vec<String>,
 }
 
 fn count(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Result<usize, Cause> {
@@ -79,6 +80,15 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<PatchData, Ca
     };
     let ranges = [range("uRange", issues), range("vRange", issues)];
     let (trims, trims_malformed) = trims(prim, issues);
+    let mut unread_tokens = Vec::new();
+    let left_handed = choice(
+        prim,
+        "orientation",
+        &[("rightHanded", false), ("leftHanded", true)],
+        issues,
+        &mut unread_tokens,
+    )
+    .unwrap_or(false);
     let degree = |order: usize| u32::try_from(order - 1).map_err(|_| Cause::Undecoded);
     Ok(PatchData {
         u_degree: degree(u_order)?,
@@ -87,10 +97,11 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<PatchData, Ca
         v_knots,
         rows,
         weights,
-        left_handed: token(prim, "orientation", issues).as_deref() == Some("leftHanded"),
+        left_handed,
         ranges,
         trims,
         trims_malformed,
+        unread_tokens,
     })
 }
 

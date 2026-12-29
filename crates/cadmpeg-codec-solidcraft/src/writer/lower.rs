@@ -1176,6 +1176,7 @@ mod tests {
         grouped.design.features[1].definition.operation = FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("test:operation"),
             marker: None,
+            geometry: None,
             native_options: [(
                 cadmpeg_ir::codec_name!("test:inputs"),
                 NativeOption::OrderedSelection(Selection::new(Anchor::Current, Picks::Unread)),

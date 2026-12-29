@@ -39,6 +39,8 @@ use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
+pub(crate) mod combine_tools;
+
 const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 /// Bytes of one row-major 4 x 4 f64 matrix.
 const MATRIX_LEN: usize = 16 * size_of::<f64>();

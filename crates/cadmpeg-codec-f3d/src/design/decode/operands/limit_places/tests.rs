@@ -210,4 +210,5 @@ fn the_letter_case_of_a_key_makes_no_other_occurrence() {
     assert!(!places.apart());
 }
 
+mod combine_tools;
 mod profile_group;

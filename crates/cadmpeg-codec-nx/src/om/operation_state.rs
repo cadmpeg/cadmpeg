@@ -41,9 +41,9 @@ impl OperationState {
 /// The state of an operation whose payload holds exactly one state frame.
 pub(crate) fn operation_state(record: OperationPayload<'_>) -> Option<OperationState> {
     let payload = record.payload();
-    let mut frames = (0..payload.len()).filter_map(|start| state_frame(payload.get(start..)?));
-    let state = frames.next()?;
-    frames.next().is_none().then_some(state)
+    super::unique_candidate(
+        (0..payload.len()).filter_map(|start| state_frame(payload.get(start..)?)),
+    )
 }
 
 struct Tokens<'a>(&'a [u8]);
