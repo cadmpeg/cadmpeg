@@ -1017,7 +1017,11 @@ fn root_definition_reports_omitted_name_and_description() {
     let notes = &ns.arenas()["document_notes"];
     assert_eq!(notes.len(), 1);
     assert_eq!(
-        notes[0].fields().get("text").and_then(|v| v.as_str()),
+        notes[0]
+            .fields()
+            .expect("notes fields")
+            .get("text")
+            .and_then(|v| v.as_str()),
         Some("Main assembly")
     );
 

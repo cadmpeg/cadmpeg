@@ -560,14 +560,18 @@ fn cylinder_brep_bbox_encloses_control_points() {
         crate::writer::brep_scopes(&ir, &unjoined, crate::writer::Schedule::default());
     let scope = &scopes[0];
     let model = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let brep_style = crate::writer::BrepStyle {
+        style: crate::writer::materials::ObjectStyle::default(),
+        face_styles: std::collections::HashMap::new(),
+        fallback_name: None,
+    };
     let mut write = crate::writer::scope_write(
         &ctx,
         &model,
         &compounds,
         scope,
         crate::RhinoArchiveVersion::V8,
-        crate::writer::materials::ObjectStyle::default(),
-        &std::collections::HashMap::new(),
+        &brep_style,
     )
     .expect("scope_write");
     let (_, built) = write.pieces.pop().expect("piece");
