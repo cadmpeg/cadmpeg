@@ -752,6 +752,9 @@ fn drafted_walls_show_the_profile_where_they_meet_the_body() {
     let mut cut = after.clone();
     after.extend(tapered(40, [2, 6], [3, 5], [5, 7]));
     cut.extend(tapered(40, [2, 6], [3, 5], [5, 1]));
+    let mut loose = after.clone();
+    loose.push(tapered(60, [7, 8], [7, 8], [5, 7]).remove(0));
+    assert!(one(drafted(Join, 2.0, &[4]), &before, &loose).is_none());
     for (operation, length, after) in [(Join, 2.0, &after), (Cut, 4.0, &cut)] {
         let read = one(drafted(operation, length, &[4]), &before, after).unwrap();
         assert_eq!(
@@ -815,6 +818,9 @@ fn the_growth_of_an_end_face_shows_the_profile_between_two_bodies() {
     assert!(matches!(read.source, Source::EndFaces { met: true }));
     assert!(read.loss().message.contains("grows"));
     assert!(one(Case::new(Join, 3.0, &[5]), &posts(), &after).is_none());
+    let mut parts = Case::new(Join, 3.0, &[4]);
+    parts.groups[0].further = vec![rings(&[4]).remove(0).region];
+    assert!(one(parts, &posts(), &after).is_none());
 }
 
 #[test]
