@@ -134,6 +134,159 @@ fn visibility_losses(
     .collect()
 }
 
+#[test]
+fn an_extended_lod_table_keeps_the_components_of_the_assembly() {
+    let losses = |header_section_version| {
+        let ufrx = crate::external_reference::tests::fixture_with_extended_lod_table(
+            header_section_version,
+        );
+        let bytes = with_ufrx(assembly_with_design_views(&[], 18), &ufrx);
+        let (_, report, _) = InventorCodec
+            .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("assembly decode")
+            .into_parts();
+        report.losses
+    };
+    for header_section_version in [15, 16] {
+        let losses = losses(header_section_version);
+        for code in [
+            InventorLossCode::AssemblyComponentExternal,
+            InventorLossCode::AssemblyLodTableUnattributed,
+        ] {
+            let count = losses
+                .iter()
+                .filter(|loss| loss.code == code.kind())
+                .count();
+            assert_eq!(count, 1, "{header_section_version} {code:?}");
+        }
+    }
+    assert_eq!(losses(15), losses(16));
+}
+
+#[test]
+fn a_level_of_detail_table_whose_form_the_count_does_not_settle_is_charged() {
+    use crate::external_reference::tests as fixtures;
+    for (ufrx, assumed, extended) in [
+        (fixtures::stream_of_both_lod_table_forms(), 1, 0),
+        (fixtures::with_short_lod_table(0x0100, 1, 0, 0), 0, 1),
+        (fixtures::with_short_lod_table(0x0100, 1, 0, 1), 0, 0),
+        (fixtures::with_short_lod_table(0x0100, 2, 0, 0), 1, 0),
+        (fixtures::with_short_lod_table(0, 1, 0, 0), 0, 0),
+        (fixtures::fixture_with_extended_lod_table(15), 0, 1),
+        (fixtures::extended_lod_table_with_count(15, 4), 1, 1),
+    ] {
+        let bytes = with_ufrx(assembly_with_design_views(&[], 18), &ufrx);
+        let (_, report, _) = InventorCodec
+            .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("assembly decode")
+            .into_parts();
+        let count = |code: InventorLossCode| {
+            let losses = report.losses.iter();
+            losses.filter(|loss| loss.code == code.kind()).count()
+        };
+        assert_eq!(
+            count(InventorLossCode::AssemblyLodTableFormAssumed),
+            assumed
+        );
+        assert_eq!(
+            count(InventorLossCode::AssemblyLodTableUnattributed),
+            extended
+        );
+    }
+}
+
+#[test]
+fn an_own_entry_with_a_document_state_keeps_the_entries_after_it() {
+    let ufrx = crate::external_reference::tests::fixture_with_document_state_entry();
+    let bytes = with_ufrx(assembly_with_design_views(&[], 18), &ufrx);
+    let (ir, report, _) = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("assembly decode")
+        .into_parts();
+    let unread = InventorLossCode::AssemblyOccurrenceRecordUnread.kind();
+    assert!(report.losses.iter().all(|loss| loss.code != unread));
+    let entries = ir
+        .native
+        .namespace_any("inventor")
+        .expect("native carrier")
+        .arena_as::<crate::native::ufrx::UfrxOccurrenceRecord>("ufrx_occurrences")
+        .expect("occurrence arena");
+    let ids: Vec<_> = entries.iter().map(|entry| entry.occurrence_id).collect();
+    assert_eq!(ids, [8, 7]);
+}
+
+#[test]
+fn a_stopped_occurrence_table_explains_as_many_missing_occurrences_as_it_leaves_unread() {
+    // The table has one entry for the first reference and none for the second.
+    // Its read ends before that entry unless the last record reads.
+    use crate::external_reference::tests::LastRecord::{NameBlock, Reads, Unknown};
+    for (declared, second, last, disagreeing) in [
+        (1, None, Reads, &[][..]),
+        (2, None, Reads, &[0]),
+        (0, None, Reads, &[0]),
+        (1, None, Unknown, &[]),
+        (0, Some(1), Unknown, &[]),
+        (2, None, Unknown, &[0]),
+        (1, Some(1), Unknown, &[0, 1]),
+        (1, Some(1), Reads, &[1]),
+        (1, None, NameBlock, &[]),
+        (2, None, NameBlock, &[0]),
+    ] {
+        let stops = last != Reads;
+        let ufrx = crate::external_reference::tests::fixture_with_declared_occurrences(
+            declared, second, last,
+        );
+        let bytes = with_ufrx(assembly_with_design_views(&[], 18), &ufrx);
+        let (ir, report, _) = InventorCodec
+            .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("assembly decode")
+            .into_parts();
+        let unread = InventorLossCode::AssemblyOccurrenceRecordUnread.kind();
+        let charged = report.losses.iter().any(|loss| loss.code == unread);
+        assert_eq!(charged, stops);
+
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+            .expect("context");
+        let findings = InventorCodec
+            .validate_native(&ctx, &ir, None)
+            .expect("native validation");
+        // The fixture stores no typed assembly occurrence.
+        let mut expected = Vec::new();
+        if !stops {
+            expected.push((
+                "Inventor UFRxDoc occurrence does not resolve to its file and assembly records"
+                    .to_owned(),
+                Some("inventor:ufrx:occurrence#1".to_owned()),
+            ));
+        }
+        expected.extend(disagreeing.iter().map(|ordinal| {
+            (
+                "Inventor external-reference occurrence count does not match its typed records"
+                    .to_owned(),
+                Some(format!("inventor:ufrx:external-reference#{ordinal}")),
+            )
+        }));
+        let sum = declared + second.unwrap_or_default();
+        if sum != 0 {
+            expected.push((
+                format!(
+                    "Inventor external references declare {sum} occurrences, but the typed assembly table contains 0"
+                ),
+                None,
+            ));
+        }
+        let found = findings
+            .iter()
+            .map(|finding| {
+                let entity = finding.entity.as_deref().map(str::to_owned);
+                (finding.message.clone(), entity)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(found, expected, "{declared} {second:?} {last:?}");
+    }
+}
+
 fn representation(name: &str) -> ([u8; 16], Vec<u8>) {
     let mut bytes = vec![0; 6];
     push_utf16(&mut bytes, name);

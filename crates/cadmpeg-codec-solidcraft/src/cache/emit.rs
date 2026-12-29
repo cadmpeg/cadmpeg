@@ -8,7 +8,7 @@
 //! counterclockwise about the face's oriented normal. Each coedge's radial
 //! partner is the next use in its edge's radial order.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -16,6 +16,7 @@ use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PcurveId, PointId, RegionId,
     ShellId, SurfaceId, VertexId,
@@ -94,6 +95,10 @@ impl Tally {
                         "{count} cached faces are used by two shells and are written in the \
                          first one only"
                     ),
+                    SolidcraftLossCode::EdgeRingInvalid => format!(
+                        "{count} cached edges state an invalid or incomplete radial ring and are \
+                         linked in coedge order"
+                    ),
                     _ => format!("{count} cached records"),
                 })
             })
@@ -157,6 +162,14 @@ impl Ids<'_> {
     fn pcurve(&self, face: usize, loop_: usize, position: usize) -> PcurveId {
         self.pcurve_key(Self::use_key(face, loop_, position))
     }
+
+    fn pcurve_piece(&self, face: usize, loop_: usize, position: usize, piece: usize) -> PcurveId {
+        if piece == 0 {
+            self.pcurve(face, loop_, position)
+        } else {
+            self.pcurve_key(Self::use_key(face, loop_, position).colon(piece))
+        }
+    }
 }
 
 fn index(value: u32, length: usize, what: &str) -> Result<usize, CodecError> {
@@ -173,6 +186,8 @@ fn index(value: u32, length: usize, what: &str) -> Result<usize, CodecError> {
 fn tolerance(value: f64) -> Option<PositiveLength> {
     PositiveLength::new(value)
 }
+
+type UseKey = (usize, usize, usize);
 
 pub(super) fn emit(
     ctx: &DecodeContext<'_>,
@@ -225,24 +240,45 @@ pub(super) fn emit(
     }
     sink.tally.add(SolidcraftLossCode::FaceShared, shared);
 
-    let mut radial: HashMap<(usize, usize, usize), CoedgeId> = HashMap::new();
-    for record in &brep.edges {
-        let uses: Vec<(usize, usize, usize)> = record
-            .uses
-            .iter()
-            .map(|edge_use| {
-                Ok((
-                    index(edge_use.face, brep.faces.len(), "face")?,
-                    usize::try_from(edge_use.loop_)
-                        .map_err(|_| CodecError::malformed("cached loop index"))?,
-                    usize::try_from(edge_use.position)
-                        .map_err(|_| CodecError::malformed("cached use index"))?,
-                ))
-            })
-            .collect::<Result<_, CodecError>>()?;
-        for (at, key) in uses.iter().enumerate() {
-            let next = uses[(at + 1) % uses.len()];
-            radial.insert(*key, ids.coedge(next.0, next.1, next.2));
+    let mut stated_rings: Vec<(EdgeId, Vec<UseKey>)> = Vec::new();
+    let mut invalid_rings = 0usize;
+    for (edge, record) in brep.edges.iter().enumerate() {
+        if record.uses.is_empty() {
+            continue;
+        }
+        let mut uses: Vec<UseKey> = Vec::with_capacity(record.uses.len());
+        let mut seen: HashSet<UseKey, FastBuildHasher> =
+            HashSet::with_capacity_and_hasher(record.uses.len(), FastBuildHasher::default());
+        let mut valid = true;
+        for edge_use in &record.uses {
+            let Ok(face) = index(edge_use.face, brep.faces.len(), "face") else {
+                valid = false;
+                break;
+            };
+            let Ok(loop_) = usize::try_from(edge_use.loop_) else {
+                valid = false;
+                break;
+            };
+            let Ok(pos) = usize::try_from(edge_use.position) else {
+                valid = false;
+                break;
+            };
+            let matches_edge = matches!(
+                brep.faces[face].loops.get(loop_),
+                Some(NativeLoop::Edges { edges })
+                    if edges.get(pos).is_some_and(|oe| usize::try_from(oe.edge).ok() == Some(edge))
+            );
+            let key = (face, loop_, pos);
+            if !matches_edge || !seen.insert(key) {
+                valid = false;
+                break;
+            }
+            uses.push(key);
+        }
+        if !valid {
+            invalid_rings += 1;
+        } else if uses.len() > 1 {
+            stated_rings.push((ids.edge(edge), uses));
         }
     }
 
@@ -311,6 +347,7 @@ pub(super) fn emit(
     sink.tally
         .add(SolidcraftLossCode::CurveApproximated, approximated);
 
+    let coedge_start = sink.geometry.coedges.len();
     let mut untyped_surfaces = 0;
     let mut omitted = 0;
     for (face, record) in brep.faces.iter().enumerate() {
@@ -394,29 +431,41 @@ pub(super) fn emit(
                                             .solved()?;
                                         let edge_curve =
                                             sink.geometry.curves[curve_index].geometry.solved()?;
-                                        carrier::analytic_pcurve(
+                                        carrier::analytic_pcurves(
                                             face_surface,
                                             edge_curve,
                                             interval,
                                             &brep.edges[edge].curve,
                                         )
-                                        .map(|geometry| (geometry, interval))
                                     });
                                 match derived {
-                                    Some((pcurve_geometry, [low, high])) => {
-                                        let pcurve = ids.pcurve(face, loop_index, position);
-                                        sink.geometry.pcurves.push(Pcurve {
-                                            id: pcurve.clone(),
-                                            geometry: pcurve_geometry,
-                                            metadata: PcurveMetadata::general(None, None, None),
-                                        });
-                                        sink.annotations.exactness(&pcurve, Exactness::Derived);
-                                        let range = if runs { [low, high] } else { [high, low] };
-                                        pcurves.push(PcurveUse {
-                                            parameter_range: DirectedParameterRange::new(range)
-                                                .ok(),
-                                            ..PcurveUse::new(pcurve)
-                                        });
+                                    Some(mut pieces) => {
+                                        if !runs {
+                                            pieces.reverse();
+                                        }
+                                        for (piece_index, (pcurve_geometry, [low, high])) in
+                                            pieces.into_iter().enumerate()
+                                        {
+                                            let pcurve = ids.pcurve_piece(
+                                                face,
+                                                loop_index,
+                                                position,
+                                                piece_index,
+                                            );
+                                            sink.geometry.pcurves.push(Pcurve {
+                                                id: pcurve.clone(),
+                                                geometry: pcurve_geometry,
+                                                metadata: PcurveMetadata::general(None, None, None),
+                                            });
+                                            sink.annotations.exactness(&pcurve, Exactness::Derived);
+                                            let range =
+                                                if runs { [low, high] } else { [high, low] };
+                                            pcurves.push(PcurveUse {
+                                                parameter_range: DirectedParameterRange::new(range)
+                                                    .ok(),
+                                                ..PcurveUse::new(pcurve)
+                                            });
+                                        }
                                     }
                                     None => omitted += 1,
                                 }
@@ -429,10 +478,7 @@ pub(super) fn emit(
                                 coedge.clone(),
                                 loop_id.clone(),
                                 ids.edge(edge),
-                                radial
-                                    .get(&(face, loop_index, position))
-                                    .cloned()
-                                    .unwrap_or_else(|| coedge.clone()),
+                                coedge.clone(),
                                 if runs {
                                     Sense::Forward
                                 } else {
@@ -477,6 +523,46 @@ pub(super) fn emit(
     sink.tally
         .add(SolidcraftLossCode::SurfaceUntyped, untyped_surfaces);
     sink.tally.add(SolidcraftLossCode::PcurveOmitted, omitted);
+
+    let body_coedges = &mut sink.geometry.coedges[coedge_start..];
+    cadmpeg_ir::topology::radial_rings::link(body_coedges);
+    if !stated_rings.is_empty() {
+        let updates: Vec<(usize, usize)> = {
+            let mut counts: HashMap<&EdgeId, usize, FastBuildHasher> =
+                HashMap::with_hasher(FastBuildHasher::default());
+            let mut positions_by_id: HashMap<&CoedgeId, usize, FastBuildHasher> =
+                HashMap::with_capacity_and_hasher(body_coedges.len(), FastBuildHasher::default());
+            for (at, coedge) in body_coedges.iter().enumerate() {
+                *counts.entry(&coedge.edge).or_default() += 1;
+                positions_by_id.insert(&coedge.id, at);
+            }
+            let mut updates = Vec::new();
+            for (edge_id, uses) in stated_rings {
+                if counts.get(&edge_id).copied() != Some(uses.len()) {
+                    invalid_rings += 1;
+                    continue;
+                }
+                for (at, key) in uses.iter().enumerate() {
+                    let next = uses[(at + 1) % uses.len()];
+                    if let (Some(&idx), Some(&next_idx)) = (
+                        positions_by_id.get(&ids.coedge(key.0, key.1, key.2)),
+                        positions_by_id.get(&ids.coedge(next.0, next.1, next.2)),
+                    ) {
+                        updates.push((idx, next_idx));
+                    }
+                }
+            }
+            updates
+        };
+        for (idx, next_idx) in updates {
+            let next_id = body_coedges[next_idx].id.clone();
+            if body_coedges[idx].radial_next != next_id {
+                body_coedges[idx].radial_next = next_id;
+            }
+        }
+    }
+    sink.tally
+        .add(SolidcraftLossCode::EdgeRingInvalid, invalid_rings);
 
     let body = ids.body();
     let mut region_shells: BTreeMap<usize, Vec<ShellId>> = BTreeMap::new();
@@ -552,4 +638,75 @@ pub(super) fn emit(
         )
     });
     Ok(Some(body))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use cadmpeg_ir::annotations::AnnotationBuilder;
+    use cadmpeg_ir::brep::Topology;
+    use cadmpeg_ir::ids::IdentityKey;
+
+    use super::{emit, Brep, Sink, Tally};
+
+    #[test]
+    fn a_stated_edge_use_with_a_missing_loop_does_not_break_the_ring() {
+        let brep: Brep = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "version": 5,
+            "tolerance": 1.0e-6,
+            "regions": [{"shells": [], "void": true}],
+            "shells": [{"kind": "faces", "faces": [{"face": 0, "forward": true}], "wires": []}],
+            "faces": [{
+                "surface": {"kind": "plane", "origin": [0.0, 0.0, 0.0],
+                            "u_axis": [1.0, 0.0, 0.0], "v_axis": [0.0, 1.0, 0.0]},
+                "domain": [[0.0, 1.0], [0.0, 1.0]],
+                "loops": [{"kind": "edges", "edges": [{
+                    "edge": 0,
+                    "forward": true,
+                    "pcurve": {"kind": "spline", "knots": [0.0, 0.0, 1.0, 1.0],
+                               "points": [[0.0, 0.0], [1.0, 0.0]]}
+                }]}]
+            }],
+            "edges": [{
+                "curve": {"kind": "line", "start": [0.0, 0.0, 0.0], "end": [1.0, 0.0, 0.0]},
+                "interval": [0.0, 1.0],
+                "vertices": [0, 1],
+                "tolerance": 1.0e-6,
+                "uses": [
+                    {"face": 0, "loop": 0, "position": 0, "upper": true},
+                    {"face": 0, "loop": 9, "position": 0, "upper": false}
+                ]
+            }],
+            "vertices": [
+                {"point": [0.0, 0.0, 0.0], "tolerance": 1.0e-6},
+                {"point": [1.0, 0.0, 0.0], "tolerance": 1.0e-6}
+            ]
+        }))
+        .unwrap();
+        let mut geometry = Topology::default();
+        let mut annotations = AnnotationBuilder::default();
+        let mut tally = Tally::default();
+        crate::test_support::with_context(|ctx| {
+            let mut sink = Sink {
+                geometry: &mut geometry,
+                annotations: &mut annotations,
+                tally: &mut tally,
+            };
+            emit(ctx, &brep, &IdentityKey::from(0_usize), None, &mut sink).unwrap();
+        });
+        let ids: HashSet<_> = geometry.coedges.iter().map(|c| &c.id).collect();
+        for coedge in &geometry.coedges {
+            assert!(
+                ids.contains(&coedge.radial_next),
+                "broken radial ring: {} -> {}",
+                coedge.id,
+                coedge.radial_next
+            );
+        }
+        assert!(tally
+            .notes()
+            .iter()
+            .any(|note| note.code == crate::loss::SolidcraftLossCode::EdgeRingInvalid.kind()));
+    }
 }

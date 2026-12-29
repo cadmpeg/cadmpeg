@@ -193,10 +193,11 @@ fn line_ends(ir: &serde_json::Value, boundary_use: &serde_json::Value) -> [[f64;
     if let [start, end] = rows(&boundary_use["fragment"]["ends"]) {
         return [point(start), point(end)];
     }
-    let entity = rows(&ir["design"]["sketch_entities"])
-        .iter()
-        .find(|entity| entity["id"] == boundary_use["entity"])
-        .expect("sketch entity");
+    let entity = cadmpeg_test_support::wire::row(
+        &ir["design"]["sketch_entities"],
+        "id",
+        boundary_use["entity"].as_str().expect("entity id"),
+    );
     let value = &entity["definition"]["value"];
     let curve = value.get("solved").unwrap_or(value);
     assert_eq!(curve["kind"], "line", "{entity}");

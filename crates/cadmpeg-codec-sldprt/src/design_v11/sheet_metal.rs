@@ -35,7 +35,7 @@ use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
 use crate::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 
 pub(super) fn position(features: &[Feature], record: &str) -> Option<usize> {
     crate::sole::sole(
@@ -260,7 +260,7 @@ pub(super) fn restatements(
                 .iter()
                 .rev()
                 .find(|(before, _, _)| *before < position)
-                .or_else(|| (equal.len() == 1).then(|| &equal[0]));
+                .or_else(|| sole(&equal));
             if let Some((_, template, _)) = chosen {
                 found.push(Restatement {
                     body: feature.id.clone(),

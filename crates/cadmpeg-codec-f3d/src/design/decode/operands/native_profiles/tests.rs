@@ -202,9 +202,11 @@ fn a_native_sweep_section_names_its_feature_and_a_stated_one_has_no_note() {
         };
         let scope = sweep(STREAM, construction);
         let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let header_index =
+                crate::design::decode::operands::face_sources::indexed_operand_headers(&[]);
             let operands = SketchOperands {
                 scan,
-                headers: &[],
+                headers: &header_index,
                 entities: &[],
             };
             unstated_sweep_profile_losses(std::slice::from_ref(&scope), &records, &operands)
@@ -258,9 +260,11 @@ fn a_sketch_operand_that_a_sweep_does_not_keep_has_its_own_cause() {
         ),
     ] {
         let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let header_index =
+                crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
             let operands = SketchOperands {
                 scan,
-                headers: &headers,
+                headers: &header_index,
                 entities,
             };
             let records = records(&groups, &[], &[]);

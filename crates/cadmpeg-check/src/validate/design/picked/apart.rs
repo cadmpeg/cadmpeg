@@ -97,15 +97,12 @@ fn circle_distance(center: Point3, axis: Vector3, radius: f64, point: Point3) ->
 }
 
 fn span(start: Vector3, end: Vector3) -> (f64, f64) {
-    let along = end - start;
-    let length = along.dot(along);
-    let t = if length > 0.0 {
-        (-start.dot(along) / length).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let origin = Point3::new(0.0, 0.0, 0.0);
     (
-        (start + along.scale(t)).norm(),
+        origin.segment_distance(
+            Point3::new(start.x, start.y, start.z),
+            Point3::new(end.x, end.y, end.z),
+        ),
         start.norm().max(end.norm()),
     )
 }
