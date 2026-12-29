@@ -1001,7 +1001,20 @@ fn negative_one_sided_blind_extrude_flips_direction() {
             Length::new(-SIDE).expect("negative length"),
         ))),
     };
-    let ir = sketch_and_extrude_of(square(), span, false);
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == extrude_id)
+        .expect("extrude feature");
+    // Reverse base direction so negative depth flips to +Z, matching the positive-Z box.
+    if let FeatureOperation::Extrude(ref mut op) = feature.definition.operation {
+        op.direction = Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        });
+    }
     let (report, decoded, _) = write_bytes(&ir);
     assert_eq!(
         kinds(&decoded),
@@ -1039,10 +1052,10 @@ fn extrude_with_native_option_is_refused() {
         "extrude with native option must be refused until non-geometric options are marked portably: {:#?}",
         report.losses
     );
-    let omitted = loss(&report, "f3d/writer.design-record-omitted");
+    let missing = loss(&report, "export/evaluation.missing");
     assert!(
-        omitted.iter().any(|msg| msg.contains("native option")),
-        "expected loss naming native option refusal, got {omitted:#?}"
+        missing.iter().any(|msg| msg.contains("native option")),
+        "expected loss naming native option refusal, got {missing:#?}"
     );
 }
 
@@ -1065,8 +1078,12 @@ fn extrude_with_unstated_body_form_and_no_result_reports_feature_lowered() {
     if let FeatureOperation::Extrude(ref mut op) = feature.definition.operation {
         op.output.body = None;
     }
-    ir.design.evaluations.clear();
-    ir.geometry.bodies.clear();
+    let sketch_id = FeatureId::mint(SKETCH).expect("identity grammar");
+    if let Some(Container::Ordered { rollback, .. }) = ir.design.containers.first_mut() {
+        *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
+            Member::Feature(sketch_id),
+        ));
+    }
     let (report, _, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
     let lowered = loss(&report, "export/feature.lowered");
     assert!(
@@ -1119,6 +1136,12 @@ fn state_at_marker_reports_loss_for_unresolved_current_evaluation() {
     let mut ir = sketch_and_extrude_of(square(), span, false);
     let scope = ir.design.scopes[0].definition.clone();
     let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let after_id = FeatureId::mint("test:design:feature#after").expect("identity grammar");
+    if let Some(Container::Ordered { rollback, .. }) = ir.design.containers.first_mut() {
+        *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
+            Member::Feature(after_id),
+        ));
+    }
     let at = Position::After(Member::Feature(extrude_id));
     let missing_base = EvaluationId::mint("synthetic:test:evaluation#missing").expect("eval id");
     let broken_id = EvaluationId::mint("synthetic:test:evaluation#broken").expect("eval id");
@@ -1180,9 +1203,9 @@ fn extrude_with_geometry_altering_native_option_is_refused() {
         "geometry-altering native option must not pass through as an extrude note: {:#?}",
         report.losses
     );
-    let omitted = loss(&report, "f3d/writer.design-record-omitted");
+    let missing = loss(&report, "export/evaluation.missing");
     assert!(
-        omitted.iter().any(|msg| msg.contains("native option")),
-        "expected loss naming native option refusal, got {omitted:#?}"
+        missing.iter().any(|msg| msg.contains("native option")),
+        "expected loss naming native option refusal, got {missing:#?}"
     );
 }

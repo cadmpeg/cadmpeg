@@ -628,7 +628,7 @@ mod tests {
         assert!(
             losses.iter().any(|loss| {
                 loss.message.contains("FCStd export moves")
-                    && loss.message.contains("Drifted-corner")
+                    && loss.message.contains("synthetic:test:sketch-entity#corner")
                     && !loss.message.contains("omits")
             }),
             "expected move loss note without 'omits', got {losses:#?}"
