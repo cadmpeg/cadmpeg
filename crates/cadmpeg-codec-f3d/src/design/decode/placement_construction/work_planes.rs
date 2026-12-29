@@ -246,7 +246,7 @@ fn is_origin_plane(framed_bytes: &[u8]) -> bool {
     use crate::layout::constructed_plane_entity_body as body;
     use crate::layout::constructed_plane_entity_prefix as prefix;
     let Some(after_geometry) = PropertyBlock::read(framed_bytes, prefix::PROPERTY_PRESENCE)
-        .map(PropertyBlock::end)
+        .map(|block| block.end())
         .and_then(|start| start.checked_add(body::ENTITY_ID_CODE_UNIT_COUNT))
     else {
         return false;
