@@ -194,7 +194,7 @@ impl KernelHeader {
     #[must_use]
     pub fn unverified_scale(&self) -> Option<f64> {
         let scale = self.scale?;
-        (!((scale - crate::units::LEN_TO_MM).abs() <= 1e-9)).then_some(scale)
+        (!scale.is_finite() || (scale - crate::units::LEN_TO_MM).abs() > 1e-9).then_some(scale)
     }
 
     /// States the two tolerances of the header in `tolerances`. One that the
