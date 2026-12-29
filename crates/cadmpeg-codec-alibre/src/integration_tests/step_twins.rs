@@ -109,11 +109,14 @@ fn every_corpus_part_matches_its_step_twin() {
             );
             let (actual, actual_error) = stated_volume(&part);
             let (expected, expected_error) = stated_volume(&twin);
-            let allowed =
-                actual_error + expected_error + VOLUME_RELATIVE_TOLERANCE * expected.abs();
             assert!(
-                (actual - expected).abs() <= allowed,
-                "volume {actual} versus {expected}; allowance {allowed}"
+                cadmpeg_measure::compare::values_agree(
+                    (actual, actual_error),
+                    (expected, expected_error),
+                    0.0,
+                    VOLUME_RELATIVE_TOLERANCE,
+                ),
+                "volume {actual} versus {expected}"
             );
             let actual = part.bbox().measured().expect("Alibre box must be measured");
             let expected = twin.bbox().measured().expect("STEP box must be measured");

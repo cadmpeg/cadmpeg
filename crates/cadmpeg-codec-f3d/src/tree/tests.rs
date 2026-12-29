@@ -77,19 +77,11 @@ fn own_once_with(
 }
 
 fn definition<'a>(ir: &'a CadIr, id: &str) -> &'a ProductDefinition {
-    ir.model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.id.as_str() == id)
-        .unwrap_or_else(|| panic!("definition {id}"))
+    cadmpeg_test_support::ids::find_by_id(&ir.model.product_definitions, id, |d| d.id.as_str())
 }
 
 fn placed<'a>(ir: &'a CadIr, id: &str) -> &'a Occurrence {
-    ir.model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.id.as_str() == id)
-        .unwrap_or_else(|| panic!("occurrence {id}"))
+    cadmpeg_test_support::ids::find_by_id(&ir.model.occurrences, id, |o| o.id.as_str())
 }
 
 fn listed(definition: &ProductDefinition) -> Vec<&str> {

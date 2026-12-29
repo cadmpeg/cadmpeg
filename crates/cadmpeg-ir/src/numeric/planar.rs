@@ -841,8 +841,56 @@ pub fn polygon_boundaries_intersect(
     false
 }
 
-/// Shifts each polygon by whole multiples of `periods` so its box center is
-/// nearest to the box center of `polygons[outer]`.
+/// Shifts `point` by whole multiples of `periods` inside `polygon_bounds` and
+/// returns the first lifted point accepted by `accept`.
+pub fn find_periodic_lift(
+    [low, high]: [Point2; 2],
+    point: Point2,
+    periods: [Option<f64>; 2],
+    mut accept: impl FnMut(Point2) -> bool,
+) -> Option<Point2> {
+    // resource-cap: MAX_PERIOD_LIFTS = 4
+    const MAX_PERIOD_LIFTS: usize = 1 << 16;
+    let axis_lifts = |value: f64, span: [f64; 2], period: Option<f64>| match period {
+        Some(period) => {
+            crate::math::period::PeriodLifts::in_span(value, span, period, MAX_PERIOD_LIFTS, true)
+                .ok()
+        }
+        None => Some(crate::math::period::PeriodLifts::fixed(value)),
+    };
+    let u_lifts = axis_lifts(point.u, [low.u, high.u], periods[0])?;
+    let v_lifts = axis_lifts(point.v, [low.v, high.v], periods[1])?;
+    for u in u_lifts {
+        if let Some(v) = v_lifts.clone().find(|&v| accept(Point2::new(u, v))) {
+            return Some(Point2::new(u, v));
+        }
+    }
+    None
+}
+
+/// Whether `polygon` encloses any integer-period lift of `point` under
+/// `periods` (checking every lift that overlaps `polygon`'s bounding box).
+pub fn encloses_periodic<P: Copy + Into<Point2>>(
+    polygon: &[P],
+    point: impl Into<Point2>,
+    periods: [Option<f64>; 2],
+) -> bool {
+    let point = point.into();
+    let Some(span) = points_bounds(polygon.iter().copied().map(Into::into)) else {
+        return false;
+    };
+    if periods == [None, None] {
+        return point_in_box(point, span, 0.0) && encloses(polygon.iter().copied(), point);
+    }
+    find_periodic_lift(span, point, periods, |lifted| {
+        encloses(polygon.iter().copied(), lifted)
+    })
+    .is_some()
+}
+
+/// Shifts each polygon by whole multiples of `periods` so a vertex lands
+/// inside `polygons[outer]` when any overlapping period achieves that, else so
+/// its box center is nearest to the box center of `polygons[outer]`.
 pub fn align_polygons_periodic(
     polygons: &mut [Vec<Point2>],
     outer: usize,
@@ -857,10 +905,28 @@ pub fn align_polygons_periodic(
             crate::math::period::nearest_turn(value, target, period) - value
         })
     };
-    let target = middle(&polygons[outer]);
-    for polygon in polygons {
-        let from = middle(polygon);
-        let [du, dv] = [shift(from.u, target.u, u), shift(from.v, target.v, v)];
+    let outer_box = polygon_box(&polygons[outer]);
+    let target = Point2::new(
+        outer_box[0].u.midpoint(outer_box[1].u),
+        outer_box[0].v.midpoint(outer_box[1].v),
+    );
+    let outer_points: Vec<Point2> = polygons[outer].clone();
+    for (index, polygon) in polygons.iter_mut().enumerate() {
+        if index == outer || polygon.is_empty() {
+            continue;
+        }
+        let chosen = if u.is_some() || v.is_some() {
+            find_periodic_lift(outer_box, polygon[0], [u, v], |lifted| {
+                encloses(outer_points.iter().copied(), lifted)
+            })
+            .map(|lifted| [lifted.u - polygon[0].u, lifted.v - polygon[0].v])
+        } else {
+            None
+        };
+        let [du, dv] = chosen.unwrap_or_else(|| {
+            let from = middle(polygon);
+            [shift(from.u, target.u, u), shift(from.v, target.v, v)]
+        });
         for point in polygon {
             *point = Point2::new(point.u + du, point.v + dv);
         }

@@ -363,9 +363,10 @@ fn placed_endpoints_are_closed_form_and_name_the_body_transform() {
 
 #[test]
 fn curve_cache_fit_tolerance_admits_edge_range_inversion() {
-    use cadmpeg_ir::geometry::legacy_cache::{CacheKind, CurveCache, FitTolerance};
+    use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-    use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve, ProceduralCurveKind};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve};
     use cadmpeg_ir::ids::ProceduralCurveId;
 
     let mut builder = Builder::new();
@@ -387,17 +388,13 @@ fn curve_cache_fit_tolerance_admits_edge_range_inversion() {
         vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
         None,
         false,
-        None,
     )
     .unwrap();
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         proc_id.clone(),
-        ProceduralCurveKind::Unknown {
-            name: "test".to_owned(),
-            details: std::collections::BTreeMap::new(),
+        ProceduralCurveDefinition::Exact {
+            cache: Some(LegacyCache::try_new(0.01).unwrap()),
         },
-        Vec::new(),
-        Some(FitTolerance::new(0.01).unwrap()),
     ));
     let curve = ir
         .geometry
@@ -407,7 +404,7 @@ fn curve_cache_fit_tolerance_admits_edge_range_inversion() {
         .unwrap();
     curve.geometry = CurveGeometry::Procedural {
         construction: proc_id,
-        cache: Some(CurveCache::new(cache, CacheKind::Exact)),
+        cache: Some(SolvedCurveGeometry::Nurbs(cache)),
     };
     let edge = ir
         .geometry

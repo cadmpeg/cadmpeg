@@ -299,26 +299,17 @@ impl Outline {
     }
 
     fn shift_inside(&self, probe: Uv, periods: [Option<f64>; 2]) -> Option<Uv> {
-        let shifts = |axis: usize| {
-            let period = periods[axis].unwrap_or(0.0);
-            let base = if period > 0.0 {
-                ((self.extent[axis][0] - probe[axis]) / period).ceil() * period
-            } else {
-                0.0
-            };
-            [0.0, base, base + period]
-        };
-        let along = shifts(1);
-        shifts(0)
-            .into_iter()
-            .flat_map(|du| along.map(|dv| [du, dv]))
-            .find(|shift| {
-                let moved: Uv = std::array::from_fn(|axis| probe[axis] + shift[axis]);
-                (0..2).all(|axis| {
-                    let [low, high] = self.extent[axis];
-                    low <= moved[axis] && moved[axis] <= high
-                }) && encloses(self.corners.iter().copied(), moved)
-            })
+        let span = [
+            cadmpeg_ir::math::Point2::new(self.extent[0][0], self.extent[1][0]),
+            cadmpeg_ir::math::Point2::new(self.extent[0][1], self.extent[1][1]),
+        ];
+        cadmpeg_ir::numeric::planar::find_periodic_lift(
+            span,
+            cadmpeg_ir::math::Point2::from(probe),
+            periods,
+            |moved| encloses(self.corners.iter().copied(), moved),
+        )
+        .map(|moved| [moved.u, moved.v])
     }
 }
 

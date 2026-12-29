@@ -136,11 +136,9 @@ fn find_definition<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     id: &cadmpeg_ir::ids::ProductDefinitionId,
 ) -> &'a ProductDefinition {
-    ir.model
-        .product_definitions
-        .iter()
-        .find(|def| &def.id == id)
-        .unwrap_or_else(|| panic!("missing product definition {id}"))
+    cadmpeg_test_support::ids::find_by_id(&ir.model.product_definitions, id.as_str(), |d| {
+        d.id.as_str()
+    })
 }
 
 fn scope_features<'a>(

@@ -212,7 +212,8 @@ pub(super) fn infer_edge_parameter_ranges(
         return Ok(());
     }
     let model_index = cadmpeg_ir::index::ModelIndex::build(ir);
-    let tolerance = model_index.ir().tolerances.linear.get();
+    let linear = model_index.ir().tolerances.linear;
+    let tolerance = linear.get();
     let mut inferred = Vec::new();
     for (edge_index, edge) in ir.geometry.edges.iter().enumerate() {
         if edge.param_range().is_some() {
@@ -251,34 +252,80 @@ pub(super) fn infer_edge_parameter_ranges(
         let Some(solved) = geometry.solved() else {
             continue;
         };
+        let fit = model_index
+            .procedural_curves_for_curve(curve.as_str(), cadmpeg_ir::index::StandardIndex)
+            .and_then(|constructions| constructions.last())
+            .and_then(|construction| construction.cache_fit_tolerance())
+            .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
+        let allowance = cadmpeg_ir::units::binding_allowance(
+            linear,
+            &[
+                edge.tolerance.map(PositiveLength::get),
+                start_vertex.tolerance.map(PositiveLength::get),
+                end_vertex.tolerance.map(PositiveLength::get),
+                fit,
+            ],
+        );
         let (start, end) = (start.position().get(), end.position().get());
-        let start_offset = conic_irreducible_offset(solved, start, tolerance);
-        let end_offset = conic_irreducible_offset(solved, end, tolerance);
-        let Some(range) = directed_curve_range(
+        let start_offset = conic_irreducible_offset(solved, start, allowance);
+        let end_offset = conic_irreducible_offset(solved, end, allowance);
+        let closed = ends.start == ends.end;
+        let range = match directed_curve_range(
             ctx,
             &model_index,
             curve,
             [
-                (start, tolerance + start_offset.unwrap_or(0.0)),
-                (end, tolerance + end_offset.unwrap_or(0.0)),
+                (start, allowance + start_offset.unwrap_or(0.0)),
+                (end, allowance + end_offset.unwrap_or(0.0)),
             ],
-            ends.start == ends.end,
-        )?
-        else {
-            continue;
+            closed,
+        )? {
+            Some(range) => (range, start_offset, end_offset),
+            None if is_off_axis_conic(solved, start, allowance)
+                && is_off_axis_conic(solved, end, allowance) =>
+            {
+                let Some(params) = vertex_parameters(
+                    ctx,
+                    &model_index,
+                    curve,
+                    [(start, f64::MAX), (end, f64::MAX)],
+                )?
+                else {
+                    continue;
+                };
+                let Some(range) =
+                    edge_parameter_range(model_curve_period(&model_index, curve), params, closed)
+                else {
+                    continue;
+                };
+                let gap = |point: Point3, parameter: f64| -> Result<Option<f64>, CodecError> {
+                    let foot = cadmpeg_ir::eval::finite_or_refusal(
+                        cadmpeg_ir::eval::model_curve_point_by_id(
+                            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                            &model_index,
+                            curve,
+                            parameter,
+                        ),
+                    )?;
+                    Ok(foot.map(|foot| foot.get().distance(point)))
+                };
+                (range, gap(start, params[0])?, gap(end, params[1])?)
+            }
+            None => continue,
         };
+        let (range, start_offset, end_offset) = range;
         let worst = start_offset
             .into_iter()
             .chain(end_offset)
             .fold(0.0f64, f64::max);
         let mut edge_tolerance = None;
-        if worst > tolerance {
+        if worst > allowance {
             edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance + worst);
             let carried = edge_tolerance.map_or_else(String::new, |bound| {
                 format!("; the edge carries {:.6e} as its tolerance", bound.get())
             });
             losses.push(StepLossCode::EdgeVertexOffCarrier.note(format!(
-                "edge {}: a vertex lies {worst:.6e} off its circular carrier, \
+                "edge {}: a vertex lies {worst:.6e} off its conic carrier, \
                  {:.0}x the document's stated accuracy of {tolerance:.6e}; the arc's \
                  parameter range was derived from the carrier's own closed form, which \
                  the offset cannot change, and the vertex was transferred as \
@@ -355,6 +402,31 @@ fn conic_irreducible_offset(
     }
     let offset = (in_plane - radius).hypot(along_axis);
     offset.is_finite().then_some(offset)
+}
+
+fn is_off_axis_conic(geometry: &SolvedCurveGeometry, mut point: Point3, tolerance: f64) -> bool {
+    let mut current = geometry;
+    while let SolvedCurveGeometry::Transformed(placed) = current {
+        let Ok(inverse) = placed.transform().try_inverse_affine() else {
+            return false;
+        };
+        let Some(local) = inverse.apply_point(point) else {
+            return false;
+        };
+        point = local.get();
+        current = placed.basis();
+    }
+    let (center, frame) = match current {
+        SolvedCurveGeometry::Circle(circle) => (circle.center().get(), circle.frame()),
+        SolvedCurveGeometry::Ellipse(ellipse) => (ellipse.center().get(), ellipse.frame()),
+        _ => return false,
+    };
+    let axis = *frame.axis().as_raw();
+    let reference = *frame.reference().as_raw();
+    let transverse = axis.cross(reference);
+    let delta = point.vector_from(center);
+    let in_plane = delta.dot(reference).hypot(delta.dot(transverse));
+    in_plane.is_finite() && in_plane > tolerance
 }
 
 pub(super) fn directed_curve_range(

@@ -545,11 +545,7 @@ fn assert_body_topology(
 }
 
 fn shell_for_id<'a>(geometry: &'a Topology, shell_id: &str) -> &'a Shell {
-    geometry
-        .shells
-        .iter()
-        .find(|shell| shell.id.as_str() == shell_id)
-        .unwrap_or_else(|| panic!("missing shell {shell_id}"))
+    cadmpeg_test_support::ids::find_by_id(&geometry.shells, shell_id, |s| s.id.as_str())
 }
 
 fn assert_closed_shell(geometry: &Topology, shell: &Shell, expected_faces: usize) {

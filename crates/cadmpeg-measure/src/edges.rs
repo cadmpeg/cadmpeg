@@ -83,13 +83,13 @@ pub(crate) fn measure_edge<'a, 'ir>(
         edge.end()
             .and_then(|vertex| vertex_tolerance(vertex.as_str())),
     ];
-    let alpha = allowance(linear, local.into_iter().flatten());
     let fit = edge
         .carrier
         .curve()
         .and_then(|curve| owners.curve(curve.as_str()))
         .and_then(|curve| owners.curve_cache_fit(curve))
         .map(|fit| fit * placement.scale);
+    let alpha = allowance(linear, local.into_iter().flatten().chain(fit));
     let tau = model_tolerance(linear, local.into_iter().flatten().chain(fit));
     let start = edge
         .start()

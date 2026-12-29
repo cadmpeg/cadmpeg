@@ -284,5 +284,134 @@ pub fn shortest_decimal(number: f64, accepted: impl Fn(f64) -> bool) -> f64 {
         .unwrap_or(number)
 }
 
+/// A 3D axis-aligned bounding box represented by low and high corner arrays.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aabb3 {
+    /// Minimum corner `[x, y, z]`.
+    pub min: [f64; 3],
+    /// Maximum corner `[x, y, z]`.
+    pub max: [f64; 3],
+}
+
+impl Aabb3 {
+    /// Empty bounding box.
+    pub const EMPTY: Self = Self {
+        min: [f64::INFINITY; 3],
+        max: [f64::NEG_INFINITY; 3],
+    };
+
+    /// Bounding box containing only `point`.
+    #[must_use]
+    pub fn of_point(point: Point3) -> Self {
+        let coords = [point.x, point.y, point.z];
+        Self {
+            min: coords,
+            max: coords,
+        }
+    }
+
+    /// Bounding box containing all finite points in `points`.
+    #[must_use]
+    pub fn from_finite_points(points: impl IntoIterator<Item = Point3>) -> Self {
+        let mut box_ = Self::EMPTY;
+        for point in points {
+            box_.include_finite(point);
+        }
+        box_
+    }
+
+    /// Whether no point has been included.
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.min[0] > self.max[0]
+    }
+
+    /// Expands the box to include `point`.
+    pub fn include(&mut self, point: Point3) {
+        let coords = [point.x, point.y, point.z];
+        for axis in 0..3 {
+            self.min[axis] = self.min[axis].min(coords[axis]);
+            self.max[axis] = self.max[axis].max(coords[axis]);
+        }
+    }
+
+    /// Expands the box to include `point` if all coordinates are finite.
+    pub fn include_finite(&mut self, point: Point3) {
+        if point.is_finite() {
+            self.include(point);
+        }
+    }
+
+    /// Union of two bounding boxes.
+    #[must_use]
+    pub fn union(self, other: Self) -> Self {
+        if other.is_empty() {
+            return self;
+        }
+        if self.is_empty() {
+            return other;
+        }
+        Self {
+            min: std::array::from_fn(|axis| self.min[axis].min(other.min[axis])),
+            max: std::array::from_fn(|axis| self.max[axis].max(other.max[axis])),
+        }
+    }
+
+    /// The eight corners of the box (empty when [`Self::is_empty`]).
+    pub fn corners(self) -> impl Iterator<Item = Point3> {
+        let count = if self.is_empty() { 0 } else { 8_usize };
+        (0..count).map(move |at| {
+            let pick = |axis: usize, bit: usize| {
+                if at & bit == 0 {
+                    self.min[axis]
+                } else {
+                    self.max[axis]
+                }
+            };
+            Point3::new(pick(0, 1), pick(1, 2), pick(2, 4))
+        })
+    }
+
+    /// Minimum corner point.
+    #[must_use]
+    pub fn min_point(self) -> Point3 {
+        Point3::new(self.min[0], self.min[1], self.min[2])
+    }
+
+    /// Maximum corner point.
+    #[must_use]
+    pub fn max_point(self) -> Point3 {
+        Point3::new(self.max[0], self.max[1], self.max[2])
+    }
+
+    /// Midpoint of the box.
+    #[must_use]
+    pub fn center(self) -> Point3 {
+        Point3::new(
+            f64::midpoint(self.min[0], self.max[0]),
+            f64::midpoint(self.min[1], self.max[1]),
+            f64::midpoint(self.min[2], self.max[2]),
+        )
+    }
+
+    /// Distance from `point` to the farthest corner of the box.
+    #[must_use]
+    pub fn reach_from(self, point: Point3) -> f64 {
+        let span = |a: usize, p: f64| (self.min[a] - p).abs().max((self.max[a] - p).abs());
+        Vector3::new(span(0, point.x), span(1, point.y), span(2, point.z)).norm()
+    }
+
+    /// Length of the box diagonal.
+    #[must_use]
+    pub fn diagonal(self) -> f64 {
+        Vector3::new(
+            self.max[0] - self.min[0],
+            self.max[1] - self.min[1],
+            self.max[2] - self.min[2],
+        )
+        .norm()
+    }
+}
+
 #[cfg(test)]
 mod tests;

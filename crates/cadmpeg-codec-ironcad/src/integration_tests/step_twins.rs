@@ -109,9 +109,13 @@ fn each_part_of_the_mixed_scene_is_placed_where_its_step_export_places_it() {
         let native_volume = volume(&native, &native_measures, &occurrence.prototype);
         let step_volume = volume(&step, &step_measures, &partner.prototype);
         if let (Some((a, a_error)), Some((b, b_error))) = (native_volume, step_volume) {
-            let allowed = a_error + b_error + VOLUME_RELATIVE_FLOOR * b.abs();
             assert!(
-                (a - b).abs() <= allowed,
+                cadmpeg_measure::compare::values_agree(
+                    (a, a_error),
+                    (b, b_error),
+                    0.0,
+                    VOLUME_RELATIVE_FLOOR,
+                ),
                 "{:?}: {a} != {b}",
                 occurrence.name
             );
