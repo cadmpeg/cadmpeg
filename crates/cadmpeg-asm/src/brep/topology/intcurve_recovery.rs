@@ -208,10 +208,18 @@ struct SurfacePairIter<'a> {
     j: usize,
 }
 
+fn is_evaluable_surface(surface: &SurfaceGeometry) -> bool {
+    surface
+        .solved()
+        .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
+}
+
 impl<'a> SurfacePairIter<'a> {
     fn new(embedded: Option<&'a CachelessCurveSupports>, adj: &'a [&'a SurfaceGeometry]) -> Self {
         let embedded = embedded.and_then(|emb| match [&emb.surfaces[0], &emb.surfaces[1]] {
-            [Some(s0), Some(s1)] => Some([s0, s1]),
+            [Some(s0), Some(s1)] if is_evaluable_surface(s0) && is_evaluable_surface(s1) => {
+                Some([s0, s1])
+            }
             _ => None,
         });
         Self {
@@ -286,6 +294,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
         .adjacent_surfaces
         .iter()
         .filter_map(|&si| surface_lookup(si))
+        .filter(|surface| is_evaluable_surface(surface))
         .collect();
     let pairs = SurfacePairIter::new(embedded, &adj_surfaces);
 
