@@ -2163,7 +2163,7 @@ impl<'a> Read<'a> {
                     SpatialCurve::Bounded(curve) => match &curve.carrier {
                         InlineCurve::Line(line) => Some(AxisValue {
                             origin: line.origin(),
-                            direction: *line.direction(),
+                            direction: line.direction(),
                         }),
                         _ => None,
                     },

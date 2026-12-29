@@ -173,7 +173,7 @@ fn a_direction_picks_the_work_axis_or_the_sketch_line_that_its_selection_names()
             (X, CURVE, line(), Some(sketch_entity()), false),
             (X, CURVE, line_to([-5.0, 0.0]), Some(sketch_entity()), false),
             (X, CURVE, line_to([5.0, 1.0]), None, true),
-            (Z, CURVE, circle, None, true),
+            (Z, CURVE, circle.clone(), None, true),
             (Z, WORK_AXIS, line(), Some(work_axis_target()), false),
             (X, WORK_AXIS, line(), None, true),
             (X, names_entity(494, Some(121)), line(), None, false),
@@ -246,10 +246,10 @@ fn a_direction_names_no_entity_of_a_later_feature() {
                 .iter()
                 .find(|scope| scope.record_index == record)
                 .unwrap();
-            let mut members = [named, &scopes[0]]
+            let mut members = [&scopes[1], named, &scopes[0]]
                 .map(|scope| Member::Feature(crate::record_ids::neutral_feature_id(scope)));
             if !precedes {
-                members.reverse();
+                members.swap(1, 2);
             }
             document.ir.design.containers = vec![Container::Ordered {
                 id: ContainerId::mint("synthetic:test:container#1").unwrap(),
