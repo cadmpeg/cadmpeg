@@ -37,14 +37,15 @@ pub(super) fn parse(
     let width = size.width.get();
     let height = size.height.get();
     let view_box = numbers(root.attribute("viewBox").unwrap_or(""));
-    if root.tag_name().name() != "svg"
-        || root.tag_name().namespace() != Some(SVG_NAMESPACE)
-        || mm(root.attribute("width")) != Some(width)
-        || mm(root.attribute("height")) != Some(height)
-        || view_box.as_deref() != Some(&[0.0, 0.0, width, height])
+    if svg_element(root).is_none()
+        || !matches_length(length_mm(root.attribute("width")), width)
+        || !matches_length(length_mm(root.attribute("height")), height)
+        || !matches_view_box(view_box.as_deref(), width, height)
         || unsupported(root, &["width", "height", "viewBox", "id", "version"])
     {
-        return Err(CodecError::malformed("SVG needs a millimetre viewport and matching zero-origin viewBox without root presentation overrides"));
+        return Err(CodecError::malformed(
+            "SVG needs a sized viewport and a matching zero-origin viewBox without root presentation overrides",
+        ));
     }
     let mut output = TemplateGeometry::default();
     let mut pending = root
@@ -182,8 +183,54 @@ fn unsupported(node: Node<'_, '_>, allowed: &[&str]) -> bool {
     })
 }
 
-fn mm(text: Option<&str>) -> Option<f64> {
-    parse_finite(text?.strip_suffix("mm")?.trim())
+/// An `svg` root in the SVG namespace. Sheet size and geometry both require it.
+pub(super) fn svg_element<'a, 'input>(root: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    (root.tag_name().name() == "svg" && root.tag_name().namespace() == Some(SVG_NAMESPACE))
+        .then_some(root)
+}
+
+/// Sheet size from the root `width` and `height`. `viewBox` is not a size.
+pub(super) fn sheet_size(root: Node<'_, '_>) -> Option<SheetSize> {
+    let root = svg_element(root)?;
+    Some(SheetSize {
+        width: PositiveLength::new(length_mm(root.attribute("width"))?)?,
+        height: PositiveLength::new(length_mm(root.attribute("height"))?)?,
+    })
+}
+
+/// A positive length in millimetres. The suffixes are `mm`, `cm`, `in`, `pt`, `pc`, and `px`.
+pub(super) fn length_mm(text: Option<&str>) -> Option<f64> {
+    let text = text?.trim();
+    for (unit, factor) in [
+        ("mm", 1.0),
+        ("cm", 10.0),
+        ("in", 25.4),
+        ("pt", 25.4 / 72.0),
+        ("pc", 25.4 / 6.0),
+        ("px", 25.4 / 96.0),
+    ] {
+        if let Some(number) = text.strip_suffix(unit) {
+            return parse_finite(number.trim()).map(|number| number * factor);
+        }
+    }
+    None
+}
+
+/// A view box within `1e-9` mm of the converted width and height is that viewport (`docs/formats/freecad_fcstd.md`).
+const VIEW_BOX_ABS_MM: f64 = 1e-9;
+
+fn matches_length(length: Option<f64>, expected: f64) -> bool {
+    length.is_some_and(|length| (length - expected).abs() <= VIEW_BOX_ABS_MM)
+}
+
+fn matches_view_box(view_box: Option<&[f64]>, width: f64, height: f64) -> bool {
+    let Some([x, y, box_width, box_height]) = view_box else {
+        return false;
+    };
+    matches_length(Some(*x), 0.0)
+        && matches_length(Some(*y), 0.0)
+        && matches_length(Some(*box_width), width)
+        && matches_length(Some(*box_height), height)
 }
 
 fn number(node: Node<'_, '_>, name: &str, default: Option<f64>) -> Option<f64> {

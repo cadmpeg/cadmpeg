@@ -201,6 +201,8 @@ pub(super) fn project<'a>(
         helper_points: &sketches.helper_points,
         point_records: &sketches.point_records,
         helper_curves: &sketches.helpers.curves,
+        deleted: &sketches.deleted,
+        slots: &stated.row_relations.slots,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
         faces: &scope.geometry.faces,

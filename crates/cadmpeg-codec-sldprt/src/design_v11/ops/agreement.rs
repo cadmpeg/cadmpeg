@@ -287,20 +287,45 @@ impl Track {
         ends.filter_map(|parameter| self.frame(parameter))
     }
 
-    /// The parameter of the place of the curve that is nearest to `point`.
+    /// The radius of a circle.
+    fn radius(&self) -> Option<f64> {
+        let Form::Ellipse { axes, .. } = &self.form else {
+            return None;
+        };
+        let radii = axes.map(length);
+        let round = (radii[0] - radii[1]).abs() <= f64::EPSILON * radii[0];
+        round.then_some(radii[0])
+    }
+
+    /// The parameters of the ends, or of one turn of a closed ellipse.
+    fn domain(&self) -> Option<[f64; 2]> {
+        let closed = matches!(self.form, Form::Ellipse { .. });
+        self.ends.or(closed.then_some([0.0, std::f64::consts::TAU]))
+    }
+
+    /// The curve without the ends of its arc. A spline has none past its ends.
+    fn whole(&self) -> Self {
+        let closed = matches!(self.form, Form::Ellipse { .. });
+        Self {
+            form: self.form.clone(),
+            ends: self.ends.filter(|_| !closed),
+        }
+    }
+
+    /// The parameter of the place of the curve that is nearest to `point`. A line and a circle run
+    /// on past their ends; an ellipse and a spline do not.
     fn nearest(&self, point: Vector) -> Option<f64> {
         match &self.form {
             Form::Point(_) => None,
             Form::Line { through, along } => Some(dot(combine(point, -1.0, *through), *along)),
-            Form::Ellipse { center, axes } => {
-                // Exact for a circle, and for a point of the ellipse.
+            Form::Ellipse { center, axes } if self.radius().is_some() => {
                 let from = combine(point, -1.0, *center);
-                let [x, y] = axes.map(|axis| dot(from, axis) / dot(axis, axis));
+                let [x, y] = axes.map(|axis| dot(from, axis));
                 Some(y.atan2(x))
             }
-            Form::Spline([place, ..]) => {
-                let off = |parameter: f64| Some(apart(place.at(parameter)?, point));
-                let [low, high] = self.ends?;
+            Form::Ellipse { .. } | Form::Spline(_) => {
+                let off = |parameter: f64| Some(apart(self.place(parameter)?, point));
+                let [low, high] = self.domain()?;
                 let inside = extrema(off, [low, high])?;
                 let near = |parameter: f64| Some((off(parameter)?, parameter));
                 let near = inside.into_iter().chain([low, high]).filter_map(near);
@@ -310,7 +335,8 @@ impl Track {
         }
     }
 
-    /// Whether one of the two is a point that lies on the other.
+    /// Whether one of the two is a point that lies on the other. A stored relation can hold a point
+    /// on an ellipse past the ends of its arc, as on a circle.
     fn meets(&self, other: &Self) -> bool {
         let gap = Tolerances::default().linear.get();
         let on = |point: &Self, curve: &Self| {
@@ -321,7 +347,7 @@ impl Track {
             let place = nearest.and_then(|parameter| curve.place(parameter));
             place.is_some_and(|place| apart(place, point) <= gap)
         };
-        on(self, other) || on(other, self)
+        on(self, &other.whole()) || on(other, &self.whole())
     }
 
     fn place(&self, parameter: f64) -> Option<Vector> {
@@ -349,10 +375,16 @@ impl Track {
             })
         };
         let inside = |spline: &Self, beside: &Self| {
-            let (Form::Spline([place, ..]), Some(ends)) = (&spline.form, spline.ends) else {
+            let (Form::Spline(_), Some(ends)) = (&spline.form, spline.ends) else {
                 return false;
             };
-            let off = |parameter: f64| beside.side(place.at(parameter)?);
+            if !matches!(beside.form, Form::Line { .. }) && beside.radius().is_none() {
+                return false;
+            }
+            let off = |parameter: f64| {
+                let place = spline.place(parameter)?;
+                Some(apart(beside.place(beside.nearest(place)?)?, place))
+            };
             let Some(turns) = extrema(off, ends) else {
                 return false;
             };
@@ -364,23 +396,6 @@ impl Track {
             })
         };
         at_ends(self, other) || at_ends(other, self) || inside(self, other) || inside(other, self)
-    }
-
-    /// The distance of `point` from a line or a circle in the plane of the sketch, with the sign of
-    /// its side.
-    fn side(&self, point: Vector) -> Option<f64> {
-        match &self.form {
-            Form::Line { through, along } => {
-                let from = combine(point, -1.0, *through);
-                Some(along[0].mul_add(from[1], -along[1] * from[0]))
-            }
-            Form::Ellipse { center, axes } => {
-                let radii = axes.map(length);
-                let round = (radii[0] - radii[1]).abs() <= f64::EPSILON * radii[0];
-                round.then(|| apart(point, *center) - radii[0])
-            }
-            Form::Point(_) | Form::Spline(_) => None,
-        }
     }
 }
 
@@ -477,6 +492,32 @@ mod tests {
         assert!(below.touches(&spline, false) && !below.touches(&spline, true));
         assert!(!arc(2.0).touches(&arc(3.0), true));
         assert!(!line([-5.0, 0.0], [0.0, 0.0]).touches(&spline, true));
+    }
+
+    #[test]
+    fn a_point_is_on_an_ellipse_past_its_ends_where_no_tangency_is() {
+        let axes = [[4.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+        let part = Track::ellipse([0.0; 3], axes, Some([0.0, QUARTER]));
+        let point = |u, v| Track::point([u, v, 0.0]);
+        assert!(part.meets(&point(0.0, 2.0)) && part.meets(&point(8.0_f64.sqrt(), 2.0_f64.sqrt())));
+        assert!(part.meets(&point(0.0, -2.0)) && !part.meets(&point(0.0, -1.0)));
+        assert!(circle([0.0; 2], 4.0, Some([0.0, QUARTER])).meets(&point(-4.0, 0.0)));
+        // The line is tangent to the whole ellipse at (-4, 0).
+        let upright = line([-4.0, 0.0], [-4.0, 5.0]);
+        let whole = Track::ellipse([0.0; 3], axes, None);
+        assert!(whole.touches(&upright, false) && !part.touches(&upright, false));
+        let rest = Track::ellipse([0.0; 3], axes, Some([2.0, 3.0]));
+        assert!(!part.touches(&rest, false));
+        // Along the normal at the angle pi / 4 of a slender ellipse, half the tolerance away.
+        let slender = Track::ellipse([0.0; 3], [[100.0, 0.0, 0.0], [0.0, 1.0, 0.0]], None);
+        let half = 0.5 * Tolerances::default().linear.get();
+        let on = 0.5_f64.sqrt();
+        let normal = [on / 100.0, on].map(|value| value / (on * on / 1.0e4 + on * on).sqrt());
+        let near = point(
+            100.0f64.mul_add(on, -half * normal[0]),
+            half.mul_add(-normal[1], on),
+        );
+        assert!(slender.meets(&near));
     }
 
     #[test]

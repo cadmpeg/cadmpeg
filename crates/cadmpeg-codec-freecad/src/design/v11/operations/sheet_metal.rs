@@ -35,7 +35,7 @@ use super::{
     Transform,
 };
 
-const CORNER_TOLERANCE: f64 = 1.0e-6;
+use crate::native::COINCIDENT_MM as CORNER_TOLERANCE;
 
 const PROFILE_CURVE_LIMIT: usize = 512;
 
