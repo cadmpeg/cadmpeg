@@ -1955,3 +1955,4 @@ fn dim_annot_non_uniform_circle_stays_unclaimed() {
 }
 
 mod styles_and_strokes;
+mod views;

@@ -394,7 +394,7 @@ pub(crate) fn owner(
     parameter_record_index: u32,
     companion_record_index: u32,
 ) -> DesignParameterOwner {
-    DesignParameterOwner::from_parts(DesignParameterOwnerWire {
+    DesignParameterOwner::try_from(DesignParameterOwnerWire {
         id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 104,
@@ -418,7 +418,7 @@ pub(crate) fn unscoped_owner(
     parameter_record_index: u32,
     companion_record_index: u32,
 ) -> DesignParameterOwner {
-    DesignParameterOwner::from_parts(DesignParameterOwnerWire {
+    DesignParameterOwner::try_from(DesignParameterOwnerWire {
         id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 68,

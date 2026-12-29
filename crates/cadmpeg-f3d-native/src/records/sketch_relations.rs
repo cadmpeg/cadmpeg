@@ -70,7 +70,7 @@ const SKETCH_CONSTRAINT_DEFINITIONS: [(u64, SketchConstraintKind); 20] = [
     (0x200_0000_0000, SketchConstraintKind::TextPath),
 ];
 
-pub(super) const SKETCH_CONSTRAINT_MASK: u64 = {
+const SKETCH_CONSTRAINT_MASK: u64 = {
     let mut mask = 0;
     let mut index = 0;
     while index < SKETCH_CONSTRAINT_DEFINITIONS.len() {
@@ -80,11 +80,16 @@ pub(super) const SKETCH_CONSTRAINT_MASK: u64 = {
     mask
 };
 
+/// The bits of `state` that name no known constraint.
+pub(super) fn unknown_constraint_bits(state: u64) -> u64 {
+    state & !SKETCH_CONSTRAINT_MASK
+}
+
 #[must_use]
 pub fn constraint_kinds_from_state(state: u64) -> (Vec<SketchConstraintKind>, u64) {
     (
         constraint_kinds_iter(state).collect(),
-        state & !SKETCH_CONSTRAINT_MASK,
+        unknown_constraint_bits(state),
     )
 }
 
@@ -475,42 +480,13 @@ impl Serialize for ConstraintKinds {
 
 impl Serialize for SketchRelation {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct BorrowedWire<'a> {
-            id: &'a str,
-            record_index: u32,
-            class_tag: &'a str,
-            byte_offset: u64,
-            state_offset: u32,
-            owner_reference: u32,
-            owner_entity_id: &'a str,
-            auxiliary_references: SliceColumn<'a, Located<u32, u32>, u32>,
-            auxiliary_reference_offsets: SliceColumn<'a, Located<u32, u32>, u32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            rectangular_counted_reference_count: Option<u32>,
-            members: SliceColumn<'a, SketchRelationMember, u32>,
-            resolved_members: FilteredColumn<'a, SketchRelationMember, &'a SketchRelationOperand>,
-            member_offsets: SliceColumn<'a, SketchRelationMember, u32>,
-            owner_reference_offset: u32,
-            state: u64,
-            constraint_kinds: ConstraintKinds,
-            unknown_constraint_bits: u64,
-            member_relation_ordinals: FilteredColumn<'a, SketchRelationMember, u32>,
-            entity_genesis: Option<u64>,
-            pattern: Option<&'a SketchPatternDefinition>,
-            return_members: SliceColumn<'a, SketchRelationReturnMember, u32>,
-            resolved_return_members:
-                FilteredColumn<'a, SketchRelationReturnMember, &'a SketchRelationOperand>,
-            return_member_offsets: SliceColumn<'a, SketchRelationReturnMember, u32>,
-            raw_bytes: NativeBytes<&'a [u8]>,
-        }
         let auxiliary = self.auxiliary_references.located_rows().ok_or_else(|| {
             serde::ser::Error::custom("sketch relation auxiliary_references must be located")
         })?;
         let members = &self.members.0;
         let returns = &self.return_members.0;
         let state = self.definition.state();
-        BorrowedWire {
+        SketchRelationSerdeRef {
             id: &self.id,
             record_index: self.record_index,
             class_tag: self.class_tag.as_str(),
@@ -533,7 +509,7 @@ impl Serialize for SketchRelation {
             owner_reference_offset: self.owner_reference_offset,
             state,
             constraint_kinds: ConstraintKinds(state),
-            unknown_constraint_bits: state & !SKETCH_CONSTRAINT_MASK,
+            unknown_constraint_bits: unknown_constraint_bits(state),
             member_relation_ordinals: FilteredColumn {
                 items: members,
                 value: |row| row.relation_ordinal,
@@ -823,48 +799,49 @@ fn optional_column<T>(
         .take(len))
 }
 
-/// Wire form of [`SketchRelation`] with the historical flat field set.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SketchRelationSerde {
-    id: String,
-    record_index: u32,
-    class_tag: String,
-    byte_offset: u64,
-    state_offset: u32,
-    owner_reference: u32,
-    #[serde(default)]
-    owner_entity_id: String,
-    #[serde(default)]
-    auxiliary_references: Vec<u32>,
-    #[serde(default)]
-    auxiliary_reference_offsets: Vec<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_rectangular_counted_reference_count"
-    )]
-    rectangular_counted_reference_count: Option<u32>,
-    members: Vec<u32>,
-    #[serde(default)]
-    resolved_members: Vec<SketchRelationOperand>,
-    member_offsets: Vec<u32>,
-    owner_reference_offset: u32,
-    state: u64,
-    #[serde(default)]
-    constraint_kinds: Vec<SketchConstraintKind>,
-    #[serde(default)]
-    unknown_constraint_bits: u64,
-    #[serde(default)]
-    member_relation_ordinals: Vec<u32>,
-    #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
-    entity_genesis: Option<u64>,
-    #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
-    pattern: Option<SketchPatternDefinition>,
-    return_members: Vec<u32>,
-    #[serde(default)]
-    resolved_return_members: Vec<SketchRelationOperand>,
-    return_member_offsets: Vec<u32>,
-    raw_bytes: NativeBytes<Vec<u8>>,
+crate::wire_forms::wire_forms! {
+    /// Wire form of [`SketchRelation`] with the historical flat field set.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub struct SketchRelationSerde;
+    #[derive(Serialize)]
+    struct SketchRelationSerdeRef<'a>;
+    {
+        id: String => &'a str,
+        record_index: u32,
+        class_tag: String => &'a str,
+        byte_offset: u64,
+        state_offset: u32,
+        owner_reference: u32,
+        #[serde(default)]
+        owner_entity_id: String => &'a str,
+        #[serde(default)]
+        auxiliary_references: Vec<u32> => SliceColumn<'a, Located<u32, u32>, u32>,
+        #[serde(default)]
+        auxiliary_reference_offsets: Vec<u32> => SliceColumn<'a, Located<u32, u32>, u32>,
+        #[serde(default, deserialize_with = "deserialize_rectangular_counted_reference_count", skip_serializing_if = "Option::is_none")]
+        rectangular_counted_reference_count: Option<u32>,
+        members: Vec<u32> => SliceColumn<'a, SketchRelationMember, u32>,
+        #[serde(default)]
+        resolved_members: Vec<SketchRelationOperand> => FilteredColumn<'a, SketchRelationMember, &'a SketchRelationOperand>,
+        member_offsets: Vec<u32> => SliceColumn<'a, SketchRelationMember, u32>,
+        owner_reference_offset: u32,
+        state: u64,
+        #[serde(default)]
+        constraint_kinds: Vec<SketchConstraintKind> => ConstraintKinds,
+        #[serde(default)]
+        unknown_constraint_bits: u64,
+        #[serde(default)]
+        member_relation_ordinals: Vec<u32> => FilteredColumn<'a, SketchRelationMember, u32>,
+        #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
+        entity_genesis: Option<u64>,
+        #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
+        pattern: Option<SketchPatternDefinition> => Option<&'a SketchPatternDefinition>,
+        return_members: Vec<u32> => SliceColumn<'a, SketchRelationReturnMember, u32>,
+        #[serde(default)]
+        resolved_return_members: Vec<SketchRelationOperand> => FilteredColumn<'a, SketchRelationReturnMember, &'a SketchRelationOperand>,
+        return_member_offsets: Vec<u32> => SliceColumn<'a, SketchRelationReturnMember, u32>,
+        raw_bytes: NativeBytes<Vec<u8>> => NativeBytes<&'a [u8]>,
+    }
 }
 
 impl TryFrom<SketchRelationSerde> for SketchRelation {
@@ -927,73 +904,6 @@ impl SketchRelation {
             )?,
             raw_bytes: wire.raw_bytes.into_inner(),
         })
-    }
-}
-
-#[cfg(test)]
-impl From<SketchRelation> for SketchRelationSerde {
-    fn from(relation: SketchRelation) -> Self {
-        let (constraint_kinds, unknown_constraint_bits) =
-            constraint_kinds_from_state(relation.definition.state());
-        let (auxiliary_references, auxiliary_reference_offsets) =
-            relation.auxiliary_references.into_wire();
-        Self {
-            id: relation.id,
-            record_index: relation.record_index,
-            class_tag: relation.class_tag.into(),
-            byte_offset: relation.byte_offset,
-            state_offset: relation.state_offset,
-            owner_reference: relation.owner_reference,
-            owner_entity_id: relation
-                .owner_entity_id
-                .map(|owner| owner.as_str().to_owned())
-                .unwrap_or_default(),
-            auxiliary_references,
-            auxiliary_reference_offsets,
-            rectangular_counted_reference_count: relation.rectangular_counted_reference_count,
-            members: relation
-                .members
-                .iter()
-                .map(|member| member.reference.record_index())
-                .collect(),
-            resolved_members: relation
-                .members
-                .iter()
-                .filter_map(|member| member.reference.resolved().cloned())
-                .collect(),
-            member_offsets: relation
-                .members
-                .iter()
-                .map(|member| member.offset)
-                .collect(),
-            owner_reference_offset: relation.owner_reference_offset,
-            state: relation.definition.state(),
-            constraint_kinds,
-            unknown_constraint_bits,
-            member_relation_ordinals: relation
-                .members
-                .iter()
-                .filter_map(|member| member.relation_ordinal)
-                .collect(),
-            entity_genesis: relation.entity_genesis,
-            pattern: relation.definition.pattern,
-            return_members: relation
-                .return_members
-                .iter()
-                .map(|member| member.reference.record_index())
-                .collect(),
-            resolved_return_members: relation
-                .return_members
-                .iter()
-                .filter_map(|member| member.reference.resolved().cloned())
-                .collect(),
-            return_member_offsets: relation
-                .return_members
-                .iter()
-                .map(|member| member.offset)
-                .collect(),
-            raw_bytes: (relation.raw_bytes),
-        }
     }
 }
 

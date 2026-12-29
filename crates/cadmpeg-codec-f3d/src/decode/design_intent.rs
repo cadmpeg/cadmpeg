@@ -1876,6 +1876,11 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             parameters: &prereqs.design_parameters,
         },
     )?;
+    let group_places = crate::design::decode::operands::limit_places::read(
+        scan,
+        &design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+    )?;
     let mut revolutions = crate::design::revolutions::read(
         &design.design_parameter_scopes,
         &crate::design::revolutions::Sources {
@@ -1890,6 +1895,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 types: &prereqs.design_types,
             },
             body: (geometry.faces, geometry.surfaces),
+            places: &group_places.profiles,
         },
     );
     losses.extend(
@@ -2053,11 +2059,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_construction_operand_groups,
         &design.design_profile_curve_selections,
         &design.sketch_curve_identities,
-    )?;
-    let group_places = crate::design::decode::operands::limit_places::read(
-        scan,
-        &design.design_parameter_scopes,
-        &design.design_construction_operand_groups,
     )?;
     crate::design::decode::operands::limit_places::bind_extrude_profiles(
         &mut extrusions,
@@ -2289,6 +2290,15 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_record_headers,
         &extrusions,
     )?;
+    sketchless.extend(
+        crate::design::decode::operands::sketch_profiles::unregistered_sketch_profiles(
+            scan,
+            &design.design_construction_operand_groups,
+            &design.design_profile_curve_selections,
+            &prereqs.design_entity_headers,
+            &extrusions,
+        )?,
+    );
     crate::history::extrude_target::absent_sketch::component_turn::drop_turned(
         scan,
         &mut sketchless,
