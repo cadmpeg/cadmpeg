@@ -401,12 +401,16 @@ struct FinalizeReads<'a, 's> {
 
 fn with_member_walk<R>(
     scan: &ContainerScan<'_>,
-    scope_histories: &std::collections::HashMap<String, String>,
-    history_owners: &std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    (scope_histories, history_owners): (
+        &std::collections::HashMap<String, String>,
+        &std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    ),
     source_fidelity: &cadmpeg_ir::SourceFidelity,
     tails_index: &crate::design_v11::StateTailsIndex<'_>,
-    pool: &std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
-    path: &str,
+    (pool, path): (
+        &std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
+        &str,
+    ),
     run: impl FnOnce(&crate::design_v11::Walk<'_>, &crate::design_v11::states::Tails<'_>) -> R,
 ) -> R {
     let sources = scan.history_brep_sources();
@@ -735,12 +739,10 @@ fn finalize_result(
                 |scan| {
                     with_member_walk(
                         scan,
-                        &job.scopes,
-                        &job.owners,
+                        (&job.scopes, &job.owners),
                         &source_fidelity,
                         &tails_index,
-                        &session.archive.history_pool,
-                        &job.path,
+                        (&session.archive.history_pool, &job.path),
                         |walk, tails| {
                             crate::design_v11::states::prepare_pending_projection(
                                 run_ctx,
@@ -775,12 +777,10 @@ fn finalize_result(
                 let run_with_scan = |scan: &ContainerScan<'_>| {
                     with_member_walk(
                         scan,
-                        &job.scopes,
-                        &job.owners,
+                        (&job.scopes, &job.owners),
                         &source_fidelity,
                         &tails_index,
-                        &session.archive.history_pool,
-                        &job.path,
+                        (&session.archive.history_pool, &job.path),
                         |walk, tails| {
                             crate::design_v11::states::replay_spilled_pass1(
                                 receipt,
@@ -1070,12 +1070,10 @@ fn finalize_result(
                 .with_member_history_scan(&session.scan, &job.path, workers, |scan| {
                     with_member_walk(
                         scan,
-                        &job.scopes,
-                        &job.owners,
+                        (&job.scopes, &job.owners),
                         &source_fidelity,
                         &tails_index,
-                        &session.archive.history_pool,
-                        &job.path,
+                        (&session.archive.history_pool, &job.path),
                         |walk, tails| {
                             crate::design_v11::states::add_owned_states_pending(
                                 ctx,
@@ -1145,7 +1143,7 @@ fn finalize_result(
         crate::design_v11::finish_restating(
             &records,
             &mut ir.design,
-            crate::design_v11::RestateState {
+            &mut crate::design_v11::RestateState {
                 absent_limits: &mut projected.absent_limits,
                 marks: &mut projected.marks,
                 incomplete: &mut projected.incomplete,

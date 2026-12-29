@@ -46,6 +46,9 @@ mod tests {
         let _ = ctx
             .register_slice(root, ByteRange { start: 0, end: 4 })
             .unwrap();
+        let _ = ctx
+            .register_slice(root, ByteRange { start: 4, end: 8 })
+            .unwrap();
         let child_arena = DecodeArena::new();
         let (child_ctx, child_root) =
             DecodeContext::from_root_bytes(&[0; 16], &child_arena, &policy).unwrap();

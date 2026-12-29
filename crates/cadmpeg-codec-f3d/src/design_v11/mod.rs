@@ -205,7 +205,7 @@ pub(crate) struct RestateState<'a> {
 pub(crate) fn finish_restating(
     records: &records::Records,
     design: &mut cadmpeg_ir::document::Design,
-    state: RestateState<'_>,
+    state: &mut RestateState<'_>,
     restated: Option<&Restated>,
     charge_profiles: bool,
     losses: &mut Vec<LossNote>,
@@ -1054,7 +1054,7 @@ pub(crate) fn project(
             finish_restating(
                 records,
                 &mut ir.design,
-                RestateState {
+                &mut RestateState {
                     absent_limits: &mut absent_limits,
                     marks: &mut marks,
                     incomplete: &mut incomplete,
