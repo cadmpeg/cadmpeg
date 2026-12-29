@@ -219,6 +219,7 @@ fn a_feature_operation_kind_follows_the_operation() {
     let native = FeatureOperation::Native {
         kind: crate::codec_name!("test:op"),
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };

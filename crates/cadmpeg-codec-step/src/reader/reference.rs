@@ -1,93 +1,51 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Fallible traversal of STEP entity references.
+//! Entity references in a Part 21 value. The walk lives in `parse::reference`.
 
-use cadmpeg_core::decode::{DecodeContext, DepthGuard};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use crate::parse::reference::{references_with, StepRef};
 use crate::parse::Value;
 
-struct Frame<'a, 'ctx> {
-    value: &'a Value,
-    next_child: usize,
-    _depth: DepthGuard<'ctx>,
-}
-
-pub(super) struct References<'a, 'ctx, 'arena> {
-    frames: Vec<Frame<'a, 'ctx>>,
-    root: Option<&'a Value>,
-    ctx: &'ctx DecodeContext<'arena>,
-}
-
-pub(super) fn references<'a, 'ctx, 'arena>(
+pub(super) fn references<'a, 'ctx, 'arena, 'out>(
     value: &'a Value,
     ctx: &'ctx DecodeContext<'arena>,
-) -> References<'a, 'ctx, 'arena> {
-    References {
-        frames: Vec::new(),
-        root: Some(value),
-        ctx,
-    }
+) -> impl Iterator<Item = Result<u64, CodecError>> + 'out
+where
+    'a: 'out,
+    'ctx: 'out,
+    'arena: 'out,
+{
+    entities(value, ctx, "step_reference_value_walk")
 }
 
-impl<'a> References<'a, '_, '_> {
-    fn push_frame(&mut self, value: &'a Value) -> Result<(), CodecError> {
-        let depth = self.ctx.enter_nested("step_reference_value_walk")?;
-        self.frames.push(Frame {
-            value,
-            next_child: 0,
-            _depth: depth,
-        });
-        Ok(())
-    }
-
-    fn advance(&mut self) -> Result<Option<u64>, CodecError> {
-        if let Some(root) = self.root.take() {
-            self.push_frame(root)?;
-        }
-        while let Some(frame) = self.frames.last_mut() {
-            let child = match frame.value {
-                Value::Reference(id) => {
-                    let id = *id;
-                    self.frames.pop();
-                    return Ok(Some(id));
-                }
-                Value::List(values) => {
-                    let child = values.get(frame.next_child);
-                    if child.is_some() {
-                        frame.next_child += 1;
-                    }
-                    child
-                }
-                Value::Typed(_, value) if frame.next_child == 0 => {
-                    frame.next_child = 1;
-                    Some(value.as_ref())
-                }
-                _ => None,
-            };
-            if let Some(child) = child {
-                self.push_frame(child)?;
-            } else {
-                self.frames.pop();
-            }
-        }
-        Ok(None)
-    }
+pub(super) fn entities<'a, 'ctx, 'arena, 'out>(
+    value: &'a Value,
+    ctx: &'ctx DecodeContext<'arena>,
+    operation: &'static str,
+) -> impl Iterator<Item = Result<u64, CodecError>> + 'out
+where
+    'a: 'out,
+    'ctx: 'out,
+    'arena: 'out,
+{
+    references_with(value, ctx, operation).filter_map(move |item| match item {
+        Ok(StepRef::Entity(id)) => Some(Ok(id)),
+        Ok(StepRef::External(_)) => None,
+        Err(error) => Some(Err(error)),
+    })
 }
 
-impl Iterator for References<'_, '_, '_> {
-    type Item = Result<u64, CodecError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self.advance() {
-            Ok(Some(id)) => Some(Ok(id)),
-            Ok(None) => None,
-            Err(error) => {
-                self.root = None;
-                self.frames.clear();
-                Some(Err(error))
-            }
-        }
+pub(super) fn each_entity(
+    value: &Value,
+    ctx: &DecodeContext<'_>,
+    operation: &'static str,
+    mut visit: impl FnMut(u64),
+) -> Result<(), CodecError> {
+    for id in entities(value, ctx, operation) {
+        visit(id?);
     }
+    Ok(())
 }
 
 pub(super) fn first_matching<'a>(

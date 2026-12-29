@@ -1277,21 +1277,16 @@ pub(crate) enum PlaneSupportFrameLayout {
 const EPS_PLANE_LAYOUT_NONZERO: f64 = 1.0e-6;
 const EPS_PLANE_LAYOUT_RELATIVE: f64 = 1.0e-9;
 
-fn valid_equal_scale_orthogonal_directions(first: [f64; 3], second: [f64; 3]) -> bool {
-    let first_magnitude = first.iter().map(|value| value * value).sum::<f64>().sqrt();
-    let second_magnitude = second.iter().map(|value| value * value).sum::<f64>().sqrt();
+pub(crate) fn valid_equal_scale_orthogonal_directions(first: [f64; 3], second: [f64; 3]) -> bool {
+    let first_magnitude = crate::vecmath::dot(first, first).sqrt();
+    let second_magnitude = crate::vecmath::dot(second, second).sqrt();
     let scale = first_magnitude.max(second_magnitude).max(1.0);
     first_magnitude.is_finite()
         && second_magnitude.is_finite()
         && first_magnitude > EPS_PLANE_LAYOUT_NONZERO
         && second_magnitude > EPS_PLANE_LAYOUT_NONZERO
         && (first_magnitude - second_magnitude).abs() <= EPS_PLANE_LAYOUT_RELATIVE * scale
-        && first
-            .into_iter()
-            .zip(second)
-            .map(|(first, second)| first * second)
-            .sum::<f64>()
-            .abs()
+        && crate::vecmath::dot(first, second).abs()
             <= EPS_PLANE_LAYOUT_RELATIVE * first_magnitude * second_magnitude
 }
 
@@ -1837,6 +1832,53 @@ fn decode_positional_torus_local_system_slots(
     })
 }
 
+/// Result of [`decode_shared_local_system_token`].
+pub(crate) enum SharedLocalSystemToken {
+    Matched(&'static [f64], usize),
+    /// A truncated `[0x18, 0xe5]` with fewer than three remaining slots must
+    /// refuse the whole `local_sys` prefix instead of falling through.
+    Refuse,
+    NoMatch,
+}
+
+/// Shared special-token dispatch for sequential 12-slot `local_sys` prefixes:
+/// trailing `0x18 -> 0`, `[0x18, 0xe5] -> [0, 1, 0]`, `0x18` before
+/// `0x10 | 0xe4 | 0xe6` (or `0xe7` in named bodies) or a valid coordinate
+/// opener -> `0`, and `0x10 -> 0`.
+pub(crate) fn decode_shared_local_system_token(
+    body: &[u8],
+    cursor: usize,
+    allow_inherited_lookahead: bool,
+    allow_trailing_zero: bool,
+    remaining_slots: usize,
+    next_is_valid_coordinate: impl FnOnce() -> bool,
+) -> SharedLocalSystemToken {
+    let Some(&head) = body.get(cursor) else {
+        return SharedLocalSystemToken::NoMatch;
+    };
+    if allow_trailing_zero && head == 0x18 && cursor + 1 == body.len() {
+        return SharedLocalSystemToken::Matched(&[0.0], cursor + 1);
+    }
+    if body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5]) {
+        return if remaining_slots >= 3 {
+            SharedLocalSystemToken::Matched(&[0.0, 1.0, 0.0], cursor + 2)
+        } else {
+            SharedLocalSystemToken::Refuse
+        };
+    }
+    if head == 0x18
+        && (body.get(cursor + 1).is_some_and(|byte| {
+            matches!(byte, 0x10 | 0xe4 | 0xe6) || (allow_inherited_lookahead && *byte == 0xe7)
+        }) || next_is_valid_coordinate())
+    {
+        return SharedLocalSystemToken::Matched(&[0.0], cursor + 1);
+    }
+    if head == 0x10 {
+        return SharedLocalSystemToken::Matched(&[0.0], cursor + 1);
+    }
+    SharedLocalSystemToken::NoMatch
+}
+
 fn decode_local_system_slot_prefix(
     body: &[u8],
     cache: &ScalarCache,
@@ -1872,71 +1914,57 @@ fn decode_local_system_slot_prefix(
     let mut cursor = 0;
     let mut saw_zero_slot_prefix = false;
     while cursor < body.len() && count < values.len() {
-        if body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5]) {
-            if matches!(variant, LocalSystemVariant::Feature) && count == 4 {
-                values
-                    .get_mut(count..count + 5)?
-                    .copy_from_slice(&[0.0, 0.0, 1.0, 0.0, 0.0]);
-                count += 5;
-            } else {
-                values
-                    .get_mut(count..count + 3)?
-                    .copy_from_slice(&[0.0, 1.0, 0.0]);
-                count += 3;
-            }
+        if matches!(variant, LocalSystemVariant::Feature)
+            && count == 4
+            && body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5])
+        {
+            values
+                .get_mut(count..count + 5)?
+                .copy_from_slice(&[0.0, 0.0, 1.0, 0.0, 0.0]);
+            count += 5;
             cursor += 2;
             continue;
         }
-        if body.get(cursor) == Some(&0x18)
-            && body
-                .get(cursor + 1)
-                .is_some_and(|byte| matches!(byte, 0x10 | 0xe4 | 0xe6))
-        {
-            saw_zero_slot_prefix = true;
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
-        }
-        if matches!(variant, LocalSystemVariant::PlaneSupport)
-            && body.get(cursor) == Some(&0x18)
-            && count < 11
-            && (decode_plane_support_coordinate(body, cursor + 1, count + 1, cache).is_some()
-                || surface_row_tiny_literal(body, cursor + 1).is_some())
-        {
-            saw_zero_slot_prefix = true;
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
-        }
-        if matches!(variant, LocalSystemVariant::PositionalCylinder)
-            && body.get(cursor) == Some(&0x18)
-            && count < 11
-            && decode_positional_cylinder_support_coordinate(body, cursor + 1, count + 1, cache)
-                .is_some()
-        {
-            saw_zero_slot_prefix = true;
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
-        }
-        if body.get(cursor) == Some(&0x10) {
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
-        }
-        if !matches!(variant, LocalSystemVariant::Explicit)
-            && body.get(cursor) == Some(&0x18)
-            && cursor + 1 == body.len()
-        {
-            saw_zero_slot_prefix = true;
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
+        match decode_shared_local_system_token(
+            body,
+            cursor,
+            false,
+            !matches!(variant, LocalSystemVariant::Explicit),
+            values.len() - count,
+            || {
+                count < 11
+                    && match variant {
+                        LocalSystemVariant::PlaneSupport => {
+                            decode_plane_support_coordinate(body, cursor + 1, count + 1, cache)
+                                .is_some()
+                                || surface_row_tiny_literal(body, cursor + 1).is_some()
+                        }
+                        LocalSystemVariant::PositionalCylinder => {
+                            decode_positional_cylinder_support_coordinate(
+                                body,
+                                cursor + 1,
+                                count + 1,
+                                cache,
+                            )
+                            .is_some()
+                        }
+                        _ => false,
+                    }
+            },
+        ) {
+            SharedLocalSystemToken::Matched(token_values, next) => {
+                if body[cursor] == 0x18 && token_values.len() == 1 {
+                    saw_zero_slot_prefix = true;
+                }
+                values
+                    .get_mut(count..count + token_values.len())?
+                    .copy_from_slice(token_values);
+                count += token_values.len();
+                cursor = next;
+                continue;
+            }
+            SharedLocalSystemToken::Refuse => return None,
+            SharedLocalSystemToken::NoMatch => {}
         }
         let row = decode_in_row_lane(body, cursor, cache);
         let (value, next) = match (variant, count) {

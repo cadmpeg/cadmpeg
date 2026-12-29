@@ -65,6 +65,35 @@ fn parser_enforces_the_part21_header_contract() {
     }
 }
 
+fn header_with_timestamp(timestamp: &str) -> String {
+    format!(
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('name','{timestamp}',('author'),('organization'),'preprocessor','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;"
+    )
+}
+
+fn timestamp_diagnostic(timestamp: &str) -> bool {
+    let (_, diagnostics) = crate::test_support::with_service_context(
+        header_with_timestamp(timestamp).as_bytes(),
+        crate::parse::parse_inner,
+    )
+    .expect("header parses");
+    diagnostics.iter().any(|diagnostic| {
+        diagnostic.kind == crate::parse::ParseDiagnosticKind::HeaderMetadataNoncanonical
+            && diagnostic.message.contains("timestamp")
+    })
+}
+
+#[test]
+fn hour_24_is_only_midnight_and_second_60_is_not_a_second() {
+    assert!(!timestamp_diagnostic("2026-02-28T24:00:00"));
+    assert!(!timestamp_diagnostic("2026-02-28T24:00:00.000"));
+    assert!(!timestamp_diagnostic("2026-02-28T23:59:59.5"));
+    assert!(timestamp_diagnostic("2026-02-28T24:00:00.5"));
+    assert!(timestamp_diagnostic("2026-02-28T24:00:00.0001"));
+    assert!(timestamp_diagnostic("2026-02-28T12:00:60"));
+    assert!(timestamp_diagnostic("2026-02-28T23:59:60"));
+}
+
 #[test]
 fn parser_validates_header_string_bounds_timestamps_and_schema_identifiers() {
     fn source(file_name: &str, schema: &str, extra: &str) -> String {

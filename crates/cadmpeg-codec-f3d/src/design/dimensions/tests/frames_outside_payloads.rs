@@ -226,6 +226,7 @@ fn frame(record: u32, member: u32, held: bool, bytes: Vec<u8>) -> DesignDimensio
             sketch: SKETCH_ENTITY,
             member,
         },
+        &[member],
         bytes,
     );
     frame.id = format!("{STREAM}:design-dimension-annotation-frame#{record}");
@@ -351,6 +352,7 @@ fn two_frames_outside_the_payloads_that_state_one_parameter_give_no_relation() {
             sketch: SKETCH_ENTITY,
             member: 102,
         },
+        &[102],
         annotation(0, 0.25),
     );
     other.companion_record_index = None;
@@ -393,8 +395,7 @@ fn a_driven_frame_outside_the_payloads_states_its_measured_value() {
     }
 }
 
-/// DR-1285: the decoder states no planar dimension of a sketch that also gives
-/// a spatial sketch.
+/// DR-1285: a frame outside the payloads states no relation of a spatial sketch.
 #[test]
 fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
     let document = Diameters::new(&[(20, 5.0)], &[(101, 5.0)]);
