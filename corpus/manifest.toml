@@ -160,6 +160,18 @@ sha256 = "8dbe922b2c901a682ff5cedba6e55bc336ee55d24eb9a11a4a31bd610aa0a380"
 notes = "Deterministic pads and pockets that end at an offset from a datum or origin plane: along and against its normal, shortened, reversed, on the second side, and at a tilted plane."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/link_arrays.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4 revision 20260928"
+generator = "freecad_fcstd/author_link_array_fixture.py"
+license = "CC0-1.0"
+sha256 = "ef7f7559d289decd5b24816f00a7ef4fc814208cf33ae585a1640d38b4135e66"
+notes = "Deterministic scaled link arrays with list and object elements, one of them hidden, links to those arrays that do and do not follow them, and links to one face and one solid."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/product_assembly.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"

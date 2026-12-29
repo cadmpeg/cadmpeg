@@ -212,6 +212,7 @@ fn resolve_disjoint(
     let parameters = datum_faces::evaluated(&design.parameters);
     let tasks = requests.iter().zip(metas).zip(owned).collect();
     let workers = cadmpeg_core::parallelism::available_helpers() + 1;
+    let single_scope = requests.len() == 1;
     let walks = Schedule::at_once(workers).map_owned(tasks, |((request, meta), owned)| {
         let mut walked = Walked::default();
         let states = meta.zip(document.base.as_ref()).and_then(|(meta, base)| {
@@ -237,7 +238,7 @@ fn resolve_disjoint(
             (evaluations, &parameters),
             &mut walked.losses,
         );
-        walk.walk(owned, &mut walked)?;
+        walk.walk(owned, single_scope, &mut walked)?;
         Ok((walked, derives.then_some((walk.states, walk.prefix))))
     });
 
@@ -414,6 +415,7 @@ struct DocumentTables<'a> {
 type OwnedFeature<'a> = (&'a mut cadmpeg_ir::design::feature::Feature, &'a str, u32);
 
 const SHARED_WALK_FEATURES: usize = 32;
+const SINGLE_SCOPE_WALK_FEATURES: usize = 16;
 
 struct ScopeWalk<'a, 'b> {
     document: &'b DocumentTables<'a>,
@@ -485,12 +487,19 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
     fn walk(
         &self,
         mut owned: Vec<OwnedFeature<'_>>,
+        single_scope: bool,
         walked: &mut Walked,
     ) -> Result<(), CodecError> {
-        let workers = if owned.len() < SHARED_WALK_FEATURES {
+        let min_features = if single_scope {
+            SINGLE_SCOPE_WALK_FEATURES
+        } else {
+            SHARED_WALK_FEATURES
+        };
+        let available = cadmpeg_core::parallelism::available_helpers() + 1;
+        let workers = if owned.len() < min_features || available <= 1 {
             1
         } else {
-            cadmpeg_core::parallelism::available_helpers() + 1
+            available
         };
         let chunk_len = owned.len().div_ceil(workers).max(1);
         let chunks =
