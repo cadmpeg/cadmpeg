@@ -475,10 +475,35 @@ pub(super) struct FeatureInputBlock {
 
 pub(super) struct OperationStores<'a>(BTreeMap<&'a str, OperationStore<'a>>);
 
-#[derive(Clone, Copy)]
-enum OperationStore<'a> {
-    Unique { store: &'a str, section: u32 },
-    Ambiguous,
+#[derive(Clone, Copy, Default)]
+enum Unique<T> {
+    #[default]
+    None,
+    One(T),
+    Many,
+}
+
+impl<T: Copy + Eq> Unique<T> {
+    fn push(&mut self, value: T) {
+        *self = match *self {
+            Self::None => Self::One(value),
+            Self::One(existing) if existing == value => Self::One(existing),
+            Self::One(_) | Self::Many => Self::Many,
+        };
+    }
+
+    fn one(self) -> Option<T> {
+        match self {
+            Self::One(value) => Some(value),
+            Self::None | Self::Many => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct OperationStore<'a> {
+    store: Unique<&'a str>,
+    section: Unique<u32>,
 }
 
 impl<'a> OperationStores<'a> {
@@ -490,26 +515,15 @@ impl<'a> OperationStores<'a> {
             .iter()
             .map(|block| (block.id.as_str(), block.section_ordinal))
             .collect::<BTreeMap<_, _>>();
-        let mut stores = BTreeMap::new();
+        let mut stores = BTreeMap::<&'a str, OperationStore<'a>>::new();
         for input in inputs {
-            let Some(&section) = sections.get(input.data_block.as_str()) else {
-                continue;
-            };
-            let Some(candidate) = crate::container::OffsetBlockId::store(&input.data_block) else {
-                continue;
-            };
-            stores
-                .entry(input.operation_label.as_str())
-                .and_modify(|existing| match *existing {
-                    OperationStore::Unique { store, .. } if store == candidate => {}
-                    OperationStore::Unique { .. } | OperationStore::Ambiguous => {
-                        *existing = OperationStore::Ambiguous;
-                    }
-                })
-                .or_insert(OperationStore::Unique {
-                    store: candidate,
-                    section,
-                });
+            let entry = stores.entry(input.operation_label.as_str()).or_default();
+            if let Some(store) = crate::container::OffsetBlockId::store(&input.data_block) {
+                entry.store.push(store);
+            }
+            if let Some(&section) = sections.get(input.data_block.as_str()) {
+                entry.section.push(section);
+            }
         }
         Self(stores)
     }
@@ -518,18 +532,18 @@ impl<'a> OperationStores<'a> {
         self.0.contains_key(operation)
     }
 
+    fn has_section_inputs(&self, operation: &str) -> bool {
+        self.0
+            .get(operation)
+            .is_some_and(|entry| !matches!(entry.section, Unique::None))
+    }
+
     fn unique(&self, operation: &str) -> Option<&'a str> {
-        match self.0.get(operation)? {
-            OperationStore::Unique { store, .. } => Some(store),
-            OperationStore::Ambiguous => None,
-        }
+        self.0.get(operation)?.store.one()
     }
 
     fn unique_section(&self, operation: &str) -> Option<u32> {
-        match self.0.get(operation)? {
-            OperationStore::Unique { section, .. } => Some(*section),
-            OperationStore::Ambiguous => None,
-        }
+        self.0.get(operation)?.section.one()
     }
 }
 
@@ -4944,7 +4958,8 @@ pub(super) fn segment_body_references<'a>(
         .filter(|(_, reference)| {
             bridged_segment_references.contains(reference.id.as_str())
                 || (!offset_store_references.contains(reference.id.as_str())
-                    && !offset_store_operations.has_inputs(reference.operation_label.as_str()))
+                    && !offset_store_operations
+                        .has_section_inputs(reference.operation_label.as_str()))
         })
         .collect()
 }
@@ -5027,7 +5042,7 @@ pub(super) fn feature_body_segment_uses(
             continue;
         }
         let offset_store_use = offset_store_uses.get(reference.id.as_str());
-        if offset_store_operations.has_inputs(reference.operation_label.as_str())
+        if offset_store_operations.has_section_inputs(reference.operation_label.as_str())
             && offset_store_use.is_none()
         {
             continue;

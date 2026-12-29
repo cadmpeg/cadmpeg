@@ -513,8 +513,13 @@ fn attach_records(
         )));
     }
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
+    let has_material_textures = scan.container.entries.iter().any(|entry| {
+        entry
+            .name
+            .starts_with(crate::native::om::material_texture::TEXTURE_PREFIX)
+    });
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    if model.is_empty() && !has_object_sections {
+    if model.is_empty() && !has_object_sections && !has_material_textures {
         return Ok(History::default());
     }
     attach_rm_appearances(
