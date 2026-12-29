@@ -18,6 +18,7 @@ impl ScalarTriple {
         Some(Self { origin, atoms })
     }
 
+    #[cfg(test)]
     pub(crate) fn atoms(&self) -> &[PayloadScalarAtom; 3] {
         &self.atoms
     }

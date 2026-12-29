@@ -1910,6 +1910,7 @@ struct FeatureConstructionMember {
 }
 
 impl FeatureConstructionMember {
+    #[cfg(test)]
     fn unzip_wire(members: Vec<Self>) -> (Vec<String>, Vec<String>) {
         members
             .into_iter()
@@ -5693,7 +5694,7 @@ pub(super) fn feature_datum_plane_payloads(
     Ok(output)
 }
 
-pub(super) fn build_construction_payloads<S, B, C, R>(
+fn build_construction_payloads<S, B, C, R>(
     container: &Container,
     sources: &[S],
     id_replace: (&str, &str),
@@ -5720,7 +5721,7 @@ where
     Ok(output)
 }
 
-pub(super) fn single_store_payload_content<'a, C>(
+fn single_store_payload_content<'a, C>(
     operation_label: &'a str,
     maybe_blocks: impl IntoIterator<Item = Option<&'a str>>,
     blocks: &OffsetDataBlocks<'_>,
@@ -5874,7 +5875,7 @@ pub(super) fn collect_operation_lanes<Raw, Out>(
     )
 }
 
-pub(super) fn collect_resolved_feature_references<E, R>(
+fn collect_resolved_feature_references<E, R>(
     container: &Container,
     id_kind: &'static str,
     ordinal_err: &'static str,
@@ -6010,7 +6011,7 @@ impl PayloadBlocks for surface_allocation::FeatureSurfaceConstructionPayload {
     }
 }
 
-pub(super) fn construction_payload_children<P, S, R>(
+fn construction_payload_children<P, S, R>(
     container: &Container,
     payloads: &[P],
     id_suffix: &'static str,
@@ -6079,7 +6080,7 @@ where
     )
 }
 
-pub(super) fn construction_printable_strings<P, R>(
+fn construction_printable_strings<P, R>(
     container: &Container,
     payloads: &[P],
     mut build: impl FnMut(&P, PayloadString, cadmpeg_core::printable::PrintableString<String>) -> R,
@@ -6141,7 +6142,7 @@ where
     )
 }
 
-pub(super) fn construction_payload_scalar_lanes<P, S, R>(
+fn construction_payload_scalar_lanes<P, S, R>(
     container: &Container,
     payloads: &[P],
     id_suffix: &'static str,
