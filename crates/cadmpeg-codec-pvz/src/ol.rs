@@ -17,7 +17,7 @@ use crate::layout::{ol_directory_entry as entry, ol_header, ol_preamble_block as
 use crate::loss::{LossTally, PvzLossCode};
 use crate::read::{at, record};
 pub(crate) use attributes::{Appearance, AppearanceTable};
-pub(crate) use surface::Mesh;
+pub(crate) use surface::{Mesh, SurfaceScopeSummary};
 
 const SIGNATURE_LEN: usize = 10;
 const DIRECTORY_COUNT_LEN: u64 = 4;
@@ -354,6 +354,7 @@ pub(crate) struct UnreadReference {
 pub(crate) struct MemberResidue {
     pub(crate) attribute_records: StreamTally,
     pub(crate) surface_records: StreamTally,
+    pub(crate) surface_scope: SurfaceScopeSummary,
     pub(crate) edge_records: StreamTally,
     pub(crate) appearance_orphan_values: usize,
     pub(crate) appearance_redefinitions: usize,
@@ -372,6 +373,7 @@ impl MemberResidue {
     fn merge(&mut self, other: &Self) {
         self.attribute_records.absorb(&other.attribute_records);
         self.surface_records.absorb(&other.surface_records);
+        self.surface_scope.absorb(&other.surface_scope);
         self.edge_records.absorb(&other.edge_records);
         self.appearance_orphan_values += other.appearance_orphan_values;
         self.appearance_redefinitions += other.appearance_redefinitions;
@@ -465,9 +467,14 @@ impl PackageResidue {
             )));
         }
         if !total.surface_records.is_empty() {
+            let scope_note = if total.surface_scope.is_empty() {
+                String::new()
+            } else {
+                format!("; {}", total.surface_scope.describe())
+            };
             losses.push(PvzLossCode::TessellationRecordsUndecoded.note(format!(
                 "surface-tessellation records outside the patch, vertex, and triangle records \
-                 were not transferred: {} (PVZ-15)",
+                 were not transferred: {} (PVZ-15){scope_note}",
                 total.surface_records.describe()
             )));
         }

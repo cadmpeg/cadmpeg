@@ -2,7 +2,7 @@
 //! Component-path carriers of any length
 //! ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
 
-use super::identity::DesignAffineTransform;
+use super::identity::{DesignAffineTransform, EPS_PLACEMENT_RIGID};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(
@@ -10,8 +10,6 @@ cadmpeg_core::named_optional_field!(
     ComponentPathTransform,
     "transform"
 );
-
-const EPS_PATH_ORTHONORMAL: f64 = 1.0e-8;
 
 /// A finite affine matrix with an orthonormal linear block. The determinant
 /// is `1` or `-1`; `-1` is a mirrored placement.
@@ -33,7 +31,7 @@ impl TryFrom<[[f64; 4]; 4]> for ComponentPathTransform {
                 rows,
                 |transform| {
                     transform.orientation().is_some()
-                        && transform.rigid_deviation() <= EPS_PATH_ORTHONORMAL
+                        && transform.rigid_deviation() <= EPS_PLACEMENT_RIGID
                 },
                 "transform must be a finite orthonormal affine matrix",
             )?
