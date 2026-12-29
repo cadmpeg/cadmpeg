@@ -1513,17 +1513,18 @@ fn degree_1_spine_with_valid_contacts_skips_recentering() {
         )
         .unwrap(),
     ));
-    let frame_work = |ir: &CadIr| {
+    const LIMIT: usize = 1 << 20;
+    let frame_work = |ir: &cadmpeg_ir::document::CadIr| {
         crate::test_support::with_decode_context(|ctx| {
             let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-            let budget = GeometryWorkBudget::from_context(ctx, 1 << 20);
+            let budget = GeometryWorkBudget::from_context(ctx, LIMIT);
             let mut seeds = Default::default();
             let frame = blend_section_frame_with_index_and_budget_and_options(
                 &index, &surface, 5.0, 0, true, &mut seeds, &budget,
             )
             .unwrap()
             .expect("valid contacts yield a section frame");
-            (frame, budget.consumed())
+            (frame, LIMIT - budget.remaining())
         })
     };
     let (line_frame, line_work) = frame_work(&line_ir);
