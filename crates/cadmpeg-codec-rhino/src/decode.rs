@@ -2640,24 +2640,6 @@ impl<'a> DecodeContext<'a> {
             .push(format_args!("{class}: {message}"));
     }
 
-    fn charge_entities(
-        &mut self,
-        source_order: usize,
-        amount: usize,
-    ) -> Result<bool, cadmpeg_core::CodecError> {
-        let mut budget = self.expansion_budget;
-        if self.instance_selection.is_some() && !budget.entities(amount) {
-            self.scan_warning(source_order, format_args!("{ENTITY_BUDGET_EXCEEDED}"));
-            self.note_entity_cap();
-            return Ok(false);
-        }
-        self.expand
-            .ctx()
-            .charge_entities(u64_from_index(amount), "rhino_instance_entities")?;
-        self.expansion_budget = budget;
-        Ok(true)
-    }
-
     fn note_entity_cap(&mut self) {
         if let (Some(undo), Some(selected)) = (&mut self.expansion_undo, &self.instance_selection) {
             undo.capped.insert(selected.source_order);
@@ -3105,29 +3087,6 @@ impl<'a> DecodeContext<'a> {
         self.append_links(source_order, &links)?;
         self.geometry_transferred = true;
         Ok(true)
-    }
-
-    fn annotate_point_topology(
-        &mut self,
-        point: &cadmpeg_ir::ids::PointId,
-        vertex: &cadmpeg_ir::ids::VertexId,
-        ids: &WireBodyIds,
-        scaled: bool,
-    ) {
-        let point_exactness = if scaled {
-            Exactness::Derived
-        } else {
-            Exactness::ByteExact
-        };
-        set_exactness(&mut self.annotations, point, point_exactness);
-        for id in [
-            cadmpeg_ir::annotations::AnnotationKey::from(vertex),
-            cadmpeg_ir::annotations::AnnotationKey::from(&ids.shell),
-            cadmpeg_ir::annotations::AnnotationKey::from(&ids.region),
-            cadmpeg_ir::annotations::AnnotationKey::from(&ids.body),
-        ] {
-            set_exactness(&mut self.annotations, id, Exactness::Derived);
-        }
     }
 
     fn commit_mesh(

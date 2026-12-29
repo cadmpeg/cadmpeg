@@ -87,7 +87,7 @@ pub(super) fn ring_band(
 
 /// Extends the `v` hull of a sphere face bounded by one latitude loop (with no
 /// pole trim) to the enclosed pole (`+pi/2` or `-pi/2`).
-pub(super) fn sphere_cap_hull(
+pub(in crate::writer) fn sphere_cap_hull(
     surface: &SurfaceGeometry,
     sense: Sense,
     pcurves: &[(String, Option<CoedgePcurve>)],

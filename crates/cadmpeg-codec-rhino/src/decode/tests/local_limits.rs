@@ -167,16 +167,18 @@ fn mesh_commit_rejects_candidate_with_invalid_body_owner() {
             None,
         )
         .expect("mesh");
+        let mut tessellation = Tessellation::new(
+            TessellationId::mint("rhino:object:tessellation#bad").expect("id"),
+            mesh,
+            Vec::new(),
+        )
+        .expect("tessellation");
+        tessellation.of = Meshed::Body {
+            body: missing,
+            faces: Vec::new(),
+        };
         let decoded = crate::mesh::DecodedMesh {
-            tessellation: Tessellation::new(
-                TessellationId::mint("rhino:object:tessellation#bad").expect("id"),
-                mesh,
-                Meshed::Body {
-                    body: missing,
-                    faces: Vec::new(),
-                },
-            )
-            .expect("tessellation"),
+            tessellation,
             warnings: crate::loss::Diagnostics::new(),
             losses: Vec::new(),
             scaled: false,
