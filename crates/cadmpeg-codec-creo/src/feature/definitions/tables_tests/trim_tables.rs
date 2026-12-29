@@ -524,7 +524,7 @@ fn trim_entry_field_and_segment_slots_accept_c0_to_ff_nulls() {
 
     // Trailing structural tokens after e3 that end in 0 must not count as a row.
     let mut with_structural = payload.to_vec();
-    with_structural.extend_from_slice(b"\xe3\xf4\x04\xf7\x42\xf6\x00");
+    with_structural.extend_from_slice(b"\xe3\xf4\x04\xf7\x42\xf6\x00\xe3\x01\xf7\x02\x03\xf6\x00");
     let table =
         crate::feature::definitions::trim_entity_table(&with_structural, 0, with_structural.len())
             .expect("trim entity table with trailing structural bytes");

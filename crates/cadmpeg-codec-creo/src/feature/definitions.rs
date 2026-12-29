@@ -2702,10 +2702,14 @@ fn named_trim_entity_row(payload: &[u8], start: usize, end: usize) -> Option<Fea
 
 fn trim_entry_field(payload: &[u8], offset: usize, end: usize) -> Option<usize> {
     let &head = payload.get(offset)?;
-    let next = if head >= 0xc0 {
+    let is_structural = matches!(
+        head,
+        0xe0 | 0xe2 | 0xe3 | 0xf0..=0xf5 | 0xf7 | 0xf8 | 0xf9 | 0xfb
+    );
+    let next = if head >= 0xc0 && !is_structural {
         offset + 1
     } else {
-        psb::compact_int(payload, offset)?.1
+        psb::nullable_compact_int(payload, offset)?.1
     };
     (next <= end).then_some(next)
 }
