@@ -494,15 +494,13 @@ fn point_on_curve_constraint_matches_nurbs_interior() {
         token.clone(),
         1,
     );
-    let features = crate::feature::FeatureInventory {
-        properties: vec![
-            work_point(&token, 10, [0.0, 0.0, 0.0]),
-            work_point(&token, 11, [2.0, 0.0, 0.0]),
-            // Midpoint at t = 0.5 for quadratic Bezier (0,0,0), (1,2,0), (2,0,0) is (1,1,0).
-            work_point(&token, 12, [1.0, 1.0, 0.0]),
-        ],
-        ..crate::feature::FeatureInventory::default()
-    };
+    let mut features = crate::feature::FeatureInventory::default();
+    features.properties = vec![
+        work_point(&token, 10, [0.0, 0.0, 0.0]),
+        work_point(&token, 11, [2.0, 0.0, 0.0]),
+        // Midpoint at t = 0.5 for quadratic Bezier (0,0,0), (1,2,0), (2,0,0) is (1,1,0).
+        work_point(&token, 12, [1.0, 1.0, 0.0]),
+    ];
     let spatial = Inventory {
         records: vec![record.clone()],
         splines: vec![spline],

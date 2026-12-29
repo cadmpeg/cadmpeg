@@ -133,12 +133,10 @@ fn project_patterns_over(
         .expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
-    let inventory = crate::feature::FeatureInventory {
-        features: records.to_vec(),
-        pattern_features: patterns.to_vec(),
-        properties: properties.to_vec(),
-        ..crate::feature::FeatureInventory::default()
-    };
+    let mut inventory = crate::feature::FeatureInventory::default();
+    inventory.features = records.to_vec();
+    inventory.pattern_features = patterns.to_vec();
+    inventory.properties = properties.to_vec();
     let index = super::super::FinishIndex::new(
         &inventory,
         parameters,
