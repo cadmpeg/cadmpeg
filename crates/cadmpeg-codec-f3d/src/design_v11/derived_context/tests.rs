@@ -479,10 +479,10 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
             matches!(
                 &feature.definition.operation,
                 FeatureOperation::Stored {
-                    bodies: None,
+                    bodies: Some(bodies),
                     origin: StoredOrigin::Linked(_),
                     ..
-                }
+                } if bodies.is_empty()
             )
         })
         .map(|feature| feature.id.clone())
@@ -504,7 +504,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
             let assumed = linked(&contexts[0], &[]).assumed;
             [
                 F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                    "feature {feature}: the design operation does not state the source bodies (the derive record names none for the feature), the frame of the derived bodies, the associativity of the link."
+                    "feature {feature}: the design operation does not state the source bodies (the derive record names none for the feature), the associativity of the link."
                 )),
                 F3dLossCode::FeatureDerivedSourceAssumed
                     .note(format!("feature {feature}: {assumed}.")),
@@ -512,6 +512,37 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         })
         .collect::<Vec<_>>();
     assert_eq!(losses, expected);
+}
+
+#[test]
+fn the_item_of_an_external_derive_of_components_states_no_body_list() {
+    let mut projected = Projected::default();
+    let item = feature(40, native());
+    projected
+        .items
+        .insert(item.id.clone(), (STREAM.to_owned(), 40));
+    projected.features.push(item);
+    let mut documents = BTreeMap::from([(String::new(), projected)]);
+    let (mut marks, mut incomplete, mut losses) = (Vec::new(), BTreeSet::new(), Vec::new());
+    link_items(
+        &mut documents,
+        &index(&[component_context(40)]),
+        &[],
+        (&mut marks, &mut incomplete),
+        &mut losses,
+    );
+    assert!(matches!(
+        &documents[""].features[0].definition.operation,
+        FeatureOperation::Stored {
+            bodies: None,
+            origin: StoredOrigin::Linked(_),
+            ..
+        }
+    ));
+    assert!(losses.iter().any(|loss| {
+        loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind()
+            && loss.message.contains("the frame of the derived bodies")
+    }));
 }
 
 /// A design with one feature for each of `contexts`, linked to its source.

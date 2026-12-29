@@ -65,13 +65,14 @@ fn the_item_of_a_derive_without_a_scope_links_its_source_and_stays_incomplete() 
         panic!("one feature: {:#?}", ir.design.features);
     };
     let FeatureOperation::Stored {
-        bodies: None,
+        bodies: Some(bodies),
         origin: StoredOrigin::Linked(link),
         ..
     } = &feature.definition.operation
     else {
         panic!("a link: {feature:#?}");
     };
+    assert!(bodies.is_empty(), "{bodies:?}");
     let source = &link.document.as_ref().expect("a document").definition;
     let definition = ir
         .model
