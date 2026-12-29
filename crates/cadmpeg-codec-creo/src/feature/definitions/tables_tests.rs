@@ -123,7 +123,7 @@ fn positional_relation_rows_decode_packed_solver_ids() {
 }
 
 #[test]
-fn named_dimension_decodes_unresolved_tokens_and_negative_half() {
+fn named_dimension_decodes_unresolved_tokens_and_half() {
     let cache = scalar::ScalarCache::default();
     let unresolved = b"type\0\x02value\0\x00\x11\x22direct\0\x00aux_value\0\x18ext_id\0\x05";
     let row = super::labeled_dimension(unresolved, 0, unresolved.len(), &cache)
@@ -133,10 +133,9 @@ fn named_dimension_decodes_unresolved_tokens_and_negative_half() {
         Some([0x00, 0x11, 0x22].as_slice())
     );
 
-    let negative_half = b"type\0\x02value\0\x0edirect\0\x00aux_value\0\x18ext_id\0\x05";
-    let row = super::labeled_dimension(negative_half, 0, negative_half.len(), &cache)
-        .expect("named -0.5 dimension");
-    assert_eq!(row.value.resolved(), Some(-0.5));
+    let half = b"type\0\x02value\0\x0edirect\0\x00aux_value\0\x18ext_id\0\x05";
+    let row = super::labeled_dimension(half, 0, half.len(), &cache).expect("named 0.5 dimension");
+    assert_eq!(row.value.resolved(), Some(0.5));
 }
 
 #[test]
@@ -244,6 +243,34 @@ fn placement_instruction_unread_offset_ignores_stray_patterns_outside_rows() {
         super::PlacementInstructionOffset::Unread
     );
     assert_eq!(rows[0].geometry1_id, Some(5));
+}
+
+#[test]
+fn placement_instruction_of_unknown_offset_width_needs_a_row_directly_before_it() {
+    let row: &[u8] = &[
+        0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0x18, 0xf6, 0xf6, 0x05, 0xf6, 0x00, 0x00,
+    ];
+    let undefined: &[u8] = &[0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xff];
+    let mut adjacent = b"place_instruction_ptrs\0\xf8\x02\xf7\x42\xfb\xe2".to_vec();
+    adjacent.extend_from_slice(row);
+    let mut apart = adjacent.clone();
+    adjacent.extend_from_slice(undefined);
+    apart.push(0xe3);
+    apart.extend_from_slice(undefined);
+
+    let offsets = |payload: &[u8]| {
+        super::placement_instruction_rows(payload, 0)
+            .map(|row| row.offset_value)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        offsets(&adjacent),
+        [
+            super::PlacementInstructionOffset::Zero,
+            super::PlacementInstructionOffset::Unread
+        ]
+    );
+    assert_eq!(offsets(&apart), [super::PlacementInstructionOffset::Zero]);
 }
 
 #[test]

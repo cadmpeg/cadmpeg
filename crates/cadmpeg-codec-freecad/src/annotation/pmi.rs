@@ -118,7 +118,7 @@ pub(crate) fn transfer(
     let pixel_leaders = pixel_leaders(sources.gui);
     let program = sources
         .program_version
-        .and_then(crate::design::freecad_program_version);
+        .and_then(crate::native::freecad_program_version);
     let since_1_0 = program.is_some_and(|program| program >= (1, 0));
     let em_heights = program.is_some_and(|program| program < (0, 21));
     let mut turned = HashSet::new();
