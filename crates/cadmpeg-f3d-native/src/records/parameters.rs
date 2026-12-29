@@ -480,49 +480,8 @@ impl DesignParameter {
 
 impl Serialize for DesignParameter {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            byte_offset: u64,
-            class_tag: &'a str,
-            record_index: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            family_discriminator: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            family_discriminator_offset: Option<u64>,
-            source_ordinal: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            owner_record_index: Option<u32>,
-            expression: &'a str,
-            expression_offset: u64,
-            source_kind: &'a str,
-            source_kind_offset: u64,
-            kind: DesignParameterKind,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            unit: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            unit_offset: Option<u64>,
-            name: &'a str,
-            name_offset: u64,
-            evaluated_value: f64,
-            evaluated_value_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            comment: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            comment_offset: Option<u64>,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            driven: bool,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            favorite: bool,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            detached: bool,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            text_value: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            text_value_offset: Option<u64>,
-        }
         let family_discriminator = self.family_discriminator();
-        WireRef {
+        DesignParameterSerdeRef {
             id: &self.id,
             byte_offset: self.byte_offset,
             class_tag: self.class_tag.as_str(),
@@ -554,82 +513,51 @@ impl Serialize for DesignParameter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignParameterSerde {
-    id: String,
-    byte_offset: u64,
-    class_tag: String,
-    record_index: u32,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_family_discriminator"
-    )]
-    family_discriminator: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_family_discriminator_offset"
-    )]
-    family_discriminator_offset: Option<u64>,
-    source_ordinal: u32,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_owner_record_index"
-    )]
-    owner_record_index: Option<u32>,
-    expression: String,
-    expression_offset: u64,
-    source_kind: String,
-    source_kind_offset: u64,
-    kind: DesignParameterKind,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_unit"
-    )]
-    unit: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_unit_offset"
-    )]
-    unit_offset: Option<u64>,
-    name: String,
-    name_offset: u64,
-    evaluated_value: f64,
-    evaluated_value_offset: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_comment"
-    )]
-    comment: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_comment_offset"
-    )]
-    comment_offset: Option<u64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    driven: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    favorite: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    detached: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_text_value"
-    )]
-    text_value: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_text_value_offset"
-    )]
-    text_value_offset: Option<u64>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignParameterSerde;
+    #[derive(Serialize)]
+    struct DesignParameterSerdeRef<'a>;
+    {
+        id: String => &'a str,
+        byte_offset: u64,
+        class_tag: String => &'a str,
+        record_index: u32,
+        #[serde(default, deserialize_with = "deserialize_family_discriminator", skip_serializing_if = "Option::is_none")]
+        family_discriminator: Option<u64>,
+        #[serde(default, deserialize_with = "deserialize_family_discriminator_offset", skip_serializing_if = "Option::is_none")]
+        family_discriminator_offset: Option<u64>,
+        source_ordinal: u32,
+        #[serde(default, deserialize_with = "deserialize_owner_record_index", skip_serializing_if = "Option::is_none")]
+        owner_record_index: Option<u32>,
+        expression: String => &'a str,
+        expression_offset: u64,
+        source_kind: String => &'a str,
+        source_kind_offset: u64,
+        kind: DesignParameterKind,
+        #[serde(default, deserialize_with = "deserialize_unit", skip_serializing_if = "Option::is_none")]
+        unit: Option<String> => Option<&'a str>,
+        #[serde(default, deserialize_with = "deserialize_unit_offset", skip_serializing_if = "Option::is_none")]
+        unit_offset: Option<u64>,
+        name: String => &'a str,
+        name_offset: u64,
+        evaluated_value: f64,
+        evaluated_value_offset: u64,
+        #[serde(default, deserialize_with = "deserialize_comment", skip_serializing_if = "Option::is_none")]
+        comment: Option<String> => Option<&'a str>,
+        #[serde(default, deserialize_with = "deserialize_comment_offset", skip_serializing_if = "Option::is_none")]
+        comment_offset: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        driven: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        favorite: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        detached: bool,
+        #[serde(default, deserialize_with = "deserialize_text_value", skip_serializing_if = "Option::is_none")]
+        text_value: Option<String> => Option<&'a str>,
+        #[serde(default, deserialize_with = "deserialize_text_value_offset", skip_serializing_if = "Option::is_none")]
+        text_value_offset: Option<u64>,
+    }
 }
 
 impl TryFrom<DesignParameterSerde> for DesignParameter {
@@ -687,53 +615,6 @@ impl TryFrom<DesignParameterSerde> for DesignParameter {
                 wire.text_value_offset,
                 "text_value",
             )?)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignParameter> for DesignParameterSerde {
-    fn from(parameter: DesignParameter) -> Self {
-        let byte_offset = parameter.byte_offset();
-        let expression_offset = parameter.expression_offset;
-        let source_kind_offset = parameter.source_kind_offset;
-        let name_offset = parameter.name_offset;
-        let evaluated_value_offset = parameter.evaluated_value_offset();
-        let evaluated_value = parameter.evaluated_value().get();
-        let kind = parameter.kind();
-        let owner_record_index = parameter.owner_record_index();
-        let family_discriminator = parameter.family_discriminator();
-        let source_kind = match parameter.source {
-            DesignParameterSource::User { source_kind, .. } => source_kind.to_string(),
-            DesignParameterSource::Owned(source) => source.source_kind.to_string(),
-        };
-        Self {
-            id: parameter.id,
-            byte_offset,
-            class_tag: parameter.class_tag.into(),
-            record_index: parameter.record_index,
-            family_discriminator: family_discriminator.map(|value| u64::from(value.value.code())),
-            family_discriminator_offset: family_discriminator.map(|value| value.offset),
-            source_ordinal: parameter.source_ordinal,
-            owner_record_index,
-            expression: parameter.expression.to_string(),
-            expression_offset,
-            source_kind,
-            source_kind_offset,
-            kind,
-            unit_offset: parameter.unit.as_ref().map(|field| field.offset),
-            unit: parameter.unit.map(|field| field.value.to_string()),
-            name: parameter.name,
-            name_offset,
-            evaluated_value,
-            evaluated_value_offset,
-            comment_offset: parameter.comment.as_ref().map(|field| field.offset),
-            comment: parameter.comment.map(|field| field.value.clone()),
-            driven: parameter.flags.driven,
-            favorite: parameter.flags.favorite,
-            detached: parameter.flags.detached,
-            text_value_offset: parameter.text_value.as_ref().map(|field| field.offset),
-            text_value: parameter.text_value.map(|field| field.value),
-        }
     }
 }
 
@@ -823,41 +704,22 @@ impl DesignParameterOwner {
 
 impl Serialize for DesignParameterOwner {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            byte_offset: u64,
-            frame_length: u64,
-            class_tag: &'a str,
-            record_index: u32,
-            scope_record_index: u32,
-            local_ordinal: u32,
-            evaluated_value: f64,
-            evaluated_value_offset: u64,
-            parameter_record_index: u32,
-            owned_ordinal: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            variant: Option<u8>,
-            companion_record_index: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            text_value: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            text_value_offset: Option<u64>,
-        }
-        WireRef {
-            id: &self.id,
-            byte_offset: self.byte_offset,
-            frame_length: self.frame_length,
-            class_tag: self.class_tag.as_str(),
-            record_index: self.record_index(),
-            scope_record_index: self.scope_record_index,
-            local_ordinal: self.local_ordinal,
-            evaluated_value: self.evaluated_value.get(),
-            evaluated_value_offset: self.evaluated_value_offset,
-            parameter_record_index: self.parameter_record_index(),
-            owned_ordinal: self.owned_ordinal,
-            variant: self.variant,
-            companion_record_index: self.companion_record_index(),
+        DesignParameterOwnerSerdeRef {
+            wire: DesignParameterOwnerWireRef {
+                id: &self.id,
+                byte_offset: self.byte_offset,
+                frame_length: self.frame_length,
+                class_tag: self.class_tag.as_str(),
+                record_index: self.record_index(),
+                scope_record_index: self.scope_record_index,
+                local_ordinal: self.local_ordinal,
+                evaluated_value: self.evaluated_value,
+                evaluated_value_offset: self.evaluated_value_offset,
+                parameter_record_index: self.parameter_record_index(),
+                owned_ordinal: self.owned_ordinal,
+                variant: self.variant,
+                companion_record_index: self.companion_record_index(),
+            },
             text_value: self.text_value.as_ref().map(|field| field.value.as_str()),
             text_value_offset: self.text_value.as_ref().map(|field| field.offset),
         }
@@ -865,22 +727,27 @@ impl Serialize for DesignParameterOwner {
     }
 }
 
-/// Serialized owner: the frame fields and, for a text parameter's owner, its text.
-#[derive(Deserialize)]
-struct DesignParameterOwnerSerde {
-    #[serde(flatten)]
-    wire: DesignParameterOwnerWire,
-    #[serde(default, deserialize_with = "deserialize_text_value")]
-    text_value: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_text_value_offset")]
-    text_value_offset: Option<u64>,
+crate::wire_forms::wire_forms! {
+    /// Serialized owner: the frame fields and, for a text parameter's owner, its text.
+    #[derive(Deserialize)]
+    struct DesignParameterOwnerSerde;
+    #[derive(Serialize)]
+    struct DesignParameterOwnerSerdeRef<'a>;
+    {
+        #[serde(flatten)]
+        wire: DesignParameterOwnerWire => DesignParameterOwnerWireRef<'a>,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_text_value")]
+        text_value: Option<String> => Option<&'a str>,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_text_value_offset")]
+        text_value_offset: Option<u64>,
+    }
 }
 
 impl TryFrom<DesignParameterOwnerSerde> for DesignParameterOwner {
     type Error = String;
     fn try_from(serde: DesignParameterOwnerSerde) -> Result<Self, Self::Error> {
         match RecordedValue::from_wire(serde.text_value, serde.text_value_offset, "text_value")? {
-            Some(text) => Self::from_text_parts(finite_owner_wire(serde.wire)?, text),
+            Some(text) => Self::from_text_parts(serde.wire, text),
             None => Self::try_from(serde.wire),
         }
     }
@@ -889,73 +756,6 @@ impl TryFrom<DesignParameterOwnerSerde> for DesignParameterOwner {
 impl TryFrom<DesignParameterOwnerWire> for DesignParameterOwner {
     type Error = String;
     fn try_from(wire: DesignParameterOwnerWire) -> Result<Self, Self::Error> {
-        Self::from_parts(finite_owner_wire(wire)?)
-    }
-}
-
-fn finite_owner_wire(
-    wire: DesignParameterOwnerWire,
-) -> Result<DesignParameterOwnerWire<FiniteReal>, String> {
-    let evaluated_value =
-        FiniteReal::new(wire.evaluated_value).ok_or("evaluated_value must be finite")?;
-    Ok(DesignParameterOwnerWire {
-        id: wire.id,
-        byte_offset: wire.byte_offset,
-        frame_length: wire.frame_length,
-        class_tag: wire.class_tag,
-        record_index: wire.record_index,
-        scope_record_index: wire.scope_record_index,
-        local_ordinal: wire.local_ordinal,
-        evaluated_value,
-        evaluated_value_offset: wire.evaluated_value_offset,
-        parameter_record_index: wire.parameter_record_index,
-        owned_ordinal: wire.owned_ordinal,
-        variant: wire.variant,
-        companion_record_index: wire.companion_record_index,
-    })
-}
-
-impl DesignParameterOwner {
-    pub fn from_text_parts(
-        wire: DesignParameterOwnerWire<FiniteReal>,
-        text: RecordedValue<String>,
-    ) -> Result<Self, String> {
-        let code_units = u64::try_from(text.value.encode_utf16().count())
-            .map_err(|_| "text_value has too many code units")?;
-        let envelope = code_units
-            .checked_mul(2)
-            .and_then(|bytes| bytes.checked_add(5))
-            .ok_or("text_value has too many code units")?;
-        let frame_length = wire.frame_length;
-        let evaluated_value_offset = wire.evaluated_value_offset;
-        let numeric = Self::from_parts(DesignParameterOwnerWire {
-            frame_length: frame_length
-                .checked_add(9)
-                .and_then(|length| length.checked_sub(envelope))
-                .ok_or("frame_length is shorter than its text envelope")?,
-            evaluated_value_offset: text
-                .offset
-                .checked_sub(4)
-                .ok_or("text_value_offset must follow its code-unit count")?,
-            ..wire
-        })?;
-        if !matches!(numeric.frame_length, 103 | 104 | 303 | 304) {
-            return Err(
-                "frame_length and text_value_offset must describe a text owner frame".into(),
-            );
-        }
-        Ok(Self {
-            frame_length,
-            evaluated_value_offset,
-            text_value: Some(Located {
-                value: text.value,
-                offset: text.offset,
-            }),
-            ..numeric
-        })
-    }
-
-    pub fn from_parts(wire: DesignParameterOwnerWire<FiniteReal>) -> Result<Self, String> {
         let evaluated_value = wire.evaluated_value;
         let (base_index, order) = if wire.record_index.checked_add(1)
             == Some(wire.parameter_record_index)
@@ -1035,6 +835,47 @@ impl DesignParameterOwner {
     }
 }
 
+impl DesignParameterOwner {
+    pub fn from_text_parts(
+        wire: DesignParameterOwnerWire,
+        text: RecordedValue<String>,
+    ) -> Result<Self, String> {
+        let code_units = u64::try_from(text.value.encode_utf16().count())
+            .map_err(|_| "text_value has too many code units")?;
+        let envelope = code_units
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(5))
+            .ok_or("text_value has too many code units")?;
+        let frame_length = wire.frame_length;
+        let evaluated_value_offset = wire.evaluated_value_offset;
+        let numeric = Self::try_from(DesignParameterOwnerWire {
+            frame_length: frame_length
+                .checked_add(9)
+                .and_then(|length| length.checked_sub(envelope))
+                .ok_or("frame_length is shorter than its text envelope")?,
+            evaluated_value_offset: text
+                .offset
+                .checked_sub(4)
+                .ok_or("text_value_offset must follow its code-unit count")?,
+            ..wire
+        })?;
+        if !matches!(numeric.frame_length, 103 | 104 | 303 | 304) {
+            return Err(
+                "frame_length and text_value_offset must describe a text owner frame".into(),
+            );
+        }
+        Ok(Self {
+            frame_length,
+            evaluated_value_offset,
+            text_value: Some(Located {
+                value: text.value,
+                offset: text.offset,
+            }),
+            ..numeric
+        })
+    }
+}
+
 impl From<DesignParameterOwner> for DesignParameterOwnerWire {
     fn from(owner: DesignParameterOwner) -> Self {
         Self {
@@ -1045,7 +886,7 @@ impl From<DesignParameterOwner> for DesignParameterOwnerWire {
             record_index: owner.record_index(),
             scope_record_index: owner.scope_record_index,
             local_ordinal: owner.local_ordinal,
-            evaluated_value: owner.evaluated_value.get(),
+            evaluated_value: owner.evaluated_value,
             evaluated_value_offset: owner.evaluated_value_offset,
             parameter_record_index: owner.parameter_record_index(),
             owned_ordinal: owner.owned_ordinal,
@@ -1055,18 +896,22 @@ impl From<DesignParameterOwner> for DesignParameterOwnerWire {
     }
 }
 
-/// Parameter owner fields before aggregate validation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DesignParameterOwnerWire<T = f64> {
+crate::wire_forms::wire_forms! {
+    /// Parameter owner fields before aggregate validation.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub struct DesignParameterOwnerWire;
+    #[derive(Serialize)]
+    struct DesignParameterOwnerWireRef<'a>;
+    {
     /// Globally unique deterministic identifier for this native record.
-    pub id: String,
+    pub id: String => &'a str,
     /// Byte offset of the indexed record header in its Design `BulkStream`.
     pub byte_offset: u64,
     /// Byte length from the primary header to its same-index paired header.
     #[serde(default)]
     pub frame_length: u64,
     /// Source per-file dynamic three-digit ASCII class tag.
-    pub class_tag: DesignClassTag,
+    pub class_tag: DesignClassTag => &'a str,
     /// Source indexed-record identity.
     pub record_index: u32,
     /// Feature or sketch record that scopes this parameter.
@@ -1074,7 +919,7 @@ pub struct DesignParameterOwnerWire<T = f64> {
     /// Position among parameters in the same scope.
     pub local_ordinal: u32,
     /// Evaluated scalar duplicated from the parameter record.
-    pub evaluated_value: T,
+    pub evaluated_value: FiniteReal,
     /// Byte offset of `evaluated_value`.
     pub evaluated_value_offset: u64,
     /// Indexed parameter record owned by this frame.
@@ -1090,6 +935,7 @@ pub struct DesignParameterOwnerWire<T = f64> {
     pub variant: Option<u8>,
     /// Paired indexed record following the parameter record.
     pub companion_record_index: u32,
+}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1222,24 +1068,8 @@ impl DesignParameterCompanion {
 
 impl Serialize for DesignParameterCompanion {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            byte_offset: u64,
-            class_tag: &'a str,
-            record_index: u32,
-            owner_record_index: u32,
-            timestamp_micros: NonZeroU64,
-            timestamp_micros_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            payload_byte_offset: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            payload_byte_length: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            owned_recipe_ids: Option<&'a [String]>,
-        }
         let payload = self.payload.as_ref();
-        WireRef {
+        DesignParameterCompanionWireRef {
             id: &self.id,
             byte_offset: self.byte_offset,
             class_tag: self.class_tag.as_str(),
@@ -1257,45 +1087,39 @@ impl Serialize for DesignParameterCompanion {
     }
 }
 
-/// Serialized form of [`DesignParameterCompanion`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct DesignParameterCompanionWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Byte offset of the indexed record header in its Design `BulkStream`.
-    byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII class tag.
-    class_tag: DesignClassTag,
-    /// Source indexed-record identity.
-    record_index: u32,
-    /// Indexed parameter-owner record referenced by this prefix.
-    owner_record_index: u32,
-    /// Nonzero Unix-epoch timestamp in microseconds.
-    #[serde(
-        alias = "opaque_value",
-        deserialize_with = "deserialize_companion_timestamp"
-    )]
-    timestamp_micros: NonZeroU64,
-    /// Byte offset of `timestamp_micros`.
-    #[serde(alias = "opaque_value_offset")]
-    timestamp_micros_offset: u64,
-    /// First byte owned after the fixed companion prefix, when bound.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_payload_byte_offset"
-    )]
-    payload_byte_offset: Option<u64>,
-    /// Number of bytes owned before the next sibling Design record, when bound.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_payload_byte_length"
-    )]
-    payload_byte_length: Option<u64>,
-    /// Construction recipes contained by the owned payload, in byte order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    owned_recipe_ids: Vec<String>,
+crate::wire_forms::wire_forms! {
+    /// Serialized form of [`DesignParameterCompanion`].
+    #[derive(Debug, Clone, Deserialize)]
+    struct DesignParameterCompanionWire;
+    #[derive(Serialize)]
+    struct DesignParameterCompanionWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Byte offset of the indexed record header in its Design `BulkStream`.
+        byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII class tag.
+        class_tag: DesignClassTag => &'a str,
+        /// Source indexed-record identity.
+        record_index: u32,
+        /// Indexed parameter-owner record referenced by this prefix.
+        owner_record_index: u32,
+        /// Nonzero Unix-epoch timestamp in microseconds.
+        #[serde(alias = "opaque_value", deserialize_with = "deserialize_companion_timestamp")]
+        timestamp_micros: NonZeroU64,
+        /// Byte offset of `timestamp_micros`.
+        #[serde(alias = "opaque_value_offset")]
+        timestamp_micros_offset: u64,
+        /// First byte owned after the fixed companion prefix, when bound.
+        #[serde(default, deserialize_with = "deserialize_payload_byte_offset", skip_serializing_if = "Option::is_none")]
+        payload_byte_offset: Option<u64>,
+        /// Number of bytes owned before the next sibling Design record, when bound.
+        #[serde(default, deserialize_with = "deserialize_payload_byte_length", skip_serializing_if = "Option::is_none")]
+        payload_byte_length: Option<u64>,
+        /// Construction recipes contained by the owned payload, in byte order.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owned_recipe_ids: Vec<String> => Option<&'a [String]>,
+    }
 }
 
 impl TryFrom<DesignParameterCompanionWire> for DesignParameterCompanion {
@@ -1326,32 +1150,6 @@ impl TryFrom<DesignParameterCompanionWire> for DesignParameterCompanion {
             timestamp_micros_offset: wire.timestamp_micros_offset,
             payload,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignParameterCompanion> for DesignParameterCompanionWire {
-    fn from(record: DesignParameterCompanion) -> Self {
-        let (payload_byte_offset, payload_byte_length, owned_recipe_ids) = match record.payload {
-            Some(payload) => (
-                Some(payload.byte_offset),
-                Some(payload.byte_length),
-                payload.owned_recipe_ids,
-            ),
-            None => (None, None, Vec::new()),
-        };
-        Self {
-            id: record.id,
-            byte_offset: record.byte_offset,
-            class_tag: record.class_tag,
-            record_index: record.record_index,
-            owner_record_index: record.owner_record_index,
-            timestamp_micros: record.timestamp_micros,
-            timestamp_micros_offset: record.timestamp_micros_offset,
-            payload_byte_offset,
-            payload_byte_length,
-            owned_recipe_ids,
-        }
     }
 }
 

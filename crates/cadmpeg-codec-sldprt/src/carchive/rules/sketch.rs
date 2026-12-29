@@ -4719,17 +4719,20 @@ fn group_curve_end(r: &Reader<'_>, at: usize) -> Option<GroupCurveEnd> {
             // Two end points and a small u32 count.
             let points = (0..6).all(|i| {
                 r.pf64(at + 8 * i)
-                    .is_ok_and(|v| v.is_finite() && v.abs() < GROUP_CURVE_POINT_LIMIT)
+                    .is_ok_and(|v| v == 0.0 || GROUP_CURVE_POINT_SIZES.contains(&v.abs()))
             });
             let counted = r
                 .pu32(at + 48)
                 .is_ok_and(|n| (1..=GROUP_CURVE_POINT_COUNT_MAX).contains(&n));
-            (points && counted).then_some(at + 52)
+            // An object that opens where a coordinate would start ends the curve before it.
+            let object = (0..6).any(|i| objat(r, at + 8 * i));
+            (points && counted && !object).then_some(at + 52)
         })?;
     values.then_some(GroupCurveEnd { range, next })
 }
 
-const GROUP_CURVE_POINT_LIMIT: f64 = 1.0e3;
+/// The size of a coordinate that is not zero. The bytes of a class tag give a smaller one.
+const GROUP_CURVE_POINT_SIZES: std::ops::Range<f64> = 1.0e-30..1.0e3;
 const GROUP_CURVE_POINT_COUNT_MAX: u32 = 16;
 
 const GROUP_POINT_REACH: usize = 400;
@@ -5122,13 +5125,19 @@ const VERSIONED_NAME_ZEROS: usize = 10;
 /// Where the name `CString` of a handle stands whose context component ends at `at`: after a handle
 /// block version, twelve zero bytes, i32 `-1` and ten zero bytes.
 fn versioned_name_at(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let zeros = at + 4 + zeros12_then(&[0xff; 4]).len();
-    let name = zeros + VERSIONED_NAME_ZEROS;
-    (handle_version(r, at)
-        && r.eq(at + 4, &zeros12_then(&[0xff; 4]))
-        && r.zeros(zeros, VERSIONED_NAME_ZEROS)
-        && r.eq(name, &STRING_MARKER))
-    .then_some(name)
+    // The rule of the component can take the version, which the component writes in other files.
+    [Some(at), at.checked_sub(4)]
+        .into_iter()
+        .flatten()
+        .find_map(|at| {
+            let zeros = at + 4 + zeros12_then(&[0xff; 4]).len();
+            let name = zeros + VERSIONED_NAME_ZEROS;
+            (handle_version(r, at)
+                && r.eq(at + 4, &zeros12_then(&[0xff; 4]))
+                && r.zeros(zeros, VERSIONED_NAME_ZEROS)
+                && r.eq(name, &STRING_MARKER))
+            .then_some(name)
+        })
 }
 
 const CSEH_NAME_REACH: usize = 32;
@@ -5647,14 +5656,9 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     let mut l = 34;
-    if r.st.sk.dimlast()
-        && r.pu16(r.p + DIM_LAST_SHORT_TAIL)
-            .is_ok_and(|n| (1..4096).contains(&n))
-        && r.zeros(r.p + DIM_LAST_SHORT_TAIL + 2, 8)
-        && r.ffs(r.p + DIM_LAST_SHORT_TAIL + 10, 4)
-    {
-        // An arc length dimension's third handle, u16 `1` and u16 `0`, then the first relation
-        // group's count and its first relation.
+    if r.st.sk.dimlast() && relations_after_short_tail(r) {
+        // An arc length dimension's third handle, u16 `1` and u16 `0`, then the counts of the
+        // relation groups up to the first one with a relation, and that relation.
         skip_tail_handle(r, DIM_LAST_SHORT_TAIL)?;
         return Ok(V::from(p));
     }
@@ -5711,6 +5715,29 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
     r.skip(l);
     Ok(V::from(p))
 }
+
+/// Whether the short tail of a sketch's last dimension at the reader's position ends before the
+/// relation groups: the first group with a relation, after groups with none, which a third handle
+/// and u16 `1` in the tail tell from the zero bytes of a longer one.
+fn relations_after_short_tail(r: &Reader<'_>) -> bool {
+    let counts = r.p + DIM_LAST_SHORT_TAIL;
+    let empty =
+        (0..RELATION_GROUPS).find(|&group| r.pu16(counts + 2 * group).is_ok_and(|n| n != 0));
+    let Some(empty) = empty else {
+        return false;
+    };
+    let short = || {
+        known_handle_at(r, r.p) && r.eq(counts - DIM_SHORT_TAIL_WORDS.len(), &DIM_SHORT_TAIL_WORDS)
+    };
+    let count = counts + 2 * empty;
+    r.pu16(count).is_ok_and(|n| n < 4096)
+        && r.zeros(count + 2, 8)
+        && r.ffs(count + 10, 4)
+        && (empty == 0 || short())
+}
+
+/// The u16 `1` and u16 `0` after the third handle of a short tail.
+const DIM_SHORT_TAIL_WORDS: [u8; 4] = [1, 0, 0, 0];
 
 /// The bytes of a dimension tail's three u16 and u16 `0` before its third handle.
 const DIM_TAIL_WORDS: usize = 8;

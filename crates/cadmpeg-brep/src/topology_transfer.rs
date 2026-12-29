@@ -28,6 +28,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::hash::sha256_hex;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
@@ -37,7 +38,7 @@ use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::NonzeroPoint2;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
@@ -125,6 +126,32 @@ pub fn transfer(
     profile: &TransferProfile<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    transfer_shape(ctx, ir, payload, source_object, profile, losses, true)
+}
+
+/// Transfers a shape restricted by [`crate::selection::restrict`] into `ir`.
+///
+/// Triangulations that no selected face owns stay out of `ir`.
+pub fn transfer_selection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: BrepPayloadRef<'_>,
+    source_object: &str,
+    profile: &TransferProfile<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
+    transfer_shape(ctx, ir, payload, source_object, profile, losses, false)
+}
+
+fn transfer_shape(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: BrepPayloadRef<'_>,
+    source_object: &str,
+    profile: &TransferProfile<'_>,
+    losses: &mut Vec<LossNote>,
+    include_unowned_triangulations: bool,
+) -> Result<Vec<TopologyOccurrence>, CodecError> {
     let mut occurrences = Vec::new();
     let mut positions = ArenaPositions::default();
     let Some(tables) = Tables::from_shape(payload.payload) else {
@@ -158,7 +185,9 @@ pub fn transfer(
     for root in builder.body_roots()? {
         builder.append_body(ctx, ir, root)?;
     }
-    builder.emit_unowned_triangulations(ir)?;
+    if include_unowned_triangulations {
+        builder.emit_unowned_triangulations(ir)?;
+    }
     occurrences.extend(builder.occurrences);
     losses.extend(builder.losses);
     starts.keep_first(ir, payload, profile, losses);
@@ -619,7 +648,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             }
             ir.model.tessellations.push(
                 Tessellation::from_parts(
-                    cadmpeg_ir::tessellation::TessellationId::mint((self.profile.model_id)(
+                    cadmpeg_ir::ids::TessellationId::mint((self.profile.model_id)(
                         "tessellation",
                         self.payload.id,
                         &index.to_string(),

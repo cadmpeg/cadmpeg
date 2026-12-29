@@ -884,7 +884,7 @@ fn generated_source_less_reports_auxiliary_geometry_and_source_identity_it_drops
     source_less.geometry.curves.pop();
     source_less.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("generated:test:tessellation#0")
+            cadmpeg_ir::ids::TessellationId::mint("generated:test:tessellation#0")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![

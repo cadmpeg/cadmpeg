@@ -83,10 +83,20 @@ pub(super) struct SplitFaceMeta {
     pub faces: Vec<String>,
 }
 
+/// The bodies that the writer counts.
+#[derive(Clone, Copy)]
+pub(super) struct BodyTotal {
+    pub count: usize,
+    /// Whether a pattern or a move made copies, which `count` leaves out.
+    pub has_copies: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Lineage {
     pub body_counter: crate::body_counter::BodyCounter<FeatureId>,
     pub active_bodies: Vec<String>,
+    /// [`Self::body_total`] before the first rolled-back feature.
+    pub live_total: Option<BodyTotal>,
     pub feature_bodies: BTreeMap<FeatureId, String>,
     pub body_ids: BTreeMap<BodyId, String>,
     pub datum_planes: BTreeMap<FeatureId, u64>,
@@ -226,6 +236,13 @@ impl Lineage {
             )
             .collect();
         self.unavailable_features.extend(marked);
+    }
+
+    pub(super) fn body_total(&self) -> BodyTotal {
+        BodyTotal {
+            count: self.active_bodies.len(),
+            has_copies: self.body_counter.is_uncounted(),
+        }
     }
 
     pub(super) fn sole_active_body(&self) -> Result<Option<&String>, CodecError> {

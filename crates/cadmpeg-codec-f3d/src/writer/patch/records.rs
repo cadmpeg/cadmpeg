@@ -236,9 +236,7 @@ pub(super) fn patch_history_states(
             .ok_or_else(|| {
                 CodecError::Malformed("ASM preamble offset exceeds address space".into())
             })?;
-        let size = history.stream_size;
-        let entry_count = history.history_entry_count;
-        for (ordinal, value) in [(0, size), (1, size), (3, entry_count)] {
+        for (ordinal, value) in (0..).zip(history.preamble.words()) {
             AsmEditSet::patch_tagged_i64(bytes, start, ordinal, 0x04, value)?;
         }
     }

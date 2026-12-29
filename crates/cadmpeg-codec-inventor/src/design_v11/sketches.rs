@@ -8,12 +8,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     BlockInstance, DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm,
-    EntityRole, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
+    EntityRole, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve, SketchText,
+    TextContent, TextLayout,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::math::{portable::Portable, Point2};
@@ -52,8 +54,23 @@ pub(super) fn project(
         Some(((&entity.sketch, entity.native_ref.as_deref()?), &entity.id))
     }));
     let tolerance = ir.tolerances.linear.get();
+    let anchor_roles = reads
+        .texts
+        .iter()
+        .map(|text| (&text.anchor_point, &text.id))
+        .fold(
+            HashMap::<&SketchEntityId, Vec<&SketchEntityId>>::new(),
+            |mut map, (point, text)| {
+                map.entry(point).or_default().push(text);
+                map
+            },
+        );
     let mut members = Members {
-        taken: curves.iter().map(|entity| entity.id.clone()).collect(),
+        taken: curves
+            .iter()
+            .map(|entity| entity.id.clone())
+            .chain(reads.texts.iter().map(|text| text.id.clone()))
+            .collect(),
         centers: center_roles(
             &curves,
             reads
@@ -62,6 +79,7 @@ pub(super) fn project(
                 .chain(reads.blocks.iter().flat_map(|block| &block.constraints)),
             tolerance,
         ),
+        anchor_roles,
         projected_edges: reads
             .projected_edges
             .iter()
@@ -186,6 +204,28 @@ pub(super) fn project(
         }
         members.project(ctx, ir, &source.id, &reads.constraints, &mut losses)?;
     }
+    for text in &reads.texts {
+        ctx.charge_entities(1, "project Inventor v11 sketch text")?;
+        let content = TextContent {
+            angle: Some(Dimension::Literal(text.angle)),
+            ..TextContent::new(text.content.clone())
+        };
+        let sketch_text = SketchText {
+            layout: Some(TextLayout::Frame(text.frame.clone())),
+            ..SketchText::new(content)
+        };
+        ir.design.sketch_entities.push(SketchEntity {
+            native_ref: native_record_id(text.native_ref.clone()),
+            ..SketchEntity::new(
+                text.id.clone(),
+                text.sketch.clone(),
+                EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Text(Box::new(sketch_text))),
+                    solved: None,
+                },
+            )
+        });
+    }
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketch_constraints.sort_by(|a, b| a.id.cmp(&b.id));
@@ -197,6 +237,7 @@ struct Members<'a> {
     roles: EndpointRoles<'a>,
     stored_points: HashMap<(&'a SketchId, &'a str), Option<&'a SketchEntityId>>,
     centers: CenterRoles,
+    anchor_roles: HashMap<&'a SketchEntityId, Vec<&'a SketchEntityId>>,
     projected_edges: HashMap<&'a str, u32>,
     /// The block instance and the definition curve of each placed curve.
     placed: HashMap<&'a SketchEntityId, (&'a ReadBlockInstance, &'a SketchEntityId)>,
@@ -265,6 +306,14 @@ impl Members<'_> {
             };
             if let Some(center_of) = self.centers.roles.get(&entity.id) {
                 point_roles.extend(center_of.iter().cloned());
+            }
+            if let Some(texts) = self.anchor_roles.get(&entity.id) {
+                for text_id in texts {
+                    point_roles.push(EntityRole {
+                        of: (*text_id).clone(),
+                        role: DefiningRole::Anchor,
+                    });
+                }
             }
             ir.design.sketch_entities.push(SketchEntity {
                 roles: point_roles,

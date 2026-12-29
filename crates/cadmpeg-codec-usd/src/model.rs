@@ -16,12 +16,13 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, BumpMap, TextureAssetId,
-    TextureMap2d, TextureRef,
+    Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureAssetId, TextureMap2d,
+    TextureRef,
 };
 use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent};
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -29,9 +30,7 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
@@ -47,6 +46,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::brep::patch::Trims;
 use crate::layers::Resource;
@@ -1040,7 +1040,7 @@ impl Builder<'_, '_, '_, '_> {
         &mut self,
         prim: &Prim<'_>,
         binding: cadmpeg_ir::ids::AppearanceBindingId,
-        tessellation: &cadmpeg_ir::tessellation::TessellationId,
+        tessellation: &cadmpeg_ir::ids::TessellationId,
     ) {
         let bound = crate::schema::shading::direct_binding(prim).map(|(target, _)| {
             crate::schema::shading::material(self.stage, &target, &mut Issues::default())

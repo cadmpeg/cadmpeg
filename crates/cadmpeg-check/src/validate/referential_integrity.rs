@@ -585,7 +585,7 @@ mod tests {
     fn unresolved_asset_reference_is_reported() {
         let missing = AssetId::mint("synthetic:test:asset#missing").expect("valid identity");
         let tessellation = Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#textured")
+            cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#textured")
                 .expect("valid identity"),
             TessellationMesh::List {
                 vertices: vec![

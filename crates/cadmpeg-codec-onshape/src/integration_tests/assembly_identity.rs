@@ -414,10 +414,9 @@ fn the_root_definition_states_the_bundle_document() {
     assert_eq!(
         root.storage,
         cadmpeg_ir::products::Storage::File {
-            document: cadmpeg_ir::products::ExternalDocument {
+            document: cadmpeg_ir::ExternalDocument {
                 version: cadmpeg_core::text::NonBlankString::new("microversion"),
-                ..cadmpeg_ir::products::ExternalDocument::document_id("document")
-                    .with_object("assembly")
+                ..cadmpeg_ir::ExternalDocument::document_id("document").with_object("assembly")
             },
             source: None,
         }
@@ -442,9 +441,9 @@ fn a_part_of_another_microversion_names_it_as_an_unread_external_target() {
         .unwrap();
     assert_eq!(
         external.storage,
-        cadmpeg_ir::products::Storage::External(cadmpeg_ir::products::ExternalDocument {
+        cadmpeg_ir::products::Storage::External(cadmpeg_ir::ExternalDocument {
             version: cadmpeg_core::text::NonBlankString::new("earlier"),
-            ..cadmpeg_ir::products::ExternalDocument::document_id("document").with_object("studio")
+            ..cadmpeg_ir::ExternalDocument::document_id("document").with_object("studio")
         })
     );
     assert_eq!(
