@@ -284,7 +284,7 @@ fn an_operand_charges_what_its_reading_skips_and_assumes() {
     };
     let skipped = F3dLossCode::FeatureProfileArrangementCapped.kind();
     let assumed = F3dLossCode::FeatureProfilePiecePartitionAssumed.kind();
-    assert_eq!(codes(false), [skipped.clone()]);
+    assert_eq!(codes(false), std::slice::from_ref(&skipped));
     assert_eq!(codes(true), [skipped, assumed]);
 }
 
