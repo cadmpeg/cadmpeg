@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::operation::{
     BodyBoolean, Extent, ExtrudeOrigin, FaceSelection, Operation, PlaneFrame, PlaneSource,
@@ -199,9 +199,9 @@ fn plane_is_ahead(
         })
         .or_else(|| {
             let offset = plane.origin.get().vector_from(axes.origin.get());
-            cadmpeg_ir::geometry::parallel::directions(
+            cadmpeg_ir::topology::parallel::directions(
                 plane.normal,
-                cadmpeg_ir::units::UnitVector3::normalized(travel)?,
+                cadmpeg_ir::scalar::UnitVector3::normalized(travel)?,
                 (2.0 * EPS_PLANE_PARALLEL).sqrt(),
             )
             .is_some()
@@ -547,7 +547,7 @@ fn surface_extent<'a>(
                 })
                 .or_else(|| {
                     let between = to.origin.get().vector_from(from.origin.get());
-                    cadmpeg_ir::geometry::parallel::directions(
+                    cadmpeg_ir::topology::parallel::directions(
                         from.normal,
                         to.normal,
                         (2.0 * EPS_PLANE_PARALLEL).sqrt(),

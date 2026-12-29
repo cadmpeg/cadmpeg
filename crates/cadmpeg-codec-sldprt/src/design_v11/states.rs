@@ -30,6 +30,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -39,7 +40,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::queries::ExtentIndex;
 use cadmpeg_ir::report::loss::LossNote;

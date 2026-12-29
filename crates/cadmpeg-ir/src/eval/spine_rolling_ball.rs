@@ -12,7 +12,7 @@ use super::admission;
 use super::admit_point;
 use super::canal::{curve_follow, distance_hessian, section_rates, section_turn, surface_follow};
 use super::circular_arc_first_order;
-use super::edge_range::{closes_within_rounding, closure};
+use super::edge_range::{closes_within_rounding, closure, parameter_in_closed_turn};
 use super::foot::{surface_foot, FootAxis, FootSearch, SecondOrderJet};
 use super::minor_circular_arc_point;
 use super::model_curve_differential_by_id_inner;
@@ -32,8 +32,8 @@ use crate::math::natural_cubic::second_derivatives;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::topology::ParameterInterval;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::ParameterInterval;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 
 const SECTION_ITERATIONS: usize = 64;
@@ -1453,7 +1453,7 @@ fn spine_domain(
             Some(([0.0, std::f64::consts::TAU], true, true))
         }
         Some(solved @ SolvedCurveGeometry::Nurbs(nurbs)) => {
-            match super::nurbs_curve_parameter_domain(nurbs) {
+            match crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) {
                 Some(domain) => {
                     let domain = domain.endpoints();
                     Some((domain, false, spine_closes(admission, solved, domain)?))
@@ -1705,7 +1705,7 @@ fn sweep_foot(
         SolvedCurveGeometry::Nurbs(_) | SolvedCurveGeometry::Circle(_) => {
             let (domain, closed) = match curve {
                 SolvedCurveGeometry::Nurbs(nurbs) => {
-                    let domain = super::nurbs_curve_parameter_domain(nurbs)
+                    let domain = crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
                         .ok_or(EvaluationFailure::NoValue)?
                         .endpoints();
                     let closed = nurbs.periodic() || spine_closes(admission, curve, domain)?;
@@ -1982,6 +1982,13 @@ impl<'a> SpineSeeds<'a> {
         match self {
             Self::Chart(chart) => Ok(chart.sample(u)),
             Self::Curve(spine) => {
+                let curve = index
+                    .curves(spine.as_str(), admission)
+                    .map_err(EvaluationFailure::from)?;
+                let u = match curve.and_then(|curve| curve.geometry.solved()) {
+                    Some(curve) => parameter_in_closed_turn(admission, curve, u)?,
+                    None => u,
+                };
                 let differential =
                     model_curve_differential_by_id_inner(admission, index, spine, u)?;
                 let tangent = differential
@@ -2000,6 +2007,7 @@ pub struct SmoothChart {
     parameters: Vec<f64>,
     points: Vec<[f64; 3]>,
     curvatures: Vec<[f64; 3]>,
+    turn: Option<[f64; 2]>,
 }
 
 impl SmoothChart {
@@ -2014,7 +2022,12 @@ impl SmoothChart {
         let (_, parameters) = rest.split_last()?;
         let points = chart.pole_rows().raw_points();
         wrapped_nodes(parameters, &points)
-            .and_then(|(parameters, points)| Self::new(&parameters, &points))
+            .and_then(|(nodes, points)| {
+                Some(Self {
+                    turn: Some([*parameters.first()?, *parameters.last()?]),
+                    ..Self::new(&nodes, &points)?
+                })
+            })
             .or_else(|| Self::new(parameters, &points))
     }
 
@@ -2034,10 +2047,17 @@ impl SmoothChart {
             curvatures: second_derivatives(&spans, &points),
             parameters: parameters.to_vec(),
             points,
+            turn: None,
         })
     }
 
     fn sample(&self, u: f64) -> (Point3, Vector3) {
+        let u = match self.turn {
+            Some([first, last]) if !(first..=last).contains(&u) => {
+                first + (u - first).rem_euclid(last - first)
+            }
+            _ => u,
+        };
         let parameters = &self.parameters;
         let span = (parameters
             .partition_point(|parameter| *parameter <= u)
@@ -2196,7 +2216,7 @@ mod tests {
     use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
     use crate::ids::{CurveId, SurfaceId};
     use crate::math::{Point3, Vector3};
-    use crate::units::FinitePoint3;
+    use crate::scalar::FinitePoint3;
 
     fn supports(geometry: &[SurfaceGeometry; 2]) -> [Support<'_, 'static, 'static>; 2] {
         [
@@ -3007,7 +3027,7 @@ mod tests {
     #[test]
     fn a_spine_closes_where_its_domain_ends_at_its_start() {
         let closes = |spine: NurbsCurve| {
-            let domain = crate::eval::nurbs_curve_parameter_domain(&spine).unwrap();
+            let domain = crate::geometry::nurbs::nurbs_curve_parameter_domain(&spine).unwrap();
             super::spine_closes(
                 crate::eval::admission::EvaluationAdmission::Standard,
                 &SolvedCurveGeometry::Nurbs(spine),
@@ -3076,6 +3096,11 @@ mod tests {
             "{leaving:?} {arriving:?}"
         );
         assert!((leaving - Vector3::new(0.75, -0.75, 0.0)).norm() < 1.0e-12);
+        let (within, _) = chart.sample(1.5);
+        for turns in [-20.0, 20.0] {
+            let (past, _) = chart.sample(1.5 + 4.0 * turns);
+            assert!(distance(within, past) < 1.0e-12, "{past:?}");
+        }
     }
 
     fn chart_along_y(x: f64, z: f64) -> NurbsCurve {

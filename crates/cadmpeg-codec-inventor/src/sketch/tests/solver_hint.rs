@@ -80,7 +80,7 @@ fn a_coincident_spline_hint_projects_only_when_the_parameter_evaluates_to_the_po
     use cadmpeg_ir::design::ops::sketch::{Operand, PlanarCurve, SketchRelation};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     let spline_curve = PcurveNurbs::from_lanes(
         2,

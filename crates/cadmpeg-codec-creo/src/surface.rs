@@ -24,11 +24,11 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveAngle, PositiveLength};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::layout::type24_first_coordinate_bounded_round as type24_round;
 use crate::layout::type24_segmented_first_coordinate_bounded_round as type24_seg;
@@ -603,22 +603,14 @@ fn parse_positional_spline_replay(
     else {
         return Ok(None);
     };
-    let Some(mut cursor) = envelope_close.checked_add(1) else {
+    let tangent_conditions = envelope_close
+        .checked_add(1)
+        .and_then(|start| psb::int_run(body, start, shape.tangent_conditions.len(), compact_int));
+    let Some((_, mut cursor)) =
+        tangent_conditions.filter(|(values, _)| *values == shape.tangent_conditions)
+    else {
         return Ok(None);
     };
-
-    let mut replay_tangent_conditions = [0; 2];
-    for condition in &mut replay_tangent_conditions {
-        let (value, next) = compact_int(body, cursor);
-        if next <= cursor {
-            return Ok(None);
-        }
-        *condition = value;
-        cursor = next;
-    }
-    if replay_tangent_conditions != shape.tangent_conditions {
-        return Ok(None);
-    }
 
     let Some(point_count) = shape.point_count.checked_mul(3) else {
         return Ok(None);
@@ -729,19 +721,19 @@ pub(crate) fn unique_surface_parameter(
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TabulatedCylinderFrame {
-    values: cadmpeg_ir::units::FiniteVector<6>,
+    values: cadmpeg_ir::scalar::FiniteVector<6>,
     prefixes: [u8; 6],
 }
 
 impl TabulatedCylinderFrame {
     pub(crate) fn new(values: [f64; 6], prefixes: [u8; 6]) -> Option<Self> {
         Some(Self {
-            values: cadmpeg_ir::units::FiniteVector::new(values)?,
+            values: cadmpeg_ir::scalar::FiniteVector::new(values)?,
             prefixes,
         })
     }
 
-    pub(crate) fn values(&self) -> cadmpeg_ir::units::FiniteVector<6> {
+    pub(crate) fn values(&self) -> cadmpeg_ir::scalar::FiniteVector<6> {
         self.values
     }
 
@@ -1663,15 +1655,10 @@ impl SurfaceParameterRecord {
             *value = decoded;
             cursor = next;
         }
-        let generated_entity_reference = if self.body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-            let (reference, end) = psb::reference_id(&self.body, cursor + 1).ok()?;
-            cursor = end;
-            Some(reference)
-        } else {
-            None
-        };
+        let close = psb::skip_entity_ref(&self.body, cursor)?;
+        let generated_entity_reference = psb::entity_ref(&self.body, cursor).map(|(id, _)| id);
         let valid_end =
-            cursor == self.body.len() || self.body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE);
+            close == self.body.len() || self.body.get(close) == Some(&psb::token::COMPOUND_CLOSE);
         valid_end.then_some(())?;
         let [first_x, first_y, first_z, second_x, second_y, second_z] = values;
         let values = [
@@ -2384,13 +2371,9 @@ impl PlaneEnvelopeRecord {
         }
     }
 
-    /// The plane at the one coordinate on which the corners are equal, when
-    /// they are proven to differ on the other two.
+    /// The plane at the one coordinate that [`sole_held_axis`] proves.
     pub(crate) fn held_plane(&self) -> Option<OutlinePlane> {
         let axis = sole_held_axis(self.corner_coordinate_equal)?;
-        (0..3)
-            .all(|other| other == axis || self.corner_coordinate_equal[other] == Some(false))
-            .then_some(())?;
         let coordinate = self.corners_3d()[0][axis]?;
         Some(OutlinePlane::held(
             self.surface_id,
@@ -2445,8 +2428,10 @@ pub(crate) fn unique_outline_plane(
     exactly_one(planes.iter().filter(|plane| plane.surface_id == surface_id))
 }
 
-/// The one axis on which the two corners of a flat box are equal.
+/// The one axis on which the two corners of a flat box are equal, when they are
+/// proven to differ on the other two.
 pub(crate) fn sole_held_axis(equal: [Option<bool>; 3]) -> Option<usize> {
+    (!equal.contains(&None)).then_some(())?;
     exactly_one((0..3).filter(|axis| equal[*axis] == Some(true)))
 }
 
@@ -2933,10 +2918,9 @@ fn surface_array_frames(payload: &[u8]) -> impl Iterator<Item = SurfaceArrayFram
         if payload.get(start) != Some(&psb::token::ARRAY_OPEN) {
             continue;
         }
-        let (count, after_count) = compact_int(payload, start + 1);
-        if after_count == start + 1 {
+        let Some((count, after_count)) = compact_int(payload, start + 1) else {
             continue;
-        }
+        };
         let Ok(count) = usize::try_from(count) else {
             continue;
         };
@@ -3202,6 +3186,14 @@ fn disjoint_spans(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
     spans
 }
 
+struct RowCandidate {
+    row: SurfaceRow,
+    /// The row starts where [`row_prefix::id_anchored`] lets a row start. Its
+    /// header owns the bytes up to `header_end`.
+    anchored: bool,
+    header_end: usize,
+}
+
 fn row_candidates(
     payload: &[u8],
     reading: row_prefix::RowReading,
@@ -3242,8 +3234,8 @@ fn row_candidates(
             else {
                 continue;
             };
-            result.push((
-                SurfaceRow {
+            result.push(RowCandidate {
+                row: SurfaceRow {
                     id,
                     kind,
                     feature_id,
@@ -3252,8 +3244,9 @@ fn row_candidates(
                     next_surface,
                     offset: id_offset,
                 },
-                true,
-            ));
+                anchored: true,
+                header_end: id_offset,
+            });
         }
     }
     let RowFields { frames, labels, .. } = fields;
@@ -3282,8 +3275,8 @@ fn row_candidates(
         let Some(prefix) = row_prefix::row_prefix(payload, type_offset, limit, reading) else {
             continue;
         };
-        result.push((
-            SurfaceRow {
+        result.push(RowCandidate {
+            row: SurfaceRow {
                 id,
                 kind,
                 feature_id: prefix.feature_id,
@@ -3292,19 +3285,31 @@ fn row_candidates(
                 next_surface: prefix.next_surface,
                 offset: id_start,
             },
-            anchored(id_start),
-        ));
+            anchored: anchored(id_start),
+            header_end: prefix.end,
+        });
     }
-    result.as_mut_slice().sort_by_key(|(row, _)| row.offset);
-    result.dedup_by_key(|(row, _)| row.offset);
     result
-        .retain(|(row, _)| frame_containing(&fields.parameters, row.offset, |span| span).is_none());
-    let unique_ids = cadmpeg_core::decode::unique_keys(result.iter().map(|(row, _)| row.id));
-    let anchors = result.iter().filter(|(_, anchored)| *anchored);
-    let unique_anchors = cadmpeg_core::decode::unique_keys(anchors.map(|(row, _)| row.id));
+        .as_mut_slice()
+        .sort_by_key(|candidate| candidate.row.offset);
+    result.dedup_by_key(|candidate| candidate.row.offset);
+    result.retain(|candidate| {
+        frame_containing(&fields.parameters, candidate.row.offset, |span| span).is_none()
+    });
+    let mut owned_to = 0;
+    result.retain(|candidate| {
+        if candidate.anchored {
+            owned_to = candidate.header_end.max(owned_to);
+        }
+        candidate.anchored || candidate.row.offset >= owned_to
+    });
+    let unique_ids =
+        cadmpeg_core::decode::unique_keys(result.iter().map(|candidate| candidate.row.id));
+    let anchors = result.iter().filter(|candidate| candidate.anchored);
+    let unique_anchors = cadmpeg_core::decode::unique_keys(anchors.map(|anchor| anchor.row.id));
     let mut repeated = Vec::new();
     let mut rows = Vec::new();
-    for (row, anchored) in result {
+    for RowCandidate { row, anchored, .. } in result {
         if unique_ids.contains(&row.id) || (anchored && unique_anchors.contains(&row.id)) {
             rows.push(row);
         } else if anchored {
@@ -3423,30 +3428,21 @@ fn parsed_named_surface_value(
                 .map(SurfaceNamedValue::ScalarSequence),
         );
     }
+    let to_the_end = |start| {
+        let (value, end) = compact_int(body, start)?;
+        (end == body.len()).then_some(Ok(SurfaceNamedValue::CompactInt(value)))
+    };
     if name == "flip" {
-        if body.first() == Some(&0xf1) {
-            let (value, end) = compact_int(body, 1);
-            if end > 1 && end == body.len() {
-                return Some(Ok(SurfaceNamedValue::CompactInt(value)));
-            }
-        }
-        return None;
+        return (body.first() == Some(&0xf1))
+            .then(|| to_the_end(1))
+            .flatten();
     }
     if name == "offset_type" {
-        let (value, separator) = compact_int(body, 0);
-        if let Some(reference_start) = separator.checked_add(2) {
-            if separator > 0
-                && body
-                    .get(separator..)
-                    .is_some_and(|rest| rest.starts_with(&[0xf1, psb::token::ENTITY_REF]))
-            {
-                let (reference, end) = psb::reference_id(body, reference_start).ok()?;
-                if reference != 0 && end == body.len() {
-                    return Some(Ok(SurfaceNamedValue::CompactInt(value)));
-                }
-            }
-        }
-        return None;
+        let (value, separator) = compact_int(body, 0)?;
+        let reference = body.get(separator..)?.strip_prefix(&[0xf1])?;
+        let (id, end) = psb::entity_ref(reference, 0)?;
+        return (id != 0 && end == reference.len())
+            .then_some(Ok(SurfaceNamedValue::CompactInt(value)));
     }
     if body.first() == Some(&psb::token::ARRAY_OPEN) {
         if let Some((count, Some((start_id, _)), next)) = psb::array_count_and_entity_ref(body, 0) {
@@ -3460,9 +3456,7 @@ fn parsed_named_surface_value(
                 }
             }
         }
-        let (count, mut cursor) = compact_int(body, 1);
-        if cursor > 1 {
-            let values_start = cursor;
+        if let Some((count, values_start)) = compact_int(body, 1) {
             if matches!(name, "u_params" | "v_params") {
                 let remaining = body.get(values_start..)?;
                 bounded_len(u64::from(count), 1, remaining.len())?;
@@ -3478,25 +3472,22 @@ fn parsed_named_surface_value(
                 return arrays::CountedScalars::from_tokens(extent, slots)
                     .map(|array| Ok(SurfaceNamedValue::CountedScalarArray(array)));
             }
-            let mut values = Vec::new();
-            for _ in 0..count {
-                let (value, next) = if name == "parent_feats" {
-                    let (value, next) = psb::packed_compact_int(body, cursor)?;
-                    (value, next)
-                } else {
-                    compact_int(body, cursor)
-                };
-                if next == cursor {
-                    break;
+            let length = usize::try_from(count).ok()?;
+            let parents = name == "parent_feats";
+            let integers = if parents {
+                Some(psb::int_run(
+                    body,
+                    values_start,
+                    length,
+                    psb::packed_compact_int,
+                )?)
+            } else {
+                psb::int_run(body, values_start, length, compact_int)
+            };
+            if let Some((values, end)) = integers {
+                if end == body.len() || parents && parent_feature_array_trailer(&body[end..]) {
+                    return Some(Ok(SurfaceNamedValue::CompactIntArray(values)));
                 }
-                values.push(value);
-                cursor = next;
-            }
-            if Some(values.len()) == usize::try_from(count).ok() && cursor == body.len() {
-                return Some(Ok(SurfaceNamedValue::CompactIntArray(values)));
-            }
-            if name == "parent_feats" && parent_feature_array_trailer(&body[cursor..]) {
-                return Some(Ok(SurfaceNamedValue::CompactIntArray(values)));
             }
             if name == "params" {
                 let remaining = admitted_counted_parameter_body(body, values_start, count)?;
@@ -3597,21 +3588,12 @@ fn parsed_named_surface_value(
         return Some(Ok(SurfaceNamedValue::ScalarArray(array)));
     }
     if compact_integer_field {
-        let (value, end) = compact_int(body, 0);
-        if end == body.len() && end != 0 {
-            return Some(Ok(SurfaceNamedValue::CompactInt(value)));
-        }
-        return None;
+        return to_the_end(0);
     }
     if let Some((values, _)) = named_scalar_sequence(name, body, cache) {
         return Some(Ok(SurfaceNamedValue::ScalarSequence(values)));
     }
-    let (value, end) = compact_int(body, 0);
-    if !scalar_field && end == body.len() && end != 0 {
-        Some(Ok(SurfaceNamedValue::CompactInt(value)))
-    } else {
-        None
-    }
+    (!scalar_field).then(|| to_the_end(0)).flatten()
 }
 
 fn named_scalar_sequence(
@@ -4066,9 +4048,7 @@ fn prefixed_round_scalars(
         cursor = end;
     }
     let mut row_end = cursor;
-    if body.get(row_end) == Some(&psb::token::ENTITY_REF) {
-        row_end = psb::reference_id(body, row_end + 1).ok()?.1;
-    }
+    row_end = psb::skip_entity_ref(body, row_end)?;
     (matches!(body.get(row_end), None | Some(&psb::token::COMPOUND_CLOSE))
         || named_record_length(body, row_end).is_some())
     .then_some((scalars, row_end))
@@ -4093,8 +4073,8 @@ fn decode_row_scalar(
 fn torus_outline_markers(body: &[u8]) -> impl Iterator<Item = (usize, usize, u32)> + '_ {
     (0..body.len()).filter_map(|offset| {
         (body.get(offset..offset + 3) == Some(&[0x01, 0x12, 0x50])).then_some(())?;
-        let (selector, end) = compact_int(body, offset + 3);
-        (end > offset + 3).then_some((offset, end, selector))
+        let (selector, end) = compact_int(body, offset + 3)?;
+        Some((offset, end, selector))
     })
 }
 
@@ -4606,7 +4586,7 @@ fn inline_readings(
             let mut values = directions;
             values[9..12].copy_from_slice(&origin);
             Some(scalar::InlineLocalSystemFrame {
-                values: cadmpeg_ir::units::FiniteVector::new(values)?,
+                values: cadmpeg_ir::scalar::FiniteVector::new(values)?,
                 cursor,
             })
         }));
@@ -5053,7 +5033,7 @@ fn decode_inline_surface_envelope(
         *value = decoded;
         cursor = next;
     }
-    let close = inline_surface_envelope_close(body, cursor)?;
+    let close = psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)?;
     Some(InlineSurfaceEnvelope {
         axial: [values[1], values[2]],
         corners: [
@@ -5063,15 +5043,6 @@ fn decode_inline_surface_envelope(
         .map(|corner| corner.map(Some)),
         close,
     })
-}
-
-fn inline_surface_envelope_close(body: &[u8], cursor: usize) -> Option<usize> {
-    if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
-        return Some(cursor);
-    }
-    (body.get(cursor) == Some(&0xf7)).then_some(())?;
-    let (_, close) = psb::reference_id(body, cursor + 1).ok()?;
-    (body.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(close)
 }
 
 fn decode_inline_four_bound_cylinder_envelope(
@@ -5119,7 +5090,7 @@ fn decode_inline_four_bound_cylinder_envelope(
         *value = decoded;
         cursor = next;
     }
-    let close = inline_surface_envelope_close(body, cursor)?;
+    let close = psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)?;
     Some(InlineSurfaceEnvelope {
         axial: [v_low, v_high],
         corners: corners.map(|corner| corner.map(Some)),
@@ -5165,7 +5136,7 @@ fn decode_inline_selector_cylinder_envelope(
         *coordinate = Some(decoded);
         cursor = next;
     }
-    let close = inline_surface_envelope_close(body, cursor)?;
+    let close = psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)?;
     let axial_span = (second_axial - first_axial).abs();
     let spans = std::array::from_fn::<_, 3, _>(|axis| Some(corners[1][axis]? - corners[0][axis]?));
     let mut axial_axes =
@@ -5213,7 +5184,7 @@ fn decode_inline_referenced_cylinder_envelope(
         *value = decoded;
         cursor = next;
     }
-    let close = inline_surface_envelope_close(body, cursor)?;
+    let close = psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)?;
     Some(InlineSurfaceEnvelope {
         axial: [bounds[0], bounds[2]],
         corners: corners.map(|corner| corner.map(Some)),
@@ -5619,7 +5590,13 @@ pub(crate) fn parameter_records_for_rows_cached(
                 cache,
             )?
         };
-        let inline = if fillet_body_end.is_none() && positional_spline_close.is_none() {
+        let named_envelope = payload.get(*body_start..next_row).and_then(|body| {
+            revolution::complete_rows::envelope_len_before_prototype(row.kind, body)
+        });
+        let inline = if fillet_body_end.is_none()
+            && positional_spline_close.is_none()
+            && named_envelope.is_none()
+        {
             inline_surface_body(ctx, row, &payload[*body_start..body_end], cache, losses)?
         } else {
             None
@@ -5656,14 +5633,15 @@ pub(crate) fn parameter_records_for_rows_cached(
                     boundary = SurfaceBodyBoundary::NamedRecord;
                 }
             }
-        } else if let Some(length) = (row.kind == SurfaceKind::Cylinder)
-            .then(|| {
-                cylinder_frame_readers::complete_rows::envelope_len_before_prototype(
-                    payload.get(*body_start..next_row)?,
-                )
-            })
-            .flatten()
-        {
+        } else if let Some(length) = named_envelope.or_else(|| {
+            (row.kind == SurfaceKind::Cylinder)
+                .then(|| {
+                    cylinder_frame_readers::complete_rows::envelope_len_before_prototype(
+                        payload.get(*body_start..next_row)?,
+                    )
+                })
+                .flatten()
+        }) {
             body_end = body_start + length;
             boundary = SurfaceBodyBoundary::NamedRecord;
         } else {
@@ -5798,7 +5776,7 @@ pub(crate) fn parameter_records_for_rows_cached(
             }
             SurfaceKind::Cone => match inline_carrier {
                 Some(InlineSurfaceCarrier::Cone(frame)) => Some(InlineSurfaceCarrier::Cone(frame)),
-                _ if inline.is_some() => None,
+                _ if inline.is_some() || named_envelope.is_some() => None,
                 _ => decode_positional_cone_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Cone),
             },
@@ -5806,6 +5784,7 @@ pub(crate) fn parameter_records_for_rows_cached(
                 Some(InlineSurfaceCarrier::Torus(frame)) => {
                     Some(InlineSurfaceCarrier::Torus(frame))
                 }
+                _ if named_envelope.is_some() => None,
                 _ => decode_positional_torus_frame(&record.body, cache)
                     .map(InlineSurfaceCarrier::Torus),
             },
@@ -5933,16 +5912,11 @@ fn parse_surface_contour_chain(
         if cursor.checked_add(2).is_none_or(|next| next > end) {
             return Ok(None);
         }
-        let Some(head) = payload.get(cursor..cursor + 2) else {
+        let Some((curve_header_id, after_head)) =
+            compact_int(payload, cursor).filter(|&(id, after)| after == cursor + 2 && id != 0)
+        else {
             return Ok(None);
         };
-        if !(0x80..=0xbf).contains(&head[0]) {
-            return Ok(None);
-        }
-        let (curve_header_id, after_head) = compact_int(payload, cursor);
-        if after_head != cursor + 2 || curve_header_id == 0 {
-            return Ok(None);
-        }
         let Some(&trv) = payload.get(after_head) else {
             return Ok(None);
         };
@@ -6610,14 +6584,11 @@ fn scalar_surface_body_compound_close(
         }
     }
     if matches!(kind, SurfaceKind::Extrusion(_)) {
-        if let Some((_, mut cursor)) = decode_tabulated_cylinder_frame(body, cache) {
-            if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-                if let Ok((_, next)) = psb::reference_id(body, cursor + 1) {
-                    cursor = next;
-                }
-            }
-            if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
-                return Some(cursor);
+        if let Some((_, cursor)) = decode_tabulated_cylinder_frame(body, cache) {
+            if let Some(close) =
+                psb::skip_entity_ref_before(body, cursor, psb::token::COMPOUND_CLOSE)
+            {
+                return Some(close);
             }
         }
     }
@@ -7058,7 +7029,11 @@ fn envelope_scalar_slots(
                 refuse(refusal, slots.len());
                 return None;
             };
-            let end = slots.len() + usize::from(head - 0xe3);
+            let Some((repeat, _)) = crate::psb::repeat_run(body, cursor, |_, _| None) else {
+                refuse(refusal, slots.len());
+                return None;
+            };
+            let end = slots.len() + repeat;
             if end > count {
                 refuse(refusal, slots.len());
                 return None;
@@ -7436,12 +7411,9 @@ fn sequential_named_local_system_prefix(
     let mut cursor = 0;
     while cursor < body.len() && slots.len() < count {
         if body.get(cursor) == Some(&0xe7) {
-            let (inherited_count, next) = compact_int(body, cursor + 1);
-            let Ok(inherited_count) = usize::try_from(inherited_count) else {
-                return None;
-            };
-            if next <= cursor + 1
-                || inherited_count == 0
+            let (inherited_count, next) = compact_int(body, cursor + 1)?;
+            let inherited_count = usize::try_from(inherited_count).ok()?;
+            if inherited_count == 0
                 || slots
                     .len()
                     .checked_add(inherited_count)
@@ -7686,7 +7658,7 @@ fn plane_triple_frame(slots: &[Option<f64>], axes: [[usize; 3]; 3]) -> PlaneFram
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PlaneLocalSystemReading {
     Frame(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     ),
     Refused(&'static str),
@@ -7697,7 +7669,7 @@ impl PlaneLocalSystemReading {
     fn frame(
         self,
     ) -> Option<(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     )> {
         match self {
@@ -7714,7 +7686,7 @@ pub(crate) fn complete_plane_local_system(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<
     Option<(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     )>,
     CodecError,
@@ -8061,12 +8033,12 @@ fn complete_row_envelope(
 }
 
 type PlaneFrameReading = Option<(
-    cadmpeg_ir::units::FiniteVector<12>,
+    cadmpeg_ir::scalar::FiniteVector<12>,
     scalar::PlaneSupportFrameLayout,
 )>;
 
 fn plane_reading_chart(
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     layout: scalar::PlaneSupportFrameLayout,
 ) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     let frame = PlaneLocalSystem {
@@ -8385,14 +8357,12 @@ impl ApexConeHalfAngle {
 }
 
 fn id_ending_at(payload: &[u8], type_offset: usize) -> Option<(u32, usize)> {
-    if type_offset >= 2 && matches!(payload[type_offset - 2], 0x80..=0xbf) {
-        let (value, end) = compact_int(payload, type_offset - 2);
-        if end == type_offset {
-            return Some((value, type_offset - 2));
-        }
-    }
-    let start = type_offset.checked_sub(1)?;
-    (payload[start] < 0x80).then_some((u32::from(payload[start]), start))
+    let field = payload.get(..type_offset)?;
+    [2, 1].into_iter().find_map(|length| {
+        let start = type_offset.checked_sub(length)?;
+        let (value, end) = compact_int(field, start)?;
+        (end == type_offset).then_some((value, start))
+    })
 }
 
 #[cfg(test)]

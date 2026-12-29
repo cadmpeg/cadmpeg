@@ -13,9 +13,9 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 use crate::chunks::{chunk_at, warn_checksum, warn_direct_checksum, ArchiveVersion, BoundedReader};
 use crate::decoded_curve::DecodedCurve;
@@ -873,8 +873,8 @@ fn map_parameter(value: f64, domain: [f64; 2], extents: [f64; 2]) -> f64 {
             return fallback;
         }
         if let (Some(source), Some(target), Some(parameter)) = (
-            cadmpeg_ir::topology::IncreasingParameterInterval::new(domain),
-            cadmpeg_ir::topology::IncreasingParameterInterval::new(extents),
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new(domain),
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new(extents),
             FiniteReal::new(value),
         ) {
             if let Ok(mapped) = target.map_from(source, parameter, false) {
@@ -951,7 +951,7 @@ fn unweighted_pole(
     scale: MillimeterScale,
 ) -> Option<FinitePoint3> {
     let weight = weight.map_or(FiniteReal::ONE, FiniteReal::from);
-    let coordinate = |value| cadmpeg_ir::math::multiply_divide(value, scale.real(), weight);
+    let coordinate = |value| cadmpeg_ir::scalar::multiply_divide(value, scale.real(), weight);
     Some(FinitePoint3::from_coordinates(
         coordinate(pole[0])?,
         coordinate(pole[1])?,

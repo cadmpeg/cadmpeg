@@ -9,12 +9,11 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::math::array::{cross, dot, sub};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{
-    Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh, TessellationTriangleGroup};
 use cadmpeg_ir::topology::Face;
 
 use crate::container::counted_vertex_tables;
@@ -1014,7 +1013,7 @@ mod tests {
                 .expect("coedge id");
             ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
                 point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                     corner[0], corner[1], corner[2],
                 ))
                 .expect("finite"),
@@ -1184,7 +1183,7 @@ mod tests {
         let vertices: Vec<_> = ir.model.tessellations[0]
             .vertices()
             .into_iter()
-            .map(cadmpeg_ir::units::FinitePoint3::get)
+            .map(cadmpeg_ir::scalar::FinitePoint3::get)
             .collect();
         assert_eq!(
             vertices,
@@ -1260,7 +1259,7 @@ mod tests {
         let point = cadmpeg_ir::ids::PointId::mint("catia:e5:p#0").expect("point");
         ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, z))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, z))
                 .expect("finite"),
             None,
         ));
@@ -1429,7 +1428,7 @@ mod tests {
                 cadmpeg_ir::ids::PointId::mint(format!("catia:e5:p#{index}")).expect("point");
             ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
                 point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, z))
+                cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, z))
                     .expect("finite"),
                 None,
             ));
@@ -1523,7 +1522,7 @@ mod tests {
             position.z = 1.0;
             *point = cadmpeg_ir::topology::Point::new(
                 point.id.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(position).expect("finite"),
+                cadmpeg_ir::scalar::FinitePoint3::new(position).expect("finite"),
                 None,
             );
         }

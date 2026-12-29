@@ -1,0 +1,1624 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `OpenSCAD` `.csg` and `.scad` document decoding into [`cadmpeg_ir::CadIr`].
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::text::{CodecId, NonBlankString};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
+use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::expr::{
+    Expression, ExpressionDialect, Neutral, Node, UnaryOp as IrUnaryOp,
+};
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId};
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::body::Combine;
+use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
+use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput,
+};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, SetSelection};
+use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
+use cadmpeg_ir::ids::{ProductDefinitionId, TessellationId};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{
+    FinitePoint3, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength,
+};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
+use serde::Serialize;
+
+use crate::ast::{BuiltinKind, CallArg, CallStmt, Expr, ParsedDocument, Stmt};
+use crate::dialect;
+use crate::eval::{parse_color_arg, EvalEnv, Mat4, Value};
+use crate::loss::OpenScadLossCode;
+use crate::parser::{self, MAX_PARSE_WORK};
+
+/// Maximum `DesignParameter` records lowered per document.
+// resource-cap: MAX_LOWERED_PARAMS = 2
+const MAX_LOWERED_PARAMS: usize = 50_000;
+
+/// Maximum `Feature` records lowered per document.
+// resource-cap: MAX_LOWERED_FEATURES = 2
+const MAX_LOWERED_FEATURES: usize = 100_000;
+
+/// Maximum `polyhedron` tessellations lowered per document.
+// resource-cap: MAX_LOWERED_MESHES = 2
+const MAX_LOWERED_MESHES: usize = 10_000;
+
+/// Maximum total triangles emitted across all `polyhedron` tessellations.
+// resource-cap: MAX_LOWERED_TRIANGLES = 2
+const MAX_LOWERED_TRIANGLES: usize = 2_000_000;
+
+/// Maximum CSG lowering recursion depth.
+// resource-cap: MAX_LOWER_DEPTH = 2
+const MAX_LOWER_DEPTH: usize = 64;
+
+/// Maximum native inventory records per native arena.
+// resource-cap: MAX_NATIVE_RECORDS = 2
+const MAX_NATIVE_RECORDS: usize = 50_000;
+
+/// Tolerance for deciding whether cylinder base and top radii are equal.
+const RADIUS_EQ_TOL: f64 = 1e-12;
+
+#[derive(Serialize)]
+struct NativeModuleRecord {
+    id: String,
+    name: String,
+    params: Vec<String>,
+    body_statements: usize,
+}
+
+#[derive(Serialize)]
+struct NativeFunctionRecord {
+    id: String,
+    name: String,
+    params: Vec<String>,
+    expression: String,
+}
+
+#[derive(Serialize)]
+struct NativeIncludeRecord {
+    id: String,
+    directive: &'static str,
+    path: String,
+}
+
+#[derive(Serialize)]
+struct NativeControlRecord {
+    id: String,
+    kind: &'static str,
+    body_statements: usize,
+    has_else: bool,
+}
+
+#[derive(Default)]
+struct LowerCounts {
+    primitives: usize,
+    booleans: usize,
+    transforms: usize,
+    extrudes: usize,
+    polyhedrons: usize,
+    tessellations: usize,
+    total_triangles: usize,
+    native_ops: usize,
+    procedural_unevaluated: usize,
+    pending_ops: usize,
+    nonrigid_transforms: usize,
+    mesh_noncanonical: usize,
+    disabled_calls: usize,
+    capped: bool,
+}
+
+struct Lowerer<'a> {
+    ir: &'a mut CadIr,
+    root_def: ProductDefinitionId,
+    env: EvalEnv,
+    members: Vec<Member>,
+    next_feature: usize,
+    next_mesh: usize,
+    external_paths: BTreeSet<String>,
+    native_modules: Vec<NativeModuleRecord>,
+    native_functions: Vec<NativeFunctionRecord>,
+    native_includes: Vec<NativeIncludeRecord>,
+    native_controls: Vec<NativeControlRecord>,
+    counts: LowerCounts,
+    losses: Vec<LossNote>,
+}
+
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
+    let work_bytes = root
+        .window()
+        .len()
+        .checked_mul(4)
+        .ok_or_else(|| CodecError::Malformed("OpenSCAD input length overflow".to_owned()))?;
+    let work = WorkBudget::new(MAX_PARSE_WORK.max(work_bytes));
+    let parsed = parser::parse(ctx, root, &work)?;
+    let declared = parser::declared_entries(&parsed);
+
+    let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
+    populate_parse_attributes(&parsed, &mut attributes);
+
+    let mut ir = CadIr::empty();
+    let mut losses = parsed.losses.clone();
+    let mut transferred_model = false;
+
+    if !ctx.container_only() {
+        let root_def = ProductDefinitionId::mint("openscad:model:product-definition#root")
+            .map_err(|err| CodecError::Malformed(format!("invalid root product id: {err}")))?;
+
+        let mut lowerer = Lowerer {
+            ir: &mut ir,
+            root_def: root_def.clone(),
+            env: EvalEnv::new(),
+            members: Vec::new(),
+            next_feature: 0,
+            next_mesh: 0,
+            external_paths: BTreeSet::new(),
+            native_modules: Vec::new(),
+            native_functions: Vec::new(),
+            native_includes: Vec::new(),
+            native_controls: Vec::new(),
+            counts: LowerCounts::default(),
+            losses: Vec::new(),
+        };
+
+        lowerer.lower_document(&parsed.statements)?;
+        let external_count = lowerer.emit_external_assets();
+        let has_design = !lowerer.members.is_empty() || !lowerer.ir.design.parameters.is_empty();
+        let has_model =
+            has_design || !lowerer.ir.model.tessellations.is_empty() || external_count > 0;
+
+        if has_design {
+            let mut scope = DesignScope::new(root_def.clone());
+            if !lowerer.members.is_empty() {
+                let container_id = ContainerId::mint("openscad:design:container#root")
+                    .map_err(|err| CodecError::Malformed(format!("invalid container id: {err}")))?;
+                lowerer.ir.design.containers.push(Container::Ordered {
+                    id: container_id.clone(),
+                    name: Some("OpenSCAD".to_owned()),
+                    kind: OrderedKind::Timeline,
+                    members: lowerer.members,
+                    folders: Vec::new(),
+                    rollback: None,
+                    placement: None,
+                });
+                scope.roots.push(container_id);
+            }
+            lowerer.ir.design.scopes.push(scope);
+        }
+
+        if has_model {
+            let mut def = ProductDefinition::root(root_def, ExternalDocument::default());
+            def.kind = Some(ProductDefinitionKind::Part);
+            lowerer.ir.model.product_definitions.push(def);
+            transferred_model = true;
+        }
+
+        // Persist typed native records for declarations, directives, and control flow.
+        let has_native = !lowerer.native_modules.is_empty()
+            || !lowerer.native_functions.is_empty()
+            || !lowerer.native_includes.is_empty()
+            || !lowerer.native_controls.is_empty();
+        if has_native {
+            let namespace = lowerer.ir.native.own_mut(token);
+            if !lowerer.native_modules.is_empty() {
+                namespace.set_arena(ctx, "modules", &lowerer.native_modules)?;
+            }
+            if !lowerer.native_functions.is_empty() {
+                namespace.set_arena(ctx, "functions", &lowerer.native_functions)?;
+            }
+            if !lowerer.native_includes.is_empty() {
+                namespace.set_arena(ctx, "includes", &lowerer.native_includes)?;
+            }
+            if !lowerer.native_controls.is_empty() {
+                namespace.set_arena(ctx, "controls", &lowerer.native_controls)?;
+            }
+        }
+
+        populate_lower_attributes(
+            &lowerer.counts,
+            lowerer.ir.design.parameters.len(),
+            lowerer.ir.design.features.len(),
+            external_count,
+            &mut attributes,
+        );
+
+        losses.extend(lowerer.losses);
+        emit_summary_losses(&lowerer.counts, external_count, &mut losses);
+    }
+
+    ir.source = Some(SourceMeta::classified(
+        dialect::layers(parsed.kind, declared),
+        attributes,
+    ));
+    let source_fidelity = SourceFidelity::for_root(root);
+    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred_model));
+    body.losses = losses;
+    Ok(Decoded {
+        ir,
+        body,
+        source_fidelity,
+    })
+}
+
+fn populate_parse_attributes(
+    parsed: &ParsedDocument,
+    attributes: &mut BTreeMap<NonBlankString, String>,
+) {
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.kind"),
+        parsed.kind.tag().to_owned(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.units"),
+        "mm".to_owned(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.token_count"),
+        parsed.stats.token_count.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.statement_count"),
+        parsed.stats.statement_count.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.assign_count"),
+        parsed.stats.assign_count.to_string(),
+    );
+    if parsed.stats.special_assign_count > 0 {
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("openscad.special_assign_count"),
+            parsed.stats.special_assign_count.to_string(),
+        );
+    }
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.module_decl_count"),
+        parsed.stats.module_decl_count.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.function_decl_count"),
+        parsed.stats.function_decl_count.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.include_count"),
+        parsed.stats.include_count.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.use_count"),
+        parsed.stats.use_count.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.call_count"),
+        parsed.stats.call_count.to_string(),
+    );
+    if parsed.stats.control_count > 0 {
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("openscad.control_count"),
+            parsed.stats.control_count.to_string(),
+        );
+    }
+    if parsed.stats.noncanonical_count > 0 {
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("openscad.noncanonical_count"),
+            parsed.stats.noncanonical_count.to_string(),
+        );
+    }
+}
+
+fn populate_lower_attributes(
+    counts: &LowerCounts,
+    param_count: usize,
+    feature_count: usize,
+    external_count: usize,
+    attributes: &mut BTreeMap<NonBlankString, String>,
+) {
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.parameter_count"),
+        param_count.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.feature_count"),
+        feature_count.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.primitive_count"),
+        counts.primitives.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.boolean_count"),
+        counts.booleans.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.transform_count"),
+        counts.transforms.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.extrude_count"),
+        counts.extrudes.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.polyhedron_count"),
+        counts.polyhedrons.to_string(),
+    );
+    attributes.insert(
+        cadmpeg_core::nonblank_const!("openscad.tessellation_count"),
+        counts.tessellations.to_string(),
+    );
+    if external_count > 0 {
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("openscad.external_ref_count"),
+            external_count.to_string(),
+        );
+    }
+}
+
+fn emit_summary_losses(counts: &LowerCounts, external_count: usize, losses: &mut Vec<LossNote>) {
+    if counts.primitives > 0 || counts.tessellations > 0 || counts.extrudes > 0 {
+        losses.push(OpenScadLossCode::UnitsAssumed.note(
+            "OpenSCAD documents carry dimensionless coordinates; lowered geometry assumes millimeters",
+        ));
+    }
+    if external_count > 0 {
+        losses.push(OpenScadLossCode::ExternalUnresolved.note(format!(
+            "{external_count} external include, use, or import reference(s) recorded as external assets and not resolved"
+        )));
+    }
+    if counts.procedural_unevaluated > 0 {
+        losses.push(OpenScadLossCode::ProceduralUnevaluated.note(format!(
+            "{} procedural declaration(s), control-flow statement(s), or user module call(s) were not evaluated",
+            counts.procedural_unevaluated
+        )));
+    }
+    if counts.pending_ops > 0 || counts.nonrigid_transforms > 0 {
+        losses.push(OpenScadLossCode::OperationPending.note(format!(
+            "{} CSG/2D/extrude/modifier operation(s) and {} non-rigid transform(s) retained structurally without exact B-rep evaluation",
+            counts.pending_ops, counts.nonrigid_transforms
+        )));
+    }
+    if counts.mesh_noncanonical > 0 {
+        losses.push(OpenScadLossCode::MeshNoncanonical.note(format!(
+            "{} polyhedron mesh(es) skipped or partially triangulated due to unevaluated, degenerate, or out-of-range geometry",
+            counts.mesh_noncanonical
+        )));
+    }
+    if counts.capped {
+        losses.push(OpenScadLossCode::BodyScanCapped.note(
+            "stopped lowering OpenSCAD parameters, features, or mesh triangles after resource ceiling",
+        ));
+    }
+}
+
+impl Lowerer<'_> {
+    fn lower_document(&mut self, stmts: &[Stmt]) -> Result<(), CodecError> {
+        // First pass: collect top-level assignments (last assignment per name wins
+        // under OpenSCAD's scope semantics) and declarations/directives.
+        let mut param_order: Vec<String> = Vec::new();
+        let mut param_defs: BTreeMap<String, (&Expr, &str)> = BTreeMap::new();
+
+        for stmt in stmts {
+            match stmt {
+                Stmt::Assign {
+                    name,
+                    value,
+                    raw_expr,
+                    ..
+                } => {
+                    if !param_defs.contains_key(name) {
+                        param_order.push(name.clone());
+                    }
+                    param_defs.insert(name.clone(), (value, raw_expr.as_str()));
+                }
+                Stmt::Include { path, .. } => {
+                    self.record_external_path(path);
+                    self.push_native_include("include", path);
+                }
+                Stmt::Use { path, .. } => {
+                    self.record_external_path(path);
+                    self.push_native_include("use", path);
+                }
+                Stmt::ModuleDecl {
+                    name, params, body, ..
+                } => {
+                    self.counts.procedural_unevaluated += 1;
+                    if self.native_modules.len() < MAX_NATIVE_RECORDS {
+                        let idx = self.native_modules.len();
+                        self.native_modules.push(NativeModuleRecord {
+                            id: format!("openscad:native:module#m{idx}"),
+                            name: name.clone(),
+                            params: params.iter().map(|p| p.name.clone()).collect(),
+                            body_statements: body.len(),
+                        });
+                    }
+                }
+                Stmt::FunctionDecl {
+                    name,
+                    params,
+                    raw_body,
+                    ..
+                } => {
+                    self.counts.procedural_unevaluated += 1;
+                    if self.native_functions.len() < MAX_NATIVE_RECORDS {
+                        let idx = self.native_functions.len();
+                        self.native_functions.push(NativeFunctionRecord {
+                            id: format!("openscad:native:function#fn{idx}"),
+                            name: name.clone(),
+                            params: params.iter().map(|p| p.name.clone()).collect(),
+                            expression: raw_body.clone(),
+                        });
+                    }
+                }
+                Stmt::Call(_) | Stmt::Control { .. } | Stmt::Block { .. } => {}
+            }
+        }
+
+        // Evaluate and lower top-level parameters into CADIR `design.parameters`.
+        for (idx, name) in param_order.iter().enumerate() {
+            if idx >= MAX_LOWERED_PARAMS {
+                self.counts.capped = true;
+                break;
+            }
+            let Some((expr, raw_expr)) = param_defs.get(name) else {
+                continue;
+            };
+            let evaluated = self.env.eval(expr);
+            if let Some(ref val) = evaluated {
+                self.env.insert(name.clone(), val.clone());
+            }
+            self.emit_parameter(idx, name, expr, raw_expr, evaluated.as_ref());
+        }
+
+        // Second pass: lower CSG statement tree in document order.
+        for stmt in stmts {
+            match stmt {
+                Stmt::Include { .. }
+                | Stmt::Use { .. }
+                | Stmt::Assign { .. }
+                | Stmt::ModuleDecl { .. }
+                | Stmt::FunctionDecl { .. } => {}
+                Stmt::Call(_) | Stmt::Control { .. } | Stmt::Block { .. } => {
+                    let _emitted = self.lower_stmt(stmt, Mat4::IDENTITY, None, 0)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_parameter(
+        &mut self,
+        idx: usize,
+        name: &str,
+        expr: &Expr,
+        raw_expr: &str,
+        evaluated: Option<&Value>,
+    ) {
+        let Some(nb_name) = NonBlankString::new(name) else {
+            return;
+        };
+        let Ok(param_id) = ParameterId::mint(format!("openscad:design:parameter#p{idx}")) else {
+            return;
+        };
+        let position = u32::try_from(idx).ok();
+
+        let (kind, value, mut native_options) = match evaluated {
+            Some(Value::Number(n)) => match FiniteReal::new(*n) {
+                Some(fr) => (
+                    Some(ValueKind::Quantity(Quantity::REAL)),
+                    Some(ParameterValue::Number(fr)),
+                    NativeOptions::new(),
+                ),
+                None => (None, None, NativeOptions::new()),
+            },
+            Some(Value::Bool(b)) => (
+                Some(ValueKind::Boolean),
+                Some(ParameterValue::Boolean(*b)),
+                NativeOptions::new(),
+            ),
+            Some(Value::String(s)) => (
+                Some(ValueKind::Text),
+                Some(ParameterValue::Text(s.clone())),
+                NativeOptions::new(),
+            ),
+            Some(Value::Vector(items)) => {
+                let mut opts = NativeOptions::new();
+                if let Some(list_opt) = value_to_native_option(&Value::Vector(items.clone())) {
+                    opts.insert(cadmpeg_ir::codec_name!("openscad:vector"), list_opt);
+                }
+                (None, None, opts)
+            }
+            Some(Value::Undef) | None => (None, None, NativeOptions::new()),
+        };
+
+        if name.starts_with('$') {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("openscad:special_var"),
+                NativeOption::Bool(Dimension::Literal(true)),
+            );
+        }
+
+        let definition =
+            ParameterDefinition::Expression(build_parameter_expression(expr, raw_expr, evaluated));
+
+        self.ir.design.parameters.push(DesignParameter {
+            position,
+            name: Some(nb_name),
+            kind,
+            value,
+            native_options,
+            ..DesignParameter::new(param_id, self.root_def.clone(), definition)
+        });
+    }
+
+    fn lower_stmt(
+        &mut self,
+        stmt: &Stmt,
+        xform: Mat4,
+        color: Option<Color>,
+        depth: usize,
+    ) -> Result<Vec<FeatureId>, CodecError> {
+        if depth >= MAX_LOWER_DEPTH || self.next_feature >= MAX_LOWERED_FEATURES {
+            self.counts.capped = true;
+            return Ok(Vec::new());
+        }
+        match stmt {
+            Stmt::Include { path, .. } => {
+                self.record_external_path(path);
+                self.push_native_include("include", path);
+                Ok(Vec::new())
+            }
+            Stmt::Use { path, .. } => {
+                self.record_external_path(path);
+                self.push_native_include("use", path);
+                Ok(Vec::new())
+            }
+            Stmt::Assign { .. } | Stmt::ModuleDecl { .. } | Stmt::FunctionDecl { .. } => {
+                self.counts.procedural_unevaluated += 1;
+                Ok(Vec::new())
+            }
+            Stmt::Block { statements, .. } => {
+                let mut out = Vec::new();
+                for child in statements {
+                    out.extend(self.lower_stmt(child, xform, color, depth + 1)?);
+                }
+                Ok(out)
+            }
+            Stmt::Control {
+                kind,
+                body,
+                else_body,
+                ..
+            } => {
+                self.counts.procedural_unevaluated += 1;
+                if self.native_controls.len() < MAX_NATIVE_RECORDS {
+                    let idx = self.native_controls.len();
+                    self.native_controls.push(NativeControlRecord {
+                        id: format!("openscad:native:control#c{idx}"),
+                        kind: kind.keyword(),
+                        body_statements: body.len(),
+                        has_else: else_body.is_some(),
+                    });
+                }
+                // Record a native feature representing the unevaluated control block
+                // so it appears in the design timeline without falsely flattening loops.
+                let mut opts = NativeOptions::new();
+                opts.insert(
+                    cadmpeg_ir::codec_name!("openscad:control"),
+                    NativeOption::text(kind.keyword()),
+                );
+                if let Ok(count) = u64::try_from(body.len()) {
+                    opts.insert(
+                        cadmpeg_ir::codec_name!("openscad:body_statements"),
+                        NativeOption::unsigned(count),
+                    );
+                }
+                let fid = self.push_feature(
+                    Some(kind.keyword().to_owned()),
+                    FeatureOperation::Native {
+                        kind: codec_name_for(kind.keyword()),
+                        marker: None,
+                        native_options: opts,
+                        source_settings: NativeOptions::new(),
+                    },
+                    None,
+                )?;
+                Ok(fid.into_iter().collect())
+            }
+            Stmt::Call(call) => self.lower_call(call, xform, color, depth),
+        }
+    }
+
+    fn lower_call(
+        &mut self,
+        call: &CallStmt,
+        xform: Mat4,
+        color: Option<Color>,
+        depth: usize,
+    ) -> Result<Vec<FeatureId>, CodecError> {
+        if call.modifiers.is_disabled() {
+            self.counts.disabled_calls += 1;
+            return Ok(Vec::new());
+        }
+        let Some(builtin) = BuiltinKind::from_name(&call.name) else {
+            // User-defined module invocation.
+            self.counts.procedural_unevaluated += 1;
+            let mut opts = NativeOptions::new();
+            opts.insert(
+                cadmpeg_ir::codec_name!("openscad:module"),
+                NativeOption::text(&call.name),
+            );
+            collect_evaluated_native_args(&self.env, &call.args, &mut opts);
+            let fid = self.push_feature(
+                Some(call.name.clone()),
+                FeatureOperation::Native {
+                    kind: cadmpeg_ir::codec_name!("openscad:module_call"),
+                    marker: None,
+                    native_options: opts,
+                    source_settings: NativeOptions::new(),
+                },
+                None,
+            )?;
+            return Ok(fid.into_iter().collect());
+        };
+
+        match builtin {
+            BuiltinKind::Group => {
+                let mut out = Vec::new();
+                for child in &call.children {
+                    out.extend(self.lower_stmt(child, xform, color, depth + 1)?);
+                }
+                Ok(out)
+            }
+            BuiltinKind::Translate
+            | BuiltinKind::Rotate
+            | BuiltinKind::Scale
+            | BuiltinKind::Mirror
+            | BuiltinKind::Multmatrix => {
+                self.counts.transforms += 1;
+                if let Some(step) = self.eval_transform(builtin, &call.args) {
+                    if let Some(composed) = xform.mul(&step) {
+                        let mut out = Vec::new();
+                        for child in &call.children {
+                            out.extend(self.lower_stmt(child, composed, color, depth + 1)?);
+                        }
+                        return Ok(out);
+                    }
+                }
+                self.counts.procedural_unevaluated += 1;
+                self.lower_native_op(call, xform, color, depth)
+            }
+            BuiltinKind::Color => {
+                self.counts.transforms += 1;
+                let next_color = self.eval_color(&call.args).or(color);
+                let mut out = Vec::new();
+                for child in &call.children {
+                    out.extend(self.lower_stmt(child, xform, next_color, depth + 1)?);
+                }
+                Ok(out)
+            }
+            BuiltinKind::Cube => self.lower_cube(call, xform),
+            BuiltinKind::Sphere => self.lower_sphere(call, xform),
+            BuiltinKind::Cylinder => self.lower_cylinder(call, xform),
+            BuiltinKind::Polyhedron => self.lower_polyhedron(call, xform, color),
+            BuiltinKind::Union => self.lower_boolean(call, BooleanOp::Join, xform, color, depth),
+            BuiltinKind::Difference => {
+                self.lower_boolean(call, BooleanOp::Cut, xform, color, depth)
+            }
+            BuiltinKind::Intersection => {
+                self.lower_boolean(call, BooleanOp::Intersect, xform, color, depth)
+            }
+            BuiltinKind::LinearExtrude | BuiltinKind::RotateExtrude => {
+                self.counts.extrudes += 1;
+                self.counts.pending_ops += 1;
+                self.lower_native_op(call, xform, color, depth)
+            }
+            BuiltinKind::Import => {
+                if let Some(path) = self.eval_import_path(&call.args) {
+                    self.record_external_path(&path);
+                }
+                self.counts.pending_ops += 1;
+                self.lower_native_op(call, xform, color, depth)
+            }
+            BuiltinKind::Square
+            | BuiltinKind::Circle
+            | BuiltinKind::Polygon
+            | BuiltinKind::Text
+            | BuiltinKind::Surface
+            | BuiltinKind::Resize
+            | BuiltinKind::Offset
+            | BuiltinKind::Render
+            | BuiltinKind::Hull
+            | BuiltinKind::Minkowski
+            | BuiltinKind::Projection => {
+                self.counts.pending_ops += 1;
+                self.lower_native_op(call, xform, color, depth)
+            }
+            BuiltinKind::Echo | BuiltinKind::Assert | BuiltinKind::Children => {
+                self.counts.procedural_unevaluated += 1;
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    fn lower_cube(&mut self, call: &CallStmt, xform: Mat4) -> Result<Vec<FeatureId>, CodecError> {
+        let size_val = self
+            .arg_value(&call.args, "size", 0)
+            .and_then(|v| v.as_vec3_uniform())
+            .unwrap_or([1.0, 1.0, 1.0]);
+        let center = self
+            .arg_value(&call.args, "center", 1)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let (Some(sx), Some(sy), Some(sz)) = (
+            PositiveLength::new(size_val[0]),
+            PositiveLength::new(size_val[1]),
+            PositiveLength::new(size_val[2]),
+        ) else {
+            self.counts.pending_ops += 1;
+            return self.lower_native_leaf(call, xform);
+        };
+
+        let effective = if center {
+            Mat4::translate([-size_val[0] * 0.5, -size_val[1] * 0.5, -size_val[2] * 0.5])
+                .and_then(|shift| xform.mul(&shift))
+                .unwrap_or(xform)
+        } else {
+            xform
+        };
+
+        let mut opts = NativeOptions::new();
+        let placement = self.resolve_primitive_placement(&effective, &mut opts);
+        add_modifier_options(call, &mut opts);
+
+        self.counts.primitives += 1;
+        let shape = PrimitiveShape::Box {
+            size: [
+                Some(Dimension::Literal(sx)),
+                Some(Dimension::Literal(sy)),
+                Some(Dimension::Literal(sz)),
+            ],
+        };
+        let op = FeatureOperation::Primitive(Box::new(Primitive {
+            placement,
+            native_options: opts,
+            ..Primitive::new(
+                shape,
+                SolidOutput {
+                    body: Some(BodyForm::Solid),
+                    boolean: Some(Boolean::NewBody),
+                    ..SolidOutput::new()
+                },
+            )
+        }));
+        let fid = self.push_feature(Some("cube".to_owned()), op, None)?;
+        Ok(fid.into_iter().collect())
+    }
+
+    fn lower_sphere(&mut self, call: &CallStmt, xform: Mat4) -> Result<Vec<FeatureId>, CodecError> {
+        let radius = if let Some(d) = self
+            .named_arg_value(&call.args, "d")
+            .and_then(|v| v.as_f64())
+        {
+            d * 0.5
+        } else {
+            self.arg_value(&call.args, "r", 0)
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0)
+        };
+
+        let Some(pos_r) = PositiveLength::new(radius) else {
+            self.counts.pending_ops += 1;
+            return self.lower_native_leaf(call, xform);
+        };
+
+        let mut opts = NativeOptions::new();
+        let placement = self.resolve_primitive_placement(&xform, &mut opts);
+        collect_tessellation_hint_args(&self.env, &call.args, &mut opts);
+        add_modifier_options(call, &mut opts);
+
+        self.counts.primitives += 1;
+        let shape = PrimitiveShape::Sphere {
+            radius: Some(RadialDimension::Radius(Dimension::Literal(pos_r))),
+            latitudes: None,
+            longitude: None,
+        };
+        let op = FeatureOperation::Primitive(Box::new(Primitive {
+            placement,
+            native_options: opts,
+            ..Primitive::new(
+                shape,
+                SolidOutput {
+                    body: Some(BodyForm::Solid),
+                    boolean: Some(Boolean::NewBody),
+                    ..SolidOutput::new()
+                },
+            )
+        }));
+        let fid = self.push_feature(Some("sphere".to_owned()), op, None)?;
+        Ok(fid.into_iter().collect())
+    }
+
+    fn lower_cylinder(
+        &mut self,
+        call: &CallStmt,
+        xform: Mat4,
+    ) -> Result<Vec<FeatureId>, CodecError> {
+        let h = self
+            .arg_value(&call.args, "h", 0)
+            .and_then(|v| v.as_f64())
+            .unwrap_or(1.0);
+
+        let (r1, r2) = if let Some(d1) = self
+            .named_arg_value(&call.args, "d1")
+            .and_then(|v| v.as_f64())
+        {
+            let d2 = self
+                .named_arg_value(&call.args, "d2")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(d1);
+            (d1 * 0.5, d2 * 0.5)
+        } else if let Some(d) = self
+            .named_arg_value(&call.args, "d")
+            .and_then(|v| v.as_f64())
+        {
+            (d * 0.5, d * 0.5)
+        } else if let Some(r1) = self
+            .named_arg_value(&call.args, "r1")
+            .and_then(|v| v.as_f64())
+        {
+            let r2 = self
+                .named_arg_value(&call.args, "r2")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(r1);
+            (r1, r2)
+        } else if let Some(r) = self
+            .named_arg_value(&call.args, "r")
+            .and_then(|v| v.as_f64())
+        {
+            (r, r)
+        } else {
+            let p1 = self
+                .positional_arg_value(&call.args, 1)
+                .and_then(|v| v.as_f64());
+            let p2 = self
+                .positional_arg_value(&call.args, 2)
+                .and_then(|v| v.as_f64());
+            match (p1, p2) {
+                (Some(a), Some(b)) => (a, b),
+                (Some(a), None) => (a, a),
+                _ => (1.0, 1.0),
+            }
+        };
+
+        let center = self
+            .named_arg_value(&call.args, "center")
+            .or_else(|| self.positional_arg_value(&call.args, 3))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let Some(pos_h) = PositiveLength::new(h) else {
+            self.counts.pending_ops += 1;
+            return self.lower_native_leaf(call, xform);
+        };
+
+        let shape = if (r1 - r2).abs() <= RADIUS_EQ_TOL {
+            let Some(pos_r) = PositiveLength::new(r1) else {
+                self.counts.pending_ops += 1;
+                return self.lower_native_leaf(call, xform);
+            };
+            PrimitiveShape::Cylinder {
+                radius: Some(RadialDimension::Radius(Dimension::Literal(pos_r))),
+                height: Some(Dimension::Literal(pos_h)),
+                angle: None,
+            }
+        } else {
+            let (Some(nr1), Some(nr2)) = (NonNegativeLength::new(r1), NonNegativeLength::new(r2))
+            else {
+                self.counts.pending_ops += 1;
+                return self.lower_native_leaf(call, xform);
+            };
+            if r1 <= 0.0 && r2 <= 0.0 {
+                self.counts.pending_ops += 1;
+                return self.lower_native_leaf(call, xform);
+            }
+            PrimitiveShape::Cone {
+                radii: [
+                    Some(RadialDimension::Radius(Dimension::Literal(nr1))),
+                    Some(RadialDimension::Radius(Dimension::Literal(nr2))),
+                ],
+                height: Some(Dimension::Literal(pos_h)),
+                angle: None,
+            }
+        };
+
+        let effective = if center {
+            Mat4::translate([0.0, 0.0, -h * 0.5])
+                .and_then(|shift| xform.mul(&shift))
+                .unwrap_or(xform)
+        } else {
+            xform
+        };
+
+        let mut opts = NativeOptions::new();
+        let placement = self.resolve_primitive_placement(&effective, &mut opts);
+        collect_tessellation_hint_args(&self.env, &call.args, &mut opts);
+        add_modifier_options(call, &mut opts);
+
+        self.counts.primitives += 1;
+        let op = FeatureOperation::Primitive(Box::new(Primitive {
+            placement,
+            native_options: opts,
+            ..Primitive::new(
+                shape,
+                SolidOutput {
+                    body: Some(BodyForm::Solid),
+                    boolean: Some(Boolean::NewBody),
+                    ..SolidOutput::new()
+                },
+            )
+        }));
+        let fid = self.push_feature(Some("cylinder".to_owned()), op, None)?;
+        Ok(fid.into_iter().collect())
+    }
+
+    fn lower_polyhedron(
+        &mut self,
+        call: &CallStmt,
+        xform: Mat4,
+        color: Option<Color>,
+    ) -> Result<Vec<FeatureId>, CodecError> {
+        self.counts.polyhedrons += 1;
+        if self.next_mesh >= MAX_LOWERED_MESHES
+            || self.counts.total_triangles >= MAX_LOWERED_TRIANGLES
+        {
+            self.counts.capped = true;
+            return Ok(Vec::new());
+        }
+
+        let Some(points_val) = self.arg_value(&call.args, "points", 0) else {
+            self.counts.mesh_noncanonical += 1;
+            return self.lower_native_leaf(call, xform);
+        };
+        let Some(faces_val) = self
+            .named_arg_value(&call.args, "faces")
+            .or_else(|| self.named_arg_value(&call.args, "triangles"))
+            .or_else(|| self.positional_arg_value(&call.args, 1))
+        else {
+            self.counts.mesh_noncanonical += 1;
+            return self.lower_native_leaf(call, xform);
+        };
+
+        let (Some(raw_pts), Some(raw_faces)) = (points_val.as_vec(), faces_val.as_vec()) else {
+            self.counts.mesh_noncanonical += 1;
+            return self.lower_native_leaf(call, xform);
+        };
+
+        let mut vertices: Vec<Point3> = Vec::with_capacity(raw_pts.len());
+        for pt in raw_pts {
+            let Some(coords) = pt.as_vec3() else {
+                self.counts.mesh_noncanonical += 1;
+                return self.lower_native_leaf(call, xform);
+            };
+            let Some(world) = xform.transform_point(coords) else {
+                self.counts.mesh_noncanonical += 1;
+                return self.lower_native_leaf(call, xform);
+            };
+            vertices.push(world);
+        }
+
+        let flip_winding = xform.det3() < 0.0;
+        let vertex_count = vertices.len();
+        let mut triangles: Vec<[u32; 3]> = Vec::new();
+        let mut invalid_faces = 0usize;
+
+        for face in raw_faces {
+            let Some(indices) = face.as_vec() else {
+                invalid_faces += 1;
+                continue;
+            };
+            if indices.len() < 3 {
+                invalid_faces += 1;
+                continue;
+            }
+            let mut face_idx = Vec::with_capacity(indices.len());
+            let mut valid_face = true;
+            for idx_val in indices {
+                let Some(idx_f) = idx_val.as_f64() else {
+                    valid_face = false;
+                    break;
+                };
+                if idx_f < 0.0 || idx_f.fract() != 0.0 || idx_f > f64::from(u32::MAX) {
+                    valid_face = false;
+                    break;
+                }
+                let Ok(idx_u32) = format!("{idx_f:.0}").parse::<u32>() else {
+                    valid_face = false;
+                    break;
+                };
+                let Ok(idx_usize) = usize::try_from(idx_u32) else {
+                    valid_face = false;
+                    break;
+                };
+                if idx_usize >= vertex_count {
+                    valid_face = false;
+                    break;
+                }
+                face_idx.push(idx_u32);
+            }
+            if !valid_face {
+                invalid_faces += 1;
+                continue;
+            }
+            // Fan triangulation of face polygon [v0, v1, ..., v_{k-1}].
+            let v0 = face_idx[0];
+            for pair in face_idx[1..].windows(2) {
+                if self.counts.total_triangles + triangles.len() >= MAX_LOWERED_TRIANGLES {
+                    self.counts.capped = true;
+                    break;
+                }
+                let tri = if flip_winding {
+                    [v0, pair[1], pair[0]]
+                } else {
+                    [v0, pair[0], pair[1]]
+                };
+                if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
+                    triangles.push(tri);
+                }
+            }
+            if self.counts.capped {
+                break;
+            }
+        }
+
+        if invalid_faces > 0 {
+            self.counts.mesh_noncanonical += 1;
+        }
+        if vertices.len() < 3 || triangles.is_empty() {
+            if invalid_faces == 0 {
+                self.counts.mesh_noncanonical += 1;
+            }
+            return self.lower_native_leaf(call, xform);
+        }
+
+        let mesh_idx = self.next_mesh;
+        self.next_mesh += 1;
+        let tess_id = TessellationId::mint(format!("openscad:model:tessellation#t{mesh_idx}"))
+            .map_err(|err| CodecError::Malformed(format!("invalid tessellation id: {err}")))?;
+        let tri_count = triangles.len();
+        let mesh = TessellationMesh::List {
+            vertices,
+            triangles,
+        };
+        let mut tess = Tessellation::new(tess_id.clone(), mesh, Vec::new())
+            .map_err(|err| CodecError::Malformed(format!("invalid polyhedron mesh: {err}")))?;
+        tess.of = Meshed::Definition {
+            definition: self.root_def.clone(),
+            name: NonBlankString::new(format!("polyhedron_{mesh_idx}")),
+            color,
+            visible: Some(true),
+        };
+        self.ir.model.tessellations.push(tess);
+        self.counts.tessellations += 1;
+        self.counts.total_triangles += tri_count;
+
+        let mut opts = NativeOptions::new();
+        if let Some(conv) = self
+            .named_arg_value(&call.args, "convexity")
+            .and_then(|v| v.as_f64())
+        {
+            if let Some(fr) = FiniteReal::new(conv) {
+                opts.insert(
+                    cadmpeg_ir::codec_name!("openscad:convexity"),
+                    NativeOption::Real(Dimension::Literal(fr)),
+                );
+            }
+        }
+        add_modifier_options(call, &mut opts);
+
+        let op = FeatureOperation::Stored {
+            bodies: None,
+            tessellations: vec![tess_id],
+            origin: StoredOrigin::Base {},
+            native_options: opts,
+            source_settings: NativeOptions::new(),
+        };
+        let fid = self.push_feature(Some("polyhedron".to_owned()), op, None)?;
+        Ok(fid.into_iter().collect())
+    }
+
+    fn lower_boolean(
+        &mut self,
+        call: &CallStmt,
+        op: BooleanOp,
+        xform: Mat4,
+        color: Option<Color>,
+        depth: usize,
+    ) -> Result<Vec<FeatureId>, CodecError> {
+        let mut child_features = Vec::new();
+        for child in &call.children {
+            child_features.extend(self.lower_stmt(child, xform, color, depth + 1)?);
+        }
+
+        if child_features.len() < 2 {
+            // 0 or 1 child boolean does not form a valid multi-operand Combine.
+            return Ok(child_features);
+        }
+
+        self.counts.booleans += 1;
+        let first = child_features[0].clone();
+        let target = Some(SetSelection::one(
+            Anchor::Input,
+            Picked::new(PickTarget::FeatureResult(first)),
+        ));
+        let tool_picks: Vec<Picked> = child_features[1..]
+            .iter()
+            .cloned()
+            .map(|fid| Picked::new(PickTarget::FeatureResult(fid)))
+            .collect();
+        let tools = OrderedSelection::named(Anchor::Input, tool_picks).map_err(|err| {
+            CodecError::Malformed(format!("invalid boolean tool selection: {err}"))
+        })?;
+
+        let mut opts = NativeOptions::new();
+        add_modifier_options(call, &mut opts);
+
+        let combine = FeatureOperation::Combine(Box::new(Combine {
+            target,
+            op: Some(op),
+            tools_after: Some(ToolDisposition::Consumed),
+            native_options: opts,
+            ..Combine::new(tools)
+        }));
+        let fid = self.push_feature(Some(call.name.clone()), combine, None)?;
+        Ok(fid.into_iter().collect())
+    }
+
+    fn lower_native_op(
+        &mut self,
+        call: &CallStmt,
+        xform: Mat4,
+        color: Option<Color>,
+        depth: usize,
+    ) -> Result<Vec<FeatureId>, CodecError> {
+        let mut child_features = Vec::new();
+        for child in &call.children {
+            child_features.extend(self.lower_stmt(child, xform, color, depth + 1)?);
+        }
+        let mut opts = NativeOptions::new();
+        collect_evaluated_native_args(&self.env, &call.args, &mut opts);
+        if !xform.is_identity() {
+            record_matrix_option(&xform, &mut opts);
+        }
+        if !child_features.is_empty() {
+            let picks: Vec<Picked> = child_features
+                .into_iter()
+                .map(|fid| Picked::new(PickTarget::FeatureResult(fid)))
+                .collect();
+            if let Ok(sel) = OrderedSelection::named(Anchor::Input, picks) {
+                opts.insert(
+                    cadmpeg_ir::codec_name!("openscad:children"),
+                    NativeOption::OrderedSelection(sel),
+                );
+            }
+        }
+        add_modifier_options(call, &mut opts);
+        self.counts.native_ops += 1;
+        let fid = self.push_feature(
+            Some(call.name.clone()),
+            FeatureOperation::Native {
+                kind: codec_name_for(&call.name),
+                marker: None,
+                native_options: opts,
+                source_settings: NativeOptions::new(),
+            },
+            None,
+        )?;
+        Ok(fid.into_iter().collect())
+    }
+
+    fn lower_native_leaf(
+        &mut self,
+        call: &CallStmt,
+        xform: Mat4,
+    ) -> Result<Vec<FeatureId>, CodecError> {
+        let mut opts = NativeOptions::new();
+        collect_evaluated_native_args(&self.env, &call.args, &mut opts);
+        if !xform.is_identity() {
+            record_matrix_option(&xform, &mut opts);
+        }
+        add_modifier_options(call, &mut opts);
+        self.counts.native_ops += 1;
+        let fid = self.push_feature(
+            Some(call.name.clone()),
+            FeatureOperation::Native {
+                kind: codec_name_for(&call.name),
+                marker: None,
+                native_options: opts,
+                source_settings: NativeOptions::new(),
+            },
+            None,
+        )?;
+        Ok(fid.into_iter().collect())
+    }
+
+    fn resolve_primitive_placement(
+        &mut self,
+        xform: &Mat4,
+        opts: &mut NativeOptions,
+    ) -> Option<
+        cadmpeg_ir::design::construction::Construction<
+            cadmpeg_ir::design::construction::kinds::Frame,
+        >,
+    > {
+        if xform.is_identity() {
+            return None;
+        }
+        if let Some(frame) = xform.rigid_frame() {
+            Some(frame)
+        } else {
+            self.counts.nonrigid_transforms += 1;
+            record_matrix_option(xform, opts);
+            None
+        }
+    }
+
+    fn push_feature(
+        &mut self,
+        name: Option<String>,
+        operation: FeatureOperation,
+        placement: Option<
+            Box<
+                cadmpeg_ir::design::construction::Construction<
+                    cadmpeg_ir::design::construction::kinds::Frame,
+                >,
+            >,
+        >,
+    ) -> Result<Option<FeatureId>, CodecError> {
+        if self.next_feature >= MAX_LOWERED_FEATURES {
+            self.counts.capped = true;
+            return Ok(None);
+        }
+        let idx = self.next_feature;
+        self.next_feature += 1;
+        let id = FeatureId::mint(format!("openscad:design:feature#f{idx}"))
+            .map_err(|err| CodecError::Malformed(format!("invalid feature id: {err}")))?;
+        self.ir.design.features.push(Feature {
+            name,
+            placement,
+            ..Feature::new(id.clone(), FeatureDefinition::new(operation))
+        });
+        self.members.push(Member::Feature(id.clone()));
+        Ok(Some(id))
+    }
+
+    fn eval_transform(&self, builtin: BuiltinKind, args: &[CallArg]) -> Option<Mat4> {
+        match builtin {
+            BuiltinKind::Translate => {
+                let v = self.arg_value(args, "v", 0)?.as_vec3()?;
+                Mat4::translate(v)
+            }
+            BuiltinKind::Scale => {
+                let v = self.arg_value(args, "v", 0)?.as_vec3_uniform()?;
+                Mat4::scale(v)
+            }
+            BuiltinKind::Mirror => {
+                let v = self.arg_value(args, "v", 0)?.as_vec3()?;
+                Mat4::mirror(v)
+            }
+            BuiltinKind::Rotate => {
+                let a = self.arg_value(args, "a", 0)?;
+                if let Some(deg_vec) = a.as_vec3() {
+                    Mat4::rotate_euler_deg(deg_vec)
+                } else if let Some(angle_deg) = a.as_f64() {
+                    if let Some(axis) = self.arg_value(args, "v", 1).and_then(|v| v.as_vec3()) {
+                        Mat4::rotate_axis_deg(angle_deg, axis)
+                    } else {
+                        Mat4::rotate_euler_deg([0.0, 0.0, angle_deg])
+                    }
+                } else {
+                    None
+                }
+            }
+            BuiltinKind::Multmatrix => {
+                let mat_val = self.arg_value(args, "m", 0)?;
+                let m = mat_val.as_vec()?;
+                if m.len() < 3 || m.len() > 4 {
+                    return None;
+                }
+                let mut rows = [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ];
+                for (r, row_val) in m.iter().enumerate() {
+                    let row = row_val.as_vec()?;
+                    if row.len() != 4 {
+                        return None;
+                    }
+                    for (c, cell) in row.iter().enumerate() {
+                        rows[r][c] = cell.as_f64()?;
+                    }
+                }
+                Mat4::from_rows(rows)
+            }
+            _ => None,
+        }
+    }
+
+    fn eval_color(&self, args: &[CallArg]) -> Option<Color> {
+        let c = self.arg_value(args, "c", 0)?;
+        let alpha = self.arg_value(args, "alpha", 1);
+        parse_color_arg(&c, alpha.as_ref())
+    }
+
+    fn eval_import_path(&self, args: &[CallArg]) -> Option<String> {
+        if let Some(val) = self.arg_value(args, "file", 0) {
+            if let Some(s) = val.as_str() {
+                if !s.trim().is_empty() {
+                    return Some(s.to_owned());
+                }
+            }
+        }
+        parser::extract_import_path(args)
+    }
+
+    fn named_arg_value(&self, args: &[CallArg], name: &str) -> Option<Value> {
+        args.iter()
+            .find(|arg| arg.name.as_deref() == Some(name))
+            .and_then(|arg| self.env.eval(&arg.value))
+    }
+
+    fn positional_arg_value(&self, args: &[CallArg], pos: usize) -> Option<Value> {
+        args.iter()
+            .filter(|arg| arg.name.is_none())
+            .nth(pos)
+            .and_then(|arg| self.env.eval(&arg.value))
+    }
+
+    fn arg_value(&self, args: &[CallArg], name: &str, pos: usize) -> Option<Value> {
+        self.named_arg_value(args, name)
+            .or_else(|| self.positional_arg_value(args, pos))
+    }
+
+    fn record_external_path(&mut self, path: &str) {
+        let trimmed = path.trim();
+        if !trimmed.is_empty() {
+            self.external_paths.insert(trimmed.to_owned());
+        }
+    }
+
+    fn push_native_include(&mut self, directive: &'static str, path: &str) {
+        if self.native_includes.len() < MAX_NATIVE_RECORDS {
+            let idx = self.native_includes.len();
+            self.native_includes.push(NativeIncludeRecord {
+                id: format!("openscad:native:include#i{idx}"),
+                directive,
+                path: path.to_owned(),
+            });
+        }
+    }
+
+    fn emit_external_assets(&mut self) -> usize {
+        let mut count = 0usize;
+        for (idx, uri) in self.external_paths.iter().enumerate() {
+            if let (Ok(id), Some(uri_nb)) = (
+                AssetId::mint(format!("openscad:model:asset#ext{idx}")),
+                NonBlankString::new(uri.clone()),
+            ) {
+                self.ir.model.assets.push(Asset {
+                    name: uri_basename(uri),
+                    media_type: NonBlankString::new(media_type_for_path(uri)),
+                    ..Asset::new(id, AssetContent::External { uri: uri_nb })
+                });
+                count += 1;
+            }
+        }
+        count
+    }
+}
+
+fn build_parameter_expression(
+    expr: &Expr,
+    raw_expr: &str,
+    evaluated: Option<&Value>,
+) -> Expression {
+    // Emit a Neutral expression for exact scalar literals; keep OpenSCAD source text
+    // for compound or symbolic expressions so authored intent is preserved verbatim.
+    match expr {
+        Expr::Number(n) => {
+            if let Some(node) = neutral_number_node(*n) {
+                return Expression::Neutral(Neutral(node));
+            }
+        }
+        Expr::Unary {
+            op: crate::ast::UnaryOp::Neg,
+            operand,
+        } => {
+            if let Expr::Number(n) = operand.as_ref() {
+                if let Some(node) = neutral_number_node(-*n) {
+                    return Expression::Neutral(Neutral(node));
+                }
+            }
+        }
+        Expr::Bool(b) => return Expression::Neutral(Neutral(Node::Boolean(*b))),
+        Expr::String(s) => return Expression::Neutral(Neutral(Node::Text(s.clone()))),
+        _ => {}
+    }
+    let dialect = ExpressionDialect::Native(cadmpeg_core::nonblank_const!("openscad"));
+    if !raw_expr.trim().is_empty() {
+        Expression::source(dialect, raw_expr, [], [])
+    } else if let Some(Value::Number(n)) = evaluated {
+        if let Some(node) = neutral_number_node(*n) {
+            return Expression::Neutral(Neutral(node));
+        }
+        Expression::unread(dialect)
+    } else {
+        Expression::unread(dialect)
+    }
+}
+
+fn neutral_number_node(value: f64) -> Option<Node<cadmpeg_ir::design::dimension::ParameterRef>> {
+    if !value.is_finite() {
+        return None;
+    }
+    if value < 0.0 {
+        let mag = NonNegativeReal::new(-value)?;
+        Some(Node::Unary {
+            op: IrUnaryOp::Negate,
+            operand: Box::new(Node::Number {
+                value: mag,
+                unit: Unit::default(),
+            }),
+        })
+    } else {
+        let mag = NonNegativeReal::new(if value == 0.0 { 0.0 } else { value })?;
+        Some(Node::Number {
+            value: mag,
+            unit: Unit::default(),
+        })
+    }
+}
+
+fn codec_name_for(name: &str) -> CodecName {
+    let codec = CodecId::new("openscad");
+    codec
+        .and_then(|cid| CodecName::new(&cid, name))
+        .unwrap_or_else(|| cadmpeg_ir::codec_name!("openscad:op"))
+}
+
+fn value_to_native_option(val: &Value) -> Option<NativeOption> {
+    match val {
+        Value::Bool(b) => Some(NativeOption::Bool(Dimension::Literal(*b))),
+        Value::Number(n) => {
+            FiniteReal::new(*n).map(|fr| NativeOption::Real(Dimension::Literal(fr)))
+        }
+        Value::String(s) => Some(NativeOption::text(s)),
+        Value::Vector(items) => {
+            if items.len() == 3 {
+                if let [Some(x), Some(y), Some(z)] =
+                    [items[0].as_f64(), items[1].as_f64(), items[2].as_f64()]
+                {
+                    if let Some(pt) = FinitePoint3::new(Point3::new(x, y, z)) {
+                        return Some(NativeOption::Point(pt));
+                    }
+                }
+            }
+            let mut list = Vec::with_capacity(items.len());
+            for item in items {
+                list.push(value_to_native_option(item)?);
+            }
+            Some(NativeOption::List(list))
+        }
+        Value::Undef => None,
+    }
+}
+
+fn collect_evaluated_native_args(env: &EvalEnv, args: &[CallArg], opts: &mut NativeOptions) {
+    let Some(codec) = CodecId::new("openscad") else {
+        return;
+    };
+    for (idx, arg) in args.iter().enumerate() {
+        let key_name = match &arg.name {
+            Some(name) => format!("arg.{name}"),
+            None => format!("arg.{idx}"),
+        };
+        let Some(key) = CodecName::new(&codec, &key_name) else {
+            continue;
+        };
+        if let Some(val) = env.eval(&arg.value) {
+            if let Some(opt) = value_to_native_option(&val) {
+                opts.insert(key, opt);
+            }
+        }
+    }
+}
+
+fn collect_tessellation_hint_args(env: &EvalEnv, args: &[CallArg], opts: &mut NativeOptions) {
+    let Some(codec) = CodecId::new("openscad") else {
+        return;
+    };
+    for arg in args {
+        let Some(name) = arg.name.as_deref() else {
+            continue;
+        };
+        if !matches!(name, "$fn" | "$fa" | "$fs") {
+            continue;
+        }
+        if let (Some(key), Some(val)) = (CodecName::new(&codec, name), env.eval(&arg.value)) {
+            if let Some(opt) = value_to_native_option(&val) {
+                opts.insert(key, opt);
+            }
+        }
+    }
+}
+
+fn add_modifier_options(call: &CallStmt, opts: &mut NativeOptions) {
+    if call.modifiers.any() {
+        let list = call
+            .modifiers
+            .as_tags()
+            .into_iter()
+            .map(NativeOption::text)
+            .collect();
+        opts.insert(
+            cadmpeg_ir::codec_name!("openscad:modifiers"),
+            NativeOption::List(list),
+        );
+    }
+}
+
+fn record_matrix_option(xform: &Mat4, opts: &mut NativeOptions) {
+    let mut flat = Vec::with_capacity(16);
+    for row in &xform.rows {
+        for &cell in row {
+            let Some(fr) = FiniteReal::new(cell) else {
+                return;
+            };
+            flat.push(NativeOption::Real(Dimension::Literal(fr)));
+        }
+    }
+    opts.insert(
+        cadmpeg_ir::codec_name!("openscad:multmatrix"),
+        NativeOption::List(flat),
+    );
+}
+
+fn uri_basename(uri: &str) -> Option<NonBlankString> {
+    let base = uri.rsplit(['/', '\\']).next().unwrap_or(uri).trim();
+    NonBlankString::new(base.to_owned())
+}
+
+fn media_type_for_path(path: &str) -> &'static str {
+    let ext = path
+        .rsplit('.')
+        .next()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "scad" | "csg" => "text/x-openscad",
+        "stl" => "model/stl",
+        "off" | "3mf" | "amf" => "application/octet-stream",
+        "svg" => "image/svg+xml",
+        "dxf" => "image/vnd.dxf",
+        "png" => "image/png",
+        _ => "application/octet-stream",
+    }
+}

@@ -52,7 +52,7 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::Exactness;
 use std::num::NonZeroU32;
 
@@ -640,7 +640,7 @@ pub(crate) fn diameter_relation_table(
             operands: Vec::new(),
             operand_vectors: Some(operand_vectors),
             sign: 1,
-            dimension_id: 0,
+            dimension_id: Some(0),
             relation_type,
             body: Vec::new(),
             offset: 0,

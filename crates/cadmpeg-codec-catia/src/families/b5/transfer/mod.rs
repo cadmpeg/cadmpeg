@@ -15,10 +15,11 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::topology::{BodyKind, IncreasingParameterInterval, Sense};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::graph::body_groups::B5BodyGroup;
@@ -1250,7 +1251,7 @@ fn curve_covers(curve: &CurveGeometry, range: IncreasingParameterInterval) -> bo
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => nurbs_curve_domain(curve)
             .is_some_and(|domain| {
                 range.endpoints().into_iter().all(|value| {
-                    cadmpeg_ir::math::parameter_in_domain(value, domain, 64.0 * f64::EPSILON)
+                    cadmpeg_ir::scalar::parameter_in_domain(value, domain, 64.0 * f64::EPSILON)
                 })
             }),
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Circle(_)) => {
@@ -1294,7 +1295,7 @@ fn resolved_revolution_profile(
     Ok(nurbs_curve_domain(&curve)
         .is_some_and(|domain| {
             domain.into_iter().all(|value| {
-                cadmpeg_ir::math::parameter_in_domain(
+                cadmpeg_ir::scalar::parameter_in_domain(
                     value,
                     interval.endpoints(),
                     64.0 * f64::EPSILON,

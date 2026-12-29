@@ -5,9 +5,9 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_parasolid::test_support::{transmit::transmit_prefix, xt_nodes::XtNodes};
 use cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE;
 
@@ -607,27 +607,37 @@ fn triangle(around: &Around, turns: &[f64]) -> Triangle {
     }
 }
 
-/// The FIN runs a turn of the spine from a quarter of a turn before its start,
-/// and the EDGE names the whole circle.
-#[test]
-fn a_ring_on_a_bare_circle_keeps_a_pcurve_that_starts_elsewhere() {
-    let decoded = ring(&Ring {
-        surface: |nodes| {
-            blend_around_a_post(nodes);
-            nodes.circle(
-                77,
-                [0.0, 0.0, HEIGHT],
-                [0.0, 0.0, 1.0],
-                [1.0, 0.0, 0.0],
-                0.012,
-            );
-        },
+/// A FIN that runs a turn of the spine from a quarter of a turn before its
+/// start. The EDGE names a whole circle, 77.
+fn around_a_named_circle(circle: fn(&mut XtNodes)) -> Decoded {
+    ring(&Ring {
+        surface: circle,
         curve: along_the_blend,
         named: Named::FinBesideEdge,
         points: [[0.0, -0.012, HEIGHT]; 2],
         parameters: [0.0, 1.0],
+    })
+}
+
+#[test]
+fn a_ring_on_a_bare_circle_keeps_a_pcurve_that_starts_elsewhere() {
+    let decoded = around_a_named_circle(|nodes| {
+        blend_around_a_post(nodes);
+        let axis = [0.0, 0.0, 1.0];
+        nodes.circle(77, [0.0, 0.0, HEIGHT], axis, [1.0, 0.0, 0.0], 0.012);
     });
     assert_eq!(decoded.interval, Some([0.0, 1.0]), "{decoded:?}");
+}
+
+/// The pcurve closes 0.1 mm beside the circle.
+#[test]
+fn a_ring_on_a_bare_circle_refuses_a_pcurve_beside_it() {
+    let decoded = around_a_named_circle(|nodes| {
+        blend_around_a_post(nodes);
+        let axis = [0.0, 0.0, 1.0];
+        nodes.circle(77, [0.0, 0.0, HEIGHT], axis, [1.0, 0.0, 0.0], 0.0121);
+    });
+    assert_eq!(decoded.interval, None, "{decoded:?}");
 }
 
 /// The points of the trim lie beside the chart by less than its chordal error,

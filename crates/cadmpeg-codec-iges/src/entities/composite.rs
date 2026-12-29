@@ -27,8 +27,8 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::topology::{Point, Sense};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -465,7 +465,7 @@ pub(super) fn reverse_nurbs(
         });
     }
     let reflect = |parameter| {
-        cadmpeg_ir::math::reflect_parameter(parameter, lower, upper)
+        cadmpeg_ir::scalar::reflect_parameter(parameter, lower, upper)
             .map(FiniteReal::get)
             .ok_or_else(non_finite)
     };
@@ -1071,7 +1071,7 @@ type ChildEnds = (FinitePoint3, FinitePoint3);
 /// `tolerance`, where the stated senses do not join them. Of two such choices,
 /// the one with fewer reversed children holds, and then the one that keeps the
 /// first child. A child whose two ends coincide has no sense, so it gives none.
-fn joining_senses(endpoints: &[ChildEnds], tolerance: f64) -> Option<Vec<Sense>> {
+pub(super) fn joining_senses(endpoints: &[ChildEnds], tolerance: f64) -> Option<Vec<Sense>> {
     let meet = |left: FinitePoint3, right: FinitePoint3| {
         close_with_tolerance(left.get(), right.get(), Some(tolerance))
     };
@@ -1350,6 +1350,26 @@ fn project_ordered_composite(
     Ok(edge)
 }
 
+/// Charges a composite whose children join end to start only when `reversed`
+/// of `total` constituents run backward.
+pub(super) fn charge_reversed_child_composite(
+    losses: &mut Vec<LossNote>,
+    entry: &DirectoryEntry,
+    reversed: usize,
+    total: usize,
+) {
+    super::push_attributed_loss(
+        losses,
+        entry,
+        IgesLossCode::CompositeChildSenseAssumed,
+        format_args!(
+            "the children of IGES Type 102 entity D{} join end to start only when {reversed} \
+             of {total} run backward, and are read so",
+            entry.sequence,
+        ),
+    );
+}
+
 /// The composite whose children join when the senses of [`joining_senses`]
 /// replace the stated ones, `None` where no such senses exist.
 fn project_reversed_child_composite(
@@ -1383,17 +1403,7 @@ fn project_reversed_child_composite(
     else {
         return Ok(None);
     };
-    super::push_attributed_loss(
-        losses,
-        carrier.entry,
-        IgesLossCode::CompositeChildSenseAssumed,
-        format_args!(
-            "the children of IGES Type 102 entity D{} join end to start only when {reversed} \
-             of {} run backward, and are read so",
-            carrier.entry.sequence,
-            carrier.child_curves.len(),
-        ),
-    );
+    charge_reversed_child_composite(losses, carrier.entry, reversed, carrier.child_curves.len());
     Ok(Some(edge))
 }
 
@@ -1486,8 +1496,7 @@ fn project_with_type_130_policy(
             wire_edges,
         });
     }
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let mut index = CompositeIndex::from_ir(ir);
     let join_tolerance = global.minimum_resolution_mm();

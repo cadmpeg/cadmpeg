@@ -2,12 +2,13 @@
 //! Intersection curve supports and tolerant intersection constructions.
 
 use super::pcurve::PcurveGeometry;
-use super::procedural_curves::{require_mapped_interval, DirectedParameterRange, SupportPcurve};
+use super::procedural_curves::{require_mapped_interval, SupportPcurve};
 use crate::ids::SurfaceId;
-use crate::math::sum::{fast_dot, ExactSignedSum};
 use crate::math::Point3;
+use crate::scalar::sum::{fast_dot, ExactSignedSum};
+use crate::scalar::DirectedParameterRange;
+use crate::scalar::FinitePoint3;
 use crate::scalar::{FiniteReal, NonNegativeReal};
-use crate::units::FinitePoint3;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -60,7 +61,7 @@ impl IntcurveSupportSide {
     #[must_use]
     pub fn pcurve_parameter(
         &self,
-        solved_parameter_range: crate::topology::ParameterInterval,
+        solved_parameter_range: crate::scalar::ParameterInterval,
         parameter: f64,
     ) -> Option<FiniteReal> {
         let admitted_parameter = FiniteReal::new(parameter)?;
@@ -187,7 +188,7 @@ impl LawCurveVersionForm {
 #[derive(cadmpeg_derive::Identities)]
 pub struct IntcurveSupportContext {
     pub(super) sides: [IntcurveSupportSide; 2],
-    pub(super) parameter_range: crate::topology::ParameterInterval,
+    pub(super) parameter_range: crate::scalar::ParameterInterval,
     /// Discontinuity arrays a reader took. `None` means the source did not
     /// state them. A stated empty list stays empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,7 +226,7 @@ impl IntcurveSupportContext {
         parameter_range: [f64; 2],
         discontinuities: Option<[Vec<f64>; 3]>,
     ) -> Result<Self, &'static str> {
-        let parameter_range = crate::topology::ParameterInterval::new(parameter_range)
+        let parameter_range = crate::scalar::ParameterInterval::new(parameter_range)
             .map_err(|_| "support context parameter_range must be finite and ordered")?;
         require_mapped_interval(&sides, parameter_range)?;
         let discontinuities = match discontinuities {
@@ -265,7 +266,7 @@ impl IntcurveSupportContext {
     /// mapping is tested.
     pub fn from_parts(
         sides: [IntcurveSupportSide; 2],
-        parameter_range: crate::topology::ParameterInterval,
+        parameter_range: crate::scalar::ParameterInterval,
         discontinuities: [Vec<FiniteReal>; 3],
     ) -> Result<Self, &'static str> {
         require_mapped_interval(&sides, parameter_range)?;
@@ -283,7 +284,7 @@ impl IntcurveSupportContext {
     #[must_use]
     pub fn over_interval(
         sides: [IntcurveSupportSide; 2],
-        parameter_range: crate::topology::IncreasingParameterInterval,
+        parameter_range: crate::scalar::IncreasingParameterInterval,
     ) -> Self {
         Self {
             sides,
@@ -322,7 +323,7 @@ impl IntcurveSupportContext {
 
     /// Return the solved-curve interval.
     #[must_use]
-    pub const fn parameter_range(&self) -> crate::topology::ParameterInterval {
+    pub const fn parameter_range(&self) -> crate::scalar::ParameterInterval {
         self.parameter_range
     }
 
@@ -441,7 +442,7 @@ impl TolerantIntersectionConstruction {
 pub struct TolerantIntersectionParameterization {
     /// Coincident support charts in support order.
     pub pcurves: [PcurveGeometry; 2],
-    pub(super) parameter_range: crate::topology::IncreasingParameterInterval,
+    pub(super) parameter_range: crate::scalar::IncreasingParameterInterval,
 }
 
 #[derive(Deserialize)]
@@ -467,7 +468,7 @@ impl TolerantIntersectionParameterization {
         pcurves: [PcurveGeometry; 2],
         parameter_range: [f64; 2],
     ) -> Result<Self, &'static str> {
-        let parameter_range = crate::topology::IncreasingParameterInterval::new(parameter_range)
+        let parameter_range = crate::scalar::IncreasingParameterInterval::new(parameter_range)
             .ok_or(
                 "tolerant intersection parameter_range must be finite and strictly increasing",
             )?;
@@ -479,7 +480,7 @@ impl TolerantIntersectionParameterization {
 
     /// Common finite solved-curve interval.
     #[must_use]
-    pub const fn parameter_range(&self) -> crate::topology::IncreasingParameterInterval {
+    pub const fn parameter_range(&self) -> crate::scalar::IncreasingParameterInterval {
         self.parameter_range
     }
 }

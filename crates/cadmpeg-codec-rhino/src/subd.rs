@@ -7,6 +7,7 @@ use std::fmt;
 use std::ops::Range;
 
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::subd::SubdScheme;
 use cadmpeg_ir::subd::{
@@ -14,7 +15,6 @@ use cadmpeg_ir::subd::{
     SubdSurface, SubdSymmetry, SubdSymmetryKind, SubdVertex, SubdVertexTag,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 use crate::chunks::{
     chunk_at, finish_anonymous_chunk, warn_checksum, warn_direct_checksum, warn_unread_bytes,
@@ -65,8 +65,9 @@ pub(crate) fn placed(
 /// A similarity keeps a reflection a reflection. No other placement does.
 fn placed_symmetry(symmetry: &SubdSymmetry, placement: Transform) -> Option<SubdSymmetry> {
     placement.similarity(EPS_SYMMETRY_PLACEMENT)?;
-    let axis =
-        |axis: cadmpeg_ir::units::UnitVector3| placement.apply_vector(*axis.as_raw())?.get().unit();
+    let axis = |axis: cadmpeg_ir::scalar::UnitVector3| {
+        placement.apply_vector(*axis.as_raw())?.get().unit()
+    };
     let mut placed = symmetry.clone();
     placed.plane = SubdPlaneFrame::new(
         placement.apply_point(symmetry.plane.origin().get())?.get(),
@@ -82,7 +83,7 @@ fn placed_symmetry(symmetry: &SubdSymmetry, placement: Transform) -> Option<Subd
 fn plane_frame(equation: [f64; 4], scale: MillimeterScale) -> Option<SubdPlaneFrame> {
     let [x, y, z, offset] = equation;
     let (unit, length) =
-        cadmpeg_ir::units::UnitVector3::normalized_with_length(Vector3::new(x, y, z))?;
+        cadmpeg_ir::scalar::UnitVector3::normalized_with_length(Vector3::new(x, y, z))?;
     let distance = crate::settings::scaled_coordinate(-offset / length.get(), scale)
         .ok()?
         .get();

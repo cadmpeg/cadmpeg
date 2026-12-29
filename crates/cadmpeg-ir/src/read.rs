@@ -34,9 +34,9 @@ use crate::design::names::{NameEntry, NameTable};
 use crate::design::refs::EntityRef;
 use crate::design::state_chain::Cycles;
 
+use crate::brep::{Topology, TopologyReadWire};
 use crate::document::{
     admit_state_chains, check_ir_version, legacy, one_zero, CadIr, Design, Model, Process,
-    SourceMeta, Topology, TopologyReadWire,
 };
 use crate::drawings::Drawing;
 use crate::geometry::pcurve::Pcurve;
@@ -44,6 +44,7 @@ use crate::geometry::{Curve, ProceduralCurveRow, ProceduralSurfaceRow, Surface};
 use crate::give_up::stand_in::{self, Stated};
 use crate::native::{Native, NativeConvertError, NativeRecord};
 use crate::products::{Occurrence, ProductDefinition};
+use crate::provenance::SourceMeta;
 use crate::report::loss::read::ReadLossCode;
 use crate::report::loss::LossNote;
 use crate::report::strictness::Strictness;

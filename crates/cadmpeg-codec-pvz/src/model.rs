@@ -16,17 +16,17 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::array::{cross, dot};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh, TessellationTriangleGroup};
 use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::brep::frames::MILLIMETRES_PER_METRE;
 use crate::loss::PvzLossCode;
@@ -174,7 +174,7 @@ pub(crate) fn occurrences(
                 ctx,
                 crate::ids::document(),
                 &root_ids,
-                &mut cadmpeg_ir::products::RootPlacement {
+                &mut cadmpeg_ir::changes::products::RootPlacement {
                     max_occurrences,
                     admitted: &mut admitted,
                     label: "pvz_occurrence",
@@ -614,10 +614,7 @@ pub(crate) fn display_geometry(
     Ok(())
 }
 
-fn tessellation(
-    id: cadmpeg_ir::tessellation::TessellationId,
-    mesh: &Mesh,
-) -> Result<Tessellation, String> {
+fn tessellation(id: cadmpeg_ir::ids::TessellationId, mesh: &Mesh) -> Result<Tessellation, String> {
     let positions = mesh
         .positions
         .iter()

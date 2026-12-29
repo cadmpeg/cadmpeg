@@ -16,13 +16,14 @@ use cadmpeg_core::text::insert_attribute_text;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::SourceFidelity;
+use cadmpeg_ir::SourceMeta;
 
 use crate::dialect::FORMAT;
 use crate::document::Header;
@@ -299,6 +300,7 @@ const SECTION_RECORDS: &[&str] = &[
     "point_clouds",
     "links",
     "reserved_body_names",
+    "deleted_feature_names",
     "next_component_color_index",
     "appearances",
     "visibility",

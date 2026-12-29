@@ -312,8 +312,8 @@ pub(crate) fn solid(
     use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
 
     let (mut edges, mut vertices, mut points, mut curves) = (vec![], vec![], vec![], vec![]);
     let mut vertex = |name: String, position: [f64; 3]| {

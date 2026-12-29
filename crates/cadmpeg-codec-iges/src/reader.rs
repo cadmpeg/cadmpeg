@@ -671,14 +671,18 @@ fn decode_with_limits(
             native::store_physical_cards(&mut ir, &parse.scan, ctx, token)?
         }
     };
-    ir.state_root_definition(
+    let root = ir.state_root_definition(
         ctx,
         cadmpeg_ir::ids::ProductDefinitionId::compose(
             &cadmpeg_ir::identity_namespace!("iges", "model", "product-definition"),
             cadmpeg_ir::identity_key!("root"),
         ),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )?;
+    if let Some(root) = root {
+        root.occurrences
+            .extend(std::mem::take(&mut projection.root_occurrences));
+    }
     let (mut given_up, unplaced) = entities::give_up_entities(
         &mut projection.losses,
         &parse.directory,

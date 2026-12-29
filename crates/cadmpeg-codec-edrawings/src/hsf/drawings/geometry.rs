@@ -14,11 +14,11 @@ use cadmpeg_ir::drawings::{
 };
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
-use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector, UnitVector2};
 use cadmpeg_ir::transform::Transform2;
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector, UnitVector2};
 
 use super::super::mesh_decode::{dequantize_code, read_quantized_code};
 use super::super::shape::MILLIMETRES_PER_METRE;
@@ -331,11 +331,12 @@ fn decode_quantized_values(
     Some(values)
 }
 
-pub(super) fn decode_poly_polyline_batch(
+pub(in crate::hsf) type PolyPolylinePoints3d = (Vec<Vec<[f64; 3]>>, usize);
+
+pub(in crate::hsf) fn decode_poly_polyline_points_3d(
     ctx: &DecodeContext<'_>,
     batch: &PolyPolyline<'_>,
-    transform: Affine2D,
-) -> Result<Option<(Vec<DrawingCurveGeometry>, usize)>, CodecError> {
+) -> Result<Option<PolyPolylinePoints3d>, CodecError> {
     let total_points = u64::from(batch.point_count);
     let prim_count = u64::from(batch.primitive_count);
     if total_points > MAX_POLY_POLYLINE_POINTS {
@@ -416,43 +417,47 @@ pub(super) fn decode_poly_polyline_batch(
     }
     let mut val_iter = values.into_iter();
     let parts = lengths.len();
-    let mut geometries = Vec::with_capacity(parts);
+    let mut polylines = Vec::with_capacity(parts);
     for (part, length) in lengths.into_iter().enumerate() {
         let mut pts = Vec::with_capacity(length);
         for _ in 0..length {
-            let x = match axes[0] {
-                0 => match val_iter.next() {
-                    Some(v) => f64::from(v),
-                    None => return Ok(None),
-                },
-                1 => 0.0,
-                2 => match axis_slices[0].first() {
-                    Some(&v) => f64::from(v),
-                    None => return Ok(None),
-                },
-                _ => match axis_slices[0].get(part) {
-                    Some(&v) => f64::from(v),
-                    None => return Ok(None),
-                },
-            };
-            let y = match axes[1] {
-                0 => match val_iter.next() {
-                    Some(v) => f64::from(v),
-                    None => return Ok(None),
-                },
-                1 => 0.0,
-                2 => match axis_slices[1].first() {
-                    Some(&v) => f64::from(v),
-                    None => return Ok(None),
-                },
-                _ => match axis_slices[1].get(part) {
-                    Some(&v) => f64::from(v),
-                    None => return Ok(None),
-                },
-            };
-            if axes[2] == 0 && val_iter.next().is_none() {
-                return Ok(None);
+            let mut coord = [0.0_f64; 3];
+            for (axis_idx, slot) in coord.iter_mut().enumerate() {
+                *slot = match axes[axis_idx] {
+                    0 => match val_iter.next() {
+                        Some(v) => f64::from(v),
+                        None => return Ok(None),
+                    },
+                    1 => 0.0,
+                    2 => match axis_slices[axis_idx].first() {
+                        Some(&v) => f64::from(v),
+                        None => return Ok(None),
+                    },
+                    _ => match axis_slices[axis_idx].get(part) {
+                        Some(&v) => f64::from(v),
+                        None => return Ok(None),
+                    },
+                };
             }
+            pts.push(coord);
+        }
+        polylines.push(pts);
+    }
+    Ok(Some((polylines, parts)))
+}
+
+pub(super) fn decode_poly_polyline_batch(
+    ctx: &DecodeContext<'_>,
+    batch: &PolyPolyline<'_>,
+    transform: Affine2D,
+) -> Result<Option<(Vec<DrawingCurveGeometry>, usize)>, CodecError> {
+    let Some((polylines, parts)) = decode_poly_polyline_points_3d(ctx, batch)? else {
+        return Ok(None);
+    };
+    let mut geometries = Vec::with_capacity(parts);
+    for raw_pts in polylines {
+        let mut pts = Vec::with_capacity(raw_pts.len());
+        for [x, y, _] in raw_pts {
             let Some(pt) = transform.point_mm(x, y) else {
                 return Ok(None);
             };

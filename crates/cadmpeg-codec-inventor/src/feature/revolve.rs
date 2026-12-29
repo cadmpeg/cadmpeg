@@ -9,7 +9,7 @@ use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 use serde::{Deserialize, Serialize};
 
 use super::maps::{ProfileRead, RegionRead};
@@ -332,7 +332,7 @@ pub(crate) fn operands<'a>(
     let origin = origin.map(cadmpeg_ir::scalar::FiniteReal::get);
     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
     let direction_vector =
-        cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(span[0], span[1], span[2]))
+        cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(span[0], span[1], span[2]))
             .ok_or(NativeReason::Axis)?;
     let mut axis = Axis {
         origin: FinitePoint3::new(point_mm(&origin)).ok_or(NativeReason::Axis)?,

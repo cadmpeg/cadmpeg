@@ -6,7 +6,7 @@ use crate::geometry::nurbs::arc::RationalArc;
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use crate::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
 use crate::math::{Point2, Point3, Vector3};
-use crate::units::UnitVector3;
+use crate::scalar::UnitVector3;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const RADIUS: f64 = 100.0;

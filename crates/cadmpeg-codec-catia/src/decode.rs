@@ -63,7 +63,7 @@ struct EntityIds<'a, 'b, 'c> {
     map: &'a mut MapId<'c>,
 }
 
-impl cadmpeg_ir::document::EntityRewrite for EntityIds<'_, '_, '_> {
+impl cadmpeg_ir::arenas::home::EntityRewrite for EntityIds<'_, '_, '_> {
     type Error = CodecError;
 
     fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
@@ -409,7 +409,7 @@ fn nested_spine_conflict(
         .map(|point| point.position().get());
     let stored = stored
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect::<Vec<_>>();
     Ok(
         (!points_lie_on_rows(transferred, &stored, NESTED_SPINE_ROW_REACH_MM))
@@ -1130,7 +1130,7 @@ legacy_named_value_count = legacy.named_values,
             .map_or_else(std::collections::BTreeMap::new, |(scene, mds)| {
                 scene.symbols(mds)
             });
-        let projected = cadmpeg_ir::design::projection::project_layer(
+        let projected = cadmpeg_ir::changes::projection::project_layer(
             ctx,
             &cadmpeg_ir::codec_id!("catia"),
             &mut ir,
@@ -1643,7 +1643,7 @@ fn state_root<'i>(
     ir.state_root_definition(
         ctx,
         crate::design_v11::root_definition_id(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )
 }
 

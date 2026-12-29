@@ -5,6 +5,7 @@ use std::io::Cursor;
 use cadmpeg_core::decode::{
     ArenaClass, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View,
 };
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase};
@@ -14,7 +15,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOption};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;

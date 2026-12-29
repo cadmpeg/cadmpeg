@@ -43,7 +43,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::construction::{curve_has_record, surface_has_record, SurfaceRecord};
 use super::super::EmitterProfile;
@@ -597,7 +597,7 @@ fn complete_lane(side: &IntcurveSupportSide, knots: &[f64]) -> Option<Vec<Point2
         nurbs
             .control_points()
             .into_iter()
-            .map(cadmpeg_ir::units::FinitePoint2::get)
+            .map(cadmpeg_ir::scalar::FinitePoint2::get)
             .collect(),
     )
 }

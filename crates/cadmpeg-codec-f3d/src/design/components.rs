@@ -2557,7 +2557,7 @@ impl ComponentInserts {
                 .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?;
             let mut product = ProductDefinition::new(
                 definition.clone(),
-                Storage::External(cadmpeg_ir::products::ExternalDocument::default()),
+                Storage::External(cadmpeg_ir::ExternalDocument::default()),
             );
             product.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             definitions.push(product);
@@ -4418,9 +4418,7 @@ mod tests {
         assert_eq!(occurrences[0].prototype, definitions[0].id);
         assert_eq!(
             definitions[0].storage,
-            cadmpeg_ir::products::Storage::External(
-                cadmpeg_ir::products::ExternalDocument::default()
-            )
+            cadmpeg_ir::products::Storage::External(cadmpeg_ir::ExternalDocument::default())
         );
         assert_eq!(inserts.occurrence(&unresolved.id), Some(&occurrences[0].id));
         assert_eq!(

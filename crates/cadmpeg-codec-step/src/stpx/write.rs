@@ -36,13 +36,15 @@ use cadmpeg_ir::pmi::{
     DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiQuantity, PmiTarget,
 };
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use zip::{CompressionMethod, ZipWriter};
 
+use super::schema;
 use crate::dialect::StepSchema;
 use crate::export::StepMemberRefs;
 use crate::loss::StepLossCode;
@@ -135,13 +137,49 @@ pub(crate) fn write_stpx_package(
     let mut losses = Vec::new();
     let mut notes = Vec::new();
 
+    let schema_spec = schema::spec_for_version(schema_version);
     notes.push(format!(
         "xml_schema_version={}; xml_root_namespace={}",
         schema_version.version_id(),
         schema_version.namespace()
     ));
+    notes.push(format!(
+        "xml_schema_resource={}",
+        schema_spec.schema_resource
+    ));
+    let imports_note = if schema_spec.imports.is_empty() {
+        "none".to_owned()
+    } else {
+        schema_spec
+            .imports
+            .iter()
+            .map(|imp| imp.schema_location)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    notes.push(format!("xml_schema_imports={imports_note}"));
     if let Some(ap) = &ap_edition {
         notes.push(format!("application_protocol_edition={ap}"));
+    }
+
+    // Planning-time edition capability check for semantic PMI.
+    // Editions whose Domain Model schema lacks semantic PMI types (Ed.1/2, Ed.3)
+    // and BO-Model profiles record explicit per-record losses before writing so
+    // lossless/strict requests fail at planning time.
+    let mut pmi_edition_losses_recorded = false;
+    if profile == StpxWriteProfile::DomainModel
+        && !schema::edition_supports_semantic_pmi(schema_version)
+    {
+        pmi_edition_losses_recorded = true;
+        for annotation in &ir.model.pmi {
+            losses.push(StepLossCode::PmiAnnotationNotWritten.note(format!(
+                "AP242 Domain Model XML edition {} ({}) does not define semantic PMI type '{}'; omitted '{}'",
+                schema_version.version_id(),
+                schema_spec.schema_resource,
+                pmi_kind_label(&annotation.definition),
+                annotation.id
+            )));
+        }
     }
 
     let plan = plan_product_structure(ir, opts);
@@ -299,6 +337,7 @@ pub(crate) fn write_stpx_package(
             product_files: &product_file_uids,
         },
         losses: &mut losses,
+        pmi_edition_losses_recorded,
     });
 
     let bytes = if opts.xml.standalone_xml {
@@ -521,6 +560,7 @@ struct XmlRenderInput<'a> {
     part_files: &'a BTreeMap<ProductDefinitionId, LinkedFile>,
     pmi_targets: &'a PmiTargetLookup<'a>,
     losses: &'a mut Vec<LossNote>,
+    pmi_edition_losses_recorded: bool,
 }
 
 fn render_xml_document(input: XmlRenderInput<'_>) -> String {
@@ -535,6 +575,7 @@ fn render_xml_document(input: XmlRenderInput<'_>) -> String {
         part_files,
         pmi_targets,
         losses,
+        pmi_edition_losses_recorded,
     } = input;
 
     let mut out = String::with_capacity(4096);
@@ -717,7 +758,15 @@ fn render_xml_document(input: XmlRenderInput<'_>) -> String {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .map_or_else(|| format!("occ.{nauo_counter}"), str::to_owned);
-                let transform = occ.transform.unwrap_or_else(Transform::identity);
+                let transform = match occ.transform {
+                    Some(t) => t,
+                    None => {
+                        losses.push(StepLossCode::NauoPlacementUnresolved.note(format!(
+                            "AP242 XML occurrence '{rel_id}' has no resolved placement transform; writing identity"
+                        )));
+                        Transform::identity()
+                    }
+                };
                 let rows = transform.affine_rows();
                 writeln!(
                     out,
@@ -829,7 +878,10 @@ fn render_xml_document(input: XmlRenderInput<'_>) -> String {
             }
         }
         StpxWriteProfile::DomainModel => {
-            render_domain_model_pmi(&mut out, ir, pmi_targets, losses);
+            if !pmi_edition_losses_recorded && schema::edition_supports_semantic_pmi(schema_version)
+            {
+                render_domain_model_pmi(&mut out, ir, pmi_targets, losses);
+            }
         }
     }
 
@@ -1380,6 +1432,12 @@ fn render_domain_model_pmi(
             fmt_num(nom_val.value.get())
         )
         .ok();
+        let geometry_type = diameter_geometry_type(ir, ann);
+        writeln!(
+            emitter.out,
+            r"      <GeometryType>{geometry_type}</GeometryType>"
+        )
+        .ok();
         if let Some(tol) = &dim.tolerance {
             if let Some(devs) = tol.deviations() {
                 let lo = devs.lower.get();
@@ -1546,6 +1604,34 @@ fn render_domain_model_pmi(
         }
         writeln!(emitter.out, r"    </PositionTolerance>").ok();
     }
+}
+
+fn diameter_geometry_type(ir: &CadIr, ann: &PmiAnnotation) -> &'static str {
+    for target in &ann.targets {
+        let surface_opt = match &target.entity {
+            PmiTarget::Face { face } => ir
+                .geometry
+                .faces
+                .iter()
+                .find(|f| f.id == *face)
+                .and_then(|f| ir.geometry.surfaces.iter().find(|s| s.id == f.surface)),
+            PmiTarget::Surface { surface } => {
+                ir.geometry.surfaces.iter().find(|s| s.id == *surface)
+            }
+            _ => None,
+        };
+        if let Some(surface) = surface_opt {
+            if matches!(
+                surface.geometry,
+                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(_)
+                )
+            ) {
+                return "spherical_diameter";
+            }
+        }
+    }
+    "circular_or_cylindrical_diameter"
 }
 
 fn pmi_kind_label(def: &PmiDefinition) -> &'static str {

@@ -49,7 +49,7 @@ fn numerical_ranges_parabola_point_and_tangent_stay_finite() {
             &pcurve,
             1e200
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(0.5, 1.))
     );
 }
@@ -208,7 +208,7 @@ fn numerical_ranges_nurbs_basis_supports_spans_wider_than_f64() {
                 &pcurve,
                 parameter
             )
-            .map(crate::units::FinitePoint2::get),
+            .map(crate::scalar::FinitePoint2::get),
             Ok(Point2::new(expected, 0.))
         );
         let tangent = pcurve_tangent(
