@@ -8,6 +8,8 @@ use cadmpeg_ir::design::selection::{Members, PickContext, Picks};
 
 use super::super::{assumed_source_losses, ScopePickRequest, ASSUMED_SOURCE_NOTES};
 use super::*;
+use crate::design_v11::body::tests::mirror_plane_placement::placed_at;
+use crate::design_v11::extrude::tests::profile_place::place;
 use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchDerivation, SketchDerivationAssumedSource, SketchDerivationEntityKind,
     SketchDerivationPlaces, SketchDerivationResolvedSource,
@@ -517,16 +519,6 @@ fn a_source_that_every_name_selects_keeps_its_face_and_reports_it() {
 /// states its place, or where each occurrence is in place and owns the state.
 #[test]
 fn an_assumed_source_in_another_occurrence_needs_a_place() {
-    use crate::design_v11::body::tests::mirror_plane_placement::placed_at;
-    use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
-    use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
-    let place = |keys: &[&str]| DesignOccurrencePlace {
-        keys: keys
-            .iter()
-            .map(|key| (*key).to_owned().try_into().unwrap())
-            .collect(),
-        placement: SketchPlacementMatrix::IDENTITY,
-    };
     let identity = Some(cadmpeg_ir::transform::Transform::identity());
     let occurrence = || Some(PickContext::Occurrence(placed_at("7")));
     for (source, occurrences, context, placed, bound) in [
@@ -552,8 +544,8 @@ fn an_assumed_source_in_another_occurrence_needs_a_place() {
                     of_first_operand: false,
                 });
                 derivation.source_places = Some(SketchDerivationPlaces {
-                    own: place(&[]),
-                    source: place(source),
+                    own: place(&[], 0.0),
+                    source: place(source, 0.0),
                     assumed: false,
                 });
             },
@@ -577,8 +569,8 @@ fn a_source_of_an_assumed_component_reports_the_component() {
                 of_first_operand: false,
             });
             derivation.source_places = Some(SketchDerivationPlaces {
-                own: place(&["1"]),
-                source: place(&["1"]),
+                own: place(&["1"], 0.0),
+                source: place(&["1"], 0.0),
                 assumed,
             });
         });
