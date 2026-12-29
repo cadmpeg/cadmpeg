@@ -353,6 +353,11 @@ fn exact_coil_modern_placement_matrix_frame(
         .is_some_and(|close| close.separator == [0, 0])
 }
 
+const _: () = assert!(
+    coil_modern_matrix::PREDECESSOR_REFERENCE == coil_modern_matrix::SUCCESSOR_REFERENCE + 13
+        && coil_modern_matrix::OWNER_REFERENCE == coil_modern_matrix::PREDECESSOR_REFERENCE + 12
+);
+
 fn exact_coil_legacy_identity_frame(
     bytes: &[u8],
     start: usize,
