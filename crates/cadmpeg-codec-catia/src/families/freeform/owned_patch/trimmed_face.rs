@@ -33,10 +33,7 @@ use crate::families::offset_record::OffsetRecord;
 use crate::families::spline_record::{space_spline, ChartSpline};
 use crate::nurbs::{exact_isocurve, straight_pcurve_ends, LaneRefusals};
 use crate::solve::closed_walk::link_directions;
-use crate::wire::bytes::{
-    allocation_reference, compact_int, leading_count, AllocationReference,
-    AllocationReferenceEncoding,
-};
+use crate::wire::bytes::{allocation_reference, compact_int, leading_count, AllocationReference};
 use crate::wire::records::{
     owned_pcurve_from_record, ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag,
     ConsolidatedRecord,
