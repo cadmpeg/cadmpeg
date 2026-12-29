@@ -1539,7 +1539,7 @@ fn last_makes_several_bodies(
         let state = ir
             .usable_state_at(definition, configuration, &[after(count)], limits)
             .map_err(CodecError::ResourceLimit)?;
-        if !state.is_some_and(|(_, state)| state.records().bodies.len() == count.bodies) {
+        if state.is_none_or(|(_, state)| state.records().bodies.len() != count.bodies) {
             return Ok(false);
         }
     }
