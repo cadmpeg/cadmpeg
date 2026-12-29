@@ -1225,7 +1225,7 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
         EXTENT_TYPE => Some(D::Enumeration(Enum::Extent)),
         HOLE_TYPE => Some(D::Enumeration(Enum::Hole)),
         [0x50, 0xa8, 0x7a, 0xca, 0xd2, 0x11, 0x52, 0x2d, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
-            Some(D::Full(fillet::variable::parse_sets))
+            Some(D::References(Ref::VariableFilletSets))
         }
         [0xb2, 0xe9, 0x99, 0xb7, 0xd2, 0x11, 0x52, 0x2d, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
             Some(D::Cursor(
@@ -3466,6 +3466,7 @@ fn boundary_selections(
     slot: usize,
     index: &ProjectionIndex<'_>,
     require_zero_value: bool,
+    required_type: Option<[u8; 16]>,
 ) -> Option<(Vec<String>, Vec<u32>, Vec<bool>)> {
     let boundary = references(
         source,
@@ -3487,6 +3488,11 @@ fn boundary_selections(
     let mut inner = Vec::new();
     for reference in boundary.references() {
         let property = resolve_property(token, reference.index(), index)?;
+        if let Some(expected) = required_type {
+            if !crate::pmdc::type_id_eq(property.identity.type_id.as_str(), expected) {
+                return None;
+            }
+        }
         let PmDcFeaturePropertyKind::ProfileSelection { entity_link, value } = &property.kind
         else {
             return None;
@@ -3530,8 +3536,10 @@ impl<'a> BoundaryProfile<'a> {
         label: &PmDcFeatureLabel,
         slot: usize,
         index: &ProjectionIndex<'a>,
+        require_zero_value: bool,
     ) -> Option<Self> {
-        let (selections, links, inner) = boundary_selections(source, slot, index, false)?;
+        let (selections, links, inner) =
+            boundary_selections(source, slot, index, require_zero_value, None)?;
         if label.participants.references().len() != 1 {
             return None;
         }
@@ -3625,7 +3633,7 @@ fn project_extrusion(
     if !cut && !extrusion::boundary_patch_is_single_or_repeated(source.properties.references()) {
         return None;
     }
-    let boundary = BoundaryProfile::new(source, label, 1, index);
+    let boundary = BoundaryProfile::new(source, label, 1, index, false);
     let native_profile = if boundary.is_none() {
         Some(extrusion::native_profile(source, label, index)?)
     } else {
@@ -3856,21 +3864,7 @@ fn surface_extrusion_profile(
     {
         return None;
     }
-    let boundary = references(source, 1, PmDcFeatureReferenceFamily::BoundaryPatch, index)?;
-    let token = source.identity.segment_token.as_str();
-    let zero_control = !boundary.references().is_empty()
-        && boundary.references().iter().all(|reference| {
-            resolve_property(token, reference.index(), index).is_some_and(|property| {
-                matches!(
-                    property.kind,
-                    PmDcFeaturePropertyKind::ProfileSelection { value: 0, .. }
-                )
-            })
-        });
-    if !zero_control {
-        return None;
-    }
-    match BoundaryProfile::new(source, label, 1, index) {
+    match BoundaryProfile::new(source, label, 1, index, true) {
         Some(boundary) => Some(
             boundary
                 .open_path(index)
@@ -3935,7 +3929,7 @@ fn project_revolve(
         unresolved_control,
         direction_assumed,
     } = revolve::indexed_operands(source, index).ok()?;
-    let boundary = BoundaryProfile::new(source, label, 1, index)?;
+    let boundary = BoundaryProfile::new(source, label, 1, index, false)?;
     let result = if revolve::is_body_form(source) {
         body_result(ctx, source, revolve::BODY_SLOT, index)?
     } else {
@@ -5229,10 +5223,7 @@ impl<'a> ProjectionIndex<'a> {
     }
 
     fn slot_boolean(&self, source: &impl FeatureSlots, slot: usize) -> Option<bool> {
-        match self.slot_property(source, slot)?.kind {
-            PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-            _ => None,
-        }
+        boolean_value(self.slot_property(source, slot)?)
     }
 
     fn angle_value(&self, token: &str, ordinal: u32) -> Option<Angle> {
@@ -5240,6 +5231,13 @@ impl<'a> ProjectionIndex<'a> {
             ParameterValue::Angle(value) => Some(*value),
             _ => None,
         }
+    }
+}
+
+pub(crate) fn boolean_value(property: &PmDcFeatureProperty) -> Option<bool> {
+    match property.kind {
+        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
+        _ => None,
     }
 }
 

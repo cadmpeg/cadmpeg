@@ -109,6 +109,8 @@ pub(crate) fn project(
 
 pub(in crate::design_v11) struct FinishIndex<'a> {
     pub(in crate::design_v11) sources: HashMap<String, Option<&'a crate::feature::PmDcFeature>>,
+    pub(in crate::design_v11) features_by_key:
+        HashMap<(&'a str, u32), Option<&'a crate::feature::PmDcFeature>>,
     pub(in crate::design_v11) patterns:
         HashMap<String, Option<&'a crate::feature::PmDcPatternFeature>>,
     pub(in crate::design_v11) properties:
@@ -126,6 +128,7 @@ impl<'a> FinishIndex<'a> {
     ) -> Self {
         Self {
             sources: crate::record_identity::records_by_id(&features.features),
+            features_by_key: crate::record_identity::record_index(&features.features),
             patterns: crate::record_identity::records_by_id(&features.pattern_features),
             properties: crate::record_identity::record_index(&features.properties),
             parameters: crate::design::ParameterIndex::new(parameters, read_parameters),

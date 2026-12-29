@@ -1217,7 +1217,10 @@ fn validate_presentation(
         .collect::<HashSet<_>>();
     for record in &data.pm_app_default_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("cdecfb11d1116b250008ebbb21eddc09") {
+        if !stored
+            .type_at(key.0, key.1)
+            .is_some_and(|t| crate::pmdc::type_id_eq(t, crate::presentation::DEFAULT_STYLE_TYPE))
+        {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmApp default style does not resolve to its RSe record".into(),
@@ -1241,7 +1244,10 @@ fn validate_presentation(
     }
     for record in &data.pm_app_rendering_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("6fd85967d2113878600094b70b02ecb0") {
+        if !stored
+            .type_at(key.0, key.1)
+            .is_some_and(|t| crate::pmdc::type_id_eq(t, crate::presentation::RENDERING_STYLE_TYPE))
+        {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmApp rendering style does not resolve to its RSe record".into(),
@@ -1251,7 +1257,10 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_faces {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("a3e99451d2119b2860006ab72c39cdb0") {
+        if !stored
+            .type_at(key.0, key.1)
+            .is_some_and(|t| crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_FACE_TYPE))
+        {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics face does not resolve to its RSe record".into(),
@@ -1286,7 +1295,9 @@ fn validate_presentation(
         if record.styles.index() != 0 {
             let collection = target(record.segment_token.as_str(), record.styles.index())
                 .and_then(|ordinal| stored.type_at(record.segment_token.as_str(), ordinal));
-            if collection != Some("0786eb48d2110c076000f99ac5361ab0") {
+            if !collection.is_some_and(|t| {
+                crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_STYLE_COLLECTION_TYPE)
+            }) {
                 findings.push(finding(
                     Check::NativeLinks,
                     "Inventor PmGraphics face style reference does not resolve to a style collection"
@@ -1298,7 +1309,9 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_style_collections {
         let key = (record.segment_token(), record.record_ordinal());
-        if stored.type_at(key.0, key.1) != Some("0786eb48d2110c076000f99ac5361ab0") {
+        if !stored.type_at(key.0, key.1).is_some_and(|t| {
+            crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_STYLE_COLLECTION_TYPE)
+        }) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics style collection does not resolve to its RSe record".into(),
@@ -1322,7 +1335,9 @@ fn validate_presentation(
     }
     for record in &data.pm_graphics_primary_color_styles {
         let key = (record.segment_token.as_str(), record.record_ordinal);
-        if stored.type_at(key.0, key.1) != Some("0f5648afd411c78d1000d58dc04a0ab5") {
+        if !stored.type_at(key.0, key.1).is_some_and(|t| {
+            crate::pmdc::type_id_eq(t, crate::presentation::GRAPHICS_PRIMARY_COLOR_STYLE_TYPE)
+        }) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmGraphics primary-color style does not resolve to its RSe record".into(),
@@ -1351,7 +1366,10 @@ fn validate_active_carrier(data: &NativeData, findings: &mut Vec<Finding>) {
         let resolves = data.records.iter().any(|record| {
             record.token.as_str() == segment_token
                 && record.ordinal == *record_ordinal
-                && record.type_id == "5c5945f6d5113313100060a6bba647b5"
+                && crate::pmdc::type_id_eq(
+                    record.type_id.as_str(),
+                    crate::kernel::KERNEL_RECORD_TYPE_ID,
+                )
         });
         if !resolves {
             findings.push(finding(

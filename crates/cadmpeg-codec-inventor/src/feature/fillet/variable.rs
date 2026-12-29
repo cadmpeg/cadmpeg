@@ -2,30 +2,14 @@
 //! Variable edge-fillet sets and their station operands.
 
 use super::super::{
-    length_reference, parse_references, reference_list, resolve_property, FilletSet, PmDcFeature,
-    PmDcFeatureEnumFamily, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-    PmDcFeatureReferenceFamily, ProjectionIndex,
+    length_reference, reference_list, resolve_property, FilletSet, PmDcFeature,
+    PmDcFeatureEnumFamily, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
 };
 use super::NativeReason;
 use crate::feature::operation::operands::EdgeRead;
 use crate::units::point_mm;
-use cadmpeg_core::{
-    decode::{DecodeContext, View},
-    CodecError,
-};
+use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
-
-pub(in crate::feature) fn parse_sets(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_references(
-        source,
-        version,
-        PmDcFeatureReferenceFamily::VariableFilletSets,
-    )
-}
 
 pub(in crate::feature) fn parse_set(
     cursor: &mut crate::reader::Cursor<'_>,

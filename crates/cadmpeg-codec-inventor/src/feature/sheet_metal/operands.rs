@@ -87,13 +87,6 @@ pub(crate) fn sheet(property: &PmDcFeatureProperty) -> Option<&SheetMetalPropert
     }
 }
 
-pub(crate) fn boolean(property: &PmDcFeatureProperty) -> Option<bool> {
-    match property.kind {
-        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-        _ => None,
-    }
-}
-
 pub(crate) fn enumeration(property: &PmDcFeatureProperty) -> Option<(i16, u16)> {
     match sheet(property)? {
         SheetMetalProperty::Enumeration { type_value, value } => Some((*type_value, *value)),

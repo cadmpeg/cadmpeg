@@ -55,25 +55,26 @@ fn parse_selection(
 }
 
 pub(crate) fn property_kind_matches_class(type_id: &str, kind: &PmDcFeaturePropertyKind) -> bool {
-    match type_id {
-        "68888bbfd11105af000847b00524dc09" => {
-            matches!(kind, PmDcFeaturePropertyKind::ThickenSelection { .. })
-        }
-        "4c40b0a3ac4b9504e719b28a70e0e818" => matches!(
+    if crate::pmdc::type_id_eq(type_id, SELECTION_TYPE) {
+        matches!(kind, PmDcFeaturePropertyKind::ThickenSelection { .. })
+    } else if crate::pmdc::type_id_eq(type_id, CONTROL_13_TYPE) {
+        matches!(
             kind,
             PmDcFeaturePropertyKind::Enumeration {
                 family: PmDcFeatureEnumFamily::ThickenControl13,
                 ..
             }
-        ),
-        "c11c7b63ea4d840b68b76e8c67bcbc48" => matches!(
+        )
+    } else if crate::pmdc::type_id_eq(type_id, CONTROL_14_TYPE) {
+        matches!(
             kind,
             PmDcFeaturePropertyKind::Enumeration {
                 family: PmDcFeatureEnumFamily::ThickenControl14,
                 ..
             }
-        ),
-        _ => !matches!(
+        )
+    } else {
+        !matches!(
             kind,
             PmDcFeaturePropertyKind::ThickenSelection { .. }
                 | PmDcFeaturePropertyKind::Enumeration {
@@ -81,7 +82,7 @@ pub(crate) fn property_kind_matches_class(type_id: &str, kind: &PmDcFeaturePrope
                         | PmDcFeatureEnumFamily::ThickenControl14,
                     ..
                 }
-        ),
+        )
     }
 }
 
@@ -166,14 +167,11 @@ pub(crate) fn operation<'a>(
     ) {
         return Err(NativeReason::Slot(9));
     }
-    for (slot, expected) in [
-        (13, "4c40b0a3ac4b9504e719b28a70e0e818"),
-        (14, "c11c7b63ea4d840b68b76e8c67bcbc48"),
-    ] {
+    for (slot, expected) in [(13, CONTROL_13_TYPE), (14, CONTROL_14_TYPE)] {
         let actual = source.properties.references()[slot]
             .record_ordinal()
             .and_then(&record_type_at);
-        if actual != Some(expected) {
+        if !actual.is_some_and(|t| crate::pmdc::type_id_eq(t, expected)) {
             return Err(NativeReason::Slot(slot));
         }
     }

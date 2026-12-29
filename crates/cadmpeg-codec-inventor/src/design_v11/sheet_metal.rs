@@ -412,7 +412,9 @@ pub(super) fn feature_reliefs(
             style.save_version_major == source.save_version_major()
                 && local_form.is_some()
                 && property(style.bend_relief_form).and_then(operands::enumeration) == local_form
-        }) && property(*control).and_then(operands::boolean).is_some();
+        }) && property(*control)
+            .and_then(crate::feature::boolean_value)
+            .is_some();
         losses.push(
             InventorLossCode::FeatureSheetMetalReliefNative.note(format!(
                 "Feature {} retains its relief form and unadmitted relief controls natively.",

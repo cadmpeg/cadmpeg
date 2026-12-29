@@ -595,41 +595,14 @@ pub(super) fn native_profile(
         return None;
     }
     let patch = super::slot_property(source, 1, index)?;
-    if patch.identity.type_id.as_str() != crate::pmdc::type_id_string(super::BOUNDARY_PATCH_TYPE) {
+    if !crate::pmdc::type_id_eq(patch.identity.type_id.as_str(), super::BOUNDARY_PATCH_TYPE) {
         return None;
     }
-    let boundary = references(source, 1, PmDcFeatureReferenceFamily::BoundaryPatch, index)?;
-    let selection_type = crate::pmdc::type_id_string(super::PROFILE_SELECTION_TYPE);
-    let mut distinct = HashSet::new();
-    if boundary.references().is_empty()
-        || !boundary.references().iter().all(|reference| {
-            if !distinct.insert(reference.index()) {
-                return false;
-            }
-            let Some(property) = resolve_property(token, reference.index(), index) else {
-                return false;
-            };
-            if property.identity.type_id.as_str() != selection_type {
-                return false;
-            }
-            let PmDcFeaturePropertyKind::ProfileSelection {
-                entity_link,
-                value: 0,
-            } = property.kind
-            else {
-                return false;
-            };
-            entity_link
-                .record_ordinal()
-                .is_some_and(|ordinal| index.entity_style_links.contains(&(token, ordinal)))
-        })
-    {
-        return None;
-    }
+    super::boundary_selections(source, 1, index, true, Some(super::PROFILE_SELECTION_TYPE))?;
     if !resolve_direction(source, 2, index)?.is_plain() {
         return None;
     }
-    let text = super::slot_property(source, 1, index)?.id();
+    let text = patch.id();
     Some(super::maps::ProfileRead::Native(text))
 }
 

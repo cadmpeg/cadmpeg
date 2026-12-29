@@ -146,7 +146,11 @@ pub(super) fn property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
         RELIEF_TYPE => parse_relief,
         TRANSITION_TYPE => parse_transition,
         EDGE_SELECTION_TYPE => parse_edge_selection,
-        ATTACHMENT_SELECTIONS_TYPE => parse_attachment_selections,
+        ATTACHMENT_SELECTIONS_TYPE => {
+            return Some(PropertyDispatch::References(
+                PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
+            ));
+        }
         PLATE_CONTROL_TYPE => parse_plate_control,
         BEND_CONTROL_TYPE => parse_bend_control,
         SIDE_TYPE => parse_mode,
@@ -154,7 +158,11 @@ pub(super) fn property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
         CORNER_FORM_TYPE => parse_corner_form,
         TRANSITION_FORM_TYPE => parse_transition_form,
         UNFOLD_MODE_TYPE | REFOLD_MODE_TYPE => parse_fold_mode,
-        FOLD_LIST_TYPE => parse_fold_list,
+        FOLD_LIST_TYPE => {
+            return Some(PropertyDispatch::References(
+                PmDcFeatureReferenceFamily::SheetMetalFoldList,
+            ));
+        }
         _ => return None,
     };
     Some(PropertyDispatch::Full(parser))
@@ -432,36 +440,12 @@ enumeration_parser!(parse_corner_form, 8);
 enumeration_parser!(parse_transition_form, 4);
 enumeration_parser!(parse_fold_mode, 5);
 
-fn parse_fold_list(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    super::parse_references(
-        source,
-        version,
-        PmDcFeatureReferenceFamily::SheetMetalFoldList,
-    )
-}
-
 fn parse_relief_form(
     _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_enumeration(source, version, &[304, 501])
-}
-
-fn parse_attachment_selections(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    super::parse_references(
-        source,
-        version,
-        PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
-    )
 }
 
 impl SheetMetalProperty {

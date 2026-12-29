@@ -129,7 +129,7 @@ pub(in crate::design_v11) fn project(
     inventory: &FeatureInventory,
     index: &crate::design_v11::FinishIndex<'_>,
 ) -> Result<(), CodecError> {
-    let sources = crate::record_identity::record_index(&inventory.features);
+    let sources = &index.features_by_key;
     let properties = &index.properties;
     let mut features_by_ref = std::collections::HashMap::<String, usize>::new();
     for (position, feature) in ir.design.features.iter().enumerate() {
