@@ -273,7 +273,7 @@ impl FeatureConstructionNamedTarget {
     }
 }
 
-fn unique_entry<'a, K: Ord + ?Sized, Q: Ord + ?Sized, V>(
+fn unique_entry<'a, K: Ord, Q: Ord + ?Sized, V>(
     map: &'a BTreeMap<K, Option<V>>,
     key: &Q,
 ) -> Result<&'a V, cadmpeg_ir::native::NativeConvertError>
@@ -326,16 +326,27 @@ pub(in crate::native) fn feature_construction_named_targets(
         container,
         &owners,
         |(_, _, _, blocks)| blocks.iter().copied(),
-        crate::om::named_target::named_targets,
-        |(id, operation_label, owner, _), ordinal, parsed, joined| {
-            let positions = [
-                parsed.offset,
-                parsed.reference_offset(),
-                parsed.name_offset(),
-            ]
-            .map(u64_from_index);
-            let [Some(first), Some(reference), Some(name)] =
-                positions.map(|offset| joined.source_offset(offset))
+        |bytes| {
+            crate::om::named_target::named_targets(bytes)
+                .into_iter()
+                .map(|parsed| {
+                    (
+                        parsed.offset,
+                        parsed.reference_offset(),
+                        parsed.name_offset(),
+                        parsed.reference,
+                        parsed.value.as_str().to_owned(),
+                    )
+                })
+                .collect()
+        },
+        |(id, operation_label, owner, _),
+         ordinal,
+         (offset, reference_offset, name_offset, reference, value),
+         joined| {
+            let positions = [offset, reference_offset, name_offset].map(u64_from_index);
+            let [Some(first), Some(reference_source), Some(name)] =
+                positions.map(|pos| joined.source_offset(pos))
             else {
                 return Ok(None);
             };
@@ -357,12 +368,11 @@ pub(in crate::native) fn feature_construction_named_targets(
                         "NX named-target ordinal"
                     ))
                 })?,
-                value: PrintableString::new(parsed.value.as_str().to_owned())
-                    .map_err(CodecError::malformed)?,
-                reference: parsed.reference,
-                data_block: unique_offset_data_block_id(&indexed, parsed.reference.value()),
-                payload_offset: u64_from_index(parsed.offset),
-                source_offsets: [first, reference, name],
+                value: PrintableString::new(value).map_err(CodecError::malformed)?,
+                data_block: unique_offset_data_block_id(&indexed, reference.value()),
+                reference,
+                payload_offset: u64_from_index(offset),
+                source_offsets: [first, reference_source, name],
             }))
         },
     )

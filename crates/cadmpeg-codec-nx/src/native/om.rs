@@ -3149,7 +3149,7 @@ struct XmlStream<'a> {
     entry_index: usize,
     source_entry: &'a str,
     offset: u64,
-    document: roxmltree::Document<'a>,
+    document: cadmpeg_core::decode::tree::XmlDocument<'a>,
 }
 
 fn read_xml_stream<'a>(

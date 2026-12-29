@@ -63,7 +63,7 @@ impl<'a> BodyIdIndex<'a> {
         for definition in definitions {
             insert_unique(
                 &mut def_xmts,
-                (definition.stream_ordinal, definition.xmt),
+                (definition.stream_ordinal, u32::from(definition.xmt)),
                 (),
             );
             if definition.name.as_str() == "body_id" {
@@ -78,7 +78,11 @@ impl<'a> BodyIdIndex<'a> {
                 (entity.stream_ordinal, entity.definition_xmt),
                 entity,
             );
-            insert_unique(&mut entity_xmts, (entity.stream_ordinal, entity.xmt), ());
+            insert_unique(
+                &mut entity_xmts,
+                (entity.stream_ordinal, u32::from(entity.xmt)),
+                (),
+            );
         }
         let integers_by_xmt = unique_index(
             integers
@@ -90,14 +94,20 @@ impl<'a> BodyIdIndex<'a> {
             let Some(definition) = definition else {
                 continue;
             };
-            if !matches!(def_xmts.get(&(stream, definition.xmt)), Some(Some(()))) {
+            if !matches!(
+                def_xmts.get(&(stream, u32::from(definition.xmt))),
+                Some(Some(()))
+            ) {
                 continue;
             }
             let Some(Some(entity)) = entities_by_def.get(&(stream, u32::from(definition.xmt)))
             else {
                 continue;
             };
-            if !matches!(entity_xmts.get(&(stream, entity.xmt)), Some(Some(()))) {
+            if !matches!(
+                entity_xmts.get(&(stream, u32::from(entity.xmt))),
+                Some(Some(()))
+            ) {
                 continue;
             }
             let [target] = entity.trailing_references.values() else {
