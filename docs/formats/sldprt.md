@@ -192,7 +192,7 @@ names without their checksums when at least two members that hold bytes inflate
 to their declared size, and no member that holds bytes matches its `crc32`
 field. An empty member does not count, because its CRC-32 is 0, which is also
 the value of a field that is not filled. The assumed reading is that the writer
-does not store payload checksums (CM-23). A member that does not inflate to its
+does not store payload checksums (CM-6066). A member that does not inflate to its
 declared size is still given up. The file carries the loss
 `sldprt/container.noncanonical`: a changed byte that leaves the size of a
 member as declared is not found.
