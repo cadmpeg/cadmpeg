@@ -4,10 +4,12 @@
 //!
 //! One curve or point off the Sketch plane makes the Sketch spatial. The other
 //! curves still divide the plane, and the stored rings name pieces of them as
-//! they do on a planar Sketch. The readings of a planar Sketch take the
+//! they do on a planar Sketch. Projected curves can lie in another plane along
+//! the Sketch plane, and the named curves tell which. The readings of a planar Sketch take the
 //! regions, and the curves around the regions state the profile, each with the
 //! piece that bounds them.
 
+use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::TAU;
@@ -37,9 +39,9 @@ use cadmpeg_ir::design::regions::{Arrangement, EPS_CUT_MM};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, OrderedSelection, PickTarget, Picked, SketchRegion,
 };
-use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
 
 /// Angle in radians below a whole turn at which a point lies at the start of an
 /// arc.
@@ -47,8 +49,8 @@ const EPS_ARC_START: f64 = 1.0e-9;
 /// Cut tolerances within which the ends of two pieces are one joint.
 const CUTS_PER_JOINT: f64 = 4.0;
 
-/// The in-plane curves of a spatial Sketch, as the planar Sketch that they
-/// would be alone.
+/// The curves of a spatial Sketch in one plane along the Sketch plane, as the
+/// planar Sketch that they would be alone.
 struct InPlaneSketch<'a> {
     sketch: Sketch,
     entities: Vec<SketchEntity>,
@@ -71,7 +73,9 @@ pub(super) fn bind(
     inputs: &ExtrudeBindInputs<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut held = HashMap::<SpatialSketchId, Option<InPlaneSketch<'_>>>::new();
+    let identities = inputs.curve_resolution.paths.curve_identities;
+    let tolerance = inputs.resolution.linear_tolerance;
+    let mut held = HashMap::<(SpatialSketchId, u64), Option<InPlaneSketch<'_>>>::new();
     for extrusion in extrusions {
         let ProfileRef::SpatialSketchSelection { sketch, .. } = &extrusion.profile else {
             continue;
@@ -84,20 +88,17 @@ pub(super) fn bind(
             continue;
         }
         let id = sketch.clone();
-        let read = match held.entry(id.clone()) {
+        let height = named_height(stream, operand, identities, tolerance).unwrap_or(0.0);
+        let read = match held.entry((id.clone(), height.to_bits())) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                entry.insert(InPlaneSketch::read(stream, operand, &id, inputs)?)
+                entry.insert(InPlaneSketch::read(stream, operand, (&id, height), inputs)?)
             }
         };
         let Some(in_plane) = read else {
             continue;
         };
-        if !in_plane.holds_every_member(
-            stream,
-            operand,
-            inputs.curve_resolution.paths.curve_identities,
-        ) {
+        if !in_plane.holds_every_member(stream, operand, identities) {
             continue;
         }
         in_plane.state(&id, extrusion, inputs, losses)?;
@@ -106,10 +107,11 @@ pub(super) fn bind(
 }
 
 impl<'a> InPlaneSketch<'a> {
+    /// The curves at `height` along the normal of the Sketch plane.
     fn read(
         stream: &str,
         operand: &DesignSketchProfileOperand,
-        spatial: &SpatialSketchId,
+        (spatial, height): (&SpatialSketchId, f64),
         inputs: &ExtrudeBindInputs<'a>,
     ) -> Result<Option<Self>, CodecError> {
         let tolerance = inputs.resolution.linear_tolerance;
@@ -134,7 +136,8 @@ impl<'a> InPlaneSketch<'a> {
             if native_stream(&curve.id).zip(curve.owner_reference) != Some(owner) {
                 continue;
             }
-            let Some(geometry) = planar_curve(curve, tolerance)? else {
+            let lowered = lowered(curve, height);
+            let Some(geometry) = planar_curve(&lowered, tolerance)? else {
                 continue;
             };
             let placed = index.spatial_entity_id(spatial, curve);
@@ -146,7 +149,7 @@ impl<'a> InPlaneSketch<'a> {
             else {
                 continue;
             };
-            frame = frame.or_else(|| frame_of(placement, curve, entity));
+            frame = frame.or_else(|| frame_of(placement, &lowered, entity));
             let entity = index.entity_id(&id, curve);
             entities.push(
                 SketchEntity::new(entity.clone(), id.clone(), geometry)
@@ -441,8 +444,85 @@ impl<'a> InPlaneSketch<'a> {
     }
 }
 
-/// The Sketch plane in the coordinates of the design, from the stored axes and
-/// one curve that the spatial Sketch places.
+/// The curves that the rings of the operand name, by their primary identities.
+fn named_curves(operand: &DesignSketchProfileOperand) -> BTreeSet<u64> {
+    operand
+        .planar_region_selection()
+        .into_iter()
+        .flat_map(|selection| {
+            let parts = selection.atomic_regions.iter();
+            let loops = parts.flat_map(|region| &region.loops);
+            selection.regions.iter().chain(loops)
+        })
+        .flat_map(|ring| &ring.members)
+        .map(|member| u64::from(member.curve_primary_id.get()))
+        .collect()
+}
+
+/// The one height along the normal of the Sketch plane at which the curves
+/// that the operand names lie. `None` where they lie at several heights, or in
+/// the Sketch plane.
+fn named_height(
+    stream: &str,
+    operand: &DesignSketchProfileOperand,
+    identities: &[SketchCurveIdentity],
+    tolerance: f64,
+) -> Option<f64> {
+    let named = named_curves(operand);
+    let owner = u32::try_from(operand.entity_id.suffix()).ok()?;
+    let mut heights = identities
+        .iter()
+        .filter(|curve| {
+            curve.owner_reference == Some(owner)
+                && named.contains(&curve.primary_id.get())
+                && native_stream(&curve.id) == Some(stream)
+        })
+        .map(|curve| Some(anchor(curve.geometry.as_ref()?)?.z));
+    let first = heights.next()??;
+    (first.abs() > tolerance
+        && heights.all(|height| height.is_some_and(|height| (height - first).abs() <= tolerance)))
+    .then_some(first)
+}
+
+/// A point in the plane of `curve`, in the coordinates of the Sketch.
+fn anchor(curve: &SketchCurveGeometry) -> Option<Point3> {
+    match curve {
+        SketchCurveGeometry::Line { start, .. } => Some(start.get()),
+        SketchCurveGeometry::Arc { center, .. } | SketchCurveGeometry::Ellipse { center, .. } => {
+            Some(center.get())
+        }
+        SketchCurveGeometry::Nurbs { .. } | SketchCurveGeometry::Conic { .. } => None,
+    }
+}
+
+/// `curve` moved by `height` against the normal of the Sketch plane. A spline
+/// off the Sketch plane has no geometry then.
+fn lowered(curve: &SketchCurveIdentity, height: f64) -> Cow<'_, SketchCurveIdentity> {
+    if height == 0.0 {
+        return Cow::Borrowed(curve);
+    }
+    let lower = |point: &mut FinitePoint3| {
+        let held = point.get();
+        FinitePoint3::new(Point3::new(held.x, held.y, held.z - height)).map(|moved| *point = moved)
+    };
+    let mut moved = curve.clone();
+    let placed = match &mut moved.geometry {
+        Some(SketchCurveGeometry::Line { start, end, .. }) => {
+            lower(start).and_then(|()| lower(end))
+        }
+        Some(
+            SketchCurveGeometry::Arc { center, .. } | SketchCurveGeometry::Ellipse { center, .. },
+        ) => lower(center),
+        Some(SketchCurveGeometry::Nurbs { .. } | SketchCurveGeometry::Conic { .. }) | None => None,
+    };
+    if placed.is_none() {
+        moved.geometry = None;
+    }
+    Cow::Owned(moved)
+}
+
+/// The plane of the in-plane curves in the coordinates of the design, from the
+/// stored axes and one curve that the spatial Sketch places.
 fn frame_of(
     placement: &DesignSketchPlacement,
     curve: &SketchCurveIdentity,
