@@ -1889,10 +1889,13 @@ impl<'a> Reduction<'a> {
             return Ok(false);
         }
         let earlier = self.fallback.clone();
-        if !self
-            .fallback
-            .drop_records(&self.ir, self.missing_states, culprit, reason)
-        {
+        if !self.fallback.drop_records(
+            &self.ir,
+            self.missing_states,
+            &self.ctx.policy().limits,
+            culprit,
+            reason,
+        ) {
             return Ok(false);
         }
         if self.fallback.drops_items() {

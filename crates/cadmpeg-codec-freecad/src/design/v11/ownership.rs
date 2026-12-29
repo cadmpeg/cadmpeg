@@ -18,7 +18,7 @@ pub(super) fn assign(
     properties: &[PropertyRecord],
     products: &[ProductNodeRecord],
     definitions: &[ProductDefinition],
-    spanned: &BTreeSet<String>,
+    spanned: &BTreeSet<&str>,
     losses: &mut Vec<LossNote>,
 ) {
     let properties_by_owner = crate::native::properties_by_owner(properties);

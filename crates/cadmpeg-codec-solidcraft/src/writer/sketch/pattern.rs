@@ -42,7 +42,7 @@ fn count(ctx: &Construct<'_>, dim: &Dimension<u32>) -> Result<(u32, Option<Strin
     Ok((n, expr))
 }
 
-fn dimension<T: Copy>(
+fn dimension<T: Copy + serde::de::DeserializeOwned>(
     ctx: &Construct<'_>,
     dim: &Dimension<T>,
     get: fn(T) -> f64,

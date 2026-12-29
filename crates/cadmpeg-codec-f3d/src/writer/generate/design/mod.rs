@@ -292,6 +292,7 @@ impl Fallback {
         &mut self,
         target: &CadIr,
         missing_states: MissingStateForm,
+        limits: &ResourceLimits,
         culprit: &Culprit,
         reason: &str,
     ) -> bool {
@@ -330,7 +331,7 @@ impl Fallback {
             Culprit::Dimension(constraint) => {
                 newly(&mut self.dimensions, constraint, reason.to_owned())
             }
-            Culprit::Part(part) => self.drop_part(target, missing_states, *part, reason),
+            Culprit::Part(part) => self.drop_part(target, missing_states, limits, *part, reason),
             Culprit::Item {
                 feature,
                 rolled: false,
@@ -339,6 +340,7 @@ impl Fallback {
                     || self.drop_items(
                         target,
                         missing_states,
+                        limits,
                         ItemFault::Records(feature.clone()),
                         reason,
                     )
@@ -348,13 +350,18 @@ impl Fallback {
                     || self.drop_items(
                         target,
                         missing_states,
+                        limits,
                         ItemFault::History(Some(feature.clone())),
                         reason,
                     )
             }
-            Culprit::History(None) => {
-                self.drop_items(target, missing_states, ItemFault::History(None), reason)
-            }
+            Culprit::History(None) => self.drop_items(
+                target,
+                missing_states,
+                limits,
+                ItemFault::History(None),
+                reason,
+            ),
         }
     }
 
@@ -389,10 +396,11 @@ impl Fallback {
         &mut self,
         target: &CadIr,
         missing_states: MissingStateForm,
+        limits: &ResourceLimits,
         fault: ItemFault,
         reason: &str,
     ) -> bool {
-        let dropped = self.drop_part(target, missing_states, Part::Item, reason);
+        let dropped = self.drop_part(target, missing_states, limits, Part::Item, reason);
         if dropped {
             self.fault = Some(fault);
         }

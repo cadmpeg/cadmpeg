@@ -158,7 +158,7 @@ pub(super) fn project(
     patterns: &[CopyPattern],
     features: &mut [Feature],
     parameters: &Parameters<'_>,
-    spanned: &BTreeSet<String>,
+    spanned: &BTreeSet<&str>,
     losses: &mut Vec<LossNote>,
 ) {
     if patterns.is_empty() {
