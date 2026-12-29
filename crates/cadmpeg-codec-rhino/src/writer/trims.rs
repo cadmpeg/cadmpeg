@@ -327,8 +327,8 @@ pub(super) fn recompute_plane_trim(
             } else {
                 (edge.start, edge.end)
             };
-            let [u0, v0] = super::plane_uv(vertices[from].point, origin, normal, u_axis);
-            let [u1, v1] = super::plane_uv(vertices[to].point, origin, normal, u_axis);
+            let [u0, v0, _] = super::plane_uv(vertices[from].point, origin, normal, u_axis);
+            let [u1, v1, _] = super::plane_uv(vertices[to].point, origin, normal, u_axis);
             let span = domain[1] - domain[0];
             if !(span > 0.0 && span.is_finite()) {
                 return Ok(None);
@@ -379,9 +379,15 @@ pub(super) fn recompute_plane_trim(
                 projected
                     .pole_rows()
                     .raw_points()
+                    .into_iter()
                     .map(|point| Point2::new(point.x, point.y))
                     .collect::<Vec<_>>(),
-                projected.weights().map(<[f64]>::to_vec),
+                projected.weights().map(|weights| {
+                    weights
+                        .into_iter()
+                        .map(cadmpeg_ir::scalar::NonZeroReal::get)
+                        .collect::<Vec<_>>()
+                }),
                 projected.periodic(),
             ) else {
                 return Ok(None);

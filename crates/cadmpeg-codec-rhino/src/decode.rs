@@ -4158,7 +4158,7 @@ const PCURVE_AGAINST_RULE: &str = "geometry_consistency.pcurve-interval-runs-aga
 
 fn drop_failing_coedge_pcurves(
     geometry: &mut cadmpeg_ir::brep::Topology,
-    report: &cadmpeg_ir::report::ValidationReport,
+    report: &cadmpeg_ir::report::check::ValidationReport,
 ) -> Option<(
     Vec<(String, Vec<String>, String)>,
     std::collections::BTreeSet<String>,

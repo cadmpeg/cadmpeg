@@ -13,7 +13,7 @@ use std::ops::Range;
 use cadmpeg_ir::geometry::{periods, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::Sense;
 
-use super::{solved_surface, spline_ends, CoedgePcurve, PcurveForm};
+use super::{loop_join_tolerance, solved_surface, spline_ends, CoedgePcurve, PcurveForm};
 
 pub(super) enum RingBand {
     NotRings,
