@@ -2229,6 +2229,7 @@ pub(crate) fn project_relation_bindings_with_cache(
     let markers_by_id = &placement.markers_by_id;
     let loci_by_marker = profile_loci_by_marker(ctx, nodes, sketches, sketch_entities, lanes)?;
     let values = RelationValues::new(cache, nodes, parameters, lanes);
+    let mut slot_records = HashSet::new();
     let entity_sketches = sketch_entities
         .iter()
         .map(|entity| (entity.id().as_str(), &entity.sketch))
@@ -2395,6 +2396,11 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
         for marker in &lane.sketch_entities {
+            let exact = input_lanes.context.exact;
+            if exact.is_some_and(|exact| exact.is_slot(&lane.id, marker.offset())) {
+                slot_records.insert(marker.id().to_owned());
+                continue;
+            }
             if listed_markers.contains(marker.id()) {
                 continue;
             }
@@ -2469,16 +2475,18 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
     }
-    Ok((
-        super::relation_table::project_relation_tables_with_cache(
-            input_lanes.context,
-            constraints,
-            &placement.sketches_by_feature,
-            sketch_entities,
-            lanes,
-        ),
-        losses,
-    ))
+    let read = super::relation_table::project_relation_tables_with_cache(
+        input_lanes.context,
+        constraints,
+        &placement.sketches_by_feature,
+        sketch_entities,
+        lanes,
+    );
+    let read = RowRelations {
+        slot_records,
+        ..read
+    };
+    Ok((read, losses))
 }
 
 pub(crate) fn owned_relation_parameters<'a>(

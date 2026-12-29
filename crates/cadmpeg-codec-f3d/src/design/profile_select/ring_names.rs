@@ -55,16 +55,14 @@ impl RingNames {
         sketch: &Sketch,
         selection: &SketchCurveSelectionResolution<'_>,
         resolution: ScopedExtrudeProfileResolution<'_>,
+        index: &SketchCurveIndex<'_>,
     ) -> Option<Self> {
         let stream = native_stream(&scope.id)?;
         let (owner, names) = operand_names(scope).or_else(|| group_names(scope, selection))?;
         let highest = names.iter().copied().max()?;
-        let index = SketchCurveIndex::new(selection.paths.curve_identities);
         let mut named = Vec::new();
         let mut omitted = FastSet::default();
-        for curve in selection.paths.curve_identities.iter().filter(|curve| {
-            native_stream(&curve.id) == Some(stream) && curve.owner_reference == Some(owner)
-        }) {
+        for &curve in index.owner_curves(stream, owner) {
             let primary = curve.primary_id.get();
             let id = index.entity_id(&sketch.id, curve);
             let entity = resolution
@@ -81,7 +79,7 @@ impl RingNames {
             }
         }
         let stored = stored_regions(scope, selection).unwrap_or_default();
-        let (parts, shared) = resolved_rings(&stored, &sketch.id, &index, (stream, owner));
+        let (parts, shared) = resolved_rings(&stored, &sketch.id, index, (stream, owner));
         (!named.is_empty()).then_some(Self {
             named,
             omitted,

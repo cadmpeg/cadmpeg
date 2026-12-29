@@ -2545,10 +2545,20 @@ pub(super) struct PartAttribute {
     pub(super) value: String,
     /// XML schema type token.
     value_type: String,
-    /// Whether product-data management owns the value.
-    pdm_based: bool,
-    /// Attribute record schema version.
-    version: u32,
+    /// Whether product-data management owns the value when declared.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_bool"
+    )]
+    pdm_based: Option<bool>,
+    /// Attribute record schema version when declared.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_u32"
+    )]
+    version: Option<u32>,
     /// Directory entry containing the attribute XML.
     source_entry: String,
     /// Absolute file offset of the attribute element.
@@ -3148,6 +3158,8 @@ pub(super) fn external_reference_record_children(
 
 pub(super) const ARRANGEMENTS_ENTRY: &str = "/Root/part/arrangements";
 pub(super) const PART_ATTRIBUTES_ENTRY: &str = "/Root/part/attrs";
+cadmpeg_core::named_optional_field!(deserialize_opt_bool, bool, "pdm_based");
+cadmpeg_core::named_optional_field!(deserialize_opt_u32, u32, "version");
 pub(super) const ASSET_CATALOG_ENTRY: &str = "/Root/qafmetadata";
 struct XmlStream<'a> {
     entry_index: usize,
@@ -3431,6 +3443,8 @@ fn parse_part_attributes_document(
     };
     let mut output = Vec::new();
     let mut skipped = Vec::new();
+    let mut assumed_pdm_based = false;
+    let mut assumed_attr_version = false;
     for (ordinal, node) in root
         .children()
         .filter(roxmltree::Node::is_element)
@@ -3444,6 +3458,18 @@ fn parse_part_attributes_document(
             continue;
         }
         let Some((owner, title, value, value_type, pdm_based, version)) = (|| {
+            let pdm_based = match node.attribute("pdmBased") {
+                Some("true") => Some(true),
+                Some("false") => Some(false),
+                Some(_) => return None,
+                None if assumed_version => None,
+                None => return None,
+            };
+            let version = match node.attribute("version") {
+                Some(raw) => Some(raw.parse::<u32>().ok()?),
+                None if assumed_version => None,
+                None => return None,
+            };
             Some((
                 node.attribute("owner")?,
                 node.attribute("utf8title")
@@ -3451,12 +3477,8 @@ fn parse_part_attributes_document(
                 node.attribute("utf8value")
                     .or_else(|| node.attribute("value"))?,
                 node.attribute("type")?,
-                match node.attribute("pdmBased")? {
-                    "true" => true,
-                    "false" => false,
-                    _ => return None,
-                },
-                node.attribute("version")?.parse::<u32>().ok()?,
+                pdm_based,
+                version,
             ))
         })() else {
             skipped.push(format!(
@@ -3464,6 +3486,8 @@ fn parse_part_attributes_document(
             ));
             continue;
         };
+        assumed_pdm_based |= pdm_based.is_none();
+        assumed_attr_version |= version.is_none();
         let raw_start = stream.document.source_range(node.range()).start;
         let orig_start = match offset_shift {
             Some((insert_at, len)) if raw_start >= insert_at + len => raw_start - len,
@@ -3495,6 +3519,12 @@ fn parse_part_attributes_document(
         }
         if assumed_xsi {
             assumptions.push("undeclared xsi namespace prefix (read as XML Schema instance)");
+        }
+        if assumed_pdm_based {
+            assumptions.push("missing Attribute pdmBased");
+        }
+        if assumed_attr_version {
+            assumptions.push("missing Attribute version");
         }
     }
     Ok(Ok(PartAttributesParsed {

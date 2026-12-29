@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed `THRU_CURVE` branch group serialization.
 
-use super::super::borrowed_wires::{serialize_references, ReferenceView};
+use super::super::borrowed_wires::ReferenceView;
 use super::FeatureThruCurveConstructionBranchGroup;
 use crate::om::thru_curve_branches::ThruCurveBranch;
 use crate::om::thru_curve_state::ThruCurveBranchItems;
@@ -34,26 +34,6 @@ impl Serialize for StateLaneView<'_> {
     }
 }
 
-struct MembersView<'a> {
-    branch: &'a ThruCurveBranch<Option<String>>,
-    offset: u64,
-}
-
-impl Serialize for MembersView<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let members = self.branch.members.as_slice();
-        serialize_references(
-            serializer,
-            members.len(),
-            members.iter().zip(self.branch.member_positions()).map(
-                |((token, data_block), position)| {
-                    (token, data_block.as_deref(), self.offset + position)
-                },
-            ),
-        )
-    }
-}
-
 struct BranchView<'a> {
     ordinal: u32,
     branch: &'a ThruCurveBranch<Option<String>>,
@@ -69,9 +49,13 @@ impl Serialize for BranchView<'_> {
         wire.serialize_entry("state_lane", &StateLaneView(&self.branch.members))?;
         wire.serialize_entry(
             "members",
-            &MembersView {
-                branch: self.branch,
-                offset: self.offset,
+            &super::super::borrowed_wires::ReferenceMembersView {
+                members: self.branch.members.as_slice(),
+                offsets: || {
+                    self.branch
+                        .member_positions()
+                        .map(|position| self.offset + position)
+                },
             },
         )?;
         wire.serialize_entry(
@@ -113,8 +97,11 @@ impl Serialize for BranchesView<'_> {
 impl Serialize for FeatureThruCurveConstructionBranchGroup {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        super::super::borrowed_wires::serialize_feature_header(
+            &mut wire,
+            &self.id,
+            &self.operation_label,
+        )?;
         wire.serialize_entry("declared_count", &self.frame.branches().declared_count())?;
         wire.serialize_entry("branches", &BranchesView(self))?;
         wire.serialize_entry("terminator", &self.frame.terminator())?;

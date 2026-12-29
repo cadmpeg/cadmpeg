@@ -448,3 +448,13 @@ fn a_hole_of_type_version_6_reads_its_extent_after_a_nonzero_word() {
     );
     assert_eq!(super::hole_extent(&bytes, &scope, Some(8)), None);
 }
+
+#[test]
+fn a_hole_accepts_a_lowercase_point_direction_type_guid() {
+    let (bytes, scope, _, _) = hole_point_stream_version(4);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let mut types = StreamTypes::default();
+    let lower = POINT_DIRECTION_TYPE_GUID.to_ascii_lowercase();
+    types.insert(55, (lower.as_str(), 4));
+    assert!(exact_hole_construction(&bytes, &records, &scope, &types).is_some());
+}

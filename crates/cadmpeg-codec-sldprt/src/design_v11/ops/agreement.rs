@@ -109,7 +109,7 @@ pub(super) fn holds<S: SketchSpace>(
 /// The geometry of a sketch entity: a point, or a curve with the parameters of its ends. A line and
 /// a circle run on past their ends.
 #[derive(Debug, Clone)]
-pub(super) struct Track {
+pub(in crate::design_v11) struct Track {
     form: Form,
     ends: Option<[f64; 2]>,
 }
@@ -239,7 +239,7 @@ impl Track {
         })
     }
 
-    fn of_planar(curve: &PlanarCurve) -> Option<Self> {
+    pub(in crate::design_v11) fn of_planar(curve: &PlanarCurve) -> Option<Self> {
         let flat = |point: &FinitePoint2| {
             let point = point.get();
             [point.u, point.v, 0.0]
@@ -340,7 +340,7 @@ impl Track {
     }
 
     /// The curve without the ends of its arc. A spline has none past its ends.
-    fn whole(&self) -> Self {
+    pub(in crate::design_v11) fn whole(&self) -> Self {
         let closed = matches!(self.form, Form::Ellipse { .. });
         Self {
             form: self.form.clone(),
@@ -350,7 +350,7 @@ impl Track {
 
     /// The parameter of the place of the curve that is nearest to `point`. A line and a circle run
     /// on past their ends; an ellipse and a spline do not.
-    fn nearest(&self, point: Vector) -> Option<f64> {
+    pub(in crate::design_v11) fn nearest(&self, point: Vector) -> Option<f64> {
         match &self.form {
             Form::Point(_) => None,
             Form::Line { through, along } => Some(dot(combine(point, -1.0, *through), *along)),
@@ -397,6 +397,44 @@ impl Track {
             let past = on(self, &other.whole()) || on(other, &self.whole());
             past.then_some(Reach::Past)
         }
+    }
+
+    /// The least and the greatest coordinate along `direction` between the parameters `ends`.
+    pub(in crate::design_v11) fn extent(
+        &self,
+        ends: [f64; 2],
+        direction: Vector,
+    ) -> Option<[f64; 2]> {
+        let along = |parameter: f64| Some(dot(self.place(parameter)?, direction));
+        let turns = match &self.form {
+            Form::Point(_) => return None,
+            Form::Line { .. } => Vec::new(),
+            Form::Ellipse { axes, .. } => {
+                let [x, y] = axes.map(|axis| dot(axis, direction));
+                let peak = y.atan2(x);
+                let held = |angle: &f64| (angle - ends[0]).rem_euclid(TAU) <= ends[1] - ends[0];
+                [peak, peak + PI].into_iter().filter(held).collect()
+            }
+            Form::Spline(_) => extrema(along, ends)?,
+        };
+        let values = turns.into_iter().chain(ends).map(along);
+        let values = values.collect::<Option<Vec<_>>>()?.into_iter();
+        let pairs = values.map(|value| [value, value]);
+        pairs.reduce(|[low, high], [a, b]| [low.min(a), high.max(b)])
+    }
+
+    /// The parameters of a piece of the curve from `start` to `end`. Where a closed spline meets
+    /// itself, a piece starts at the low end of the domain and ends at the high end.
+    pub(in crate::design_v11) fn piece(&self, [start, end]: [Vector; 2]) -> Option<[f64; 2]> {
+        let [low, high] = self.domain()?;
+        let gap = Tolerances::default().linear.get();
+        let at = |point: Vector, bound: f64| {
+            if apart(self.place(bound)?, point) <= gap {
+                return Some(bound);
+            }
+            self.nearest(point)
+        };
+        Some([at(start, low)?, at(end, high)?])
     }
 
     fn place(&self, parameter: f64) -> Option<Vector> {
@@ -556,6 +594,26 @@ mod tests {
             assert_eq!(spline.touches(&other, false), touching, "{other:?}");
             assert_eq!(other.touches(&spline, false), touching, "{other:?}");
         }
+    }
+
+    #[test]
+    fn an_extent_holds_the_turns_between_the_ends() {
+        let near = |[a, b]: [f64; 2], [c, d]: [f64; 2]| {
+            assert!((a - c).abs() < 1e-9 && (b - d).abs() < 1e-9, "{a} {b}");
+        };
+        let round = Track::ellipse([1.0, 0.0, 0.0], [[4.0, 0.0, 0.0], [0.0, 2.0, 0.0]], None);
+        let level = [1.0, 0.0, 0.0];
+        near(round.extent([0.0, TAU], level).unwrap(), [-3.0, 5.0]);
+        near(round.extent([QUARTER, PI], level).unwrap(), [-3.0, 1.0]);
+        let upright = [0.0, 1.0, 0.0];
+        near(round.extent([0.0, PI], upright).unwrap(), [0.0, 2.0]);
+        let bent = parabola();
+        // 10 t^2 - 10 t has its least value, -2.5, at t = 1 / 2.
+        let slope = [-0.5, 1.0, 0.0];
+        near(bent.extent([0.0, 1.0], slope).unwrap(), [-2.5, 0.0]);
+        near(bent.extent([0.0, 0.25], slope).unwrap(), [-1.875, 0.0]);
+        let ends = [[5.0, 0.625, 0.0], [20.0, 10.0, 0.0]];
+        near(bent.piece(ends).unwrap(), [0.25, 1.0]);
     }
 
     #[test]

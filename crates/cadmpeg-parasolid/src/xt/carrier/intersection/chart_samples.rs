@@ -223,8 +223,7 @@ pub(super) fn distance_past(beside: Point3, end: Point3, limit: Point3) -> f64 {
     }
 }
 
-/// Serialized value used by both missing-parameter error slots.
-pub const MISSING_PARAMETER: f64 = -31_415_800_000_000.0;
+use crate::records::fields::is_null_real;
 
 /// Checked finite chart preamble with a nonzero scale and a non-negative or
 /// null chordal error.
@@ -249,12 +248,12 @@ impl ChartPreamble {
     ) -> Result<Self, &'static str> {
         let base_parameter =
             FiniteReal::new(base_parameter).ok_or("base_parameter: must be finite")?;
-        let base_scale = if base_scale == MISSING_PARAMETER {
+        let base_scale = if is_null_real(base_scale) {
             return Err("base_scale: must not be the null real sentinel");
         } else {
             NonZeroReal::new(base_scale).ok_or("base_scale: must be finite and nonzero")?
         };
-        let chordal_error = if chordal_error == MISSING_PARAMETER {
+        let chordal_error = if is_null_real(chordal_error) {
             None
         } else {
             Some(
@@ -486,7 +485,8 @@ impl SourceChartData {
 }
 #[cfg(test)]
 mod tests {
-    use super::{ChartPreamble, SourceChartData, MISSING_PARAMETER};
+    use super::{ChartPreamble, SourceChartData};
+    use crate::records::fields::NULL_REAL;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::NonNegativeReal;
 
@@ -520,20 +520,14 @@ mod tests {
     /// The null real in the chordal-error slot states no chordal error.
     #[test]
     fn a_null_chordal_error_states_no_fit_tolerance() {
-        let preamble = ChartPreamble::new(0.0, 1.0, MISSING_PARAMETER, 0.0).unwrap();
+        let preamble = ChartPreamble::new(0.0, 1.0, NULL_REAL, 0.0).unwrap();
         assert_eq!(preamble.chordal_error(), None);
         assert_eq!(preamble.fit_tolerance(), Ok(None));
     }
 
     #[test]
     fn chart_preamble_rejects_null_and_zero_or_non_finite_base_scale() {
-        for scale in [
-            MISSING_PARAMETER,
-            0.0,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ] {
+        for scale in [NULL_REAL, 0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let err = ChartPreamble::new(0.0, scale, 0.01, 0.0).unwrap_err();
             assert!(err.contains("base_scale"), "{scale}: {err}");
         }
@@ -596,7 +590,7 @@ mod tests {
         assert!(SourceChartData::ext11(
             points.clone(),
             vec![1.0, 2.0],
-            [Some([[MISSING_PARAMETER; 2]; 2].to_vec()), None]
+            [Some([[NULL_REAL; 2]; 2].to_vec()), None]
         )
         .unwrap_err()
         .contains("ext_support_uv"));

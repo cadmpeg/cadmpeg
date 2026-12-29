@@ -107,9 +107,13 @@ struct DimensionFields<'a> {
     duplicate: bool,
     invalid: bool,
     offset: Option<usize>,
+    text: Option<&'a [u8]>,
+    text_offset: Option<usize>,
 }
 
 struct ProjectedDimension {
+    section: String,
+    text: Option<(String, usize)>,
     owner: u32,
     owner_type: u32,
     offset: usize,
@@ -246,7 +250,8 @@ pub(super) fn transfer(
         }
         let assumed_form = !form_selected && dimension_tolerance.is_some() && reads_limits(&fields);
         partial |= unresolved_tolerance;
-        let definition = match admit(&dimension_kind, nominal, dimension_tolerance, fields.mode) {
+        let mut definition = match admit(&dimension_kind, nominal, dimension_tolerance, fields.mode)
+        {
             Ok(definition) => {
                 if assumed_form {
                     match form {
@@ -265,6 +270,19 @@ pub(super) fn transfer(
                 definition
             }
         };
+        if let Some(text) = fields.text {
+            if let Some(text) = std::str::from_utf8(text).ok().and_then(NonBlankString::new) {
+                definition.native_options.insert(
+                    cadmpeg_ir::codec_name!("creo:dim_text"),
+                    NativeOption::Text(Dimension::Literal(text)),
+                );
+            } else if !text.is_empty() {
+                losses.push(CreoLossCode::PmiRecordUnresolved.note(format!(
+                    "Dimension {}:{} has unread display text.",
+                    element.owner_type, element.owner
+                )));
+            }
+        }
         if quantity == PmiQuantity::Length {
             length_dimensions += 1;
         }
@@ -293,6 +311,12 @@ pub(super) fn transfer(
             assumed_length_kinds.push(record.clone());
         }
         projected.push(ProjectedDimension {
+            section: section.to_owned(),
+            text: fields
+                .text
+                .and_then(|text| std::str::from_utf8(text).ok())
+                .zip(fields.text_offset)
+                .map(|(text, offset)| (text.to_owned(), offset)),
             owner: element.owner,
             owner_type: element.owner_type,
             offset,
@@ -329,6 +353,7 @@ pub(super) fn transfer(
             .clone_from(&dimension.definition.source_settings);
         ir.model.pmi.push(annotation);
     }
+    push_callouts(ctx, &projected, index, ir, annotations, losses)?;
 
     losses.extend(CreoLossCode::PmiRecordUnresolved.notes_naming(
         "Transferred dimensions have an invalid attribute value or an unresolved tolerance mode",
@@ -428,10 +453,69 @@ pub(super) fn transfer(
     Ok(ownerless)
 }
 
+fn push_callouts(
+    ctx: &DecodeContext<'_>,
+    projected: &[ProjectedDimension],
+    index: &AnnotationIndex<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let slots = super::references::DimensionSlots::new(index.elements, &ir.model.pmi);
+    for dimension in projected {
+        let Some((text, offset)) = &dimension.text else {
+            continue;
+        };
+        let own = PmiId::try_from(super::pmi_record(format_args!(
+            "{}:{}",
+            dimension.owner_type, dimension.owner
+        )))
+        .map_err(|_| CodecError::malformed("invalid Creo callout owner"))?;
+        let mut semantics = vec![own.clone()];
+        let mut unread = false;
+        let cut = text.len() >= super::references::ATTRIBUTE_TEXT_LIMIT
+            || text.rfind('{') > text.rfind('}');
+        for slot in super::references::dimension_references(text, cut) {
+            match slots.at(&dimension.section, slot) {
+                Some(id) if !semantics.contains(id) => semantics.push(id.clone()),
+                Some(_) => {}
+                None => unread = true,
+            }
+        }
+        if unread {
+            losses.push(CreoLossCode::PmiAssociationsUnresolved.note(format!(
+                "Dimension {} has an unresolved displayed dimension reference.",
+                own.as_str()
+            )));
+        }
+        if semantics.len() == 1 {
+            continue;
+        }
+        let id = PmiId::try_from(format!("{}:callout", own.as_str()))
+            .map_err(|_| CodecError::malformed("invalid Creo dimension callout"))?;
+        ctx.charge_entities(1, "Creo dimension callout")?;
+        super::super::native::annotate(
+            annotations,
+            &id,
+            "NeuPrtSld",
+            cadmpeg_core::decode::u64_from_index(*offset),
+            "dimension callout",
+            Exactness::Derived,
+        )?;
+        ir.model.pmi.push(PmiAnnotation::new(
+            id,
+            dimension.targets.iter().cloned().map(Into::into).collect(),
+            PmiDefinition::Presentation(cadmpeg_ir::pmi::Presentation::new(None, None, semantics)),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn dimension_field(name: &[u8]) -> bool {
     matches!(
         name,
         b"PTC_DIM_TYPE"
+            | b"PTC_DIM_TEXT"
             | b"PTC_DIM_NOMINAL_VAL"
             | b"PTC_TOLERANCE_MODE"
             | b"PTC_DIM_TOL_VALUE"
@@ -454,6 +538,10 @@ fn add_attribute<'a>(fields: &mut DimensionFields<'a>, attribute: &Attribute<'a>
         }
         (b"PTC_DIM_ANGULARDIM_UNIT", Value::Text(value)) => {
             fields.duplicate |= retain_first_text(&mut fields.angular_unit, value);
+        }
+        (b"PTC_DIM_TEXT", Value::Text(value)) => {
+            fields.duplicate |= retain_first_text(&mut fields.text, value);
+            fields.text_offset.get_or_insert(attribute.offset);
         }
         (b"PTC_DIM_NOMINAL_VAL", Value::Real(Some(value))) => {
             fields.duplicate |= retain_first_real(&mut fields.nominal, value);
@@ -1326,5 +1414,89 @@ mod tests {
         );
         assert_eq!(pmi.len(), 1);
         assert_eq!(charged(&losses, CreoLossCode::PmiRecordUnresolved), 1);
+    }
+
+    #[test]
+    fn display_references_form_a_callout_only_for_distinct_transferred_dimensions() {
+        for (text, callout) in [
+            ("{0:@D}{1:&ad5}", true),
+            ("DEPTH &ad5", true),
+            ("{0:@D}{1:&ad6}", false),
+            ("{0:@D}{1:&ad4}", false),
+            ("{0:@D}{1:&ad5", false),
+        ] {
+            let attribute = |name, value, owner, offset| {
+                Some(Attribute {
+                    name,
+                    value,
+                    owner: Some(owner),
+                    owner_type: Some(219),
+                    unit: b"",
+                    offset,
+                    end: offset + 1,
+                })
+            };
+            let attributes = [
+                attribute(b"PTC_DIM_TYPE", Value::Text(b"Diameter"), 7, 10),
+                attribute(b"PTC_DIM_TEXT", Value::Text(text.as_bytes()), 7, 20),
+                attribute(b"PTC_DIM_TYPE", Value::Text(b"Linear"), 8, 30),
+            ];
+            let element = |owner, slot| {
+                Some(Element {
+                    owner,
+                    owner_type: 219,
+                    annotation: Some(slot),
+                    annotation_type: Some(8),
+                })
+            };
+            let elements = [("BasFullData", vec![element(7, 4), element(8, 5)])];
+            let mut ir = CadIr::empty();
+            crate::decode::with_service_context(|ctx| {
+                transfer(
+                    ctx,
+                    &attributes,
+                    &AnnotationIndex {
+                        elements: &elements,
+                        dimension_targets: &BTreeMap::new(),
+                    },
+                    &DimensionSource {
+                        length_scale_mm: Some(1.0),
+                        length_unit_conflict: None,
+                        release_major: None,
+                    },
+                    &mut ir,
+                    &mut AnnotationBuilder::new(),
+                    &mut Vec::new(),
+                )
+            })
+            .expect("dimensions");
+            assert_eq!(ir.model.pmi.len(), if callout { 3 } else { 2 }, "{text}");
+            let own = ir
+                .model
+                .pmi
+                .iter()
+                .find(|item| item.id.as_str() == "creo:annotation:pmi#219:7")
+                .expect("diameter");
+            assert!(own.native_options.contains_key("creo:dim_text"));
+            if callout {
+                let presentation = ir
+                    .model
+                    .pmi
+                    .iter()
+                    .find_map(|item| match &item.definition {
+                        PmiDefinition::Presentation(shown) => Some(shown),
+                        _ => None,
+                    })
+                    .expect("callout");
+                assert_eq!(
+                    presentation
+                        .semantics
+                        .iter()
+                        .map(cadmpeg_ir::ids::PmiId::as_str)
+                        .collect::<Vec<_>>(),
+                    ["creo:annotation:pmi#219:7", "creo:annotation:pmi#219:8"]
+                );
+            }
+        }
     }
 }
