@@ -730,6 +730,7 @@ pub(super) fn emit_geometry_arenas(
         &feature_section_transforms,
     )?;
     let feature_placement_instructions = feature_placement_instruction_records(scan);
+    push_unread_placement_instruction_losses(&feature_placement_instructions, &mut losses);
     store_arena(
         ctx,
         token,
@@ -1117,4 +1118,48 @@ pub(super) fn emit_geometry_arenas(
         store_arena(ctx, token, ir, CreoArena::Configuration, &[family_table])?;
     }
     Ok(losses)
+}
+
+fn push_unread_placement_instruction_losses(
+    records: &[super::super::records::CreoFeaturePlacementInstructionRecord<'_>],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let unread: Vec<String> = records
+        .iter()
+        .filter(|record| record.offset_unread)
+        .map(|record| record.id.clone())
+        .collect();
+    losses.extend(
+        crate::loss::CreoLossCode::FeatureConstructionIncomplete.notes_naming(
+            "Feature placement instructions whose scalar offset could not be decoded",
+            &unread,
+        ),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::push_unread_placement_instruction_losses;
+    use crate::decode::records::placement_instruction_test_record;
+
+    #[test]
+    fn unread_placement_instruction_offset_charges_feature_construction_incomplete() {
+        let records = [
+            placement_instruction_test_record("creo:featdefs:placement_instruction#42:0", true),
+            placement_instruction_test_record("creo:featdefs:placement_instruction#42:16", false),
+        ];
+        let mut losses = Vec::new();
+        push_unread_placement_instruction_losses(&records, &mut losses);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::FeatureConstructionIncomplete.kind()
+        );
+        assert!(losses[0]
+            .message
+            .contains("creo:featdefs:placement_instruction#42:0"));
+        assert!(!losses[0]
+            .message
+            .contains("creo:featdefs:placement_instruction#42:16"));
+    }
 }

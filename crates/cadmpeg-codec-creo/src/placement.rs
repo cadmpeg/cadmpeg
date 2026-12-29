@@ -985,6 +985,7 @@ fn zero_offset_standard_section_plane_equation(
         .then_some(())?;
     (instruction.kind == 20_127
         && instruction.zero_offset
+        && !instruction.offset_unread
         && instruction.dimension_id.is_none()
         && instruction.reference_id.is_none()
         && instruction.geometry1_id == Some(reference_id)

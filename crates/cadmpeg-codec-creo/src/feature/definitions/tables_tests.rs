@@ -154,7 +154,9 @@ fn equation_table_keeps_prior_rows_when_f8_count_is_truncated() {
 fn depdb_definitions_sorts_gsec2d_starts_before_claiming_s2d_markers() {
     let mut payload = b"gsec2d_ptr\0\xe0\x00name\0S2D5\0\xe3".to_vec();
     let feat_defs = payload.len();
-    payload.extend_from_slice(b"feat_defs_9\0\xe0\x01feat_id\0\x09\xe3S2D5\0\xe3");
+    payload.extend_from_slice(
+        b"feat_defs_9\0\xe0\x01feat_id\0\x09\xe0\x00ref_model_info\0\xe3S2D5\0\xe3",
+    );
     let second_marker = payload
         .iter()
         .rposition(|&b| b == b'S')
@@ -201,6 +203,7 @@ fn placement_instructions_keeps_nonzero_scalar_offset_row() {
     assert!(rows[0].zero_offset);
     assert!(!rows[1].zero_offset);
     assert!(!rows[2].zero_offset);
+    assert!(rows[2].offset_unread);
     assert_eq!(rows[2].dimension_id, None);
     assert_eq!(rows[2].geometry1_id, None);
 }

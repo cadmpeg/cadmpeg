@@ -820,11 +820,13 @@ pub(super) struct CreoFeatureSectionTransformRecord<'a> {
 
 #[derive(Serialize)]
 pub(super) struct CreoFeaturePlacementInstructionRecord<'a> {
-    id: String,
+    pub(super) id: String,
     definition_id: u32,
     owner_feature_id: Option<u32>,
     instruction_type: u32,
     zero_offset: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) offset_unread: bool,
     dimension_id: Option<u32>,
     reference_id: Option<u32>,
     geometry1_id: Option<u32>,
@@ -1579,6 +1581,7 @@ pub(super) fn feature_placement_instruction_records<'a>(
                 owner_feature_id: definition.identity.owner_feature_id(),
                 instruction_type: instruction.kind,
                 zero_offset: instruction.zero_offset,
+                offset_unread: instruction.offset_unread,
                 dimension_id: instruction.dimension_id,
                 reference_id: instruction.reference_id,
                 geometry1_id: instruction.geometry1_id,
@@ -1591,6 +1594,29 @@ pub(super) fn feature_placement_instruction_records<'a>(
         }
     }
     records
+}
+
+#[cfg(test)]
+pub(super) fn placement_instruction_test_record(
+    id: &str,
+    offset_unread: bool,
+) -> CreoFeaturePlacementInstructionRecord<'static> {
+    CreoFeaturePlacementInstructionRecord {
+        id: id.to_owned(),
+        definition_id: 42,
+        owner_feature_id: Some(42),
+        instruction_type: 20_127,
+        zero_offset: false,
+        offset_unread,
+        dimension_id: None,
+        reference_id: None,
+        geometry1_id: None,
+        geometry2_id: None,
+        member1: 0,
+        member2: 0,
+        offset: 0,
+        source_section: "test",
+    }
 }
 
 #[derive(Serialize)]

@@ -58,6 +58,7 @@ pub(crate) struct FeatureParameterFrame {
 pub(crate) struct FeaturePlacementInstruction {
     pub(crate) kind: u32,
     pub(crate) zero_offset: bool,
+    pub(crate) offset_unread: bool,
     pub(crate) dimension_id: Option<u32>,
     pub(crate) reference_id: Option<u32>,
     pub(crate) geometry1_id: Option<u32>,
@@ -1905,6 +1906,7 @@ fn placement_instruction_rows(
                 return Some(FeaturePlacementInstruction {
                     kind,
                     zero_offset: false,
+                    offset_unread: true,
                     dimension_id: None,
                     reference_id: None,
                     geometry1_id: None,
@@ -1934,6 +1936,7 @@ fn placement_instruction_rows(
         Some(FeaturePlacementInstruction {
             kind,
             zero_offset,
+            offset_unread: false,
             dimension_id,
             reference_id,
             geometry1_id,
