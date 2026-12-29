@@ -205,7 +205,7 @@ fn edge_endpoint_check_uses_euclidean_distance() {
 
 #[test]
 fn shared_vertex_widening_does_not_expand_later_edge_check() {
-    let build = |rotate: bool| {
+    for rotate in [false, true] {
         let mut ir = right_triangle_sheet();
         let tol = ir.tolerances.linear.get();
         let first_shift = Point3::new(0.9 * tol, 0.9 * tol, 0.9 * tol);
@@ -249,11 +249,6 @@ fn shared_vertex_widening_does_not_expand_later_edge_check() {
             true,
         )
         .expect("model builds");
-        (tol, model)
-    };
-
-    for rotate in [false, true] {
-        let (tol, model) = build(rotate);
         let widened_notes: Vec<_> = model
             .losses
             .iter()
