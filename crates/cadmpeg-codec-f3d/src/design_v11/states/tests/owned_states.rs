@@ -192,6 +192,7 @@ fn projection(outcome: Outcome) -> PreparedScopeProjection {
         projected_ends: 0,
         losses: outcome.losses,
         head_consumed: BTreeMap::new(),
+        head_working: BTreeSet::new(),
         pose_gap: Some(outcome.pose_gap),
         pairs: BTreeMap::new(),
         unbound: BTreeMap::new(),

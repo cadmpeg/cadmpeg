@@ -422,6 +422,7 @@ pub(crate) enum F3dLossCode {
     FeaturePickStateUnstored,
     FeatureBodyTailSlotAssumed,
     FeatureConsumedBodySlotAssumed,
+    FeatureWorkingBodySlotAssumed,
     FeatureBodyDesignLinkAssumed,
     FeatureNativeValueOmitted,
     FeatureExtrudePrologueUnparsed,
@@ -1515,6 +1516,7 @@ impl F3dLossCode {
             Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
             Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
             Self::FeatureConsumedBodySlotAssumed => "feature.consumed-body-slot-assumed",
+            Self::FeatureWorkingBodySlotAssumed => "feature.working-body-slot-assumed",
             Self::FeatureBodyDesignLinkAssumed => "feature.body-design-link-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
@@ -2726,6 +2728,7 @@ impl F3dLossCode {
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureConsumedBodySlotAssumed
+            | Self::FeatureWorkingBodySlotAssumed
             | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
@@ -3535,6 +3538,7 @@ impl F3dLossCode {
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureConsumedBodySlotAssumed
+            | Self::FeatureWorkingBodySlotAssumed
             | Self::FeatureBodyDesignLinkAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
@@ -4590,6 +4594,7 @@ mod tests {
                 "feature.pick-state-unstored",
                 "feature.body-tail-slot-assumed",
                 "feature.consumed-body-slot-assumed",
+                "feature.working-body-slot-assumed",
                 "feature.body-design-link-assumed",
                 "feature.native-value-omitted",
                 "feature.extrude-prologue-unparsed",

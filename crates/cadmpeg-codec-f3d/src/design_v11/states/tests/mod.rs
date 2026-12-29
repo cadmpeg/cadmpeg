@@ -750,6 +750,7 @@ fn run_stopping(
         digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
         head_consumed: &mut head_consumed,
+        head_working: &mut BTreeSet::new(),
         inferred: &mut BTreeSet::new(),
     };
     let mut backend = super::EagerEmit::new(&mut walks, &chain, &mut evaluations);
