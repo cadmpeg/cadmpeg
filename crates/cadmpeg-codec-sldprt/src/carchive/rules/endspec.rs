@@ -106,12 +106,10 @@ const UPTOFACE_PREFIX: [u8; 3] = [0, 0, 1];
 const UPTOFACE_FLAG: [u8; 1] = [1];
 
 fn surface_target_end(r: &Reader<'_>) -> Option<usize> {
-    (r.p..r.p + UPTOFACE_OFFSET_REACH)
-        .find(|&q| {
-            isclass(r, q, super::feature::dimension::DISPLAY).unwrap_or(false)
-                || isclass(r, q, &["moFromEndSpec_c"]).unwrap_or(false)
-        })
-        .filter(|&q| !r.slice(r.p, q - r.p).contains(&0xff))
+    super::feature::next_without_ff(r, r.p, UPTOFACE_OFFSET_REACH, |r, q| {
+        isclass(r, q, super::feature::dimension::DISPLAY).unwrap_or(false)
+            || isclass(r, q, &["moFromEndSpec_c"]).unwrap_or(false)
+    })
 }
 
 /// An extrusion direction's up-to-face block: the face reference, its
@@ -193,9 +191,12 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
             .pf64(reader.p)
             .is_ok_and(|v| v.is_finite() && v != 0.0 && v.abs() < 1.0e3)
         {
-            if let Some(q) = (reader.p + 8..reader.p + UPTOFACE_OFFSET_REACH).find(|&q| {
-                objat(reader, q) && !reader.slice(reader.p + 8, q - reader.p - 8).contains(&0xff)
-            }) {
+            if let Some(q) = super::feature::next_without_ff(
+                reader,
+                reader.p + 8,
+                UPTOFACE_OFFSET_REACH - 8,
+                objat,
+            ) {
                 // An offset (f64) and words without `ff` bytes up to the next object.
                 reader.jump(q)?;
                 return Ok(());
@@ -939,9 +940,7 @@ pub(crate) fn offset_end_block(r: &Reader<'_>) -> Option<usize> {
     if !r.eq(r.p, &OFFSET_END_LEAD) || !r.pf64(values).is_ok_and(f64::is_finite) {
         return None;
     }
-    (values + 8..r.p + OFFSET_END_REACH)
-        .find(|&q| objat(r, q))
-        .filter(|&q| !r.slice(values + 8, q - values - 8).contains(&0xff))
+    super::feature::next_without_ff(r, values + 8, r.p + OFFSET_END_REACH - (values + 8), objat)
 }
 
 const REVOLVE_AXIS_LEAD: usize = 128;

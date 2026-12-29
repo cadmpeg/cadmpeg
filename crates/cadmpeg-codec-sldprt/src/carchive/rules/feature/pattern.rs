@@ -765,13 +765,11 @@ pub(super) fn linear_pattern_reverse(reader: &mut Reader<'_>) -> Res<u32> {
     let at = reader.p;
     if at >= lead
         && at + lead <= reader.len()
-        && reader.zeros(at - flags::ZERO, flags::ZERO)
         && reader.zeros(at, flags::SEPARATOR_VALUE.len())
         && reader.pu16(at + flags::SEPARATOR_VALUE.len())? == 0xffff
     {
         let word = reader.pu32(at - lead)?;
-        let bytes = word.to_le_bytes();
-        if bytes[flags::FIRST] <= 1 && bytes[flags::SECOND] <= 1 {
+        if crate::carchive::reader::pattern_reverse_flags(word.to_le_bytes()).is_some() {
             reader.layout_assumptions.push(format!(
                 "linear pattern: assume the reverse-flags record starts {lead} bytes before the \
                  position its display objects leave"
@@ -831,6 +829,23 @@ mod tests {
             note_body_seeds(&mut reader, &seeds, count, 40);
             assert_eq!(reader.pattern_seeds[0].body_sources, expected);
             assert_eq!(reader.layout_assumptions.is_empty(), expected.is_none());
+        }
+    }
+
+    #[test]
+    fn pattern_reverse_flags_accepts_only_bool_pairs_with_zero_high_bytes() {
+        use crate::carchive::reader::pattern_reverse_flags;
+        for (word, expected) in [
+            ([0, 0, 0, 0], Some([false, false])),
+            ([1, 0, 0, 0], Some([true, false])),
+            ([0, 1, 0, 0], Some([false, true])),
+            ([1, 1, 0, 0], Some([true, true])),
+            ([2, 0, 0, 0], None),
+            ([0, 2, 0, 0], None),
+            ([0, 0, 1, 0], None),
+            ([0, 0, 0, 1], None),
+        ] {
+            assert_eq!(pattern_reverse_flags(word), expected, "{word:?}");
         }
     }
 }

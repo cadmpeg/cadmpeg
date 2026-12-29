@@ -8,11 +8,9 @@ use super::{
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
 use crate::carchive::rules::favhandle::view_block_end;
-use crate::carchive::rules::frame::frame;
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::dimension_handle_end_before_5000 as end_before_5000;
 use crate::layout::display_object_lead as display_lead;
-use crate::layout::reference_dimension_prefix as ref_dim_prefix;
 use crate::layout::spatial_dim_handle_head as spatial_head;
 const DISPLAY_HEAD: usize = 151;
 
@@ -110,45 +108,12 @@ fn spatial_operands(r: &mut Reader<'_>) -> Res<()> {
     }
 }
 
-const REF_DIM_ZEROS: usize = ref_dim_prefix::FRAME_FLAG - ref_dim_prefix::ZEROS;
-
-/// The first `swVersion` with an extra zero byte before the reference dimension frame flag.
-const REF_DIM_EXTRA_ZERO_VERSION: u32 = 19000;
-
-const REF_DIM_END_ZEROS: usize = 9;
-
 /// `moRefDimHandle_c`: the dimension handle's prefix and a `moRefDim2E_c` (two entities) or
 /// `moRefDim1E_c` (one entity) object that the handle opens in place.
 pub(crate) fn refdimhandle(r: &mut Reader<'_>) -> Res<V> {
     dimhandle_prefix(r)?;
     let dimension = r.ptr(Some(&["moRefDim2E_c", "moRefDim1E_c"]))?;
     Ok(V::from(dimension))
-}
-
-pub(crate) fn refdim2e(r: &mut Reader<'_>) -> Res<V> {
-    r.expect_bytes(&2_u32.to_le_bytes(), "reference dimension 2")?;
-    let first = r.u32()?;
-    let second = r.u32()?;
-    let zeros = if ver_or(r, 0) >= REF_DIM_EXTRA_ZERO_VERSION {
-        REF_DIM_ZEROS + 1
-    } else {
-        REF_DIM_ZEROS
-    };
-    r.expect_zeros(zeros, "reference dimension zero")?;
-    let flag = r.byte(r.p)?;
-    let frame = frame(r, "reference dimension frame")?;
-    r.expect_bytes(&[0, 1], "reference dimension flag")?;
-    let direction = f64s(r, 3)?;
-    r.expect_bytes(&[0], "reference dimension direction zero")?;
-    r.expect_bytes(&[1], "reference dimension last flag")?;
-    r.expect_zeros(REF_DIM_END_ZEROS, "reference dimension end zero")?;
-    Ok(V::map([
-        ("a", V::from(first)),
-        ("b", V::from(second)),
-        ("frame_flag", V::from(flag)),
-        ("frame", list(frame)),
-        ("direction", list(direction)),
-    ]))
 }
 
 const DISPLAY_VIEW_REACH: usize = 600;

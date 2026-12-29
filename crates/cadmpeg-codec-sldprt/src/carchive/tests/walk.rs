@@ -411,10 +411,10 @@ fn a_walk_keeps_the_references_to_objects_of_an_earlier_stream() {
 
 #[test]
 fn a_two_plane_mirror_pattern_identity_hop_walks_with_one_own_word() {
-    use crate::classification::{classify_class, NativeClassKind};
+    use crate::classification::{native_object_class, NativeClassKind};
 
     assert_eq!(
-        classify_class("moMirPatternSurfIdRep2_c"),
+        native_object_class("moMirPatternSurfIdRep2_c"),
         NativeClassKind::Auxiliary
     );
     assert!(super::super::rules::rule("moMirPatternSurfIdRep2_c").is_some());

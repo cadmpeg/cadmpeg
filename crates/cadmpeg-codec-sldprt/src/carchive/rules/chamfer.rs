@@ -3,7 +3,8 @@
 use super::super::reader::{bad, Reader, Res, Stop, WalkedChamfer, WalkedEntity, V};
 use super::feature::dimension::{displays, DISPLAY};
 use super::feature::{
-    feature, isclass, lists_lead, objat, object_after_zeros, EF, FILLET_END, PMARK, SUOBLIST,
+    feature, isclass, lists_lead, objat, object_after_zeros, EF, FILLET_END, FILLET_END_LEAD,
+    PMARK, SUOBLIST,
 };
 use crate::layout::chamfer_surface_identity_lead as identity;
 
@@ -223,13 +224,23 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     }
     note_edge_zero_runs(r, edge_at, &runs);
     let word = end(r)?;
-    if let (V::Str(name), Some(Some(WalkedEntity::Edge(edge)))) = (n.get("name"), first) {
-        r.chamfers.push(WalkedChamfer {
-            name: name.clone(),
-            selected,
-            edge,
-            reference: flag.map(|flag| usize::from(flag == 0)),
-        });
+    match (n.get("name"), first) {
+        (V::Str(name), Some(Some(WalkedEntity::Edge(edge)))) => {
+            r.chamfers.push(WalkedChamfer {
+                name: name.clone(),
+                selected,
+                edge,
+                reference: flag.map(|flag| usize::from(flag == 0)),
+            });
+        }
+        (V::Str(name), other) => {
+            r.layout_assumptions.push(format!(
+                "chamfer {name:?}: first edge resolved to {other:?} without full face-id lists; \
+                 dropped walked record ({} selected, reference flag {flag:?})",
+                selected.len()
+            ));
+        }
+        _ => {}
     }
     n.set("word", V::from(word));
     Ok(n)
@@ -266,13 +277,13 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
             return Ok(word);
         }
     }
-    if r.eq(r.p, &[6, 0, 0, 0, 0, 0]) && isclass(r, r.p + CHAMFER_END_HEAD, DISPLAY)? {
+    if r.eq(r.p, &FILLET_END_LEAD) && isclass(r, r.p + CHAMFER_END_HEAD, DISPLAY)? {
         r.skip(CHAMFER_END_HEAD);
         let mut dims = Vec::new();
         displays(r, &mut dims)?;
         return Ok(word);
     }
-    if !r.eq(r.p, &[6, 0, 0, 0, 0, 0]) || !r.zeros(r.p + CHAMFER_END_HEAD, 14) {
+    if !r.eq(r.p, &FILLET_END_LEAD) || !r.zeros(r.p + CHAMFER_END_HEAD, 14) {
         return Err(bad(format!("chamfer end block at +{}", r.p)));
     }
     r.skip(40);

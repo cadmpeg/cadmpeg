@@ -133,6 +133,21 @@ pub(crate) enum V {
     Ptr(Box<Ptr>),
 }
 
+/// Decodes the `(first, second)` reverse flags from a linear pattern's
+/// four-byte flag word (`layout::linear_pattern_reverse_flags`).
+pub(crate) fn pattern_reverse_flags(word: [u8; 4]) -> Option<[bool; 2]> {
+    use crate::layout::linear_pattern_reverse_flags as flags;
+    if word[flags::ZERO..flags::ZERO + flags::ZERO_VALUE.len()] != flags::ZERO_VALUE {
+        return None;
+    }
+    let flag = |offset: usize| match word[offset] {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    Some([flag(flags::FIRST)?, flag(flags::SECOND)?])
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScaleTail {
     pub(crate) name: Option<String>,
@@ -418,8 +433,6 @@ enum PassedIndices {
     Unread,
 }
 
-const HOP_CLASS_SUFFIX: &str = "IdRep_c";
-
 const HOP_IDENTITY_CLASS: &str = "moFR_c";
 
 /// The object pointer that ends an `sgSketch` tail and names the sketch's
@@ -602,6 +615,7 @@ pub(crate) struct WalkedThread {
     pub(crate) name: String,
     pub(crate) size: String,
     pub(crate) profile: String,
+    pub(crate) pitch: Option<f64>,
     pub(crate) axis: [f64; 6],
     pub(crate) start: Option<Vec<Vec<u32>>>,
     pub(crate) end: WalkedThreadEnd,
@@ -2090,28 +2104,18 @@ impl<'b> Reader<'b> {
     /// Give the seed list of the linear pattern being read the reverse flags
     /// of its flag word (sldprt.md §2.3).
     pub(crate) fn note_pattern_reverse(&mut self, word: u32) {
-        use crate::layout::linear_pattern_reverse_flags as flags;
-        let bytes = word.to_le_bytes();
-        let flag = |at: usize| match bytes[at] {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        };
-        let (Some(first), Some(second), Some(&(_, at))) =
-            (flag(flags::FIRST), flag(flags::SECOND), self.open.last())
+        let (Some(flags), Some(&(_, at))) =
+            (pattern_reverse_flags(word.to_le_bytes()), self.open.last())
         else {
             return;
         };
-        if bytes[flags::ZERO..flags::ZERO + flags::ZERO_VALUE.len()] != flags::ZERO_VALUE {
-            return;
-        }
         if let Some(list) = self
             .pattern_seeds
             .iter_mut()
             .rev()
             .find(|list| list.at == at)
         {
-            list.reverse = Some([first, second]);
+            list.reverse = Some(flags);
         }
     }
 
@@ -2297,7 +2301,7 @@ impl<'b> Reader<'b> {
                 next < FIELD_WORD_CEILING
                     || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
                     || (counted
-                        && class.ends_with(HOP_CLASS_SUFFIX)
+                        && super::rules::refs::is_id_rep_class(class)
                         && self
                             .tagged_class_at(at + 2 * TAG_LEN)
                             .is_some_and(|inner| &**inner == HOP_IDENTITY_CLASS))

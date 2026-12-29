@@ -594,17 +594,12 @@ fn block_direction(block: &LineBlock) -> PatternDirection {
 
 /// The reverse flags of the flag word at `word` that u16 `0` follows.
 fn flag_word(payload: &[u8], word: usize) -> Option<[bool; 2]> {
-    let flag = |offset: usize| match payload.get(word.checked_add(offset)?)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    };
-    let fixed = payload.get(word + reverse_flags::ZERO..word + reverse_flags::LEN)?;
-    let (zero, separator) = fixed.split_at(reverse_flags::ZERO_VALUE.len());
-    if zero != reverse_flags::ZERO_VALUE || separator != reverse_flags::SEPARATOR_VALUE {
+    let bytes = payload.get(word..word.checked_add(reverse_flags::LEN)?)?;
+    let sep_at = reverse_flags::ZERO + reverse_flags::ZERO_VALUE.len();
+    if bytes[sep_at..] != reverse_flags::SEPARATOR_VALUE {
         return None;
     }
-    Some([flag(reverse_flags::FIRST)?, flag(reverse_flags::SECOND)?])
+    crate::carchive::reader::pattern_reverse_flags(bytes[..sep_at].try_into().ok()?)
 }
 
 fn reference_head(payload: &[u8], word: usize, block: usize) -> Option<[bool; 2]> {
