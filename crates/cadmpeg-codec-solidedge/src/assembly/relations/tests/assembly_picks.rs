@@ -184,7 +184,7 @@ fn plane_on_assembly_line_uses_placed_plane_and_preserves_operand_order() {
                 let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks else {
                     panic!("expected named axis pick");
                 };
-                let picked = picks.iter().next().unwrap();
+                let picked = &picks.as_slice()[0];
                 assert!(matches!(
                     picked.target,
                     cadmpeg_ir::design::selection::PickTarget::Native { within: None }
@@ -228,7 +228,7 @@ fn plane_on_line_refusals_keep_both_native_operands() {
             (0.0, 0x3000, 0.001, 1, 3, [0.0, 1.0, 0.0], true),
             (0.0, 0x3000, -0.001, 1, 3, [0.0, 1.0, 0.0], true),
             (0.0, 0x3004, 0.0, 1, 3, [0.0, 1.0, 0.0], true),
-            (0.0, 0x3000, 0.0, 0x80000200, 3, [0.0, 1.0, 0.0], true),
+            (0.0, 0x3000, 0.0, 0x8000_0200, 3, [0.0, 1.0, 0.0], true),
             (0.0, 0x3000, 0.0, 1, 14, [0.0, 1.0, 0.0], false),
             (0.0, 0x3000, 0.0, 1, 3, [1.0, 0.0, 0.0], true),
             (0.0, 0x3000, 0.0, 1, 3, [0.0, 2.0, 0.0], false),
@@ -248,7 +248,7 @@ fn plane_on_line_refusals_keep_both_native_operands() {
             assert_eq!(records[0]["operands"][plane_index]["reference"], FIRST);
             assert_eq!(records[0]["offset"], offset * 1000.0);
             assert_eq!(records[0]["flags"], flags);
-            assert_eq!(records[0]["suppressed"], state == 0x80000200);
+            assert_eq!(records[0]["suppressed"], state == 0x8000_0200);
             let line_operand = &records[0]["operands"][1 - plane_index];
             assert_eq!(line_operand["reference"], 0);
             assert_eq!(line_operand["pick"], PICKS[1]);
