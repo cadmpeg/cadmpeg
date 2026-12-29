@@ -255,3 +255,40 @@ fn relation_of(kind: &SectionRelationKind) -> SketchRelation<Planar> {
         statement => panic!("one relation: {statement:#?}"),
     }
 }
+
+#[test]
+fn disagreeing_curve_endpoint_records_a_loss() {
+    let section = section_of(vec![
+        curve(
+            "joint",
+            SectionGeometry::point(Point2::new(0.0, 0.0)).expect("point"),
+            &[1],
+        ),
+        curve(
+            "line",
+            SectionGeometry::line(Point2::new(5e-6, 0.0), Point2::new(10.0, 0.0)).expect("line"),
+            &[1, 2],
+        ),
+    ]);
+    let scan = crate::test_support::empty_container_scan();
+    let owners = Owners::new(&scan, &[], std::slice::from_ref(&section)).expect("owners");
+    let names = Names::new(&scan, std::iter::empty());
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        project(
+            ctx,
+            std::slice::from_ref(&section),
+            &[],
+            &owners,
+            &names,
+            &mut ir,
+            &mut losses,
+        )
+    })
+    .expect("project sketch");
+    assert!(
+        !losses.is_empty(),
+        "expected a loss note when a curve endpoint disagrees with its stored point"
+    );
+}

@@ -304,3 +304,54 @@ fn a_small_circle_with_uneven_stored_ends_is_transferred() {
     .expect("one circle does not stop the decode");
     assert_eq!(ir.geometry.curves.len(), 1);
 }
+
+#[test]
+fn overflowing_display_strip_skips_only_the_strip_with_a_loss() {
+    let scan = inch_strip(vec![[1.0e308, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+    let mut ir = CadIr::empty();
+    let result = crate::decode::with_service_context(|ctx| {
+        transfer_display_tessellations(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+        )
+    });
+    assert!(
+        result.is_ok(),
+        "overflowing display strip must not abort model decode: {result:?}"
+    );
+    assert!(ir.model.tessellations.is_empty());
+}
+
+#[test]
+fn degenerate_reference_circle_records_a_loss() {
+    let mut scan = scan_bytes_ok(crate::test_support::build_prt("refcircle", &[]));
+    let point =
+        |point: [f64; 3]| cadmpeg_ir::scalar::FinitePoint3::new(point.into()).expect("point");
+    scan.references.circles.push(
+        crate::reference::ReferenceCircle::try_new(
+            9,
+            crate::reference::ReferenceCircleCenter::Stored(point([0.0, 0.0, 0.0])),
+            cadmpeg_ir::scalar::PositiveLength::new(1.0e-13).expect("tiny radius"),
+            cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            [point([0.0, 0.0, 0.0]), point([0.0, 0.0, 0.0])],
+            12,
+        )
+        .expect("tiny circle accepted by ReferenceCircle::try_new"),
+    );
+    let built = crate::decode::with_service_context(|ctx| {
+        let token = cadmpeg_ir::codec::Codec::native_token(&crate::CreoCodec);
+        let classification = crate::dialect::classify(&scan)?;
+        super::build_ir(ctx, token, &scan, &classification)
+    })
+    .expect("build_ir");
+    assert!(
+        built
+            .transfer_losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::CreoLossCode::ReferenceRowUnread.kind()),
+        "expected ReferenceRowUnread for degenerate reference circle: {:?}",
+        built.transfer_losses
+    );
+}

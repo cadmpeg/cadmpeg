@@ -303,3 +303,68 @@ fn hole_direction_requires_agreement_of_all_placements() {
         );
     }
 }
+
+#[test]
+fn round_and_chamfer_with_unread_or_native_edges_are_partial() {
+    use crate::decode::operation::{Chamfer, Operand};
+    let round = project(Operation::Round(Round {
+        edges: Operand::Unread,
+        radius: Some(positive(2.0)),
+    }));
+    assert!(round.partial);
+    let chamfer = project(Operation::Chamfer(Chamfer {
+        edges: Operand::Native("creo:allfeatur:edgs#1".to_owned()),
+        distance: Some(positive(2.0)),
+        distance_from_dimension: false,
+    }));
+    assert!(chamfer.partial);
+}
+
+#[test]
+fn hole_direction_tolerates_tiny_normalization_drift() {
+    let placements = vec![
+        HolePlacement::Directed {
+            position: FinitePoint3::ZERO,
+            direction: along([0.0, 0.0, 1.0]),
+        },
+        HolePlacement::Directed {
+            position: FinitePoint3::ZERO,
+            direction: along([1e-15, 0.0, 1.0]),
+        },
+    ];
+    let projected = project(Operation::Hole(Hole {
+        entry: Some(generated(7)),
+        placements,
+        direction_from_axis: false,
+        form: HoleForm::Simple,
+        diameter: Some(positive(5.0)),
+        depth: Some(depth(10.0)),
+        flat_bottom: true,
+    }));
+    let FeatureOperation::Hole(hole) = projected.operation else {
+        panic!("hole");
+    };
+    assert!(
+        hole.direction
+            .as_ref()
+            .and_then(|value| value.resolved)
+            .is_some(),
+        "parallel hole axes differing by 1e-15 should keep their direction"
+    );
+}
+
+#[test]
+fn oblique_extrude_with_known_frame_emits_along_direction() {
+    let projected = project(extrude(
+        [0.0, 1.0, 1.0],
+        ExtrudeExtent::OneSided(depth(4.0)),
+    ));
+    let FeatureOperation::Extrude(extrude) = projected.operation else {
+        panic!("extrude");
+    };
+    assert!(
+        matches!(extrude.direction, Some(ExtrudeDirection::Along { .. })),
+        "expected ExtrudeDirection::Along, got {:?}",
+        extrude.direction
+    );
+}

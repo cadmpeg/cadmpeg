@@ -708,4 +708,78 @@ mod tests {
                 .unwrap_or(0);
         assert_eq!(incomplete_total, 3);
     }
+
+    #[test]
+    fn extrude_without_direction_and_thicken_count_as_incomplete() {
+        use crate::decode::operation::{
+            Effect, Extrude, ExtrudeExtent, Faces, Profile, Thicken, Travel,
+        };
+        let records = [
+            (
+                "creo:model:feature#20",
+                Operation::Extrude(Extrude {
+                    measured_from_section: true,
+                    profile: Profile::Sketch(
+                        cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#1".to_owned())
+                            .expect("sketch id"),
+                    ),
+                    travel: Travel::Unread,
+                    extent: Some(ExtrudeExtent::ThroughAll),
+                    effect: Effect::NewBody,
+                    solid: Some(true),
+                }),
+            ),
+            (
+                "creo:model:feature#21",
+                Operation::Thicken(Thicken {
+                    faces: Faces::Generated {
+                        entities: vec![(
+                            cadmpeg_ir::design::ids::FeatureId::mint(
+                                "creo:model:feature#1".to_owned(),
+                            )
+                            .expect("feature id"),
+                            2,
+                        )],
+                        native: cadmpeg_core::text::NonBlankString::new(
+                            "creo:allfeatur:srf#2".to_owned(),
+                        )
+                        .expect("native"),
+                    },
+                    offset: Some((
+                        cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("offset"),
+                        crate::decode::operation::ThickenSide::Forward,
+                    )),
+                }),
+            ),
+        ]
+        .map(|(id, operation)| {
+            FeatureRecord::new(
+                cadmpeg_ir::design::ids::FeatureId::mint(id).expect("feature id"),
+                operation,
+            )
+        });
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut losses = Vec::new();
+        collect_feature_coverage(
+            &crate::test_support::empty_container_scan(),
+            &records,
+            0,
+            &mut coverage,
+            &mut losses,
+        );
+        assert_eq!(
+            coverage
+                .get(crate::coverage::TRANSFERRED_INCOMPLETE_EXTRUDE_FEATURE_COUNT.as_str())
+                .copied()
+                .unwrap_or(0),
+            1
+        );
+        assert_eq!(
+            coverage
+                .get(crate::coverage::TRANSFERRED_INCOMPLETE_THICKEN_FEATURE_COUNT.as_str())
+                .copied()
+                .unwrap_or(0),
+            1
+        );
+    }
 }

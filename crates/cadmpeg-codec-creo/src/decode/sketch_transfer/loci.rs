@@ -1961,4 +1961,46 @@ mod tests {
         };
         assert!(section_skamp_line_midpoint_sources(&definition, &midpoint).is_none());
     }
+
+    #[test]
+    fn arc_without_zero_orientation_gets_no_directed_locus() {
+        for orientation in [Some(1), None] {
+            let definition = crate::feature::definitions::FeatureDefinition {
+                segments: Some(crate::feature::definitions::FeatureSegmentTable {
+                    declared_count: 1,
+                    has_elided_prototype: false,
+                    entity_ref: None,
+                    rows: vec![crate::feature::segment_rows::SegmentRow::Ordinary(
+                        crate::feature::definitions::FeatureSegment {
+                            kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
+                            directions: [None; 3],
+                            center_id: Some(3),
+                            arc_orientation: orientation,
+                            vertical_horizontal: None,
+                            radius_ref: None,
+                            radius2_ref: None,
+                            external_id: 10,
+                            body: Vec::new(),
+                            offset: 10,
+                        },
+                    )],
+                    offset: 0,
+                }),
+                ..blank_definition(917, None)
+            };
+            let sketch = SketchId::mint("creo:model:sketch#917".to_owned()).expect("sketch id");
+            let item = crate::feature::definitions::FeatureSkampItem {
+                entity_id: 10,
+                sense: 2,
+            };
+            assert!(
+                section_skamp_locus(&definition, &sketch, &item).is_none(),
+                "arc orientation {orientation:?} must not assign a directed locus"
+            );
+            assert!(
+                section_point_locus(&definition, 1).is_none(),
+                "arc orientation {orientation:?} must not assign a directed point locus"
+            );
+        }
+    }
 }

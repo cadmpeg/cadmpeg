@@ -387,4 +387,19 @@ mod tests {
             std::collections::BTreeSet::from([ArenaClass::Model, ArenaClass::Design])
         );
     }
+
+    #[test]
+    fn a_thumbnail_section_without_jpeg_magic_is_retained() {
+        let mut scan = crate::test_support::empty_container_scan();
+        let data = b"THMB_IMG_MAIN\0\0not-a-jpeg-payload".to_vec();
+        scan.framing.sections.push(
+            crate::container::Section::scan("THMB_IMG_MAIN".to_owned(), 0, data.len(), None, &data)
+                .expect("section extent")
+                .section,
+        );
+        scan.framing.data = data.into();
+        let records = preserved(&scan);
+        assert_eq!(records.len(), 1);
+        assert!(records[0].id().as_str().contains("THMB_IMG_MAIN"));
+    }
 }

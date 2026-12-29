@@ -389,3 +389,50 @@ fn finished_body_proves_only_unique_surface_producers_active() {
     ir.geometry.faces.clear();
     assert!(active_features(&ir, &bodies, &timeline, &names).is_empty());
 }
+
+#[test]
+fn parameter_only_model_without_unit_reports_assumed_length_unit() {
+    let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("params", &[]));
+    scan.framing.principal_unit = None;
+    let mut carriers = SourceUnitCarriers::default();
+    carriers.admit_parameter(crate::decode::parameter::test_support::dimension(
+        1,
+        crate::feature::definitions::DimensionValue::Resolved(10.0),
+    ));
+    let (mut ir, definition) = part(&[]);
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        project(ctx, &scan, &carriers, &mut ir, &definition, &mut losses)
+    })
+    .expect("project");
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::CreoLossCode::GeometryLengthUnitAssumed.kind()
+        }),
+        "expected GeometryLengthUnitAssumed for parameter-only model without unit: {losses:?}"
+    );
+}
+
+#[test]
+fn legacy_length_scale_does_not_stamp_length_parameters_as_mm() {
+    let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("legacy", &[]));
+    let scale = cadmpeg_ir::scalar::PositiveReal::new(25.4).expect("scale");
+    scan.framing.principal_unit = Some(PrincipalUnitSystem::LegacyLengthScale(scale));
+    let mut carriers = SourceUnitCarriers::new(Some(scale));
+    carriers.admit_parameter(crate::decode::parameter::test_support::dimension(
+        1,
+        crate::feature::definitions::DimensionValue::Resolved(1.0),
+    ));
+    let (mut ir, definition) = part(&[]);
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        project(ctx, &scan, &carriers, &mut ir, &definition, &mut losses)
+    })
+    .expect("project");
+    let param = &ir.design.parameters[0];
+    let serialized = json::to_string(&param.definition).expect("json");
+    assert!(
+        !serialized.contains("[mm]"),
+        "LegacyLengthScale(25.4) must not silently stamp [mm]: {serialized}"
+    );
+}

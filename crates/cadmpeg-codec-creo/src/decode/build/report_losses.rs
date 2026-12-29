@@ -1253,4 +1253,29 @@ mod tests {
             assert!(container_only.is_empty(), "counter {counter}");
         }
     }
+
+    #[test]
+    fn clean_brep_diagnostics_emit_no_incomplete_note() {
+        let diagnostics = BrepTransferDiagnostics::default();
+        let geometry = cadmpeg_ir::brep::Topology::default();
+        let mut losses = Vec::new();
+        push_brep_transfer_note(&mut losses, &diagnostics, &geometry, 0).expect("note");
+        assert!(
+            !losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::CreoLossCode::BrepTransferIncomplete.kind()),
+            "unexpected BrepTransferIncomplete on clean diagnostics: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn empty_scan_emits_no_structural_layer_losses() {
+        let scan = crate::test_support::empty_container_scan();
+        let mut losses = Vec::new();
+        super::push_structural_layer_notes(&mut losses, &scan);
+        assert!(
+            losses.is_empty(),
+            "unexpected structural layer losses on empty scan: {losses:?}"
+        );
+    }
 }

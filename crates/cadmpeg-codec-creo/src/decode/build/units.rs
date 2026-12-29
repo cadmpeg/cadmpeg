@@ -763,4 +763,28 @@ mod tests {
         .expect("scales");
         assert_eq!(scales, Some([25.4, 1.0]));
     }
+
+    #[test]
+    fn procedural_surface_overflow_returns_malformed() {
+        let mut procedural = cadmpeg_ir::geometry::ProceduralSurface::new(
+            mint::<cadmpeg_ir::ids::ProceduralSurfaceId>("test:model:entity#overflow-proc"),
+            cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
+                cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+                    mint::<cadmpeg_ir::ids::CurveId>("test:model:entity#directrix"),
+                    Some([0.0, 1.0]),
+                    Vector3::new(f64::MAX, 0.0, 0.0),
+                    None,
+                    None,
+                )
+                .expect("extrusion"),
+            ),
+            None,
+        );
+        let error = super::scale_procedural_surface(&mut procedural, positive(25.4))
+            .expect_err("overflow must fail");
+        assert!(
+            matches!(error, CodecError::Malformed(_)),
+            "expected Malformed, got {error:?}"
+        );
+    }
 }
