@@ -26,6 +26,7 @@ use super::direct_face::{
     DesignOffsetFacesOperation, DesignShellOperation, DesignThickenOperation,
 };
 use super::emboss::DesignEmbossConstruction;
+use super::extrude::cap_profile::DesignExtrudeCapProfile;
 use super::extrude::limit_face::{DesignExtrudeLimitFace, DesignExtrudeLimitVertex};
 use super::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 use super::extrude::profile_places::DesignProfilePlaces;
@@ -368,6 +369,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_target_words,
     DesignExtrudeTargetWords,
     "extrude_target_words"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_cap_profile,
+    DesignExtrudeCapProfile,
+    "extrude_cap_profile"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_extrude_opposed_normal,
@@ -2314,6 +2320,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_opposed_normal.is_none()
                 && extrude.extrude_profile_places.is_empty()
                 && extrude.extrude_profile_faces.is_empty()
+                && extrude.extrude_cap_profile.is_none()
         }
     }
 }
@@ -2426,6 +2433,14 @@ pub struct DesignExtrudeScope {
     /// group select, in member order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extrude_profile_faces: Vec<DesignExtrudeLimitFace>,
+    /// The profile that the end faces of the Extrude show, where its selection
+    /// names a Sketch that the design does not hold.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_cap_profile"
+    )]
+    pub extrude_cap_profile: Option<DesignExtrudeCapProfile>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -5053,6 +5068,11 @@ impl DesignParameterScope {
     pub fn extrude_opposed_normal(&self) -> Option<DesignExtrudeOpposedNormal> {
         self.extrude()
             .and_then(|extrude| extrude.extrude_opposed_normal)
+    }
+
+    pub fn extrude_cap_profile(&self) -> Option<&DesignExtrudeCapProfile> {
+        self.extrude()
+            .and_then(|extrude| extrude.extrude_cap_profile.as_ref())
     }
 
     pub fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {
