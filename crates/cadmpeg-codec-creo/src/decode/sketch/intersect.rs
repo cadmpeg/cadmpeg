@@ -930,5 +930,44 @@ mod tests {
             ),
             Some([3.0, 4.0])
         );
+
+        // Migrated from trim_tables.rs: shared point resolves only with unique segments.
+        for ambiguous in [false, true] {
+            let mut segs = vec![
+                segment(FeatureSegmentKind::Line([52, 53]), None, None, 27),
+                segment(FeatureSegmentKind::Line([53, 54]), None, None, 28),
+            ];
+            if ambiguous {
+                segs.push(segment(FeatureSegmentKind::Line([55, 56]), None, None, 27));
+            }
+            let expected = (!ambiguous).then_some([6.25, -3.5]);
+            assert_eq!(
+                solve(
+                    segs,
+                    BTreeMap::from([(53, [6.25, -3.5])]),
+                    vec![],
+                    vec![27, 28],
+                    None,
+                    None,
+                ),
+                expected
+            );
+        }
+
+        // Migrated from featdefs.rs: diagonal segments crossing at (1.0, 1.0).
+        let diag_segs = vec![
+            segment(FeatureSegmentKind::Line([7, 8]), None, None, 42),
+            segment(FeatureSegmentKind::Line([9, 10]), None, None, 43),
+        ];
+        let diag_pts = BTreeMap::from([
+            (7, [0.0, 0.0]),
+            (8, [2.0, 2.0]),
+            (9, [0.0, 2.0]),
+            (10, [2.0, 0.0]),
+        ]);
+        assert_eq!(
+            solve(diag_segs, diag_pts, vec![], vec![42, 43], None, None),
+            Some([1.0, 1.0])
+        );
     }
 }

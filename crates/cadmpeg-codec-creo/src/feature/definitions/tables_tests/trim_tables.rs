@@ -2,8 +2,6 @@
 
 use crate::feature::definitions::order_table;
 use crate::feature::definitions::positional_order_table;
-use crate::feature::definitions::FeatureSegment;
-use crate::feature::definitions::FeatureSegmentKind;
 
 #[test]
 fn segment_table_is_incomplete_when_rows_are_skipped_by_resync() {
@@ -128,57 +126,13 @@ fn order_tables_require_the_null_rg_ref_id_on_each_row() {
 }
 
 #[test]
-fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
+fn named_trim_vertex_table_parses_vertex_id_and_entities() {
     let payload =
         crate::feature::definitions::test_support::named_trim_tables(27, [81, 82], [27, 28]);
-    let segment = |external_id, point_ids| FeatureSegment {
-        kind: FeatureSegmentKind::Line(point_ids),
-        directions: [None; 3],
-        center_id: None,
-        arc_orientation: None,
-        vertical_horizontal: None,
-        radius_ref: None,
-        radius2_ref: None,
-        external_id,
-        body: Vec::new(),
-        offset: 0,
-    };
-    let points = std::collections::BTreeMap::from([(53, [6.25, -3.5])]);
-    for ambiguous in [false, true] {
-        let mut rows = vec![segment(27, [52, 53]), segment(28, [53, 54])];
-        if ambiguous {
-            rows.push(segment(27, [55, 56]));
-        }
-        let segments = crate::feature::definitions::FeatureSegmentTable {
-            declared_count: u32::try_from(rows.len()).expect("fixture count fits"),
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: rows
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        };
-        let table = crate::feature::definitions::trim_vertex_table(&payload, 0, payload.len())
-            .expect("named vertex table");
-        let definition = crate::feature::definitions::FeatureDefinition {
-            segments: Some(segments),
-            trim_vertices: Some(table),
-            ..crate::test_support::blank_definition(1, None)
-        };
-        let resolved = crate::decode::sketch::intersect::resolved_trim_vertex_coordinates(
-            &definition,
-            &points,
-            &std::collections::BTreeMap::new(),
-        );
-        let expected = (!ambiguous).then_some([6.25, -3.5]);
-        assert_eq!(
-            resolved
-                .get(&definition.trim_vertices.as_ref().expect("vt").rows[0].vertex_id)
-                .copied(),
-            expected
-        );
-    }
+    let table = crate::feature::definitions::trim_vertex_table(&payload, 0, payload.len())
+        .expect("named vertex table");
+    assert_eq!(table.rows.len(), 1);
+    assert_eq!(table.rows[0].entities, vec![27, 28]);
 }
 
 #[test]

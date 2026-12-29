@@ -2748,14 +2748,19 @@ pub(super) fn sketch_records<'a>(
         let id = definition_scoped_id(&counts, definition, "creo:featdefs:sketch");
         let source_section = source_section_ref(scan, definition.offset).to_owned();
         let owned_coordinates;
-        let resolved_coordinates =
-            match source_carriers.resolved_section(definition.offset, definition.identity.id()) {
-                Some(section) => &section.coordinates,
-                None => {
-                    owned_coordinates = resolved_section_coordinates(ctx, definition)?;
-                    &owned_coordinates
-                }
-            };
+        let owned_points;
+        let (resolved_coordinates, resolved_points) = match source_carriers
+            .resolved_section(definition.offset, definition.identity.id())
+        {
+            Some(section) => (&section.coordinates, &section.points),
+            None => {
+                owned_coordinates = resolved_section_coordinates(ctx, definition)?;
+                owned_points = super::sketch::coordinates::resolved_section_points_from_coordinates(
+                    &owned_coordinates,
+                );
+                (&owned_coordinates, &owned_points)
+            }
+        };
         let owned_radii;
         let resolved_radii = match source_carriers
             .resolved_section_radii(definition.offset, definition.identity.id())
@@ -2770,7 +2775,7 @@ pub(super) fn sketch_records<'a>(
             section_scalar_values_with_coordinates(definition, resolved_coordinates);
         let trim_vertex_coordinates = super::sketch::intersect::resolved_trim_vertex_coordinates(
             definition,
-            resolved_coordinates,
+            resolved_points,
             resolved_radii,
         );
         let record = CreoSketchRecord {

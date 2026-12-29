@@ -16,7 +16,7 @@ pub(super) mod stated;
 pub(super) mod surfaces;
 
 pub(super) fn feature_brep_identity<I>(
-    namespace: &crate::identity::IdentityNamespace,
+    namespace: &cadmpeg_ir::ids::IdentityNamespace,
     feature_id: u32,
     suffix: impl std::fmt::Display,
 ) -> Result<I, cadmpeg_core::CodecError>
