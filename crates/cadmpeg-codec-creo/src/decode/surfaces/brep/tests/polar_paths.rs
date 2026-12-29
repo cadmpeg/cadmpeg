@@ -72,9 +72,16 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
     // Two perpendicular equal cylinders of radius 1.0 in inches:
     //   face 10: x^2 + y^2 = 1 (axis Z, ref +X -> seam at x = -1, theta = PI)
     //   face 11: y^2 + z^2 = 1 (axis X, ref +Y)
-    // On the z = x crossing ellipse, points with angle in (3*PI/4, 5*PI/4) cross x = -1,
-    // so cylinder_intersection::projected_pcurve returns None (meets_half_turn) and
-    // transfer_native_brep falls back to sampled_chart_pcurve (in file units = inches).
+    // On the z = x crossing ellipse, curve 20 stays on [5*PI/4, 11*PI/8]:
+    //   - neither cylinder crosses its half-turn ray, so cylinder_intersection::carrier
+    //     admits it as paired_cylinder_intersection and projected_pcurve returns Some(PolarNurbs)
+    //     on both faces;
+    //   - on face 10 (and face 11), all radial poles have radial.v < -POLAR_NEGATIVE_RADIAL_LIMIT,
+    //     so stored_path_replaces_polar replaces the polar projection with sampled_chart_pcurve
+    //     (in file units = inches).
+    //   - a periodic-shift duplicate in scan.curves.pcurves makes unique_oriented_native_pcurve
+    //     return None so transfer_native_brep selects sampled_chart_pcurve instead of
+    //     native_endpoint_pcurve.
     let scale = PositiveReal::new(25.4).expect("inch scale");
     let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::new(Some(scale));
     let mut ir = CadIr::empty();
@@ -109,10 +116,10 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
         })
         .expect("admit surface");
     }
-    // Four quarter-arcs closing the z = x crossing ellipse:
-    //   curve 20: [3*PI/4, PI, 5*PI/4] crosses the seam x = -1 (theta = PI), so
-    //     cylinder_intersection::projected_pcurve returns None (meets_half_turn) and
-    //     transfer_native_brep falls back to sampled_chart_pcurve (in inches).
+    // Four arcs closing the z = x crossing ellipse:
+    //   curve 20: [5*PI/4, 21*PI/16, 11*PI/8] lies strictly on the negative radial branch of both
+    //     cylinders without crossing either seam, so paired_cylinder_intersection is proved and
+    //     stored_path_replaces_polar substitutes sampled_chart_pcurve (in inches).
     //   curves 21..=23 close the loop v2 -> v3 -> v4 -> v1 on both cylinders.
     let end_point = |theta: f64| {
         let x = theta.cos();
@@ -123,47 +130,12 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
         let p = end_point(theta);
         [p[2].atan2(p[1]), p[0]]
     };
+    let pi_16 = std::f64::consts::FRAC_PI_8 * 0.5;
     let quarter_arcs: [(u32, [f64; 3], u32, u32); 4] = [
-        (
-            20,
-            [
-                std::f64::consts::FRAC_PI_4 * 3.0,
-                std::f64::consts::PI,
-                std::f64::consts::FRAC_PI_4 * 5.0,
-            ],
-            1,
-            2,
-        ),
-        (
-            21,
-            [
-                std::f64::consts::FRAC_PI_4 * 5.0,
-                std::f64::consts::FRAC_PI_2 * 3.0,
-                std::f64::consts::FRAC_PI_4 * 7.0,
-            ],
-            2,
-            3,
-        ),
-        (
-            22,
-            [
-                std::f64::consts::FRAC_PI_4 * 7.0,
-                std::f64::consts::TAU,
-                std::f64::consts::TAU + std::f64::consts::FRAC_PI_4,
-            ],
-            3,
-            4,
-        ),
-        (
-            23,
-            [
-                std::f64::consts::TAU + std::f64::consts::FRAC_PI_4,
-                std::f64::consts::TAU + std::f64::consts::FRAC_PI_2,
-                std::f64::consts::TAU + std::f64::consts::FRAC_PI_4 * 3.0,
-            ],
-            4,
-            1,
-        ),
+        (20, [20.0 * pi_16, 21.0 * pi_16, 22.0 * pi_16], 1, 2),
+        (21, [22.0 * pi_16, 27.0 * pi_16, 32.0 * pi_16], 2, 3),
+        (22, [32.0 * pi_16, 38.0 * pi_16, 44.0 * pi_16], 3, 4),
+        (23, [44.0 * pi_16, 48.0 * pi_16, 52.0 * pi_16], 4, 1),
     ];
     let target_start_z = end_point(quarter_arcs[0].1[0])[2];
     let mut vertex_half_edges: [Vec<crate::topology::HalfEdgeId>; 4] = Default::default();
@@ -191,10 +163,18 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
                 faces: [NonZeroU32::new(first_face), NonZeroU32::new(second_face)],
                 ..crate::test_support::curve_topology_row(id, 0, [first_face, second_face])
             });
+        let face_0_shift = if id == curve_id {
+            std::f64::consts::TAU
+        } else {
+            0.0
+        };
         scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
             curve_id: id,
             faces: [NonZeroU32::new(first_face), NonZeroU32::new(second_face)],
-            face_0_endpoints: [face_0_uv(arc_angles[0]), face_0_uv(arc_angles[2])],
+            face_0_endpoints: [
+                face_0_uv(arc_angles[0] + face_0_shift),
+                face_0_uv(arc_angles[2] + face_0_shift),
+            ],
             face_1_endpoints: [face_1_uv(arc_angles[0]), face_1_uv(arc_angles[2])],
             offset: 0,
         });
