@@ -55,11 +55,7 @@ fn local(view: &mut View<'_>, types: &StreamTypes<'_>) -> Option<LocalReference>
                 target,
                 inline_type_guid,
             } => {
-                if inline_type_guid.is_some_and(|inline| {
-                    types
-                        .get(target)
-                        .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
-                }) {
+                if !types.admits_inline(target, inline_type_guid) {
                     return None;
                 }
                 Some(u32::try_from(target).ok()?)

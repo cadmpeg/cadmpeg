@@ -28,14 +28,10 @@ pub(super) fn local(
         let reference = take_reference(view.unread(), &mut at)?;
         let (target, inline) = reference.local()?;
         let target = u32::try_from(target).ok()?;
-        if let Some(inline) = inline {
-            if expected.is_some_and(|guid| !guid.eq_ignore_ascii_case(inline))
-                || types
-                    .get(u64::from(target))
-                    .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
-            {
-                return None;
-            }
+        let contradicts =
+            |inline: &str| expected.is_some_and(|guid| !guid.eq_ignore_ascii_case(inline));
+        if inline.is_some_and(contradicts) || !types.admits_inline(u64::from(target), inline) {
+            return None;
         }
         if expected.is_some_and(|expected| {
             types

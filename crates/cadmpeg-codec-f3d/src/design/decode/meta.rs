@@ -77,6 +77,14 @@ impl<'a> StreamTypes<'a> {
         }
     }
 
+    /// Whether a reference to `target` can state `inline`. A target without a
+    /// sole registered type admits every inline type.
+    pub(crate) fn admits_inline(&self, target: u64, inline: Option<&str>) -> bool {
+        inline
+            .zip(self.get(target))
+            .is_none_or(|(inline, (registered, _))| inline.eq_ignore_ascii_case(registered))
+    }
+
     pub(crate) fn keys(&self) -> StreamTypesKeys<'_> {
         match self {
             Self::Owned(map) => StreamTypesKeys::Owned(map.keys()),
