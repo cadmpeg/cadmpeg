@@ -32,6 +32,7 @@ use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{decode, profile_run_document, square, ProfileFrame, Slot};
 
 mod loss_reporting;
+mod name_table;
 
 const EPS_VAL: f64 = 1e-9;
 
@@ -118,6 +119,7 @@ enum NmOwner {
     Group(u32, u32),
     Feature(u32, u32, u32),
     FeatureSub(u32, u32, u32, u32),
+    ProfilePlane(u32, [u32; 8]),
 }
 
 fn nm_payload(entries: &[(u32, &str, NmOwner)]) -> Vec<u8> {
@@ -153,6 +155,12 @@ fn nm_payload(entries: &[(u32, &str, NmOwner)]) -> Vec<u8> {
                 out.extend_from_slice(&a.to_le_bytes());
                 out.extend_from_slice(&b.to_le_bytes());
                 out.extend_from_slice(&z.to_le_bytes());
+                out.push(1);
+            }
+            NmOwner::ProfilePlane(feat, words) => {
+                for word in [5, 1, feat].into_iter().chain(words) {
+                    out.extend_from_slice(&word.to_le_bytes());
+                }
                 out.push(1);
             }
         }

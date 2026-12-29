@@ -193,6 +193,7 @@ pub(crate) enum InventorLossCode {
     FeatureHoleOperandsNative,
     FeatureShellOperandsNative,
     FeatureCombineOperandsNative,
+    FeatureMotionOperandsNative,
     FeatureStitchOperandsNative,
     FeatureSheetMetalStyleVersionUnread,
     FeatureRevolveOperandsNative,
@@ -300,7 +301,10 @@ pub(crate) enum InventorLossCode {
     AssemblyDesignViewUnmatched,
     AssemblyInstanceStateUnlinked,
     AssemblyOccurrenceRecordUnread,
-    AssemblyOccurrenceNameBlockUnattributed,
+    /// A `UFRxDoc` record that stands for a document has an `AmDc` occurrence.
+    AssemblyOccurrenceKindConflict,
+    /// A `UFRxDoc` occurrence names no external reference.
+    AssemblyOccurrenceWithoutReference,
     AssemblyLodTableUnattributed,
     /// The occurrence patterns of a `UFRxDoc` model state stay in the native
     /// records without a component pattern (AS-03).
@@ -635,6 +639,7 @@ impl InventorLossCode {
             Self::FeatureHoleOperandsNative => "feature.hole-operands-native",
             Self::FeatureShellOperandsNative => "feature.shell-operands-native",
             Self::FeatureCombineOperandsNative => "feature.combine-operands-native",
+            Self::FeatureMotionOperandsNative => "feature.motion-operands-native",
             Self::FeatureStitchOperandsNative => "feature.stitch-operands-native",
             Self::FeatureNativeClassUnrecognized => "feature.native-class-unrecognized",
             Self::FeatureFaceDraftOperandsNative => "feature.face-draft-operands-native",
@@ -767,9 +772,8 @@ impl InventorLossCode {
             }
             Self::AssemblyLodTableFormAssumed => "assembly.lod-table-form-assumed",
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
-            Self::AssemblyOccurrenceNameBlockUnattributed => {
-                "assembly.occurrence-name-block-unattributed"
-            }
+            Self::AssemblyOccurrenceKindConflict => "assembly.occurrence-kind-conflict",
+            Self::AssemblyOccurrenceWithoutReference => "assembly.occurrence-without-reference",
             Self::AssemblySuppressionAssumed => "assembly.suppression-assumed",
             Self::AssemblyOccurrenceWithoutBlock => "assembly.occurrence-without-block",
             Self::AssemblyConstraintKindNative => "assembly.constraint-kind-native",
@@ -870,7 +874,6 @@ impl InventorLossCode {
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
             | Self::AssemblyLodTableUnattributed
-            | Self::AssemblyOccurrenceNameBlockUnattributed
             | Self::AssemblyOccurrencePatternStateUnattributed
             | Self::RsePmDcRecordUnread
             | Self::RsePmDcVersionUnread => LossTaxonomy::RecordNotTyped,
@@ -988,6 +991,7 @@ impl InventorLossCode {
             | Self::FeatureHoleOperandsNative
             | Self::FeatureShellOperandsNative
             | Self::FeatureCombineOperandsNative
+            | Self::FeatureMotionOperandsNative
             | Self::FeatureStitchOperandsNative
             | Self::FeatureNativeClassUnrecognized
             | Self::FeatureFaceDraftOperandsNative
@@ -1130,7 +1134,9 @@ impl InventorLossCode {
             | Self::AssemblyVisibilityUnread
             | Self::AssemblyDesignViewUnmatched
             | Self::AssemblyInstanceStateUnlinked
-            | Self::AssemblyOccurrenceWithoutBlock => LossTaxonomy::AssemblyComponentsExternal,
+            | Self::AssemblyOccurrenceWithoutBlock
+            | Self::AssemblyOccurrenceKindConflict
+            | Self::AssemblyOccurrenceWithoutReference => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintPathNative => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintKindNative
             | Self::AssemblyConstraintProjectionNative
@@ -1186,7 +1192,10 @@ impl InventorLossCode {
         count: usize,
         message: impl FnOnce(usize) -> String,
     ) -> Option<LossNote> {
-        (count != 0).then(|| self.note(message(count)))
+        (count != 0).then(|| {
+            self.note(message(count))
+                .with_count(cadmpeg_core::decode::u64_from_index(count))
+        })
     }
 }
 
@@ -1354,6 +1363,7 @@ mod tests {
                 "feature.hole-operands-native",
                 "feature.shell-operands-native",
                 "feature.combine-operands-native",
+                "feature.motion-operands-native",
                 "feature.stitch-operands-native",
                 "feature.sheet-metal-style-version-unread",
                 "feature.revolve-operands-native",
@@ -1453,7 +1463,8 @@ mod tests {
                 "assembly.design-view-unmatched",
                 "assembly.instance-state-unlinked",
                 "assembly.occurrence-record-unread",
-                "assembly.occurrence-name-block-unattributed",
+                "assembly.occurrence-kind-conflict",
+                "assembly.occurrence-without-reference",
                 "assembly.lod-table-unattributed",
                 "assembly.occurrence-pattern-native",
                 "assembly.occurrence-pattern-count-assumed",
