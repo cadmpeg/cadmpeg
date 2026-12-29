@@ -206,21 +206,33 @@ pub(crate) fn project_for(
     Ok(())
 }
 
-pub(crate) fn asset(bytes: &[u8]) -> Result<Asset, CodecError> {
+pub(crate) fn bmp_asset(
+    key: cadmpeg_ir::ids::IdentityKey,
+    name: &str,
+    bytes: Vec<u8>,
+) -> Result<Asset, CodecError> {
     Asset::try_new(
         AssetId::compose(
             &cadmpeg_ir::identity_namespace!("ironcad", "document", "asset"),
-            cadmpeg_ir::identity_key!("preview"),
+            key,
         ),
-        Some("document preview".into()),
+        Some(name.to_owned()),
         Some("image/bmp".into()),
         AssetContent::Embedded {
-            data: AssetData::new(bytes.to_vec())
+            data: AssetData::new(bytes)
                 .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
         },
         None,
     )
     .map_err(CodecError::Malformed)
+}
+
+pub(crate) fn asset(bytes: &[u8]) -> Result<Asset, CodecError> {
+    bmp_asset(
+        cadmpeg_ir::identity_key!("preview"),
+        "document preview",
+        bytes.to_vec(),
+    )
 }
 
 #[cfg(test)]

@@ -10,7 +10,9 @@ use cadmpeg_container::compression::{inflate_zlib_exact_owned, ExactZlibError};
 use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_UTF16};
 use cadmpeg_container::property_set::{
-    DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, SUMMARY_INFORMATION,
+    DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CODE_PAGE, PID_COMMENTS,
+    PID_COMPANY, PID_KEYWORDS, PID_LAST_AUTHOR, PID_REVISION_NUMBER, PID_SUBJECT, PID_THUMBNAIL,
+    PID_TITLE, SUMMARY_INFORMATION,
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, utf16le_lossy, DecodeContext, ExpandSpec, View};
@@ -47,16 +49,6 @@ const MODEL_FIELD_DESCRIPTION: u32 = 2;
 const MODEL_FIELD_MASTER_UNIT: u32 = 19;
 const MODEL_FIELD_SUB_UNIT: u32 = 20;
 
-const PID_TITLE: u32 = 2;
-const PID_SUBJECT: u32 = 3;
-const PID_AUTHOR: u32 = 4;
-const PID_KEYWORDS: u32 = 5;
-const PID_COMMENTS: u32 = 6;
-const PID_LAST_SAVED_BY: u32 = 8;
-const PID_REVISION: u32 = 9;
-const PID_THUMBNAIL: u32 = 17;
-const PID_CREATING_APP: u32 = 18;
-const PID_COMPANY: u32 = 15;
 const CF_BUILTIN_FORMAT: u32 = 0xFFFF_FFFF;
 const CF_DIB: u32 = 8;
 
@@ -598,21 +590,21 @@ fn read_one_property_set(
                         text,
                     );
                 }
-                (true, PID_LAST_SAVED_BY, Value::Text(text)) => {
+                (true, PID_LAST_AUTHOR, Value::Text(text)) => {
                     insert_text(
                         attributes,
                         cadmpeg_core::nonblank_const!("dgn.summary.last_saved_by"),
                         text,
                     );
                 }
-                (true, PID_REVISION, Value::Text(text)) => {
+                (true, PID_REVISION_NUMBER, Value::Text(text)) => {
                     insert_text(
                         attributes,
                         cadmpeg_core::nonblank_const!("dgn.summary.revision"),
                         text,
                     );
                 }
-                (true, PID_CREATING_APP, Value::Text(text)) => {
+                (true, PID_APP_NAME, Value::Text(text)) => {
                     insert_text(
                         attributes,
                         cadmpeg_core::nonblank_const!("dgn.summary.creating_app"),

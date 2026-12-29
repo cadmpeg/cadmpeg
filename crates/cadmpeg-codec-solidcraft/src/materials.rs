@@ -9,10 +9,10 @@ use std::collections::BTreeSet;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::physics::material_data::{MaterialData, MaterialFamily, MaterialProperty};
+use cadmpeg_ir::physics::CUBIC_MM_PER_CUBIC_M;
 use serde_json::{Map, Value};
 
 const MM_PER_M: f64 = 1.0e3;
-const MM3_PER_M3: f64 = 1.0e9;
 
 /// A field name of a card with its neutral name.
 type Field = (&'static str, &'static str);
@@ -180,7 +180,7 @@ fn property(record: &Value) -> Option<MaterialProperty> {
     let (_, neutral, fields, _) = KINDS.iter().find(|(card, ..)| kind == *card)?;
     let mut value = renamed(&data, fields, Toward::Neutral)?;
     if *neutral == "density" {
-        value["density"] = scaled(&value["density"], |density| density / MM3_PER_M3)?;
+        value["density"] = scaled(&value["density"], |density| density / CUBIC_MM_PER_CUBIC_M)?;
     }
     value["kind"] = json!(neutral);
     let mut stated = record.get("conditions").cloned().unwrap_or(json!({}));
@@ -368,7 +368,7 @@ fn card_property(wire: &Value) -> Option<(Value, u32)> {
     let (card, neutral, fields, mut version) =
         *KINDS.iter().find(|(_, neutral, ..)| kind == *neutral)?;
     if neutral == "density" {
-        value["density"] = scaled(&value["density"], |density| density * MM3_PER_M3)?;
+        value["density"] = scaled(&value["density"], |density| density * CUBIC_MM_PER_CUBIC_M)?;
     }
     let mut data = renamed(&value, fields, Toward::Card)?;
     if fields.len() == BEARING.len() && fields[1].0 == BEARING[1].0 {

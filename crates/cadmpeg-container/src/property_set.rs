@@ -35,6 +35,37 @@ pub const PID_CODE_PAGE: u32 = 1;
 /// The property that states the locale of a section.
 pub const PID_LOCALE: u32 = 0x8000_0000;
 
+/// SummaryInformation / DocumentSummaryInformation `Title` or `Category` PID.
+pub const PID_TITLE: u32 = 2;
+/// SummaryInformation `Subject` PID.
+pub const PID_SUBJECT: u32 = 3;
+/// SummaryInformation `Author` PID.
+pub const PID_AUTHOR: u32 = 4;
+/// SummaryInformation `Keywords` PID.
+pub const PID_KEYWORDS: u32 = 5;
+/// SummaryInformation `Comments` PID.
+pub const PID_COMMENTS: u32 = 6;
+/// SummaryInformation `Template` PID.
+pub const PID_TEMPLATE: u32 = 7;
+/// SummaryInformation `LastAuthor` / last-saved-by PID.
+pub const PID_LAST_AUTHOR: u32 = 8;
+/// SummaryInformation `RevisionNumber` PID.
+pub const PID_REVISION_NUMBER: u32 = 9;
+/// SummaryInformation `CreateTime` PID.
+pub const PID_CREATE_TIME: u32 = 12;
+/// SummaryInformation `LastSaveTime` PID.
+pub const PID_LAST_SAVE_TIME: u32 = 13;
+/// SummaryInformation `Thumbnail` PID.
+pub const PID_THUMBNAIL: u32 = 17;
+/// SummaryInformation `AppName` / creating-application PID.
+pub const PID_APP_NAME: u32 = 18;
+/// DocumentSummaryInformation `Category` PID.
+pub const PID_CATEGORY: u32 = 2;
+/// DocumentSummaryInformation `Manager` PID.
+pub const PID_MANAGER: u32 = 14;
+/// DocumentSummaryInformation `Company` PID.
+pub const PID_COMPANY: u32 = 15;
+
 /// Why a part of a property-set stream does not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
