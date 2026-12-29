@@ -1233,19 +1233,19 @@ impl Parser<'_, '_, '_> {
                         record
                             .parameters
                             .iter()
-                            .any(|value| value_contains(value, is_class3_occurrence))
+                            .any(|value| value_contains(value, &is_class3_occurrence))
                     }) || anchors.iter().any(|anchor| {
-                        value_contains(&anchor.value, is_class3_occurrence)
+                        value_contains(&anchor.value, &is_class3_occurrence)
                             || anchor
                                 .tags
                                 .iter()
-                                .any(|tag| value_contains(&tag.value, is_class3_occurrence))
+                                .any(|tag| value_contains(&tag.value, &is_class3_occurrence))
                     }) || records.values().any(|record| {
                         record.partials.iter().any(|partial| {
                             partial
                                 .parameters
                                 .iter()
-                                .any(|value| value_contains(value, is_class3_occurrence))
+                                .any(|value| value_contains(value, &is_class3_occurrence))
                         })
                     })
                 });
@@ -2546,7 +2546,7 @@ fn is_class3_occurrence(value: &Value) -> bool {
     )
 }
 
-fn value_contains(value: &Value, matches: fn(&Value) -> bool) -> bool {
+fn value_contains(value: &Value, matches: &impl Fn(&Value) -> bool) -> bool {
     if matches(value) {
         return true;
     }
@@ -2564,13 +2564,9 @@ fn holds_resource_value(record: &RawRecord) -> bool {
             let name_slot = index == 0
                 && (record.partials.len() == 1 || partial.name == "REPRESENTATION_ITEM")
                 && named_carrier_arities(&partial.name).contains(&partial.parameters.len());
-            !name_slot && value_contains(value, is_resource_value)
+            !name_slot && value_contains(value, &|value| matches!(value, Value::Resource(_)))
         })
     })
-}
-
-fn is_resource_value(value: &Value) -> bool {
-    matches!(value, Value::Resource(_))
 }
 
 #[cfg(test)]

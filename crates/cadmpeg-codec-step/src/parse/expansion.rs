@@ -50,10 +50,6 @@ impl ExpansionBound {
         }
     }
 
-    fn into_message(self) -> String {
-        self.message
-    }
-
     pub(super) fn omitted_anchor(&self) -> Option<&str> {
         self.omitted_anchor.as_deref()
     }
@@ -90,7 +86,7 @@ impl ResolveError {
         match self {
             Self::Bounded(bound) => ParseError::Syntax {
                 offset,
-                message: bound.into_message(),
+                message: bound.message,
             },
             Self::Resource(error) => ParseError::Resource(error),
         }

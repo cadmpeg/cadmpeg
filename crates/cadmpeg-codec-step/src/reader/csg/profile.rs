@@ -5,7 +5,6 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::super::geometry::{prefers_cartesian_trim, trim_selectors, GeometryData};
@@ -129,68 +128,49 @@ const AREA_CHORDS_PER_ARC: u32 = 16;
 
 impl Profile {
     /// Orient even-depth loops counterclockwise about `normal` and odd-depth
-    /// loops (holes) clockwise about it, determined by 2D containment.
-    pub(super) fn oriented(mut self, normal: Vector3) -> Self {
-        let parents = self.nesting(normal);
-        for (index, profile_loop) in self.loops.iter_mut().enumerate() {
-            let outer = nesting_depth(index, &parents).is_multiple_of(2);
-            let counterclockwise = signed_area(profile_loop, normal) > 0.0;
-            if counterclockwise != outer {
-                *profile_loop = reversed_loop(profile_loop);
-            }
-        }
-        self
-    }
-
-    /// Group each outer (even-depth) loop with its direct hole children.
-    pub(super) fn cap_groups(&self, normal: Vector3) -> Vec<Vec<usize>> {
-        let parents = self.nesting(normal);
-        let mut groups = Vec::new();
-        for index in 0..self.loops.len() {
-            if !nesting_depth(index, &parents).is_multiple_of(2) {
-                continue;
-            }
-            let mut group = vec![index];
-            group.extend((0..self.loops.len()).filter(|&child| parents[child] == Some(index)));
-            groups.push(group);
-        }
-        groups
-    }
-
-    fn nesting(&self, normal: Vector3) -> Vec<Option<usize>> {
+    /// loops (holes) clockwise about it, determined by 2D containment, and
+    /// return each outer loop with its direct hole children.
+    pub(super) fn oriented_groups(mut self, normal: Vector3) -> (Self, Vec<Vec<usize>>) {
         let Some(frame) = Frame::about(self.origin, normal) else {
-            return vec![None; self.loops.len()];
+            let groups = (0..self.loops.len()).map(|index| vec![index]).collect();
+            return (self, groups);
         };
         let polygons: Vec<Vec<[f64; 2]>> = self
             .loops
             .iter()
-            .map(|profile_loop| {
-                chord_polygon(profile_loop)
-                    .into_iter()
-                    .map(|point| {
-                        let offset = point.vector_from(frame.origin);
-                        [offset.dot(frame.x), offset.dot(frame.y)]
-                    })
-                    .collect()
-            })
+            .map(|profile_loop| chord_polygon_2d(profile_loop, &frame))
             .collect();
-        let areas: Vec<f64> = self
-            .loops
+        let signed_areas: Vec<f64> = polygons.iter().map(|poly| signed_area_2d(poly)).collect();
+        let areas: Vec<f64> = signed_areas.iter().map(|area| area.abs()).collect();
+        let probes: Vec<[f64; 2]> = polygons
             .iter()
-            .map(|profile_loop| signed_area(profile_loop, normal).abs())
+            .zip(&signed_areas)
+            .map(|(poly, &area)| interior_point(poly, area > 0.0))
             .collect();
-        let centroids: Vec<[f64; 2]> = polygons.iter().map(|poly| centroid(poly)).collect();
-        (0..self.loops.len())
+        let parents: Vec<Option<usize>> = (0..self.loops.len())
             .map(|inner| {
                 (0..self.loops.len())
                     .filter(|&outer| {
                         outer != inner
                             && areas[outer] > areas[inner]
-                            && point_in_polygon(centroids[inner], &polygons[outer])
+                            && point_in_polygon(probes[inner], &polygons[outer])
                     })
                     .min_by(|&left, &right| areas[left].total_cmp(&areas[right]))
             })
-            .collect()
+            .collect();
+        let mut groups = Vec::new();
+        for index in 0..self.loops.len() {
+            let outer = nesting_depth(index, &parents).is_multiple_of(2);
+            if (signed_areas[index] > 0.0) != outer {
+                self.loops[index] = reversed_loop(&self.loops[index]);
+            }
+            if outer {
+                let mut group = vec![index];
+                group.extend((0..self.loops.len()).filter(|&child| parents[child] == Some(index)));
+                groups.push(group);
+            }
+        }
+        (self, groups)
     }
 
     pub(super) fn mapped(
@@ -288,15 +268,18 @@ fn reversed_loop(profile_loop: &[Segment]) -> ProfileLoop {
     profile_loop.iter().rev().map(Segment::reversed).collect()
 }
 
-fn chord_polygon(profile_loop: &[Segment]) -> Vec<Point3> {
+fn chord_polygon_2d(profile_loop: &[Segment], frame: &Frame) -> Vec<[f64; 2]> {
     let mut polygon = Vec::new();
+    let mut push = |point: Point3| {
+        let offset = point.vector_from(frame.origin);
+        polygon.push([offset.dot(frame.x), offset.dot(frame.y)]);
+    };
     for segment in profile_loop {
         match segment {
-            Segment::Line { start, .. } => polygon.push(*start),
+            Segment::Line { start, .. } => push(*start),
             Segment::Arc { .. } => {
                 for step in 0..AREA_CHORDS_PER_ARC {
-                    polygon
-                        .push(segment.point_at(f64::from(step) / f64::from(AREA_CHORDS_PER_ARC)));
+                    push(segment.point_at(f64::from(step) / f64::from(AREA_CHORDS_PER_ARC)));
                 }
             }
         }
@@ -304,14 +287,57 @@ fn chord_polygon(profile_loop: &[Segment]) -> Vec<Point3> {
     polygon
 }
 
-fn centroid(polygon: &[[f64; 2]]) -> [f64; 2] {
-    let Some(count) = f64_from_index(polygon.len()).filter(|&count| count > 0.0) else {
+fn orient_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// Returns a point guaranteed to lie strictly inside a simple closed polygon
+/// using the ear/diagonal-midpoint rule on a lexicographically extreme convex
+/// vertex.
+fn interior_point(polygon: &[[f64; 2]], ccw: bool) -> [f64; 2] {
+    let count = polygon.len();
+    let Some(&fallback) = polygon.first() else {
         return [0.0, 0.0];
     };
-    let (sum_x, sum_y) = polygon
-        .iter()
-        .fold((0.0, 0.0), |(sx, sy), &[x, y]| (sx + x, sy + y));
-    [sum_x / count, sum_y / count]
+    if count < 3 {
+        return fallback;
+    }
+    let sign = if ccw { 1.0 } else { -1.0 };
+    let Some(index) = (0..count)
+        .filter(|&i| {
+            let prev = polygon[(i + count - 1) % count];
+            let next = polygon[(i + 1) % count];
+            sign * orient_2d(prev, polygon[i], next) > 0.0
+        })
+        .min_by(|&left, &right| {
+            polygon[left][0]
+                .total_cmp(&polygon[right][0])
+                .then_with(|| polygon[left][1].total_cmp(&polygon[right][1]))
+        })
+    else {
+        return fallback;
+    };
+    let prev_index = (index + count - 1) % count;
+    let next_index = (index + 1) % count;
+    let (prev, vertex, next) = (polygon[prev_index], polygon[index], polygon[next_index]);
+    let closest = (0..count)
+        .filter(|&j| j != prev_index && j != index && j != next_index)
+        .filter_map(|j| {
+            let point = polygon[j];
+            let dist = sign * orient_2d(next, prev, point);
+            (sign * orient_2d(prev, vertex, point) >= 0.0
+                && sign * orient_2d(vertex, next, point) >= 0.0
+                && dist >= 0.0)
+                .then_some((dist, point))
+        })
+        .max_by(|(left, _), (right, _)| left.total_cmp(right));
+    match closest {
+        Some((_, point)) => [(vertex[0] + point[0]) / 2.0, (vertex[1] + point[1]) / 2.0],
+        None => [
+            (prev[0] + vertex[0] + next[0]) / 3.0,
+            (prev[1] + vertex[1] + next[1]) / 3.0,
+        ],
+    }
 }
 
 fn point_in_polygon([px, py]: [f64; 2], polygon: &[[f64; 2]]) -> bool {
@@ -335,26 +361,19 @@ fn nesting_depth(mut index: usize, parents: &[Option<usize>]) -> usize {
     while let Some(parent) = parents[index] {
         depth += 1;
         index = parent;
-        if depth > parents.len() {
-            break;
-        }
     }
     depth
 }
 
-fn signed_area(profile_loop: &[Segment], normal: Vector3) -> f64 {
-    let polygon = chord_polygon(profile_loop);
-    let Some(&anchor) = polygon.first() else {
-        return 0.0;
-    };
-    let mut sum = Vector3::new(0.0, 0.0, 0.0);
-    for pair in polygon.windows(2) {
-        sum = sum
-            + pair[0]
-                .vector_from(anchor)
-                .cross(pair[1].vector_from(anchor));
-    }
-    sum.dot(normal)
+fn signed_area_2d(polygon: &[[f64; 2]]) -> f64 {
+    let count = polygon.len();
+    (0..count)
+        .map(|index| {
+            let [ax, ay] = polygon[index];
+            let [bx, by] = polygon[(index + 1) % count];
+            ax * by - bx * ay
+        })
+        .sum()
 }
 
 pub(super) const PROFILE_RELATIVE_RESOLUTION: f64 = 1.0e-7;
@@ -822,6 +841,11 @@ fn trimmed_curve(
 mod tests {
     use super::*;
 
+    fn signed_area(profile_loop: &[Segment], normal: Vector3) -> f64 {
+        let frame = Frame::about(Point3::new(0.0, 0.0, 0.0), normal).expect("unit normal");
+        signed_area_2d(&chord_polygon_2d(profile_loop, &frame))
+    }
+
     fn line(start: [f64; 3], end: [f64; 3]) -> Segment {
         Segment::Line {
             start: start.into(),
@@ -839,12 +863,12 @@ mod tests {
         ];
         let normal = Vector3::new(0.0, 0.0, 1.0);
         assert!(signed_area(&clockwise, normal) < 0.0);
-        let profile = Profile {
+        let (profile, _) = Profile {
             origin: Point3::new(0.0, 0.0, 0.0),
             normal,
             loops: vec![clockwise],
         }
-        .oriented(normal);
+        .oriented_groups(normal);
         assert!((signed_area(&profile.loops[0], normal) - 2.0).abs() < 1.0e-12);
     }
 
@@ -876,24 +900,24 @@ mod tests {
             ]
         };
         let normal = Vector3::new(0.0, 0.0, 1.0);
-        let profile = Profile {
+        let (profile, groups) = Profile {
             origin: Point3::new(0.0, 0.0, 0.0),
             normal,
             loops: vec![square(2.0, 4.0), square(0.0, 10.0), square(5.0, 7.0)],
         }
-        .oriented(normal);
-        assert_eq!(profile.cap_groups(normal), vec![vec![1, 0, 2]]);
+        .oriented_groups(normal);
+        assert_eq!(groups, vec![vec![1, 0, 2]]);
         assert!(signed_area(&profile.loops[1], normal) > 0.0);
         assert!(signed_area(&profile.loops[0], normal) < 0.0);
         assert!(signed_area(&profile.loops[2], normal) < 0.0);
 
-        let nested = Profile {
+        let (nested, groups) = Profile {
             origin: Point3::new(0.0, 0.0, 0.0),
             normal,
             loops: vec![square(0.0, 10.0), square(1.0, 9.0), square(3.0, 7.0)],
         }
-        .oriented(normal);
-        assert_eq!(nested.cap_groups(normal), vec![vec![0, 1], vec![2]]);
+        .oriented_groups(normal);
+        assert_eq!(groups, vec![vec![0, 1], vec![2]]);
         assert!(signed_area(&nested.loops[0], normal) > 0.0);
         assert!(signed_area(&nested.loops[1], normal) < 0.0);
         assert!(signed_area(&nested.loops[2], normal) > 0.0);
@@ -922,13 +946,13 @@ mod tests {
             [-1.0, 11.0],
             [-1.0, -1.0],
         ]);
-        let profile = Profile {
+        let (profile, groups) = Profile {
             origin: Point3::new(0.0, 0.0, 0.0),
             normal,
             loops: vec![rect, c_shape],
         }
-        .oriented(normal);
-        assert_eq!(profile.cap_groups(normal), vec![vec![0], vec![1]]);
+        .oriented_groups(normal);
+        assert_eq!(groups, vec![vec![0], vec![1]]);
         assert!(signed_area(&profile.loops[0], normal) > 0.0);
         assert!(signed_area(&profile.loops[1], normal) > 0.0);
     }
@@ -948,26 +972,26 @@ mod tests {
         // Inner square touches outer square at origin (0, 0) and along x=0, y=0.
         let outer = polygon(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]);
         let inner = polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
-        let nested = Profile {
+        let (nested, groups) = Profile {
             origin: Point3::new(0.0, 0.0, 0.0),
             normal,
             loops: vec![outer, inner],
         }
-        .oriented(normal);
-        assert_eq!(nested.cap_groups(normal), vec![vec![0, 1]]);
+        .oriented_groups(normal);
+        assert_eq!(groups, vec![vec![0, 1]]);
         assert!(signed_area(&nested.loops[0], normal) > 0.0);
         assert!(signed_area(&nested.loops[1], normal) < 0.0);
 
         // Disjoint squares sharing edge x=2 (vertex [2, 0] touches both).
         let left = polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
         let right = polygon(&[[2.0, 0.0], [5.0, 0.0], [5.0, 3.0], [2.0, 3.0]]);
-        let disjoint = Profile {
+        let (disjoint, groups) = Profile {
             origin: Point3::new(0.0, 0.0, 0.0),
             normal,
             loops: vec![left, right],
         }
-        .oriented(normal);
-        assert_eq!(disjoint.cap_groups(normal), vec![vec![0], vec![1]]);
+        .oriented_groups(normal);
+        assert_eq!(groups, vec![vec![0], vec![1]]);
         assert!(signed_area(&disjoint.loops[0], normal) > 0.0);
         assert!(signed_area(&disjoint.loops[1], normal) > 0.0);
     }

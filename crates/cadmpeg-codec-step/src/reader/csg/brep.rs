@@ -405,11 +405,21 @@ fn loop_vertices(
         .collect()
 }
 
-fn oriented_rings(edges: &[Vec<usize>], sense: Sense) -> Vec<Vec<(usize, Sense)>> {
-    edges
+fn assign_components(groups: &[Vec<usize>], loop_count: usize) -> Vec<usize> {
+    let mut component_of_loop = vec![0; loop_count];
+    for (group_index, group) in groups.iter().enumerate() {
+        for &loop_index in group {
+            component_of_loop[loop_index] = group_index;
+        }
+    }
+    component_of_loop
+}
+
+fn oriented_rings(edges: &[Vec<usize>], group: &[usize], sense: Sense) -> Vec<Vec<(usize, Sense)>> {
+    group
         .iter()
-        .map(|ring| {
-            let mut oriented: Vec<_> = ring.iter().map(|&edge| (edge, sense)).collect();
+        .map(|&index| {
+            let mut oriented: Vec<_> = edges[index].iter().map(|&edge| (edge, sense)).collect();
             if sense == Sense::Reversed {
                 oriented.reverse();
             }
@@ -430,14 +440,14 @@ pub(super) fn extrude(
     }
     let bottom_normal = profile.normal.scale(-along.signum());
     let (origin, normal) = (profile.origin, profile.normal);
-    let profile = profile
+    let (profile, groups) = profile
         .mapped(
             origin,
             normal,
             |point| point.translated(normal, -normal.dot(point.vector_from(origin))),
             |_| None,
         )
-        .oriented(bottom_normal);
+        .oriented_groups(bottom_normal);
     let offset = direction.scale(depth);
     let place = |point: Point3| point.translated(offset, 1.0);
     let keep = |vector: Vector3| vector;
@@ -453,24 +463,18 @@ pub(super) fn extrude(
         .collect();
     let bottom = loop_edges(builder, &profile.loops)?;
     let top = loop_edges(builder, &top_loops)?;
-    let groups = profile.cap_groups(bottom_normal);
-    let mut component_of_loop = vec![0; profile.loops.len()];
+    let component_of_loop = assign_components(&groups, profile.loops.len());
     for (group_index, group) in groups.iter().enumerate() {
-        for &loop_index in group {
-            component_of_loop[loop_index] = group_index;
-        }
         builder.set_component(group_index);
-        let bottom_group: Vec<_> = group.iter().map(|&index| bottom[index].clone()).collect();
-        let top_group: Vec<_> = group.iter().map(|&index| top[index].clone()).collect();
         builder.face(
             plane(profile.origin, bottom_normal)?,
             Sense::Forward,
-            oriented_rings(&bottom_group, Sense::Forward),
+            oriented_rings(&bottom, group, Sense::Forward),
         )?;
         builder.face(
             plane(place(profile.origin), bottom_normal.scale(-1.0))?,
             Sense::Forward,
-            oriented_rings(&top_group, Sense::Reversed),
+            oriented_rings(&top, group, Sense::Reversed),
         )?;
     }
     for (loop_index, profile_loop) in profile.loops.iter().enumerate() {
@@ -601,7 +605,8 @@ pub(super) fn revolve(
     if Side::of_values(distances, tolerance) == Side::Both {
         return Err("the profile crosses the revolution axis".to_owned());
     }
-    let profile = meridian(profile, axis, away, tolerance).oriented(sweep_direction.scale(-1.0));
+    let cap_normal = sweep_direction.scale(-1.0);
+    let (profile, groups) = meridian(profile, axis, away, tolerance).oriented_groups(cap_normal);
     let full = near_turn(angle, TAU);
     let place = |point: Point3| rotate_about(point, axis.point, axis.direction, angle);
     let spin = |vector: Vector3| turn(vector, axis.direction, angle);
@@ -636,28 +641,19 @@ pub(super) fn revolve(
         }
         end
     };
-    let cap_normal = sweep_direction.scale(-1.0);
-    let groups = profile.cap_groups(cap_normal);
-    let mut component_of_loop = vec![0; profile.loops.len()];
-    for (group_index, group) in groups.iter().enumerate() {
-        for &loop_index in group {
-            component_of_loop[loop_index] = group_index;
-        }
-    }
+    let component_of_loop = assign_components(&groups, profile.loops.len());
     if !full {
         for (group_index, group) in groups.iter().enumerate() {
             builder.set_component(group_index);
-            let start_group: Vec<_> = group.iter().map(|&index| start[index].clone()).collect();
-            let end_group: Vec<_> = group.iter().map(|&index| end[index].clone()).collect();
             builder.face(
                 plane(profile.origin, cap_normal)?,
                 Sense::Forward,
-                oriented_rings(&start_group, Sense::Forward),
+                oriented_rings(&start, group, Sense::Forward),
             )?;
             builder.face(
                 plane(place(profile.origin), spin(cap_normal).scale(-1.0))?,
                 Sense::Forward,
-                oriented_rings(&end_group, Sense::Reversed),
+                oriented_rings(&end, group, Sense::Reversed),
             )?;
         }
     }
