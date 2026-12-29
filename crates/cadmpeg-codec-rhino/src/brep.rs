@@ -1204,9 +1204,9 @@ fn parse_legacy_major2(
 
     let topology_end = reader.position();
     let (render_meshes, _) =
-        read_legacy_mesh_sides(ctx, bytes, &mut reader, archive, face_count, &mut warnings)?;
+        read_legacy_mesh_sides(ctx, &mut reader, archive, face_count, &mut warnings)?;
     let analysis_meshes = if minor >= 1 {
-        read_legacy_mesh_sides(ctx, bytes, &mut reader, archive, face_count, &mut warnings)?.0
+        read_legacy_mesh_sides(ctx, &mut reader, archive, face_count, &mut warnings)?.0
     } else {
         Vec::new()
     };
@@ -1788,15 +1788,17 @@ fn legacy_vertex(
 
 fn read_mesh_slot_loop(
     ctx: &DecodeContext<'_>,
-    bytes: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     face_count: usize,
-    read_present: fn(&mut BoundedReader<'_>) -> Result<bool, crate::chunks::FramingError>,
-    label: &'static str,
+    (label, mut read_present): (
+        &'static str,
+        impl FnMut(&mut BoundedReader<'_>) -> Result<bool, crate::chunks::FramingError>,
+    ),
     children: &mut Vec<Range<usize>>,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<Option<RawBrepMesh>>, GeometryError> {
+    let bytes = reader.backing_bytes();
     let mut slots = ctx.alloc_filled(face_count, None, label)?;
     for slot in &mut slots {
         if read_present(reader)? {
@@ -1812,7 +1814,6 @@ fn read_mesh_slot_loop(
 
 fn read_legacy_mesh_sides(
     ctx: &DecodeContext<'_>,
-    bytes: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     face_count: usize,
@@ -1821,12 +1822,10 @@ fn read_legacy_mesh_sides(
     let start = reader.position();
     let parsed = read_mesh_slot_loop(
         ctx,
-        bytes,
         reader,
         archive,
         face_count,
-        |r| Ok(r.u8()? != 0),
-        "legacy Brep mesh cache slot",
+        ("legacy Brep mesh cache slot", |r| Ok(r.u8()? != 0)),
         &mut Vec::new(),
         warnings,
     );
@@ -2234,12 +2233,10 @@ fn read_mesh_sides(
         let mut children = Vec::new();
         let slots = read_mesh_slot_loop(
             ctx,
-            bytes,
             &mut child,
             archive,
             face_count,
-            |r| r.bool(),
-            "Brep mesh cache slot",
+            ("Brep mesh cache slot", BoundedReader::bool),
             &mut children,
             warnings,
         )?;
