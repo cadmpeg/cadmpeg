@@ -238,7 +238,7 @@ fn delete_construction_payload_from_field(
     let maybe_blocks = field
         .references
         .slots()
-        .into_iter()
+        .iter()
         .map(|reference| reference.as_ref().and_then(|(_, block)| block.as_deref()));
     let Some((operation_key, content)) =
         super::single_store_payload_content(&field.operation_label, maybe_blocks, blocks)?

@@ -5415,7 +5415,7 @@ fn format_column_relation_id(
     }
 }
 
-fn collect_column_row_uses<'a, T, C, Out>(
+fn collect_column_row_uses<'a, T, C, S, Out>(
     items: &'a [T],
     (index_rows, linked_rows, target_rows, tables): (
         &[DataBlockIndexRow],
@@ -5426,10 +5426,11 @@ fn collect_column_row_uses<'a, T, C, Out>(
     id_prefix: &'static str,
     owner_id: impl Fn(&'a T) -> &'a str,
     mut entries: impl FnMut(&'a T) -> C,
-    mut build: impl FnMut(String, &'a T, Option<DatumCsysSlot>, &str, &ColumnSlot<'_>, u64) -> Out,
+    mut build: impl FnMut(String, &'a T, S, &str, &ColumnSlot<'_>, u64) -> Out,
 ) -> Vec<Out>
 where
-    C: IntoIterator<Item = (Option<DatumCsysSlot>, &'a str, u64)>,
+    C: IntoIterator<Item = (S, &'a str, u64)>,
+    S: Copy + Into<Option<DatumCsysSlot>>,
 {
     let slots_by_block = column_slots_by_block(index_rows, linked_rows, target_rows, tables);
     let mut output = Vec::new();
@@ -5445,7 +5446,7 @@ where
                 let id = format_column_relation_id(
                     id_prefix,
                     key,
-                    construction_slot,
+                    construction_slot.into(),
                     slot.row_kind,
                     ordinal,
                 );
@@ -5475,7 +5476,7 @@ pub(super) fn feature_input_column_row_uses(
         (index_rows, linked_rows, target_rows, tables),
         "nx:feature-history:input-column-row-use#",
         |input| &input.id,
-        |input| std::iter::once((None, input.data_block.as_str(), 0)),
+        |input| std::iter::once((None::<DatumCsysSlot>, input.data_block.as_str(), 0)),
         |id, input, _, data_block, slot, _| FeatureInputColumnRowUse {
             id,
             input_block: input.id.clone(),
@@ -5508,7 +5509,7 @@ pub(super) fn feature_datum_csys_column_row_uses(
                 .into_iter()
                 .zip(construction.frame.references())
                 .map(|(slot, (_, data_block, source_offset))| {
-                    (Some(slot), data_block.as_str(), source_offset)
+                    (slot, data_block.as_str(), source_offset)
                 })
         },
         |id, construction, construction_slot, data_block, slot, construction_source_offset| {
@@ -5516,7 +5517,7 @@ pub(super) fn feature_datum_csys_column_row_uses(
                 id,
                 construction: construction.id.clone(),
                 operation_label: construction.operation_label.clone(),
-                construction_slot: construction_slot.expect("datum CSYS slot"),
+                construction_slot,
                 row_kind: slot.row_kind,
                 column_row: slot.row.to_owned(),
                 column_table: slot.table.map(ToOwned::to_owned),
