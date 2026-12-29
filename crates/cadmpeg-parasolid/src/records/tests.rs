@@ -330,7 +330,7 @@ fn pre11004_direct_schemas_map_to_their_field_lists_and_reject_unknown_ones() {
             assumes_face
         );
     }
-    for unknown in [500_u32, 2000, 6000, 9999, 18007, 19008] {
+    for unknown in [500_u32, 2000, 6000, 9999, 18007] {
         assert_eq!(AssumedFieldLists::for_schema(unknown), None);
     }
 
@@ -356,6 +356,10 @@ fn pre11004_direct_schemas_map_to_their_field_lists_and_reject_unknown_ones() {
     assert_eq!(names(AssumedFieldLists::V5059, 14).len(), 11);
     assert_eq!(names(AssumedFieldLists::V5059, 16).len(), 9);
     assert_eq!(names(AssumedFieldLists::V5059, 18).len(), 7);
+    let attrib_5059 = names(AssumedFieldLists::V5059, 80);
+    assert_eq!(attrib_5059[1].0, "type_id");
+    assert_eq!(attrib_5059[2].0, "identifier");
+    assert!(attrib_5059.contains(&("legal_owners", 12)));
     assert!(names(AssumedFieldLists::V5059, 12)
         .iter()
         .any(|(name, _)| *name == "boundary_point"));
@@ -446,6 +450,10 @@ fn schema_35001_adds_body_lattice_pointers_region_slot_and_16_owner_flags() {
     use crate::pointer;
 
     assert_eq!(
+        AssumedFieldLists::for_schema(34001),
+        Some(AssumedFieldLists::V35001)
+    );
+    assert_eq!(
         AssumedFieldLists::for_schema(35001),
         Some(AssumedFieldLists::V35001)
     );
@@ -517,6 +525,124 @@ fn schema_35001_adds_body_lattice_pointers_region_slot_and_16_owner_flags() {
         .find(|node| node.kind() == node_type::ATTRIB_DEF)
         .unwrap();
     assert_eq!(def_node.logicals("legal_owners").unwrap().len(), 16);
+}
+
+#[test]
+fn schema_12006_and_19008_frame_their_differing_records() {
+    use super::{node_type, AssumedFieldLists, PrimaryRead, PrimaryRecords, NULL_XMT};
+    use crate::pointer;
+
+    assert_eq!(
+        AssumedFieldLists::for_schema(12006),
+        Some(AssumedFieldLists::V12006)
+    );
+    assert_eq!(AssumedFieldLists::V12006.base(), BaseVersion::V11004);
+    assert!(super::base::assumes_any(
+        AssumedFieldLists::V12006,
+        [node_type::CURVE_DATA].into_iter()
+    ));
+    let curve_data_12006 = super::base::assumed_fields(AssumedFieldLists::V12006, 135).unwrap();
+    assert_eq!(curve_data_12006.len(), 2);
+    assert_eq!(curve_data_12006[0].name, "self_int");
+    assert_eq!(curve_data_12006[1].name, "analytic_form");
+    let attrib_12006 = super::base::assumed_fields(AssumedFieldLists::V12006, 80).unwrap();
+    assert_eq!(attrib_12006[4].name, "legal_owners");
+    assert_eq!(attrib_12006[4].n_elements, 14);
+
+    assert_eq!(
+        AssumedFieldLists::for_schema(19008),
+        Some(AssumedFieldLists::V19008)
+    );
+    assert_eq!(AssumedFieldLists::V19008.base(), BaseVersion::V13006);
+    assert!(super::base::assumes_any(
+        AssumedFieldLists::V19008,
+        [node_type::BODY].into_iter()
+    ));
+    let body_19008 = super::base::assumed_fields(AssumedFieldLists::V19008, 12).unwrap();
+    assert_eq!(body_19008.len(), 27);
+    assert_eq!(body_19008[23].name, "index_map_offset");
+    assert_eq!(body_19008[23].data_type, DataType::Integer);
+    assert_eq!(body_19008[26].name, "schema_embedding_map");
+    let list_19008 = super::base::assumed_fields(AssumedFieldLists::V19008, 70).unwrap();
+    assert_eq!(list_19008[1].name, "list_type");
+    assert_eq!(list_19008[2].name, "notransmit");
+
+    // Frame a minimal direct schema-12006 stream carrying CURVE_DATA (135)
+    // with the trailing analytic_form pointer.
+    let mut raw = Vec::new();
+    let desc = b": TRANSMIT FILE v12";
+    let schema = b"SCH_1200000_12006";
+    raw.extend_from_slice(b"PS");
+    raw.extend_from_slice(&u32::try_from(desc.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(desc);
+    raw.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(schema);
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+
+    raw.extend_from_slice(&node_type::CURVE_DATA.to_be_bytes());
+    pointer::write(&mut raw, 2).expect("pointer");
+    raw.push(1); // self_int
+    pointer::write(&mut raw, NULL_XMT).expect("analytic_form");
+    raw.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
+    pointer::write(&mut raw, NULL_XMT).expect("terminator");
+
+    let PrimaryRead::Framed(parsed) = PrimaryRecords::read_source(&raw).unwrap() else {
+        panic!("schema 12006 stream frames");
+    };
+    assert!(parsed.is_terminated());
+    let data_node = parsed
+        .nodes()
+        .find(|node| node.kind() == node_type::CURVE_DATA)
+        .unwrap();
+    assert_eq!(data_node.byte("self_int"), Some(1));
+    assert_eq!(data_node.pointer("analytic_form"), Some(NULL_XMT));
+
+    // Frame a minimal direct schema-19008 stream carrying BODY (27 fields).
+    let mut raw = Vec::new();
+    let desc = b": TRANSMIT FILE v19";
+    let schema = b"SCH_1900000_19008";
+    raw.extend_from_slice(b"PS");
+    raw.extend_from_slice(&u32::try_from(desc.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(desc);
+    raw.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(schema);
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+
+    raw.extend_from_slice(&node_type::BODY.to_be_bytes());
+    pointer::write(&mut raw, 2).expect("pointer");
+    raw.extend_from_slice(&10_u32.to_be_bytes()); // highest_node_id
+    for _ in 0..6 {
+        pointer::write(&mut raw, NULL_XMT).expect("pointer");
+    }
+    raw.extend_from_slice(&1000.0_f64.to_be_bytes()); // res_size
+    raw.extend_from_slice(&1e-8_f64.to_be_bytes()); // res_linear
+    for _ in 0..3 {
+        pointer::write(&mut raw, NULL_XMT).expect("pointer");
+    }
+    raw.push(1); // state
+    pointer::write(&mut raw, NULL_XMT).expect("owner");
+    raw.push(1); // body_type
+    raw.push(1); // nom_geom_state
+    for _ in 0..7 {
+        pointer::write(&mut raw, NULL_XMT).expect("pointer");
+    }
+    raw.extend_from_slice(&0_u32.to_be_bytes()); // index_map_offset
+    for _ in 0..3 {
+        pointer::write(&mut raw, NULL_XMT).expect("pointer");
+    }
+    raw.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
+    pointer::write(&mut raw, NULL_XMT).expect("terminator");
+
+    let PrimaryRead::Framed(parsed) = PrimaryRecords::read_source(&raw).unwrap() else {
+        panic!("schema 19008 stream frames");
+    };
+    assert!(parsed.is_terminated());
+    let body_node = parsed
+        .nodes()
+        .find(|node| node.kind() == node_type::BODY)
+        .unwrap();
+    assert_eq!(body_node.integer("index_map_offset"), Some(0));
+    assert_eq!(body_node.real("res_linear"), Some(1e-8));
 }
 
 #[test]
@@ -764,6 +890,17 @@ fn normalize_pre11004_handles_5059_integer_body_reordered_edge_and_chart_pre() {
         raw.extend_from_slice(&0.0_f64.to_be_bytes()); // hvec[0]
     }
 
+    // ATTRIB_DEF xmt=5 (5059: type_id before identifier, 12 legal_owners flags)
+    raw.extend_from_slice(&node_type::ATTRIB_DEF.to_be_bytes());
+    raw.extend_from_slice(&1_u32.to_be_bytes()); // variable count (1 field)
+    push_ptr(&mut raw, 5);
+    push_ptr(&mut raw, NULL_XMT); // next
+    raw.extend_from_slice(&8001_u32.to_be_bytes()); // type_id
+    push_ptr(&mut raw, NULL_XMT); // identifier
+    raw.extend_from_slice(&[0; 8]); // actions
+    raw.extend_from_slice(&[1; 12]); // legal_owners (12 flags)
+    raw.push(2); // fields[0]
+
     // Terminator
     raw.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
     push_ptr(&mut raw, NULL_XMT);
@@ -796,6 +933,12 @@ fn normalize_pre11004_handles_5059_integer_body_reordered_edge_and_chart_pre() {
         .find(|node| node.kind() == node_type::CHART)
         .unwrap();
     assert_eq!(chart.real("base_scale"), Some(1.0));
+    let attrib_def = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::ATTRIB_DEF)
+        .unwrap();
+    assert_eq!(attrib_def.integer("type_id"), Some(8001));
+    assert_eq!(attrib_def.logicals("legal_owners").unwrap().len(), 14);
 }
 
 #[test]
