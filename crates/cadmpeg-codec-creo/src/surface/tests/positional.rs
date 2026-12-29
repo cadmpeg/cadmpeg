@@ -235,7 +235,7 @@ fn positional_torus_admits_rotation_prefix_within_support_frame_tolerance() {
     // rigid_deviation is ~6e-10: within 1e-9 (admitted by rotation_plane_axes),
     // outside 2e-10 (previously rejected by orthonormal_local_system_frame).
     let mut body = Vec::new();
-    let near_unit = 1.0 + 3.0e-10;
+    let near_unit: f64 = 1.0 + 3.0e-10;
     body.push(0x28);
     body.extend_from_slice(&near_unit.to_be_bytes()[1..]);
     // Remaining 8 rotation slots + 3 origin slots: 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0

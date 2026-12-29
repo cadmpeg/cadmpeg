@@ -149,8 +149,10 @@ fn contour_records_report_a_loss_for_a_truncated_contour_chain() {
     });
     assert!(contours.is_empty());
     assert!(
-        !losses.is_empty(),
-        "truncated contour chain must push a loss note"
+        losses.iter().any(
+            |loss| loss.code == crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind()
+        ),
+        "truncated contour chain must push SurfaceContourChainUnresolved"
     );
 }
 
@@ -167,13 +169,9 @@ fn tabulated_cylinder_curve_replay_reports_a_loss_when_damaged() {
     let result = crate::test_support::decode_section("ND:0:VisibGeom:0", payload);
     assert!(
         result.report().losses.iter().any(|loss| {
-            loss.kind == cadmpeg_ir::report::loss::LossKind::GeometryNotTransferred
-                && !matches!(
-                    loss.code.as_str(),
-                    "geometry.visibgeom-surface-untransferred"
-                )
+            loss.code == crate::loss::CreoLossCode::TabulatedCylinderReplayUnresolved.kind()
         }),
-        "damaged tabulated cylinder replay must record a loss note: {:?}",
+        "damaged tabulated cylinder replay must record TabulatedCylinderReplayUnresolved: {:?}",
         result.report().losses
     );
 }

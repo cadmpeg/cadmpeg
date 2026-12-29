@@ -1433,7 +1433,8 @@ The axis has one coordinate within `1e-9` of `+1` or `-1` and two coordinates
 within `1e-9` of zero; stored rotation components can differ from the exact
 coordinate axis by floating-point roundoff.
 Each radial corner coordinate lies between
-the stored origin coordinate minus and plus the radius. The axial corner
+the stored origin coordinate minus and plus the radius, and the stored radial
+interval covers the computed patch-box extrema within scaled `1e-9` tolerance. The axial corner
 pair equals the origin plus the signed axis times each axial parameter bound,
 in either order. The origin, axis, reference direction, radius, and axial
 span define the instance carrier. Complete scalar consumption and all corner

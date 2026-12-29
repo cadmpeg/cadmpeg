@@ -157,13 +157,9 @@ impl Envelope {
                 .chain(self.axial)
                 .map(f64::abs)
                 .fold(radius.max(1.0), f64::max);
-        frame
-            .patch_box([self.angular, self.axial])
-            .into_iter()
-            .zip(first.into_iter().zip(second))
-            .all(|([low, high], (a, b))| {
-                (low - a.min(b)).abs() <= tolerance && (high - a.max(b)).abs() <= tolerance
-            })
+        frame.patch_box_agrees([self.angular, self.axial], self.corners, |_| {
+            super::super::PatchBoxRelation::Equal(tolerance)
+        })
     }
 }
 

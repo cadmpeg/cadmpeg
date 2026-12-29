@@ -4,10 +4,11 @@
 pub(crate) mod complete_rows;
 
 use super::{
-    InlineSurfaceBody, InlineSurfaceCarrier, PositionalCylinderFrame, SurfaceParameterRecord,
-    SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
+    InlineSurfaceBody, InlineSurfaceCarrier, PatchBoxRelation, PositionalCylinderFrame,
+    SurfaceParameterRecord, SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
 };
 use crate::scalar::revolution_frames;
+use crate::vecmath::dot;
 use crate::{psb, scalar};
 
 const EPS_ROTATION_DOT_ROUNDOFF: f64 = 8.0 * f64::EPSILON;
@@ -123,7 +124,6 @@ fn bounded_frame(
     angular_interval_valid(envelope.bounds[0]).then_some(())?;
     let m = slots.get();
     let columns = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     (dot(columns[0], columns[1]) == 0.0 && dot(columns[0], columns[2]) == 0.0).then_some(())?;
     (dot(columns[1], columns[2]).abs() <= EPS_ROTATION_DOT_ROUNDOFF).then_some(())?;
     let origin = [m[9], m[10], m[11]];
@@ -150,36 +150,18 @@ fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bo
         .chain(frame.frame().origin())
         .map(f64::abs)
         .fold(frame.radius().get().max(1.0), f64::max);
-    for (coordinate, computed) in frame.patch_box(envelope.bounds).into_iter().enumerate() {
-        let stored = [
-            envelope.corners[0][coordinate].min(envelope.corners[1][coordinate]),
-            envelope.corners[0][coordinate].max(envelope.corners[1][coordinate]),
-        ];
-        if computed.into_iter().any(|value| !value.is_finite()) {
-            return false;
+    frame.patch_box_agrees(envelope.bounds, envelope.corners, |coordinate| {
+        if exact || axis[coordinate].abs() >= 1.0 - super::EPS_INLINE_FRAME {
+            PatchBoxRelation::Equal(EPS_INLINE_WITNESS * scale)
+        } else {
+            PatchBoxRelation::StoredInside(ENVELOPE_EXTENT_TOLERANCE * scale)
         }
-        let tolerance = EPS_INLINE_WITNESS * scale;
-        let extent_tolerance = ENVELOPE_EXTENT_TOLERANCE * scale;
-        let axial_coordinate = axis[coordinate].abs() >= 1.0 - super::EPS_INLINE_FRAME;
-        if stored[0] < computed[0] - extent_tolerance
-            || stored[1] > computed[1] + extent_tolerance
-            || ((exact || axial_coordinate)
-                && computed
-                    .into_iter()
-                    .zip(stored)
-                    .any(|(a, b)| (a - b).abs() > tolerance))
-        {
-            return false;
-        }
-    }
-    true
+    })
 }
 
 pub(super) fn named_boundary(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
     let envelope = envelope(body, cache)?;
-    body.get(envelope.end..)?
-        .starts_with(b"\xe0\0srf_prim_ptr(cylinder)\0")
-        .then_some(envelope.end)
+    super::starts_with_cylinder_prototype(body, envelope.end).then_some(envelope.end)
 }
 
 fn inline_matrix<'a>(body: &'a [u8], cache: &scalar::ScalarCache) -> Option<&'a [u8]> {
