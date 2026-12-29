@@ -1445,7 +1445,8 @@ fn curved_spline_spine_blend_converges_from_every_grid_start() {
         let grid = blend_surface_parameter_grid_with_index_and_budget(&index, &surface, 0, &budget)
             .unwrap()
             .unwrap();
-        assert_eq!(grid.len(), 9 * 5);
+        // ring_blend(false) defines interior frames (v = 0.25, 0.5, 0.75) across all 9 u stations.
+        assert_eq!(grid.len(), 9 * 3);
         for &(parameters, target) in &grid {
             let found = blend_surface_parameters_from_grid_for_fit_and_budget(
                 &index,
