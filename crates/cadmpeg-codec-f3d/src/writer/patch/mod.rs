@@ -13,7 +13,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::native::NativeToken;
 
-use crate::decode;
 use crate::loss::F3dLossCode;
 use crate::writer::primitives::{f3d_native, native_edge_range};
 use crate::writer::read_written_document;

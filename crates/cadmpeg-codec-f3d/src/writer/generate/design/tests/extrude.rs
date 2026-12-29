@@ -1029,7 +1029,7 @@ fn extrude_with_native_option_writes_and_reports_option() {
         .expect("extrude feature");
     if let FeatureOperation::Extrude(ref mut op) = feature.definition.operation {
         op.native_options.insert(
-            cadmpeg_core::text::NonBlankString::new("fcstd:InnerWireTaper").unwrap(),
+            cadmpeg_ir::codec_name!("fcstd:InnerWireTaper"),
             cadmpeg_ir::design::options::NativeOption::Integer(Dimension::Literal(0)),
         );
     }
@@ -1091,13 +1091,14 @@ fn malformed_timeline_problem_is_refused_by_design_plan() {
         cadmpeg_ir::design::ids::ContainerId::mint("synthetic:test:container#missing").unwrap();
     ir.design.scopes[0].roots.push(missing);
     let limits = cadmpeg_core::decode::ResourceLimits::default();
-    let err = super::super::plan(
+    let Err(err) = super::super::plan(
         &ir,
         MissingStateForm::GeometryTrue,
         &limits,
         &Default::default(),
-    )
-    .expect_err("missing container in scope.roots must be refused");
+    ) else {
+        panic!("missing container in scope.roots must be refused");
+    };
     assert!(
         matches!(err, cadmpeg_core::CodecError::Malformed(_)),
         "unexpected error: {err:?}"

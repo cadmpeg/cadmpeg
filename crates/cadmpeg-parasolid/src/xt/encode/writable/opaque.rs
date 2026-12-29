@@ -22,7 +22,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, PointId, ProceduralCurveId,
-    ProceduralSurfaceId, SurfaceId, VertexId,
+    ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell, Vertex};
@@ -547,7 +547,6 @@ fn pcurves<'a>(coedges: &'a [Coedge], loops: &'a [Loop]) -> impl Iterator<Item =
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::ids::ShellId;
 
     #[test]
     fn split_shell_id_skips_existing_component_shell() {
@@ -564,7 +563,7 @@ mod tests {
         ir.geometry
             .shells
             .push(Shell::new(colliding.clone(), region_id));
-        ir.geometry.regions[0].shells.push(colliding);
+        ir.geometry.regions[0].push_shell(colliding);
 
         // Two opposite faces share no edge or vertex; omitting the remaining four splits the shell.
         let keep = [

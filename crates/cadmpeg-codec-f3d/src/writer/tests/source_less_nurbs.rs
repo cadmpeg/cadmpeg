@@ -1650,8 +1650,9 @@ fn a_pcurve_that_meets_the_points_of_a_chord_edge_is_kept() {
 
 #[test]
 fn sss_blend_spine_edit_patches_slice_curve_not_third_side() {
+    use cadmpeg_asm::kernel_header::RefWidth;
     use cadmpeg_asm::nurbs::core::final_curve_patch_layout;
-    use cadmpeg_asm::sab::{parse_records, RefWidth};
+    use cadmpeg_asm::test_support::sab::frame;
 
     let smbh = crate::test_support::smbh_blends_fixture::synthetic_full_rolling_ball_smbh(
         "sss_blend_spl_sur",
@@ -1660,12 +1661,20 @@ fn sss_blend_spine_edit_patches_slice_curve_not_third_side() {
         .windows(5)
         .position(|w| w == b"third")
         .expect("third-side label in sss_blend_spl_sur fixture");
-    let parsed = parse_records(&smbh, RefWidth::Wide).expect("parse SAB records");
+    let start = smbh
+        .windows(11)
+        .position(|w| w == b"\x0d\x09asmheader")
+        .expect("asmheader in fixture");
+    let end = smbh
+        .windows(13)
+        .position(|w| w == b"\x0d\x0bdelta_state")
+        .expect("delta_state in fixture");
+    let parsed = frame(&smbh, start, end, RefWidth::Eight).expect("parse SAB records");
     let spline = parsed
         .iter()
         .find(|record| record.head() == "spline")
         .expect("spline record");
-    let layout = final_curve_patch_layout(spline.bytes_in(&smbh).expect("bytes"), RefWidth::Wide)
+    let layout = final_curve_patch_layout(spline.bytes_in(&smbh).expect("bytes"), RefWidth::Eight)
         .expect("final curve patch layout");
     let first_pole_at = spline.offset
         + layout
