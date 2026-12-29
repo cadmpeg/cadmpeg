@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use crate::framed_string::read_framed_string;
 
-use super::METRES_TO_MILLIMETRES;
+use crate::stored::NATIVE_TO_IR;
 
 /// The native arena that holds the flexible parts.
 pub(super) const ARENA: &str = "assembly_flexible_parts";
@@ -463,9 +463,9 @@ fn circle_at(record: &[u8], at: usize) -> Option<ReferenceCircle> {
     let mut view = View::over_retained(record);
     view.seek(at)?;
     let mut three = || Some([view.f64_le()?, view.f64_le()?, view.f64_le()?]);
-    let center = three()?.map(|metres| metres * METRES_TO_MILLIMETRES);
+    let center = three()?.map(|metres| metres * NATIVE_TO_IR);
     let axis = three()?;
-    let radius = view.f64_le()? * METRES_TO_MILLIMETRES;
+    let radius = view.f64_le()? * NATIVE_TO_IR;
     if view.u32_le()? > 1 {
         return None;
     }
