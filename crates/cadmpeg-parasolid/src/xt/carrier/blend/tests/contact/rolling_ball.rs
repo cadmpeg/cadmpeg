@@ -1495,6 +1495,7 @@ fn degree_1_spine_with_valid_contacts_skips_recentering() {
     use crate::xt::carrier::blend::blend_section_frame_with_index_and_budget_and_options;
     use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 
+    const LIMIT: usize = 1 << 20;
     let (line_ir, surface) = two_plane_blend(Vector3::new(0.0, 0.0, 1.0));
     let mut deg1_ir = line_ir.clone();
     let spine = deg1_ir
@@ -1513,7 +1514,6 @@ fn degree_1_spine_with_valid_contacts_skips_recentering() {
         )
         .unwrap(),
     ));
-    const LIMIT: usize = 1 << 20;
     let frame_work = |ir: &cadmpeg_ir::document::CadIr| {
         crate::test_support::with_decode_context(|ctx| {
             let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);

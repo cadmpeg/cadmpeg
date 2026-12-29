@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Tests for TolerantIntersection NURBS boundary completion without a solved 3D carrier.
+//! Tests for `TolerantIntersection` NURBS boundary completion without a solved 3D carrier.
 
 use super::super::super::geometry_work::GeometryWorkBudget;
 use super::super::super::support_uv::CompletionLedger;
@@ -179,8 +179,7 @@ fn tolerant_intersection_rejects_interior_segment_between_boundaries() {
             &index,
             &curve_id,
             &s0_id,
-            [p0, p1],
-            [0.0, 1.0],
+            ([p0, p1], [0.0, 1.0]),
             NonNegativeReal::new(1.0e-5).unwrap(),
             true,
             &geometry,
@@ -222,8 +221,7 @@ fn tolerant_intersection_rejects_periodic_seam_with_two_matching_boundaries() {
             &index,
             &curve_id,
             &seam_id,
-            [p0, p1],
-            [0.0, 1.0],
+            ([p0, p1], [0.0, 1.0]),
             NonNegativeReal::new(1.0e-5).unwrap(),
             true,
             &geometry,
@@ -239,8 +237,7 @@ fn tolerant_intersection_rejects_periodic_seam_with_two_matching_boundaries() {
             &index,
             &curve_id,
             &seam_id,
-            [p0, p1],
-            [0.0, 1.0],
+            ([p0, p1], [0.0, 1.0]),
             NonNegativeReal::new(1.0e-5).unwrap(),
             true,
             &full,
@@ -253,8 +250,7 @@ fn tolerant_intersection_rejects_periodic_seam_with_two_matching_boundaries() {
                 &index,
                 &curve_id,
                 &seam_id,
-                [p0, p1],
-                [0.0, 1.0],
+                ([p0, p1], [0.0, 1.0]),
                 NonNegativeReal::new(1.0e-5).unwrap(),
                 true,
                 &short,

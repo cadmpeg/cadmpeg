@@ -2347,16 +2347,9 @@ fn blend_section_frame_with_index_and_budget_and_options(
                 geometry_budget,
             )?;
         }
-        let non_analytic_spine = index
-            .curves(spine.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_some_and(|curve| match curve.geometry.solved() {
-                None => true,
-                Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.degree() == 1,
-                Some(_) => false,
-            });
-        let (center, first, second) = match (directions, non_analytic_spine) {
-            ([Some((first, true)), Some((second, true))], false) => (center, first, second),
-            (directions, _) => {
+        let (center, first, second) = match directions {
+            [Some((first, true)), Some((second, true))] => (center, first, second),
+            directions => {
                 if let Some((recentered, [first, second])) =
                     recenter_ball_center_with_index_and_budget(
                         index,

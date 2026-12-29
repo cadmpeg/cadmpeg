@@ -2227,13 +2227,16 @@ fn exact_boundary_pair<'a>(
         ..
     } = *task;
     let tolerance = admitted_tolerance.get();
+    let check_unsolved = tolerant
+        && model_index
+            .curves(owner.as_str(), cadmpeg_ir::index::StandardIndex)
+            .is_some_and(|curve| curve.geometry.solved().is_none());
     let [first_surface, second_surface] = supports;
     let c1 = exact_boundary_pcurve_with_index(
         model_index,
         owner,
         first_surface,
-        endpoints,
-        range,
+        (endpoints, range),
         admitted_tolerance,
         tolerant,
         geometry_budget,
@@ -2242,8 +2245,7 @@ fn exact_boundary_pair<'a>(
         model_index,
         owner,
         second_surface,
-        endpoints,
-        range,
+        (endpoints, range),
         admitted_tolerance,
         tolerant,
         geometry_budget,
@@ -2315,7 +2317,7 @@ fn exact_boundary_pair<'a>(
             else {
                 return Ok(None);
             };
-            if tolerant
+            if check_unsolved
                 && !coincident_pcurve_pair_with_index(
                     model_index,
                     [first_surface, second_surface],
@@ -2348,7 +2350,7 @@ fn exact_boundary_pair<'a>(
             else {
                 return Ok(None);
             };
-            if tolerant
+            if check_unsolved
                 && !coincident_pcurve_pair_with_index(
                     model_index,
                     [first_surface, second_surface],
@@ -2665,8 +2667,7 @@ fn exact_boundary_pcurve_with_index(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
     surface: &SurfaceId,
-    endpoints: [Point3; 2],
-    range: [f64; 2],
+    (endpoints, range): ([Point3; 2], [f64; 2]),
     tolerance: cadmpeg_ir::scalar::NonNegativeReal,
     allow_unsolved_nurbs_boundary: bool,
     geometry_budget: &GeometryWorkBudget<'_>,
@@ -5660,8 +5661,7 @@ pub fn exact_boundary_pcurve(
         &index,
         curve,
         surface,
-        endpoints,
-        range,
+        (endpoints, range),
         tolerance,
         false,
         &geometry_budget,
