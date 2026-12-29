@@ -89,13 +89,11 @@ impl Witness {
 }
 
 fn between(
-    mut carrier: &SolvedCurveGeometry,
+    carrier: &SolvedCurveGeometry,
     [start, end]: [FinitePoint3; 2],
 ) -> Result<Option<(FinitePoint3, Option<UnitVector3>)>, ResourceLimit> {
     let placed = carrier;
-    while let SolvedCurveGeometry::Transformed(curve) = carrier {
-        carrier = curve.basis();
-    }
+    let carrier = carrier.unplaced();
     if start == end || !matches!(carrier, SolvedCurveGeometry::Line(_)) {
         return Ok(None);
     }

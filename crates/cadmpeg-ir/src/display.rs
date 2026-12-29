@@ -31,6 +31,52 @@ pub struct Look<'a> {
     pub appearance: Option<&'a Appearance>,
 }
 
+pub(crate) type OwnDisplay = (Option<Color>, Option<bool>);
+
+pub(crate) fn mesh_display(
+    mesh: &crate::tessellation::Tessellation,
+) -> Option<(&Identity, OwnDisplay)> {
+    let Meshed::Definition {
+        definition,
+        color,
+        visible,
+        ..
+    } = &mesh.of
+    else {
+        return None;
+    };
+    Some((definition.as_ref(), (*color, *visible)))
+}
+
+pub(crate) fn own_display<'m>(
+    model: &'m crate::document::Model,
+    topology: &crate::brep::Topology,
+    entity: &AppearanceTarget,
+    mesh: impl FnOnce(&crate::ids::TessellationId) -> Option<&'m crate::tessellation::Tessellation>,
+) -> OwnDisplay {
+    match entity {
+        AppearanceTarget::Body(id) => topology
+            .bodies
+            .iter()
+            .find(|r| &r.id == id)
+            .map_or((None, None), |r| (r.color, r.visible)),
+        AppearanceTarget::Face(id) => topology
+            .faces
+            .iter()
+            .find(|r| &r.id == id)
+            .map_or((None, None), |r| (r.color, None)),
+        AppearanceTarget::Tessellation(id) => mesh(id)
+            .and_then(mesh_display)
+            .map_or((None, None), |(_, own)| own),
+        AppearanceTarget::Record { arena, id } if arena.as_str() == "point_clouds" => model
+            .point_clouds
+            .iter()
+            .find(|c| c.id.as_ref() == id)
+            .map_or((None, None), |c| (c.color, c.visible)),
+        _ => (None, None),
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Displayed<'a> {
     color: Option<Color>,
@@ -301,18 +347,12 @@ fn records<'a>(ir: &'a CadIr) -> ById<'a, Displayed<'a>> {
         records.insert(face.id.as_ref(), Displayed { color, ..inherited });
     }
     for mesh in &ir.model.tessellations {
-        if let Meshed::Definition {
-            definition,
-            color,
-            visible,
-            ..
-        } = &mesh.of
-        {
+        if let Some((definition, (color, visible))) = mesh_display(mesh) {
             records.entry(mesh.id.as_ref()).or_insert(Displayed {
-                color: *color,
-                visible: *visible,
+                color,
+                visible,
                 body: None,
-                definition: Some(definition.as_ref()),
+                definition: Some(definition),
             });
         }
     }

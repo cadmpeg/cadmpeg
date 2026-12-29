@@ -1117,28 +1117,14 @@ pub(crate) struct GeometrySnapshot<'a> {
 }
 
 #[cfg(test)]
-struct SurfaceRows<'a>(&'a [Surface]);
+struct WireRows<'a, T, W>(&'a [T], fn(&'a T) -> W);
 
 #[cfg(test)]
-impl Serialize for SurfaceRows<'_> {
+impl<T, W: Serialize> Serialize for WireRows<'_, T, W> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for surface in self.0 {
-            sequence.serialize_element(&SurfaceWire(surface))?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
-struct CurveRows<'a>(&'a [Curve]);
-
-#[cfg(test)]
-impl Serialize for CurveRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for curve in self.0 {
-            sequence.serialize_element(&CurveWire(curve))?;
+        for item in self.0 {
+            sequence.serialize_element(&(self.1)(item))?;
         }
         sequence.end()
     }
@@ -1148,70 +1134,67 @@ impl Serialize for CurveRows<'_> {
 struct ProceduralSurfaceRows<'a>(Vec<(Option<&'a SurfaceId>, &'a ProceduralSurface)>);
 
 #[cfg(test)]
-impl Serialize for ProceduralSurfaceRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Row<'a> {
-            owner: &'a SurfaceId,
-            procedural: &'a ProceduralSurface,
-        }
-        impl Serialize for Row<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut state = serializer.serialize_struct("ProceduralSurfaceRow", 4)?;
-                state.serialize_field("id", &self.procedural.id)?;
-                state.serialize_field("surface", self.owner)?;
-                state.serialize_field("definition", self.procedural.definition())?;
-                if let Some(bounds) = self.procedural.record_bounds() {
-                    state.serialize_field("record_bounds", &bounds)?;
-                }
-                state.end()
-            }
-        }
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for &(owner, procedural) in &self.0 {
-            let owner = owner.ok_or_else(|| {
-                serde::ser::Error::custom(format_args!(
-                    "procedural surface {} has no unique owning surface",
-                    procedural.id
-                ))
-            })?;
-            sequence.serialize_element(&Row { owner, procedural })?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
 struct ProceduralCurveRows<'a>(Vec<(Option<&'a CurveId>, &'a ProceduralCurve)>);
 
 #[cfg(test)]
-impl Serialize for ProceduralCurveRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Row<'a> {
-            owner: &'a CurveId,
-            procedural: &'a ProceduralCurve,
-        }
-        impl Serialize for Row<'_> {
+macro_rules! impl_procedural_rows {
+    ($rows:ty, $id:ty, $proc:ty, $noun:literal, $owner:literal, $fields:literal $(, $bounds:ident)?) => {
+        #[cfg(test)]
+        impl Serialize for $rows {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut state = serializer.serialize_struct("ProceduralCurveRow", 3)?;
-                state.serialize_field("id", &self.procedural.id)?;
-                state.serialize_field("curve", self.owner)?;
-                state.serialize_field("definition", self.procedural.definition())?;
-                state.end()
+                struct Row<'a> {
+                    owner: &'a $id,
+                    procedural: &'a $proc,
+                }
+                impl Serialize for Row<'_> {
+                    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                        let mut state = serializer.serialize_struct(concat!("Procedural", $owner, "Row"), $fields)?;
+                        state.serialize_field("id", &self.procedural.id)?;
+                        state.serialize_field($noun, self.owner)?;
+                        state.serialize_field("definition", self.procedural.definition())?;
+                        $(
+                            if let Some(bounds) = self.procedural.$bounds() {
+                                state.serialize_field("record_bounds", &bounds)?;
+                            }
+                        )?
+                        state.end()
+                    }
+                }
+                let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
+                for &(owner, procedural) in &self.0 {
+                    let owner = owner.ok_or_else(|| {
+                        serde::ser::Error::custom(format_args!(
+                            concat!("procedural ", $noun, " {} has no unique owning ", $noun),
+                            procedural.id
+                        ))
+                    })?;
+                    sequence.serialize_element(&Row { owner, procedural })?;
+                }
+                sequence.end()
             }
         }
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for &(owner, procedural) in &self.0 {
-            let owner = owner.ok_or_else(|| {
-                serde::ser::Error::custom(format_args!(
-                    "procedural curve {} has no unique owning curve",
-                    procedural.id
-                ))
-            })?;
-            sequence.serialize_element(&Row { owner, procedural })?;
-        }
-        sequence.end()
-    }
+    };
 }
+
+#[cfg(test)]
+impl_procedural_rows!(
+    ProceduralSurfaceRows<'_>,
+    SurfaceId,
+    ProceduralSurface,
+    "surface",
+    "Surface",
+    4,
+    record_bounds
+);
+#[cfg(test)]
+impl_procedural_rows!(
+    ProceduralCurveRows<'_>,
+    CurveId,
+    ProceduralCurve,
+    "curve",
+    "Curve",
+    3
+);
 
 #[cfg(test)]
 impl Serialize for GeometrySnapshot<'_> {
@@ -1220,7 +1203,7 @@ impl Serialize for GeometrySnapshot<'_> {
         let mut map = serializer.serialize_map(Some(16))?;
         map.serialize_entry("bodies", &geometry.bodies)?;
         map.serialize_entry("coedges", &geometry.coedges)?;
-        map.serialize_entry("curves", &CurveRows(&geometry.curves))?;
+        map.serialize_entry("curves", &WireRows(&geometry.curves, CurveWire))?;
         map.serialize_entry("edges", &geometry.edges)?;
         map.serialize_entry("faces", &geometry.faces)?;
         map.serialize_entry("kind", self.kind)?;
@@ -1231,7 +1214,7 @@ impl Serialize for GeometrySnapshot<'_> {
         map.serialize_entry("procedural_surfaces", &self.surfaces)?;
         map.serialize_entry("regions", &geometry.regions)?;
         map.serialize_entry("shells", &geometry.shells)?;
-        map.serialize_entry("surfaces", &SurfaceRows(&geometry.surfaces))?;
+        map.serialize_entry("surfaces", &WireRows(&geometry.surfaces, SurfaceWire))?;
         map.serialize_entry("tessellations", self.tessellations)?;
         map.serialize_entry("vertices", &geometry.vertices)?;
         map.end()

@@ -570,11 +570,7 @@ pub enum SolvedCurveGeometry {
 
 impl SolvedCurveGeometry {
     pub(crate) fn is_stated(&self) -> bool {
-        let mut geometry = self;
-        while let Self::Transformed(placed) = geometry {
-            geometry = placed.basis();
-        }
-        !matches!(geometry, Self::Unknown { record: None })
+        !matches!(self.unplaced(), Self::Unknown { record: None })
     }
 
     #[must_use]

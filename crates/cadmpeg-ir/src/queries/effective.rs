@@ -30,7 +30,7 @@ use crate::design::parameter::ParameterValue;
 use crate::design::refs::{ConfigurationRef, StateRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
-use crate::display::{item_record, target_record, DisplayIndex};
+use crate::display::{item_record, own_display, target_record, DisplayIndex};
 use crate::document::Design;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::TessellationId;
@@ -636,33 +636,24 @@ impl<'a> DisplayQueries<'a> {
         let state = self.ir.display_state(target)?;
         let topology = self.ir.state_topology(state.as_ref())?;
         let body = holding_body(&topology, &target.entity);
-        let own = body.as_ref().and_then(|body| {
-            topology
-                .bodies
-                .iter()
-                .find(|record| &record.id == body)
-                .and_then(|record| record.visible)
-        });
+        let mut entities = vec![target.entity.clone()];
+        let body_target = body.map(AppearanceTarget::Body);
+        let own = body_target
+            .as_ref()
+            .and_then(|whole| own_display(&self.ir.model, &topology, whole, |id| self.mesh(id)).1);
         let carrier = match &target.entity {
-            AppearanceTarget::Tessellation(id) => self.mesh(id).and_then(|mesh| match &mesh.of {
-                crate::tessellation::Meshed::Definition { visible, .. } => *visible,
-                _ => None,
-            }),
-            AppearanceTarget::Record { arena, id } if arena.as_str() == "point_clouds" => self
-                .ir
-                .model
-                .point_clouds
-                .iter()
-                .find(|cloud| cloud.id.as_ref() == id)
-                .and_then(|cloud| cloud.visible),
+            AppearanceTarget::Tessellation(_) | AppearanceTarget::Record { .. } => {
+                own_display(&self.ir.model, &topology, &target.entity, |id| {
+                    self.mesh(id)
+                })
+                .1
+            }
             _ => None,
         };
         if own == Some(false) || carrier == Some(false) {
             return Ok(false);
         }
-        let mut entities = vec![target.entity.clone()];
-        if let Some(body) = body {
-            let whole = AppearanceTarget::Body(body);
+        if let Some(whole) = body_target {
             if whole != target.entity {
                 entities.push(whole);
             }
@@ -726,29 +717,8 @@ impl<'a> DisplayQueries<'a> {
         }
         let state = self.ir.display_state(target)?;
         let topology = self.ir.state_topology(state.as_ref())?;
-        let own = |entity: &AppearanceTarget| match entity {
-            AppearanceTarget::Body(id) => topology
-                .bodies
-                .iter()
-                .find(|record| &record.id == id)
-                .and_then(|record| record.color),
-            AppearanceTarget::Face(id) => topology
-                .faces
-                .iter()
-                .find(|record| &record.id == id)
-                .and_then(|record| record.color),
-            AppearanceTarget::Tessellation(id) => self.mesh(id).and_then(|mesh| match &mesh.of {
-                crate::tessellation::Meshed::Definition { color, .. } => *color,
-                _ => None,
-            }),
-            AppearanceTarget::Record { arena, id } if arena.as_str() == "point_clouds" => self
-                .ir
-                .model
-                .point_clouds
-                .iter()
-                .find(|cloud| cloud.id.as_ref() == id)
-                .and_then(|cloud| cloud.color),
-            _ => None,
+        let own = |entity: &AppearanceTarget| {
+            own_display(&self.ir.model, &topology, entity, |id| self.mesh(id)).0
         };
         let body = holding_body(&topology, &target.entity);
         let inherits = match &target.entity {
