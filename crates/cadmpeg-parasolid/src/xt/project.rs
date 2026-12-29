@@ -35,8 +35,8 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
-use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, IncreasingParameterInterval};
+use cadmpeg_ir::topology::edge_balance::Boundaries;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex,
@@ -51,7 +51,7 @@ type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::identity_hash::Fas
 use super::carrier::geometry_work::GeometryWorkBudget;
 use super::carrier::pcurves::{
     attach_tolerant_edge_intersections_with_budget, check_fin_endpoints_with_workers,
-    complete_exact_boundary_intersection_pcurves_with_budget_and_workers,
+    complete_exact_boundary_intersection_pcurves_with_budget,
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget,
     ordered_parameter_range, pcurve_closes_on_ring,
     pcurve_matches_edge_range_with_index_and_budget, pcurve_parameter_range, DeferredFinPcurve,
@@ -2425,14 +2425,15 @@ pub(crate) fn emit_topology(
         completion_geometry_budget,
     )?;
     if host.derive_intersection_lanes {
-        complete_exact_boundary_intersection_pcurves_with_budget_and_workers(
-            ir,
-            annotations,
-            (procedural_start, completion_ledger),
-            exact_transfer_budget,
-            completion_geometry_budget,
-            topology_workers,
-        )?;
+        completion_geometry_budget.with_workers(topology_workers, || {
+            complete_exact_boundary_intersection_pcurves_with_budget(
+                ir,
+                annotations,
+                (procedural_start, completion_ledger),
+                exact_transfer_budget,
+                completion_geometry_budget,
+            )
+        })?;
     }
     intersection_index.complete_new_pcurves_from_stream(ir, intersection_starts.pcurves);
 
@@ -4816,106 +4817,27 @@ fn split_partial_hierarchy(
 /// Takes the kind of each body from its edge uses and faces, as for a body
 /// whose BODY record states none (`parasolid.md` §5.3).
 pub fn classify_body_kinds(ir: &mut CadIr) {
-    let body_count = ir.geometry.bodies.len();
-    let mut body_indices: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-        body_count,
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for (idx, body) in ir.geometry.bodies.iter().enumerate() {
-        body_indices.insert(body.id.as_str(), idx);
-    }
-    let owners = ir.geometry.body_owners();
-    let mut wire_bodies = vec![false; ir.geometry.bodies.len()];
-    let mut faced_bodies = vec![false; ir.geometry.bodies.len()];
-    let mut faced_shells: Membership<&str> = Membership::with_capacity_and_hasher(
-        ir.geometry.faces.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for face in &ir.geometry.faces {
-        faced_shells.insert(face.shell.as_str());
-    }
-    for shell in &ir.geometry.shells {
-        if let Some(&body) = owners
-            .of_shell(&shell.id)
-            .and_then(|id| body_indices.get(id.as_str()))
-        {
-            if shell.wire_edges().next().is_some() || shell.free_vertices().next().is_some() {
-                wire_bodies[body] = true;
-            }
-            if faced_shells.contains(shell.id.as_str()) {
-                faced_bodies[body] = true;
-            }
-        }
-    }
-    let mut face_bodies: Lookup<&FaceId, usize> = Lookup::with_capacity_and_hasher(
-        ir.geometry.faces.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    let mut open_bodies = vec![false; ir.geometry.bodies.len()];
-    let mut surfaces: Lookup<&str, &SurfaceGeometry> = Lookup::with_capacity_and_hasher(
-        ir.geometry.surfaces.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for surface in &ir.geometry.surfaces {
-        surfaces.insert(surface.id.as_str(), &surface.geometry);
-    }
-    let mut vertex_loops: Membership<&str> = Membership::with_capacity_and_hasher(
-        ir.geometry.loops.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for loop_ in &ir.geometry.loops {
-        if matches!(
-            loop_.boundary,
-            cadmpeg_ir::topology::LoopBoundary::Vertex { .. }
-        ) {
-            vertex_loops.insert(loop_.id.as_str());
-        }
-    }
-    for face in &ir.geometry.faces {
-        if let Some(&body) = owners
-            .of_face(face)
-            .and_then(|id| body_indices.get(id.as_str()))
-        {
-            face_bodies.insert(&face.id, body);
-            let closed = !face.loops.is_partial()
-                && face
-                    .loops
-                    .stated()
-                    .all(|loop_| vertex_loops.contains(loop_.as_str()))
-                && surfaces
-                    .get(face.surface.as_str())
-                    .is_some_and(|geometry| closed_surface(geometry));
-            if !closed {
-                open_bodies[body] = true;
-            }
-        }
-    }
-    let loop_bodies =
-        cadmpeg_ir::topology::owners::loops_from_faces(&face_bodies, &ir.geometry.loops);
-    let mut edge_uses: Vec<Lookup<&str, usize>> = (0..body_count)
-        .map(|_| Lookup::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default()))
+    let geometry = &mut ir.geometry;
+    let surfaces: Lookup<&str, &SurfaceGeometry> = (geometry.surfaces.iter())
+        .map(|surface| (surface.id.as_str(), &surface.geometry))
         .collect();
-    for coedge in &ir.geometry.coedges {
-        let Some(&body) = loop_bodies.get(&coedge.owner_loop) else {
-            continue;
-        };
-        *edge_uses[body].entry(coedge.edge.as_str()).or_insert(0) += 1;
+    let open_carriers: Membership<&FaceId> = (geometry.faces.iter())
+        .filter(|face| {
+            (surfaces.get(face.surface.as_str())).is_none_or(|geometry| !closed_surface(geometry))
+        })
+        .map(|face| &face.id)
+        .collect();
+    let kinds = Boundaries {
+        bodies: &geometry.bodies,
+        regions: &geometry.regions,
+        shells: &geometry.shells,
+        faces: &geometry.faces,
+        loops: &geometry.loops,
+        coedges: &geometry.coedges,
     }
-    for (idx, body) in ir.geometry.bodies.iter_mut().enumerate() {
-        body.kind = if wire_bodies[idx] {
-            if faced_bodies[idx] {
-                BodyKind::General
-            } else {
-                BodyKind::Wire
-            }
-        } else if !edge_uses[idx].is_empty()
-            && edge_uses[idx].values().all(|use_count| *use_count == 2)
-            || (faced_bodies[idx] && !open_bodies[idx] && edge_uses[idx].is_empty())
-        {
-            BodyKind::Solid
-        } else {
-            BodyKind::Sheet
-        };
+    .kinds(|face| open_carriers.contains(face), |_| false);
+    for (body, kind) in geometry.bodies.iter_mut().zip(kinds) {
+        body.kind = kind;
     }
 }
 

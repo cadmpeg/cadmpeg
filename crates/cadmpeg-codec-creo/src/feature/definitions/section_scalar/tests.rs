@@ -24,6 +24,7 @@ fn one_byte_constants_have_one_value_in_every_slot() {
         (0x14, 3.0 * FRAC_PI_2),
         (0x15, -PI),
         (0x16, -FRAC_PI_2),
+        (0x17, -TAU),
         (0x18, 0.0),
     ] {
         assert_eq!(read(&[token]), (Some(value), 1), "{token:02x}");
@@ -151,7 +152,7 @@ fn an_angle_constant_states_no_value_in_a_dimension_row_of_another_type() {
         row
     };
     let cache = ScalarCache::default();
-    for constant in 0x11..=0x16 {
+    for constant in 0x11..=0x17 {
         let (angle, _) = read(&[constant]);
         for (kind, stated) in [(0x0a, angle), (0x02, None), (0x06, None)] {
             for (value, auxiliary) in [(constant, 0x18), (0x18, constant)] {

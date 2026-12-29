@@ -40,6 +40,7 @@ mod products;
 mod referential_integrity;
 mod tolerances;
 mod topology;
+mod views;
 
 use annotations_native::{check_annotations, check_native_links};
 use carriers_parameterization::{check_carrier_reachability, check_parameter_domains};
@@ -76,15 +77,26 @@ fn message_names(message: &str, id: &str) -> bool {
     })
 }
 
+/// Keys present in both `native_options` and `source_settings` of one record.
+pub(super) fn shared_option_keys<'a>(
+    native: &'a cadmpeg_ir::design::options::NativeOptions,
+    settings: &'a cadmpeg_ir::design::options::NativeOptions,
+) -> impl Iterator<Item = &'a str> {
+    native
+        .keys()
+        .filter(|key| settings.contains_key(*key))
+        .map(cadmpeg_ir::design::names::CodecName::as_str)
+}
+
 fn check_native_ref(
     ids: &cadmpeg_ir::index::ModelIndex<'_>,
     check: Check,
     rule: &cadmpeg_ir::report::check::RuleName,
     owner: &str,
-    target: &cadmpeg_ir::ids::Identity,
+    target: &str,
     findings: &mut Vec<Finding>,
 ) {
-    if !ids.native_record_owns(target.as_str()) {
+    if !ids.native_record_owns(target) {
         record_finding(
             findings,
             check,
@@ -624,6 +636,9 @@ fn validate_model_findings_with_index<'ir>(
         }),
         Pass::plain(&["point_clouds"], |findings| {
             point_clouds::check_point_clouds(ir, findings);
+        }),
+        Pass::plain(&["saved_views"], |findings| {
+            views::check_saved_views(ir, findings);
         }),
         Pass::plain(&["presentation"], |findings| {
             check_presentation(ids, findings);

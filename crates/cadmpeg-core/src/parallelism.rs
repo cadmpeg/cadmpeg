@@ -119,6 +119,78 @@ impl<'a> WorkerLease<'a> {
     }
 }
 
+/// Bounds the total weight of work items executing concurrently.
+///
+/// When no item is running, one item heavier than the limit is still admitted
+/// so progress never stalls. Later items wait until running weight plus the
+/// new weight fits within the limit.
+pub struct Inflight {
+    limit: u64,
+    running: Mutex<(u64, usize)>,
+    released: Condvar,
+}
+
+/// Guard holding one admitted item's weight in an [`Inflight`] gate until dropped.
+pub struct Admitted<'a> {
+    inflight: &'a Inflight,
+    weight: u64,
+}
+
+impl Inflight {
+    /// Creates an in-flight weight gate bounded by `limit`.
+    #[must_use]
+    pub fn new(limit: u64) -> Self {
+        Self {
+            limit,
+            running: Mutex::new((0, 0)),
+            released: Condvar::new(),
+        }
+    }
+
+    /// Waits until `weight` can run within the limit, or returns `None` if
+    /// `gone` becomes true first.
+    pub fn admit(&self, weight: u64, gone: impl Fn() -> bool) -> Option<Admitted<'_>> {
+        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if gone() {
+                return None;
+            }
+            let (held, count) = *running;
+            let total = match count {
+                0 => Some(weight),
+                _ => held
+                    .checked_add(weight)
+                    .filter(|total| *total <= self.limit),
+            };
+            if let Some(total) = total {
+                *running = (total, count + 1);
+                return Some(Admitted {
+                    inflight: self,
+                    weight,
+                });
+            }
+            running = self
+                .released
+                .wait(running)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+impl Drop for Admitted<'_> {
+    fn drop(&mut self) {
+        let mut running = self
+            .inflight
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        running.0 -= self.weight;
+        running.1 -= 1;
+        drop(running);
+        self.inflight.released.notify_all();
+    }
+}
+
 impl Drop for WorkerLease<'_> {
     fn drop(&mut self) {
         self.busy.fetch_sub(self.count, Ordering::Relaxed);
@@ -796,5 +868,17 @@ mod tests {
             weighted_runs([6, 4, 1, 50, 0], 9, 10),
             [0..2, 2..3, 3..4, 4..5]
         );
+    }
+
+    #[test]
+    fn inflight_admits_single_oversized_item_and_cancels_when_gone() {
+        let gate = Inflight::new(10);
+        let heavy = gate.admit(25, || false).expect("first oversized item runs");
+        assert!(gate.admit(1, || true).is_none());
+        drop(heavy);
+        let small = gate.admit(6, || false).expect("small item runs after drop");
+        let second = gate.admit(4, || false).expect("fits remaining budget");
+        assert!(gate.admit(1, || true).is_none());
+        drop((small, second));
     }
 }

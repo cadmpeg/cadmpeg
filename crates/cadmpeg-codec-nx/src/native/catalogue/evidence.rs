@@ -8,7 +8,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness, NativeConvertError, NativeNamespa
 use serde::Serialize;
 
 use super::super::features::{operation_record::FeatureOperationRecord, FeatureOperationBodyWrite};
-use super::super::parasolid::body_id::{resolve, BodyIdMatch};
+use super::super::parasolid::body_id::{BodyIdIndex, BodyIdMatch};
 use super::{emit_arena, native_key, note_container, CatalogueRow, NativeModel};
 
 #[derive(Serialize)]
@@ -142,7 +142,11 @@ fn writes(model: &NativeModel) -> Vec<WriteWithEvidence<'_>> {
     for label in &features.feature_operation_labels {
         cadmpeg_core::decode::insert_unique(&mut labels, label.id.as_str(), label);
     }
-    let mut matches = BTreeMap::new();
+    let body_ids = BodyIdIndex::new(
+        &model.parasolid.attribute_definitions,
+        &model.parasolid.entity_51_records,
+        &model.parasolid.entity_52_integer_records,
+    );
     features
         .feature_operation_body_writes
         .iter()
@@ -158,19 +162,8 @@ fn writes(model: &NativeModel) -> Vec<WriteWithEvidence<'_>> {
                         .filter(|record| record.operation_label == label)
                 })
                 .and_then(|record| crate::native::parasolid::body_id::encoding(record, &labels));
-            let body_id = encoding.and_then(|encoding| {
-                *matches
-                    .entry((encoding, write.frame.body_identity()))
-                    .or_insert_with(|| {
-                        resolve(
-                            write.frame.body_identity(),
-                            encoding,
-                            &model.parasolid.attribute_definitions,
-                            &model.parasolid.entity_51_records,
-                            &model.parasolid.entity_52_integer_records,
-                        )
-                    })
-            });
+            let body_id = encoding
+                .and_then(|encoding| body_ids.resolve(write.frame.body_identity(), encoding));
             WriteWithEvidence { write, body_id }
         })
         .collect()

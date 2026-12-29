@@ -7,7 +7,7 @@
 //! the rest of the codec reads.
 
 use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
-use cadmpeg_ir::ids::ProceduralSurfaceId;
+use cadmpeg_ir::ids::{BodyId, ProceduralSurfaceId};
 use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, CarrierArena};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -130,6 +130,56 @@ pub(crate) fn decode_bodies(
     stream: &StreamName,
 ) -> Result<Brep, CodecError> {
     decode_bodies_with_solves(ctx, bodies, stream, None)
+}
+
+/// Read stored face ownership for the site body-count audit.
+pub(crate) fn stored_face_bodies(
+    bodies: &[BodyStream<'_>],
+) -> Result<BTreeSet<BodyId>, CodecError> {
+    use cadmpeg_parasolid::records::{node_type, PrimaryRecords};
+
+    let mut expected = BTreeSet::new();
+    for (ordinal, stream) in bodies.iter().enumerate() {
+        let Ok(Some(primary)) = PrimaryRecords::read(stream.bytes) else {
+            continue;
+        };
+        let nodes: Vec<_> = primary.nodes().collect();
+        let body_nodes: BTreeSet<_> = nodes
+            .iter()
+            .filter(|node| node.kind() == node_type::BODY)
+            .map(cadmpeg_parasolid::records::primary::Node::index)
+            .collect();
+        let regions: BTreeMap<_, _> = nodes
+            .iter()
+            .filter(|node| node.kind() == node_type::REGION)
+            .filter_map(|node| Some((node.index(), node.pointer("body")?)))
+            .collect();
+        let face_shells: BTreeSet<_> = nodes
+            .iter()
+            .filter(|node| node.kind() == node_type::FACE)
+            .filter_map(|node| node.pointer("shell"))
+            .collect();
+        let scope = super::identity::SLDPRT_IDENTITY.scope(XtScopeRole::Stream(ordinal))?;
+        for shell in nodes
+            .iter()
+            .filter(|node| node.kind() == node_type::SHELL && face_shells.contains(&node.index()))
+        {
+            let direct = shell.pointer("body").filter(|body| *body > 1);
+            let regional = shell
+                .pointer("region")
+                .and_then(|region| regions.get(&region))
+                .copied();
+            let owner = match (direct, regional.filter(|body| *body > 1)) {
+                (Some(body), Some(region_body)) if body != region_body => continue,
+                (Some(body), _) | (None, Some(body)) => body,
+                (None, None) => continue,
+            };
+            if body_nodes.contains(&owner) {
+                expected.insert(scope.id_from_display_kind("body", owner)?);
+            }
+        }
+    }
+    Ok(expected)
 }
 
 pub(crate) enum WrittenDecode {
@@ -828,36 +878,13 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
             .iter()
             .map(|record| record.id().as_str())
             .collect();
-    for surface in &mut decode.ir.geometry.surfaces {
-        if let Some(record) = super::site::surface_opaque_record(&mut surface.geometry) {
-            *record = None;
-        }
-    }
-    for curve in &mut decode.ir.geometry.curves {
-        if let Some(record) = super::site::curve_opaque_record(&mut curve.geometry) {
-            *record = None;
-        }
-    }
-    for procedural in &mut decode.ir.geometry.procedural_curves {
-        procedural.edit_definition(|definition| {
-            if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Unknown {
-                record,
-                ..
-            } = definition
-            {
-                *record = None;
-            }
-        });
-    }
-    for procedural in &mut decode.ir.geometry.procedural_surfaces {
-        procedural.edit_definition(|definition| {
-            if let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Unknown { record, .. } =
-                definition
-            {
-                *record = None;
-            }
-        });
-    }
+    super::site::visit_opaque_records(
+        &mut decode.ir.geometry.surfaces,
+        &mut decode.ir.geometry.curves,
+        &mut decode.ir.geometry.procedural_curves,
+        &mut decode.ir.geometry.procedural_surfaces,
+        |record| *record = None,
+    );
     decode
         .annotations
         .retain_provenance(|id| !retained.contains(id));

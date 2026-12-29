@@ -11,8 +11,8 @@
 //! A stored-body Base result that the final model no longer holds reads the
 //! same view.
 
-use cadmpeg_asm::brep::inspect_with_table;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
+use cadmpeg_asm::brep::{inspect, DecodeOptions, SubtypeSource};
 use cadmpeg_asm::history::materialize_record_refs;
 use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::sab::Record;
@@ -97,7 +97,7 @@ pub(crate) struct StateViews<'c, 'a> {
     carrier: &'c ActiveCarrier<'a>,
     closed: &'c Closed<'a>,
     work: WorkBudget,
-    decoded: RefCell<HashMap<u32, Rc<StateModel>>>,
+    decoded: RefCell<Vec<(u32, Rc<StateModel>)>>,
 }
 
 impl<'c, 'a> StateViews<'c, 'a> {
@@ -171,6 +171,10 @@ fn keep_view_geometry(state: &mut InspectionGeometry) {
         regions,
         shells,
         faces,
+        loops,
+        coedges,
+        edges,
+        curves,
         surfaces,
         procedural_surfaces,
         ..
@@ -180,6 +184,10 @@ fn keep_view_geometry(state: &mut InspectionGeometry) {
         regions,
         shells,
         faces,
+        loops,
+        coedges,
+        edges,
+        curves,
         surfaces,
         procedural_surfaces,
         ..Topology::default()
@@ -250,12 +258,16 @@ fn decode_scratch<T>(
 ) -> Result<Decoded<T>, CodecError> {
     let stream = format!("inventor:history:{ordinal}");
     with_state_table(ctx, records.archive, versions, |scratch, table| {
-        let brep = inspect_with_table(
+        let brep = inspect(
             scratch,
             table,
-            (Some(&header.metadata), records.subtypes),
-            &stream,
-            cadmpeg_asm::asm_format!("inventor"),
+            DecodeOptions {
+                header: Some(&header.metadata),
+                source_bytes: None,
+                subtypes: SubtypeSource::Table(records.subtypes),
+                stream: &stream,
+                format: cadmpeg_asm::asm_format!("inventor"),
+            },
         )?;
         use_state(scratch, transfer_inspection(scratch, brep)?)
     })
@@ -294,8 +306,14 @@ impl StateViews<'_, '_> {
         header: &BinaryHeader,
         ordinal: u32,
     ) -> Result<Rc<StateModel>, CodecError> {
-        if let Some(model) = self.decoded.borrow().get(&ordinal) {
-            return Ok(Rc::clone(model));
+        {
+            let mut cache = self.decoded.borrow_mut();
+            if let Some(pos) = cache.iter().position(|(key, _)| *key == ordinal) {
+                cache[pos..].rotate_left(1);
+                if let Some((_, model)) = cache.last() {
+                    return Ok(Rc::clone(model));
+                }
+            }
         }
         let model = Rc::new(self.decode(ctx, header, ordinal)?);
         keep(
@@ -359,15 +377,20 @@ impl ResultStates for StateViews<'_, '_> {
 }
 
 fn keep(
-    cache: &mut HashMap<u32, Rc<StateModel>>,
+    cache: &mut Vec<(u32, Rc<StateModel>)>,
     limit: usize,
     ordinal: u32,
     model: &Rc<StateModel>,
 ) {
-    if cache.len() >= limit {
-        cache.clear();
+    if limit == 0 {
+        return;
     }
-    cache.insert(ordinal, Rc::clone(model));
+    if let Some(pos) = cache.iter().position(|(key, _)| *key == ordinal) {
+        cache.remove(pos);
+    } else if cache.len() >= limit {
+        cache.remove(0);
+    }
+    cache.push((ordinal, Rc::clone(model)));
 }
 
 #[cfg(test)]

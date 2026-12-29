@@ -15,9 +15,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity};
+use cadmpeg_parasolid::records::normalize::{needs_pre11004_normalization, normalize_pre11004};
 use cadmpeg_parasolid::records::primary::bare;
 use cadmpeg_parasolid::records::text::{self, TextStream};
 use cadmpeg_parasolid::records::transcode::TransmitStopReason;
+use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
@@ -113,6 +115,41 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         (&bare_stream.binary[..], &bare_stream.binary[..])
     } else {
         (stored, stored)
+    };
+    let normalized_pre11004;
+    let stream = match PrimaryRecords::read(stream)? {
+        Some(ref primary)
+            if primary
+                .assumed_schema()
+                .is_some_and(|assumed| needs_pre11004_normalization(assumed.lists)) =>
+        {
+            if let Some(normalized) = normalize_pre11004(primary)? {
+                let note = if normalized.assumed_fin_senses > 0 {
+                    format!(
+                        "the stream declares direct schema {}; its nodes frame with the field lists \
+                         of {} and normalize to base 11004; {} edge FIN sense(s) are not uniquely \
+                         determined by endpoint geometry and are paired or assumed",
+                        normalized.source_schema, normalized.lists, normalized.assumed_fin_senses
+                    )
+                } else {
+                    format!(
+                        "the stream declares direct schema {}; its nodes frame with the field lists \
+                         of {} and normalize to base 11004",
+                        normalized.source_schema, normalized.lists
+                    )
+                };
+                losses.push(XtLossCode::KernelSchemaFieldsAssumed.note(note));
+                ctx.retain_bytes(
+                    u64_from_index(normalized.binary.len()),
+                    "retain the base-11004 normalized form of a pre-11004 XT stream",
+                )?;
+                normalized_pre11004 = normalized.binary;
+                &normalized_pre11004[..]
+            } else {
+                stream
+            }
+        }
+        _ => stream,
     };
     losses.extend(layer_losses);
     let streams = [XtStream {
@@ -418,12 +455,21 @@ fn text_losses(stream: &TextStream<'_>) -> Vec<LossNote> {
     });
     let assumed = stream.assumed;
     if assumed.any() {
-        losses.push(XtLossCode::KernelTextReadingAssumed.note(format!(
+        let base = format!(
             "the text stream reads {} variable-field transmit flag(s) as decimals, {} \
              declaration(s) of node types absent from the base schema with string names, and \
              {} interval, Hvec, or box value(s) whose leading null token states null reals",
             assumed.transmit_flags, assumed.new_types, assumed.null_composites
-        )));
+        );
+        let message = if assumed.comma_decimals > 0 {
+            format!(
+                "{base}, and {} real token(s) with a comma decimal separator",
+                assumed.comma_decimals
+            )
+        } else {
+            base
+        };
+        losses.push(XtLossCode::KernelTextReadingAssumed.note(message));
     }
     losses
 }

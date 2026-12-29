@@ -90,8 +90,15 @@ impl<'a> Writer<'_, 'a> {
             Err(Some(why)) => return self.charges.not_written(annotation, why),
             Err(None) => return,
         };
+        let is_location = matches!(ends, Ends::Location(..));
         let characteristic = self.characteristic(annotation, dimension, &ends, path);
         self.record(annotation, characteristic, shape);
+        let counts = self.emitted_counts.entry(shape.0).or_default();
+        if is_location {
+            counts.locations += 1;
+        } else {
+            counts.sizes += 1;
+        }
         self.dimensions.insert(
             annotation.id.as_str(),
             super::presentation_check::WrittenDimension {

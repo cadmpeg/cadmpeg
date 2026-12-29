@@ -2,7 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [
         {
           "kind": "unordered",
@@ -1023,6 +1026,8 @@
           "name": "Extrude2"
         }
       ],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [
         [
           {
@@ -2223,7 +2228,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -6841,6 +6847,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -8882,7 +8889,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "45563bb29999152bccaf11181aaea536d0b236de32f50b4c03fa90cf425e9fbb",
+    "content_digest": "fe7146793b99e7913b44ac2c7d074cf01e8efeb0c8d1f6bf803e42c01d8ef33e",
     "decode_digest": "3938cc48923200112f67bb006ab4865f7934fabbdcbc468d46a08e5e4257d029",
     "file_digests": {
       "alibre:xref:product-definition#m0": "12957dc3b1666b015a74c36b5b7f92a6cd229b64f263fcc2776022f26dd01b0a",

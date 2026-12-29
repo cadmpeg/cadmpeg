@@ -1554,11 +1554,11 @@ fn surface_extend_edge_slot<'a>(
         return None;
     }
     let [first, second] = &structure.clauses;
-    let face = common_surface_patch_reference(
+    let face = crate::design::edge_resolve::surface_patch::common_reference(
         &first.face_reference_ordinals,
         &second.face_reference_ordinals,
     )?;
-    let edge = common_surface_patch_reference(
+    let edge = crate::design::edge_resolve::surface_patch::common_reference(
         &first.edge_reference_ordinals,
         &second.edge_reference_ordinals,
     )?;
@@ -1879,11 +1879,11 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
 ) -> Option<i64> {
     let structure = structure?;
     let [first, second] = &structure.clauses;
-    let common_edge_reference = common_surface_patch_reference(
+    let common_edge_reference = crate::design::edge_resolve::surface_patch::common_reference(
         &first.edge_reference_ordinals,
         &second.edge_reference_ordinals,
     )?;
-    let common_face_reference = common_surface_patch_reference(
+    let common_face_reference = crate::design::edge_resolve::surface_patch::common_reference(
         &first.face_reference_ordinals,
         &second.face_reference_ordinals,
     )?;
@@ -1920,14 +1920,6 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
         [edge] => Some(*edge),
         _ => None,
     }
-}
-
-pub(super) fn common_surface_patch_reference(left: &[u32], right: &[u32]) -> Option<u32> {
-    let mut common = left.iter().copied().collect::<FastSet<_>>();
-    common.retain(|reference| right.contains(reference));
-    (common.len() == 1)
-        .then(|| common.into_iter().next())
-        .flatten()
 }
 
 pub(super) fn operand_terminal_faces(

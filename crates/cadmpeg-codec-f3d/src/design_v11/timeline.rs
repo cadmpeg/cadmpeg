@@ -36,13 +36,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::operation::{self, Family};
 use crate::design::decode::operands::work_constructions::{stream_registrations, Registrations};
 use crate::design::feature_project::scope_order::{timeline_item_ordinals, TimelineRun};
-use crate::design::features::Feature as Stored;
+use crate::design::features::{tail_suppression, Feature as Stored};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use cadmpeg_f3d_native::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
-};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
 
 #[derive(Default)]
@@ -518,22 +516,6 @@ fn beside_thread_companions(
         .collect()
 }
 
-fn tail_suppression(
-    tail: &DesignScopeTailFlags,
-    item: Option<&DesignParameterScope>,
-    feature: Option<&DesignParameterScope>,
-) -> Option<bool> {
-    let stored = |scope: &DesignParameterScope| scope.stored_suppression().is_some();
-    let configured = |scope: &DesignParameterScope| scope.configured_suppression.is_some();
-    if item.is_some_and(stored) || item.into_iter().chain(feature).any(configured) {
-        return None;
-    }
-    let suppressed = tail.suppressed();
-    let joint = |scope: &DesignParameterScope| scope.kind() == DesignFeatureKind::Assemble;
-    let kept = feature.is_some_and(|scope| stored(scope) || joint(scope));
-    (suppressed || !kept).then_some(suppressed)
-}
-
 fn resolved_item(stored: &Stored<'_>) -> Feature {
     let family = operation::family(&stored.scope.kind());
     stated_item(stored, family_operation(family))
@@ -618,6 +600,7 @@ fn native(kind: &str, marker: Option<TimelineMarker>) -> FeatureOperation {
     FeatureOperation::Native {
         kind,
         marker,
+        geometry: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }
@@ -644,32 +627,36 @@ impl<'a> ItemTypes<'a> {
     }
 }
 
+fn derived_timeline_identity(
+    source: &str,
+    namespace: cadmpeg_ir::ids::IdentityNamespace,
+    record: Option<u64>,
+) -> cadmpeg_ir::ids::Identity {
+    let (namespace, encoded) = cadmpeg_f3d_native::ids::derived(source, namespace);
+    let encoded = IdentityKeyTail::percent_encode(&encoded);
+    let key = cadmpeg_ir::ids::IdentityKey::from(encoded.as_str().len())
+        .then(cadmpeg_ir::identity_key!(":"))
+        .with_tail(&encoded);
+    let key = match record {
+        Some(record) => key.colon(record),
+        None => key,
+    };
+    cadmpeg_ir::ids::Identity::compose(&namespace, key)
+}
+
 pub(super) fn item_feature_id(stream: &str, record: u64) -> FeatureId {
-    let (namespace, stream) = cadmpeg_f3d_native::ids::derived(
+    FeatureId::from(derived_timeline_identity(
         stream,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline-item"),
-    );
-    let stream = IdentityKeyTail::percent_encode(&stream);
-    FeatureId::compose(
-        &namespace,
-        cadmpeg_ir::ids::IdentityKey::from(stream.as_str().len())
-            .then(cadmpeg_ir::identity_key!(":"))
-            .with_tail(&stream)
-            .colon(record),
-    )
+        Some(record),
+    ))
 }
 
 pub(super) fn container_id(native: &str) -> ContainerId {
-    let (namespace, native) = cadmpeg_f3d_native::ids::derived(
+    ContainerId::from(derived_timeline_identity(
         native,
         cadmpeg_ir::identity_namespace!("f3d", "design", "timeline"),
-    );
-    let native = IdentityKeyTail::percent_encode(&native);
-    ContainerId::from(cadmpeg_ir::ids::Identity::compose(
-        &namespace,
-        cadmpeg_ir::ids::IdentityKey::from(native.as_str().len())
-            .then(cadmpeg_ir::identity_key!(":"))
-            .with_tail(&native),
+        None,
     ))
 }
 

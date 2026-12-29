@@ -35,6 +35,8 @@ use crate::test_support::exchange::decode_source;
 use crate::test_support::two_cubes::append_second_cube;
 use crate::{StepSchema, StepWriteOptions};
 
+mod saved;
+
 const TOLERANCE: f64 = 1.0e-9;
 
 fn id(name: &str) -> String {
@@ -746,4 +748,16 @@ fn a_body_with_a_hyperbolic_edge_has_a_camera() {
     let (text, report) = write_loose(&ir);
     assert!(!is_charged(&report, "the extent of what it shows"));
     assert_eq!(text.matches("CAMERA_IMAGE_3D_WITH_SCALE()").count(), 2);
+}
+
+#[test]
+fn a_camera_image_that_overflows_after_scaling_is_charged() {
+    let mut ir = document();
+    edit_views(&mut ir, |view| {
+        view.scale = cadmpeg_ir::scalar::PositiveReal::new(1.0e308);
+        view.curves.clear();
+    });
+    let (text, report) = write_loose(&ir);
+    assert!(!text.contains("CAMERA_IMAGE_3D_WITH_SCALE"));
+    assert!(!charged(&report, StepLossCode::DrawingReduced).is_empty());
 }

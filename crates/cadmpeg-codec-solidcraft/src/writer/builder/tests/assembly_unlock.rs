@@ -7,10 +7,13 @@ use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
+use cadmpeg_ir::design::names::NativeName;
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::ops::assembly::Place;
-use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    MemberOrder, NativeOwner, OccurrencePath, SetSelection, Unordered,
+    Anchor, MemberOrder, NativeOwner, OccurrencePath, PathStep, Picked, SetSelection, StepRef,
+    Unordered,
 };
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::{FeatureOperationKind, LoweringOutcome};
@@ -131,6 +134,7 @@ pub(super) fn add_native(ir: &mut CadIr, name: &str, marker: impl Into<Option<Ti
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("test:opaque"),
             marker: marker.into(),
+            geometry: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
@@ -165,7 +169,7 @@ fn mark_before(ir: &mut CadIr, feature: &cadmpeg_ir::design::ids::FeatureId) {
     ));
 }
 
-fn joint_from_source() -> cadmpeg_ir::design::ops::shared::Joint {
+pub(super) fn joint_from_source() -> cadmpeg_ir::design::ops::shared::Joint {
     use cadmpeg_ir::codec::DecodeOptions;
     let mut source = crate::test_support::box_document("solidcraft/87");
     source["components"] = json!([{"id": 1, "name": "Part", "parent": 0}]);
@@ -299,6 +303,77 @@ fn eval_saved_json(name: &str, document: &Value) -> Option<Value> {
         assert!(item["warning"].is_null(), "{item}");
     }
     Some(json!({"saved": reopened, "measured": measured}))
+}
+
+/// A hidden state is left out where a step of its path has no record or is not
+/// resolved, or where the occurrence itself has none. A loss names the occurrence.
+#[test]
+fn an_occurrence_that_hides_an_unwritten_one_is_written_with_a_loss() {
+    let hides = |steps: Vec<StepRef>| NestedOverride {
+        visible: Some(false),
+        ..NestedOverride::new(OccurrencePath(
+            steps.into_iter().map(PathStep::new).collect(),
+        ))
+    };
+    let (base, _) = assembly_cube(true);
+    let child = base.model.occurrences[2].id.clone();
+    let code = SolidcraftLossCode::WriterHiddenOccurrenceOmitted.kind();
+    let hidden_losses = |ir: &CadIr| {
+        let (output, _, _, _, losses) =
+            document(ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+        let named: Vec<_> = losses
+            .into_iter()
+            .filter(|loss| loss.code == code)
+            .map(|loss| loss.entity)
+            .collect();
+        (output["visibility"].clone(), named)
+    };
+
+    let mut written = base.clone();
+    written.model.occurrences[0].overrides = vec![hides(vec![StepRef::Occurrence(child.clone())])];
+    assert_eq!(
+        hidden_losses(&written),
+        (json!({"hidden_occurrences": [[1, 3]]}), Vec::new())
+    );
+
+    let mut suppressed = written;
+    suppressed.model.occurrences[2].suppressed = Some(true);
+
+    let mut unresolved = base.clone();
+    let name = NativeName::text(
+        cadmpeg_ir::codec_id!("solidcraft"),
+        cadmpeg_core::text::NonBlankString::new("child").unwrap(),
+    );
+    unresolved.model.occurrences[0].overrides = vec![hides(vec![StepRef::Native(name)])];
+
+    let products = &base.model.product_definitions;
+    let root = products.iter().find(|product| product.is_root()).unwrap();
+    let mut placed = Occurrence::new(
+        "synthetic:test:occurrence#root".try_into().unwrap(),
+        root.id.clone(),
+        Some(Transform::default()),
+    );
+    placed.visible = Some(false);
+    let mut hidden_root = base.clone();
+    hidden_root.model.occurrences.push(placed.clone());
+
+    let mut hidden_behind_a_cut = super::external_documents::unsupported_and_a_square();
+    placed.prototype = hidden_behind_a_cut.model.product_definitions[0].id.clone();
+    hidden_behind_a_cut.model.occurrences.push(placed);
+
+    for (ir, at) in [
+        (suppressed, 0),
+        (unresolved, 0),
+        (hidden_root, 3),
+        (hidden_behind_a_cut, 0),
+    ] {
+        let (visibility, losses) = hidden_losses(&ir);
+        assert!(visibility.is_null());
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert_eq!(loss.as_deref(), Some(ir.model.occurrences[at].id.as_str()));
+    }
 }
 
 #[test]
@@ -516,16 +591,15 @@ fn inactive_or_unrepresented_markers_cannot_fall_back() {
         let mut rolled = ir.clone();
         mark_before(&mut rolled, &design::feature_id("Marker"));
         refuses(&rolled);
-        let options = match &mut design::feature(&mut ir, "Marker").definition.operation {
-            FeatureOperation::Place(place) => &mut place.native_options,
-            FeatureOperation::Native { native_options, .. } => native_options,
-            _ => panic!("marker"),
-        };
-        options.insert(
-            cadmpeg_ir::codec_name!("f3d:unread"),
-            NativeOption::Bool(Dimension::Literal(true)),
-        );
-        refuses(&ir);
+        if let FeatureOperation::Place(place) =
+            &mut design::feature(&mut ir, "Marker").definition.operation
+        {
+            place.native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:unread"),
+                NativeOption::Bool(Dimension::Literal(true)),
+            );
+            refuses(&ir);
+        }
     }
     let (mut constrained, _) = assembly_cube(false);
     add_place(&mut constrained, "Constrained", vec![joint_from_source()]);
@@ -546,17 +620,198 @@ fn inactive_or_unrepresented_markers_cannot_fall_back() {
     }
 }
 
+/// The loss of a `marker` with `options` beside a written cube.
+#[track_caller]
+fn omitted_with_options(
+    marker: TimelineMarker,
+    options: NativeOptions,
+) -> cadmpeg_ir::report::loss::LossNote {
+    let (mut ir, part) = assembly_cube(false);
+    ground_first(&mut ir);
+    add_native(&mut ir, "Marker", marker);
+    let FeatureOperation::Native { native_options, .. } =
+        &mut design::feature(&mut ir, "Marker").definition.operation
+    else {
+        panic!("marker");
+    };
+    *native_options = options;
+    add_cube_features(&mut ir, Some(part), 10.0);
+    let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    assert!(!imported);
+    assert_eq!(names_of(&output), ["Sketch", "Extrude"]);
+    assert_eq!(output["occurrences"][0]["grounded"], true);
+    let id = design::feature_id("Marker");
+    let mut losses = losses
+        .into_iter()
+        .filter(|loss| loss.entity.as_deref() == Some(id.as_str()));
+    let loss = losses.next().expect("a loss for the marker");
+    assert!(losses.next().is_none());
+    loss
+}
+
+fn field_names(loss: &cadmpeg_ir::report::loss::LossNote) -> Vec<&str> {
+    let fields = loss.fields().unwrap_or_default();
+    fields.iter().map(|field| &**field).collect()
+}
+
+fn picked_occurrence() -> NativeOption {
+    let (ir, _) = assembly_cube(false);
+    NativeOption::Selection(SetSelection::one(
+        Anchor::Input,
+        Picked::component(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            ir.model.occurrences[0].id.clone(),
+        ))])),
+    ))
+}
+
 #[test]
-fn capture_position_with_a_later_joint_is_refused() {
-    let (mut ir, _) = assembly_cube(false);
+fn a_captured_position_with_rows_is_omitted_and_the_loss_names_the_rows() {
+    let row = NativeOption::List(vec![
+        NativeOption::Integer(Dimension::Literal(700)),
+        picked_occurrence(),
+    ]);
+    let loss = omitted_with_options(
+        TimelineMarker::PositionCapture,
+        BTreeMap::from([
+            (cadmpeg_ir::codec_name!("f3d:row:0"), row.clone()),
+            (cadmpeg_ir::codec_name!("f3d:row:1"), row),
+        ]),
+    );
+    assert_eq!(
+        loss.code,
+        SolidcraftLossCode::WriterPositionHistoryBaked.kind()
+    );
+    assert_eq!(field_names(&loss), ["f3d:row:0", "f3d:row:1"]);
+}
+
+#[test]
+fn a_ground_pin_with_its_occurrence_is_omitted_and_the_loss_names_the_option() {
+    let loss = omitted_with_options(
+        TimelineMarker::Grounding,
+        BTreeMap::from([(
+            cadmpeg_ir::codec_name!("f3d:occurrence"),
+            picked_occurrence(),
+        )]),
+    );
+    assert_eq!(
+        loss.code,
+        SolidcraftLossCode::WriterAssemblyMarkerOmitted.kind()
+    );
+    assert_eq!(field_names(&loss), ["f3d:occurrence"]);
+}
+
+#[test]
+fn a_component_creation_with_an_option_is_omitted_and_the_loss_names_the_option() {
+    let loss = omitted_with_options(
+        TimelineMarker::ComponentCreation,
+        BTreeMap::from([(
+            cadmpeg_ir::codec_name!("f3d:unread"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        )]),
+    );
+    assert_eq!(
+        loss.code,
+        SolidcraftLossCode::WriterAssemblyMarkerOmitted.kind()
+    );
+    assert_eq!(field_names(&loss), ["f3d:unread"]);
+}
+
+#[test]
+fn capture_position_with_a_later_joint_keeps_the_final_transforms() {
+    let (mut ir, part) = assembly_cube(false);
+    add_cube_features(&mut ir, Some(part), 10.0);
     add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
     design::push_feature(
         &mut ir,
         "Joint",
         FeatureOperation::Joint(Box::new(joint_from_source())),
     );
-    let err = document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap_err();
-    assert!(err.to_string().contains("test:opaque"), "{err}");
+    let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    assert!(!imported);
+    assert_eq!(names_of(&output), ["Sketch", "Extrude"]);
+    assert_eq!(output["assembly"]["joints"][0]["kind"], "rigid");
+    let baked = messages(&losses, SolidcraftLossCode::WriterPositionHistoryBaked);
+    let [message] = baked.as_slice() else {
+        panic!("one loss for the capture: {baked:?}");
+    };
+    assert!(message.contains(design::feature_id("Position").as_str()));
+}
+
+#[test]
+fn a_refused_joint_of_a_component_freezes_only_that_component() {
+    let (mut ir, part) = assembly_cube(false);
+    let names = ["First", "Second"];
+    for name in names {
+        let mut joint = joint_from_source();
+        joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
+        design::push_feature(&mut ir, name, FeatureOperation::Joint(Box::new(joint)));
+        design::feature(&mut ir, name).component = Some(part.clone());
+    }
+    add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
+    add_root_cube(&mut ir);
+    add_cube_features(&mut ir, None, 2.0);
+    let built = built_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    let mut kinds: Vec<_> = built.document["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|feature| feature["type"].as_str().unwrap())
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["extrude", "import", "sketch"]);
+    let refused = messages(&built.losses, SolidcraftLossCode::WriterHistoryStepFallback);
+    for name in names {
+        let id = design::feature_id(name);
+        let count = refused
+            .iter()
+            .filter(|loss| loss.contains(id.as_str()))
+            .count();
+        assert_eq!(count, 1, "{name}: {refused:?}");
+    }
+}
+
+#[test]
+fn an_assembly_joint_without_a_record_imports_the_bodies() {
+    let (mut ir, _) = assembly_cube(false);
+    let mut joint = joint_from_source();
+    joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
+    design::push_feature(&mut ir, "Joint", FeatureOperation::Joint(Box::new(joint)));
+    assert!(matches!(
+        document(&ir, Encoding::Json, None),
+        Err(CodecError::NotImplemented(_))
+    ));
+    let (output, _, imported, _, losses) =
+        document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert!(imported);
+    assert_eq!(names_of(&output), ["Import1"]);
+    assert!(output.get("assembly").is_none());
+    let joint = design::feature_id("Joint");
+    assert!(losses.iter().any(|loss| {
+        loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            && loss.message.contains(joint.as_str())
+    }));
+}
+
+#[test]
+fn each_refused_joint_of_an_assembly_has_one_loss() {
+    let (mut ir, _) = assembly_cube(false);
+    let names = ["First", "Second", "Third"];
+    for name in names {
+        let mut joint = joint_from_source();
+        joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Concentric;
+        design::push_feature(&mut ir, name, FeatureOperation::Joint(Box::new(joint)));
+    }
+    let (_, _, imported, _, losses) =
+        document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert!(imported);
+    for name in names {
+        let id = design::feature_id(name);
+        let named = losses.iter().filter(|loss| {
+            loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
+                && loss.message.contains(id.as_str())
+        });
+        assert_eq!(named.count(), 1, "{name}");
+    }
 }
 
 #[test]
@@ -1178,6 +1433,7 @@ fn a_suppressed_occurrence_leaves_the_other_placement_of_its_component() {
         &built.omissions,
         true,
         built.appearances,
+        built.records,
     );
     assert_eq!(arenas.occurrences, ArenaDisposition::Reported);
     assert_eq!(arenas.product_definitions, ArenaDisposition::Written);
@@ -1231,6 +1487,7 @@ fn a_component_that_only_suppressed_occurrences_reach_is_left_out() {
             &built.omissions,
             false,
             built.appearances,
+            built.records,
         );
         assert_eq!(arenas.product_definitions, ArenaDisposition::Reported);
         assert_eq!(arenas.bodies, ArenaDisposition::Reported);

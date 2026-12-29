@@ -51,9 +51,9 @@ use crate::native::protein::{
 };
 use crate::native::ufrx::{
     EmbeddedReferenceRecord, EmbeddedReferenceRecordWire, ExternalReferenceRecord,
-    ExternalReferenceRecordWire, UfrxModelStateParameterRecord, UfrxModelStateRecord,
-    UfrxModelStateRecordWire, UfrxOccurrenceRecord, UfrxOccurrenceRecordWire, UfrxParsedPrefix,
-    UfrxRecord, UfrxRepresentationRecord, UfrxRepresentationRecordWire,
+    ExternalReferenceRecordWire, OccurrencePatternAgreement, UfrxModelStateParameterRecord,
+    UfrxModelStateRecord, UfrxModelStateRecordWire, UfrxOccurrenceRecord, UfrxOccurrenceRecordWire,
+    UfrxParsedPrefix, UfrxRecord, UfrxRepresentationRecord, UfrxRepresentationRecordWire,
 };
 use crate::native::{
     ActiveCarrierRecord, AssemblyConstraintRecord, AssemblyGroundingRecord,
@@ -590,6 +590,9 @@ fn decode_container<'a>(
                 visibility_off: &design_view_visibility,
                 groundings: &assembly_groundings,
                 record_ordinals: Some(&record_ordinals),
+                every_record_read: assembly_inventory.every_occurrence_record_read
+                    && assembly_placements.len() == assembly_inventory.placements.len(),
+                unread_entries: ufrx.unread_occurrence_count(),
             },
         )?
     };
@@ -1782,7 +1785,7 @@ fn decode_container<'a>(
         }
         losses.extend(crate::feature::loft_sweep::retained_control_losses(
             read,
-            &unresolved.refused_surface_lofts,
+            &unresolved.refused_loft_sweeps,
         ));
         losses.extend(crate::feature::loft_sweep::native_path_losses(
             projected_operations.values(),
@@ -1985,14 +1988,12 @@ fn decode_container<'a>(
             }
             ProteinState::Absent | ProteinState::Empty { .. } | ProteinState::Malformed { .. } => {}
         }
-        losses.extend(InventorLossCode::AppearanceDefaultUnresolved.counted(
-            presentation_projection.unresolved_defaults,
-            |count| {
-                format!(
-                    "Could not resolve {count} PmApp document-default appearance assignment(s)."
-                )
-            },
-        ));
+        if let Some(cause) = presentation_projection.unresolved_default {
+            losses.push(InventorLossCode::AppearanceDefaultUnresolved.note(format!(
+                "Could not resolve PmApp document-default appearance assignment: {}.",
+                cause.description()
+            )));
+        }
         losses.extend(InventorLossCode::AppearanceAdditionalStyleNative.counted(
             presentation_projection.additional_style_bindings,
             |count| {
@@ -2047,17 +2048,31 @@ fn decode_container<'a>(
                 assembly_projection.suppressed_flagged,
             ));
             losses.extend(occurrence_without_block_loss(assembly_projection.unblocked));
+            losses.extend(occurrence_without_reference_loss(
+                assembly_projection.unreferenced,
+            ));
+            losses.extend(occurrence_kind_conflict_loss(
+                assembly_projection.kind_conflicts,
+            ));
             if let UfrxState::Parsed(document) = &container.ufrx {
                 losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
                 losses.extend(InventorLossCode::AssemblyLodTableUnattributed.counted(document.extended_lod_table_entries, |count| format!("Read {count} extended level-of-detail table entries without neutral state semantics.")));
-                let name_blocks = document
-                    .occurrences
-                    .iter()
-                    .filter(|occurrence| occurrence.header_name.is_some())
-                    .count();
-                losses.extend(InventorLossCode::AssemblyOccurrenceNameBlockUnattributed.counted(name_blocks, |name_blocks| format!(
-                        "Retained {name_blocks} occurrence name block(s) in native occurrence records; the block name is not stated as an occurrence name."
+                losses.extend(occurrence_pattern_losses(
+                    OccurrencePatternAgreement::new(
+                        ufrx_model_states,
+                        ufrx_occurrences,
+                        external_references,
+                    ),
+                    document.section_versions[2],
+                ));
+                losses.extend(InventorLossCode::AssemblyOccurrencePatternCountAssumed.counted(document.pattern_counts_without_table, |states| format!(
+                        "{states} UFRxDoc model state(s) store an occurrence-pattern count that is not zero, but with a pattern table the stream does not read, gives fewer occurrences or external references, or has only patterns that name no occurrence; it is read without one."
                     )));
+                if document.lod_table_form_assumed {
+                    losses.push(InventorLossCode::AssemblyLodTableFormAssumed.note(
+                        "The model-state count of the UFRxDoc stream does not settle the form of its level-of-detail table; a form that fits is assumed.",
+                    ));
+                }
             }
             let mut kept = assembly_projection
                 .unresolved_placements
@@ -2707,7 +2722,7 @@ struct UnresolvedDesign {
     revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    refused_surface_lofts: std::collections::HashSet<String>,
+    refused_loft_sweeps: std::collections::HashSet<String>,
     whole_edge_joints: std::collections::HashSet<cadmpeg_ir::design::ids::FeatureId>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     operand_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2837,7 +2852,7 @@ fn project_design(
             revolve_losses: features.revolve_losses,
             edge_treatment_losses: features.edge_treatment_losses,
             loft_losses: features.loft_losses,
-            refused_surface_lofts: features.refused_surface_lofts,
+            refused_loft_sweeps: features.refused_loft_sweeps,
             whole_edge_joints: features.whole_edge_joints,
             split_losses: features.split_losses,
             operand_losses: features.operand_losses,
@@ -3355,6 +3370,66 @@ pub(crate) fn occurrence_without_block_loss(unblocked: usize) -> Option<LossNote
         ))
 }
 
+/// Section-version entry 2 of the known streams that store occurrence patterns.
+const OCCURRENCE_PATTERN_VERSION: u16 = 17;
+
+fn occurrence_pattern_losses(
+    agreement: OccurrencePatternAgreement,
+    section_version: u16,
+) -> impl Iterator<Item = LossNote> {
+    use InventorLossCode as Code;
+    let OccurrencePatternAgreement {
+        patterns,
+        unlinked_ids,
+        unmatched_grids,
+        unlike_prototypes,
+        other_states,
+    } = agreement;
+    let assumed = if section_version == OCCURRENCE_PATTERN_VERSION {
+        0
+    } else {
+        patterns
+    };
+    [
+        Code::AssemblyOccurrencePatternNative.counted(patterns, |count| format!(
+            "Retained {count} occurrence pattern(s) of the UFRxDoc model states in native records; no component pattern states which occurrences they repeat."
+        )),
+        Code::AssemblyOccurrencePatternVersionAssumed.counted(assumed, |count| format!(
+            "Read {count} occurrence pattern(s) in the layout of section-version entry 2 of {OCCURRENCE_PATTERN_VERSION}; the entry is {section_version}."
+        )),
+        Code::AssemblyOccurrencePatternIdUnlinked.counted(unlinked_ids, |count| format!(
+            "Retained {count} occurrence id(s) of occurrence patterns that the read UFRxDoc occurrence table does not have exactly once; the occurrence that each names is not known."
+        )),
+        Code::AssemblyOccurrencePatternGridUnmatched.counted(unmatched_grids, |count| format!(
+            "Retained {count} occurrence pattern(s) as stored that do not fill the grid of their extents once, or that name an occurrence more than once."
+        )),
+        Code::AssemblyOccurrencePatternPrototypeMismatch.counted(unlike_prototypes, |count| format!(
+            "Retained {count} occurrence pattern(s) as stored in which a source and its copies instantiate more than one external reference."
+        )),
+        Code::AssemblyOccurrencePatternStateUnattributed.counted(other_states, |count| format!(
+            "Retained {count} copy record(s) of occurrence patterns as stored whose state word is not 1; the meaning of the word is unknown."
+        )),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+fn occurrence_without_reference_loss(unreferenced: usize) -> Option<LossNote> {
+    InventorLossCode::AssemblyOccurrenceWithoutReference.counted(unreferenced, |unreferenced| {
+        format!(
+            "Retained {unreferenced} assembly occurrence(s) that name no external reference in native records."
+        )
+    })
+}
+
+fn occurrence_kind_conflict_loss(conflicts: usize) -> Option<LossNote> {
+    InventorLossCode::AssemblyOccurrenceKindConflict.counted(conflicts, |conflicts| {
+        format!(
+            "Read {conflicts} UFRxDoc record(s) as assembly occurrences because they have an AmDc occurrence, but their kind says that they stand for a document."
+        )
+    })
+}
+
 fn occurrence_stop_loss(stop: &crate::external_reference::UfrxOccurrenceStop) -> LossNote {
     InventorLossCode::AssemblyOccurrenceRecordUnread.note(format!(
         "Occurrence record {} of {} at offset {} does not match the known layout; the table read ends there and {} occurrence(s) before it are kept: {}",
@@ -3441,6 +3516,11 @@ fn project_ufrx_state(
                 external_references: references,
                 embedded_references: embedded,
                 occurrences,
+                unread_occurrence_count: document.occurrence_stop.as_ref().and_then(|stop| {
+                    std::num::NonZeroU64::new(cadmpeg_core::decode::u64_from_index(
+                        stop.count - stop.index,
+                    ))
+                }),
                 tail_len: cadmpeg_core::decode::u64_from_index(
                     document.unparsed_tail.window().len(),
                 ),
@@ -3515,6 +3595,7 @@ fn project_ufrx_model_state(
         state: state.state,
         prefix_count: state.prefix_count,
         parameters,
+        occurrence_patterns: state.occurrence_patterns.clone(),
         suffix_len: cadmpeg_core::decode::u64_from_index(state.suffix.window().len()),
         suffix_sha256: String::from(cadmpeg_ir::hash::digest::Sha256Digest::digest(
             state.suffix.window(),
@@ -3599,11 +3680,16 @@ fn project_ufrx_occurrence(
         header_value: occurrence.header_value,
         title: occurrence.title.as_deref().map(str::to_owned),
         header_padding_words: occurrence.header_padding_words,
-        header_name: occurrence.header_name.clone(),
         prototype_document_id: occurrence
             .prototype_document_id
             .map(cadmpeg_ir::native::bytes::NativeBytes::from),
         component_name: occurrence.component_name.clone(),
+        document: occurrence.document.as_ref().map(|document| {
+            crate::native::ufrx::UfrxOccurrenceDocumentRecord {
+                name: document.name.clone(),
+                id: document.id.into(),
+            }
+        }),
         record_len: cadmpeg_core::decode::u64_from_index(occurrence.source.window().len()),
         record_sha256: String::from(cadmpeg_ir::hash::digest::Sha256Digest::digest(
             occurrence.source.window(),

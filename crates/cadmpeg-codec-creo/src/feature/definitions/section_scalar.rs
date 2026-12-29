@@ -37,7 +37,7 @@ pub(super) fn section_scalar(
 fn token_width(head: u8) -> Option<usize> {
     match head {
         0x00..=0x02 => Some(usize::from(head) + 3),
-        0x04 | 0x0d..=0x16 | 0x18 => Some(1),
+        0x04 | 0x0d..=0x18 => Some(1),
         0x19..=0x4a => {
             let base = if head < 0x32 { 0x19 } else { 0x32 };
             Some(match (head - base) % 5 {
@@ -76,7 +76,7 @@ fn token_value(token: &[u8]) -> Option<f64> {
     }
 }
 
-/// The value of a one-byte constant. `11` to `16` are angles in radians.
+/// The value of a one-byte constant. `11` to `17` are angles in radians.
 fn constant(selector: u8) -> Option<f64> {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
     match selector {
@@ -91,6 +91,7 @@ fn constant(selector: u8) -> Option<f64> {
         0x14 => Some(3.0 * FRAC_PI_2),
         0x15 => Some(-PI),
         0x16 => Some(-FRAC_PI_2),
+        0x17 => Some(-TAU),
         0x18 => Some(0.0),
         _ => None,
     }

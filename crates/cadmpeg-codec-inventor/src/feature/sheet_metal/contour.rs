@@ -354,12 +354,14 @@ pub(in crate::feature) fn project_all<'a>(
                 Some(((flange.identity.segment_token.as_str(), plate), flange))
             }),
     );
+    let features = crate::record_identity::record_index(&inventory.features);
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let mut outcomes = Outcomes::default();
     for (key, flange) in flanges {
         let Some(flange) = flange else {
             continue;
         };
-        let members = projection::members(flange, &inventory.features, &inventory.labels, |o| {
+        let members = projection::members(flange, &features, &labels, |o| {
             sketches.contains(&(key.0, o))
         });
         let outcome = match members {
@@ -431,8 +433,7 @@ fn project<'a>(
         .and_then(|sketch| index.sketch_ids.get(sketch.id().as_str()))
         .and_then(|id| index.sketches_by_id.get(id.as_str()))
         .refuse(PlateRefusal::ProfileSketch)?;
-    let normal = UnitVector3::normalized(*sketch.axes.normal.as_raw())
-        .refuse(PlateRefusal::ProfileSketch)?;
+    let normal = sketch.axes.normal;
     let direction = |reference: PmDcReference| {
         index
             .directions

@@ -12,6 +12,7 @@ use crate::design_v11::tree::Timeline;
 use crate::history::parameters::numbered_dimension;
 use crate::records::classify;
 use crate::records::FeatureHistory;
+use crate::sole::sole;
 
 /// How far the stored rise of a helix can lie from its stored rise per
 /// revolution times its revolutions, relative to it.
@@ -32,12 +33,13 @@ pub(in crate::design_v11) fn exact_lengths(
         .filter(|record| !record.parameters.contains_key("D4"))
         .filter_map(|record| {
             let owner = timeline.features_by_record.get(record.id.as_str())?;
-            let mut renamed = record
-                .parameters
-                .keys()
-                .map(NonBlankString::as_str)
-                .filter(|name| !numbered_dimension(name));
-            let name = renamed.next().filter(|_| renamed.next().is_none())?;
+            let name = sole(
+                record
+                    .parameters
+                    .keys()
+                    .map(NonBlankString::as_str)
+                    .filter(|name| !numbered_dimension(name)),
+            )?;
             let pitch = entries.owned(owner, name)?;
             let metres = *manager.get(pitch)?;
             let height = entries.owned(owner, "D3")?;

@@ -12,6 +12,7 @@ use cadmpeg_ir::design::ops::body::{
     ReplaceFaces, Retention, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool,
     TransformBodies, TransformMode, TransformStep, Transformation,
 };
+use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
 use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, ProjectionDirection};
@@ -29,6 +30,7 @@ use super::super::operation::principal;
 use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
+use crate::carchive::face_moves::FaceMotion;
 use crate::carchive::reader::{ScaleCenter, WalkedEntity, WalkedSplitForm};
 use crate::carchive::references::ReferenceList;
 use crate::carchive::surface_words::PieceBox;
@@ -61,9 +63,9 @@ impl Reader<'_> {
 
     /// The pieces of `targets` that the feature keeps, each by the body that
     /// it is part of and by the center of its box.
-    fn piece_boxes<S>(&mut self, targets: &[Picked]) -> Option<Kept<S>> {
+    fn piece_boxes<S>(&mut self, targets: &[Picked], result: PieceNumbers) -> Option<Kept<S>> {
         let boxes = self.context.read.kept_pieces(self.record);
-        let owners = piece_owners(targets, boxes)?;
+        let owners = piece_owners(targets, boxes, result)?;
         let pieces = boxes.iter().zip(owners).map(|(piece, owner)| {
             let target = targets.get(owner)?;
             let [x, y, z] = piece.center_m.map(|value| value * NATIVE_TO_IR);
@@ -180,7 +182,14 @@ impl Reader<'_> {
 /// of the result have one number, and the numbers follow the order of the
 /// targets, so the other pieces have the body of a piece of their number, the
 /// body whose name shares the most hops with a face, or that at their number.
-fn piece_owners(targets: &[Picked], boxes: &[PieceBox]) -> Option<Vec<usize>> {
+///
+/// The pieces of a mutual trim join, so their number does not tell their bodies
+/// apart: only a face gives the body of each.
+fn piece_owners(
+    targets: &[Picked],
+    boxes: &[PieceBox],
+    result: PieceNumbers,
+) -> Option<Vec<usize>> {
     if boxes.is_empty() {
         return None;
     }
@@ -205,17 +214,25 @@ fn piece_owners(targets: &[Picked], boxes: &[PieceBox]) -> Option<Vec<usize>> {
         faces.max().unwrap_or(0)
     };
     let named = |piece: &PieceBox| {
-        let whole = |list: &&[i64]| !list.is_empty() && shared(piece, list) == list.len();
-        only(lists.iter().map(whole))
+        let whole = |(place, list): (usize, &&[i64])| {
+            (!list.is_empty() && shared(piece, list) == list.len()).then_some(place)
+        };
+        crate::sole::sole(lists.iter().enumerate().filter_map(whole))
     };
     let nearest = |piece: &PieceBox| {
         let shared = lists.iter().map(|list| shared(piece, list));
         let shared = shared.collect::<Vec<_>>();
         let most = *shared.iter().max()?;
-        let near = shared.iter().map(|own| *own == most);
-        only(near).filter(|_| most >= NAMED_MAKER)
+        let near = shared
+            .iter()
+            .enumerate()
+            .filter_map(|(place, own)| (*own == most).then_some(place));
+        crate::sole::sole(near).filter(|_| most >= NAMED_MAKER)
     };
     let owner = |piece: &PieceBox| {
+        if result == PieceNumbers::OfTheJoinedBody {
+            return named(piece).or_else(|| nearest(piece));
+        }
         let mut fellows = boxes.iter().filter(|other| other.number == piece.number);
         named(piece)
             .or_else(|| fellows.find_map(named))
@@ -228,16 +245,18 @@ fn piece_owners(targets: &[Picked], boxes: &[PieceBox]) -> Option<Vec<usize>> {
     boxes.iter().map(owner).collect()
 }
 
+/// What the number of a piece states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PieceNumbers {
+    /// The body of the result that comes from one trimmed body.
+    OfABody,
+    /// The body that the pieces of all elements join to.
+    OfTheJoinedBody,
+}
+
 /// The leading words of a `FACE_ID_2001` list that name the feature of its first
 /// hop.
 const NAMED_MAKER: usize = 3;
-
-/// The place of the one `true` in `flags`.
-fn only(flags: impl Iterator<Item = bool>) -> Option<usize> {
-    let mut places = flags.enumerate().filter(|(_, flag)| *flag);
-    let (place, _) = places.next()?;
-    places.next().is_none().then_some(place)
-}
 
 pub(super) fn local_ids(ids: &[u32]) -> String {
     let ids = ids.iter().map(u32::to_string).collect::<Vec<_>>();
@@ -293,15 +312,91 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
 
 /// A trim whose object holds one list: its members trim each other.
 fn mutual_trim(reader: &mut Reader<'_>) -> SplitMode {
-    reader.unread("the kept side of a trim or a cut");
-    let elements = match reader.walked_list() {
-        Some(elements) => elements,
-        None => reader.unread_picks("the elements of a mutual trim"),
+    let elements = match reader.context.read.reference_lists(reader.record) {
+        [list] => list.items.as_deref().and_then(|items| reader.listed(items)),
+        _ => None,
     };
-    SplitMode::Mutual {
-        elements,
-        kept: None,
+    let distinct = elements.as_ref().and_then(|elements| {
+        let picks = named(elements.iter().cloned().map(Some))?;
+        let count = match &picks {
+            Picks::Named(picks) => picks.as_slice().len(),
+            _ => 0,
+        };
+        // Fewer than two bodies trim no other.
+        (count >= 2).then_some((picks, count == elements.len()))
+    });
+    let joined = PieceNumbers::OfTheJoinedBody;
+    let once = matches!(&distinct, Some((_, true)));
+    let kept = elements
+        .filter(|_| once)
+        .and_then(|elements| reader.piece_boxes(&elements, joined));
+    if kept.is_none() {
+        reader.unread("the kept side of a trim or a cut");
     }
+    let elements = distinct.map(|(elements, _)| elements);
+    SplitMode::Mutual {
+        elements: match elements {
+            Some(elements) => reader.selection(elements),
+            None => reader.unread_picks("the elements of a mutual trim"),
+        },
+        kept,
+    }
+}
+
+/// A cut of solids by a surface.
+fn surface_cut(reader: &mut Reader<'_>) -> SplitMode {
+    let read = reader.context.read;
+    let cut = read.surface_cut(reader.record);
+    let targets = cut.and_then(|cut| {
+        let targets = cut.targets.as_deref()?;
+        let targets = named(targets.iter().map(|target| reader.entity(target.as_ref()?)))?;
+        Some(reader.selection(targets))
+    });
+    let tool = cut.and_then(|cut| {
+        let tool = reader.entity(cut.tool.as_ref()?)?;
+        reader.split_tool(vec![tool])
+    });
+    let whole = targets.is_some() && tool.is_some();
+    let stored = (!whole).then(|| stored_surface_cut(reader)).flatten();
+    let (stored_target, stored_tool) = stored.unzip();
+    let kept = cut.and_then(|cut| cut.reversed);
+    if kept.is_some() {
+        reader.out.surface_words.push(reader.feature.id.clone());
+    } else {
+        reader.unread("the kept side of a trim or a cut");
+    }
+    let target = targets.or(stored_target);
+    let tools = tool.unwrap_or_else(|| SplitTool::Geometry {
+        tools: stored_tool.unwrap_or_else(|| reader.unread_picks("the surface of a cut")),
+        extend: None,
+    });
+    SplitMode::ByTools {
+        targets: Some(target.unwrap_or_else(|| reader.unread_picks("the trimmed or cut bodies"))),
+        tools,
+        method: None,
+        kept: kept.map(|reversed| Kept::Side {
+            side: Dimension::Literal(reversed),
+        }),
+    }
+}
+
+/// The body and the surface that the selections of the lanes give for a cut.
+fn stored_surface_cut(reader: &mut Reader<'_>) -> Option<(SetSelection, SetSelection)> {
+    let selections = reader.context.read.faces(reader.record);
+    let [target, tool] = selections.as_slice() else {
+        return None;
+    };
+    let owner = target
+        .owner
+        .and_then(|owner| reader.context.features.get(owner))
+        .filter(|owner| reader.context.precedes(owner, &reader.feature.id))
+        .cloned()
+        .map(NativeOwner::Feature);
+    let target = text(&target.path, owner)
+        .and_then(|pick| named(std::iter::once(Some(pick))))
+        .map(|picks| reader.selection(picks));
+    let tool = reader.faces([tool]);
+    target.zip(tool)
 }
 
 struct BodySplit<'a> {
@@ -463,41 +558,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
             }
         }
         Some(FeatureClass::SplitFace) => split_line(&mut reader, &mut native_options),
-        Some(FeatureClass::CutWithSurface) => {
-            let selections = read.faces(reader.record);
-            let pair = match selections.as_slice() {
-                [target, tool] => {
-                    let owner = target
-                        .owner
-                        .and_then(|owner| reader.context.features.get(owner))
-                        .filter(|owner| reader.context.precedes(owner, &reader.feature.id))
-                        .cloned()
-                        .map(NativeOwner::Feature);
-                    let target = text(&target.path, owner)
-                        .and_then(|pick| named(std::iter::once(Some(pick))))
-                        .map(|picks| reader.selection(picks));
-                    let tool = reader.faces([tool]);
-                    target.zip(tool)
-                }
-                _ => None,
-            };
-            let (target, tool) = pair.unwrap_or_else(|| {
-                (
-                    reader.unread_picks("the trimmed or cut bodies"),
-                    reader.unread_picks("the surface of a cut"),
-                )
-            });
-            reader.unread("the kept side of a trim or a cut");
-            SplitMode::ByTools {
-                targets: Some(target),
-                tools: SplitTool::Geometry {
-                    tools: tool,
-                    extend: None,
-                },
-                method: None,
-                kept: None,
-            }
-        }
+        Some(FeatureClass::CutWithSurface) => surface_cut(&mut reader),
         _ if read.reference_lists(reader.record).len() == 1 => mutual_trim(&mut reader),
         _ => {
             let [tools, targets] = match read.reference_lists(reader.record) {
@@ -507,7 +568,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
             };
             let kept = targets
                 .as_deref()
-                .and_then(|targets| reader.piece_boxes(targets));
+                .and_then(|targets| reader.piece_boxes(targets, PieceNumbers::OfABody));
             if kept.is_none() {
                 reader.unread("the kept side of a trim or a cut");
             }
@@ -598,6 +659,45 @@ pub(super) fn replace_faces(mut reader: Reader<'_>) -> FeatureOperation {
     )))
 }
 
+/// The offset of faces in place that a face move of the kind states: along the
+/// normals of its faces, or against them where it is reversed.
+fn offset_faces(mut reader: Reader<'_>, faces: SetSelection, reversed: bool) -> FeatureOperation {
+    let distance = reader.size(&LENGTH, Length::new, "the distance of a face move");
+    reader.out.offset_sides.push(reader.feature.id.clone());
+    FeatureOperation::Offset(Box::new(Offset {
+        sets: vec![OffsetSet {
+            distance: distance.and_then(|distance| super::surface::against(distance, reversed)),
+            ..OffsetSet::new(faces)
+        }],
+        ..Offset::new(OffsetResult::Move {})
+    }))
+}
+
+/// The translation `delta_m` along the axes of the model, in metres: its sole
+/// component holds the dimension of the move where that has the same length.
+fn translation(reader: &mut Reader<'_>, delta_m: [f64; 3]) -> TransformStep {
+    let delta = delta_m.map(|value| Length::new(value * NATIVE_TO_IR));
+    let along: Vec<_> = (0..3).filter(|axis| delta_m[*axis].abs() > 0.0).collect();
+    let mut delta = delta.map(|value| value.map(Dimension::Literal));
+    if let &[axis] = along.as_slice() {
+        let length = delta_m[axis].abs() * NATIVE_TO_IR;
+        let holds = reader.value("D1", &LENGTH, Length::new);
+        let held = holds.and_then(|value| value.0);
+        if held.is_some_and(|value| (value.get() - length).abs() <= EPS_MOVE_LENGTH) {
+            let bound = reader.bind("D1", &LENGTH, held);
+            delta[axis] =
+                bound.and_then(|bound| super::surface::against(bound, delta_m[axis] < 0.0));
+        }
+    }
+    TransformStep::Components { frame: None, delta }
+}
+
+/// How far the length of a translation can lie from its dimension, in
+/// millimetres.
+const EPS_MOVE_LENGTH: f64 = 1.0e-6;
+
+/// A move of faces: an offset along their normals, a translation, or a
+/// rotation where its dimension is an angle.
 pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
     let direction = reader
         .context
@@ -605,9 +705,24 @@ pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
         .objects
         .face_moves
         .get(&reader.record.id);
+    let walked = reader.context.read.face_move(reader.record);
     let dimensions = reader.dimensions();
     let holds = |kind| matches!(dimensions[..], [name] if reader.holds(name, kind));
     let (angle, distance) = (holds(&ANGLE), holds(&LENGTH));
+    let faces = walked.and_then(|walked| {
+        let picks = reader.listed(&walked.faces)?;
+        named(picks.into_iter().map(Some))
+    });
+    let faces = match faces {
+        Some(picks) => reader.selection(picks),
+        None => reader.stored_faces("the moved faces"),
+    };
+    let motion = walked.and_then(|walked| walked.motion);
+    // The line blocks of the object state the motion before its motion word.
+    let offset = distance && direction.is_none();
+    if let (Some(FaceMotion::Offset { reversed }), true) = (motion, offset) {
+        return offset_faces(reader, faces, reversed);
+    }
     let step = match direction {
         _ if angle => TransformStep::Rotate {
             axis: reader.unread_construction("the axis of a face rotation"),
@@ -618,12 +733,16 @@ pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
             distance: reader.size(&LENGTH, Length::new, "the distance of a face move"),
         },
         _ => {
-            reader.unread("the motion of a face move");
-            TransformStep::Native(cadmpeg_core::nonblank_literal!("sldprt:move-face"))
+            if let Some(FaceMotion::Translation { delta_m }) = motion {
+                translation(&mut reader, delta_m)
+            } else {
+                reader.unread("the motion of a face move");
+                TransformStep::Native(cadmpeg_core::nonblank_literal!("sldprt:move-face"))
+            }
         }
     };
     FeatureOperation::MoveFaces(Box::new(MoveFaces::new(
-        reader.stored_faces("the moved faces"),
+        faces,
         Transformation {
             steps: vec![step],
             ..Transformation::new()
@@ -662,13 +781,13 @@ fn origin_feature(reader: &Reader<'_>) -> Option<cadmpeg_ir::design::ids::Featur
     use crate::history::classify::HistoryRoles;
 
     let context = reader.context;
-    let histories = context.read.histories.iter();
-    let mut origins = histories.flat_map(|history| {
+    let origin = sole(context.read.histories.iter().flat_map(|history| {
         let roles = HistoryRoles::new(&history.features);
-        let records = history.features.iter();
-        records.filter(move |record| roles.role(record) == Some(TreeNodeRole::ModelOrigin))
-    });
-    let origin = origins.next().filter(|_| origins.next().is_none())?;
+        history
+            .features
+            .iter()
+            .filter(move |record| roles.role(record) == Some(TreeNodeRole::ModelOrigin))
+    }))?;
     let feature = context.features.get(&origin.id)?;
     context
         .precedes(feature, &reader.feature.id)
@@ -806,12 +925,20 @@ pub(super) fn flex(mut reader: Reader<'_>) -> FeatureOperation {
 #[cfg(test)]
 mod tests {
     use super::super::super::names::native;
-    use super::{piece_owners, PieceBox};
+    use super::{piece_owners, PieceBox, PieceNumbers};
     use cadmpeg_ir::design::selection::{PickTarget, Picked};
 
     /// The owners of pieces, each with its number and the lists of its faces,
     /// among the bodies that `targets` name.
     fn owners(targets: &[&[u32]], pieces: &[(u32, &[&[u32]])]) -> Option<Vec<usize>> {
+        owners_in(PieceNumbers::OfABody, targets, pieces)
+    }
+
+    fn owners_in(
+        numbers: PieceNumbers,
+        targets: &[&[u32]],
+        pieces: &[(u32, &[&[u32]])],
+    ) -> Option<Vec<usize>> {
         let targets = targets.iter().map(|list| {
             let mut target = Picked::new(PickTarget::Native { within: None });
             target.native = Some(native(list));
@@ -824,7 +951,11 @@ mod tests {
             number: *number,
             count: None,
         });
-        piece_owners(&targets.collect::<Vec<_>>(), &boxes.collect::<Vec<_>>())
+        piece_owners(
+            &targets.collect::<Vec<_>>(),
+            &boxes.collect::<Vec<_>>(),
+            numbers,
+        )
     }
 
     const FIRST: &[u32] = &[74, 5, 100, 0, 1];
@@ -854,5 +985,18 @@ mod tests {
         assert_eq!(owners(&[FIRST, SECOND], &[(3, &[other])]), None);
         assert_eq!(owners(&[FIRST], &[(3, &[other])]), Some(vec![0]));
         assert_eq!(owners(&[FIRST], &[]), None);
+    }
+
+    #[test]
+    fn the_number_of_a_joined_body_gives_no_piece_its_member() {
+        let near: &[u32] = &[74, 7, 200, 0, 3];
+        let other: &[u32] = &[74, 9, 300, 0, 4];
+        let joined = |pieces: &[(u32, &[&[u32]])]| {
+            owners_in(PieceNumbers::OfTheJoinedBody, &[FIRST, SECOND], pieces)
+        };
+        let pieces: [(u32, &[&[u32]]); 2] = [(1, &[near]), (1, &[FIRST])];
+        assert_eq!(joined(&pieces), Some(vec![1, 0]));
+        let pieces: [(u32, &[&[u32]]); 2] = [(1, &[FIRST]), (1, &[other])];
+        assert_eq!(joined(&pieces), None);
     }
 }

@@ -91,9 +91,7 @@ pub(crate) mod composite;
 const EPS_FEATURE_PROJECT_HOLE_E10: f64 = 1.0e-10;
 
 pub(crate) const FLAT_PATTERN_DEFINITION_KIND: &str = "FlatPatternDefinition";
-pub(crate) const FEATURE_TYPE: [u8; 16] = [
-    0x91, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const FEATURE_TYPE: [u8; 16] = inventor_id(0x9087_4d91);
 const END_OF_FEATURES_TYPE: [u8; 16] = [
     0x24, 0xfd, 0x41, 0x8f, 0xd2, 0x11, 0xac, 0x6e, 0x00, 0x08, 0x2a, 0xab, 0x32, 0xa3, 0xdc, 0x09,
 ];
@@ -187,9 +185,7 @@ const PLATE_PROFILE_SELECTION_TYPE: [u8; 16] = [
 pub(crate) const KERNEL_ENTITY_LINK_TYPE: [u8; 16] = [
     0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59, 0x01, 0x7a,
 ];
-pub(crate) const WORK_PLANE_TYPE: [u8; 16] = [
-    0x42, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const WORK_PLANE_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df42);
 const TERMINATION_FLAG_TYPE: [u8; 16] = [
     0xfd, 0x24, 0x89, 0x3d, 0xd2, 0x11, 0xfa, 0x99, 0x00, 0x08, 0x40, 0xab, 0x06, 0x63, 0xdc, 0x09,
 ];
@@ -265,7 +261,7 @@ pub(crate) struct FeatureProjection {
     pub(crate) revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    pub(crate) refused_surface_lofts: std::collections::HashSet<String>,
+    pub(crate) refused_loft_sweeps: std::collections::HashSet<String>,
     pub(crate) split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// The refused operands of the families without a loss list of their own.
     pub(crate) operand_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -1057,100 +1053,112 @@ fn parse_pattern_feature(
     version: u8,
     family: PmDcPatternFamily,
 ) -> Result<PmDcPatternFeaturePayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("pattern-feature state")?.cast_signed();
-    let outline_value = cursor.u32("pattern-feature outline value")?;
-    let properties = reference_list(&mut cursor, 2, "pattern-feature properties")?;
-    let value = cursor.u32("pattern-feature value")?;
-    let participants = reference_list(&mut cursor, 2, "pattern-feature participants")?;
-    let mut property_slots = Vec::new();
-    for _ in 0..6 {
-        property_slots.push(cursor.reference("pattern-feature property slot")?);
-    }
-    let control = cursor.u8("pattern-feature control")?;
-    let mut extension_values = Vec::new();
-    match family {
-        PmDcPatternFamily::Rectangular if version >= 29 => {
-            pattern_slots(&mut cursor, 12, &mut property_slots)?;
-            pattern_values(&mut cursor, 8, &mut extension_values)?;
-            pattern_slots(&mut cursor, 14, &mut property_slots)?;
-            if version >= 30 {
-                pattern_values(&mut cursor, 6, &mut extension_values)?;
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "pattern-feature state",
+        "pattern feature",
+        |cursor, header, state| {
+            let outline_value = cursor.u32("pattern-feature outline value")?;
+            let properties = reference_list(cursor, 2, "pattern-feature properties")?;
+            let value = cursor.u32("pattern-feature value")?;
+            let participants = reference_list(cursor, 2, "pattern-feature participants")?;
+            let mut property_slots = Vec::new();
+            for _ in 0..6 {
+                property_slots.push(cursor.reference("pattern-feature property slot")?);
             }
-        }
-        PmDcPatternFamily::Rectangular => {
-            let remaining = if version > 20 { 26 } else { 20 };
-            pattern_slots(&mut cursor, remaining, &mut property_slots)?;
-        }
-        PmDcPatternFamily::Circular => {
-            let slots = cursor.remaining() / 4;
-            pattern_slots(&mut cursor, slots, &mut property_slots)?;
-        }
-        PmDcPatternFamily::Mirror => {
-            pattern_slots(&mut cursor, 5, &mut property_slots)?;
-            if version > 20 {
-                pattern_values(&mut cursor, 6, &mut extension_values)?;
+            let control = cursor.u8("pattern-feature control")?;
+            let mut extension_values = Vec::new();
+            match family {
+                PmDcPatternFamily::Rectangular if version >= 29 => {
+                    pattern_slots(cursor, 12, &mut property_slots)?;
+                    pattern_values(cursor, 8, &mut extension_values)?;
+                    pattern_slots(cursor, 14, &mut property_slots)?;
+                    if version >= 30 {
+                        pattern_values(cursor, 6, &mut extension_values)?;
+                    }
+                }
+                PmDcPatternFamily::Rectangular => {
+                    let remaining = if version > 20 { 26 } else { 20 };
+                    pattern_slots(cursor, remaining, &mut property_slots)?;
+                }
+                PmDcPatternFamily::Circular => {
+                    let slots = cursor.remaining() / 4;
+                    pattern_slots(cursor, slots, &mut property_slots)?;
+                }
+                PmDcPatternFamily::Mirror => {
+                    pattern_slots(cursor, 5, &mut property_slots)?;
+                    if version > 20 {
+                        pattern_values(cursor, 6, &mut extension_values)?;
+                    }
+                    if version >= 29 {
+                        pattern_slots(cursor, 1, &mut property_slots)?;
+                        pattern_values(cursor, 8, &mut extension_values)?;
+                        pattern_slots(cursor, 1, &mut property_slots)?;
+                    } else {
+                        pattern_slots(cursor, 2, &mut property_slots)?;
+                    }
+                }
             }
-            if version >= 29 {
-                pattern_slots(&mut cursor, 1, &mut property_slots)?;
-                pattern_values(&mut cursor, 8, &mut extension_values)?;
-                pattern_slots(&mut cursor, 1, &mut property_slots)?;
-            } else {
-                pattern_slots(&mut cursor, 2, &mut property_slots)?;
-            }
-        }
-    }
-    cursor.finish("pattern feature")?;
-    Ok(PmDcPatternFeaturePayload {
-        save_version_major: version,
-        header,
-        state,
-        outline_value,
-        properties,
-        value,
-        participants,
-        family,
-        property_slots,
-        control,
-        extension_values,
-    })
+            Ok(PmDcPatternFeaturePayload {
+                save_version_major: version,
+                header,
+                state,
+                outline_value,
+                properties,
+                value,
+                participants,
+                family,
+                property_slots,
+                control,
+                extension_values,
+            })
+        },
+    )
 }
 
 pub(crate) fn parse_feature(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("feature state")?.cast_signed();
-    let outline_value = cursor.u32("feature outline value")?;
-    let properties = reference_list(&mut cursor, 2, "feature property list")?;
-    let value = cursor.u32("feature value")?;
-    cursor.finish("feature")?;
-    Ok(PmDcFeaturePayload {
-        save_version_major: version,
-        header,
-        state,
-        outline_value,
-        properties,
-        value,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "feature state",
+        "feature",
+        |cursor, header, state| {
+            let outline_value = cursor.u32("feature outline value")?;
+            let properties = reference_list(cursor, 2, "feature property list")?;
+            let value = cursor.u32("feature value")?;
+            Ok(PmDcFeaturePayload {
+                save_version_major: version,
+                header,
+                state,
+                outline_value,
+                properties,
+                value,
+            })
+        },
+    )
 }
 
 fn parse_terminator(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeatureTerminatorPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("feature terminator state")?.cast_signed();
-    cursor.finish("feature terminator")?;
-    Ok(PmDcFeatureTerminatorPayload {
-        save_version_major: version,
-        header,
-        state,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "feature terminator state",
+        "feature terminator",
+        |_, header, state| {
+            Ok(PmDcFeatureTerminatorPayload {
+                save_version_major: version,
+                header,
+                state,
+            })
+        },
+    )
 }
 
 type PropertyParser =
@@ -2170,6 +2178,7 @@ pub(crate) struct ProjectionIndex<'a> {
     plate_sketches: HashMap<(&'a str, u32), u32>,
     operations: std::cell::RefCell<BTreeMap<String, operation::Operation>>,
     selection_reads: std::cell::RefCell<BTreeMap<String, loft_sweep::ResolvedSelection>>,
+    plate_operands: std::cell::RefCell<HashMap<String, sheet_metal::operands::PlateOperands>>,
 }
 
 #[derive(Default)]
@@ -2226,7 +2235,7 @@ pub(crate) fn project(
             revolve_losses: Vec::new(),
             edge_treatment_losses: Vec::new(),
             loft_losses: Vec::new(),
-            refused_surface_lofts: std::collections::HashSet::new(),
+            refused_loft_sweeps: std::collections::HashSet::new(),
             split_losses: Vec::new(),
             operand_losses: Vec::new(),
             plate_losses: (!inventory.sheet_metal_flanges.is_empty())
@@ -2367,6 +2376,7 @@ pub(crate) fn project(
         plate_sketches: plate_sketches(inventory, sketch),
         operations: std::cell::RefCell::new(BTreeMap::new()),
         selection_reads: std::cell::RefCell::new(BTreeMap::new()),
+        plate_operands: std::cell::RefCell::new(HashMap::new()),
     };
     let labels = crate::label::labels_by_owner(&inventory.labels);
     let token = feature_tokens.iter().next().copied();
@@ -2424,7 +2434,7 @@ pub(crate) fn project(
     let mut revolve_losses = Vec::new();
     let mut edge_treatment_losses = Vec::new();
     let mut loft_losses = Vec::new();
-    let mut refused_surface_lofts = std::collections::HashSet::new();
+    let mut refused_loft_sweeps = std::collections::HashSet::new();
     let mut split_losses = Vec::new();
     let mut operand_losses = Vec::new();
     let mut bends_with_options = 0_usize;
@@ -2576,10 +2586,11 @@ pub(crate) fn project(
                                 &mut loft_losses,
                             )
                         {
-                            refused_surface_lofts.insert(feature.id());
+                            refused_loft_sweeps.insert(feature.id());
                             None
                         } else {
-                            loft_sweep::projection::project(
+                            let before = loft_losses.len();
+                            let projected = loft_sweep::projection::project(
                                 ctx,
                                 feature,
                                 label,
@@ -2593,7 +2604,11 @@ pub(crate) fn project(
                                         .as_deref()
                                 },
                                 &mut loft_losses,
-                            )
+                            );
+                            if projected.is_none() && loft_losses.len() > before {
+                                refused_loft_sweeps.insert(feature.id());
+                            }
+                            projected
                         }
                     }
                     FeatureFamily::Coil => {
@@ -2602,7 +2617,9 @@ pub(crate) fn project(
                     FeatureFamily::Revolve => {
                         project_revolve(ctx, feature, label, &index, &mut revolve_losses)
                     }
-                    FeatureFamily::Motion => motion::project(ctx, feature, label, &index),
+                    FeatureFamily::Motion => {
+                        motion::project(ctx, feature, label, &index, &mut operand_losses)
+                    }
                     FeatureFamily::Combine => combine::project(ctx, feature, &index)
                         .map_err(|reason| {
                             refused(
@@ -3109,6 +3126,7 @@ pub(crate) fn project(
             )
         })
         .collect::<HashMap<_, _>>();
+    let plates_by_key = sheet_metal::projection::plates_by_shared_key(inventory);
     for item in &mut projected {
         if item.neutral || !item.node.is_of(sheet_metal::BEND_CLASS) {
             continue;
@@ -3125,6 +3143,7 @@ pub(crate) fn project(
             ctx,
             source,
             &index,
+            &plates_by_key,
             inventory,
             |plate| {
                 let (id, place) = walls.get(&plate.id())?;
@@ -3210,7 +3229,7 @@ pub(crate) fn project(
         revolve_losses,
         edge_treatment_losses,
         loft_losses,
-        refused_surface_lofts,
+        refused_loft_sweeps,
         split_losses,
         operand_losses: operand_losses
             .into_iter()
@@ -4145,7 +4164,7 @@ fn plate_profile(
     let profile = index
         .profiles
         .material(token, sketch_ordinal, neutral_sketch, &[link])?;
-    Some((profile, neutral_sketch.axes.normal))
+    Some((profile, neutral_sketch.axes.normal.into()))
 }
 
 fn plate_result(
@@ -4527,13 +4546,19 @@ fn target_plane(
     u_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     v_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     native: String,
-) -> Option<(operation::PlaneFrame, cadmpeg_core::text::NonBlankString)> {
+) -> Option<(
+    crate::sketch::read::PlaneFrame,
+    cadmpeg_core::text::NonBlankString,
+)> {
     let vector = |value: [cadmpeg_ir::scalar::FiniteReal; 3]| {
         Vector3::new(value[0].get(), value[1].get(), value[2].get())
     };
     let u_axis = vector(u_axis);
-    let plane =
-        operation::PlaneFrame::new(point_mm(&origin), u_axis.cross(vector(v_axis)), u_axis)?;
+    let plane = crate::sketch::read::PlaneFrame::new(
+        point_mm(&origin),
+        u_axis.cross(vector(v_axis)),
+        u_axis,
+    )?;
     Some((plane, cadmpeg_core::text::NonBlankString::new(native)?))
 }
 
@@ -5406,6 +5431,176 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_incomplete_profile_body_emits_profile_body_undecoded_loss() {
+        use cadmpeg_asm::kernel_header::RefWidth;
+        use cadmpeg_asm::test_support::carrier::{
+            put_double, put_fields, put_header, put_int, put_plain, put_state, put_surface,
+            put_triple, INT, REF,
+        };
+        let width = RefWidth::Eight;
+        let mut raw = Vec::new();
+        put_header(&mut raw, width);
+        // Slot 0: asmheader.
+        put_plain(&mut raw, width, "asmheader", &[]);
+        // Slots 1..=3: body (key 7), lump, shell.
+        put_plain(
+            &mut raw,
+            width,
+            "body",
+            &[
+                (REF, -1),
+                (INT, 7),
+                (REF, -1),
+                (REF, 2),
+                (REF, -1),
+                (REF, -1),
+            ],
+        );
+        put_plain(
+            &mut raw,
+            width,
+            "lump",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 3),
+                (REF, 1),
+            ],
+        );
+        put_plain(
+            &mut raw,
+            width,
+            "shell",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 4),
+                (REF, -1),
+                (REF, 2),
+            ],
+        );
+        // Slot 4: face pointing at loop 6 and surface 5.
+        put_fields(
+            &mut raw,
+            width,
+            "face",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 6),
+                (REF, 3),
+                (REF, -1),
+                (REF, 5),
+            ],
+        );
+        raw.extend_from_slice(&[0x0b, 0x0b, 0x11]);
+        // Slot 5: sphere-surface.
+        put_surface(&mut raw, width, [0.0; 3]);
+        // Slot 6: loop owned by face 4 pointing at coedge 7.
+        put_plain(
+            &mut raw,
+            width,
+            "loop",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, 7),
+                (REF, 4),
+            ],
+        );
+        // Slot 7: coedge pointing at edge 8.
+        put_fields(
+            &mut raw,
+            width,
+            "coedge",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, 7),
+                (REF, 7),
+                (REF, 7),
+                (REF, 8),
+            ],
+        );
+        raw.push(0x0b);
+        put_int(&mut raw, width, REF, 6);
+        put_int(&mut raw, width, INT, 0);
+        put_int(&mut raw, width, REF, -1);
+        raw.push(0x11);
+        // Slot 8: closed edge referencing vertex 9 at both ends.
+        put_fields(
+            &mut raw,
+            width,
+            "edge",
+            &[(REF, -1), (INT, -1), (REF, -1), (REF, 9)],
+        );
+        put_double(&mut raw, 0.0);
+        put_int(&mut raw, width, REF, 9);
+        put_double(&mut raw, std::f64::consts::TAU);
+        put_int(&mut raw, width, REF, 7);
+        put_int(&mut raw, width, REF, 10);
+        raw.extend_from_slice(&[0x0b, 0x11]);
+        // Slot 9: vertex with missing point reference (-1), so emit_edges_dense
+        // keeps edge 8 while emit_vertices_dense drops vertex 9.
+        put_plain(
+            &mut raw,
+            width,
+            "vertex",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, 8),
+                (INT, 0),
+                (REF, -1),
+            ],
+        );
+        // Slot 10: closed circle curve.
+        put_fields(
+            &mut raw,
+            width,
+            "ellipse-curve",
+            &[(REF, -1), (INT, -1), (REF, -1)],
+        );
+        put_triple(&mut raw, 0x13, [0.0; 3]);
+        put_triple(&mut raw, 0x14, [0.0, 0.0, 1.0]);
+        put_triple(&mut raw, 0x14, [1.0, 0.0, 0.0]);
+        put_double(&mut raw, 1.0);
+        raw.extend_from_slice(&[0x0b, 0x0b, 0x11]);
+        put_state(&mut raw, width, (13, -1, -1, 0), &[]);
+        let payload = crate::test_support::history_carrier::framed_carrier(&raw);
+        let bodies = with_record(
+            crate::kernel::KERNEL_RECORD_TYPE_ID,
+            &payload,
+            DecodePolicy::service(),
+            super::profile::decode_profile_bodies,
+        )
+        .expect("profile bodies");
+        assert_eq!((bodies.bodies.len(), bodies.undecoded), (1, 0));
+        assert_eq!(bodies.bodies[0].wires.len(), 1);
+        assert!(bodies.bodies[0].wires[0].edges.is_empty());
+        assert_eq!(bodies.bounded.len(), 1);
+        let loss = &bodies.bounded[0];
+        assert_eq!(
+            loss.code,
+            crate::loss::InventorLossCode::FeatureProfileBodyUndecoded.kind()
+        );
+        assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+        assert_eq!(loss.count, None);
+        assert_eq!(loss.entity, None);
+    }
+
+    #[test]
     fn feature_parse_issue_refuses_entity_limit_before_push() {
         assert_issue_refused_before_push("admit Inventor PmDc feature issue", |policy| {
             inventory_with_record(END_OF_FEATURES_TYPE, &[], policy).map(|found| found.issues.len())
@@ -5796,6 +5991,7 @@ pub(crate) mod tests {
             plate_sketches: std::collections::HashMap::new(),
             operations: std::cell::RefCell::new(BTreeMap::new()),
             selection_reads: std::cell::RefCell::new(BTreeMap::new()),
+            plate_operands: std::cell::RefCell::new(std::collections::HashMap::new()),
         }
     }
 

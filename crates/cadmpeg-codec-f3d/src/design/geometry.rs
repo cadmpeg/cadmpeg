@@ -1142,6 +1142,11 @@ impl ProfileGeometryWork {
                 "profile selection(s) pick a Sketch curve that several profile loops use, and no history state selects one of the loops. The loop with the fewest curves was taken.",
             ),
             (
+                ProfileNotes::HALF_LINE_SPAN,
+                F3dLossCode::FeatureProfileHalfLineSpanAssumed,
+                "profile selection(s) matched a profile loop from two boundary points spanning at least half of one line segment without checking the rest of the loop.",
+            ),
+            (
                 ProfileNotes::HOLE_BOUNDARY_INFERRED,
                 F3dLossCode::FeatureProfileHoleBoundaryInferred,
                 "profile selection(s) assume that the supported hole boundary of an inserted region identifies the selected profile.",
@@ -2020,29 +2025,52 @@ fn segments_share_carrier(left: &PlanarSegment, right: &PlanarSegment, tolerance
 }
 
 pub(super) struct SplitMemberRing {
-    pub(super) concrete: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+    pub(super) concrete: Vec<SketchEntityUse>,
+    /// Pieces of one stored member. They match by identity: that member has
+    /// one traversal, and a piece may be stored either way along it.
     pub(super) split_carriers: Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
 }
 
-fn ring_matches_split_spec(ring: &ArrangementRing, spec: &SplitMemberRing) -> bool {
+fn ring_matches_split_spec(
+    ring: &ArrangementRing,
+    spec: &SplitMemberRing,
+    match_traversal: bool,
+) -> bool {
     if ring.fragments.iter().any(|fragment| fragment.crossing_join) {
         return false;
     }
-    let ring_entities: Vec<&cadmpeg_ir::design::ids::SketchEntityId> = ring.curves().collect();
+    let ring_uses: Vec<&SketchEntityUse> = ring
+        .fragments
+        .iter()
+        .flat_map(|fragment| std::iter::once(&fragment.curve).chain(&fragment.coincident))
+        .collect();
+    let ring_entities: Vec<&cadmpeg_ir::design::ids::SketchEntityId> =
+        ring_uses.iter().map(|use_| &use_.entity).collect();
     let split_set: HashSet<&cadmpeg_ir::design::ids::SketchEntityId> =
         spec.split_carriers.iter().flatten().collect();
-    if !spec.concrete.iter().all(|id| {
-        if split_set.contains(id) {
-            ring_entities.contains(&id)
+    if !spec.concrete.iter().all(|use_| {
+        let same = |candidate: &&SketchEntityUse| {
+            if match_traversal {
+                *candidate == use_
+            } else {
+                candidate.entity == use_.entity
+            }
+        };
+        let present = ring_uses.iter().copied().filter(same).count();
+        if split_set.contains(&use_.entity) {
+            present > 0
         } else {
-            ring_entities
-                .iter()
-                .filter(|candidate| **candidate == id)
-                .count()
+            present
                 == spec
                     .concrete
                     .iter()
-                    .filter(|candidate| *candidate == id)
+                    .filter(|candidate| {
+                        if match_traversal {
+                            *candidate == use_
+                        } else {
+                            candidate.entity == use_.entity
+                        }
+                    })
                     .count()
         }
     }) {
@@ -2057,7 +2085,7 @@ fn ring_matches_split_spec(ring: &ArrangementRing, spec: &SplitMemberRing) -> bo
     }
     ring_entities
         .iter()
-        .all(|id| spec.concrete.contains(id) || split_set.contains(id))
+        .all(|id| spec.concrete.iter().any(|use_| &use_.entity == *id) || split_set.contains(id))
 }
 
 /// The regions of the faces `outers`, whose holes are the island rings `holes`,
@@ -2127,6 +2155,7 @@ pub(super) fn arrangement_regions_matching_split_rings(
         .flat_map(|spec| {
             spec.concrete
                 .iter()
+                .map(|use_| &use_.entity)
                 .chain(spec.split_carriers.iter().flatten())
                 .cloned()
         })
@@ -2145,18 +2174,25 @@ pub(super) fn arrangement_regions_matching_split_rings(
     let mut outers = Vec::new();
     let mut holes = Vec::new();
     for spec in split_rings {
-        let mut matched: Vec<(usize, Option<usize>)> = Vec::new();
-        for (face_index, face) in faces.iter().enumerate() {
-            if ring_matches_split_spec(&face.ring, spec) {
-                matched.push((face_index, None));
-            }
-            if let Some(islands) = &face.holes {
-                for (hole_index, hole_ring) in islands.iter().enumerate() {
-                    if ring_matches_split_spec(hole_ring, spec) {
-                        matched.push((face_index, Some(hole_index)));
+        let matching = |match_traversal| {
+            let mut found: Vec<(usize, Option<usize>)> = Vec::new();
+            for (face_index, face) in faces.iter().enumerate() {
+                if ring_matches_split_spec(&face.ring, spec, match_traversal) {
+                    found.push((face_index, None));
+                }
+                if let Some(islands) = &face.holes {
+                    for (hole_index, hole_ring) in islands.iter().enumerate() {
+                        if ring_matches_split_spec(hole_ring, spec, match_traversal) {
+                            found.push((face_index, Some(hole_index)));
+                        }
                     }
                 }
             }
+            found
+        };
+        let mut matched = matching(false);
+        if matched.len() > 1 {
+            matched = matching(true);
         }
         let [(face, hole)] = matched.as_slice() else {
             return Ok(None);
@@ -2384,6 +2420,8 @@ fn member_ring_regions(
     };
     let settled = |mut selected: MemberRingRegions| {
         selected.identity_unique &= !local;
+        selected.coincident_direction |=
+            local && selected.assumptions.holds(ProfileNotes::COINCIDENT);
         selected
     };
     if let Some(selected) = match_member_rings(
@@ -2528,6 +2566,7 @@ fn match_member_rings(
     let mut holes = Vec::new();
     let mut assumptions = ProfileNotes::NONE;
     let mut identity_unique = true;
+    let mut coincident_direction = false;
     for (ring_index, members) in rings.iter().enumerate() {
         let mut found = None;
         for crossing in [false, true] {
@@ -2544,6 +2583,7 @@ fn match_member_rings(
                 &candidates
             };
             let mut identity_matches = 0usize;
+            let mut ring_coincident = false;
             for MemberRingCandidate {
                 face: index,
                 hole,
@@ -2583,8 +2623,7 @@ fn match_member_rings(
                     ring.has_curves(members)
                 };
                 identity_matches += usize::from(has_curves);
-                assumptions |=
-                    ProfileNotes::COINCIDENT.when(ring.shared_fragments() != 0 && has_curves);
+                ring_coincident |= ring.shared_fragments() != 0 && has_curves;
                 let ring_matched = if counted_coincident {
                     has_curves
                 } else {
@@ -2599,12 +2638,24 @@ fn match_member_rings(
                 {
                     let program = geometric!(counted.and_then(|counted| counted.get(ring_index)));
                     let mut holds = counted_incidence::ring_holds(
-                        ring, program, entities, tolerance, work, ctx,
+                        ring,
+                        program,
+                        entities,
+                        tolerance,
+                        work,
+                        ctx,
+                        counted_incidence::CircleSeams::Include,
                     )?;
                     let mut used_twin_pi = false;
                     if !holds && counted_coincident {
-                        holds = counted_incidence::ring_holds_without_circle_seams(
-                            ring, program, entities, tolerance, work, ctx,
+                        holds = counted_incidence::ring_holds(
+                            ring,
+                            program,
+                            entities,
+                            tolerance,
+                            work,
+                            ctx,
+                            counted_incidence::CircleSeams::Omit,
                         )?;
                         if !holds {
                             let named = program
@@ -2634,8 +2685,10 @@ fn match_member_rings(
                 }
                 found = Some((*index, *hole, *joined));
             }
+            assumptions |= ProfileNotes::COINCIDENT.when(ring_coincident);
             if found.is_some() {
                 identity_unique &= identity_matches == 1;
+                coincident_direction |= ring_coincident && identity_matches != 1;
                 assumptions |= ProfileNotes::CROSSING_RUNS.when(crossing);
                 break;
             }
@@ -2653,6 +2706,7 @@ fn match_member_rings(
     Ok(Some(MemberRingRegions {
         unnamed_split_ignored: false,
         identity_unique,
+        coincident_direction,
         regions,
         assumptions,
     }))
@@ -2671,6 +2725,7 @@ struct MemberRings<'a> {
 pub(super) struct MemberRingRegions {
     pub(super) unnamed_split_ignored: bool,
     pub(super) identity_unique: bool,
+    coincident_direction: bool,
     pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
     pub(super) assumptions: ProfileNotes,
 }
@@ -2680,8 +2735,18 @@ impl MemberRingRegions {
         allow_assumptions || !self.unnamed_split_ignored
     }
 
+    /// The assumptions that a selection reports. One ring with several walks
+    /// keeps the coincident-direction assumption of every ring.
     pub(super) fn assumed(&self, allow_assumptions: bool) -> ProfileNotes {
         let by_identity = !allow_assumptions && self.identity_unique;
+        self.assumptions
+            .without(ProfileNotes::COINCIDENT.when(by_identity))
+    }
+
+    /// The assumptions that choose a region. A coincident edge on a ring with
+    /// one walk chooses none.
+    pub(super) fn deciding(&self, allow_assumptions: bool) -> ProfileNotes {
+        let by_identity = !allow_assumptions && !self.coincident_direction;
         self.assumptions
             .without(ProfileNotes::COINCIDENT.when(by_identity))
     }
@@ -5169,6 +5234,23 @@ pub(super) fn curve_part(geometry: &SketchGeometry, [from, to]: [f64; 2]) -> Opt
             })
         }
         _ => None,
+    }
+}
+
+/// The parameters over which a curve is whole, a full circle and a full
+/// ellipse from zero to a full turn.
+pub(super) fn whole_curve_range(
+    geometry: &crate::design::sketches::SketchGeometry,
+) -> Option<[f64; 2]> {
+    match geometry {
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. },
+        ) => Some([0.0, std::f64::consts::TAU]),
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            range: Some([start, end]),
+            ..
+        }) => Some([start.get(), end.get()]),
+        _ => sketch_geometry_parameter_range(geometry),
     }
 }
 

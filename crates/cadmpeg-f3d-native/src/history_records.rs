@@ -1897,6 +1897,136 @@ impl AsmHistoricalTopology {
         )?;
         Some(if forward { normal } else { normal.scale(-1.0) })
     }
+
+    /// Walk upward from a historical entity slot to its owning face slot(s).
+    ///
+    /// Coedge-to-loop membership checks `loop_coedges` first and falls back to
+    /// `coedge_topology.owner_loop` when a coedge is absent from `loop_coedges`.
+    pub fn entity_faces(
+        &self,
+        kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind,
+        entity_ref: i64,
+        include_boundary: bool,
+        require_live_face: bool,
+    ) -> fast_map::FastSet<i64> {
+        use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+
+        let mut faces = fast_map::FastSet::default();
+        let mut loop_slots = fast_map::FastSet::default();
+        let add_coedge_loops = |coedge_ref: i64, out: &mut fast_map::FastSet<i64>| {
+            let mut found = false;
+            for relation in self
+                .loop_coedges
+                .iter()
+                .filter(|relation| relation.member_refs.contains(&coedge_ref))
+            {
+                out.insert(relation.owner_ref);
+                found = true;
+            }
+            if !found {
+                for coedge in self
+                    .coedge_topology
+                    .iter()
+                    .filter(|coedge| coedge.coedge == coedge_ref)
+                {
+                    out.insert(coedge.owner_loop);
+                }
+            }
+        };
+        let add_edge_loops = |edge_ref: i64, out: &mut fast_map::FastSet<i64>| {
+            for coedge in self
+                .coedge_topology
+                .iter()
+                .filter(|coedge| coedge.edge == edge_ref)
+            {
+                add_coedge_loops(coedge.coedge, out);
+            }
+        };
+        match kind {
+            AsmHistoricalEntityKind::Face => {
+                if !require_live_face || self.faces.contains(&entity_ref) {
+                    faces.insert(entity_ref);
+                }
+                return faces;
+            }
+            AsmHistoricalEntityKind::Loop => {
+                loop_slots.insert(entity_ref);
+            }
+            AsmHistoricalEntityKind::Coedge => {
+                add_coedge_loops(entity_ref, &mut loop_slots);
+            }
+            AsmHistoricalEntityKind::Pcurve => {
+                for binding in self
+                    .coedge_pcurves
+                    .iter()
+                    .filter(|binding| binding.carrier == Some(entity_ref))
+                {
+                    add_coedge_loops(binding.entity, &mut loop_slots);
+                }
+            }
+            AsmHistoricalEntityKind::Surface => {
+                for binding in self
+                    .face_surfaces
+                    .iter()
+                    .filter(|binding| binding.carrier == entity_ref)
+                {
+                    faces.insert(binding.entity);
+                }
+                return faces;
+            }
+            AsmHistoricalEntityKind::Edge if include_boundary => {
+                add_edge_loops(entity_ref, &mut loop_slots);
+            }
+            AsmHistoricalEntityKind::Curve if include_boundary => {
+                for binding in self
+                    .edge_curves
+                    .iter()
+                    .filter(|binding| binding.carrier == Some(entity_ref))
+                {
+                    add_edge_loops(binding.entity, &mut loop_slots);
+                }
+            }
+            AsmHistoricalEntityKind::Vertex if include_boundary => {
+                for edge in self
+                    .edge_vertices
+                    .iter()
+                    .filter(|edge| edge.start_vertex == entity_ref || edge.end_vertex == entity_ref)
+                {
+                    add_edge_loops(edge.edge, &mut loop_slots);
+                }
+            }
+            AsmHistoricalEntityKind::Point if include_boundary => {
+                let mut vertices = fast_map::FastSet::default();
+                for binding in self
+                    .vertex_points
+                    .iter()
+                    .filter(|binding| binding.carrier == entity_ref)
+                {
+                    vertices.insert(binding.entity);
+                }
+                for edge in self.edge_vertices.iter().filter(|edge| {
+                    vertices.contains(&edge.start_vertex) || vertices.contains(&edge.end_vertex)
+                }) {
+                    add_edge_loops(edge.edge, &mut loop_slots);
+                }
+            }
+            _ => return faces,
+        }
+        for face in self
+            .face_loops
+            .iter()
+            .filter(|relation| {
+                relation
+                    .member_refs
+                    .iter()
+                    .any(|loop_slot| loop_slots.contains(loop_slot))
+            })
+            .map(|relation| relation.owner_ref)
+        {
+            faces.insert(face);
+        }
+        faces
+    }
 }
 
 /// Stable topology links of one historical coedge.

@@ -494,6 +494,27 @@ fn failed_trim_pcurve_does_not_discard_brep_topology() {
 }
 
 #[test]
+fn non_finite_mapped_pole_charges_trim_pcurve_dropped() {
+    let (mut data, raw) = source_shaped_plane_brep();
+    let surface = super::object_at(&raw.surfaces, 0);
+    // Version byte, the plane record, then the end of the U domain.
+    let domain_end = surface.class_data_range.start + 1 + 16 * 8 + 8;
+    data[domain_end..domain_end + 8].copy_from_slice(&1e-320_f64.to_le_bytes());
+    let staged = stage_shaped_plane(&data, raw, "plane").expect("stage the plane");
+    let dropped: Vec<_> = staged
+        .warnings
+        .iter()
+        .filter(|warning| {
+            warning.contains("invalid NURBS shape: control_points contains a non-finite point")
+        })
+        .collect();
+    assert!(!dropped.is_empty(), "{:?}", staged.warnings);
+    assert!(dropped
+        .iter()
+        .all(|warning| warning.code == Some(crate::loss::RhinoLossCode::TrimPcurveDropped)));
+}
+
+#[test]
 fn a_trim_on_a_revolution_keeps_its_source_angle() {
     let (mut data, mut raw) = source_shaped_plane_brep();
     let start = data.len();
@@ -560,4 +581,295 @@ fn a_trim_on_a_revolution_keeps_its_source_angle() {
             assert!(gap < 1.0e-5, "trim {index} at {fraction}: {gap}");
         }
     }
+}
+
+const ON_UNSET_VALUE: f64 = -1.234_321_012_343_21e308;
+const ON_UNSET_POSITIVE_VALUE: f64 = 1.234_321_012_343_21e308;
+
+fn stage_shaped_plane(
+    data: &[u8],
+    raw: crate::brep::RawBrep,
+    key: &str,
+) -> Result<BrepDraft, crate::geometry_error::GeometryError> {
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate the Brep");
+    with_expand_bytes(data, |expand| {
+        stage_brep(BrepTransferInput {
+            expand,
+            data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key,
+            association: &super::test_association(),
+            display: &ObjectDisplay::default(),
+            scale: MillimeterScale::IDENTITY,
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+    })
+}
+
+fn with_proxy_domain(endpoints: [f64; 2]) -> (Vec<u8>, crate::brep::RawBrep) {
+    let (data, mut raw) = source_shaped_plane_brep();
+    let domain = super::finite_interval(endpoints);
+    raw.edges[0].proxy_domain = domain;
+    raw.trims[0].proxy_domain = domain;
+    (data, raw)
+}
+
+fn assert_omitted_proxy_domain(staged: &BrepDraft) {
+    assert_eq!(staged.kind, BrepTransferKind::FullTopology);
+    let geometry = staged.draft.geometry();
+    let edge = &geometry.edges[0];
+    assert!(edge.carrier.curve().is_some());
+    assert!(edge.carrier.param_range().is_none());
+    let kept = geometry.edges[1]
+        .carrier
+        .param_range()
+        .expect("a stated proxy domain")
+        .get();
+    assert_eq!(kept, [0.0, 1.0]);
+    let use_ = &geometry.coedges[0].pcurves[0];
+    assert!(use_.parameter_range.is_none());
+    let pcurve = geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id == use_.pcurve)
+        .expect("trim pcurve");
+    assert!(pcurve.parameter_range().is_none());
+    assert!(geometry.coedges[1].pcurves[0].parameter_range.is_some());
+}
+
+#[test]
+fn empty_proxy_domain_is_omitted_from_the_edge_and_the_trim() {
+    let (data, raw) = with_proxy_domain([ON_UNSET_VALUE, ON_UNSET_POSITIVE_VALUE]);
+    let staged = stage_shaped_plane(&data, raw, "empty-proxy")
+        .unwrap_or_else(|error| panic!("empty proxy domain refused the Brep: {error}"));
+    assert_omitted_proxy_domain(&staged);
+}
+
+#[test]
+fn unset_proxy_domain_still_stages_the_brep() {
+    let (data, raw) = with_proxy_domain([ON_UNSET_VALUE, ON_UNSET_VALUE]);
+    let staged = stage_shaped_plane(&data, raw, "unset-proxy")
+        .unwrap_or_else(|error| panic!("unset proxy domain refused the Brep: {error}"));
+    assert_omitted_proxy_domain(&staged);
+}
+
+#[test]
+fn free_carrier_fallback_keeps_procedural_surface_link_and_exactness() {
+    let curve_id: cadmpeg_ir::ids::CurveId = "rhino:object:curve#x.c3-0"
+        .try_into()
+        .expect("valid identity");
+    let surface_id: cadmpeg_ir::ids::SurfaceId = "rhino:object:surface#x.slot-0"
+        .try_into()
+        .expect("valid identity");
+    let proc_id: cadmpeg_ir::ids::ProceduralSurfaceId = "rhino:object:procedural-surface#x.slot-0"
+        .try_into()
+        .expect("valid identity");
+    let mut staged = BrepDraft {
+        links: vec![
+            curve_id.to_string(),
+            surface_id.to_string(),
+            proc_id.to_string(),
+            "rhino:object:body#x".to_string(),
+        ],
+        ..BrepDraft::default()
+    };
+    staged.draft.geometry_mut().curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
+    staged.draft.geometry_mut().surfaces.push(Surface::new(
+        surface_id.clone(),
+        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            record: None,
+        }),
+    ));
+    let construction =
+        cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+            curve_id.clone(),
+            None,
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+        .expect("valid extrusion construction");
+    let procedure = cadmpeg_ir::geometry::ProceduralSurface::new(
+        proc_id.clone(),
+        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
+            construction,
+        ),
+        None,
+    );
+    staged
+        .draft
+        .geometry_mut()
+        .add_procedural_surface(&surface_id, procedure)
+        .expect("attach procedural surface");
+    staged
+        .draft
+        .exactness(&proc_id, cadmpeg_ir::Exactness::Derived);
+    staged.draft.geometry_mut().bodies.push(Body::new(
+        "rhino:object:body#x".try_into().expect("valid identity"),
+        BodyKind::Sheet,
+    ));
+
+    let staged = staged.free_carrier_fallback("C2 failure");
+    assert_eq!(staged.kind, BrepTransferKind::FreeCarrierFallback);
+    assert!(staged.draft.geometry().bodies.is_empty());
+    assert_eq!(staged.draft.geometry().procedural_surfaces.len(), 1);
+    assert!(
+        staged.links.iter().any(|link| link == proc_id.as_str()),
+        "procedural surface link dropped: {:?}",
+        staged.links
+    );
+    let mut base = CadIr::empty();
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    with_expand_bytes(&[], |expand| {
+        staged
+            .draft
+            .commit(&mut base, &mut annotations, expand.ctx())
+            .expect("commit")
+            .expect("draft commit");
+    });
+    assert_eq!(
+        annotations
+            .exactness()
+            .get(proc_id.as_str())
+            .map(cadmpeg_ir::annotations::ExactnessNote::entity),
+        Some(cadmpeg_ir::Exactness::Derived)
+    );
+}
+
+#[test]
+fn admit_brep_draft_keeps_consistent_plane_brep() {
+    let (data, raw) = source_shaped_plane_brep();
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate source-shaped Brep");
+    let association = SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("plane-brep".to_string())
+            .expect("nonempty source identity"),
+    );
+    let admitted = with_expand_bytes(&data, |expand| {
+        let staged = stage_brep(BrepTransferInput {
+            expand,
+            data: &data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key: "plane-ok",
+            association: &association,
+            display: &ObjectDisplay::default(),
+            scale: MillimeterScale::IDENTITY,
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+        .expect("stage plane Brep");
+        super::super::admit_brep_draft(expand.ctx(), CadIr::empty().tolerances, staged)
+            .expect("admit plane Brep")
+    });
+    assert_eq!(admitted.kind, BrepTransferKind::FullTopology);
+    assert_eq!(admitted.draft.geometry().bodies.len(), 1);
+}
+
+#[test]
+fn admit_brep_draft_falls_back_when_edge_misses_vertex() {
+    let (data, mut raw) = source_shaped_plane_brep();
+    raw.vertices[1].point =
+        crate::settings::CoordinateLane::Admitted(crate::test_support::point3([25.0, 0.0, 0.0]).0);
+    let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate mismatched Brep");
+    let association = SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("mismatched-edge-brep".to_string())
+            .expect("nonempty source identity"),
+    );
+    let admitted = with_expand_bytes(&data, |expand| {
+        let staged = stage_brep(BrepTransferInput {
+            expand,
+            data: &data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key: "edge-miss",
+            association: &association,
+            display: &ObjectDisplay::default(),
+            scale: MillimeterScale::IDENTITY,
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+        .expect("stage mismatched Brep");
+        super::super::admit_brep_draft(expand.ctx(), CadIr::empty().tolerances, staged)
+            .expect("admit mismatched Brep")
+    });
+    assert_eq!(admitted.kind, BrepTransferKind::FreeCarrierFallback);
+    assert!(admitted.draft.geometry().bodies.is_empty());
+    assert!(!admitted.draft.geometry().curves.is_empty());
+    assert!(!admitted.draft.geometry().surfaces.is_empty());
+    assert!(
+        admitted.warnings.iter().any(|warning| {
+            warning.code == Some(crate::loss::RhinoLossCode::TopologyBrepFallback)
+                && warning
+                    .message
+                    .contains("edge curve endpoints miss the edge's vertex positions")
+        }),
+        "expected edge consistency fallback warning, got {:?}",
+        admitted.warnings
+    );
+    let mut ir = CadIr::empty();
+    admitted
+        .draft
+        .commit(
+            &mut ir,
+            &mut cadmpeg_ir::Annotations::default(),
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+        )
+        .unwrap()
+        .expect("commit fallback carriers");
+    cadmpeg_ir::examples::add_document_root(&mut ir);
+    let report = cadmpeg_check::validate::validate_neutral(&ir).expect("validate fallback");
+    assert!(report.is_ok(), "{report:?}");
+}
+
+#[test]
+fn admit_brep_draft_falls_back_when_pcurve_misses_surface_vertex() {
+    let (mut data, mut raw) = source_shaped_plane_brep();
+    let shifted = append_line_payload(&mut data, [0.0, 5.0, 0.0], [1.0, 5.0, 0.0], 2);
+    let line = crate::wire::Uuid::from_wire(crate::test_support::test_archive::LINE_CLASS);
+    raw.c2[0] = Some(child(line, shifted));
+    let brep =
+        crate::brep::ValidatedRawBrep::try_new(raw).expect("validate mismatched pcurve Brep");
+    let association = SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("mismatched-pcurve-brep".to_string())
+            .expect("nonempty source identity"),
+    );
+    let admitted = with_expand_bytes(&data, |expand| {
+        let staged = stage_brep(BrepTransferInput {
+            expand,
+            data: &data,
+            archive: ArchiveVersion::V5,
+            writer_version: Some(200_206_180),
+            brep: &brep,
+            key: "pcurve-miss",
+            association: &association,
+            display: &ObjectDisplay::default(),
+            scale: MillimeterScale::IDENTITY,
+            mesh_budget: &mut crate::mesh::MeshBudget::new(),
+        })
+        .expect("stage mismatched pcurve Brep");
+        super::super::admit_brep_draft(expand.ctx(), CadIr::empty().tolerances, staged)
+            .expect("admit mismatched pcurve Brep")
+    });
+    assert_eq!(admitted.kind, BrepTransferKind::FreeCarrierFallback);
+    assert!(admitted.draft.geometry().bodies.is_empty());
+    assert!(!admitted.draft.geometry().curves.is_empty());
+    assert!(!admitted.draft.geometry().surfaces.is_empty());
+    assert!(
+        admitted.warnings.iter().any(|warning| {
+            warning.code == Some(crate::loss::RhinoLossCode::TopologyBrepFallback)
+                && warning.message.contains(
+                    "pcurve mapped through the face surface misses the edge's vertex positions",
+                )
+        }),
+        "expected pcurve consistency fallback warning, got {:?}",
+        admitted.warnings
+    );
 }

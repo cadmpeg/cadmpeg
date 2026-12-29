@@ -7,7 +7,6 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::topology::Sense;
 
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::{
@@ -116,16 +115,13 @@ fn trimmed_curve_resolves_a_surface_curve_basis_carrier() {
 
 #[test]
 fn pcurve_trimmed_opposed_sense_has_an_ordered_parameter_range() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#53=VECTOR('',#52,1.);",
-            "#53=VECTOR('',#52,10.);",
-        )
-        .replace(
+    let decoded = crate::test_support::exchange::decode_sheet(&[
+        ("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);"),
+        (
             "#54=LINE('',#51,#53);",
             "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.);\n#71=LINE('',#51,#53);",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
     let pcurve = decoded
         .ir()
         .geometry
@@ -234,10 +230,7 @@ fn assert_intervals_run_with_their_uses(decoded: &DecodeResult, id: &str, uses: 
             .find(|edge| edge.id == coedge.edge)
             .and_then(|edge| edge.ends.as_ref())
             .expect("edge with vertices");
-        let traversed = match coedge.sense {
-            Sense::Forward => [&ends.start, &ends.end],
-            Sense::Reversed => [&ends.end, &ends.start],
-        };
+        let traversed = <[_; 2]>::from(ends.along(coedge.sense));
         for (parameter, vertex) in range.endpoints().into_iter().zip(traversed) {
             let uv = cadmpeg_ir::eval::decode::pcurve_uv(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -576,9 +569,10 @@ fn decode_maps_a_two_dimensional_polyline_to_a_pcurve_nurbs() {
 
 #[test]
 fn planar_pcurve_coordinates_follow_the_document_length_unit() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT(.CENTI.,.METRE.)");
-    let decoded = decode_source(source);
+    let decoded = crate::test_support::exchange::decode_sheet(&[(
+        "SI_UNIT(.MILLI.,.METRE.)",
+        "SI_UNIT(.CENTI.,.METRE.)",
+    )]);
 
     let pcurve = decoded
         .ir()
@@ -630,6 +624,31 @@ fn cylindrical_pcurve_uses_surface_parameter_without_degree_repair() {
         StepLossCode::PcurveEndpointsDiscontinuous.kind(),
         &["curve #33", "pcurve is omitted"]
     ));
+}
+
+#[test]
+fn bounded_surface_curve_resolves_its_3d_curve_and_pcurve() {
+    let decoded = crate::test_support::exchange::decode_sheet(&[(
+        "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
+        "#57=BOUNDED_SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
+    )]);
+    let edge = decoded
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id.as_str() == "step:data:edge#19")
+        .expect("edge #19");
+    assert_eq!(
+        edge.curve().map(cadmpeg_ir::ids::CurveId::as_str),
+        Some("step:data:curve#16")
+    );
+    assert!(decoded.ir().geometry.coedges.iter().any(|coedge| {
+        coedge
+            .pcurves
+            .iter()
+            .any(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
+    }));
 }
 
 #[test]

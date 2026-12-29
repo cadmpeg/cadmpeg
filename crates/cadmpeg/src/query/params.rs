@@ -75,7 +75,7 @@ fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
             choice.configuration.as_ref(),
         )?;
         for parameter in &projection.parameters {
-            rows.push(row(ir, choice, parameter));
+            rows.push(row(&index, choice, parameter));
         }
     }
     Ok(Table {
@@ -87,7 +87,11 @@ fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
     })
 }
 
-fn row(ir: &CadIr, choice: &ScopeChoice, parameter: &ProjectedParameter<'_>) -> Vec<Cell> {
+fn row(
+    index: &DesignIndex<'_>,
+    choice: &ScopeChoice,
+    parameter: &ProjectedParameter<'_>,
+) -> Vec<Cell> {
     let record = parameter.record;
     let unit = record.unit.as_ref();
     vec![
@@ -101,12 +105,10 @@ fn row(ir: &CadIr, choice: &ScopeChoice, parameter: &ProjectedParameter<'_>) -> 
             &record.definition,
             parameter.expression.as_ref(),
         )),
-        Cell::optional(
-            parameter
-                .expression
-                .as_ref()
-                .map(|expression| expression_text(ir, expression)),
-        ),
+        Cell::optional(parameter.expression.as_ref().map(|expression| {
+            expression_text(index, expression)
+                .unwrap_or_else(|error| format!("<unprintable expression: {error}>"))
+        })),
         parameter.value.as_ref().map_or_else(Cell::null, |value| {
             Cell::shown(value_text(value, unit), value_json(value, unit))
         }),

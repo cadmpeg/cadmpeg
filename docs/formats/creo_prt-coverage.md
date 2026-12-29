@@ -655,14 +655,33 @@ that gate.
   the existing held-coordinate outline reading is retained as an assumption
   with `geometry.construction-plane-envelope-assumed`. A complete stored row
   takes precedence. A point outline supplies no assumed plane. Construction
-  planes do not supply solid faces. Datum placement instructions, axes, points,
+  planes do not supply solid faces. An `ActDatums` boundary plane of the material
+  surface chain supplies one. Datum placement instructions, axes, points,
   and curves are outside this extension.
 - Unique feature-owned materialized table surfaces emit feature-result topology
   face identities, including class-203 caps and class-210 transition results.
   Hole placement, thicken inputs, and knit inputs use generated face references
   only when those identities and their producer dependencies are declared;
   ambiguous, rowless, or foreign-owned surfaces remain native selections.
-- Class-911 hole cap planes retain their stored surface-row order. The first
+- Keyed `FeatDefs` class-911 entries place current holes from their frame and
+  instructions 5104, 5528 and 5538. All instructions must match the declared
+  count; duplicate keys leave the array unread. Stored placement fills a missing
+  position or replaces a coaxial geometric placement and its assumed sense.
+  A conflicting axis retains the geometric placement and records
+  `feature.hole-placement-conflict`. When a generated directed bore has another
+  start, its entry face is left out and its depth is measured from the stored
+  start to the far end of the bore. An operand that is left out records
+  `feature.hole-start-operands-unread`.
+  Stored sense carries no direction assumption. Without an agreeing stored
+  placement, the compact-cylinder sense retains `feature.hole-direction-assumed`.
+  Holes without current visible geometry or an admitted model feature state
+  keep the existing behavior. Geometry carriers and converted bodies are unchanged.
+  Evidence: `corpus/nist-pmi/creo/nist_ctc_01_asme1_rd_cr10030.prt.5`, hole
+  keys 333, 406, 407, 408, 2078 and 2108. The first four start at their frame
+  origins along −z. The last two use profile length 45 and diameter 20 to
+  move from the wall origin to starts (−30, −125, −25) and (30, −125, −25)
+  along +y. These values come from a byte-level script, independently of the decoder.
+- Class-911 hole cap planes retain their stored surface-row order. Before keyed-placement reconciliation, the first
   complete outline-backed plane is the placement face, and the second defines
   the signed blind direction and depth.
 - Compact class-911 simple holes select the materialized cylinder in exact
@@ -770,6 +789,15 @@ that gate.
   uniquely identified ordinary segment row from an incomplete segment table.
   Profile chains, model-space placement, and whole-table topology continue to
   require the complete-table proof.
+- Section arcs with `arcorient=0` run counterclockwise from their first point
+  to their second. Solved segments, saved entities, trimmed carriers, midpoint
+  constraints, endpoint references, and profile uses share that order. Other
+  orientation values remain undrawn. Saved-arc `t0` and `t1` read angular
+  literals, replaced-byte forms, and positive scalar forms. A parameter that
+  disagrees with its endpoint angle leaves the saved arc native and reports
+  `geometry.section-segment-unresolved`. Synthetic cases cover a closed rounded
+  corner with a quarter turn, agreeing and conflicting saved angles, incomplete
+  angular tokens, and an undrawn orientation-one arc.
 - A unique ordinary arc row with complete center and endpoint coordinates adds
   its consistent radius to radius solving despite an incomplete segment table;
   active complete equal-radius incidences use that row's radius reference.
@@ -1385,6 +1413,17 @@ selects the ellipse arc that contains it; synthetic checks cover both arcs,
 endpoint-only ambiguity, and an off-curve point. Synthetic checks cover
 reversed circle, parabola, and hyperbola intervals, an unchanged forward arc, a
 seam-crossing arc, and an endpoint just below the seam.
+
+Arc completion reads complete five-row chart bodies with world-coordinate
+openers without changing their cap-circle reading. It uses the existing
+counted scalar parser and stored-sample evaluator. Ordered chart paths use
+linear conic residuals at stored precision. One admitted chart charges
+`geometry.conic-interval-single-chart`; an open conic with no selected range
+charges `geometry.conic-interval-unresolved` unless a refused revolution
+interval or a refused sample path already names the edge. Faces keep their admission.
+Synthetic checks cover complete and incomplete five-row bodies, rounded
+circle and ellipse paths, disagreeing and unordered paths, single-chart
+selection and refusal, one unresolved-edge loss, and existing-range precedence.
 
 The legacy and pcurve stateful scalar streams read the four-byte `ea` literal
 with the angular and frame-slot reconstruction. Synthetic coverage checks the

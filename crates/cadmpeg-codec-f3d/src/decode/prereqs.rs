@@ -483,12 +483,17 @@ fn read(
         } else {
             crate::design::decode::scopes::parameter_scope::SupersededScopeEnvelopes::default()
         };
+    let mut design_record_losses = Vec::new();
     let design_persistent_identities = if full_design {
-        crate::design::decode::scope_tables::attach(ctx, scan, &mut design_parameter_scopes)?
+        crate::design::decode::scope_tables::attach(
+            ctx,
+            scan,
+            &mut design_parameter_scopes,
+            &mut design_record_losses,
+        )?
     } else {
         std::collections::HashMap::new()
     };
-    let mut design_record_losses = Vec::new();
     given_up.extend(crate::design::decode::record::give_up_frames(
         ctx,
         scan,
@@ -506,11 +511,8 @@ fn read(
         }
         other => other,
     };
-    let design_new_components = if full_design {
-        crate::design::decode::new_component::decode(ctx, scan, &mut design_record_losses)?
-    } else {
-        Vec::new()
-    };
+    let design_new_components =
+        crate::design::decode::new_component::decode(ctx, scan, &mut design_record_losses)?;
     let design_derived_contexts = if full_design {
         crate::design::decode::derived_context::decode(ctx, scan, &mut design_record_losses)?
     } else {

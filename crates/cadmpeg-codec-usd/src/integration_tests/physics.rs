@@ -765,7 +765,7 @@ fn physics_joints_are_design_joint_features() {
     assert_eq!(report.error_count(), 0, "{:#?}", report.findings);
 }
 
-fn decode_at(
+pub(super) fn decode_at(
     text: &str,
     depth: cadmpeg_core::decode::DecodeDepth,
 ) -> cadmpeg_ir::codec::DecodeResult {
@@ -779,7 +779,7 @@ fn decode_at(
         .expect("decode")
 }
 
-fn depth_losses(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
+pub(super) fn depth_losses(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
     cadmpeg_test_support::losses::charged(&result.report().losses, "decode/depth.not-delivered")
 }
 
@@ -1254,7 +1254,7 @@ fn a_group_body_carries_its_mass() {
     let (text, report) = encode(&box_with_mass());
     let group = text
         .split("def Xform")
-        .find(|prim| prim.contains("def BrepArray"))
+        .find(|prim| prim.contains("def PrelimBrep"))
         .expect("the body's group prim");
     let head = group.split('{').next().unwrap_or_default();
     assert!(head.contains("PhysicsMassAPI"), "{text}");
@@ -1739,4 +1739,64 @@ fn spherical_options_survive_a_write() {
             None => assert!(!text.contains("physics:axis"), "{text}"),
         }
     }
+}
+
+#[test]
+fn a_finite_joint_limit_that_overflows_in_millimetres_is_reported() {
+    let prismatic = r#"#usda 1.0
+(
+    metersPerUnit = 1
+)
+def Xform "A"
+{
+}
+def Xform "B"
+{
+}
+def PhysicsPrismaticJoint "Slide"
+{
+    rel physics:body0 = </A>
+    rel physics:body1 = </B>
+    double physics:upperLimit = 1e306
+}
+"#;
+    let decoded = decode(prismatic);
+    let losses = &decoded.report().losses;
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::UsdLossCode::JointPropertyNotTransferred.kind()
+                && loss.message.contains("physics:upperLimit")
+        }),
+        "{losses:#?}"
+    );
+
+    let generic = r#"#usda 1.0
+(
+    metersPerUnit = 1
+)
+def Xform "A"
+{
+}
+def Xform "B"
+{
+}
+def PhysicsJoint "Gen" (
+    prepend apiSchemas = ["PhysicsLimitAPI:transX"]
+)
+{
+    rel physics:body0 = </A>
+    rel physics:body1 = </B>
+    double limit:transX:physics:low = 0
+    double limit:transX:physics:high = 1e306
+}
+"#;
+    let decoded = decode(generic);
+    let losses = &decoded.report().losses;
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::UsdLossCode::JointPropertyNotTransferred.kind()
+                && loss.message.contains("limit:transX:physics:high")
+        }),
+        "{losses:#?}"
+    );
 }

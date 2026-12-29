@@ -517,6 +517,24 @@ impl Read<'_> {
         })
     }
 
+    /// What the object of the face move `record` holds.
+    pub(in crate::design_v11) fn face_move(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::face_moves::FaceMove> {
+        self.held(record, |exact, lane, span| exact.face_move(&lane.id, span))
+    }
+
+    /// What the object of the cut by a surface `record` holds.
+    pub(in crate::design_v11) fn surface_cut(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::surface_cuts::SurfaceCut> {
+        self.held(record, |exact, lane, span| {
+            exact.surface_cut(&lane.id, span)
+        })
+    }
+
     /// The boxes of the pieces that the object of `record` holds after its
     /// lists of references, in stream order.
     pub(in crate::design_v11) fn kept_pieces(
@@ -592,6 +610,18 @@ impl Read<'_> {
         let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.first_faces(&lane.id, &span)
+    }
+
+    /// What the components of the object of `record` name, in stream order. `None`
+    /// where it has none, or one that the walk did not read.
+    pub(in crate::design_v11) fn components(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let components = self.held_list(record, |exact, lane, span| {
+            exact.entities_in(&lane.id, span)
+        })?;
+        (!components.is_empty()).then_some(components)
     }
 
     pub(in crate::design_v11) fn surface_edges(

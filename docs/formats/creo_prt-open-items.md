@@ -773,9 +773,17 @@ interval remain native (`geometry.hole-circle-interval-unresolved`), and hole
 generators without a complete carrier record remain unresolved
 (`geometry.hole-generator-unresolved`).
 
+A complete ordered conic path can state its arc through linear stored-sample
+agreement even when its rounded interior point fails an implicit conic
+equation tolerance. With one admitted chart, selection from that chart alone
+is an assumption (`geometry.conic-interval-single-chart`). An unselected open
+conic interval is named once; its incident faces retain their admission.
+
 **Need.** Controlled drilled-hole saves varying the entry plane, hole depth,
 and circle start angle separately, comparing the hole curve rows and their
-owned plane references.
+owned plane references. Include an unchanged complete chart while the other
+face carrier changes between admitted and unread forms to test the
+single-chart arc assumption.
 
 ### GS-4065D. Positional `MdlRefInfo` ellipse flip prefix
 
@@ -1259,12 +1267,14 @@ nullable compact fields followed by literal `00`; only `f6` spells an absent
 field. A positional saved scalar body can begin immediately after `e2`, or
 after `f7`, one complete compact reference, and `e2`. A nearby `e2` after an
 unrelated field is not a saved header. Raw saved bytes remain available when
-local scalar admission is refused.
+local scalar admission is refused. Saved arc parameters state endpoint angles
+in radians; that role does not establish the enclosing row boundary.
 
 **Need.** Prove the enclosing bucket, table, and entry boundaries before
 admitting row starts. Establish any counted-reference header from a complete
-owned production. Keep saved arc parameter roles separate from independently
-resolved center, radius, and endpoints.
+owned production. Save one section with two trimmed arcs. Change one endpoint,
+then one trim. Compare the counted row boundaries independently of the endpoint
+angles.
 
 **Conflict.** The current saved-row candidate scanner still searches for `e3`
 and a nearby `e2` before testing the exact local header. Its candidate set also
@@ -1297,16 +1307,12 @@ discarding other owned entries or selecting a regeneration state by table order.
 **Question.** Which complete frame binding maps paired cylinder/cone envelope
 coordinates and positional analytic frames into the current model frame?
 
-**Known.** A current keyed dimensional table supplies a radius, angle, and
-axial length. It does not select a coordinate frame. The shared cone/cylinder
-end identifies the drill shoulder within one established frame; the opposite
-cylinder end is the entry. A line alone does not identify that end or its
-drilling direction.
+**Known.** A current keyed dimensional table supplies a radius, angle and axial length. The frame at the head of its keyed definition entry states the hole placement independently of those dimensions. Its columns are the axes; profile length and drill-point presence select the start rule. The shared cone/cylinder end identifies the drill shoulder within one established frame; the opposite cylinder end is the entry. A line alone does not identify that end or its drilling direction. A stored placement replaces a generated one only when both axes are the same line.
 
-**Need.** Bind the placement frame and transform independently of the dimension
-table. Use an authoring display mesh or a same-part export with a proved frame
-relation to distinguish correct positions from reflected or local positions.
-Keep independently correct placements while repairing the conflicting reader.
+**Need.** Save a hole whose generated axis disagrees with its entry frame. Vary
+its placement and drilling sense separately. Compare the entry frame, paired
+envelopes and positional analytic frames to determine the missing transform
+of the conflicting geometry records.
 
 **Conflict.** A positional analytic frame can disagree with the paired corner
 records. Coaxial agreement between decoded analytic records does not establish
@@ -1336,7 +1342,7 @@ conflict with an independently established model-feature definition.
 
 **Known.** The decoder reads the resolved frame of a datum plane or coordinate system, the resolved point of a directed hole placement, and the resolved axis of a revolve. In v11 design projection, each construction carries one unread input (`Picks::Unread`) beside its resolved value so the element is never stated as a fixed element without constraints.
 
-**Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input. Controlled hole saves must vary the placement reference and reverse the drilling sense separately, on a blind hole and on a through hole. The compact simple-hole table names no placement face, so the reader takes the stored axis sign as the drilling direction and records `feature.hole-direction-assumed`; these saves decide whether that sign is the drilling sense. Compare the defining references with the resolved position and direction; these references are required to complete both constructions.
+**Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input. Controlled hole saves must vary the placement reference and reverse the drilling sense separately, on a blind hole and on a through hole. The compact simple-hole table names no placement face. The keyed definition frame supplies the stored drilling sense when its axis agrees with the geometry; otherwise the compact-cylinder path still records `feature.hole-direction-assumed`. The resolved frame does not state the position dimensions or their reference bindings. Compare the defining references with the resolved position and direction; these references are required to complete both constructions.
 
 ### DE-40. Chamfer dimension forms other than one distance
 
@@ -2389,9 +2395,9 @@ the placement instructions, `moved_comp`, and `bom_count`.
 
 **Question.** Which bytes place the section of a class-911 hole feature whose positional definition stores no section placement record, and which coordinate system its section-location frame belongs to?
 
-**Known.** `creo_prt.md` §8.2 reads a positional section placement from a `07 S2D<N> 00` or `07 NONAME 00` record, and reads the section-location frame of a bounded `e3 S2D<digits> 00` definition. A hole-profile definition can store the frame and no placement record: the bytes between its two `e1` closes carry a class reference and an array of section-entity rows instead of the flip, sketch-plane and reference-row fields. The decoder reads no sketch plane, plane flip or reference rows for it, so it states no section transform. The definition has no owner of its own; its class-911 feature identifier and its `S2D` name do not select the owning feature, and the labelled sibling record of the same class carries no `local_sys` or `transf` field. The frame of such a definition is a rotation with a zero origin, and the same placement states no relation to the hole's own position, which the hole feature stores separately and the decoder leaves unread.
+**Known.** A class-911 keyed definition entry begins with a model-space frame. The frame moves with the hole and states its placement. Without a profile-length instruction, its origin is the start and its z column is the drilling direction. With a profile-length instruction, its y column points out of the bore and its origin lies at the profile end, on the wall when a drill-point instruction is present. The positive bore diameter then gives the radial correction along the x column. The stored profile length along +y gives the start; −y is the drilling direction. A positional section can also store a section-location rotation with zero origin and no section placement record. That inner frame alone states no sketch plane, flip or reference rows.
 
-**Need.** A model with one hole whose placement is edited: save the hole on a face, then the same hole moved by a known offset, then on a different face. Compare the stored section frame with the hole placement records. A frame that changes with the hole states the section placement; a frame that stays constant states hole-local coordinates, and the hole placement record then supplies the model transform.
+**Need.** Save a hole with a positional section on a face, move it by a known offset, then move it to a different face. Compare the section-location rotation, entry frame and section coordinates. Determine the map from that section's coordinates to the entry frame, and the sketch-plane and reference inputs needed to state its editable section transform.
 
 ### DE-56. Hole state rows that own no geometry
 

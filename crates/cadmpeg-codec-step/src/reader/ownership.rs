@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source construction roles survive failure of their neutral owners.
 
-use super::{closure_ids::ClosureIds, source_numeric_id, ValueExt};
+use super::{claims::Claims, source_numeric_id, ValueExt};
 use crate::parse::Exchange;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
@@ -12,7 +12,7 @@ pub(super) fn mark_supports(
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
-    let mut supports = ClosureIds::default();
+    let mut supports = Claims::default();
     let mut roots = BTreeSet::new();
     for record in exchange.records().values() {
         let definition = record
@@ -22,7 +22,7 @@ pub(super) fn mark_supports(
         for partial in &record.partials {
             if construction(&partial.name) || (definition && partial.name == "REPRESENTATION") {
                 for value in &partial.parameters {
-                    super::for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
+                    super::reference::each_entity(value, ctx, "step_reference_walk", |id| {
                         supports.insert(id);
                     })?;
                 }
@@ -58,7 +58,7 @@ pub(super) fn mark_supports(
             )
         }))
     {
-        let Some(id) = identity.filter(|&id| supports.contains(id)) else {
+        let Some(id) = identity.filter(|&id| supports.contains(id) || roots.contains(&id)) else {
             continue;
         };
         let role = if roots.contains(&id) {
@@ -124,9 +124,6 @@ fn construction(name: &str) -> bool {
             | "CURVE_REPLICA"
             | "OFFSET_CURVE_2D"
             | "OFFSET_CURVE_3D"
-            | "SURFACE_CURVE"
-            | "SEAM_CURVE"
-            | "INTERSECTION_CURVE"
             | "PCURVE"
             | "DEFINITIONAL_REPRESENTATION"
             | "CURVE_BOUNDED_SURFACE"
@@ -174,7 +171,7 @@ fn construction(name: &str) -> bool {
             | "VECTOR"
             | "POINT_ON_CURVE"
             | "POINT_ON_SURFACE"
-    )
+    ) || super::SURFACE_CURVE_NAMES.contains(&name)
 }
 
 fn independent_items(name: &str) -> bool {

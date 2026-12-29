@@ -190,16 +190,20 @@ impl<'a> ScopeRecords<'_, 'a> {
         owners.map_or(&[], Vec::as_slice)
     }
 
-    fn millimetres(&self, scalar: Scalar<'_>) -> Option<f64> {
+    fn resolve_scalar(&self, scalar: Scalar<'_>) -> Option<(u32, f64)> {
         match scalar {
             Scalar::Owner(record) => self
                 .owners()
                 .iter()
                 .find(|owner| owner.record_index() == record)
-                .map(|owner| owner.evaluated_value().get() * MM_PER_CM),
-            Scalar::Lane { value, .. } => Some(value * MM_PER_CM),
+                .map(|owner| (record, owner.evaluated_value().get() * MM_PER_CM)),
+            Scalar::Lane { record, value } => Some((record, value * MM_PER_CM)),
             Scalar::Parameter(_) => None,
         }
+    }
+
+    fn millimetres(&self, scalar: Scalar<'_>) -> Option<f64> {
+        self.resolve_scalar(scalar).map(|(_, mm)| mm)
     }
 }
 
@@ -223,15 +227,7 @@ impl<'a> treatment_sets::Records<'a> for ScopeRecords<'_, 'a> {
     }
 
     fn scalar_record(&self, scalar: Scalar<'a>) -> Option<u32> {
-        match scalar {
-            Scalar::Owner(record) => self
-                .owners()
-                .iter()
-                .any(|owner| owner.record_index() == record)
-                .then_some(record),
-            Scalar::Lane { record, .. } => Some(record),
-            Scalar::Parameter(_) => None,
-        }
+        self.resolve_scalar(scalar).map(|(record, _)| record)
     }
 
     fn is_edge(&self, record: u32) -> bool {

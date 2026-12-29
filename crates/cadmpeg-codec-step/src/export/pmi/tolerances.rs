@@ -168,6 +168,8 @@ impl<'a> Writer<'_, 'a> {
                 .emit_raw("GEOMETRIC_TOLERANCE", &format!("({})", parts.join(" ")))
         };
         self.record(annotation, reference, shape);
+        self.record_shapes.insert(annotation.id.as_str(), shape);
+        self.emitted_counts.entry(shape.0).or_default().tolerances += 1;
         for zone in zones {
             self.zone(annotation, zone, reference, shape);
         }
@@ -310,11 +312,17 @@ impl<'a> Writer<'_, 'a> {
             return;
         };
         match self.records.get(upper.as_str()).copied() {
-            Some(upper) => {
+            Some(upper_ref) => {
                 self.b.emitter.emit(
                     "GEOMETRIC_TOLERANCE_RELATIONSHIP",
-                    &format!("'composite','',{upper},{lower}"),
+                    &format!("'composite','',{upper_ref},{lower}"),
                 );
+                if let Some(&shape) = self.record_shapes.get(upper.as_str()) {
+                    self.composite_uppers
+                        .entry(shape.0)
+                        .or_default()
+                        .insert(upper_ref.0);
+                }
             }
             None => self
                 .charges
@@ -324,43 +332,9 @@ impl<'a> Writer<'_, 'a> {
 }
 
 fn needs_datums(kind: &GeometricToleranceKind) -> bool {
-    match kind {
-        GeometricToleranceKind::Coaxiality
-        | GeometricToleranceKind::Angularity
-        | GeometricToleranceKind::Perpendicularity
-        | GeometricToleranceKind::Parallelism
-        | GeometricToleranceKind::Concentricity
-        | GeometricToleranceKind::Symmetry
-        | GeometricToleranceKind::CircularRunout
-        | GeometricToleranceKind::TotalRunout => true,
-        GeometricToleranceKind::Straightness
-        | GeometricToleranceKind::Flatness
-        | GeometricToleranceKind::Roundness
-        | GeometricToleranceKind::Cylindricity
-        | GeometricToleranceKind::LineProfile
-        | GeometricToleranceKind::SurfaceProfile
-        | GeometricToleranceKind::Position
-        | GeometricToleranceKind::Native(_) => false,
-    }
+    pmi_words::tolerance_needs_datums(kind)
 }
 
 fn tolerance_entity(kind: &GeometricToleranceKind) -> Option<&'static str> {
-    Some(match kind {
-        GeometricToleranceKind::Straightness => "STRAIGHTNESS_TOLERANCE",
-        GeometricToleranceKind::Flatness => "FLATNESS_TOLERANCE",
-        GeometricToleranceKind::Roundness => "ROUNDNESS_TOLERANCE",
-        GeometricToleranceKind::Cylindricity => "CYLINDRICITY_TOLERANCE",
-        GeometricToleranceKind::Coaxiality => "COAXIALITY_TOLERANCE",
-        GeometricToleranceKind::LineProfile => "LINE_PROFILE_TOLERANCE",
-        GeometricToleranceKind::SurfaceProfile => "SURFACE_PROFILE_TOLERANCE",
-        GeometricToleranceKind::Angularity => "ANGULARITY_TOLERANCE",
-        GeometricToleranceKind::Perpendicularity => "PERPENDICULARITY_TOLERANCE",
-        GeometricToleranceKind::Parallelism => "PARALLELISM_TOLERANCE",
-        GeometricToleranceKind::Position => "POSITION_TOLERANCE",
-        GeometricToleranceKind::Concentricity => "CONCENTRICITY_TOLERANCE",
-        GeometricToleranceKind::Symmetry => "SYMMETRY_TOLERANCE",
-        GeometricToleranceKind::CircularRunout => "CIRCULAR_RUNOUT_TOLERANCE",
-        GeometricToleranceKind::TotalRunout => "TOTAL_RUNOUT_TOLERANCE",
-        GeometricToleranceKind::Native(_) => return None,
-    })
+    pmi_words::tolerance_entity(kind)
 }

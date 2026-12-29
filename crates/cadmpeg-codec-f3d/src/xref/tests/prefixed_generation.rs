@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact legacy placements with a one-byte ordinal prefix.
 
+use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
 use super::compact_generation::carrier;
@@ -279,6 +280,19 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
         let occurrences = &decoded.ir().model.occurrences;
         assert_eq!(occurrences.len(), if joined { 1 } else { 2 });
         assert_eq!(occurrences_by_reference(&decoded), ["part.f3d: 1"]);
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+        let key = native.design_parameter_scopes[0].component_insert_occurrence_key();
+        let placed = native.xref_references[0]
+            .placement_source
+            .as_ref()
+            .and_then(|source| source.occurrence_guid.as_ref());
+        assert_eq!(key.is_some(), joined);
+        assert_eq!(
+            key,
+            placed
+                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
+                .filter(|_| joined)
+        );
         for code in [
             F3dLossCode::ComponentInsertContainerAssumed,
             F3dLossCode::ComponentInsertLegacyFrameAssumed,
@@ -288,7 +302,70 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
         ] {
             assert_eq!(charged(&decoded, code), !joined, "{code:?}");
         }
+        if joined {
+            let (mut ir, _, _) = decoded.into_parts();
+            assert!(!scope_links_rejected(&ir));
+            if let DesignScopePayloadMut::ComponentInsert(slot) =
+                crate::test_support::native_fixture::f3d_native_mut(&mut ir).design_parameter_scopes
+                    [0]
+                .payload_mut()
+            {
+                let placement = slot.unresolved_placement.as_mut().unwrap();
+                placement.carrier_record_index = None;
+            }
+            assert!(scope_links_rejected(&ir));
+        }
     }
+}
+
+#[test]
+fn a_decode_charges_the_assumed_key_of_an_identity_insertion_carrier() {
+    let record = u32::try_from(RECORD).unwrap();
+    let mut bulk =
+        crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, record);
+    let base = u64::try_from(bulk.len()).unwrap();
+    let (insert, [relation, scope]) = unbound_matrix_insert(record, record + 1, [4.0, 5.0, 6.0]);
+    bulk.extend(insert);
+    let meta = super::design_metastream_with_records(
+        &[
+            (
+                super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+                "",
+                2,
+                "Component",
+                &[RECORD],
+            ),
+            (relation.0, "", 1, "Fusion", &[relation.1]),
+            (scope.0, "", 1, "Fusion", &[scope.1]),
+        ],
+        &[
+            (RECORD, 0),
+            (relation.1, base + relation.2),
+            (scope.1, base + scope.2),
+        ],
+    );
+    let decoded = decode(super::document_with_streams(ROLE, &meta, &bulk));
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+    assert_eq!(
+        native.design_parameter_scopes[0].component_insert_occurrence_key(),
+        Some("66666666-7777-8888-9999-aaaaaaaaaaaa")
+    );
+    assert!(charged(
+        &decoded,
+        F3dLossCode::FeatureComponentInsertKeyAssumed
+    ));
+}
+
+fn scope_links_rejected(ir: &cadmpeg_ir::CadIr) -> bool {
+    let native = crate::test_support::native_fixture::f3d_native(ir);
+    let scope = native.design_parameter_scopes[0].id.as_str();
+    crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, ir))
+        .unwrap()
+        .iter()
+        .any(|finding| {
+            finding.check == cadmpeg_ir::report::check::Check::NativeLinks
+                && finding.entity.as_deref() == Some(scope)
+        })
 }
 
 fn decode(document: Vec<u8>) -> DecodeResult {
