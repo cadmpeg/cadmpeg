@@ -418,6 +418,7 @@ pub(crate) struct CurveScan {
     pub(crate) nonvisible_parameters: Vec<CurveParameterRecord>,
     pub(crate) pcurves: Vec<PcurveEndpoints>,
     pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
+    pub(crate) cap_chart_pcurves: Vec<TwoChartPcurveSamples>,
     pub(crate) angular_two_chart_curve_ids: BTreeSet<u32>,
     pub(crate) legacy_compatible_angular_curve_ids: BTreeSet<u32>,
     pub(crate) ambiguous_two_chart_curve_ids: BTreeSet<u32>,
@@ -3268,6 +3269,14 @@ pub(crate) fn scan_bytes<'a>(
         );
         two_chart_scan.samples = legacy_geometry.two_chart_pcurves;
     }
+    let cap_chart_pcurves = collect_relocated_records(
+        model_curve_sections
+            .iter()
+            .map(|(offset, section)| (*offset, section)),
+        |section| curve::cap_chart_pcurve_samples_from_section(ctx, section),
+        |record| record.offset,
+        |record, base| record.offset += base,
+    )?;
     let fc_curve_coordinates = curve::fc_coordinates(&curve_parameters);
     let fc05_circles = curve::fc05_circles(&curve_parameters);
     let fc05_cylinder_cap_pairs =
@@ -3630,6 +3639,7 @@ pub(crate) fn scan_bytes<'a>(
             nonvisible_parameters: nonvisible_curve_parameters,
             pcurves,
             two_chart_pcurves: two_chart_scan.samples,
+            cap_chart_pcurves,
             angular_two_chart_curve_ids: two_chart_scan.angular_ids,
             legacy_compatible_angular_curve_ids: two_chart_scan.legacy_compatible_ids,
             ambiguous_two_chart_curve_ids: two_chart_scan.ambiguous_ids,

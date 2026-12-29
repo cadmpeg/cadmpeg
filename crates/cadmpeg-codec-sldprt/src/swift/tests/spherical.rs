@@ -219,6 +219,23 @@ fn raw_utf16_display_preserves_its_count_and_missing_nominal() {
 }
 
 #[test]
+fn rendered_projections_reads_260_unit_wide_framed_string() {
+    let text = format!("{:<244}2X <MOD-SPHDIA>", "");
+    let units = u16::try_from(text.encode_utf16().count()).unwrap();
+    assert!(units >= 255);
+    let mut payload = vec![0xff, 0xfe, 0xff, 0xff];
+    payload.extend_from_slice(&units.to_le_bytes());
+    for unit in text.encode_utf16() {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
+    let displays = rendered_projections(&payload).1;
+    let [display] = displays.as_slice() else {
+        panic!("one rendered spherical-diameter display");
+    };
+    assert_eq!(display.multiplicity, Some(2));
+}
+
+#[test]
 fn unique_counted_diameter_adds_the_second_sphere_targets() {
     let (root, topology, history) = fixture();
     let result = project(&root, &topology, &history, &[raw_counted_display()]);

@@ -239,6 +239,7 @@ mod picked_loops;
 mod region_members;
 mod region_outline;
 mod ring_names;
+pub(crate) mod separate_operands;
 mod spatial_regions;
 mod stored_loop_cap;
 mod stored_rings;
@@ -612,8 +613,8 @@ fn changed_material_profile(
         let contradicts_rings = match checked {
             Checked::Agrees => false,
             Checked::Assumed(assumed) if assumed == shown.profile => false,
-            Checked::Rejoined(assumed) if assumed == shown.profile => {
-                shown.rejoined = true;
+            Checked::Edited(assumed, edits) if assumed == shown.profile => {
+                shown.edits = edits;
                 false
             }
             Checked::Refused
@@ -622,7 +623,7 @@ fn changed_material_profile(
                 true
             }
             Checked::Assumed(_)
-            | Checked::Rejoined(_)
+            | Checked::Edited(..)
             | Checked::Stored(_)
             | Checked::Refused
             | Checked::Unread => return Ok(None),
@@ -633,6 +634,17 @@ fn changed_material_profile(
         }));
     }
     Ok(None)
+}
+
+/// What the loss of a profile that the changed material shows says about its
+/// stored rings.
+fn outline_edits_text(edits: transition_check::OutlineEdits) -> &'static str {
+    match (edits.rejoined, edits.left) {
+        (false, false) => "no stored ring contradicts them",
+        (true, false) => "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet",
+        (false, true) => "each curve of a stored exterior ring that is off the outline is assumed to have left its ring in a later edit of the Sketch",
+        (true, true) => "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet, and each curve of a stored exterior ring that is off the outline is assumed to have left its ring in a later edit of the Sketch",
+    }
 }
 
 /// The losses of a profile that is read from its stored rings with the
@@ -1860,7 +1872,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(stored);
                                 break 'feature_edit;
                             }
-                            Checked::Refused | Checked::Rejoined(_) => {
+                            Checked::Refused | Checked::Edited(..) => {
                                 transition_refused = use_merged;
                                 if let (true, ProfileRef::Planar(shown)) = (use_merged, merged) {
                                     refused_regions = Some(shown);
@@ -2239,10 +2251,8 @@ fn bind_one_extrude_profile_selection_indexed(
                 .map(|(changed, assumptions)| {
                     let rings = if changed.contradicts_rings {
                         "the stored rings contradict them or cannot be compared with them, and a new body shows its whole profile"
-                    } else if changed.shown.rejoined {
-                        "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet"
                     } else {
-                        "no stored ring contradicts them"
+                        outline_edits_text(changed.shown.edits)
                     };
                     let ChangedRegions {
                         profile, ruled_out, ..

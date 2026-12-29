@@ -1576,69 +1576,69 @@ impl FormFacts {
         }
     }
     fn coalesce_resource_observations(&mut self) -> Vec<FormObservationIndex> {
-        let mut mapping = (0..self.observations.len())
-            .map(FormObservationIndex)
-            .collect::<Vec<_>>();
-        loop {
-            let pair = self
-                .observations
-                .iter()
-                .enumerate()
-                .find_map(|(undecoded, observation)| {
-                    let FormCageBinding::Undecoded {
-                        resource,
-                        availability,
-                    } = &observation.binding
-                    else {
-                        return None;
-                    };
-                    if *availability == FormResourceAvailability::Ambiguous {
-                        return None;
+        fn record_entry<'a>(
+            by_entry: &mut FastMap<&'a str, Option<(usize, FormResource)>>,
+            decoded: usize,
+            resource: &'a FormResource,
+        ) {
+            by_entry
+                .entry(resource.entry.as_str())
+                .and_modify(|slot| {
+                    if slot.as_ref().is_some_and(|(other, _)| *other != decoded) {
+                        *slot = None;
                     }
-                    let matches = self
-                        .observations
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(decoded, candidate)| {
-                            let FormCageBinding::Decoded {
-                                cage,
-                                resource: bound,
-                            } = &candidate.binding
-                            else {
-                                return None;
-                            };
-                            let existing = bound
-                                .as_ref()
-                                .filter(|bound| bound.entry == resource.entry)
-                                .or_else(|| {
-                                    self.inputs
-                                        .resource_associations
-                                        .iter()
-                                        .find(|association| {
-                                            association.cage == *cage
-                                                && association.resource.entry == resource.entry
-                                        })
-                                        .map(|association| &association.resource)
-                                });
-                            existing.map(|existing| (decoded, existing.clone()))
-                        })
-                        .collect::<Vec<_>>();
-                    match matches.as_slice() {
-                        [(decoded, existing)] => Some((
-                            *decoded,
-                            undecoded,
-                            existing.clone(),
-                            resource.clone(),
-                            *availability,
-                        )),
-                        _ => None,
-                    }
-                });
-            let Some((decoded, undecoded, existing, resource, availability)) = pair else {
-                break;
+                })
+                .or_insert_with(|| Some((decoded, resource.clone())));
+        }
+        let mut by_entry = FastMap::<&str, Option<(usize, FormResource)>>::default();
+        let mut associations_by_cage = FastMap::<&str, Vec<&FormResource>>::default();
+        for association in &self.inputs.resource_associations {
+            associations_by_cage
+                .entry(association.cage.as_str())
+                .or_default()
+                .push(&association.resource);
+        }
+        for (decoded, candidate) in self.observations.iter().enumerate() {
+            let FormCageBinding::Decoded {
+                cage,
+                resource: bound,
+            } = &candidate.binding
+            else {
+                continue;
             };
-            let removed = self.observations.remove(undecoded);
-            let decoded_after = decoded - usize::from(undecoded < decoded);
+            if let Some(bound) = bound {
+                record_entry(&mut by_entry, decoded, bound);
+            }
+            if let Some(associated) = associations_by_cage.get(cage.as_str()) {
+                for resource in associated {
+                    record_entry(&mut by_entry, decoded, resource);
+                }
+            }
+        }
+        let mut merged_into = vec![None::<usize>; self.observations.len()];
+        let mut merges = Vec::new();
+        for (index, observation) in self.observations.iter().enumerate() {
+            let FormCageBinding::Undecoded {
+                resource,
+                availability,
+            } = &observation.binding
+            else {
+                continue;
+            };
+            if *availability == FormResourceAvailability::Ambiguous {
+                continue;
+            }
+            let Some(Some((decoded, existing))) = by_entry.get(resource.entry.as_str()).cloned()
+            else {
+                continue;
+            };
+            merged_into[index] = Some(decoded);
+            merges.push((index, decoded, resource.clone(), existing, *availability));
+        }
+        drop(by_entry);
+        let mut dirty_paths = FastSet::default();
+        let mut new_resources = Vec::new();
+        for (index, decoded, resource, existing, availability) in merges {
             if matches!(
                 availability,
                 FormResourceAvailability::ActiveUndecoded | FormResourceAvailability::Inactive
@@ -1652,25 +1652,40 @@ impl FormFacts {
                 }
             }
             if resource != existing {
-                self.remember_resource(resource);
-                self.remember_resource(existing);
+                new_resources.push(resource);
+                new_resources.push(existing);
             }
-            let paths = &mut self.observations[decoded_after].paths;
-            for path in removed.paths {
+            let removed_paths = std::mem::take(&mut self.observations[index].paths);
+            let paths = &mut self.observations[decoded].paths;
+            for path in removed_paths {
                 if !paths.contains(&path) {
                     paths.push(path);
                 }
             }
-            paths.sort_by(|a, b| a.references.as_slice().cmp(b.references.as_slice()));
-            for index in &mut mapping {
-                if index.0 == undecoded {
-                    index.0 = decoded;
-                }
-                if index.0 > undecoded {
-                    index.0 -= 1;
-                }
+            dirty_paths.insert(decoded);
+        }
+        for resource in new_resources {
+            self.remember_resource(resource);
+        }
+        for decoded in dirty_paths {
+            self.observations[decoded]
+                .paths
+                .sort_by(|a, b| a.references.as_slice().cmp(b.references.as_slice()));
+        }
+        let mut compact = vec![0usize; self.observations.len()];
+        let mut kept = Vec::with_capacity(self.observations.len());
+        for (index, observation) in self.observations.drain(..).enumerate() {
+            if merged_into[index].is_none() {
+                compact[index] = kept.len();
+                kept.push(observation);
             }
         }
+        self.observations = kept;
+        let mapping = merged_into
+            .into_iter()
+            .enumerate()
+            .map(|(index, target)| FormObservationIndex(compact[target.unwrap_or(index)]))
+            .collect::<Vec<_>>();
         let mut positions = Vec::new();
         for mut evidence in std::mem::take(&mut self.inputs.position_evidence) {
             evidence.observation = mapping[evidence.observation.0];
@@ -2324,7 +2339,7 @@ fn serializer_resource(
     let name = &serializer.name;
     let entry = scan.design_asset_folder().map_or_else(
         || name.clone(),
-        |folder| format!("{folder}/TSplines.BlobParts/{name}"),
+        |folder| format!("{folder}{}{name}", crate::tsm::ENTRY_MARKER),
     );
     Ok(FormResource {
         source: record_id(scope, serializer.record)?,
