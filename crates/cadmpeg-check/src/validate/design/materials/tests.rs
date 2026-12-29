@@ -109,6 +109,17 @@ fn a_material_target_picks_bodies() {
     let datum = json!({"target": {"kind": "principal", "value": {"entity": "xy_plane"}}});
     ir.design.configurations[1].materials = vec![material(&datum)];
     assert_finding(&ir, "design.material-target-picks-something-other-body");
+
+    for target in [
+        json!({"kind": "sketch_entity", "value": "test:design:sketch-entity#line"}),
+        json!({"kind": "spatial_sketch_entity", "value": "test:design:spatial-entity#line"}),
+        json!({"kind": "datum", "value": {"feature": "test:design:feature#datum"}}),
+    ] {
+        let mut ir = named();
+        let pick = json!({"target": target});
+        ir.design.configurations[1].materials = vec![material(&pick)];
+        assert_finding(&ir, "design.material-target-picks-something-other-body");
+    }
 }
 
 #[test]

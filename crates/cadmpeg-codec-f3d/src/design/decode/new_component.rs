@@ -24,7 +24,7 @@ use cadmpeg_f3d_native::records::feature::new_component::{
 use super::scope_tables::{stores_member_byte, Fields, REFERENCE_LEN};
 use super::scopes::{occurrence_step, OccurrenceStep};
 
-const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
+pub(crate) const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
 pub(super) const GROUP_BASE: &str = "BADF6309-013D-48F0-9AB0-0C05FB086CF4";
 pub(super) const STEP_BASE: &str = "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B";
 
@@ -93,7 +93,9 @@ impl Segment<'_> {
         let Some(group_record) = self.index.record(u64::from(entity), group_tag) else {
             return Ok(None);
         };
-        let fields = Fields::after_header(group_record.members, &self.types);
+        let Some(fields) = Fields::after_header(group_record.members, &self.types) else {
+            return Ok(None);
+        };
         let Some(group) = read_group(ctx, fields) else {
             return Ok(None);
         };

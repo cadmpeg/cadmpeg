@@ -158,32 +158,6 @@ pub struct DesignConstructionOperandGroup {
 
 impl Serialize for DesignConstructionOperandGroup {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct BorrowedWire<'a> {
-            id: &'a str,
-            scope_record_index: u32,
-            scope_reference_ordinal: u32,
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            members: SliceColumn<'a, Located<u32>, u32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            sketch_profile: Option<&'a super::sketch_profile::DesignSketchProfileOperand>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            lost_edge_references: &'a Vec<String>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            selected: Option<&'a DesignGroupSelection>,
-            member_offsets: SliceColumn<'a, Located<u32>, u64>,
-            frame: &'a DesignConstructionOperandGroupFrame,
-            role: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            extrude_role: Option<DesignExtrudeOperandRoleTag>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            extrude_face_role: Option<DesignExtrudeFaceRole>,
-            role_offset: u64,
-            paired_class_tag: &'a str,
-            paired_byte_offset: u64,
-        }
         let (extrude_role, extrude_face_role) = match self.operand_role.extrude() {
             Some(DesignExtrudeOperandRole::Bodies) => {
                 (Some(DesignExtrudeOperandRoleTag::Bodies), None)
@@ -196,7 +170,7 @@ impl Serialize for DesignConstructionOperandGroup {
             }
             None => (None, None),
         };
-        BorrowedWire {
+        DesignConstructionOperandGroupSerdeRef {
             id: &self.id,
             scope_record_index: self.scope_record_index,
             scope_reference_ordinal: self.scope_reference_ordinal,
@@ -316,47 +290,36 @@ impl DesignConstructionOperandGroup {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignConstructionOperandGroupSerde {
-    id: String,
-    scope_record_index: u32,
-    scope_reference_ordinal: u32,
-    record_index: u32,
-    byte_offset: u64,
-    class_tag: String,
-    members: Vec<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_sketch_profile"
-    )]
-    sketch_profile: Option<super::sketch_profile::DesignSketchProfileOperand>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    lost_edge_references: Vec<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_selected"
-    )]
-    selected: Option<DesignGroupSelection>,
-    member_offsets: Vec<u64>,
-    frame: DesignConstructionOperandGroupFrame,
-    role: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_extrude_role"
-    )]
-    extrude_role: Option<DesignExtrudeOperandRoleTag>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_extrude_face_role"
-    )]
-    extrude_face_role: Option<DesignExtrudeFaceRole>,
-    role_offset: u64,
-    paired_class_tag: String,
-    paired_byte_offset: u64,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignConstructionOperandGroupSerde;
+    #[derive(Serialize)]
+    struct DesignConstructionOperandGroupSerdeRef<'a>;
+    {
+        id: String => &'a str,
+        scope_record_index: u32,
+        scope_reference_ordinal: u32,
+        record_index: u32,
+        byte_offset: u64,
+        class_tag: String => &'a str,
+        members: Vec<u32> => SliceColumn<'a, Located<u32>, u32>,
+        #[serde(default, deserialize_with = "deserialize_sketch_profile", skip_serializing_if = "Option::is_none")]
+        sketch_profile: Option<super::sketch_profile::DesignSketchProfileOperand> => Option<&'a super::sketch_profile::DesignSketchProfileOperand>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lost_edge_references: Vec<String> => &'a Vec<String>,
+        #[serde(default, deserialize_with = "deserialize_selected", skip_serializing_if = "Option::is_none")]
+        selected: Option<DesignGroupSelection> => Option<&'a DesignGroupSelection>,
+        member_offsets: Vec<u64> => SliceColumn<'a, Located<u32>, u64>,
+        frame: DesignConstructionOperandGroupFrame => &'a DesignConstructionOperandGroupFrame,
+        role: u64,
+        #[serde(default, deserialize_with = "deserialize_extrude_role", skip_serializing_if = "Option::is_none")]
+        extrude_role: Option<DesignExtrudeOperandRoleTag>,
+        #[serde(default, deserialize_with = "deserialize_extrude_face_role", skip_serializing_if = "Option::is_none")]
+        extrude_face_role: Option<DesignExtrudeFaceRole>,
+        role_offset: u64,
+        paired_class_tag: String => &'a str,
+        paired_byte_offset: u64,
+    }
 }
 
 impl TryFrom<DesignConstructionOperandGroupSerde> for DesignConstructionOperandGroup {
@@ -415,50 +378,6 @@ impl TryFrom<DesignConstructionOperandGroupSerde> for DesignConstructionOperandG
     }
 }
 
-#[cfg(test)]
-impl From<DesignConstructionOperandGroup> for DesignConstructionOperandGroupSerde {
-    fn from(group: DesignConstructionOperandGroup) -> Self {
-        let role_offset = group.role_offset();
-        let (members, member_offsets) = group
-            .members
-            .into_iter()
-            .map(|member| (member.value, member.offset))
-            .unzip();
-        let (extrude_role, extrude_face_role) = match group.operand_role.extrude() {
-            Some(DesignExtrudeOperandRole::Bodies) => {
-                (Some(DesignExtrudeOperandRoleTag::Bodies), None)
-            }
-            Some(DesignExtrudeOperandRole::Profile) => {
-                (Some(DesignExtrudeOperandRoleTag::Profile), None)
-            }
-            Some(DesignExtrudeOperandRole::Faces(face_role)) => {
-                (Some(DesignExtrudeOperandRoleTag::Faces), Some(face_role))
-            }
-            None => (None, None),
-        };
-        Self {
-            id: group.id,
-            scope_record_index: group.scope_record_index,
-            scope_reference_ordinal: group.scope_reference_ordinal,
-            record_index: group.record_index,
-            byte_offset: group.byte_offset,
-            class_tag: group.class_tag.into(),
-            members,
-            sketch_profile: group.sketch_profile,
-            lost_edge_references: group.lost_edge_references,
-            selected: group.selected,
-            member_offsets,
-            frame: group.frame,
-            role: group.operand_role.source().raw(),
-            extrude_role,
-            extrude_face_role,
-            role_offset,
-            paired_class_tag: group.paired_class_tag.into(),
-            paired_byte_offset: group.paired_byte_offset,
-        }
-    }
-}
-
 /// Serialized framing of a construction-operand group.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignConstructionOperandGroupFrameWire")]
@@ -498,35 +417,8 @@ pub struct DesignConstructionOperandGroupFrame {
 
 impl Serialize for DesignConstructionOperandGroupFrame {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct BorrowedWire<'a> {
-            member_count_offset: u64,
-            #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-            auxiliary_record_indices: SliceColumn<'a, Located<u32>, u32>,
-            #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-            auxiliary_record_offsets: SliceColumn<'a, Located<u32>, u64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            auxiliary_paths: &'a Vec<DesignConstructionOperandPath>,
-            #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-            trailing_record_indices: SliceColumn<'a, Located<u32>, u32>,
-            #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-            trailing_record_offsets: SliceColumn<'a, Located<u32>, u64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            trailing_transforms: &'a Vec<DesignConstructionOperandTransform>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            trailing_dual_transforms: &'a Vec<DesignConstructionOperandDualTransform>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            trailing_flags: &'a Vec<DesignConstructionOperandFlag>,
-            opaque_index: u32,
-            opaque_index_offset: u64,
-            opaque_scalar: f64,
-            opaque_scalar_offset: u64,
-            variant: bool,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            closing_flag: bool,
-        }
         let trailing = self.trailing_records.as_slice();
-        BorrowedWire {
+        DesignConstructionOperandGroupFrameWireRef {
             member_count_offset: self.member_count_offset,
             auxiliary_record_indices: SliceColumn::new(&self.auxiliary_records, |row| row.value),
             auxiliary_record_offsets: SliceColumn::new(&self.auxiliary_records, |row| row.offset),
@@ -746,33 +638,38 @@ fn try_set_distinct<T>(
     Ok(())
 }
 
-/// Serialized framing of a construction-operand group.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignConstructionOperandGroupFrameWire {
-    member_count_offset: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    auxiliary_record_indices: Vec<u32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    auxiliary_record_offsets: Vec<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    auxiliary_paths: Vec<DesignConstructionOperandPath>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    trailing_record_indices: Vec<u32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    trailing_record_offsets: Vec<u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    trailing_transforms: Vec<DesignConstructionOperandTransform>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    trailing_dual_transforms: Vec<DesignConstructionOperandDualTransform>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    trailing_flags: Vec<DesignConstructionOperandFlag>,
-    opaque_index: u32,
-    opaque_index_offset: u64,
-    opaque_scalar: f64,
-    opaque_scalar_offset: u64,
-    variant: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    closing_flag: bool,
+crate::wire_forms::wire_forms! {
+    /// Serialized framing of a construction-operand group.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignConstructionOperandGroupFrameWire;
+    #[derive(Serialize)]
+    struct DesignConstructionOperandGroupFrameWireRef<'a>;
+    {
+        member_count_offset: u64,
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        auxiliary_record_indices: Vec<u32> => SliceColumn<'a, Located<u32>, u32>,
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        auxiliary_record_offsets: Vec<u64> => SliceColumn<'a, Located<u32>, u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        auxiliary_paths: Vec<DesignConstructionOperandPath> => &'a Vec<DesignConstructionOperandPath>,
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        trailing_record_indices: Vec<u32> => SliceColumn<'a, Located<u32>, u32>,
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        trailing_record_offsets: Vec<u64> => SliceColumn<'a, Located<u32>, u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        trailing_transforms: Vec<DesignConstructionOperandTransform> => &'a Vec<DesignConstructionOperandTransform>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        trailing_dual_transforms: Vec<DesignConstructionOperandDualTransform> => &'a Vec<DesignConstructionOperandDualTransform>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        trailing_flags: Vec<DesignConstructionOperandFlag> => &'a Vec<DesignConstructionOperandFlag>,
+        opaque_index: u32,
+        opaque_index_offset: u64,
+        opaque_scalar: f64,
+        opaque_scalar_offset: u64,
+        variant: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closing_flag: bool,
+    }
 }
 
 impl TryFrom<DesignConstructionOperandGroupFrameWire> for DesignConstructionOperandGroupFrame {
@@ -812,48 +709,6 @@ impl TryFrom<DesignConstructionOperandGroupFrameWire> for DesignConstructionOper
     }
 }
 
-#[cfg(test)]
-impl From<DesignConstructionOperandGroupFrame> for DesignConstructionOperandGroupFrameWire {
-    fn from(frame: DesignConstructionOperandGroupFrame) -> Self {
-        let opaque_scalar_offset = frame.opaque_scalar_offset();
-        let opaque_scalar = frame.opaque_scalar().get();
-        let opaque_index_offset = frame.opaque_index_offset();
-        Self {
-            member_count_offset: frame.member_count_offset,
-            auxiliary_record_indices: frame
-                .auxiliary_records
-                .iter()
-                .map(|record| record.value)
-                .collect(),
-            auxiliary_record_offsets: frame
-                .auxiliary_records
-                .iter()
-                .map(|record| record.offset)
-                .collect(),
-            auxiliary_paths: frame.auxiliary_paths,
-            trailing_record_indices: frame
-                .trailing_records
-                .iter()
-                .map(|record| record.value)
-                .collect(),
-            trailing_record_offsets: frame
-                .trailing_records
-                .iter()
-                .map(|record| record.offset)
-                .collect(),
-            trailing_transforms: frame.trailing_transforms,
-            trailing_dual_transforms: frame.trailing_dual_transforms,
-            trailing_flags: frame.trailing_flags,
-            opaque_index: frame.opaque_index.get(),
-            opaque_index_offset,
-            opaque_scalar,
-            opaque_scalar_offset,
-            variant: frame.variant,
-            closing_flag: frame.closing_flag,
-        }
-    }
-}
-
 /// Compact boolean record named by a construction-operand group's trailing run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignConstructionOperandFlag {
@@ -885,18 +740,7 @@ pub struct DesignConstructionOperandTransform {
 
 impl Serialize for DesignConstructionOperandTransform {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a DesignClassTag,
-            transform: SketchPlacementMatrix,
-            transform_offset: u64,
-            following_record_index: u32,
-            following_byte_offset: u64,
-            following_class_tag: &'a DesignClassTag,
-        }
-        WireRef {
+        DesignConstructionOperandTransformDraftRef {
             record_index: self.record_index(),
             byte_offset: self.byte_offset(),
             class_tag: &self.class_tag,
@@ -936,24 +780,6 @@ impl DesignConstructionOperandTransform {
         }
         Ok(value)
     }
-    #[cfg(test)]
-    fn into_draft(self) -> DesignConstructionOperandTransformDraft {
-        let record_index = self.record_index();
-        let byte_offset = self.byte_offset();
-        let following_record_index = self.following_record_index();
-        let transform_offset = self.transform_offset();
-        let following_byte_offset = self.following_byte_offset();
-        DesignConstructionOperandTransformDraft {
-            record_index,
-            byte_offset,
-            class_tag: self.class_tag,
-            transform: self.transform,
-            transform_offset,
-            following_record_index,
-            following_byte_offset,
-            following_class_tag: self.following_class_tag,
-        }
-    }
     pub fn record_index(&self) -> u32 {
         self.frame.index(0)
     }
@@ -971,48 +797,36 @@ impl DesignConstructionOperandTransform {
     }
 }
 
-/// Unadmitted `DesignConstructionOperandTransform` fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DesignConstructionOperandTransformDraft {
-    /// Indexed transform-record identity.
-    pub record_index: u32,
-    /// Transform-record header byte offset.
-    pub byte_offset: u64,
-    /// Per-file dynamic transform-record class tag.
-    pub class_tag: DesignClassTag,
-    /// Row-major local-to-model affine transform.
-    pub transform: SketchPlacementMatrix,
-    /// Byte offset of the first matrix scalar.
-    pub transform_offset: u64,
-    /// Indexed record immediately following the transform.
-    pub following_record_index: u32,
-    /// Following-record header byte offset.
-    pub following_byte_offset: u64,
-    /// Per-file dynamic following-record class tag.
-    pub following_class_tag: DesignClassTag,
+crate::wire_forms::wire_forms! {
+    /// Unadmitted `DesignConstructionOperandTransform` fields.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub struct DesignConstructionOperandTransformDraft;
+    #[derive(Serialize)]
+    struct DesignConstructionOperandTransformDraftRef<'a>;
+    {
+        /// Indexed transform-record identity.
+        pub record_index: u32,
+        /// Transform-record header byte offset.
+        pub byte_offset: u64,
+        /// Per-file dynamic transform-record class tag.
+        pub class_tag: DesignClassTag => &'a DesignClassTag,
+        /// Row-major local-to-model affine transform.
+        pub transform: SketchPlacementMatrix,
+        /// Byte offset of the first matrix scalar.
+        pub transform_offset: u64,
+        /// Indexed record immediately following the transform.
+        pub following_record_index: u32,
+        /// Following-record header byte offset.
+        pub following_byte_offset: u64,
+        /// Per-file dynamic following-record class tag.
+        pub following_class_tag: DesignClassTag => &'a DesignClassTag,
+    }
 }
 
 impl TryFrom<DesignConstructionOperandTransformDraft> for DesignConstructionOperandTransform {
     type Error = String;
     fn try_from(draft: DesignConstructionOperandTransformDraft) -> Result<Self, String> {
         Self::try_new(draft)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignConstructionOperandTransform> for DesignConstructionOperandTransformDraft {
-    fn from(value: DesignConstructionOperandTransform) -> Self {
-        let value = value.into_draft();
-        Self {
-            record_index: value.record_index,
-            byte_offset: value.byte_offset,
-            class_tag: value.class_tag,
-            transform: value.transform,
-            transform_offset: value.transform_offset,
-            following_record_index: value.following_record_index,
-            following_byte_offset: value.following_byte_offset,
-            following_class_tag: value.following_class_tag,
-        }
     }
 }
 
@@ -1062,34 +876,13 @@ const EXTENDED_PATH_ENTITY_REFERENCE: u64 = cadmpeg_core::decode::u64_from_index
 
 impl Serialize for DesignConstructionOperandPath {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct BorrowedWire<'a> {
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            entity_ref: u64,
-            entity_ref_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            transform: Option<SketchPlacementMatrix>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            transform_offset: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            compact_variant: Option<bool>,
-            scope_record_index: u32,
-            scope_record_index_offset: u64,
-            nested_record_index: u32,
-            nested_record_index_offset: u64,
-            following_record_index: u32,
-            following_byte_offset: u64,
-            following_class_tag: &'a str,
-        }
         let (transform, transform_offset, compact_variant) = match self.placement {
             DesignConstructionPathPlacement::Transform(transform) => {
                 (Some(transform), Some(self.transform_offset()), None)
             }
             DesignConstructionPathPlacement::Compact(variant) => (None, None, Some(variant)),
         };
-        BorrowedWire {
+        DesignConstructionOperandPathWireRef {
             record_index: self.record_index(),
             byte_offset: self.byte_offset(),
             class_tag: self.class_tag.as_str(),
@@ -1253,53 +1046,46 @@ pub struct DesignConstructionOperandPathDraft {
     pub following_class_tag: DesignClassTag,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignConstructionOperandPathWire {
-    /// Indexed path-record identity.
-    record_index: u32,
-    /// Path-record header byte offset.
-    byte_offset: u64,
-    /// Per-file dynamic path-record class tag.
-    class_tag: String,
-    /// Persistent entity identity carried by this path step.
-    entity_ref: u64,
-    /// Byte offset of `entity_ref`.
-    entity_ref_offset: u64,
-    /// Optional row-major selection-path placement.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform"
-    )]
-    transform: Option<SketchPlacementMatrix>,
-    /// Byte offset of the first transform scalar.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform_offset"
-    )]
-    transform_offset: Option<u64>,
-    /// Compact-frame boolean; absent from the transform frame.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_compact_variant"
-    )]
-    compact_variant: Option<bool>,
-    /// Owning feature-scope record.
-    scope_record_index: u32,
-    /// Byte offset of the owning-scope reference.
-    scope_record_index_offset: u64,
-    /// Nested record selected after the owning scope.
-    nested_record_index: u32,
-    /// Byte offset of the nested-record reference.
-    nested_record_index_offset: u64,
-    /// Indexed record immediately following this path frame.
-    following_record_index: u32,
-    /// Following-record header byte offset.
-    following_byte_offset: u64,
-    /// Per-file dynamic following-record class tag.
-    following_class_tag: String,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignConstructionOperandPathWire;
+    #[derive(Serialize)]
+    struct DesignConstructionOperandPathWireRef<'a>;
+    {
+        /// Indexed path-record identity.
+        record_index: u32,
+        /// Path-record header byte offset.
+        byte_offset: u64,
+        /// Per-file dynamic path-record class tag.
+        class_tag: String => &'a str,
+        /// Persistent entity identity carried by this path step.
+        entity_ref: u64,
+        /// Byte offset of `entity_ref`.
+        entity_ref_offset: u64,
+        /// Optional row-major selection-path placement.
+        #[serde(default, deserialize_with = "deserialize_transform", skip_serializing_if = "Option::is_none")]
+        transform: Option<SketchPlacementMatrix>,
+        /// Byte offset of the first transform scalar.
+        #[serde(default, deserialize_with = "deserialize_transform_offset", skip_serializing_if = "Option::is_none")]
+        transform_offset: Option<u64>,
+        /// Compact-frame boolean; absent from the transform frame.
+        #[serde(default, deserialize_with = "deserialize_compact_variant", skip_serializing_if = "Option::is_none")]
+        compact_variant: Option<bool>,
+        /// Owning feature-scope record.
+        scope_record_index: u32,
+        /// Byte offset of the owning-scope reference.
+        scope_record_index_offset: u64,
+        /// Nested record selected after the owning scope.
+        nested_record_index: u32,
+        /// Byte offset of the nested-record reference.
+        nested_record_index_offset: u64,
+        /// Indexed record immediately following this path frame.
+        following_record_index: u32,
+        /// Following-record header byte offset.
+        following_byte_offset: u64,
+        /// Per-file dynamic following-record class tag.
+        following_class_tag: String => &'a str,
+    }
 }
 
 impl TryFrom<DesignConstructionOperandPathWire> for DesignConstructionOperandPath {
@@ -1328,38 +1114,6 @@ impl TryFrom<DesignConstructionOperandPathWire> for DesignConstructionOperandPat
             following_byte_offset: wire.following_byte_offset,
             following_class_tag: wire.following_class_tag.try_into()?,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignConstructionOperandPath> for DesignConstructionOperandPathWire {
-    fn from(record: DesignConstructionOperandPath) -> Self {
-        let record = record.into_draft();
-        let (transform, transform_offset, compact_variant) = match record.placement {
-            DesignConstructionPathPlacement::Transform(transform) => (
-                Some(transform),
-                Some(record.entity_ref_offset + 33 - SHORT_PATH_ENTITY_REFERENCE),
-                None,
-            ),
-            DesignConstructionPathPlacement::Compact(variant) => (None, None, Some(variant)),
-        };
-        Self {
-            record_index: record.record_index,
-            byte_offset: record.byte_offset,
-            class_tag: record.class_tag.into(),
-            entity_ref: record.entity_ref,
-            entity_ref_offset: record.entity_ref_offset,
-            transform,
-            transform_offset,
-            compact_variant,
-            scope_record_index: record.scope_record_index,
-            scope_record_index_offset: record.scope_record_index_offset,
-            nested_record_index: record.nested_record_index,
-            nested_record_index_offset: record.nested_record_index_offset,
-            following_record_index: record.following_record_index,
-            following_byte_offset: record.following_byte_offset,
-            following_class_tag: record.following_class_tag.into(),
-        }
     }
 }
 
@@ -1396,22 +1150,7 @@ pub struct DesignConstructionOperandIdentity {
 
 impl Serialize for DesignConstructionOperandIdentity {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct BorrowedWire<'a> {
-            id: &'a str,
-            group_record_index: u32,
-            wrapper_record_indices: SliceColumn<'a, DesignIdentityWrapper, u32>,
-            wrapper_byte_offsets: SliceColumn<'a, DesignIdentityWrapper, u64>,
-            wrapper_class_tags: SliceColumn<'a, DesignIdentityWrapper, &'a str>,
-            following_record_index: u32,
-            following_byte_offset: u64,
-            following_class_tag: &'a str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            tracking_path: Option<&'a DesignConstructionTrackingPath>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            persistent_identity: Option<&'a DesignConstructionPersistentIdentity>,
-        }
-        BorrowedWire {
+        DesignConstructionOperandIdentityWireRef {
             id: &self.id,
             group_record_index: self.group_record_index,
             wrapper_record_indices: SliceColumn::new(&self.wrappers, |row| row.record_index),
@@ -1529,38 +1268,35 @@ pub struct DesignIdentityWrapper {
     pub class_tag: DesignClassTag,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignConstructionOperandIdentityWire {
-    /// Globally unique deterministic identifier.
-    id: String,
-    /// Owning operand-group record.
-    group_record_index: u32,
-    /// Ordered identity-wrapper indexed-record identities.
-    wrapper_record_indices: Vec<u32>,
-    /// Indexed-header byte offsets parallel to `wrapper_record_indices`.
-    wrapper_byte_offsets: Vec<u64>,
-    /// Per-file dynamic class tags parallel to `wrapper_record_indices`.
-    wrapper_class_tags: Vec<String>,
-    /// Indexed identity of the record physically following the wrappers.
-    following_record_index: u32,
-    /// Indexed-header byte offset of the record following the wrappers.
-    following_byte_offset: u64,
-    /// Per-file dynamic class tag of the record following the wrappers.
-    following_class_tag: String,
-    /// Entity-tracking path between the outer wrappers and persistent identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_tracking_path"
-    )]
-    tracking_path: Option<DesignConstructionTrackingPath>,
-    /// Fixed-width persistent identity, when the following record has that grammar.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_persistent_identity"
-    )]
-    persistent_identity: Option<DesignConstructionPersistentIdentity>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignConstructionOperandIdentityWire;
+    #[derive(Serialize)]
+    struct DesignConstructionOperandIdentityWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier.
+        id: String => &'a str,
+        /// Owning operand-group record.
+        group_record_index: u32,
+        /// Ordered identity-wrapper indexed-record identities.
+        wrapper_record_indices: Vec<u32> => SliceColumn<'a, DesignIdentityWrapper, u32>,
+        /// Indexed-header byte offsets parallel to `wrapper_record_indices`.
+        wrapper_byte_offsets: Vec<u64> => SliceColumn<'a, DesignIdentityWrapper, u64>,
+        /// Per-file dynamic class tags parallel to `wrapper_record_indices`.
+        wrapper_class_tags: Vec<String> => SliceColumn<'a, DesignIdentityWrapper, &'a str>,
+        /// Indexed identity of the record physically following the wrappers.
+        following_record_index: u32,
+        /// Indexed-header byte offset of the record following the wrappers.
+        following_byte_offset: u64,
+        /// Per-file dynamic class tag of the record following the wrappers.
+        following_class_tag: String => &'a str,
+        /// Entity-tracking path between the outer wrappers and persistent identity.
+        #[serde(default, deserialize_with = "deserialize_tracking_path", skip_serializing_if = "Option::is_none")]
+        tracking_path: Option<DesignConstructionTrackingPath> => Option<&'a DesignConstructionTrackingPath>,
+        /// Fixed-width persistent identity, when the following record has that grammar.
+        #[serde(default, deserialize_with = "deserialize_persistent_identity", skip_serializing_if = "Option::is_none")]
+        persistent_identity: Option<DesignConstructionPersistentIdentity> => Option<&'a DesignConstructionPersistentIdentity>,
+    }
 }
 
 impl TryFrom<DesignConstructionOperandIdentityWire> for DesignConstructionOperandIdentity {
@@ -1598,34 +1334,6 @@ impl TryFrom<DesignConstructionOperandIdentityWire> for DesignConstructionOperan
     }
 }
 
-#[cfg(test)]
-impl From<DesignConstructionOperandIdentity> for DesignConstructionOperandIdentityWire {
-    #[allow(clippy::disallowed_methods)]
-    fn from(identity: DesignConstructionOperandIdentity) -> Self {
-        let identity = identity.into_draft();
-        let mut wrapper_record_indices = Vec::with_capacity(identity.wrappers.len());
-        let mut wrapper_byte_offsets = Vec::with_capacity(identity.wrappers.len());
-        let mut wrapper_class_tags = Vec::with_capacity(identity.wrappers.len());
-        for wrapper in identity.wrappers {
-            wrapper_record_indices.push(wrapper.record_index);
-            wrapper_byte_offsets.push(wrapper.byte_offset);
-            wrapper_class_tags.push(wrapper.class_tag.into());
-        }
-        Self {
-            id: identity.id,
-            group_record_index: identity.group_record_index,
-            following_record_index: identity.following_record_index,
-            following_byte_offset: identity.following_byte_offset,
-            following_class_tag: identity.following_class_tag.into(),
-            tracking_path: identity.tracking_path,
-            persistent_identity: identity.persistent_identity,
-            wrapper_record_indices,
-            wrapper_byte_offsets,
-            wrapper_class_tags,
-        }
-    }
-}
-
 /// Entity-tracking path embedded in a construction-operand identity chain.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignConstructionTrackingPathWire")]
@@ -1653,33 +1361,7 @@ pub struct DesignConstructionTrackingPath {
 
 impl Serialize for DesignConstructionTrackingPath {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            wrapper_record_index: u32,
-            wrapper_byte_offset: u64,
-            wrapper_class_tag: &'a str,
-            carrier_record_index: u32,
-            carrier_byte_offset: u64,
-            carrier_class_tag: &'a str,
-            primary_identity: u64,
-            primary_identity_offset: u64,
-            selector: i32,
-            selector_offset: u64,
-            kind: u32,
-            kind_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            first_related_identity: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            first_related_identity_offset: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            second_related_identity: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            second_related_identity_offset: Option<u64>,
-            following_record_index: u32,
-            following_byte_offset: u64,
-            following_class_tag: &'a str,
-        }
-        WireRef {
+        DesignConstructionTrackingPathWireRef {
             wrapper_record_index: self.wrapper_record_index(),
             wrapper_byte_offset: self.wrapper_byte_offset(),
             wrapper_class_tag: self.wrapper_class_tag.as_str(),
@@ -1767,39 +1449,6 @@ impl DesignConstructionTrackingPath {
         }
         Ok(value)
     }
-    #[cfg(test)]
-    fn into_draft(self) -> DesignConstructionTrackingPathDraft {
-        let first_related_identity = self.first_related_identity();
-        let second_related_identity = self.second_related_identity();
-        let wrapper_record_index = self.wrapper_record_index();
-        let wrapper_byte_offset = self.wrapper_byte_offset();
-        let carrier_record_index = self.carrier_record_index();
-        let carrier_byte_offset = self.carrier_byte_offset();
-        let primary_identity_offset = self.primary_identity_offset();
-        let selector_offset = self.selector_offset();
-        let kind_offset = self.kind_offset();
-        let following_record_index = self.following_record_index();
-        let following_byte_offset = self.following_byte_offset();
-        DesignConstructionTrackingPathDraft {
-            wrapper_record_index,
-            wrapper_byte_offset,
-            wrapper_class_tag: self.wrapper_class_tag,
-            carrier_record_index,
-            carrier_byte_offset,
-            carrier_class_tag: self.carrier_class_tag,
-            primary_identity: self.primary_identity,
-            primary_identity_offset,
-            selector: self.selector,
-            selector_offset,
-            kind: self.kind,
-            kind_offset,
-            first_related_identity,
-            second_related_identity,
-            following_record_index,
-            following_byte_offset,
-            following_class_tag: self.following_class_tag,
-        }
-    }
     pub fn wrapper_record_index(&self) -> u32 {
         self.frame.index(0)
     }
@@ -1867,47 +1516,36 @@ pub struct DesignConstructionTrackingPathDraft {
     pub following_class_tag: DesignClassTag,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignConstructionTrackingPathWire {
-    wrapper_record_index: u32,
-    wrapper_byte_offset: u64,
-    wrapper_class_tag: String,
-    carrier_record_index: u32,
-    carrier_byte_offset: u64,
-    carrier_class_tag: String,
-    primary_identity: u64,
-    primary_identity_offset: u64,
-    selector: i32,
-    selector_offset: u64,
-    kind: u32,
-    kind_offset: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_first_related_identity"
-    )]
-    first_related_identity: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_first_related_identity_offset"
-    )]
-    first_related_identity_offset: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_second_related_identity"
-    )]
-    second_related_identity: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_second_related_identity_offset"
-    )]
-    second_related_identity_offset: Option<u64>,
-    following_record_index: u32,
-    following_byte_offset: u64,
-    following_class_tag: String,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignConstructionTrackingPathWire;
+    #[derive(Serialize)]
+    struct DesignConstructionTrackingPathWireRef<'a>;
+    {
+        wrapper_record_index: u32,
+        wrapper_byte_offset: u64,
+        wrapper_class_tag: String => &'a str,
+        carrier_record_index: u32,
+        carrier_byte_offset: u64,
+        carrier_class_tag: String => &'a str,
+        primary_identity: u64,
+        primary_identity_offset: u64,
+        selector: i32,
+        selector_offset: u64,
+        kind: u32,
+        kind_offset: u64,
+        #[serde(default, deserialize_with = "deserialize_first_related_identity", skip_serializing_if = "Option::is_none")]
+        first_related_identity: Option<u64>,
+        #[serde(default, deserialize_with = "deserialize_first_related_identity_offset", skip_serializing_if = "Option::is_none")]
+        first_related_identity_offset: Option<u64>,
+        #[serde(default, deserialize_with = "deserialize_second_related_identity", skip_serializing_if = "Option::is_none")]
+        second_related_identity: Option<u64>,
+        #[serde(default, deserialize_with = "deserialize_second_related_identity_offset", skip_serializing_if = "Option::is_none")]
+        second_related_identity_offset: Option<u64>,
+        following_record_index: u32,
+        following_byte_offset: u64,
+        following_class_tag: String => &'a str,
+    }
 }
 
 impl TryFrom<DesignConstructionTrackingPathWire> for DesignConstructionTrackingPath {
@@ -1943,38 +1581,6 @@ impl TryFrom<DesignConstructionTrackingPathWire> for DesignConstructionTrackingP
     }
 }
 
-#[cfg(test)]
-impl From<DesignConstructionTrackingPath> for DesignConstructionTrackingPathWire {
-    fn from(value: DesignConstructionTrackingPath) -> Self {
-        let value = value.into_draft();
-        Self {
-            wrapper_record_index: value.wrapper_record_index,
-            wrapper_byte_offset: value.wrapper_byte_offset,
-            wrapper_class_tag: value.wrapper_class_tag.into(),
-            carrier_record_index: value.carrier_record_index,
-            carrier_byte_offset: value.carrier_byte_offset,
-            carrier_class_tag: value.carrier_class_tag.into(),
-            primary_identity: value.primary_identity,
-            primary_identity_offset: value.primary_identity_offset,
-            selector: value.selector,
-            selector_offset: value.selector_offset,
-            kind: value.kind,
-            kind_offset: value.kind_offset,
-            first_related_identity: value.first_related_identity.map(|located| located.value),
-            first_related_identity_offset: value
-                .first_related_identity
-                .map(|located| located.offset),
-            second_related_identity: value.second_related_identity.map(|located| located.value),
-            second_related_identity_offset: value
-                .second_related_identity
-                .map(|located| located.offset),
-            following_record_index: value.following_record_index,
-            following_byte_offset: value.following_byte_offset,
-            following_class_tag: value.following_class_tag.into(),
-        }
-    }
-}
-
 /// Fixed-width persistent identity following a construction-operand identity chain.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignConstructionPersistentIdentityDraft")]
@@ -1999,20 +1605,7 @@ pub struct DesignConstructionPersistentIdentity {
 
 impl Serialize for DesignConstructionPersistentIdentity {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            local_id: u64,
-            local_id_offset: u64,
-            asset_id: &'a str,
-            asset_id_offset: u64,
-            context_id: &'a str,
-            context_id_offset: u64,
-            tail_slot_present: bool,
-            tail_slot_offset: u64,
-            next_record_index: u32,
-            next_byte_offset: u64,
-        }
-        WireRef {
+        DesignConstructionPersistentIdentityDraftRef {
             local_id: self.local_id,
             local_id_offset: self.local_id_offset,
             asset_id: self.asset_id.as_str(),
@@ -2105,56 +1698,42 @@ impl DesignConstructionPersistentIdentity {
     }
 }
 
-/// Unadmitted `DesignConstructionPersistentIdentity` fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DesignConstructionPersistentIdentityDraft {
-    /// Local persistent identity preceding the two UUID fields.
-    pub local_id: u64,
-    /// Byte offset of `local_id`.
-    pub local_id_offset: u64,
-    /// Asset UUID qualifying the local identity.
-    pub asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset UUID's UTF-16LE code units.
-    pub asset_id_offset: u64,
-    /// UUID of the local identity context.
-    pub context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
-    pub context_id_offset: u64,
-    /// Whether the fixed tail's optional slot is present.
-    #[serde(default)]
-    pub tail_slot_present: bool,
-    /// Byte offset of the optional-slot marker.
-    #[serde(default)]
-    pub tail_slot_offset: u64,
-    /// Identity of the indexed record immediately following this identity.
-    pub next_record_index: u32,
-    /// Byte offset of the indexed record immediately following this identity.
-    pub next_byte_offset: u64,
+crate::wire_forms::wire_forms! {
+    /// Unadmitted `DesignConstructionPersistentIdentity` fields.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub struct DesignConstructionPersistentIdentityDraft;
+    #[derive(Serialize)]
+    struct DesignConstructionPersistentIdentityDraftRef<'a>;
+    {
+        /// Local persistent identity preceding the two UUID fields.
+        pub local_id: u64,
+        /// Byte offset of `local_id`.
+        pub local_id_offset: u64,
+        /// Asset UUID qualifying the local identity.
+        pub asset_id: DesignRelaxedGuidText => &'a str,
+        /// Byte offset of the asset UUID's UTF-16LE code units.
+        pub asset_id_offset: u64,
+        /// UUID of the local identity context.
+        pub context_id: DesignRelaxedGuidText => &'a str,
+        /// Byte offset of the context UUID's UTF-16LE code units.
+        pub context_id_offset: u64,
+        /// Whether the fixed tail's optional slot is present.
+        #[serde(default)]
+        pub tail_slot_present: bool,
+        /// Byte offset of the optional-slot marker.
+        #[serde(default)]
+        pub tail_slot_offset: u64,
+        /// Identity of the indexed record immediately following this identity.
+        pub next_record_index: u32,
+        /// Byte offset of the indexed record immediately following this identity.
+        pub next_byte_offset: u64,
+    }
 }
 
 impl TryFrom<DesignConstructionPersistentIdentityDraft> for DesignConstructionPersistentIdentity {
     type Error = String;
     fn try_from(draft: DesignConstructionPersistentIdentityDraft) -> Result<Self, String> {
         Self::try_new(draft)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignConstructionPersistentIdentity> for DesignConstructionPersistentIdentityDraft {
-    fn from(value: DesignConstructionPersistentIdentity) -> Self {
-        let value = value.into_draft();
-        Self {
-            local_id: value.local_id,
-            local_id_offset: value.local_id_offset,
-            asset_id: value.asset_id,
-            asset_id_offset: value.asset_id_offset,
-            context_id: value.context_id,
-            context_id_offset: value.context_id_offset,
-            tail_slot_present: value.tail_slot_present,
-            tail_slot_offset: value.tail_slot_offset,
-            next_record_index: value.next_record_index,
-            next_byte_offset: value.next_byte_offset,
-        }
     }
 }
 

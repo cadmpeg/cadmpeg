@@ -22,19 +22,6 @@ const EPS_WEIGHT_SYMMETRY: f64 = 1.0e-12;
 const EPS_SPLINE_AGREEMENT: f64 = 1.0e-12;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-12;
 
-fn report_cubic_generator_loss(
-    surface_id: u32,
-    refused: &[String],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    let message = format!(
-        "VisibGeom surface row {surface_id} states no cubic-extrusion plane generator \
-     carrier: {}",
-        JoinedLaneRecords(refused)
-    );
-    losses.push(crate::loss::CreoLossCode::NurbsBoundaryCarrierUnresolved.note(message));
-}
-
 struct NurbsSurfaceBoundary {
     curve: NurbsCurve,
     control_indices: Vec<usize>,
@@ -652,7 +639,14 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
     if refused.is_empty() {
         return recognized;
     }
-    report_cubic_generator_loss(surface_id, &refused, losses);
+    crate::loss::CreoLossCode::NurbsBoundaryCarrierUnresolved.push(
+        losses,
+        format_args!(
+            "VisibGeom surface row {surface_id} states no cubic-extrusion plane generator \
+             carrier: {}",
+            JoinedLaneRecords(&refused)
+        ),
+    );
     None
 }
 

@@ -707,6 +707,7 @@ impl EncoderBackend for StepCodec {
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
+    const USES_SPOOL: bool = true;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = cadmpeg_ir::write_catalog!(
@@ -879,6 +880,7 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         drawings: Reported,
         tessellations: ap242(schema.supports_tessellation()),
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances: Written,
         appearance_bindings: Written,
         attributes: Dropped,

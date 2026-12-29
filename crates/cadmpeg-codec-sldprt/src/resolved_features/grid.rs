@@ -101,6 +101,11 @@ pub(super) fn native_cell([u, v]: [f64; 2]) -> GridPoint {
     quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM)
 }
 
+/// A sketch point stated in metres, on the millimetre grid.
+pub(super) fn native_millimetres(position: [f64; 2]) -> Option<Point2> {
+    located(native_cell(position).cells()?)
+}
+
 /// The sketch point of a cell, in millimetres.
 pub(super) fn located(cell: (i64, i64)) -> Option<Point2> {
     GridPoint::from(cell).point(QUANTUM)
@@ -108,7 +113,7 @@ pub(super) fn located(cell: (i64, i64)) -> Option<Point2> {
 
 #[cfg(test)]
 mod tests {
-    use super::{quantize, Point2};
+    use super::{native_millimetres, quantize, Point2, NATIVE_TO_IR, QUANTUM};
     #[test]
     fn large_coordinate_keys_do_not_alias_or_enter_integer_transforms() {
         for sign in [-1., 1.] {
@@ -123,5 +128,19 @@ mod tests {
             Some((5, -10))
         );
         assert!(quantize(Point2::new(f64::NAN, 0.), 1.).cells().is_none());
+    }
+
+    #[test]
+    fn a_stored_metre_point_lands_on_the_millimetre_grid() {
+        assert_eq!(
+            native_millimetres([0.00125, -0.0025]),
+            Some(Point2::new(1.25, -2.5))
+        );
+        let half = QUANTUM / 2.0 / NATIVE_TO_IR;
+        assert_eq!(
+            native_millimetres([half, -half]),
+            Some(Point2::new(QUANTUM, -QUANTUM))
+        );
+        assert!(native_millimetres([f64::NAN, 0.0]).is_none());
     }
 }

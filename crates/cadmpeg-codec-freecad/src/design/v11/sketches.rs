@@ -206,7 +206,7 @@ impl Targets {
     }
 }
 
-const PROFILE_PLACEMENT_MATCH_TOLERANCE: f64 = 1e-9;
+use crate::native::PERPENDICULAR_TOLERANCE as PROFILE_PLACEMENT_MATCH_TOLERANCE;
 
 pub(super) fn project(
     scope: &Scope<'_>,

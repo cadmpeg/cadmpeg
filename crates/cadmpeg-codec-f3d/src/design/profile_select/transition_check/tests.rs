@@ -69,6 +69,8 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
         assumed: Vec::new(),
         complete,
         absent: false,
+        coincident: Vec::new(),
+        open: false,
     }
 }
 
@@ -456,5 +458,101 @@ fn inner_point_keeps_clearance_from_slanted_notch() {
     assert!(
         min_dist > 0.5,
         "expected interior clearance > 0.5, got {min_dist} at {point:?}"
+    );
+}
+
+#[test]
+fn containment_is_exact_for_a_thin_ring_beside_a_full_arc() {
+    let mut sketch = crate::design::test_support::empty_sketch(sketch_id());
+    let mk_circle = |name: &str, radius: f64| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:circle#{name}")).unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap()).unwrap(),
+        )
+    };
+    let entities = vec![mk_circle("inner", 1.0), mk_circle("outer", 1.002)];
+    sketch.profiles = entities
+        .iter()
+        .map(|entity| {
+            vec![SketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            }]
+        })
+        .collect();
+    let ring = SketchProfileRegion::loops(1, vec![0]).unwrap();
+    let point = Point2::new(1.001, 0.0);
+    let inside = crate::test_support::with_decode_context(|ctx| {
+        let work = crate::design::geometry::ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: 1.0e-7,
+            angular_tolerance: 1.0e-9,
+            profile_work: &work,
+            ctx,
+        };
+        super::contains(&ring, point, &sketch, resolution).unwrap()
+    });
+    assert_eq!(inside, Some(true), "midpoint of 0.2% ring must be inside");
+    let shifted = Point2::new(0.997, 0.0);
+    let inside_shifted = crate::test_support::with_decode_context(|ctx| {
+        let work = crate::design::geometry::ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: 1.0e-7,
+            angular_tolerance: 1.0e-9,
+            profile_work: &work,
+            ctx,
+        };
+        super::contains(&ring, shifted, &sketch, resolution).unwrap()
+    });
+    assert_eq!(
+        inside_shifted,
+        Some(false),
+        "point inside the inner circle must be outside the ring"
+    );
+    let angle = std::f64::consts::TAU / 64.0;
+    let chord_mid = Point2::new(0.996 * angle.cos(), 0.996 * angle.sin());
+    let inside_chord = crate::test_support::with_decode_context(|ctx| {
+        let work = crate::design::geometry::ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: 1.0e-7,
+            angular_tolerance: 1.0e-9,
+            profile_work: &work,
+            ctx,
+        };
+        super::contains(&ring, chord_mid, &sketch, resolution).unwrap()
+    });
+    assert_eq!(
+        inside_chord,
+        Some(false),
+        "point inside the outer circle chord gap must not be judged outside the inner disc incorrectly"
+    );
+    let outer_ring_mid = Point2::new(1.0005 * angle.cos(), 1.0005 * angle.sin());
+    let inside_outer_mid = crate::test_support::with_decode_context(|ctx| {
+        let work = crate::design::geometry::ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: 1.0e-7,
+            angular_tolerance: 1.0e-9,
+            profile_work: &work,
+            ctx,
+        };
+        super::contains(&ring, outer_ring_mid, &sketch, resolution).unwrap()
+    });
+    assert_eq!(
+        inside_outer_mid,
+        Some(true),
+        "point between outer circle and its 32-chord approximation must still be inside the ring"
     );
 }

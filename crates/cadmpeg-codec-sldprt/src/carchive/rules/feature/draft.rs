@@ -3,6 +3,7 @@
 
 use super::framedfeature;
 use crate::carchive::reader::{Reader, Res, WalkedDraft, V};
+use crate::sole::sole;
 
 /// `moDraft_c`: a framed feature. After its direction (`moDirectionSpec_c`) its block holds a
 /// little-endian u16 count and that many faces or edges: the drafted faces, or the parting edges.
@@ -51,11 +52,11 @@ pub(crate) fn draft(r: &mut Reader<'_>) -> Res<V> {
 
 /// The words of the sole `su_CWordArray` in `span`: a u16 count and that many u16.
 fn edge_sides(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<Vec<u16>> {
-    let mut arrays = r
-        .trace
-        .iter()
-        .filter(|object| span.contains(&object.at) && &*object.class == "su_CWordArray");
-    let array = arrays.next().filter(|_| arrays.next().is_none())?;
+    let array = sole(
+        r.trace
+            .iter()
+            .filter(|object| span.contains(&object.at) && &*object.class == "su_CWordArray"),
+    )?;
     let count = usize::from(r.pu16(array.body).ok()?);
     let words = (1..=count).map(|index| r.pu16(array.body + 2 * index).ok());
     words.collect()

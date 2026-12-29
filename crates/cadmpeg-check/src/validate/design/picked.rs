@@ -6,11 +6,13 @@
 //! setback fits its edge; a point lies on a face.
 //!
 //! A pick is read in each stored state its anchor names, where the feature's
-//! definition in that state's configuration is the one that holds it, and
-//! only where it resolves without a context: by its `resolved` entities, else
-//! by the entities its name matches. A surface or curve the document does not
-//! state analytically is not judged.
+//! definition in that state's configuration, or in an arrangement of its
+//! scope over that configuration, is the one that holds it, and only where it
+//! resolves without a context: by its `resolved` entities, else by the
+//! entities its name matches. A surface or curve the document does not state
+//! analytically is not judged.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -23,7 +25,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendSet, Convert, ConvertBend, ConvertFrom, FlangeWidth, SheetMetalKind, StampForm,
     StampOutline,
 };
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::VertexId;
@@ -34,8 +36,8 @@ use cadmpeg_ir::topology::BodyKind;
 
 use super::frames::{self, values_frame};
 use super::index::DesignIndex;
-use super::matching::{Matcher, Matchers, StateTopology};
-use super::selections::{anchored_states, Site};
+use super::matching::{targeted_topology, Matcher, Matchers, ReverseTopology, StateTopology};
+use super::selections::{anchored_states, Site, Stored};
 use super::Holder;
 use apart::{straight_length, surface_distance};
 
@@ -45,9 +47,21 @@ pub(super) fn check<'a>(
     findings: &mut Vec<Finding>,
 ) {
     let ir = index.records.ir;
+    let reverse = OnceCell::new();
     let mut overrides_by_feature: HashMap<&'a str, Vec<&'a FeatureDefinition>> = HashMap::new();
-    for configuration in &ir.design.configurations {
-        for (feature_id, state) in &configuration.overrides.features {
+    for overrides in ir
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| &configuration.overrides)
+        .chain(
+            ir.design
+                .arrangements
+                .iter()
+                .map(|arrangement| &arrangement.overrides),
+        )
+    {
+        for (feature_id, state) in &overrides.features {
             if let Some(definition) = &state.definition {
                 overrides_by_feature
                     .entry(feature_id.as_str())
@@ -64,6 +78,7 @@ pub(super) fn check<'a>(
         let mut probe = Probe {
             index,
             matchers,
+            reverse: &reverse,
             feature,
             definition: &feature.definition,
             linear: ir.tolerances.linear.get(),
@@ -115,6 +130,7 @@ impl<'a> Entity<'a> {
 
 struct InState<'a> {
     matcher: Rc<Matcher<'a>>,
+    stored: Stored<'a>,
     configuration: Option<&'a str>,
 }
 
@@ -125,45 +141,76 @@ fn picks<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
     }
 }
 
-/// The entities of the state that `pick` resolves to without a context.
-/// `None` where there is none.
-fn entities<'a>(
+fn is_resolvable_pick(pick: &Picked) -> bool {
+    pick.context.is_none()
+        && (pick
+            .resolved
+            .as_ref()
+            .is_some_and(|resolved| !resolved.is_empty())
+            || matches!(pick.target, PickTarget::Entity(_)))
+}
+
+fn has_resolvable_picks<O: MemberOrder>(selection: &Selection<O>) -> bool {
+    picks(selection).iter().any(is_resolvable_pick)
+}
+
+fn all_resolvable_picks<O: MemberOrder>(selection: &Selection<O>) -> bool {
+    let members = picks(selection);
+    !members.is_empty() && members.iter().all(is_resolvable_pick)
+}
+
+fn resolve_pick_ids<'a>(matcher: &Matcher<'a>, pick: &'a Picked) -> Option<Vec<&'a str>> {
+    matcher.picked(pick)
+}
+
+fn resolve_selection_ids<'a, O: MemberOrder>(
     matcher: &Matcher<'a>,
+    selection: &'a Selection<O>,
+) -> Vec<Option<Vec<&'a str>>> {
+    picks(selection)
+        .iter()
+        .map(|pick| matcher.picked(pick))
+        .collect()
+}
+
+fn push_ids<'a>(ids: &[Option<Vec<&'a str>>], into: &mut Vec<&'a str>) {
+    for group in ids.iter().flatten() {
+        into.extend(group.iter().copied());
+    }
+}
+
+fn entities_from<'a>(
     topology: &StateTopology<'a>,
-    pick: &'a Picked,
+    ids: Option<&[&'a str]>,
 ) -> Option<Vec<Entity<'a>>> {
-    let found: Vec<_> = matcher
-        .picked(pick)?
-        .into_iter()
-        .filter_map(|id| Entity::of_id(topology, id))
+    let found: Vec<_> = ids?
+        .iter()
+        .filter_map(|&id| Entity::of_id(topology, id))
         .collect();
     (!found.is_empty()).then_some(found)
 }
 
-fn resolved_entities<'a, O: MemberOrder>(
-    matcher: &Matcher<'a>,
+fn resolved_from<'a>(
     topology: &StateTopology<'a>,
-    selection: &'a Selection<O>,
+    groups: &[Option<Vec<&'a str>>],
 ) -> Vec<Entity<'a>> {
-    picks(selection)
+    groups
         .iter()
-        .filter_map(|pick| entities(matcher, topology, pick))
+        .filter_map(|group| entities_from(topology, group.as_deref()))
         .flatten()
         .collect()
 }
 
-fn all_entities<'a, O: MemberOrder>(
-    matcher: &Matcher<'a>,
+fn all_from<'a>(
     topology: &StateTopology<'a>,
-    selection: &'a Selection<O>,
+    groups: &[Option<Vec<&'a str>>],
 ) -> Option<Vec<Entity<'a>>> {
-    let picks = picks(selection);
-    if picks.is_empty() {
+    if groups.is_empty() {
         return None;
     }
     let mut found = Vec::new();
-    for pick in picks {
-        found.extend(entities(matcher, topology, pick)?);
+    for group in groups {
+        found.extend(entities_from(topology, group.as_deref())?);
     }
     Some(found)
 }
@@ -221,6 +268,7 @@ fn position(topology: &StateTopology<'_>, vertex: &str) -> Option<Point3> {
 struct Probe<'p, 'a> {
     index: &'p DesignIndex<'a>,
     matchers: &'p Matchers<'a>,
+    reverse: &'p OnceCell<ReverseTopology<'a>>,
     feature: &'a Feature,
     definition: &'a FeatureDefinition,
     linear: f64,
@@ -236,6 +284,27 @@ impl<'a> Probe<'_, 'a> {
         super::warning(&mut self.findings, self.feature.id.as_str(), message);
     }
 
+    fn topology_for(
+        &self,
+        state: &InState<'a>,
+        seeds: &[&'a str],
+        include_loops: bool,
+    ) -> Option<StateTopology<'a>> {
+        if seeds.is_empty() {
+            return None;
+        }
+        let reverse = self
+            .reverse
+            .get_or_init(|| ReverseTopology::build(self.matchers.states()));
+        targeted_topology(
+            self.matchers.states(),
+            reverse,
+            &state.stored,
+            seeds,
+            include_loops,
+        )
+    }
+
     fn states(&self, anchor: &'a Anchor) -> Vec<InState<'a>> {
         let records = &self.index.records;
         let site = Site {
@@ -243,17 +312,30 @@ impl<'a> Probe<'_, 'a> {
             anchor,
             owner: self.index.owner_definition(self.feature.id.as_str()),
         };
+        let scope = records.scope_of(cadmpeg_ir::queries::design::MemberKey::Feature(
+            self.feature.id.as_str(),
+        ));
         anchored_states(self.index, self.matchers.states(), site)
             .into_iter()
-            .filter_map(|state| {
-                let configuration = state.configuration(records);
-                let applies = std::ptr::eq(
-                    records.definition_in(self.feature, configuration, None)?,
-                    self.definition,
-                );
-                applies.then_some(())?;
+            .filter_map(|stored| {
+                let configuration = stored.configuration(records);
+                let defined = |arrangement| {
+                    records
+                        .definition_in(self.feature, configuration, arrangement)
+                        .is_some_and(|definition| std::ptr::eq(definition, self.definition))
+                };
+                let arranged = records.ir.design.arrangements.iter().any(|arrangement| {
+                    scope.is_some_and(|scope| arrangement.scope.as_str() == scope)
+                        && arrangement
+                            .configuration
+                            .as_ref()
+                            .is_none_or(|named| configuration == Some(named.as_str()))
+                        && defined(Some(arrangement))
+                });
+                (defined(None) || arranged).then_some(())?;
                 Some(InState {
-                    matcher: self.matchers.get(&state)?,
+                    matcher: self.matchers.get(&stored)?,
+                    stored,
                     configuration,
                 })
             })
@@ -379,14 +461,20 @@ impl<'a> Probe<'_, 'a> {
     /// `Unfold.fixed`, `FlatPattern.fixed`, `ExtrudedHole.entry`, and
     /// `Stamp.entry` select a planar face (§6.6).
     fn planar_faces<O: MemberOrder>(&mut self, selection: &'a Selection<O>, field: &str) {
+        if !has_resolvable_picks(selection) {
+            return;
+        }
         let mut curved = BTreeSet::new();
         for state in self.states(&selection.at) {
-            let Some(topology) = state.matcher.topology() else {
+            let groups = resolve_selection_ids(&state.matcher, selection);
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
                 continue;
             };
-            for entity in resolved_entities(&state.matcher, topology, selection) {
+            for entity in resolved_from(&topology, &groups) {
                 if let Entity::Face(face) = entity {
-                    if planar(topology, face) == Some(false) {
+                    if planar(&topology, face) == Some(false) {
                         curved.insert(face);
                     }
                 }
@@ -403,14 +491,20 @@ impl<'a> Probe<'_, 'a> {
     /// `BendSet::Selected` and `StiffeningRib.bend` select bend faces, which
     /// are not planar (§6.6).
     fn bend_faces<O: MemberOrder>(&mut self, selection: &'a Selection<O>, field: &str) {
+        if !has_resolvable_picks(selection) {
+            return;
+        }
         let mut flat = BTreeSet::new();
         for state in self.states(&selection.at) {
-            let Some(topology) = state.matcher.topology() else {
+            let groups = resolve_selection_ids(&state.matcher, selection);
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
                 continue;
             };
-            for entity in resolved_entities(&state.matcher, topology, selection) {
+            for entity in resolved_from(&topology, &groups) {
                 if let Entity::Face(face) = entity {
-                    if planar(topology, face) == Some(true) {
+                    if planar(&topology, face) == Some(true) {
                         flat.insert(face);
                     }
                 }
@@ -424,12 +518,8 @@ impl<'a> Probe<'_, 'a> {
         }
     }
 
-    fn one_face<O: MemberOrder>(
-        state: &InState<'a>,
-        topology: &StateTopology<'a>,
-        selection: &'a Selection<O>,
-    ) -> Option<&'a str> {
-        match all_entities(&state.matcher, topology, selection)?.as_slice() {
+    fn one_face(topology: &StateTopology<'a>, groups: &[Option<Vec<&'a str>>]) -> Option<&'a str> {
+        match all_from(topology, groups)?.as_slice() {
             [Entity::Face(face)] => Some(face),
             _ => None,
         }
@@ -445,22 +535,28 @@ impl<'a> Probe<'_, 'a> {
         let StampOutline::Circle { center, .. } = outline else {
             return;
         };
+        if !all_resolvable_picks(entry) {
+            return;
+        }
         let mut off = BTreeSet::new();
         for state in self.states(&entry.at) {
-            let Some(topology) = state.matcher.topology() else {
-                continue;
-            };
-            let Some(face) = Self::one_face(&state, topology, entry) else {
-                continue;
-            };
-            if planar(topology, face) != Some(true) {
-                continue;
-            }
             let Some(point) = self.point_in(center, state.configuration) else {
                 continue;
             };
-            let tolerance = self.face_tolerance(topology, face);
-            if surface_distance(topology, face, point).is_some_and(|distance| distance > tolerance)
+            let groups = resolve_selection_ids(&state.matcher, entry);
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
+                continue;
+            };
+            let Some(face) = Self::one_face(&topology, &groups) else {
+                continue;
+            };
+            if planar(&topology, face) != Some(true) {
+                continue;
+            }
+            let tolerance = self.face_tolerance(&topology, face);
+            if surface_distance(&topology, face, point).is_some_and(|distance| distance > tolerance)
             {
                 off.insert(face);
             }
@@ -479,19 +575,25 @@ impl<'a> Probe<'_, 'a> {
         bend: &'a Selection<O>,
         at: &'a Construction<kinds::Point>,
     ) {
+        if !all_resolvable_picks(bend) {
+            return;
+        }
         let mut off = BTreeSet::new();
         for state in self.states(&bend.at) {
-            let Some(topology) = state.matcher.topology() else {
-                continue;
-            };
-            let Some(face) = Self::one_face(&state, topology, bend) else {
-                continue;
-            };
             let Some(point) = self.point_in(at, state.configuration) else {
                 continue;
             };
-            let tolerance = self.face_tolerance(topology, face);
-            if surface_distance(topology, face, point).is_some_and(|distance| distance > tolerance)
+            let groups = resolve_selection_ids(&state.matcher, bend);
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
+                continue;
+            };
+            let Some(face) = Self::one_face(&topology, &groups) else {
+                continue;
+            };
+            let tolerance = self.face_tolerance(&topology, face);
+            if surface_distance(&topology, face, point).is_some_and(|distance| distance > tolerance)
             {
                 off.insert(face);
             }
@@ -521,53 +623,75 @@ impl<'a> Probe<'_, 'a> {
             ConvertFrom::ThinSolid => &[],
         };
         let mut outside: BTreeSet<(&'static str, &'a str)> = BTreeSet::new();
-        for state in self.states(&convert.body.at) {
-            let Some(topology) = state.matcher.topology() else {
-                continue;
-            };
-            let Some(entities) = all_entities(&state.matcher, topology, &convert.body) else {
-                continue;
-            };
-            let bodies: Option<BTreeSet<&str>> = entities
-                .iter()
-                .map(|entity| match entity {
-                    Entity::Body(body) => Some(*body),
-                    _ => None,
-                })
-                .collect();
-            let Some(bodies) = bodies else { continue };
-            let face_outside = |face: &str| {
-                topology
-                    .face_body(face)
-                    .is_some_and(|body| !bodies.contains(body.id.as_str()))
-            };
-            let mut faces = Vec::new();
-            if convert.fixed.at == convert.body.at {
-                faces.push(("Convert.fixed", &convert.fixed));
-            }
-            for bend in bends {
-                match bend {
-                    ConvertBend::Face { face } if face.at == convert.body.at => {
-                        faces.push(("ConvertBend::Face.face", face));
+        if all_resolvable_picks(&convert.body) {
+            for state in self.states(&convert.body.at) {
+                let body_groups = resolve_selection_ids(&state.matcher, &convert.body);
+                if body_groups.iter().any(Option::is_none) {
+                    continue;
+                }
+                let mut seeds = Vec::new();
+                push_ids(&body_groups, &mut seeds);
+                let mut face_checks = Vec::new();
+                if convert.fixed.at == convert.body.at && has_resolvable_picks(&convert.fixed) {
+                    let groups = resolve_selection_ids(&state.matcher, &convert.fixed);
+                    push_ids(&groups, &mut seeds);
+                    face_checks.push(("Convert.fixed", groups));
+                }
+                let mut edge_checks = Vec::new();
+                for bend in bends {
+                    match bend {
+                        ConvertBend::Face { face }
+                            if face.at == convert.body.at && has_resolvable_picks(face) =>
+                        {
+                            let groups = resolve_selection_ids(&state.matcher, face);
+                            push_ids(&groups, &mut seeds);
+                            face_checks.push(("ConvertBend::Face.face", groups));
+                        }
+                        ConvertBend::Edge { edge, .. }
+                            if edge.at == convert.body.at && has_resolvable_picks(edge) =>
+                        {
+                            let groups = resolve_selection_ids(&state.matcher, edge);
+                            push_ids(&groups, &mut seeds);
+                            edge_checks.push(groups);
+                        }
+                        ConvertBend::Face { .. } | ConvertBend::Edge { .. } => {}
                     }
-                    ConvertBend::Edge { edge, .. } if edge.at == convert.body.at => {
-                        for entity in resolved_entities(&state.matcher, topology, edge) {
-                            if let Entity::Edge(id) = entity {
-                                let held = topology.edge_bodies(id);
-                                if !held.is_empty() && held.is_disjoint(&bodies) {
-                                    outside.insert(("ConvertBend::Edge.edge", id));
-                                }
+                }
+                let Some(topology) = self.topology_for(&state, &seeds, false) else {
+                    continue;
+                };
+                let Some(entities) = all_from(&topology, &body_groups) else {
+                    continue;
+                };
+                let bodies: Option<BTreeSet<&str>> = entities
+                    .iter()
+                    .map(|entity| match entity {
+                        Entity::Body(body) => Some(*body),
+                        _ => None,
+                    })
+                    .collect();
+                let Some(bodies) = bodies else { continue };
+                let face_outside = |face: &str| {
+                    topology
+                        .face_body(face)
+                        .is_some_and(|body| !bodies.contains(body.id.as_str()))
+                };
+                for groups in &edge_checks {
+                    for entity in resolved_from(&topology, groups) {
+                        if let Entity::Edge(id) = entity {
+                            let held = topology.edge_bodies(id);
+                            if !held.is_empty() && held.is_disjoint(&bodies) {
+                                outside.insert(("ConvertBend::Edge.edge", id));
                             }
                         }
                     }
-                    ConvertBend::Face { .. } | ConvertBend::Edge { .. } => {}
                 }
-            }
-            for (field, selection) in faces {
-                for entity in resolved_entities(&state.matcher, topology, selection) {
-                    if let Entity::Face(face) = entity {
-                        if face_outside(face) {
-                            outside.insert((field, face));
+                for (field, groups) in &face_checks {
+                    for entity in resolved_from(&topology, groups) {
+                        if let Entity::Face(face) = entity {
+                            if face_outside(face) {
+                                outside.insert((field, face));
+                            }
                         }
                     }
                 }
@@ -584,13 +708,19 @@ impl<'a> Probe<'_, 'a> {
             let ConvertBend::Face { face } = bend else {
                 continue;
             };
+            if !has_resolvable_picks(face) {
+                continue;
+            }
             for state in self.states(&face.at) {
-                let Some(topology) = state.matcher.topology() else {
+                let groups = resolve_selection_ids(&state.matcher, face);
+                let mut seeds = Vec::new();
+                push_ids(&groups, &mut seeds);
+                let Some(topology) = self.topology_for(&state, &seeds, false) else {
                     continue;
                 };
-                for entity in resolved_entities(&state.matcher, topology, face) {
+                for entity in resolved_from(&topology, &groups) {
                     if let Entity::Face(id) = entity {
-                        if cylindrical(topology, id) == Some(false) {
+                        if cylindrical(&topology, id) == Some(false) {
                             flat.insert(id);
                         }
                     }
@@ -614,12 +744,18 @@ impl<'a> Probe<'_, 'a> {
         wanted: &str,
         refused: impl Fn(&BodyKind) -> bool,
     ) {
+        if !has_resolvable_picks(selection) {
+            return;
+        }
         let mut wrong = BTreeSet::new();
         for state in self.states(&selection.at) {
-            let Some(topology) = state.matcher.topology() else {
+            let groups = resolve_selection_ids(&state.matcher, selection);
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
                 continue;
             };
-            for entity in resolved_entities(&state.matcher, topology, selection) {
+            for entity in resolved_from(&topology, &groups) {
                 if let Entity::Body(id) = entity {
                     if topology
                         .bodies
@@ -642,16 +778,22 @@ impl<'a> Probe<'_, 'a> {
     /// Each `Unsew.edges` pick is an edge that two faces of one sheet body
     /// share, and the picked edges divide that sheet into two pieces (§6.6).
     fn unsew<O: MemberOrder>(&mut self, selection: &'a Selection<O>) {
+        if !has_resolvable_picks(selection) {
+            return;
+        }
         let mut unshared = BTreeSet::new();
         let mut undivided = BTreeSet::new();
         for state in self.states(&selection.at) {
-            let Some(topology) = state.matcher.topology() else {
+            let groups = resolve_selection_ids(&state.matcher, selection);
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
                 continue;
             };
-            let entities = all_entities(&state.matcher, topology, selection);
+            let entities = all_from(&topology, &groups);
             let found = entities
                 .clone()
-                .unwrap_or_else(|| resolved_entities(&state.matcher, topology, selection));
+                .unwrap_or_else(|| resolved_from(&topology, &groups));
             let mut sheets = BTreeSet::new();
             let mut every_shared = true;
             for entity in &found {
@@ -659,7 +801,7 @@ impl<'a> Probe<'_, 'a> {
                     every_shared = false;
                     continue;
                 };
-                match shared_sheet(topology, edge) {
+                match shared_sheet(&topology, edge) {
                     Shared::Sheet(body) => {
                         sheets.insert(body);
                     }
@@ -679,8 +821,10 @@ impl<'a> Probe<'_, 'a> {
                         _ => None,
                     })
                     .collect();
-                if pieces(topology, sheet, &picked) != 2 {
-                    undivided.insert(*sheet);
+                if let Some(full) = state.matcher.topology() {
+                    if pieces(&full, sheet, &picked) != 2 {
+                        undivided.insert(*sheet);
+                    }
                 }
             }
         }
@@ -706,26 +850,45 @@ impl<'a> Probe<'_, 'a> {
             let Some(Setbacks::PerEdge(setbacks)) = &corner.setbacks else {
                 continue;
             };
+            if !has_resolvable_picks(&corner.vertex) {
+                continue;
+            }
+            let matching: Vec<_> = setbacks
+                .iter()
+                .filter(|setback| {
+                    setback.edge.at == corner.vertex.at && has_resolvable_picks(&setback.edge)
+                })
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
             for state in self.states(&corner.vertex.at) {
-                let Some(topology) = state.matcher.topology() else {
+                let vertex_groups = resolve_selection_ids(&state.matcher, &corner.vertex);
+                let mut seeds = Vec::new();
+                push_ids(&vertex_groups, &mut seeds);
+                let edge_groups: Vec<_> = matching
+                    .iter()
+                    .map(|setback| {
+                        let groups = resolve_selection_ids(&state.matcher, &setback.edge);
+                        push_ids(&groups, &mut seeds);
+                        groups
+                    })
+                    .collect();
+                let Some(topology) = self.topology_for(&state, &seeds, false) else {
                     continue;
                 };
-                let vertices: BTreeSet<&str> =
-                    resolved_entities(&state.matcher, topology, &corner.vertex)
-                        .into_iter()
-                        .filter_map(|entity| match entity {
-                            Entity::Vertex(vertex) => Some(vertex),
-                            _ => None,
-                        })
-                        .collect();
+                let vertices: BTreeSet<&str> = resolved_from(&topology, &vertex_groups)
+                    .into_iter()
+                    .filter_map(|entity| match entity {
+                        Entity::Vertex(vertex) => Some(vertex),
+                        _ => None,
+                    })
+                    .collect();
                 let [vertex] = Vec::from_iter(vertices)[..] else {
                     continue;
                 };
-                for setback in setbacks
-                    .iter()
-                    .filter(|setback| setback.edge.at == corner.vertex.at)
-                {
-                    for entity in resolved_entities(&state.matcher, topology, &setback.edge) {
+                for groups in &edge_groups {
+                    for entity in resolved_from(&topology, groups) {
                         let Entity::Edge(edge) = entity else {
                             continue;
                         };
@@ -754,24 +917,31 @@ impl<'a> Probe<'_, 'a> {
             return;
         };
         if setbacks.len() != 3
-            || setbacks
-                .iter()
-                .any(|setback| setback.edge.at != first.edge.at)
+            || setbacks.iter().any(|setback| {
+                setback.edge.at != first.edge.at || !all_resolvable_picks(&setback.edge)
+            })
         {
             return;
         }
         let mut apart = false;
         for state in self.states(&first.edge.at) {
-            let Some(topology) = state.matcher.topology() else {
-                continue;
-            };
-            let edges: Option<Vec<&str>> = setbacks
+            let mut seeds = Vec::new();
+            let edge_groups: Vec<_> = setbacks
                 .iter()
                 .map(|setback| {
-                    match all_entities(&state.matcher, topology, &setback.edge)?.as_slice() {
-                        [Entity::Edge(edge)] => Some(*edge),
-                        _ => None,
-                    }
+                    let groups = resolve_selection_ids(&state.matcher, &setback.edge);
+                    push_ids(&groups, &mut seeds);
+                    groups
+                })
+                .collect();
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
+                continue;
+            };
+            let edges: Option<Vec<&str>> = edge_groups
+                .iter()
+                .map(|groups| match all_from(&topology, groups)?.as_slice() {
+                    [Entity::Edge(edge)] => Some(*edge),
+                    _ => None,
                 })
                 .collect();
             let Some(edges) = edges else { continue };
@@ -811,17 +981,23 @@ impl<'a> Probe<'_, 'a> {
         let (Some(first), Some(second)) = (first, second) else {
             return;
         };
+        if !has_resolvable_picks(edges) {
+            return;
+        }
         let setback = first.get() + second.get();
         let mut short = BTreeMap::new();
         for state in self.states(&edges.at) {
-            let Some(topology) = state.matcher.topology() else {
+            let groups = resolve_selection_ids(&state.matcher, edges);
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
                 continue;
             };
-            for entity in resolved_entities(&state.matcher, topology, edges) {
+            for entity in resolved_from(&topology, &groups) {
                 let Entity::Edge(edge) = entity else {
                     continue;
                 };
-                if let Some(length) = straight_length(topology, edge) {
+                if let Some(length) = straight_length(&topology, edge) {
                     if setback > length + self.linear {
                         short.insert(edge, length);
                     }

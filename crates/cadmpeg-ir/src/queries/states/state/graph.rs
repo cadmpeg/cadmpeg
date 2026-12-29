@@ -14,18 +14,25 @@ use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-use super::super::{records, Located};
+use super::super::Located;
 use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
-use crate::index::identities::{FlatStrMap, IdentitySet};
+use crate::index::identities::{hash_str, FlatStrMap, IdentitySet};
 use crate::index::ModelIndex;
+use crate::schema::EntitySchema;
 
 const BLOCK: usize = 4096;
+const INDEX_SHARDS: usize = 16;
+
+#[inline]
+fn index_shard(hash: u64) -> usize {
+    usize::try_from((hash >> 48) & 15).unwrap_or(0)
+}
 
 pub struct RefGraph<'a> {
     records: Vec<&'a str>,
     others: Vec<Box<str>>,
-    index: FlatStrMap<'a, u32>,
+    index: [FlatStrMap<'a, u32>; INDEX_SHARDS],
     starts: HashMap<usize, u32, FastBuildHasher>,
     located: Vec<Located<'a>>,
     own: Vec<u32>,
@@ -62,35 +69,41 @@ impl<'a> RefGraph<'a> {
                 continue;
             }
             starts.insert(address, index_u32(located.len())?);
-            let arena_records = records(topology);
-            located.reserve(arena_records.len());
-            names.reserve(arena_records.len());
-            for (arena, id, index) in arena_records {
-                let slot = index_u32(located.len())?;
-                located.push(Located {
-                    arena,
-                    topology,
-                    index,
-                    slot,
-                });
-                names.push(id);
+            macro_rules! push_arena {
+                ($field:ident, $arena:ident) => {
+                    for (index, record) in topology.$field.iter().enumerate() {
+                        let slot = index_u32(located.len())?;
+                        located.push(Located {
+                            arena: super::super::Arena::$arena,
+                            topology,
+                            index,
+                            slot,
+                        });
+                        names.push(EntitySchema::identity(record));
+                    }
+                };
             }
+            push_arena!(bodies, Body);
+            push_arena!(regions, Region);
+            push_arena!(shells, Shell);
+            push_arena!(faces, Face);
+            push_arena!(loops, Loop);
+            push_arena!(coedges, Coedge);
+            push_arena!(edges, Edge);
+            push_arena!(vertices, Vertex);
+            push_arena!(points, Point);
+            push_arena!(surfaces, Surface);
+            push_arena!(curves, Curve);
+            push_arena!(subds, Subd);
+            push_arena!(pcurves, Pcurve);
+            push_arena!(procedural_surfaces, ProceduralSurface);
+            push_arena!(procedural_curves, ProceduralCurve);
         }
         index_u32(located.len())?.checked_add(1).ok_or_else(|| {
             CodecError::malformed("resolved states hold too many records to index")
         })?;
         let workers = cadmpeg_core::parallelism();
-        let mut records = Vec::with_capacity(names.len());
-        let mut index = FlatStrMap::with_capacity(names.len());
-        let mut own = Vec::with_capacity(names.len());
-        for &id in &names {
-            let next = index_u32(records.len())?;
-            let at = *index.entry_or_insert_with(id, || {
-                records.push(id);
-                next
-            });
-            own.push(at);
-        }
+        let (records, index, own) = build_dedup_index(&names, workers)?;
         drop(names);
         let blocks = (0..located.len())
             .step_by(BLOCK)
@@ -105,7 +118,8 @@ impl<'a> RefGraph<'a> {
             let mut others: HashMap<String, u32, FastBuildHasher> = HashMap::default();
             for slot in block.clone() {
                 located[slot].visit_references(ctx, &mut |target| {
-                    let target = match index.get(target) {
+                    let hash = hash_str(target);
+                    let target = match index[index_shard(hash)].get_with_hash(target, hash) {
                         Some(&target) => target,
                         None => match others.get(target) {
                             Some(&other) => other,
@@ -194,7 +208,10 @@ impl<'a> RefGraph<'a> {
     }
 
     pub(in crate::queries::states) fn id(&self, id: &str) -> Option<u32> {
-        self.index.get(id).copied()
+        let hash = hash_str(id);
+        self.index[index_shard(hash)]
+            .get_with_hash(id, hash)
+            .copied()
     }
 
     pub(in crate::queries::states) fn name(&self, id: u32) -> &str {
@@ -245,6 +262,130 @@ impl<'a> RefGraph<'a> {
             .copied()
             .unwrap_or(false)
     }
+}
+
+type DedupIndex<'a> = (Vec<&'a str>, [FlatStrMap<'a, u32>; INDEX_SHARDS], Vec<u32>);
+type HashedEntry<'a> = (u32, &'a str, u64);
+
+struct ShardOut<'a> {
+    shard: usize,
+    map: FlatStrMap<'a, u32>,
+    uniques: Vec<HashedEntry<'a>>,
+    slot_pairs: Vec<(u32, u32)>,
+}
+
+fn build_dedup_index<'a>(names: &[&'a str], workers: usize) -> Result<DedupIndex<'a>, CodecError> {
+    if workers < 2 || names.len() < 16_384 {
+        let mut records = Vec::with_capacity(names.len());
+        let mut index: [FlatStrMap<'a, u32>; INDEX_SHARDS] =
+            std::array::from_fn(|_| FlatStrMap::new());
+        let mut own = Vec::with_capacity(names.len());
+        for &id in names {
+            let hash = hash_str(id);
+            let next = index_u32(records.len())?;
+            let at = *index[index_shard(hash)].entry_or_insert_with_hash(id, hash, || {
+                records.push(id);
+                next
+            });
+            own.push(at);
+        }
+        return Ok((records, index, own));
+    }
+    let chunk_count = workers.min(names.len().div_ceil(4_096)).max(1);
+    let chunk_len = names.len().div_ceil(chunk_count);
+    let schedule = Schedule::at_once(workers);
+    let hashed_chunks = schedule.map(chunk_count, |c| {
+        let start = c * chunk_len;
+        let end = (start + chunk_len).min(names.len());
+        let mut buckets: [Vec<HashedEntry<'a>>; INDEX_SHARDS] = std::array::from_fn(|_| Vec::new());
+        if start < end {
+            for (offset, &id) in names[start..end].iter().enumerate() {
+                if let Ok(slot) = u32::try_from(start + offset) {
+                    let hash = hash_str(id);
+                    buckets[index_shard(hash)].push((slot, id, hash));
+                }
+            }
+        }
+        buckets
+    });
+    let mut shard_inputs: [Vec<Vec<HashedEntry<'a>>>; INDEX_SHARDS] =
+        std::array::from_fn(|_| Vec::with_capacity(chunk_count));
+    for buckets in hashed_chunks {
+        for (s, bucket) in buckets.into_iter().enumerate() {
+            shard_inputs[s].push(bucket);
+        }
+    }
+    let jobs: Vec<_> = shard_inputs.into_iter().enumerate().collect();
+    let shards_out = schedule.map_owned(jobs, |(shard, lists)| {
+        let est: usize = lists.iter().map(Vec::len).sum();
+        let mut map: FlatStrMap<'a, u32> = FlatStrMap::with_capacity(est);
+        let mut uniques: Vec<HashedEntry<'a>> = Vec::new();
+        let mut slot_pairs: Vec<(u32, u32)> = Vec::with_capacity(est);
+        for list in lists {
+            for (slot, id, hash) in list {
+                let next = u32::try_from(uniques.len()).unwrap_or(0);
+                let local_id = *map.entry_or_insert_with_hash(id, hash, || {
+                    uniques.push((slot, id, hash));
+                    next
+                });
+                slot_pairs.push((slot, local_id));
+            }
+        }
+        ShardOut {
+            shard,
+            map,
+            uniques,
+            slot_pairs,
+        }
+    });
+    let total_unique: usize = shards_out.iter().map(|s| s.uniques.len()).sum();
+    let mut order: Vec<(u32, usize, u32)> = Vec::with_capacity(total_unique);
+    for s in &shards_out {
+        for (local_id, &(first_slot, _, _)) in s.uniques.iter().enumerate() {
+            order.push((first_slot, s.shard, index_u32(local_id)?));
+        }
+    }
+    order.sort_unstable_by_key(|&(first_slot, _, _)| first_slot);
+    let mut records = Vec::with_capacity(total_unique);
+    let mut remap: [Vec<u32>; INDEX_SHARDS] = std::array::from_fn(|_| Vec::new());
+    for s in &shards_out {
+        remap[s.shard].resize(s.uniques.len(), 0);
+    }
+    for (global_idx, &(_, shard, local_id)) in order.iter().enumerate() {
+        let global_id = index_u32(global_idx)?;
+        let local_idx = index_from_u32(local_id);
+        remap[shard][local_idx] = global_id;
+        records.push(shards_out[shard].uniques[local_idx].1);
+    }
+    drop(order);
+    let mut own = vec![0_u32; names.len()];
+    for s in &shards_out {
+        let table = &remap[s.shard];
+        for &(slot, local_id) in &s.slot_pairs {
+            own[index_from_u32(slot)] = table[index_from_u32(local_id)];
+        }
+    }
+    let remapped = schedule.map_owned(
+        shards_out.into_iter().zip(remap).collect::<Vec<_>>(),
+        |(s, table)| {
+            let ShardOut {
+                shard: _,
+                map: old_map,
+                uniques,
+                slot_pairs: _,
+            } = s;
+            drop(old_map);
+            let mut map: FlatStrMap<'a, u32> = FlatStrMap::with_capacity(uniques.len());
+            for (local_id, (_, id, hash)) in uniques.into_iter().enumerate() {
+                map.insert_with_hash(id, hash, table[local_id]);
+            }
+            map
+        },
+    );
+    let mut iter = remapped.into_iter();
+    let index: [FlatStrMap<'a, u32>; INDEX_SHARDS] =
+        std::array::from_fn(|_| iter.next().unwrap_or_default());
+    Ok((records, index, own))
 }
 
 fn build_csr_referrers(

@@ -1,87 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native operation-state slot-lane metadata and wire admission.
 
+use super::{OmOperationStateRecord, StateFrameWire};
 use crate::om::state_index::StateIndexToken;
 use crate::om::state_slot_lane::StateSlotLane;
 use crate::om::state_slots::StateSlots;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "Wire")]
-pub(in crate::native) struct OmOperationStateSlotLane {
-    pub(in crate::native) id: String,
-    pub(super) section_link: String,
-    pub(super) ordinal: u32,
-    pub(in crate::native) frame: StateSlotLane<u64>,
-    pub(super) source_entry: String,
-}
+pub(in crate::native) type OmOperationStateSlotLane = OmOperationStateRecord<StateSlotLane<u64>>;
 
 #[derive(Serialize)]
-struct SlotLaneRef<'a> {
-    id: &'a str,
-    section_link: &'a str,
-    ordinal: u32,
+pub(crate) struct SlotLaneFieldsRef<'a> {
     slots: &'a StateSlots<Option<StateIndexToken>>,
-    source_entry: &'a str,
-    source_offset: u64,
-    end_offset: u64,
-}
-
-impl Serialize for OmOperationStateSlotLane {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SlotLaneRef {
-            id: &self.id,
-            section_link: &self.section_link,
-            ordinal: self.ordinal,
-            slots: self.frame.slots(),
-            source_entry: &self.source_entry,
-            source_offset: self.frame.offset(),
-            end_offset: self.frame.end_offset(),
-        }
-        .serialize(serializer)
-    }
 }
 
 #[derive(Serialize, Deserialize)]
-struct Wire {
-    id: String,
-    section_link: String,
-    ordinal: u32,
+pub(crate) struct SlotLaneFieldsWire {
     slots: StateSlots<Option<StateIndexToken>>,
-    source_entry: String,
-    source_offset: u64,
-    end_offset: u64,
 }
 
-#[cfg(test)]
-impl From<OmOperationStateSlotLane> for Wire {
-    fn from(value: OmOperationStateSlotLane) -> Self {
-        Self {
-            id: value.id,
-            section_link: value.section_link,
-            ordinal: value.ordinal,
-            source_offset: value.frame.offset(),
-            end_offset: value.frame.end_offset(),
-            slots: value.frame.into_slots(),
-            source_entry: value.source_entry,
+impl StateFrameWire for StateSlotLane<u64> {
+    type Ref<'a> = SlotLaneFieldsRef<'a>;
+    type Wire = SlotLaneFieldsWire;
+    const END_OFFSET_ERR: &'static str = "end_offset: disagrees with the slot-lane tokens";
+
+    fn offset(&self) -> u64 {
+        self.offset()
+    }
+
+    fn end_offset(&self) -> u64 {
+        self.end_offset()
+    }
+
+    fn as_ref_wire(&self) -> Self::Ref<'_> {
+        SlotLaneFieldsRef {
+            slots: self.slots(),
         }
     }
-}
 
-impl TryFrom<Wire> for OmOperationStateSlotLane {
-    type Error = String;
-    fn try_from(wire: Wire) -> Result<Self, Self::Error> {
-        let frame = StateSlotLane::new(wire.source_offset, wire.slots)?;
-        if wire.end_offset != frame.end_offset() {
-            return Err("end_offset: disagrees with the slot-lane tokens".into());
+    #[cfg(test)]
+    fn into_wire(self) -> Self::Wire {
+        SlotLaneFieldsWire {
+            slots: self.into_slots(),
         }
-        Ok(Self {
-            id: wire.id,
-            section_link: wire.section_link,
-            ordinal: wire.ordinal,
-            frame,
-            source_entry: wire.source_entry,
-        })
+    }
+
+    fn from_wire(source_offset: u64, wire: Self::Wire) -> Result<Self, String> {
+        Self::new(source_offset, wire.slots).map_err(str::to_owned)
     }
 }
 

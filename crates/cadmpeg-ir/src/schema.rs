@@ -10,7 +10,8 @@ pub mod structural;
 
 /// Canonical neutral arena kind.
 #[repr(usize)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, cadmpeg_derive::WireCode)]
+#[wire(repr = usize, start = 0, method = index)]
 pub enum EntityKind {
     /// Body.
     Body,
@@ -80,6 +81,8 @@ pub enum EntityKind {
     DeclaredMeasure,
     /// Point cloud.
     PointCloud,
+    /// Saved view.
+    SavedView,
     /// Design scope.
     DesignScope,
     /// Design container.
@@ -114,6 +117,18 @@ pub enum EntityKind {
     DesignPublication,
     /// Evaluation.
     DesignEvaluation,
+    /// Weld.
+    DesignWeld,
+    /// Cable route.
+    DesignCableRoute,
+    /// Motion study.
+    DesignMotionStudy,
+    /// Motion trace.
+    DesignMotionTrace,
+    /// Contact set.
+    DesignContactSet,
+    /// Configuration rules.
+    DesignConfigurationRules,
     /// Setup.
     ProcessSetup,
     /// Operation.
@@ -139,74 +154,6 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    #[doc(hidden)]
-    pub const fn index(self) -> usize {
-        match self {
-            Self::Body => 0,
-            Self::Region => 1,
-            Self::Shell => 2,
-            Self::Face => 3,
-            Self::Loop => 4,
-            Self::Coedge => 5,
-            Self::Edge => 6,
-            Self::Vertex => 7,
-            Self::Point => 8,
-            Self::Surface => 9,
-            Self::Curve => 10,
-            Self::SubdSurface => 11,
-            Self::Pcurve => 12,
-            Self::ProceduralSurface => 13,
-            Self::ProceduralCurve => 14,
-            Self::Asset => 15,
-            Self::ProductDefinition => 16,
-            Self::Occurrence => 17,
-            Self::Drawing => 18,
-            Self::Tessellation => 19,
-            Self::Appearance => 20,
-            Self::AppearanceBinding => 21,
-            Self::SourceAttribute => 22,
-            Self::PmiAnnotation => 23,
-            Self::PresentationLayer => 24,
-            Self::PhysicalMaterial => 25,
-            Self::MassProperties => 26,
-            Self::RigidBody => 27,
-            Self::Collider => 28,
-            Self::Articulation => 29,
-            Self::PhysicsScene => 30,
-            Self::SolverSettings => 31,
-            Self::DeclaredMeasure => 32,
-            Self::PointCloud => 33,
-            Self::DesignScope => 34,
-            Self::DesignContainer => 35,
-            Self::DesignFeature => 36,
-            Self::DesignSketch => 37,
-            Self::DesignSketchEntity => 38,
-            Self::DesignSketchConstraint => 39,
-            Self::DesignSpatialSketch => 40,
-            Self::DesignSpatialSketchEntity => 41,
-            Self::DesignSpatialSketchConstraint => 42,
-            Self::DesignParameter => 43,
-            Self::DesignSpreadsheet => 44,
-            Self::DesignSheetMetalRule => 45,
-            Self::DesignProgram => 46,
-            Self::DesignConfiguration => 47,
-            Self::DesignArrangement => 48,
-            Self::DesignPublication => 49,
-            Self::DesignEvaluation => 50,
-            Self::ProcessSetup => 51,
-            Self::ProcessOperation => 52,
-            Self::ProcessFeature => 53,
-            Self::ProcessGroup => 54,
-            Self::ProcessTool => 55,
-            Self::ProcessPreset => 56,
-            Self::ProcessMachine => 57,
-            Self::ProcessProgram => 58,
-            Self::ProcessParameter => 59,
-            Self::ProcessToolpath => 60,
-            Self::ProcessState => 61,
-        }
-    }
-
     /// Every registered entity kind in canonical arena order.
     pub const ALL: &'static [Self] = &[
         Self::Body,
@@ -243,6 +190,7 @@ impl EntityKind {
         Self::SolverSettings,
         Self::DeclaredMeasure,
         Self::PointCloud,
+        Self::SavedView,
         Self::DesignScope,
         Self::DesignContainer,
         Self::DesignFeature,
@@ -260,6 +208,12 @@ impl EntityKind {
         Self::DesignArrangement,
         Self::DesignPublication,
         Self::DesignEvaluation,
+        Self::DesignWeld,
+        Self::DesignCableRoute,
+        Self::DesignMotionStudy,
+        Self::DesignMotionTrace,
+        Self::DesignContactSet,
+        Self::DesignConfigurationRules,
         Self::ProcessSetup,
         Self::ProcessOperation,
         Self::ProcessFeature,

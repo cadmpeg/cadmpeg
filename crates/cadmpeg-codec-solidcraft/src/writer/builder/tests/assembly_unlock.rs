@@ -131,6 +131,7 @@ pub(super) fn add_native(ir: &mut CadIr, name: &str, marker: impl Into<Option<Ti
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("test:opaque"),
             marker: marker.into(),
+            geometry: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
@@ -1178,6 +1179,7 @@ fn a_suppressed_occurrence_leaves_the_other_placement_of_its_component() {
         &built.omissions,
         true,
         built.appearances,
+        built.records,
     );
     assert_eq!(arenas.occurrences, ArenaDisposition::Reported);
     assert_eq!(arenas.product_definitions, ArenaDisposition::Written);
@@ -1231,6 +1233,7 @@ fn a_component_that_only_suppressed_occurrences_reach_is_left_out() {
             &built.omissions,
             false,
             built.appearances,
+            built.records,
         );
         assert_eq!(arenas.product_definitions, ArenaDisposition::Reported);
         assert_eq!(arenas.bodies, ArenaDisposition::Reported);
