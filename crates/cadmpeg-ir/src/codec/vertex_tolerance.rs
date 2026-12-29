@@ -1629,7 +1629,7 @@ mod parallel_tests {
             );
         }
         ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(surface);
-        let process_id = id("process_state", "empty-stock");
+        let process_id: crate::design::ids::ProcessStateId = id("process_state", "empty-stock");
         ir.process.states.push(ProcessState {
             id: process_id.clone(),
             of: ProcessStateOf::Stock(id("setup", "setup-1")),
