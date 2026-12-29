@@ -8,6 +8,7 @@ use super::*;
 use crate::test_support::with_expr;
 use crate::test_support::{solidcraft_cli, without_assumed_joints};
 use cadmpeg_ir::design::feature::StoredOrigin;
+use cadmpeg_ir::design::ops::body::TransformMode;
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::options::{NativeOption, Targets};
 use cadmpeg_ir::topology::BodyKind;
@@ -467,6 +468,55 @@ fn a_stored_feature_without_a_state_is_refused_before_a_later_feature() {
     ir.design.scopes[0].current.clear();
     let message = refusal(document(&ir, Encoding::Json, Some(no_export)));
     assert!(message.contains("pre-modification"), "{message}");
+}
+
+/// A stored feature whose state is not current, and a copy of its body, behind
+/// which the writer does not count bodies.
+fn push_unexportable_base_and_copy(ir: &mut CadIr, component: Option<ProductDefinitionId>) {
+    let body = ir.geometry.bodies[0].id.clone();
+    design::push_feature(ir, "Base", stored(vec![body]));
+    remember_after(ir, "Base");
+    ir.design.evaluations.last_mut().unwrap().status = EvaluationStatus::Stale;
+    let mut copy = translate("Base");
+    let FeatureOperation::TransformBodies(transform) = &mut copy else {
+        panic!("transform");
+    };
+    transform.mode = Some(TransformMode::Copy {
+        count: Some(Dimension::Literal(1)),
+        divisions: None,
+    });
+    design::push_feature(ir, "Copy", copy);
+    remember_after(ir, "Copy");
+    for name in ["Base", "Copy"] {
+        design::feature(ir, name).component.clone_from(&component);
+    }
+}
+
+#[test]
+fn a_cut_begins_at_the_first_stored_feature_that_cannot_be_exported() {
+    let mut ir = design::cube();
+    push_unexportable_base_and_copy(&mut ir, None);
+    let late = append_body(&mut ir, box_geometry([4.0, 4.0, 4.0], [50.0, 0.0, 0.0]));
+    design::push_feature(&mut ir, "Late", stored(vec![late]));
+    remember_after(&mut ir, "Late");
+    let built = built_document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert_eq!(names_of(&built.document), ["Import1", "Late"]);
+    assert_eq!((built.frozen_imports, built.stored_imports), (1, 1));
+}
+
+#[test]
+fn a_component_stays_live_beside_a_stored_feature_that_cannot_be_exported() {
+    use super::assembly_unlock::{add_root_cube, assembly_cube};
+
+    let (mut ir, part) = assembly_cube(false);
+    add_root_cube(&mut ir);
+    let root = ir.geometry.bodies[1].id.clone();
+    push_unexportable_base_and_copy(&mut ir, Some(part));
+    design::push_feature(&mut ir, "Late", stored(vec![root]));
+    remember_after(&mut ir, "Late");
+    let built = built_document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert_eq!(names_of(&built.document), ["Import1", "Late"]);
+    assert_eq!((built.frozen_imports, built.stored_imports), (1, 1));
 }
 
 #[test]
