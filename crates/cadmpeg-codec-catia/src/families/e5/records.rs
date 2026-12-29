@@ -113,9 +113,12 @@ pub(in crate::families) struct E5Surface {
 }
 
 impl E5Surface {
-    pub(super) fn neutral_uv(&self, [u, v]: [f64; 2]) -> Point2 {
-        let u = u * self.uv_scale[0].get();
-        let v = v * self.uv_scale[1].get();
+    pub(super) fn neutral_uv(&self, uv: [f64; 2]) -> Point2 {
+        let map = crate::analytic::ChartMap {
+            factor: self.uv_scale.map(FiniteReal::get),
+            ..crate::analytic::ChartMap::IDENTITY
+        };
+        let [u, v] = map.point(uv);
         if self.exchanges_axes() {
             Point2::new(v, u)
         } else {
@@ -177,6 +180,7 @@ pub(in crate::families) struct E5RollingBallJet {
     pub(in crate::families) sense: Sign,
     radius: PositiveReal,
     pub(in crate::families) assumed_limits: bool,
+    pub(in crate::families) chord_angles: usize,
 }
 
 impl E5RollingBallJet {
@@ -526,14 +530,21 @@ fn parse_e5_rolling_ball_jet(
         };
         let section_radius = PositiveReal::new(section_radius)?.get();
         let radius_slack = E5_D8_STATION_TOLERANCE / section_radius.min(1.0);
+        let mut chord_angles = 0;
         for (((position, first), second), (knot, multiplicity)) in positions
             .into_iter()
             .zip(first_derivatives)
             .zip(second_derivatives)
             .zip(knots.into_iter().zip(multiplicities))
         {
-            let mut site = rolling_ball_site(position, [radius_slack, E5_D8_STATION_TOLERANCE])
-                .or_else(|| collapsed_station(position, [radius_slack, E5_D8_STATION_TOLERANCE]))?;
+            let mut site = if let Some(site) =
+                rolling_ball_site(position, [radius_slack, E5_D8_STATION_TOLERANCE])
+            {
+                site
+            } else {
+                chord_angles += 1;
+                collapsed_station(position, [radius_slack, E5_D8_STATION_TOLERANCE])?
+            };
             site.move_rails(section_radius, radius_slack * section_radius)?;
             stations.push(cadmpeg_ir::geometry::blends::RollingBallJetStation {
                 knot,
@@ -550,6 +561,7 @@ fn parse_e5_rolling_ball_jet(
             assumed_limits: widest[0] < -slack
                 || widest[1] > radius + slack
                 || [parameter_min, parameter_max] != spine,
+            chord_angles,
         })
     })()
 }
@@ -655,7 +667,7 @@ fn e5_nurbs_surface(
     if !matches!(mode, 0 | 1) {
         return Ok(None);
     }
-    let Some(control_count) = u_count.checked_mul(v_count) else {
+    let Some(control_count) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
     };
     let control_count_u64 = u64_from_index(control_count);
@@ -1146,6 +1158,7 @@ mod tests {
             panic!("one jet repaired from short chord");
         };
         assert!(jet.stations[0].site.angle.get() > 0.0);
+        assert_eq!(jet.chord_angles, 1);
     }
 
     fn nurbs_surface_payload(mode: u16) -> Vec<u8> {

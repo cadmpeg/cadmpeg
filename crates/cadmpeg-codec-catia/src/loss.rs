@@ -92,6 +92,8 @@ pub(crate) enum CatiaLossCode {
     GeometrySampledMapProfileAssumed,
     /// A face uses the class-`3d` copy of a base surface.
     GeometrySurfaceCopyAssumed,
+    /// A counted class-`2e`/`37`/`38`/`3b` surface wrapper fell back to its first reference without matching a documented grammar.
+    GeometrySurfaceWrapperAssumed,
     GeometryOffsetResultClassDisagrees,
     GeometrySurfaceCopyUnresolved,
     TopologyFaceRosterUnresolved,
@@ -562,6 +564,7 @@ impl CatiaLossCode {
             Self::GeometryRollingBallWideFormAssumed => "geometry.rolling-ball-wide-form-assumed",
             Self::GeometrySampledMapProfileAssumed => "geometry.sampled-map-profile-assumed",
             Self::GeometrySurfaceCopyAssumed => "geometry.surface-copy-assumed",
+            Self::GeometrySurfaceWrapperAssumed => "geometry.surface-wrapper-assumed",
             Self::GeometryOffsetResultClassDisagrees => "geometry.offset-result-class-disagrees",
             Self::GeometrySurfaceCopyUnresolved => "geometry.surface-copy-unresolved",
             Self::TopologyFaceRosterUnresolved => "topology.face-roster-unresolved",
@@ -893,6 +896,7 @@ impl CatiaLossCode {
             | Self::GeometryRollingBallWideFormAssumed
             | Self::GeometrySampledMapProfileAssumed
             | Self::GeometrySurfaceCopyAssumed
+            | Self::GeometrySurfaceWrapperAssumed
             | Self::GeometryOffsetResultClassDisagrees
             | Self::GeometryFaceLoopOffSurface
             | Self::GeometryPlanarCircleVertexRefined
@@ -1128,6 +1132,7 @@ mod tests {
                 "geometry.rolling-ball-wide-form-assumed",
                 "geometry.sampled-map-profile-assumed",
                 "geometry.surface-copy-assumed",
+                "geometry.surface-wrapper-assumed",
                 "geometry.offset-result-class-disagrees",
                 "geometry.surface-copy-unresolved",
                 "topology.face-roster-unresolved",
