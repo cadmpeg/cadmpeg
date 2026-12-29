@@ -2702,7 +2702,6 @@ impl CatiaObjectRecordReference {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn entity_id(&self) -> u32 {
         self.entity_id
     }
