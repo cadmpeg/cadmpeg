@@ -1096,11 +1096,24 @@ mod tests {
         assert!(fit(&[circle(6.0)]) == Fit::No);
         assert!(fit(&[circle(5.0), circle(6.0)]) == Fit::No);
 
-        let twice = boundaries_with([(BOTTOM, vec![100, 100])]);
         let results = [circle(5.0), line([5.0, 0.0], [-5.0, 0.0])];
+        assert!(fit(&results) == Fit::No);
+        let mut two = unread.clone();
+        two.edges.push(101);
+        let mut rows = two.edge_vertices.to_vec();
+        rows.push(AsmHistoricalEdge {
+            edge: 101,
+            ..rows[0].clone()
+        });
+        two.edge_vertices = rows.into();
         let both = SolvedResults::new(&ground(), &results)
             .unwrap()
-            .bounds(BOTTOM, &twice, &traces, &budget())
+            .bounds(
+                BOTTOM,
+                &boundaries_with([(BOTTOM, vec![100, 101])]),
+                &EdgeTraces::new(&two),
+                &budget(),
+            )
             .unwrap();
         assert!(both == Fit::Unsettled);
 
