@@ -413,27 +413,33 @@ fn driven_owner_scoped_dimension_uses_measured_frame_value() {
         entities[0].sketch.clone(),
         SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(4.0, 0.0)).unwrap(),
     );
-    let projected = crate::design::dimensions::project_dimension_constraints(
-        &crate::design::dimensions::DimensionConstraintInputs {
-            placements: std::slice::from_ref(&placement),
-            parameters: std::slice::from_ref(&stale),
-            owners: std::slice::from_ref(&owner),
-            pairs: &[],
-            groups: &[],
-            annotation_frames: &[annotation_of(stream, measured(1, 0.4))],
-            null_pairs: &[],
-            companions: std::slice::from_ref(&companion),
-            recipe_records: &[],
-            points: &points,
-            curves: &[],
-            entities: &[line],
-        },
-        &[],
-        &[],
-        EPS_DIMENSION_PROJECTION_LINEAR,
-    )
-    .0;
-    assert!(projected.iter().any(|constraint| matches!(
+    let project = |cm: f64| {
+        crate::design::dimensions::project_dimension_constraints(
+            &crate::design::dimensions::DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: std::slice::from_ref(&stale),
+                owners: std::slice::from_ref(&owner),
+                pairs: &[],
+                groups: &[],
+                annotation_frames: &[],
+                null_pairs: &[],
+                companions: std::slice::from_ref(&companion),
+                recipe_records: &[],
+                points: &points,
+                curves: &[],
+                entities: std::slice::from_ref(&line),
+            },
+            &[presentation_of(stream, measured(1, cm))],
+            &[],
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        )
+        .0
+    };
+    assert!(project(0.4).iter().any(|constraint| matches!(
+        constraint.definition,
+        crate::design::sketches::SketchConstraintDefinition::DistanceLoci { .. }
+    )));
+    assert!(!project(0.3).iter().any(|constraint| matches!(
         constraint.definition,
         crate::design::sketches::SketchConstraintDefinition::DistanceLoci { .. }
     )));

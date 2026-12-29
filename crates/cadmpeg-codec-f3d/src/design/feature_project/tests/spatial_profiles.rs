@@ -231,7 +231,7 @@ fn small_planar_spatial_loop_is_not_dropped_by_area_length_mismatch() {
 
 #[test]
 fn non_planar_arc_in_loop_is_rejected_as_spatial_profile() {
-    let curves = [
+    let planar_curves = [
         SpatialSketchGeometry::line(Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0))
             .unwrap(),
         SpatialSketchGeometry::arc(
@@ -246,10 +246,9 @@ fn non_planar_arc_in_loop_is_rejected_as_spatial_profile() {
         )
         .unwrap(),
     ];
-    assert!(
-        profiles_of(&curves).is_empty(),
-        "arc bows out of z=0 plane to z=5"
-    );
+    let planar = profiles_of(&planar_curves);
+    assert_eq!(planar.len(), 1, "line and semicircle lie in y=0 plane");
+    assert!((planar[0].normal.as_raw().y.abs() - 1.0).abs() < EPS_PROFILE_CLOSE);
     let three_curves = [
         SpatialSketchGeometry::line(Point3::new(-5.0, 0.0, 0.0), Point3::new(0.0, -5.0, 0.0))
             .unwrap(),

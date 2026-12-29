@@ -674,7 +674,7 @@ fn the_heights_are_the_two_ends_above_the_plane_of_the_profile() {
 
 #[test]
 fn large_extrude_lane_binds_parameter_with_relative_tolerance() {
-    let lanes = distances("DistanceExtentDefinition", 1.0e7, 0.0);
+    let lanes = distances("DistanceExtentDefinition", 1.0e7, 1.0);
     let value_mm = 1.0e8_f64.next_up();
     let numbers = Numbers::read(Some(&lanes), |role, _| match role {
         "AlongDistance" => Held::Number(value_mm, 30u32),
