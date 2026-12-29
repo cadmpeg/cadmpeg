@@ -655,7 +655,8 @@ that gate.
   the existing held-coordinate outline reading is retained as an assumption
   with `geometry.construction-plane-envelope-assumed`. A complete stored row
   takes precedence. A point outline supplies no assumed plane. Construction
-  planes do not supply solid faces. Datum placement instructions, axes, points,
+  planes do not supply solid faces. An `ActDatums` boundary plane of the material
+  surface chain supplies one. Datum placement instructions, axes, points,
   and curves are outside this extension.
 - Unique feature-owned materialized table surfaces emit feature-result topology
   face identities, including class-203 caps and class-210 transition results.
@@ -1403,6 +1404,17 @@ selects the ellipse arc that contains it; synthetic checks cover both arcs,
 endpoint-only ambiguity, and an off-curve point. Synthetic checks cover
 reversed circle, parabola, and hyperbola intervals, an unchanged forward arc, a
 seam-crossing arc, and an endpoint just below the seam.
+
+Arc completion reads complete five-row chart bodies with world-coordinate
+openers without changing their cap-circle reading. It uses the existing
+counted scalar parser and stored-sample evaluator. Ordered chart paths use
+linear conic residuals at stored precision. One admitted chart charges
+`geometry.conic-interval-single-chart`; an open conic with no selected range
+charges `geometry.conic-interval-unresolved` unless a refused revolution
+interval or a refused sample path already names the edge. Faces keep their admission.
+Synthetic checks cover complete and incomplete five-row bodies, rounded
+circle and ellipse paths, disagreeing and unordered paths, single-chart
+selection and refusal, one unresolved-edge loss, and existing-range precedence.
 
 The legacy and pcurve stateful scalar streams read the four-byte `ea` literal
 with the angular and frame-slot reconstruction. Synthetic coverage checks the

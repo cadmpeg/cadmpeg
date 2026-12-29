@@ -301,7 +301,10 @@ pub(crate) enum InventorLossCode {
     AssemblyDesignViewUnmatched,
     AssemblyInstanceStateUnlinked,
     AssemblyOccurrenceRecordUnread,
-    AssemblyOccurrenceNameBlockUnattributed,
+    /// A `UFRxDoc` record that stands for a document has an `AmDc` occurrence.
+    AssemblyOccurrenceKindConflict,
+    /// A `UFRxDoc` occurrence names no external reference.
+    AssemblyOccurrenceWithoutReference,
     AssemblyLodTableUnattributed,
     /// The occurrence patterns of a `UFRxDoc` model state stay in the native
     /// records without a component pattern (AS-03).
@@ -769,9 +772,8 @@ impl InventorLossCode {
             }
             Self::AssemblyLodTableFormAssumed => "assembly.lod-table-form-assumed",
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
-            Self::AssemblyOccurrenceNameBlockUnattributed => {
-                "assembly.occurrence-name-block-unattributed"
-            }
+            Self::AssemblyOccurrenceKindConflict => "assembly.occurrence-kind-conflict",
+            Self::AssemblyOccurrenceWithoutReference => "assembly.occurrence-without-reference",
             Self::AssemblySuppressionAssumed => "assembly.suppression-assumed",
             Self::AssemblyOccurrenceWithoutBlock => "assembly.occurrence-without-block",
             Self::AssemblyConstraintKindNative => "assembly.constraint-kind-native",
@@ -872,7 +874,6 @@ impl InventorLossCode {
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
             | Self::AssemblyLodTableUnattributed
-            | Self::AssemblyOccurrenceNameBlockUnattributed
             | Self::AssemblyOccurrencePatternStateUnattributed
             | Self::RsePmDcRecordUnread
             | Self::RsePmDcVersionUnread => LossTaxonomy::RecordNotTyped,
@@ -1133,7 +1134,9 @@ impl InventorLossCode {
             | Self::AssemblyVisibilityUnread
             | Self::AssemblyDesignViewUnmatched
             | Self::AssemblyInstanceStateUnlinked
-            | Self::AssemblyOccurrenceWithoutBlock => LossTaxonomy::AssemblyComponentsExternal,
+            | Self::AssemblyOccurrenceWithoutBlock
+            | Self::AssemblyOccurrenceKindConflict
+            | Self::AssemblyOccurrenceWithoutReference => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintPathNative => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintKindNative
             | Self::AssemblyConstraintProjectionNative
@@ -1460,7 +1463,8 @@ mod tests {
                 "assembly.design-view-unmatched",
                 "assembly.instance-state-unlinked",
                 "assembly.occurrence-record-unread",
-                "assembly.occurrence-name-block-unattributed",
+                "assembly.occurrence-kind-conflict",
+                "assembly.occurrence-without-reference",
                 "assembly.lod-table-unattributed",
                 "assembly.occurrence-pattern-native",
                 "assembly.occurrence-pattern-count-assumed",
