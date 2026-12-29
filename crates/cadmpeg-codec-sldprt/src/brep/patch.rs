@@ -168,7 +168,6 @@ mod tests {
 
     use super::{patch_point_values, StreamPatch};
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::math::Point3;
     use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
     #[test]
