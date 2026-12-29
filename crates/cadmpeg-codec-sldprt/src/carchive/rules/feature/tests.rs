@@ -142,12 +142,12 @@ fn detailcabinet_rewind_records_a_layout_assumption() {
     let mut bytes = named_feature_object(false, true);
     bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
     // End of the feature block for swVersion >= 10000 is 4 bytes after BLOCK_END_BEFORE_NAMED_STRING;
-    // put k=1, items=[0] starting at q - 4, then two finite f64s and 6 zero bytes.
+    // put k=1, items=[0] starting at q - 4, then two finite f64s and 10 zero bytes.
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&0_u16.to_le_bytes());
     bytes.extend_from_slice(&0.5_f64.to_le_bytes());
     bytes.extend_from_slice(&1.5_f64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
+    bytes.extend_from_slice(&[0; 10]);
     let classes = HashMap::from([(1, "moNodeName_c".into())]);
     read_with_classes(&bytes, classes, 2, Some(17_000), |reader| {
         detailcabinet(reader).expect("detailcabinet rewind succeeds");

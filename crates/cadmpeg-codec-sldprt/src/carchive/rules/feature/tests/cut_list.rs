@@ -64,7 +64,8 @@ fn a_cut_list_refuses_a_65th_item() {
 
     let mut bytes = named_feature_object(false, true);
     bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
-    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0; 4]); // swVersion >= 10000 block tail
+    bytes.extend_from_slice(&[0; 4]); // folder u32 0
     bytes.extend_from_slice(&[0; 12]); // folder_zeros
     bytes.extend_from_slice(&[0x02, 0x80]); // suObList
     bytes.extend_from_slice(&0_u32.to_le_bytes()); // empty list

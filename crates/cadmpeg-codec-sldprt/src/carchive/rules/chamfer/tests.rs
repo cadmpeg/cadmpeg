@@ -55,10 +55,13 @@ fn a_chamfer_without_full_first_edge_lists_records_the_omission() {
     bytes.extend_from_slice(&[0x03, 0x80]); // suObList (empty selected)
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.extend_from_slice(&[0x04, 0x80, 0x05, 0x80]); // moCompEdge_c + moUnitComponent_c
-    let mut component = [0_u8; 43];
-    component[0] = 2;
-    bytes.extend_from_slice(&component);
-    bytes.extend_from_slice(&[0; 3]);
+    bytes.extend_from_slice(&2_u16.to_le_bytes()); // PART_ROOT
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0; 39]); // UNIT_COMPONENT_LEAD
+    bytes.extend_from_slice(&[0xff; 16]);
+    bytes.extend_from_slice(&[0; 20]);
+    bytes.extend_from_slice(&17_000_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 3]); // compedge u8 + null edge ref ptr
     bytes.extend_from_slice(&[0; 4]); // CHAMFER_END_ZEROS
     bytes.extend_from_slice(&1_u32.to_le_bytes()); // word
     bytes.extend_from_slice(&[6, 0, 0, 0, 0, 0]); // CHAMFER_END_HEAD
