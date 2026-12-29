@@ -157,45 +157,34 @@ impl<'a> Storage<'a> {
         let (header_offset, header_words, terminal_offset) = head?;
         let count = index_from_u32(header_words[0]);
         let index_len = count.checked_add(1).and_then(|n| n.checked_mul(4))?;
-        let mut selected = None;
         let scan_end = bytes.len().checked_sub(3)?;
-        for at in 0..scan_end {
-            if View::u32_le_at(bytes, at) != Some(header_words[0]) {
-                continue;
-            }
-            let Some(start) = at.checked_sub(index_len) else {
-                continue;
-            };
-            let Some(end) = count
-                .checked_mul(4)
-                .and_then(|n| at.checked_add(4)?.checked_add(n))
-            else {
-                continue;
-            };
-            if start < header_offset + header::LEN
-                || end > terminal_offset
-                || View::u32_le_at(bytes, start) != Some(0)
-                || View::u32_le_at(bytes, start + 4).is_none_or(|n| n == 0)
-            {
-                continue;
-            }
-            let mut previous = 0;
-            let monotone = (0..=count).all(|i| {
-                let Some(value) = View::u32_le_at(bytes, start + i * 4) else {
-                    return false;
-                };
-                let valid = value >= previous && index_from_u32(value) <= terminal_offset;
-                previous = value;
-                valid
-            });
-            if !monotone {
-                continue;
-            }
-            if selected.replace((start, at, end)).is_some() {
-                return None;
-            }
-        }
-        let (boundary_offset, count_offset, table_end) = selected?;
+        let (boundary_offset, count_offset, table_end) =
+            super::unique_candidate((0..scan_end).filter_map(|at| {
+                if View::u32_le_at(bytes, at) != Some(header_words[0]) {
+                    return None;
+                }
+                let start = at.checked_sub(index_len)?;
+                let end = count
+                    .checked_mul(4)
+                    .and_then(|n| at.checked_add(4)?.checked_add(n))?;
+                if start < header_offset + header::LEN
+                    || end > terminal_offset
+                    || View::u32_le_at(bytes, start) != Some(0)
+                    || View::u32_le_at(bytes, start + 4).is_none_or(|n| n == 0)
+                {
+                    return None;
+                }
+                let mut previous = 0;
+                let monotone = (0..=count).all(|i| {
+                    let Some(value) = View::u32_le_at(bytes, start + i * 4) else {
+                        return false;
+                    };
+                    let valid = value >= previous && index_from_u32(value) <= terminal_offset;
+                    previous = value;
+                    valid
+                });
+                monotone.then_some((start, at, end))
+            }))?;
         let row_count = index_from_u32(header_words[4]);
         bounded_len(
             u64::from(header_words[4]),

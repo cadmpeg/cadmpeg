@@ -15,7 +15,7 @@ use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
 
 use super::primary::{header, Header, HeaderRead, Sequence};
-use super::{base, base_plan, node_type, own_definition, read_edit_program, DataType, SchemaPlan};
+use super::{base, base_plan, node_type, read_edit_program, DataType, SchemaPlan};
 use crate::stream::{read as read_transmit_header, TransmitForm};
 
 pub(crate) mod little_endian;
@@ -103,6 +103,8 @@ pub(crate) trait Encoding {
     /// One character byte, such as an edit operation.
     fn character(&mut self) -> Result<u8, TransmitStopReason>;
     fn byte(&mut self) -> Result<u8, TransmitStopReason>;
+    /// Transmit flag of a declared variable field.
+    fn transmit_flag(&mut self) -> Result<u8, TransmitStopReason>;
     fn short(&mut self) -> Result<u16, TransmitStopReason>;
     fn integer(&mut self) -> Result<u32, TransmitStopReason>;
     /// One logical index: zero is null.
@@ -114,6 +116,11 @@ pub(crate) trait Encoding {
         count: usize,
         out: &mut Vec<u8>,
     ) -> Result<(), TransmitStopReason>;
+    /// Whether this encoding consumes trailing `user_fields` integer words
+    /// after each non-terminator node.
+    fn allows_user_fields(&self) -> bool {
+        false
+    }
 }
 
 pub(crate) fn write_index(out: &mut Vec<u8>, index: u32) -> Result<(), TransmitStopReason> {
@@ -146,7 +153,7 @@ pub(crate) fn transcode(
         }
     };
     keep(&walk.out)?;
-    let header = match header {
+    let (header, user_fields) = match header {
         Ok(header) => header,
         Err(reason) => {
             let offset = walk.source.position();
@@ -154,10 +161,11 @@ pub(crate) fn transcode(
         }
     };
     let mut plans = BTreeMap::new();
+    let mut user_field_buf = Vec::new();
     loop {
         walk.out.clear();
         let offset = walk.source.position();
-        match walk.node(&header, &mut plans) {
+        match walk.node(&header, user_fields, &mut user_field_buf, &mut plans) {
             Ok(terminated) => {
                 keep(&walk.out)?;
                 if terminated {
@@ -270,7 +278,7 @@ impl<'s, S: Encoding> Walk<'s, S> {
             .string_bytes(index_from_u32(length), &mut self.out)
     }
 
-    fn header(&mut self) -> Result<Result<Header, TransmitStopReason>, TransmitStopReason> {
+    fn header(&mut self) -> Result<Result<(Header, u32), TransmitStopReason>, TransmitStopReason> {
         self.source.signature()?;
         self.out.extend_from_slice(b"PS");
         self.long_string(StringKind::Description)?;
@@ -286,10 +294,19 @@ impl<'s, S: Encoding> Walk<'s, S> {
         }
         let size = self.integer()?;
         if size != 0 {
-            return Ok(Err(TransmitStopReason::UserFields { size }));
+            if !self.source.allows_user_fields() {
+                return Ok(Err(TransmitStopReason::UserFields { size }));
+            }
+            let len = self.out.len();
+            if let Some(slot) = len
+                .checked_sub(4)
+                .and_then(|start| self.out.get_mut(start..len))
+            {
+                slot.copy_from_slice(&0_u32.to_be_bytes());
+            }
         }
         Ok(match header(&self.out, Sequence::Transmit) {
-            HeaderRead::Framed(header, _) | HeaderRead::Assumed(header, _) => Ok(header),
+            HeaderRead::Framed(header, _) | HeaderRead::Assumed(header, _) => Ok((header, size)),
             HeaderRead::UnestablishedBase { base, .. } => {
                 Err(TransmitStopReason::UnestablishedBase { base })
             }
@@ -300,6 +317,8 @@ impl<'s, S: Encoding> Walk<'s, S> {
     fn node(
         &mut self,
         header: &Header,
+        user_fields: u32,
+        user_field_buf: &mut Vec<u8>,
         plans: &mut BTreeMap<u16, SchemaPlan>,
     ) -> Result<bool, NodeFault> {
         let kind = self.short()?;
@@ -336,6 +355,18 @@ impl<'s, S: Encoding> Walk<'s, S> {
             self.source
                 .elements(field.data_type, count, &mut self.out)?;
         }
+        if user_fields != 0 {
+            let count = index_from_u32(user_fields);
+            if count > self.source.remaining() {
+                return Err(TransmitStopReason::Truncated.into());
+            }
+            user_field_buf.clear();
+            self.source
+                .elements(DataType::Integer, count, user_field_buf)?;
+            if user_field_buf.iter().any(|&byte| byte != 0) {
+                return Err(TransmitStopReason::UserFields { size: user_fields }.into());
+            }
+        }
         Ok(false)
     }
 
@@ -348,12 +379,11 @@ impl<'s, S: Encoding> Walk<'s, S> {
             read_edit_program(&mut view, header.version, kind, count)?
                 .map(|program| program.plan().clone())
         } else {
-            match header.assumed {
-                Some(assumed) => base::assumed_fields(assumed.lists, kind)
-                    .map(|fields| own_definition(kind, fields))
-                    .transpose()?,
-                None => base_plan(header.version, kind)?,
-            }
+            base_plan(
+                header.version,
+                header.assumed.map(|assumed| assumed.lists),
+                kind,
+            )?
         };
         plan.ok_or_else(|| TransmitStopReason::InvalidDefinition.into())
     }
@@ -389,8 +419,8 @@ impl<'s, S: Encoding> Walk<'s, S> {
             self.short_string()?;
         }
         if extent == 1 {
-            self.byte()?;
-            self.transmit_flags += 1;
+            let flag = self.source.transmit_flag()?;
+            self.out.push(flag);
         }
         Ok(())
     }

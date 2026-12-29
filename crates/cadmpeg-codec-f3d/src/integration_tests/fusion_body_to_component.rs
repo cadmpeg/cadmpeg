@@ -137,6 +137,9 @@ fn a_body_whose_removal_scope_has_no_one_owner_stays_in_the_states_and_a_loss_na
         .filter(|loss| loss.code == F3dLossCode::HistoryStateBodyConsumerUnresolved.kind())
         .collect::<Vec<_>>();
     assert_eq!(losses.len(), 2, "{losses:#?}");
+    let unread = F3dLossCode::FeatureScopeEnvelopeUnparsed.kind();
+    let mut reported = result.report().losses.iter();
+    assert!(reported.any(|loss| loss.code == unread));
     for scope in [SHARED, UNNAMED] {
         let loss = losses
             .iter()

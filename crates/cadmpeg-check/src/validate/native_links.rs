@@ -10,7 +10,14 @@ pub(super) fn check_native_links(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mu
     const RULE: cadmpeg_ir::report::check::RuleName =
         cadmpeg_ir::rule_name!("native_links.native-ref-does-not-resolve");
     native_refs::of_model(&ir.model, &mut |owner, target| {
-        super::check_native_ref(ids, Check::NativeLinks, &RULE, owner, target, findings);
+        super::check_native_ref(
+            ids,
+            Check::NativeLinks,
+            &RULE,
+            owner,
+            target.as_str(),
+            findings,
+        );
     });
 }
 

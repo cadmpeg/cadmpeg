@@ -469,30 +469,67 @@ impl<'t> ReachGraph<'t> {
         let mut head: Vec<u32> = std::iter::repeat_n(u32::MAX, num_slots).collect();
         let mut next = Vec::with_capacity(child_total);
         let mut child_slots = Vec::with_capacity(child_total);
-        let mut record_cursor = topology.bodies.len();
+        let workers = cadmpeg_core::parallelism();
+        let regions_start = topology.bodies.len();
+        let shells_start = regions_start + topology.regions.len();
+        let faces_start = shells_start + topology.shells.len();
+        let loops_start = faces_start + topology.faces.len();
+        let coedges_start = loops_start + topology.loops.len();
         macro_rules! adopt {
-            ($arena:ident, $parent:ident) => {
-                for record in &topology.$arena {
-                    let c_slot = record_slots[record_cursor];
-                    record_cursor += 1;
-                    hashed += 1;
-                    if let Some(&p_slot) = slots.get(record.$parent.as_str()) {
-                        let p_idx = usize::try_from(p_slot)
-                            .map_err(|_| malformed("dense index out of range"))?;
-                        let edge_idx = u32::try_from(child_slots.len())
-                            .map_err(|_| malformed("topology exceeds dense index capacity"))?;
-                        child_slots.push(c_slot);
-                        next.push(head[p_idx]);
-                        head[p_idx] = edge_idx;
+            ($arena:ident, $parent:ident, $start:expr) => {
+                let len = topology.$arena.len();
+                let start = $start;
+                hashed += len;
+                if workers >= 2 && len >= 8_192 {
+                    let chunk_len = len.div_ceil(workers);
+                    let pairs = Schedule::at_once(workers).map(workers, |w| {
+                        let c_start = w * chunk_len;
+                        let c_end = (c_start + chunk_len).min(len);
+                        let mut local = Vec::new();
+                        if c_start < c_end {
+                            local.reserve(c_end - c_start);
+                            for (offset, record) in
+                                topology.$arena[c_start..c_end].iter().enumerate()
+                            {
+                                if let Some(&p_slot) = slots.get(record.$parent.as_str()) {
+                                    local.push((record_slots[start + c_start + offset], p_slot));
+                                }
+                            }
+                        }
+                        local
+                    });
+                    for local in pairs {
+                        for (c_slot, p_slot) in local {
+                            let p_idx = usize::try_from(p_slot)
+                                .map_err(|_| malformed("dense index out of range"))?;
+                            let edge_idx = u32::try_from(child_slots.len())
+                                .map_err(|_| malformed("topology exceeds dense index capacity"))?;
+                            child_slots.push(c_slot);
+                            next.push(head[p_idx]);
+                            head[p_idx] = edge_idx;
+                        }
+                    }
+                } else {
+                    for (offset, record) in topology.$arena.iter().enumerate() {
+                        let c_slot = record_slots[start + offset];
+                        if let Some(&p_slot) = slots.get(record.$parent.as_str()) {
+                            let p_idx = usize::try_from(p_slot)
+                                .map_err(|_| malformed("dense index out of range"))?;
+                            let edge_idx = u32::try_from(child_slots.len())
+                                .map_err(|_| malformed("topology exceeds dense index capacity"))?;
+                            child_slots.push(c_slot);
+                            next.push(head[p_idx]);
+                            head[p_idx] = edge_idx;
+                        }
                     }
                 }
             };
         }
-        adopt!(regions, body);
-        adopt!(shells, region);
-        adopt!(faces, shell);
-        adopt!(loops, face);
-        adopt!(coedges, owner_loop);
+        adopt!(regions, body, regions_start);
+        adopt!(shells, region, shells_start);
+        adopt!(faces, shell, faces_start);
+        adopt!(loops, face, loops_start);
+        adopt!(coedges, owner_loop, coedges_start);
         Ok(Self {
             slots,
             indexed,
@@ -507,6 +544,7 @@ impl<'t> ReachGraph<'t> {
     }
 
     fn walk<'b>(&self, bodies: impl IntoIterator<Item = &'b BodyId>) -> Result<Walked, EditError> {
+        use std::sync::atomic::{AtomicU64, Ordering};
         let Self {
             slots,
             indexed,
@@ -516,6 +554,136 @@ impl<'t> ReachGraph<'t> {
             child_slots,
             ..
         } = self;
+        let workers = cadmpeg_core::parallelism();
+        if workers >= 2 && indexed.len() >= 65_536 {
+            let mut hashed = 0_usize;
+            let visited: Vec<AtomicU64> = (0..indexed.len().div_ceil(64))
+                .map(|_| AtomicU64::new(0))
+                .collect();
+            let mut frontier: Vec<u32> = Vec::new();
+            let mut reached: Vec<u32> = Vec::new();
+            for body in bodies {
+                hashed += 1;
+                if let Some(&slot) = slots.get(body.as_str()) {
+                    let idx =
+                        usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
+                    let mask = 1_u64 << (idx & 63);
+                    if (visited[idx >> 6].fetch_or(mask, Ordering::Relaxed) & mask) == 0 {
+                        frontier.push(slot);
+                        reached.push(slot);
+                    }
+                }
+            }
+            let try_visit = |target: u32, out: &mut Vec<u32>| {
+                if let Ok(t_idx) = usize::try_from(target) {
+                    let mask = 1_u64 << (t_idx & 63);
+                    if (visited[t_idx >> 6].fetch_or(mask, Ordering::Relaxed) & mask) == 0 {
+                        out.push(target);
+                    }
+                }
+            };
+            while !frontier.is_empty() {
+                if frontier.len() < 1_024 {
+                    let arena = cadmpeg_core::decode::DecodeArena::new();
+                    let policy = cadmpeg_core::decode::DecodePolicy::default();
+                    let (ctx, _) =
+                        DecodeContext::from_root_bytes(&[], &arena, &policy).map_err(malformed)?;
+                    let mut next_frontier = Vec::new();
+                    for slot in frontier.drain(..) {
+                        let idx = usize::try_from(slot)
+                            .map_err(|_| malformed("dense index out of range"))?;
+                        let mut edge = head[idx];
+                        while edge != u32::MAX {
+                            let e_idx = usize::try_from(edge)
+                                .map_err(|_| malformed("dense index out of range"))?;
+                            try_visit(child_slots[e_idx], &mut next_frontier);
+                            edge = next[e_idx];
+                        }
+                        let Indexed { record, parent } = indexed[idx];
+                        record
+                            .names(&ctx, &mut |text| {
+                                if parent == Some(text) {
+                                    return Ok(());
+                                }
+                                if let Some(&named_slot) = slots.get(text) {
+                                    if replaced.is_empty()
+                                        || !replaced.contains(&(slot, named_slot))
+                                    {
+                                        try_visit(named_slot, &mut next_frontier);
+                                    }
+                                }
+                                Ok(())
+                            })
+                            .map_err(malformed)?;
+                    }
+                    reached.extend_from_slice(&next_frontier);
+                    frontier = next_frontier;
+                } else {
+                    let chunk_len = frontier.len().div_ceil(workers);
+                    let active_workers = frontier.len().div_ceil(chunk_len);
+                    let chunks: Vec<Result<Vec<u32>, EditError>> =
+                        Schedule::at_once(workers).map(active_workers, |w| {
+                            let start = w * chunk_len;
+                            let end = (start + chunk_len).min(frontier.len());
+                            let arena = cadmpeg_core::decode::DecodeArena::new();
+                            let policy = cadmpeg_core::decode::DecodePolicy::default();
+                            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
+                                .map_err(malformed)?;
+                            let mut local = Vec::new();
+                            for &slot in &frontier[start..end] {
+                                let idx = usize::try_from(slot)
+                                    .map_err(|_| malformed("dense index out of range"))?;
+                                let mut edge = head[idx];
+                                while edge != u32::MAX {
+                                    let e_idx = usize::try_from(edge)
+                                        .map_err(|_| malformed("dense index out of range"))?;
+                                    try_visit(child_slots[e_idx], &mut local);
+                                    edge = next[e_idx];
+                                }
+                                let Indexed { record, parent } = indexed[idx];
+                                record
+                                    .names(&ctx, &mut |text| {
+                                        if parent == Some(text) {
+                                            return Ok(());
+                                        }
+                                        if let Some(&named_slot) = slots.get(text) {
+                                            if replaced.is_empty()
+                                                || !replaced.contains(&(slot, named_slot))
+                                            {
+                                                try_visit(named_slot, &mut local);
+                                            }
+                                        }
+                                        Ok(())
+                                    })
+                                    .map_err(malformed)?;
+                            }
+                            Ok(local)
+                        });
+                    let mut collected = Vec::with_capacity(chunks.len());
+                    let mut total = 0_usize;
+                    for chunk in chunks {
+                        let chunk = chunk?;
+                        total = total
+                            .checked_add(chunk.len())
+                            .ok_or_else(|| malformed("reach frontier overflow"))?;
+                        collected.push(chunk);
+                    }
+                    frontier.clear();
+                    frontier.reserve(total);
+                    reached.reserve(total);
+                    for chunk in collected {
+                        reached.extend_from_slice(&chunk);
+                        frontier.extend(chunk);
+                    }
+                }
+            }
+            let visited = visited.into_iter().map(AtomicU64::into_inner).collect();
+            return Ok(Walked {
+                visited,
+                reached,
+                hashed,
+            });
+        }
         let mut hashed = 0_usize;
         let mut visited: Vec<u64> =
             std::iter::repeat_n(0_u64, indexed.len().div_ceil(64)).collect();
