@@ -56,6 +56,7 @@ fn spline_rectangle(gap: f64) -> DecodedFace<'static> {
         },
         inner: vec![],
         failed_sites: BTreeMap::new(),
+        alternate_lines_bounded: std::cell::Cell::new(false),
     }
 }
 

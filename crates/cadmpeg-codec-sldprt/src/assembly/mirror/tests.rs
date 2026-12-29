@@ -106,6 +106,7 @@ fn the_feature_record_reads_its_identity_code_and_seed_stamps() {
     let record = record(&bytes).expect("a record");
     assert_eq!(record.feature, 25);
     assert_eq!(record.code, 3);
+    assert_eq!(super::reversal_of(0x0001_0000), None);
     assert_eq!(record.seed_stamps, [578, 104]);
     assert!(record.plane.is_some());
 }
@@ -188,4 +189,27 @@ fn a_translation_across_the_reversed_axis_is_not_a_copy() {
         seed(),
         copy
     ));
+}
+
+#[test]
+fn declaration_rejects_ffff_schema_inside_padding() {
+    let mut bytes = vec![0xff, 0xff, 0xff, 0xff];
+    bytes.extend(
+        u16::try_from(super::FEATURE_CLASS.len())
+            .unwrap()
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(super::FEATURE_CLASS.as_bytes());
+    assert_eq!(super::declaration(&bytes, super::FEATURE_CLASS, 0), None);
+}
+
+#[test]
+fn named_object_rejects_unpaired_surrogates_and_encoded_string_handles_wide() {
+    let mut unpaired = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, 0x00, 0xd8];
+    unpaired.extend_from_slice(&0_u32.to_le_bytes());
+    unpaired.extend_from_slice(&0_u32.to_le_bytes());
+    unpaired.extend_from_slice(&42_u32.to_le_bytes());
+    assert_eq!(super::named_object(&unpaired, 0), None);
+    let wide: Vec<u16> = vec![u16::from(b'A'); 255];
+    assert!(crate::framed_string::encode_units(&wide).is_some());
 }

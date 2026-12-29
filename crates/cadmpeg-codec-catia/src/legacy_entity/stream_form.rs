@@ -6,7 +6,7 @@
 use cadmpeg_core::decode::View;
 
 use super::{CatiaLegacyIdentityLead, LegacyEntityIdentity};
-use crate::wire::tokens::entity_identity;
+use crate::wire::tokens::ByteOrder;
 
 pub(super) const OPENING_CLASS: &[u8] = b"catalogManager";
 const OPENING_TEXT: &[u8] = b"\x0fcatalogManager";
@@ -25,37 +25,6 @@ const THREE_SELECTOR_VERSION: u8 = 14;
 const WIDE_SLOT_VERSION: u8 = 15;
 const PERSISTENT_IDENTITY_VERSION: u8 = 26;
 const HEADERLESS_VERSION: u8 = THREE_SELECTOR_VERSION;
-
-/// The byte order of the selectors, the lengths, the wide table references,
-/// and the reals of a stream. An identity is little-endian in both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ByteOrder {
-    Little,
-    Big,
-}
-
-impl ByteOrder {
-    pub(super) fn u32_at(self, bytes: &[u8], at: usize) -> Option<u32> {
-        match self {
-            Self::Little => View::u32_le_at(bytes, at),
-            Self::Big => View::u32_be_at(bytes, at),
-        }
-    }
-
-    pub(super) fn u64_at(self, bytes: &[u8], at: usize) -> Option<u64> {
-        match self {
-            Self::Little => View::u64_le_at(bytes, at),
-            Self::Big => View::u64_be_at(bytes, at),
-        }
-    }
-
-    pub(super) fn selector(self, bytes: &[u8], at: usize) -> Option<(u32, usize)> {
-        if self == Self::Big && bytes.get(at) == Some(&0x80) {
-            return Some((self.u32_at(bytes, at.checked_add(1)?)?, at.checked_add(5)?));
-        }
-        entity_identity(bytes, at)
-    }
-}
 
 pub(super) fn short_text(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
     printable_text(bytes, at).filter(|(text, _)| text.first() != Some(&0x20))

@@ -970,29 +970,18 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 &mut sketch_losses,
                 &mut given_up_frames,
             )?;
-            let mut sketch_points = crate::design::decode::sketch::decode_sketch_points(
+            let crate::design::decode::sketch::DecodedSketchEntities {
+                points: mut sketch_points,
+                texts: sketch_texts,
+                curve_identities: mut sketch_curve_identities,
+                geometry_groups: sketch_geometry_groups,
+            } = crate::design::decode::sketch::decode_sketch_entities(
                 scan,
                 &mut sketch_losses,
                 &mut given_up_frames,
             )?;
-            let sketch_texts =
-                crate::design::decode::sketch::decode_sketch_texts(scan, &mut given_up_frames)?;
-            let mut sketch_curve_identities =
-                crate::design::decode::sketch::decode_sketch_curve_identities(
-                    scan,
-                    &mut sketch_losses,
-                    &mut given_up_frames,
-                )?;
             let mut sketch_surfaces =
                 crate::design::decode::sketch::decode_sketch_surfaces(scan, &mut sketch_losses)?;
-            let sketch_geometry_groups =
-                crate::design::decode::sketch::decode_sketch_geometry_groups(
-                    scan,
-                    &sketch_points,
-                    &sketch_curve_identities,
-                    &mut sketch_losses,
-                    &mut given_up_frames,
-                )?;
             let sketch_derivations =
                 crate::design::decode::sketch_derivations::decode_sketch_derivations(
                     scan,
@@ -2166,6 +2155,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         placements: &design.design_sketch_placements,
         groups: &design.design_construction_operand_groups,
         naming_spaces: &prereqs.design_component_naming_spaces,
+        types: &prereqs.design_types,
         components: &crate::history::extrude_target::across_travel::owning_components(
             scan,
             &extrusions,
@@ -2238,7 +2228,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
-    let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits)?;
+    let bound_faces =
+        crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits, &mut losses)?;
     losses.extend(crate::history::start_face::bind(
         &extrusions,
         &sketches.planar,
@@ -2295,6 +2286,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &extrusions,
         &mut design.design_face_operands,
         &other_components,
+        &mut losses,
     )?;
     let limit_vertices = crate::history::extrude_target::other_component::vertex::bind(
         &extrusions,

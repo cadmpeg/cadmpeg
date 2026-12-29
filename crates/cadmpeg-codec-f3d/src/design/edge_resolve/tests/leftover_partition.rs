@@ -204,3 +204,20 @@ fn fillet_scope_keeps_a_resolved_face_group_beside_a_lost_sibling_group() {
     assert_eq!(selections[1], historical(&TRANSITION));
     assert!(losses.is_empty());
 }
+
+#[test]
+fn scope_partition_rejects_incomplete_sibling_missing_from_operands() {
+    let groups = [group(2, 10), group(3, 20), group(4, 30)];
+    let mut resolved = recipe_edge_operand(10, &[101, 102], &[101, 102]);
+    resolved.resolved_edge_slot = Some(101);
+    let unresolved = recipe_edge_operand(20, &[101, 102], &[101, 102]);
+    let operands = [resolved, unresolved];
+    let ops = Operands::held(&operands);
+    let result = crate::design::edge_resolve::scope_partition_edge_group_candidates(
+        &groups[1],
+        &groups,
+        ops,
+        groups[1].members(),
+    );
+    assert_eq!(result, None, "missing sibling group 4 must abort partition");
+}

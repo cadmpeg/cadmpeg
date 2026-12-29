@@ -123,3 +123,50 @@ fn a_shape_aspect_that_contains_itself_ends() {
     let (targets, _) = aspect_targets(&grouped, |graph| selected(graph, &[(90, &["a"])]));
     assert_eq!(targets, [face("a")]);
 }
+
+#[test]
+fn parameter_key_rejects_ambiguous_dual_15_and_11_byte_suffix() {
+    // The 15 bytes before the class read as three words with the key 0x8000_0000. Their last 11
+    // bytes read as two words with the key 0x0000_0080.
+    const DUAL_KEY: [u8; 15] = [
+        0x80, 0x00, 0x00, 0x00, 0x80, 0x80, 0x00, 0x00, 0x00, 0x80, 0x80, 0x00, 0x00, 0x00, 0x81,
+    ];
+    let options = Options::default();
+    let id = options.base + 2;
+    let mut records = source_records(options);
+    let entity = &mut records[1].0;
+    let mut identity = vec![0xea];
+    identity.extend(id.to_le_bytes());
+    let key_at = entity
+        .windows(identity.len())
+        .position(|window| window == identity.as_slice())
+        .expect("parameter identity")
+        + identity.len();
+    entity.splice(key_at..key_at + 11, DUAL_KEY);
+    // The length of the `7C06` definition frame stands after the lead byte and the marker.
+    let length = u32::from_le_bytes(entity[3..7].try_into().expect("frame length"));
+    entity[3..7].copy_from_slice(&(length + 4).to_le_bytes());
+
+    let bytes = stream(records);
+    let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
+    let parameter = native
+        .entity_records
+        .iter()
+        .find(|entity| entity.entity_id == id)
+        .expect("parameter");
+    let graph = super::super::Graph {
+        root: native
+            .object_graphs
+            .iter()
+            .find(|graph| graph.id == parameter.object_graph)
+            .expect("graph"),
+        catalog: native.catalogs.first().expect("catalog"),
+        entities: native.entity_records.iter().collect(),
+        source: View::over_retained(&bytes),
+        targets: &SelectedTargets::default(),
+    };
+    assert!(graph.record(id).is_some());
+    assert_eq!(graph.parameter_key(id, None), Some(()));
+    assert_eq!(graph.parameter_key(id, Some(0x0000_0080)), None);
+    assert_eq!(graph.parameter_key(id, Some(0x8000_0000)), None);
+}

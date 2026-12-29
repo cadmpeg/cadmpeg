@@ -493,3 +493,72 @@ fn a_periodic_curve_has_no_spans() {
     .expect("curve");
     assert!(PlanarSpans::build(&periodic).is_none());
 }
+
+#[test]
+fn a_near_stretch_in_the_middle_gives_both_ends() {
+    let tolerance = 1.0e-5;
+    let first = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, 0.0),
+            (500.0 / 3.0, 40.0 / 3.0),
+            (1000.0 / 3.0, 40.0 / 3.0),
+            (500.0, 0.0),
+        ],
+        None,
+    );
+    let second = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, 0.000_25),
+            (500.0 / 3.0, 13.333_25),
+            (1000.0 / 3.0, 13.333_25),
+            (500.0, 0.000_25),
+        ],
+        None,
+    );
+    let found = first
+        .crossings(None, &second, None, tolerance, &mut { WORK })
+        .expect("near stretch in the middle must settle with both ends");
+    assert_eq!(found.len(), 2, "got {found:?}");
+}
+
+#[test]
+fn a_span_pair_with_a_near_stretch_and_a_crossing_gives_both() {
+    let tolerance = 1.0e-5;
+    let first = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, 0.0),
+            (500.0 / 3.0, 80.0 / 3.0),
+            (1000.0 / 3.0, 80.0 / 3.0),
+            (500.0, 0.0),
+        ],
+        None,
+    );
+    let second = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, -0.000_765),
+            (500.0 / 3.0, 26.667_901_666_666_67),
+            (1000.0 / 3.0, 26.665_068_333_333_334),
+            (500.0, 0.000_735),
+        ],
+        None,
+    );
+    let found = first
+        .crossings(None, &second, None, tolerance, &mut { WORK })
+        .expect("span pair with both near stretch and separate crossing settles");
+    assert!(
+        found.iter().any(|p| p.u > 400.0 && p.u < 450.0),
+        "separate crossing near x=425 missing from {found:?}"
+    );
+    assert!(
+        found.iter().any(|p| p.u > 100.0 && p.u < 200.0),
+        "interior near-stretch near x=150 missing from {found:?}"
+    );
+}

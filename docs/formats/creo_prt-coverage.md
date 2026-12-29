@@ -64,6 +64,21 @@ combinations and the admitted geometry and feature-family matrix have not
 been fixed. Until that matrix is closed and exercised by representative
 fixtures, scores above L1 remain blocked.
 
+### Colors and layers
+
+The reader projects referenced `NeuPrtSld` color rows as appearances and
+bindings to the part definition by assumption, or to a unique face.
+The part-owner assumption has its own loss note. Readable colors with no
+readable owner stay native with a loss note.
+Unknown component values remain native and charge a loss. `DispDataColor`
+labels use a unique complete-value match with an assumption note.
+Synthetic tests cover named and positional rows, scalar-lane restrictions,
+replay bounds, split faces, conflicting references, incomplete tables, and
+unmatched or ambiguous labels.
+The layer tables and saved layer states remain native. Appearance precedence,
+surface-side order, nonempty properties, textures, and ASCII display-color
+projection are not read.
+
 ### Release checks
 
 All seven saves select `creo:nd`. Each has three `ND:0:<Name>:1` entries for
@@ -789,6 +804,15 @@ that gate.
   uniquely identified ordinary segment row from an incomplete segment table.
   Profile chains, model-space placement, and whole-table topology continue to
   require the complete-table proof.
+- Section arcs with `arcorient=0` run counterclockwise from their first point
+  to their second. Solved segments, saved entities, trimmed carriers, midpoint
+  constraints, endpoint references, and profile uses share that order. Other
+  orientation values remain undrawn. Saved-arc `t0` and `t1` read angular
+  literals, replaced-byte forms, and positive scalar forms. A parameter that
+  disagrees with its endpoint angle leaves the saved arc native and reports
+  `geometry.section-segment-unresolved`. Synthetic cases cover a closed rounded
+  corner with a quarter turn, agreeing and conflicting saved angles, incomplete
+  angular tokens, and an undrawn orientation-one arc.
 - A unique ordinary arc row with complete center and endpoint coordinates adds
   its consistent radius to radius solving despite an incomplete segment table;
   active complete equal-radius incidences use that row's radius reference.
@@ -1511,3 +1535,12 @@ off-plane endpoints. They also cover short edges with and without a stored
 direction, the signed forms in a two-row body, and separate loop regions. The
 refused region cases are a path outside the accuracy, an absent accuracy, loops
 that are too near, and a loop that goes round the cylinder.
+
+### Section scalar positions
+
+Variable, dimension, and saved-entity fields use the bounded section scalar
+language. Synthetic tests cover signed eight-byte forms, seven-byte DICT
+heads, small-value forms, constants, adjusted constants, tokens without a
+value, and short-image refusals. They cover angle constants in both slots of
+labeled and positional dimension rows of angle and other types. Saved line endpoints and `var_arr` values share
+that reader.

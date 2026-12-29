@@ -56,6 +56,7 @@ mod geom;
 mod instances;
 mod length;
 mod loss;
+pub mod mass_properties;
 mod mesh;
 mod occurrence;
 mod orientation;
@@ -100,7 +101,9 @@ pub(crate) fn fast_map_with_capacity<K, V>(capacity: usize) -> FastMap<K, V> {
 }
 pub use body::Density;
 pub use declared::{
-    check_findings, check_findings_with_index, declared_findings, declared_findings_with_index,
+    check_findings, check_findings_with_index, compare_declared, compare_declared_with_index,
+    declared_findings, declared_findings_with_index, ComparisonResult, ComparisonValue,
+    SignedDelta, ValidationComparison,
 };
 pub use select::{FaceFilter, RadiusRange, Selection, SurfaceKind};
 pub use session::{body_boxes, findings, MeasureError, MeasureInput, MeasureOptions, Measurer};

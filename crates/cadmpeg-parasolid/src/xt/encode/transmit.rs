@@ -135,7 +135,7 @@ enum SurfacePlan {
 
 const VERTEX_LOOP_SENSE: u8 = b'?';
 
-const NULL_REAL: f64 = crate::xt::driver::MISSING_TOLERANCE;
+use crate::records::fields::NULL_REAL;
 
 const UNCHECKED_OFFSET: u8 = b'U';
 
