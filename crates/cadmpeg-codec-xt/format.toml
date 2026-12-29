@@ -3,8 +3,8 @@ id = "xt"
 name = "Parasolid"
 scopes = ["xt"]
 codec = "XtCodec"
-extensions = ["x_b", "x_t"]
+extensions = ["x_b", "x_t", "xmt_bin", "xmt_txt"]
 
 [write]
-extensions = ["x_b"]
+extensions = ["x_b", "xmt_bin"]
 binary = true

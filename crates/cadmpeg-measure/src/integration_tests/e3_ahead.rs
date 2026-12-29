@@ -286,12 +286,10 @@ fn run_flux_case(
     index: &ModelIndex<'_>,
     chart: &Chart<'_>,
     boundary: &ResolvedLoop<'_>,
-    scale: f64,
-    reach: f64,
+    (scale, reach): (f64, f64),
     mask: MaskKind,
     exact_orientation: bool,
-    allowance: usize,
-    schedule: Option<crate::ahead::Schedule>,
+    (allowance, schedule): (usize, Option<crate::ahead::Schedule>),
 ) -> RunOutcome {
     let ctx = service_context();
     let pass = PassAllowance::new(allowance);
@@ -532,7 +530,7 @@ fn run_saturation_fixture<'ir>(
     let allowance = (SATURATION_FACES + 1) * FRONTIER_FACE_LIMIT;
     let pass = PassAllowance::with_limits(allowance, FRONTIER_FACE_LIMIT, FRONTIER_FACE_LIMIT);
     let ctx = service_context();
-    let barrier_target = workers.min(SATURATION_FACES).max(1);
+    let barrier_target = workers.clamp(1, SATURATION_FACES);
     let start_barrier = Barrier::new(barrier_target);
     let end_barrier = Barrier::new(barrier_target);
     let started = Instant::now();
@@ -754,12 +752,10 @@ fn e3_ahead_parity() {
                     &owners.index,
                     chart,
                     &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                    scale,
-                    reach,
+                    (scale, reach),
                     mask,
                     exact_orientation,
-                    usize::MAX,
-                    Some(IN_ORDER),
+                    (usize::MAX, Some(IN_ORDER)),
                 );
                 assert!(
                     in_order.result.starts_with("Ok"),
@@ -770,12 +766,10 @@ fn e3_ahead_parity() {
                     &owners.index,
                     chart,
                     &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                    scale,
-                    reach,
+                    (scale, reach),
                     mask,
                     exact_orientation,
-                    usize::MAX,
-                    Some(AHEAD),
+                    (usize::MAX, Some(AHEAD)),
                 );
                 assert_eq!(
                     (
@@ -802,12 +796,10 @@ fn e3_ahead_parity() {
                         &owners.index,
                         chart,
                         &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                        scale,
-                        reach,
+                        (scale, reach),
                         mask,
                         exact_orientation,
-                        allowance,
-                        Some(sched),
+                        (allowance, Some(sched)),
                     )
                 });
             }
@@ -930,23 +922,19 @@ fn e3_ahead_global_participation() {
                     &owners.index,
                     chart,
                     &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                    scale,
-                    reach,
+                    (scale, reach),
                     mask,
                     exact_orientation,
-                    usize::MAX,
-                    Some(IN_ORDER),
+                    (usize::MAX, Some(IN_ORDER)),
                 );
                 let prod = run_flux_case(
                     &owners.index,
                     chart,
                     &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                    scale,
-                    reach,
+                    (scale, reach),
                     mask,
                     exact_orientation,
-                    usize::MAX,
-                    None,
+                    (usize::MAX, None),
                 );
                 assert_eq!(
                     (
@@ -1107,12 +1095,10 @@ fn e3_ahead_bench() {
                         &owners.index,
                         chart,
                         &boundary.build(&owners, &canal, &poly_chart, &rat_chart, &wavy_pcurve),
-                        scale,
-                        reach,
+                        (scale, reach),
                         mask,
                         exact_orientation,
-                        usize::MAX,
-                        None,
+                        (usize::MAX, None),
                     );
                 }
                 let mut times = Vec::with_capacity(BENCH_ITERS);
@@ -1125,12 +1111,10 @@ fn e3_ahead_bench() {
                         &owners.index,
                         chart,
                         &b,
-                        scale,
-                        reach,
+                        (scale, reach),
                         mask,
                         exact_orientation,
-                        usize::MAX,
-                        None,
+                        (usize::MAX, None),
                     );
                     times.push(t0.elapsed().as_secs_f64() * 1000.0);
                     used = out.used;

@@ -53,7 +53,9 @@ use crate::loop_array::{self, LoopArrayScan};
 use crate::placement::{self, FeatureSectionTransform};
 use crate::primdata::{self, PrimitiveScalarArray, PrimitiveTriangleStrip};
 use crate::psb;
-use crate::reference::{self, ReferenceCircle, ReferenceConic, ReferenceEllipse, ReferenceLine};
+use crate::reference::{
+    self, ReferenceCircle, ReferenceConic, ReferenceEllipse, ReferenceLine, UnreadRow,
+};
 use crate::surface::{
     self, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem, SurfaceContourRecord,
     SurfaceParameterRecord, SurfacePrototypeRecord, SurfaceRow, TabulatedCylinderCurveReplay,
@@ -344,10 +346,13 @@ pub(crate) struct PrimitiveScan {
     pub(crate) scalar_arrays: Vec<PrimitiveScalarArray>,
     pub(crate) triangle_strips: Vec<PrimitiveTriangleStrip>,
     pub(crate) conflicting_triangle_strips: Vec<usize>,
+    pub(crate) unread_triangle_strips: Vec<usize>,
 }
 
+#[derive(Default)]
 pub(crate) struct ReferenceScan {
-    pub(crate) unresolved_conic_sections: BTreeSet<usize>,
+    /// Offsets of the sections with a row that does not read.
+    pub(crate) unread_sections: BTreeSet<usize>,
     pub(crate) lines: Vec<ReferenceLine>,
     pub(crate) circles: Vec<ReferenceCircle>,
     pub(crate) conics: Vec<ReferenceConic>,
@@ -1214,10 +1219,9 @@ fn read_array_count(region: &[u8], label: &[u8]) -> Result<Option<u32>, CodecErr
             for _ in 0..3 {
                 match region.get(p) {
                     Some(&psb::token::ARRAY_OPEN) => {
-                        let (count, _) =
-                            psb::complete_compact_int(region, p + 1).ok_or_else(|| {
-                                CodecError::malformed("incomplete geometry census count")
-                            })?;
+                        let (count, _) = psb::compact_int(region, p + 1).ok_or_else(|| {
+                            CodecError::malformed("incomplete geometry census count")
+                        })?;
                         let Some(sum) = total.checked_add(count) else {
                             return Err(CodecError::malformed(format!(
                                 "creo `{}` namespace array at offset {pos} declares {count} \
@@ -1298,9 +1302,7 @@ fn binary_principal_unit_in_sections(sections: &[ScannedSection<'_>]) -> BinaryU
         };
         let mut from = 0;
         while let Some(found) = find(body, PRINCIPAL_UNIT_ID, from) {
-            let Some((value, end)) =
-                psb::complete_compact_int(body, found + PRINCIPAL_UNIT_ID.len())
-            else {
+            let Some((value, end)) = psb::compact_int(body, found + PRINCIPAL_UNIT_ID.len()) else {
                 state.2 = true;
                 break;
             };
@@ -1945,7 +1947,7 @@ fn structural_feature_ids(
                 from = start;
                 continue;
             };
-            let (count, mut cursor) = psb::complete_compact_int(payload, start + 1)
+            let (count, mut cursor) = psb::compact_int(payload, start + 1)
                 .ok_or_else(|| CodecError::malformed("incomplete parent-feature count"))?;
             for _ in 0..count {
                 let (id, next) = psb::packed_compact_int(payload, cursor)
@@ -2459,8 +2461,7 @@ fn geomlists_value(sections: &[ScannedSection<'_>], label: &[u8]) -> Option<u32>
         .find(|section| section.section.name() == "Geomlists")?;
     let payload = section.region;
     let value_offset = find(payload, label, 0)? + label.len();
-    let (count, after) = psb::compact_int(payload, value_offset);
-    (after > value_offset).then_some(count)
+    psb::compact_int(payload, value_offset).map(|(count, _)| count)
 }
 
 fn legacy_geom_depend_value(persistence: &legacy::Persistence, field_name: &str) -> Option<u32> {
@@ -2487,52 +2488,72 @@ fn legacy_geom_depend_value(persistence: &legacy::Persistence, field_name: &str)
 fn reference_scan(
     sections: &[ScannedSection<'_>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<ReferenceScan, CodecError> {
-    let mut lines = Vec::new();
-    let mut circles = Vec::new();
-    let mut conics = Vec::new();
-    let mut unresolved_conic_sections = BTreeSet::new();
+) -> ReferenceScan {
+    let mut scan = ReferenceScan::default();
     for section in sections
         .iter()
         .filter(|section| section.section.name() == "MdlRefInfo")
     {
         let payload = section.region;
-        for mut line in reference::lines(payload)
+        let base = section.section.offset();
+        let mut unread = Vec::new();
+        for line in reference::lines(payload)
             .into_iter()
             .chain(reference::line3d_lines(payload))
         {
-            line.offset += section.section.offset();
-            lines.push(line);
+            match line {
+                Ok(mut line) => {
+                    line.offset += base;
+                    scan.lines.push(line);
+                }
+                Err(why) => unread.push(why),
+            }
         }
-        for mut circle in reference::arc_z_circles(payload) {
-            circle.offset += section.section.offset();
-            circles.push(circle);
+        for circle in reference::arc_z_circles(payload) {
+            match circle {
+                Ok(mut circle) => {
+                    circle.offset += base;
+                    scan.circles.push(circle);
+                }
+                Err(why) => unread.push(why),
+            }
         }
-        let mut unresolved_flip_prefix = false;
-        let positional = reference::positional_conics(payload, &mut unresolved_flip_prefix)?;
-        if unresolved_flip_prefix {
-            unresolved_conic_sections.insert(section.section.offset());
+        for conic in reference::named_conics(payload)
+            .into_iter()
+            .chain(reference::positional_conics(payload))
+        {
+            match conic {
+                Ok(mut conic) => {
+                    conic.offset += base;
+                    scan.conics.push(conic);
+                }
+                Err(why) => unread.push(why),
+            }
+        }
+        if unread.is_empty() {
+            continue;
+        }
+        scan.unread_sections.insert(base);
+        if unread.contains(&UnreadRow::EllipseFlipPrefix) {
             losses.push(crate::loss::CreoLossCode::ReferenceConicPrefixUnresolved.note(format!(
-                "MdlRefInfo section at offset {} has an unresolved positional ellipse flip prefix; complete source section retained opaque",
-                section.section.offset(),
+                "MdlRefInfo section at offset {base} has an unresolved positional ellipse flip prefix; complete source section retained opaque"
             )));
         }
-        for mut conic in reference::named_conics(payload)
-            .into_iter()
-            .chain(positional)
-        {
-            conic.offset += section.section.offset();
-            conics.push(conic);
+        let rows = unread
+            .iter()
+            .filter(|why| **why == UnreadRow::Fields)
+            .count();
+        if rows != 0 {
+            losses.push(crate::loss::CreoLossCode::ReferenceRowUnread.note(format!(
+                "MdlRefInfo section at offset {base} has {rows} reference curve row(s) whose fields state no curve; complete source section retained opaque"
+            )));
         }
     }
-    let ellipses = reference::ellipse_carriers(&conics);
-    Ok(ReferenceScan {
-        unresolved_conic_sections,
-        lines,
-        circles,
-        conics,
-        ellipses,
-    })
+    for conic in &scan.conics {
+        scan.ellipses.extend(reference::ellipse_carrier(conic));
+    }
+    scan.ellipses.sort_by_key(|ellipse| ellipse.offset);
+    scan
 }
 
 fn drawing_scan(
@@ -2717,7 +2738,7 @@ pub(crate) fn scan_bytes<'a>(
         readable_sections.as_slice()
     };
     let primitives = scan_primitives(ctx, &expanded_sections)?;
-    let references = reference_scan(sections, &mut local_work_cap_losses)?;
+    let references = reference_scan(sections, &mut local_work_cap_losses);
     let assembly = assembly_scan(sections, legacy_ascii.as_ref());
     let drawing = drawing_scan(sections, &expanded_sections);
     let layout = identify_layout(&data, &all_sections, legacy_ascii);
@@ -2731,7 +2752,7 @@ pub(crate) fn scan_bytes<'a>(
     }
     let legacy_ascii = layout.legacy_ascii();
     let legacy_geometry = legacy_ascii
-        .map(|framing| crate::legacy_geometry::scan(&framing.persistence))
+        .map(|framing| crate::legacy_geometry::scan(ctx, &framing.persistence))
         .transpose()?
         .unwrap_or_default();
     let legacy_rounds = legacy_ascii
@@ -2739,6 +2760,26 @@ pub(crate) fn scan_bytes<'a>(
             crate::legacy_feature::scan(&framing.persistence, &legacy_geometry.topology_rows)
         })
         .unwrap_or_default();
+    local_work_cap_losses.extend(
+        crate::loss::CreoLossCode::LegacyGeometryUnread.notes_naming(
+            "Legacy surface or curve rows whose fields do not read",
+            &legacy_geometry
+                .unread
+                .iter()
+                .map(|offset| format!("offset {offset}"))
+                .collect::<Vec<_>>(),
+        ),
+    );
+    local_work_cap_losses.extend(
+        crate::loss::CreoLossCode::LegacyRoundRepeated.notes_naming(
+            "Legacy round features that share one identity, so no radius or edge joins to it",
+            &legacy_rounds
+                .repeated_ids
+                .iter()
+                .map(|id| format!("feature {id}"))
+                .collect::<Vec<_>>(),
+        ),
+    );
     let mut unowned_physical_geometry = BTreeSet::new();
     let model_geometry_sections = model_geometry_sections(sections, &mut unowned_physical_geometry);
     let census = geom_census(sections)?;
@@ -2797,8 +2838,17 @@ pub(crate) fn scan_bytes<'a>(
         BinaryUnitSelection::Conflicting => None,
     };
     let family_table = family_table(&data, sections);
-    let legacy_family_table =
-        legacy_ascii.and_then(|framing| crate::legacy_family::parse(&framing.persistence));
+    let legacy_family_table = legacy_ascii
+        .map_or(Ok(None), |framing| {
+            crate::legacy_family::parse(&framing.persistence)
+        })
+        .unwrap_or_else(|why| {
+            local_work_cap_losses.push(
+                crate::loss::CreoLossCode::ConfigurationDriverUnresolved
+                    .note(format!("the stored family table does not read: {why}")),
+            );
+            None
+        });
     let general_tolerance = match legacy_ascii {
         Some(framing) => crate::general_tolerance::from_text(&framing.persistence),
         None => crate::general_tolerance::from_binary(
@@ -3338,9 +3388,9 @@ pub(crate) fn scan_bytes<'a>(
     let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows);
     let feature_affected_ids =
         feature_affected_ids(&feature_rows, &depdb_recipe_rows, &feature_entity_tables);
-    let feature_replay_affected_ids = feature::rows::replay_affected_ids(&feature_rows)?;
+    let feature_replay_affected_ids = feature::rows::replay_affected_ids(&feature_rows);
     let surface_merge_replay_affected_ids =
-        feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
+        feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids);
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
     let mut nonvisible_plane_frames = collect_section_records(
         nonvisible_geometry_sections.iter(),
@@ -3658,6 +3708,7 @@ fn scan_primitives(
     let mut primitive_scalar_arrays = Vec::new();
     let mut primitive_triangle_strips = Vec::new();
     let mut conflicting_triangle_strips = Vec::new();
+    let mut unread_triangle_strips = Vec::new();
     let mut primitive_namespace_seen = false;
     for section in expanded_sections {
         let tables = crate::double_xar::tables(ctx, &section.name, &section.data)?;
@@ -3683,6 +3734,7 @@ fn scan_primitives(
             let scan = primdata::triangle_strips(&section.data);
             primitive_triangle_strips.extend(scan.strips);
             conflicting_triangle_strips.extend(scan.conflicting);
+            unread_triangle_strips.extend(scan.unread);
         }
     }
     Ok(PrimitiveScan {
@@ -3690,6 +3742,7 @@ fn scan_primitives(
         scalar_arrays: primitive_scalar_arrays,
         triangle_strips: primitive_triangle_strips,
         conflicting_triangle_strips,
+        unread_triangle_strips,
     })
 }
 
