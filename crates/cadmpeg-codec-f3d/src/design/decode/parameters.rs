@@ -105,12 +105,9 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
     {
         let bytes = scan.entry_bytes(&entry.name)?;
         let offsets = scan.design_record_offsets(&entry.name)?;
+        let meta = super::meta::metadata_for_bulk_stream(scan, &entry.name)?;
         let primary = crate::metastream::primary_header_offsets(
-            super::meta::metadata_for_bulk_stream(scan, &entry.name)
-                .ok()
-                .flatten()
-                .as_ref()
-                .map_or(&[], |meta| meta.records.as_slice()),
+            meta.as_ref().map_or(&[], |meta| meta.records.as_slice()),
         );
         let tail_targets = parameter_tail_targets(scan, &entry.name)?;
         let mut position = 0usize;
@@ -2145,13 +2142,22 @@ pub(crate) fn decode_parameter_companions(
             continue;
         };
         let companion_index = owner.companion_record_index();
+        let entry = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, scope);
+        let fallback_name;
+        let stream_name = match entry {
+            Some(entry) => entry.name.as_str(),
+            None => {
+                fallback_name = cadmpeg_f3d_native::ids::stream_entry_name(scope)
+                    .unwrap_or_else(|| scope.to_owned());
+                fallback_name.as_str()
+            }
+        };
         let Some(header) = headers.get(&(scope, companion_index)) else {
-            unread.push(&format!("record {companion_index} of {scope}"));
+            unread.push(&format!("record {companion_index} of {stream_name}"));
             continue;
         };
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, scope)
-        else {
-            unread.push(&format!("record {companion_index} of {scope}"));
+        let Some(entry) = entry else {
+            unread.push(&format!("record {companion_index} of {stream_name}"));
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;

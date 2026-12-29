@@ -230,10 +230,20 @@ fn a_long_coil_matrix_lies_in_the_frame_of_its_placement_construction() {
                     .sum()
             })
         });
-        let (placed, _) = supported_long_frame(&long, std::slice::from_ref(&placement))
-            .expect("the composed frame");
-        assert_eq!(placed.rows(), expected);
-        assert!(supported_long_frame(&long, &[]).is_none());
+        let mut placed_scope = long.clone();
+        assert!(matches!(
+            place_stored_matrix(&mut placed_scope, std::slice::from_ref(&placement)),
+            LongSupport::Placed(_)
+        ));
+        assert_eq!(
+            placed_scope.coil_transform().unwrap().transform.rows(),
+            expected
+        );
+        let mut unplaced = long;
+        assert!(matches!(
+            place_stored_matrix(&mut unplaced, &[]),
+            LongSupport::Absent
+        ));
     }
 }
 
@@ -266,7 +276,10 @@ fn a_matrix_beside_an_extent_word_needs_the_frame_of_its_support() {
             });
         }
         let support = place_stored_matrix(&mut scope, placements);
-        assert_eq!(support.is_some(), !placements.is_empty());
+        assert_eq!(
+            matches!(support, LongSupport::Placed(_)),
+            !placements.is_empty()
+        );
         scope.coil_transform().map(|frame| frame.transform.rows())
     };
     let extent = DesignCoilExtent::RevolutionsPitch;
@@ -525,9 +538,11 @@ fn supported_long_frame_cancels_large_translations_without_overflow() {
     matrix.value = support.try_into().unwrap();
     placement.fields.matrix = Some(matrix);
     assert!(super::super::checked_solved_frame(&placement).is_some());
-    let (placed, _) = supported_long_frame(&scope, std::slice::from_ref(&placement))
-        .expect("canceling translations must compose finitely");
-    let rows = placed.rows();
+    assert!(matches!(
+        place_stored_matrix(&mut scope, std::slice::from_ref(&placement)),
+        LongSupport::Placed(_)
+    ));
+    let rows = scope.coil_transform().unwrap().transform.rows();
     assert!(
         (rows[0][3] - 1.65e308).abs() < 1.0e295,
         "got {}",
@@ -548,8 +563,14 @@ fn a_long_coil_in_a_reflected_support_frame_has_no_placement() {
             transform_offset: 77,
         });
     }
-    assert!(supported_long_frame(&long, std::slice::from_ref(&placement)).is_some());
+    let mut placed_scope = long.clone();
+    assert!(matches!(
+        place_stored_matrix(&mut placed_scope, std::slice::from_ref(&placement)),
+        LongSupport::Placed(_)
+    ));
     let reflected = crate::test_support::placement_construction::reflected(placement);
-    let placed = supported_long_frame(&long, std::slice::from_ref(&reflected));
-    assert_eq!(placed.map(|(frame, _)| frame), None);
+    assert!(matches!(
+        place_stored_matrix(&mut long, std::slice::from_ref(&reflected)),
+        LongSupport::Absent
+    ));
 }

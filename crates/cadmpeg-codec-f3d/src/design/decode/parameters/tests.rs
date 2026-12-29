@@ -1218,6 +1218,7 @@ fn an_owner_that_links_back_to_another_parameter_does_not_refuse_the_file() {
     };
     let first = make_param(45, "first");
     let second = make_param(46, "second");
+    let second_id = second.id.clone();
     let header = cadmpeg_f3d_native::records::decal::DesignRecordHeader {
         id: cadmpeg_f3d_native::ids::native_design_record_header_id(stream, 0),
         record_index: 44,
@@ -1237,8 +1238,12 @@ fn an_owner_that_links_back_to_another_parameter_does_not_refuse_the_file() {
             &[first, second],
             std::slice::from_ref(&header),
         )
-    });
-    assert!(owners.is_ok(), "unexpected refusal: {:?}", owners.err());
+    })
+    .unwrap_or_else(|err| panic!("unexpected refusal: {err:?}"));
+    assert_eq!(owners.owners.len(), 1);
+    assert_eq!(owners.owners[0].record_index(), 44);
+    assert_eq!(owners.owners[0].parameter_record_index(), 45);
+    assert_eq!(owners.unparsed, [second_id]);
 }
 
 #[test]
@@ -1291,5 +1296,10 @@ fn a_parameter_companion_with_a_nonzero_byte_in_its_zero_run_reports_a_loss() {
     })
     .unwrap();
     assert!(companions.is_empty());
-    assert!(!unread.is_empty());
+    let note = crate::loss::F3dLossCode::ParameterCompanionUnread.note_records(&unread, "");
+    assert!(
+        note.message.contains(&format!("record 46 of {stream}")),
+        "expected companion record 46 in loss message, got: {}",
+        note.message
+    );
 }

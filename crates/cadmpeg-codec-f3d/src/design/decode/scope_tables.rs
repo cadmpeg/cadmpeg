@@ -326,6 +326,7 @@ fn segment_tables(
                 continue;
             };
             let Some(fields) = Fields::after_header(record.members, &types) else {
+                unread.push(&format!("record {entity} of {stream}"));
                 continue;
             };
             let guid = row.type_guid.as_str();
