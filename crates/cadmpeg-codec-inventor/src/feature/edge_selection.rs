@@ -950,27 +950,14 @@ pub(crate) fn count_items<'a>(
     Some(counts)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EmptyCheck {
-    Any,
-    All,
-}
-
-pub(crate) fn collection_empty_items<'a>(
+pub(crate) fn collection_has_empty_item<'a>(
     kind: &PmDcFeaturePropertyKind,
-    mode: EmptyCheck,
     property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeaturePropertyKind>,
 ) -> bool {
-    collection_items(kind).is_some_and(|items| match mode {
-        EmptyCheck::All => {
-            !items.is_empty()
-                && items
-                    .iter()
-                    .all(|reference| is_empty_item(property(*reference)) == Some(true))
-        }
-        EmptyCheck::Any => items
+    collection_items(kind).is_some_and(|items| {
+        items
             .iter()
-            .any(|reference| is_empty_item(property(*reference)) == Some(true)),
+            .any(|reference| is_empty_item(property(*reference)) == Some(true))
     })
 }
 
@@ -1061,12 +1048,11 @@ fn empty_item_losses(
                     else {
                         return false;
                     };
-                    property_at(*edges).is_some_and(|kind| {
-                        collection_empty_items(kind, EmptyCheck::Any, &property_at)
-                    })
+                    property_at(*edges)
+                        .is_some_and(|kind| collection_has_empty_item(kind, &property_at))
                 });
             }
-            collection_empty_items(kind, EmptyCheck::Any, &property_at)
+            collection_has_empty_item(kind, &property_at)
         })
         .count();
     if count == 0 {
@@ -1096,16 +1082,6 @@ fn empty_set_losses(
         return Vec::new();
     }
     let properties = crate::record_identity::record_index(&inventory.properties);
-    let property_of = |source: &super::PmDcFeature| {
-        let token = source.identity.segment_token.as_str();
-        let properties = &properties;
-        move |reference: crate::pmdc::PmDcReference| {
-            properties
-                .get(&(token, reference.record_ordinal()?))?
-                .as_ref()
-                .copied()
-        }
-    };
     let mut sets = 0_usize;
     let mut items = 0_usize;
     let mut chamfers = 0_usize;
@@ -1114,7 +1090,13 @@ fn empty_set_losses(
         .iter()
         .filter(|source| projected.contains(source.id().as_str()))
     {
-        let property = property_of(source);
+        let token = source.identity.segment_token.as_str();
+        let property = |reference: crate::pmdc::PmDcReference| {
+            properties
+                .get(&(token, reference.record_ordinal()?))?
+                .as_ref()
+                .copied()
+        };
         match operations.get(&source.id()) {
             Some(Operation::Fillet { sets: op_sets }) => {
                 let (empty, listed) = super::fillet::edge_set_summary(source, property);
