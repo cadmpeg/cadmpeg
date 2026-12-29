@@ -3236,23 +3236,16 @@ pub(super) fn configuration_attribute_uses(
     configurations: &[Configuration],
     attributes: &[PartAttribute],
 ) -> Vec<ConfigurationAttributeUse> {
-    let mut active = None;
-    for configuration in configurations {
-        if configuration.is_default && active.replace(configuration).is_some() {
-            return Vec::new();
-        }
-    }
-    let mut declaration = None;
-    for attribute in attributes {
-        if attribute.owner == "part"
+    let Some(configuration) =
+        crate::om::unique_candidate(configurations.iter().filter(|c| c.is_default))
+    else {
+        return Vec::new();
+    };
+    let Some(attribute) = crate::om::unique_candidate(attributes.iter().filter(|attribute| {
+        attribute.owner == "part"
             && attribute.title == "NX_Arrangement"
             && attribute.value_type == "StringAttributeType"
-            && declaration.replace(attribute).is_some()
-        {
-            return Vec::new();
-        }
-    }
-    let (Some(configuration), Some(attribute)) = (active, declaration) else {
+    })) else {
         return Vec::new();
     };
     if configuration.name != attribute.value {
@@ -3270,17 +3263,15 @@ pub(super) fn part_attributes(
     ctx: &DecodeContext<'_>,
     container: &Container,
 ) -> Result<Vec<PartAttribute>, CodecError> {
-    let mut matches = container
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| entry.name == "/Root/part/attrs");
-    let Some((entry_index, entry)) = matches.next() else {
+    let Some((entry_index, entry)) = crate::om::unique_candidate(
+        container
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.name == "/Root/part/attrs"),
+    ) else {
         return Ok(Vec::new());
     };
-    if matches.next().is_some() {
-        return Ok(Vec::new());
-    }
     let Some((offset, payload)) = entry.payload_in(&container.data) else {
         return Ok(Vec::new());
     };
@@ -4288,21 +4279,20 @@ pub(super) fn part_color_tables(
             {
                 let parsed_tables = crate::om::color::color_tables(model_bytes);
                 if let [table] = parsed_tables.as_slice() {
-                    let mut matches = container.om_sections()?.into_iter().enumerate().filter_map(
-                        |(ordinal, (entry, section))| {
-                            if entry.file_span() != Some((part_start, part_len)) {
-                                return None;
-                            }
-                            let class = section
-                                .types
-                                .iter()
-                                .find(|definition| definition.name == CLASS_NAME)?;
-                            Some((ordinal, entry, class.clone()))
-                        },
-                    );
-                    if let (Some((section_ordinal, entry, class)), None) =
-                        (matches.next(), matches.next())
-                    {
+                    if let Some((section_ordinal, entry, class)) = crate::om::unique_candidate(
+                        container.om_sections()?.into_iter().enumerate().filter_map(
+                            |(ordinal, (entry, section))| {
+                                if entry.file_span() != Some((part_start, part_len)) {
+                                    return None;
+                                }
+                                let class = section
+                                    .types
+                                    .iter()
+                                    .find(|definition| definition.name == CLASS_NAME)?;
+                                Some((ordinal, entry, class.clone()))
+                            },
+                        ),
+                    ) {
                         push_color_table(
                             &mut tables,
                             &mut definitions,
@@ -4881,7 +4871,7 @@ pub(super) fn expressions(
             let declaration = declarations_by_name
                 .get(&(entry.name.as_str(), expression.name.as_str()))
                 .and_then(|candidates| {
-                    let mut matches = candidates.iter().copied().filter(|declaration| {
+                    crate::om::unique_candidate(candidates.iter().copied().filter(|declaration| {
                         indexed_record.is_none_or(|(_, section_ordinal, _)| {
                             declaration
                                 .record
@@ -4892,9 +4882,7 @@ pub(super) fn expressions(
                                 .and_then(|ordinal| ordinal.parse::<usize>().ok())
                                 == Some(section_ordinal)
                         })
-                    });
-                    let first = matches.next()?;
-                    matches.next().is_none().then_some(first)
+                    }))
                 });
             let value = expression.constant_value();
             let source_table_text =
