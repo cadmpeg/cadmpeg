@@ -849,3 +849,246 @@ fn valid_subfigure_instances_report_unprojected_loss() {
         result.report().losses
     );
 }
+
+#[test]
+fn type_308_408_with_brep_solid_projects_neutral_products_and_occurrences() {
+    use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file_extended;
+
+    // D55 is the valid Type 186 tetrahedron solid.
+    // D57: Type 308 "TET" holding D55.
+    // D59: Type 408 visible instance of D57 at (10, 20, 30), scale 2.0.
+    // D61: Type 408 blanked instance of D57 at (5, 0, 0), scale 1.0.
+    // D63: Type 308 "PARENT" (depth 1) holding nested Type 408 D59.
+    // D65: Type 408 root instance of D63 at (1, 2, 3), scale 1.0.
+    let source = explicit_tetrahedron_solid_file_extended(
+        false,
+        false,
+        vec![
+            OwnedTestEntity::new(308, 0, "TET", "00000200", "308,0,3HTET,1,55;"),
+            OwnedTestEntity::new(408, 0, "INST1", "00000000", "408,57,10,20,30,2;"),
+            OwnedTestEntity::new(408, 0, "INST2", "01000000", "408,57,5,0,0,1;"),
+            OwnedTestEntity::new(308, 0, "PARENT", "00000200", "308,1,6HPARENT,1,59;"),
+            OwnedTestEntity::new(408, 0, "ROOTINST", "00000000", "408,63,1,2,3,1;"),
+        ],
+    );
+    let result = decode(source);
+    let ir = result.ir();
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| def.is_root())
+        .expect("root product definition");
+    let tet = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| def.id.as_str() == "iges:model:product-definition#D57")
+        .expect("TET product definition");
+    let parent = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| def.id.as_str() == "iges:model:product-definition#D63")
+        .expect("PARENT product definition");
+
+    assert_eq!(tet.source_name.as_deref(), Some("TET"));
+    assert_eq!(tet.bodies.len(), 1);
+    assert!(tet.occurrences.is_empty());
+    assert!(root.bodies.is_empty());
+    assert_eq!(parent.source_name.as_deref(), Some("PARENT"));
+    assert_eq!(
+        parent
+            .occurrences
+            .iter()
+            .map(cadmpeg_ir::ids::OccurrenceId::as_str)
+            .collect::<Vec<_>>(),
+        ["iges:model:occurrence#D59"]
+    );
+    assert_eq!(
+        root.occurrences
+            .iter()
+            .map(cadmpeg_ir::ids::OccurrenceId::as_str)
+            .collect::<Vec<_>>(),
+        ["iges:model:occurrence#D61", "iges:model:occurrence#D65"]
+    );
+
+    let inst1 = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.id.as_str() == "iges:model:occurrence#D59")
+        .expect("D59 occurrence");
+    assert_eq!(inst1.visible, None);
+    assert_eq!(
+        inst1
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some("iges:entity:directory#59")
+    );
+    let rows = inst1.transform.expect("D59 transform").affine_rows();
+    assert_eq!(rows[0], [2.0, 0.0, 0.0, 10.0]);
+    assert_eq!(rows[1], [0.0, 2.0, 0.0, 20.0]);
+    assert_eq!(rows[2], [0.0, 0.0, 2.0, 30.0]);
+
+    let inst2 = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.id.as_str() == "iges:model:occurrence#D61")
+        .expect("D61 occurrence");
+    assert_eq!(inst2.visible, Some(false));
+
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::EntityRetainedUnprojected),
+        0,
+        "{:#?}",
+        result.report().losses
+    );
+    let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|f| f.severity != cadmpeg_ir::report::Severity::Error),
+        "{:#?}",
+        report.findings
+    );
+}
+
+#[test]
+fn type_308_408_with_bounded_face_body_projects_neutral_product_definition() {
+    // D13 is a Type 143 bounded plane face whose sewn body inherits D15.
+    let source = crate::test_support::test_owned::owned_spec(
+        "\
+PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+EDGE1@00010000 110,0,0,0,1,0,0;
+EDGE2@00010000 110,1,1,0,1,0,0;
+EDGE3@00010000 110,1,1,0,0,1,0;
+EDGE4@00010000 110,0,1,0,0,0,0;
+BOUNDARY@00010000 141,0,1,1,4,3,1,0,5,2,0,7,1,0,9,1,0;
+BOUNDED 143,0,1,1,11;
+FACEPART@00000200 308,0,8HFACEPART,1,13;
+FACEINST 408,15,4,5,6,1;",
+    );
+    let result = decode(source);
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| def.is_root())
+        .expect("root product definition");
+    let part = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| def.id.as_str() == "iges:model:product-definition#D15")
+        .expect("FACEPART product definition");
+    assert_eq!(part.source_name.as_deref(), Some("FACEPART"));
+    assert_eq!(part.bodies, [ir.geometry.bodies[0].id.clone()]);
+    assert!(root.bodies.is_empty());
+    assert_eq!(
+        root.occurrences
+            .iter()
+            .map(cadmpeg_ir::ids::OccurrenceId::as_str)
+            .collect::<Vec<_>>(),
+        ["iges:model:occurrence#D17"]
+    );
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::EntityRetainedUnprojected),
+        0,
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn type_308_408_composes_definition_transform_and_rejects_ambiguous_parent() {
+    use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file_extended;
+
+    // D55 is the Type 186 tetrahedron solid.
+    // D57: Type 124 translation (100, 0, 0) applied as DE transform on D59.
+    // D59: Type 308 "SHIFT" holding D55.
+    // D61: Type 408 instance of D59 at (1, 2, 3), scale 1.0 (shared by P1 and P2).
+    // D63: Type 308 "P1" holding D61.
+    // D65: Type 308 "P2" holding D61.
+    let mut source = explicit_tetrahedron_solid_file_extended(
+        false,
+        false,
+        vec![
+            OwnedTestEntity::new(
+                124,
+                0,
+                "DEFTR",
+                "00000000",
+                "124,1,0,0,100,0,1,0,0,0,0,1,0;",
+            ),
+            OwnedTestEntity::new(308, 0, "SHIFT", "00000200", "308,0,5HSHIFT,1,55;"),
+            OwnedTestEntity::new(408, 0, "SHARED", "00000000", "408,59,1,2,3,1;"),
+            OwnedTestEntity::new(308, 0, "P1", "00000200", "308,1,2HP1,1,61;"),
+            OwnedTestEntity::new(308, 0, "P2", "00000200", "308,1,2HP2,1,61;"),
+        ],
+    );
+    // Point D59's DE transform field (columns 49..=56, 1-indexed) to D57.
+    let mut patched = false;
+    for chunk in source.split_inclusive_mut(|&b| b == b'\n') {
+        if chunk.len() >= 80 && chunk[72] == b'D' && chunk[73..80].trim_ascii() == b"59" {
+            chunk[48..56].copy_from_slice(b"      57");
+            patched = true;
+            break;
+        }
+    }
+    assert!(patched, "expected D59 Directory entry");
+    let result = decode(source);
+    let ir = result.ir();
+    assert!(
+        !ir.model
+            .occurrences
+            .iter()
+            .any(|occ| occ.id.as_str() == "iges:model:occurrence#D61"),
+        "shared instance D61 must not be double-owned or promoted to root"
+    );
+    assert!(
+        code_count(result.report(), IgesLossCode::EntityRetainedUnprojected) > 0,
+        "unprojected shared instance D61 must keep retained-unprojected loss"
+    );
+
+    // Separate test case for composed definition transform on a unique root instance.
+    let mut shifted = explicit_tetrahedron_solid_file_extended(
+        false,
+        false,
+        vec![
+            OwnedTestEntity::new(
+                124,
+                0,
+                "DEFTR",
+                "00000000",
+                "124,1,0,0,100,0,1,0,0,0,0,1,0;",
+            ),
+            OwnedTestEntity::new(308, 0, "SHIFT", "00000200", "308,0,5HSHIFT,1,55;"),
+            OwnedTestEntity::new(408, 0, "UNIQUE", "00000000", "408,59,1,2,3,2;"),
+        ],
+    );
+    for chunk in shifted.split_inclusive_mut(|&b| b == b'\n') {
+        if chunk.len() >= 80 && chunk[72] == b'D' && chunk[73..80].trim_ascii() == b"59" {
+            chunk[48..56].copy_from_slice(b"      57");
+            break;
+        }
+    }
+    let shifted_result = decode(shifted);
+    let occ = shifted_result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.id.as_str() == "iges:model:occurrence#D61")
+        .expect("D61 occurrence");
+    let rows = occ.transform.expect("D61 transform").affine_rows();
+    // local = T(1,2,3) * S(2); def = T(100,0,0); local * def = T(201, 2, 3) * S(2)
+    assert_eq!(rows[0], [2.0, 0.0, 0.0, 201.0]);
+    assert_eq!(rows[1], [0.0, 2.0, 0.0, 2.0]);
+    assert_eq!(rows[2], [0.0, 0.0, 2.0, 3.0]);
+}

@@ -546,6 +546,12 @@ mod tests {
         if cfg!(feature = "cocreate") {
             expected.push("cocreate");
         }
+        if cfg!(feature = "kompas") {
+            expected.push("kompas");
+        }
+        if cfg!(feature = "topsolid") {
+            expected.push("topsolid");
+        }
         expected.sort_unstable();
         assert_eq!(
             tie.candidates()
@@ -1436,6 +1442,169 @@ synthetic",
             put_u32(dir, 128 + 72, 2);
             directory_entry(dir, 2, "Document Data", 2, 0xffff_ffff, 0xffff_fffe, 0);
             assert_detected_as(&catalog, &ironcad_cfb, "ironcad");
+        }
+    }
+
+    #[cfg(feature = "c3d")]
+    #[test]
+    fn c3d_sources_resolve_and_disambiguate_against_other_codecs() {
+        use std::io::{Cursor, Write as _};
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "c3d", &["c3d"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("c3d")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("c3dlabs").expect("registry loads"));
+
+        // Versioned binary C3D stream (LE, mode 0x01, v2024.1.0).
+        let mut binary_c3d = Vec::new();
+        binary_c3d.extend_from_slice(b"C3D\0\x00\x01");
+        binary_c3d.extend_from_slice(&2024_u16.to_le_bytes());
+        binary_c3d.extend_from_slice(&1_u16.to_le_bytes());
+        binary_c3d.extend_from_slice(&0_u16.to_le_bytes());
+        binary_c3d.extend_from_slice(&0_u16.to_le_bytes());
+        binary_c3d.extend_from_slice(&0_u16.to_le_bytes());
+        binary_c3d.extend_from_slice(b"MbModel\0MbSolid\0");
+        assert_detected_as(&catalog, &binary_c3d, "c3d");
+
+        // ASCII labeled C3D stream.
+        assert_detected_as(
+            &catalog,
+            b"#C3D-V2024.1 ascii double\nSECTION TOPOLOGY\nMbModel\nMbSolid\nEND_SECTION\n",
+            "c3d",
+        );
+
+        // ZIP-wrapped C3D stream.
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            writer
+                .start_file(
+                    "model.c3d",
+                    SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+                )
+                .expect("start file");
+            writer.write_all(&binary_c3d).expect("write c3d");
+            writer.finish().expect("finish zip");
+        }
+        assert_detected_as(&catalog, &cursor.into_inner(), "c3d");
+
+        // Biomechanics `.c3d` (byte 1 == 0x50) must NOT resolve to `c3d`.
+        let mut biomech = vec![0u8; 512];
+        biomech[0] = 0x02;
+        biomech[1] = 0x50;
+        assert!(matches!(
+            resolve(&catalog, &biomech, None).expect("biomech"),
+            ResolvedSource::Unrecognized
+        ));
+
+        // Parasolid XT and ACIS SAT remain cleanly disambiguated.
+        #[cfg(feature = "xt")]
+        {
+            let xt = concat!(
+                "**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz**************************\n",
+                "**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789**************************\n",
+                "**PART1;\nFORMAT=text;GUISE=transmit;FILE=part.x_t;\n",
+                "**PART2;\nSCH=SCH_999_13006;USFLD_SIZE=0;\n",
+                "**END_OF_HEADER*****************************************************************\nT",
+            );
+            assert_detected_as(&catalog, xt.as_bytes(), "xt");
+        }
+
+        #[cfg(feature = "sat")]
+        {
+            assert_detected_as(&catalog, b"ACIS BinaryFile\x00\x00\x00\x00", "sat");
+            let sat_text = b"700 0 1 0\n10 test 12 ACIS 7.0 NT 24 Mon Jan 01 00:00:00 2024\n\
+1 9.9999999999999995e-07 1e-10\nEnd-of-ACIS-data\n";
+            match resolve(&catalog, sat_text, None).expect("sat text resolves") {
+                ResolvedSource::Native { codec, .. } => {
+                    assert_eq!(codec.id().as_str(), "sat");
+                }
+                _ => panic!("expected native sat match for text SAT"),
+            }
+        }
+    }
+
+    #[cfg(feature = "topsolid")]
+    #[test]
+    fn topsolid_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "topsolid", &["topprt", "topasm", "top"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("topsolid")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("topprt").expect("registry loads"));
+        assert!(crate::Format::is_known_name("topasm").expect("registry loads"));
+
+        let v7_part_zip = archive(&[
+            RawEntry::stored(
+                "TopSolid/manifest.xml",
+                br#"<?xml version="1.0"?><TopSolidDocument Version="7.18" DocumentType="Part"><Header><Application>TopSolid 7.18</Application></Header></TopSolidDocument>"#,
+            ),
+            RawEntry::stored(
+                "TopSolid/BrepData.x_t",
+                b"**ABCDEFGHIJKLMNOPQRSTUVWXYZ**\n**PART1;SCH=SCH_3401176_13006;\n**END_OF_DATA**\n",
+            ),
+        ]);
+        assert_detected_as(&catalog, &v7_part_zip, "topsolid");
+
+        let v7_asm_zip = archive(&[
+            RawEntry::stored(
+                "TopSolid.manifest",
+                br#"<?xml version="1.0"?><AssemblyDocument xmlns="http://schemas.topsolid.com/v7/assembly" Version="7.19" DocumentType="Assembly"/>"#,
+            ),
+            RawEntry::stored(
+                "TopSolid.Cad.Assembly/AssemblyConstraints.xml",
+                b"<AssemblyConstraints/>",
+            ),
+        ]);
+        assert_detected_as(&catalog, &v7_asm_zip, "topsolid");
+
+        assert_detected_as(
+            &catalog,
+            b"TopSolid 7.18 TopPrt TopSolid.Cad.Design\nTitle=Shaft\0",
+            "topsolid",
+        );
+        assert_detected_as(
+            &catalog,
+            b"Missler TopSolid V6.24 Top6\nTitle=Mold\0",
+            "topsolid",
+        );
+
+        let mut v6_cfb = compound_fixture();
+        let dir = &mut v6_cfb[512..1024];
+        directory_entry(dir, 1, "TopSolid6", 2, 0xffff_ffff, 1, 4096);
+        assert_detected_as(&catalog, &v6_cfb, "topsolid");
+
+        #[cfg(feature = "dwf")]
+        {
+            let dwf_zip = archive(&[
+                RawEntry::stored(
+                    "manifest.xml",
+                    br#"<dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"/>"#,
+                ),
+                RawEntry::stored(
+                    "com.autodesk.dwf.eModel_01/model.w3d",
+                    b";; HSF V10.00 \nZpayload",
+                ),
+            ]);
+            assert_detected_as(&catalog, &dwf_zip, "dwf");
+        }
+
+        #[cfg(feature = "ironcad")]
+        {
+            let mut icd_cfb = compound_fixture();
+            let dir = &mut icd_cfb[512..1024];
+            directory_entry(dir, 1, "ICDrawing", 2, 0xffff_ffff, 1, 4096);
+            assert_detected_as(&catalog, &icd_cfb, "ironcad");
         }
     }
 }
