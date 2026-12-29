@@ -725,7 +725,7 @@ impl<'a> StoredShapes<'a> {
                         cadmpeg_ir::topology::ShellMember::FreeVertex { id } => {
                             placements.insert(id.as_str(), t);
                         }
-                        _ => {}
+                        cadmpeg_ir::topology::ShellMember::Subd { .. } => {}
                     }
                 }
             }
