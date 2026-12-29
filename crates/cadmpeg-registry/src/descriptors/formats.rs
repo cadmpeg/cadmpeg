@@ -148,6 +148,13 @@ reader!(
 reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
     cadmpeg_codec_jt::JtCodec
 ));
+#[cfg(feature = "kompas")]
+reader!(
+    KOMPAS,
+    cadmpeg_ir::format_id!("kompas"),
+    &["m3d", "a3d", "cdw"],
+    || Box::new(cadmpeg_codec_kompas::KompasCodec)
+);
 #[cfg(feature = "nwd")]
 reader!(NWD, cadmpeg_ir::format_id!("nwd"), &["nwd", "nwc"], || {
     Box::new(cadmpeg_codec_nwd::NwdCodec)
@@ -345,6 +352,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &IRONCAD,
     #[cfg(feature = "jt")]
     &JT,
+    #[cfg(feature = "kompas")]
+    &KOMPAS,
     #[cfg(feature = "nwd")]
     &NWD,
     #[cfg(feature = "nx")]

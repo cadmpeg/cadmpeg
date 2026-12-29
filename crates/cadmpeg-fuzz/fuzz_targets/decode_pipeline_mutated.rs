@@ -61,6 +61,8 @@ use cadmpeg_codec_inventor::InventorCodec;
 use cadmpeg_codec_ironcad::IronCadCodec;
 #[cfg(feature = "jt")]
 use cadmpeg_codec_jt::JtCodec;
+#[cfg(feature = "kompas")]
+use cadmpeg_codec_kompas::KompasCodec;
 #[cfg(feature = "nwd")]
 use cadmpeg_codec_nwd::NwdCodec;
 #[cfg(feature = "nx")]
@@ -250,6 +252,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(SvgCodec),
         #[cfg(feature = "cocreate")]
         Box::new(CoCreateCodec),
+        #[cfg(feature = "kompas")]
+        Box::new(KompasCodec),
         #[cfg(feature = "cgr")]
         Box::new(CgrCodec),
         #[cfg(feature = "brep")]

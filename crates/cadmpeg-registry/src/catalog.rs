@@ -1357,4 +1357,69 @@ synthetic",
             assert_detected_as(&catalog, &ic_cfb, "ironcad");
         }
     }
+
+    #[cfg(feature = "kompas")]
+    #[test]
+    fn kompas_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::bytes::put_u32;
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "kompas", &["m3d", "a3d", "cdw"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("kompas")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("kompas3d").expect("registry loads"));
+        assert!(crate::Format::is_known_name("m3d").expect("registry loads"));
+        assert!(crate::Format::is_known_name("a3d").expect("registry loads"));
+        assert!(crate::Format::is_known_name("cdw").expect("registry loads"));
+
+        // Modern KOMPAS-3D v17+ ZIP resolves to `kompas`.
+        let kompas_zip = archive(&[
+            RawEntry::stored(
+                "MetaInfo",
+                br#"<?xml version="1.0" encoding="utf-8"?><MetaInfo kompasVersion="V22.0" docType="part"/>"#,
+            ),
+            RawEntry::stored(
+                "MetaProductInfo",
+                br#"<?xml version="1.0" encoding="utf-8"?><MetaProductInfo docType="m3d" name="Bracket"/>"#,
+            ),
+            RawEntry::stored("Model", b"C3D\x00stub"),
+        ]);
+        assert_detected_as(&catalog, &kompas_zip, "kompas");
+
+        // Legacy KOMPAS-3D OLE2 CFBF resolves to `kompas`.
+        let mut kompas_cfb = compound_fixture();
+        let dir = &mut kompas_cfb[512..1024];
+        directory_entry(dir, 1, "MetaInfo", 2, 0xffff_ffff, 1, 4096);
+        put_u32(dir, 128 + 72, 2);
+        directory_entry(dir, 2, "FileHeader", 2, 0xffff_ffff, 0xffff_fffe, 0);
+        assert_detected_as(&catalog, &kompas_cfb, "kompas");
+
+        // DWF ZIP stays `dwf` when both codecs are enabled.
+        #[cfg(feature = "dwf")]
+        {
+            let dwf_zip = archive(&[
+                RawEntry::stored(
+                    "manifest.xml",
+                    br#"<?xml version="1.0"?><dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"/>"#,
+                ),
+                RawEntry::stored("com.autodesk.dwf.eModel_01/model.w3d", b";; HSF V10.00 \n"),
+            ]);
+            assert_detected_as(&catalog, &dwf_zip, "dwf");
+        }
+
+        // IronCAD CFB stays `ironcad` when both codecs are enabled.
+        #[cfg(feature = "ironcad")]
+        {
+            let mut ironcad_cfb = compound_fixture();
+            let dir = &mut ironcad_cfb[512..1024];
+            directory_entry(dir, 1, "ICDrawing", 2, 0xffff_ffff, 1, 4096);
+            put_u32(dir, 128 + 72, 2);
+            directory_entry(dir, 2, "Document Data", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            assert_detected_as(&catalog, &ironcad_cfb, "ironcad");
+        }
+    }
 }
