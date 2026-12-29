@@ -455,7 +455,7 @@ Offsets are relative to `pre`, the end of the `count` and `xmt` fields. The Hvec
 
 Cross-checked against code:
 
-- `crates/cadmpeg-parasolid/src/xt/carrier/intersection/chart_samples.rs` — The parser's sentinel matches the stated absent-parameter pair.
+- `crates/cadmpeg-parasolid/src/records/fields.rs` — The parser's sentinel matches the stated absent-parameter pair.
 
 ## `nurbs_surface_descriptor_prefix`
 
