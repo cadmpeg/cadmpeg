@@ -813,18 +813,13 @@ enum LoftFace<'a> {
     },
 }
 
-#[derive(Clone, Copy)]
-struct LoftProofPolicy {
-    allow_plane_sides: bool,
-    max_unnamed_non_cone: usize,
-}
-
 struct LoftProof<'a> {
     faces: Vec<LoftFace<'a>>,
     body: &'a BodyId,
     sections: [u32; 2],
     joined: bool,
-    policy: LoftProofPolicy,
+    allow_plane_sides: bool,
+    max_unnamed_non_cone: usize,
 }
 
 fn prove_loft(
@@ -839,7 +834,8 @@ fn prove_loft(
         body,
         sections,
         joined,
-        policy,
+        allow_plane_sides,
+        max_unnamed_non_cone,
     } = proof;
     if sections[0] == sections[1] {
         return None;
@@ -899,7 +895,7 @@ fn prove_loft(
                     &surface.geometry,
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
                 );
-                let kind = if policy.allow_plane_sides && is_plane {
+                let kind = if allow_plane_sides && is_plane {
                     LegacySideSurface::Plane
                 } else {
                     let ([first_curve], [last_curve]) =
@@ -938,7 +934,7 @@ fn prove_loft(
     let sides_ok = if sides.is_empty() {
         let max_unnamed = match analytic_kind {
             Some(LegacySideSurface::Cone) => 0,
-            _ if joined => policy.max_unnamed_non_cone,
+            _ if joined => max_unnamed_non_cone,
             _ => 0,
         };
         analytic_complete(&analytic_first, &analytic_last, max_unnamed)
@@ -994,10 +990,8 @@ fn loft_in(
             body,
             sections,
             joined,
-            policy: LoftProofPolicy {
-                allow_plane_sides: false,
-                max_unnamed_non_cone: 0,
-            },
+            allow_plane_sides: false,
+            max_unnamed_non_cone: 0,
         },
         curve_member,
         curve_points,
@@ -1508,10 +1502,8 @@ fn legacy_loft_in(
             body,
             sections,
             joined,
-            policy: LoftProofPolicy {
-                allow_plane_sides: true,
-                max_unnamed_non_cone: JOINED_UNNAMED_CURVES_PER_SECTION,
-            },
+            allow_plane_sides: true,
+            max_unnamed_non_cone: JOINED_UNNAMED_CURVES_PER_SECTION,
         },
         |section, name| section_curves(section).contains(&name),
         curve_points,

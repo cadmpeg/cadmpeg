@@ -281,16 +281,18 @@ pub(super) fn project(
     index: &ProjectionIndex<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<FeatureResult, CodecError>> {
+    let refuse = |reason| {
+        losses.push(
+            crate::loss::InventorLossCode::FeatureMotionOperandsNative
+                .note(format!("Retained an Inventor Motion natively: {reason}.")),
+        );
+    };
     if !class_admits(label.class_id(), source.properties.references().len()) {
-        losses.push(crate::loss::InventorLossCode::FeatureMotionOperandsNative.note(
-            "Retained an Inventor Motion natively: class or slot count differs from the 3-slot body and 13-slot face forms.",
-        ));
+        refuse("class or slot count differs from the 3-slot body and 13-slot face forms");
         return None;
     }
     let Some(motion) = decode(source, &index.properties, &index.transforms) else {
-        losses.push(crate::loss::InventorLossCode::FeatureMotionOperandsNative.note(
-            "Retained an Inventor Motion natively: operands or transform differ from the admitted rigid motion forms.",
-        ));
+        refuse("operands or transform differ from the admitted rigid motion forms");
         return None;
     };
     let Some(bodies) = motion
@@ -299,19 +301,13 @@ pub(super) fn project(
         .map(cadmpeg_core::text::NonBlankString::new)
         .collect::<Option<Vec<_>>>()
     else {
-        losses.push(crate::loss::InventorLossCode::FeatureMotionOperandsNative.note(
-            "Retained an Inventor Motion natively: body selection produced an empty native reference.",
-        ));
+        refuse("body selection produced an empty native reference");
         return None;
     };
     let Some(result) =
         FeatureResult::new(&source.identity, bodies, motion.selection.id()).transpose()
     else {
-        losses.push(
-            crate::loss::InventorLossCode::FeatureMotionOperandsNative.note(
-                "Retained an Inventor Motion natively: result body identity does not resolve.",
-            ),
-        );
+        refuse("result body identity does not resolve");
         return None;
     };
     if let Err(error) = ctx

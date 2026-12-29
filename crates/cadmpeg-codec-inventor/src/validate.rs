@@ -1043,10 +1043,10 @@ fn face_property_is_admitted<'a>(
     property: &PmDcFeatureProperty,
     property_at: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> bool {
-    let face_item_type = "ccb59f50d1114f6b0008a1ba32a3dc09";
-    let face_collection_type = "f1b2bc24d01121dd0008d0bc0663dc09";
+    use crate::feature::{FACE_COLLECTION_TYPE, FACE_ITEM_TYPE};
+    use crate::pmdc::type_id_eq;
     let valid_item = |item: &PmDcFeatureProperty| {
-        item.identity.type_id.as_str() == face_item_type
+        type_id_eq(item.identity.type_id.as_str(), FACE_ITEM_TYPE)
             && matches!(&item.kind, PmDcFeaturePropertyKind::FaceItem { index_references }
                 if index_references.marker() == 2)
     };
@@ -1056,7 +1056,7 @@ fn face_property_is_admitted<'a>(
             family: crate::feature::PmDcFeatureReferenceFamily::FaceCollection,
             items,
         } => {
-            property.identity.type_id.as_str() == face_collection_type
+            type_id_eq(property.identity.type_id.as_str(), FACE_COLLECTION_TYPE)
                 && items.marker() == 2
                 && items.references().iter().all(|reference| {
                     reference
@@ -1066,8 +1066,8 @@ fn face_property_is_admitted<'a>(
                 })
         }
         _ => {
-            property.identity.type_id.as_str() != face_item_type
-                && property.identity.type_id.as_str() != face_collection_type
+            !type_id_eq(property.identity.type_id.as_str(), FACE_ITEM_TYPE)
+                && !type_id_eq(property.identity.type_id.as_str(), FACE_COLLECTION_TYPE)
         }
     }
 }

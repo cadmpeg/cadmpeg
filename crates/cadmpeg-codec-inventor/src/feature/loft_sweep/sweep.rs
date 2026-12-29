@@ -252,7 +252,7 @@ fn prove_with_fallback(
     path: &SelectedPath,
     section: Option<&SectionWire>,
 ) -> Result<(), NativeReason> {
-    if let Some((radius, name)) = circle {
+    let proved = if let Some((radius, name)) = circle {
         if op == BodyBoolean::Cut {
             return Err(NativeReason::ResultTopology);
         }
@@ -262,51 +262,43 @@ fn prove_with_fallback(
             .enumerate()
             .map(|(at, name)| (*name, path.spans.get(at).map(|span| span.curve)))
             .collect::<Vec<_>>();
-        return projection::evidence::prove_sweep_with_fallback(
-            ctx,
-            final_model,
-            states,
-            generator,
-            |ir| {
-                projection::evidence::sweep_in(
-                    ir,
-                    generator,
-                    op != BodyBoolean::NewBody,
-                    radius,
-                    name,
-                    &spans,
-                    path.endpoints,
-                )
-                .is_some()
-            },
-        )
+        projection::evidence::prove_sweep_with_fallback(ctx, final_model, states, generator, |ir| {
+            projection::evidence::sweep_in(
+                ir,
+                generator,
+                op != BodyBoolean::NewBody,
+                radius,
+                name,
+                &spans,
+                path.endpoints,
+            )
+            .is_some()
+        })
+    } else {
+        let section = section.ok_or(NativeReason::Section)?;
+        if path.spans.is_empty() {
+            return Err(NativeReason::Path);
+        }
+        if !path.tangent {
+            return Err(NativeReason::PathCorner);
+        }
+        projection::evidence::prove_sweep_with_fallback(ctx, final_model, states, generator, |ir| {
+            projection::evidence::sweep_partition_in(
+                ir,
+                generator,
+                op,
+                &section.curves,
+                section.plane,
+                &path.spans,
+            )
+            .is_some()
+        })
+    };
+    proved
         .ok()
         .filter(|proved| *proved)
         .map(|_| ())
-        .ok_or(NativeReason::ResultTopology);
-    }
-    let section = section.ok_or(NativeReason::Section)?;
-    if path.spans.is_empty() {
-        return Err(NativeReason::Path);
-    }
-    if !path.tangent {
-        return Err(NativeReason::PathCorner);
-    }
-    projection::evidence::prove_sweep_with_fallback(ctx, final_model, states, generator, |ir| {
-        projection::evidence::sweep_partition_in(
-            ir,
-            generator,
-            op,
-            &section.curves,
-            section.plane,
-            &path.spans,
-        )
-        .is_some()
-    })
-    .ok()
-    .filter(|proved| *proved)
-    .map(|_| ())
-    .ok_or(NativeReason::ResultTopology)
+        .ok_or(NativeReason::ResultTopology)
 }
 
 pub(super) fn project(
