@@ -34,8 +34,6 @@ use super::{near, surface_fit, SheetSurfaceFit};
 // resource-cap: MAX_ROLLING_EXTENSION_MM = N
 const MAX_ROLLING_EXTENSION_MM: f64 = 0.005;
 
-pub(super) const SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE: f64 = 1.0e-5;
-
 pub(super) enum Carrier<'a> {
     RollingBall(&'a ProceduralSurfaceDefinition, f64),
     OwnedRollingBall {

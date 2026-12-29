@@ -206,6 +206,25 @@ impl<'a> AllocationJournal<'a> {
         self.record_in_scope(origin, target)
     }
 
+    pub(crate) fn prev_contiguous(
+        &self,
+        origin: usize,
+        reference: AllocationReference,
+    ) -> Option<&'a ConsolidatedRecord> {
+        if reference.encoding != AllocationReferenceEncoding::BackwardDistance
+            || reference.value != 1
+        {
+            return None;
+        }
+        let resolved = self.resolve_reference(origin, reference)?;
+        let prev = origin.checked_sub(1)?;
+        let pair = self.records.get(prev..=origin)?;
+        (pair[0].source_index() == resolved.source_index()
+            && pair[0].source_range().start == resolved.source_range().start
+            && records_are_contiguous(pair))
+        .then_some(&pair[0])
+    }
+
     fn record_in_scope(&self, origin: usize, target: usize) -> Option<&'a ConsolidatedRecord> {
         (self.locations.get(origin)?.scope == self.locations.get(target)?.scope)
             .then(|| self.records.get(target))?

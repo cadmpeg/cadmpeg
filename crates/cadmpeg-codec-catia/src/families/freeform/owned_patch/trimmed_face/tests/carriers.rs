@@ -717,3 +717,167 @@ fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
         );
     }
 }
+
+#[test]
+fn wrapper_classes_validate_good_and_report_damaged_on_sheet_route() {
+    let mut plane = numbers(&[0.0, 0.0, 0.0]);
+    plane.push(0xc0);
+    plane.extend(numbers(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
+    let sphere = numbers(&[
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        2.0,
+        0.0,
+        std::f64::consts::TAU,
+        -std::f64::consts::FRAC_PI_2,
+        std::f64::consts::FRAC_PI_2,
+        2.0,
+        0.0,
+    ]);
+    let assumed = crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind();
+    let check = |label: &str, bytes: &[u8], wrapper_idx: usize, expect_assumed: bool| {
+        let (has_carrier, saw) = with_carrier(
+            bytes,
+            wrapper_idx,
+            &BTreeMap::new(),
+            |carrier, refusal, _| {
+                (
+                    carrier.is_some(),
+                    refusal.take_notes().iter().any(|n| n.code == assumed),
+                )
+            },
+        );
+        assert!(has_carrier, "{label}: dropped target");
+        assert_eq!(saw, expect_assumed, "{label}: assumed={saw}");
+    };
+
+    // 0x2e good / damaged (leading 0x81).
+    let mut good_2e = Vec::new();
+    frame(&mut good_2e, 0x28, &cylinder_payload());
+    frame(&mut good_2e, 0x2e, &[0x05]);
+    check("0x2e good", &good_2e, 1, false);
+    let mut bad_2e = Vec::new();
+    frame(&mut bad_2e, 0x28, &cylinder_payload());
+    frame(&mut bad_2e, 0x2e, &[0x81, 0x05]);
+    check("0x2e bad", &bad_2e, 1, true);
+
+    // 0x37 0x85 analytic cylinder bridge good / damaged (wrong radius).
+    let mut b37_85_good = vec![0x85, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    b37_85_good.extend(numbers(&[2.0]));
+    b37_85_good.extend([0x01, 0x03]);
+    b37_85_good.extend([0; 8]);
+    b37_85_good.extend([0x01, 0x05]);
+    let mut b37_85_bad = b37_85_good.clone();
+    b37_85_bad[8..16].copy_from_slice(&99.0_f64.to_le_bytes());
+    let mut good_85 = Vec::new();
+    frame(&mut good_85, 0x28, &cylinder_payload());
+    frame(&mut good_85, 0x37, &b37_85_good);
+    check("0x37 0x85 good", &good_85, 1, false);
+    let mut bad_85 = Vec::new();
+    frame(&mut bad_85, 0x28, &cylinder_payload());
+    frame(&mut bad_85, 0x37, &b37_85_bad);
+    check("0x37 0x85 bad", &bad_85, 1, true);
+
+    // 0x37 0x87 extended rolling good / damaged (nonzero byte in zero lane).
+    let mut a32 = crate::test_support::test_a5a8::a5_freeform_curve_stream();
+    let tail = a32.len() - 79;
+    for offset in [24, 49] {
+        a32[tail + offset..tail + offset + 8].copy_from_slice(&4.0_f64.to_le_bytes());
+    }
+    a32[tail + 57] = 1;
+    a32.extend(2.0_f64.to_le_bytes());
+    a32.extend([0, 0]);
+    let len = u32::try_from(a32.len() - 8).expect("short jet");
+    a32[3..7].copy_from_slice(&len.to_le_bytes());
+    for class in [0x2e, 0x27, 0x18, 0x18, 0x2e, 0x18] {
+        frame(&mut a32, class, &[0]);
+    }
+    let mut b37_87_good = vec![0x87, 29, 25, 21, 17, 13, 9, 5, 0x11, 0x0d, 3, 5, 3];
+    b37_87_good.extend([0; 8]);
+    b37_87_good.extend([1, 5]);
+    let mut b37_87_bad = b37_87_good.clone();
+    b37_87_bad[13] = 1;
+    let mut good_87 = a32.clone();
+    frame(&mut good_87, 0x37, &b37_87_good);
+    check("0x37 0x87 good", &good_87, 7, false);
+    let mut bad_87 = a32;
+    frame(&mut bad_87, 0x37, &b37_87_bad);
+    // Standalone A:0x32 has no cached sheet carrier; verify parse_surface_wrapper flags it directly.
+    let records_bad = consolidated_records(&bad_87);
+    let resolve_bad = |reference: AllocationReference| {
+        (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
+            .then(|| 7_usize.checked_sub(usize::try_from(reference.value).ok()?))
+            .flatten()
+            .and_then(|i| records_bad.get(i))
+    };
+    let prev_bad = |reference: AllocationReference| resolve_bad(reference);
+    let lookup_bad = WrapperLookup {
+        data: &bad_87,
+        sources: &[],
+        resolve: &resolve_bad,
+        prev_contiguous: &prev_bad,
+    };
+    assert!(matches!(
+        parse_surface_wrapper(0x37, &b37_87_bad, &lookup_bad),
+        Some(SurfaceWrapper::UnverifiedFirstRef { class: 0x37, .. })
+    ));
+
+    // 0x37 0x88 mapped sphere good / damaged (bad terminal).
+    let mut b37_88_good = vec![0x88, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    b37_88_good.extend([0x0d, 0x09, 3, 3]);
+    b37_88_good.extend([0; 8]);
+    b37_88_good.extend([5, 9]);
+    let mut b37_88_bad = b37_88_good.clone();
+    let tail_at = b37_88_bad.len() - 1;
+    b37_88_bad[tail_at] = 1;
+    let mut good_88 = Vec::new();
+    frame(&mut good_88, 0x2a, &sphere);
+    frame(&mut good_88, 0x37, &b37_88_good);
+    check("0x37 0x88 good", &good_88, 1, false);
+    let mut bad_88 = Vec::new();
+    frame(&mut bad_88, 0x2a, &sphere);
+    frame(&mut bad_88, 0x37, &b37_88_bad);
+    check("0x37 0x88 bad", &bad_88, 1, true);
+
+    // 0x38 0x81 analytic class good (cone) / damaged (cylinder instead of cone).
+    let mut good_38 = Vec::new();
+    frame(&mut good_38, 0x29, &turned_payload(0x29, 1.0));
+    frame(&mut good_38, 0x38, &[0x81, 0x05, 0x05, 0x01, 0x09]);
+    check("0x38 good", &good_38, 1, false);
+    let mut bad_38 = Vec::new();
+    frame(&mut bad_38, 0x28, &cylinder_payload());
+    frame(&mut bad_38, 0x38, &[0x81, 0x05, 0x05, 0x01, 0x09]);
+    check("0x38 bad", &bad_38, 1, true);
+
+    // 0x3b 0x85 chamfer bridge good / damaged (surface class in curve slot).
+    let mut b3b_good = vec![0x85, 0x05, 0x05, 0x05, 0x09, 0x09];
+    b3b_good.extend(2_u16.to_le_bytes()); // 0x27 plane
+    b3b_good.extend(0_u16.to_le_bytes());
+    b3b_good.push(1);
+    b3b_good.extend(1_i16.to_le_bytes());
+    b3b_good.extend(1_i16.to_le_bytes());
+    b3b_good.extend(4_u32.to_le_bytes());
+    b3b_good.extend(numbers(&[1.0, 2.0]));
+    let mut b3b_bad = b3b_good.clone();
+    b3b_bad[4] = 0x05;
+    let mut good_3b = Vec::new();
+    frame(&mut good_3b, 0x18, &[0]);
+    frame(&mut good_3b, 0x27, &plane);
+    frame(&mut good_3b, 0x3b, &b3b_good);
+    check("0x3b good", &good_3b, 2, false);
+    let mut bad_3b = Vec::new();
+    frame(&mut bad_3b, 0x18, &[0]);
+    frame(&mut bad_3b, 0x27, &plane);
+    frame(&mut bad_3b, 0x3b, &b3b_bad);
+    check("0x3b bad", &bad_3b, 2, true);
+}

@@ -45,14 +45,12 @@ use crate::wire::records::{
 use super::super::rolling_ball_patch::{
     fit_edge_with_error, fit_lifted_edge, fit_profile, PROFILE_FIT_TOLERANCE_MM,
 };
-use super::super::standard_carriers::{parse_surface_wrapper, SurfaceWrapper};
+use super::super::standard_carriers::{parse_surface_wrapper, SurfaceWrapper, WrapperLookup};
 use super::super::{consolidated_jet_pcurve, ConsolidatedCarrierChart};
 use super::curve_gauge::CurveGauge;
 use super::extrusion::{self, Extrusion};
 use super::ruled::Ruled;
-use super::sheet_carrier::{
-    offset_cache, Carrier, RevolvedArc, SpatialPlane, SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE,
-};
+use super::sheet_carrier::{offset_cache, Carrier, RevolvedArc, SpatialPlane};
 use super::stations;
 use super::trim_curves;
 use super::{
@@ -188,28 +186,49 @@ where
         match (record.family(), record.class()) {
             (Family::A, 0x34) => self.tensor(ir, record, carriers),
             (Family::B, 0x2e | 0x37 | 0x38 | 0x3b) => {
-                match parse_surface_wrapper(record.class(), bytes)? {
+                let resolve = |reference| self.records.get((self.resolve)(support, reference)?);
+                let prev_contiguous = |reference: AllocationReference| {
+                    if reference.encoding != AllocationReferenceEncoding::BackwardDistance
+                        || reference.value != 1
+                    {
+                        return None;
+                    }
+                    let prev = support.checked_sub(1)?;
+                    let pair = self.records.get(prev..=support)?;
+                    crate::wire::records::records_are_contiguous(pair).then_some(&pair[0])
+                };
+                let lookup = WrapperLookup {
+                    data: self.bytes,
+                    sources: &[],
+                    resolve: &resolve,
+                    prev_contiguous: &prev_contiguous,
+                };
+                match parse_surface_wrapper(record.class(), bytes, &lookup)? {
                     SurfaceWrapper::Alias(reference) => {
                         let target = (self.resolve)(support, reference)?;
                         self.carrier_inner(ir, target, carriers, refusal, visiting)
                     }
-                    SurfaceWrapper::ExtendedRolling(_) => {
-                        self.extended_rolling_carrier(support, bytes, refusal)
+                    SurfaceWrapper::ExtendedRolling(reference) => {
+                        let carrier = self.records.get((self.resolve)(support, reference)?)?;
+                        self.extended_rolling_carrier(carrier, refusal)
                     }
-                    SurfaceWrapper::MappedRolling(_) => self
-                        .mapped_rolling_carrier(support, bytes, refusal)
-                        .or_else(|| {
-                            let carrier =
-                                self.referenced_rolling_carrier(support, bytes, refusal)?;
+                    SurfaceWrapper::MappedRolling { target, referenced } => {
+                        let carrier = self.records.get((self.resolve)(support, target)?)?;
+                        let built = self.mapped_rolling_carrier(carrier, refusal)?;
+                        if referenced {
                             refusal.push_referenced_rolling_construction(record.byte_offset());
-                            Some(carrier)
-                        })
-                        .or_else(|| self.mapped_sphere_carrier(support, bytes)),
+                        }
+                        Some(built)
+                    }
+                    SurfaceWrapper::MappedSphere(reference) => {
+                        let result = self.records.get((self.resolve)(support, reference)?)?;
+                        Some(Carrier::Sphere(
+                            b2_spheres_from_records(self.bytes, std::slice::from_ref(result))
+                                .next()?,
+                        ))
+                    }
                     SurfaceWrapper::RollingBridge { target, radius } => {
                         let carrier = self.records.get((self.resolve)(support, target)?)?;
-                        if carrier.family() != Family::A || carrier.class() != 0x32 {
-                            return None;
-                        }
                         if let Some(definition) = (self.physical)(carrier.byte_offset())
                             .and_then(|position| carriers.get(&position))
                             .and_then(|&index| rolling_ball(ir, index, radius))
@@ -235,70 +254,18 @@ where
                                 .and_then(&mut build)
                             })
                     }
-                    SurfaceWrapper::AnalyticBridge {
-                        target,
-                        class,
-                        radius,
-                    } => {
+                    SurfaceWrapper::AnalyticBridge { target, .. } => {
                         let carrier = self.records.get((self.resolve)(support, target)?)?;
-                        if carrier.family() != Family::B || carrier.class() != class {
-                            return None;
-                        }
                         self.stored_analytic(carrier)
-                            .filter(|carrier| match carrier {
-                                Carrier::Torus(torus) => {
-                                    super::near(torus.minor_radius.get(), radius)
-                                }
-                                Carrier::Sphere(sphere) => {
-                                    let expected = sphere.construction_radius.get();
-                                    (expected - radius).abs()
-                                        <= SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE
-                                            * expected.abs().max(radius.abs())
-                                }
-                                Carrier::Cylinder(cylinder) => {
-                                    super::near(cylinder.surface.radius().get(), radius)
-                                }
-                                _ => false,
-                            })
                     }
-                    SurfaceWrapper::RuledBridge { guide, profile } => {
+                    SurfaceWrapper::RuledBridge { guide, .. } => {
                         let guide = self.records.get((self.resolve)(support, guide)?)?;
-                        let profile = self.records.get((self.resolve)(support, profile)?)?;
-                        if !matches!(
-                            (profile.family(), profile.class()),
-                            (Family::A | Family::B, 0x20) | (Family::B, 0x18)
-                        ) {
-                            return None;
-                        }
                         let (guide, limits) = a39_guide_and_limits(self.bytes, &[], guide)?;
                         Some(Carrier::Ruled(Ruled::new(&guide, limits.guides)?))
                     }
-                    SurfaceWrapper::AnalyticClass { target, class } => {
+                    SurfaceWrapper::AnalyticClass { target, class }
+                    | SurfaceWrapper::ChamferBridge { target, class, .. } => {
                         let carrier = (self.resolve)(support, target)?;
-                        self.analytic_result(carrier, class)
-                    }
-                    SurfaceWrapper::ChamferBridge {
-                        target,
-                        surfaces,
-                        curves,
-                        class,
-                    } => {
-                        let carrier = (self.resolve)(support, target)?;
-                        for reference in surfaces {
-                            let target = (self.resolve)(support, reference)?;
-                            let record = &self.records[target];
-                            if !matches!(record.class(), 0x27 | 0x28 | 0x29 | 0x30 | 0x38)
-                                && (record.family(), record.class()) != (Family::B, 0x2e)
-                            {
-                                return None;
-                            }
-                        }
-                        for reference in curves {
-                            let target = (self.resolve)(support, reference)?;
-                            if !matches!(self.records[target].class(), 0x18 | 0x19 | 0x20 | 0x21) {
-                                return None;
-                            }
-                        }
                         self.analytic_result(carrier, class)
                     }
                     SurfaceWrapper::UnverifiedFirstRef { target, class } => {
@@ -716,35 +683,9 @@ where
 
     fn mapped_rolling_carrier(
         &self,
-        support: usize,
-        bytes: &[u8],
+        record: &ConsolidatedRecord,
         refusal: &mut LaneRefusals,
     ) -> Option<Carrier<'_>> {
-        let mut at = 1;
-        let reference = allocation_reference(bytes, &mut at)?;
-        let carrier = (self.resolve)(support, reference)?;
-        let record = self.records.get(carrier)?;
-        if reference.encoding != AllocationReferenceEncoding::BackwardDistance
-            || reference.value != 1
-            || support.checked_sub(1)? != carrier
-            || (record.family(), record.class()) != (Family::A, 0x32)
-            || !crate::wire::records::records_are_contiguous(
-                self.records.get(support.checked_sub(1)?..=support)?,
-            )
-        {
-            return None;
-        }
-        for _ in 0..7 {
-            allocation_reference(bytes, &mut at)?;
-        }
-        let ([0x11, 0x09, 3, 3, zero @ .., 1, 5] | [0x11, 0x09, 5, 5, zero @ .., 1, 5]) =
-            bytes.get(at..)?
-        else {
-            return None;
-        };
-        if zero != [0; 8] {
-            return None;
-        }
         let jet = a5_owned_rolling_curve(self.bytes, record, A5RollingCurveMode::Extended)?;
         (jet.extended_v_end == Some(jet.chart_v_end)).then_some(())?;
         if jet.tail_flag_inferred {
@@ -753,41 +694,12 @@ where
         Carrier::extended_rolling_ball(&jet)
     }
 
-    fn referenced_rolling_carrier(
+    fn extended_rolling_carrier(
         &self,
-        support: usize,
-        bytes: &[u8],
+        record: &ConsolidatedRecord,
         refusal: &mut LaneRefusals,
     ) -> Option<Carrier<'_>> {
-        let mut at = 1;
-        let reference = allocation_reference(bytes, &mut at)?;
-        let record = self.records.get((self.resolve)(support, reference)?)?;
-        if (record.family(), record.class()) != (Family::A, 0x32) {
-            return None;
-        }
-        for (families, classes) in [
-            (&[Family::B][..], &[0x30, 0x37][..]),
-            (&[Family::A], &[0x34]),
-            (&[Family::A, Family::B], &[0x20]),
-            (&[Family::A, Family::B], &[0x20]),
-            (&[Family::A], &[0x15]),
-            (&[Family::B], &[0x48]),
-            (&[Family::A], &[0x48]),
-        ] {
-            let reference = allocation_reference(bytes, &mut at)?;
-            let target = self.records.get((self.resolve)(support, reference)?)?;
-            if !families.contains(&target.family()) || !classes.contains(&target.class()) {
-                return None;
-            }
-        }
-        let [0x11, 0x09, 3 | 5, 3 | 5, zero @ .., 1, 5] = bytes.get(at..)? else {
-            return None;
-        };
-        if zero != [0; 8] {
-            return None;
-        }
         let jet = a5_owned_rolling_curve(self.bytes, record, A5RollingCurveMode::Extended)?;
-        (jet.extended_v_end == Some(jet.chart_v_end)).then_some(())?;
         if jet.tail_flag_inferred {
             refusal.push_rolling_tail_flag_inferred(jet.pos);
         }
@@ -883,79 +795,6 @@ where
             );
         }
         Some(Carrier::Extrusion(Box::new(surface)))
-    }
-
-    fn extended_rolling_carrier(
-        &self,
-        support: usize,
-        bytes: &[u8],
-        refusal: &mut LaneRefusals,
-    ) -> Option<Carrier<'_>> {
-        let mut at = 1;
-        let reference = allocation_reference(bytes, &mut at)?;
-        let record = self.records.get((self.resolve)(support, reference)?)?;
-        for classes in [
-            &[0x2e, 0x38][..],
-            &[0x27, 0x30],
-            &[0x18, 0x20],
-            &[0x18, 0x20],
-            &[0x2e, 0x37, 0x38],
-            &[0x18, 0x20],
-        ] {
-            let reference = allocation_reference(bytes, &mut at)?;
-            let target = self.records.get((self.resolve)(support, reference)?)?;
-            if target.family() != Family::B || !classes.contains(&target.class()) {
-                return None;
-            }
-        }
-        if !matches!(
-            bytes.get(at..)?,
-            [
-                0x11,
-                0x0d,
-                3 | 5,
-                3 | 5,
-                3 | 5,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                1,
-                5
-            ]
-        ) {
-            return None;
-        }
-        let jet = a5_owned_rolling_curve(self.bytes, record, A5RollingCurveMode::Extended)?;
-        if jet.tail_flag_inferred {
-            refusal.push_rolling_tail_flag_inferred(jet.pos);
-        }
-        Carrier::extended_rolling_ball(&jet)
-    }
-
-    fn mapped_sphere_carrier(&self, support: usize, bytes: &[u8]) -> Option<Carrier<'_>> {
-        let mut at = 1;
-        let first = allocation_reference(bytes, &mut at)?;
-        let result = self.records.get((self.resolve)(support, first)?)?;
-        if (result.family(), result.class()) != (Family::B, 0x2a) {
-            return None;
-        }
-        for _ in 0..7 {
-            allocation_reference(bytes, &mut at)?;
-        }
-        let [0x0d, 0x09, 3 | 5, 3 | 5, zero @ .., 5, 9] = bytes.get(at..)? else {
-            return None;
-        };
-        if zero != [0; 8] {
-            return None;
-        }
-        Some(Carrier::Sphere(
-            b2_spheres_from_records(self.bytes, std::slice::from_ref(result)).next()?,
-        ))
     }
 
     fn walk_rolling_offsets<T: Copy>(

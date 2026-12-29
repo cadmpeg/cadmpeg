@@ -2433,6 +2433,7 @@ fn try_decode_standard_population<'a>(
         &shared.face_carriers,
         (brep, &records),
         (&mut plane_normals, &mut inferred_plane_normals),
+        refusal,
     );
     let plane_rows = crate::families::standard::records::plane_params(brep, &records, &plane_normals);
     let mut planes = HashMap::new();

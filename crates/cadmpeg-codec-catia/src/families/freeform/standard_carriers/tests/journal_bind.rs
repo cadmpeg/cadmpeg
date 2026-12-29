@@ -534,3 +534,213 @@ fn revolution_of_sloped_pcurve_on_cylinder_reports_directrix_curve_fitted() {
         bound.notes
     );
 }
+
+#[test]
+fn wrapper_classes_validate_good_and_report_damaged_on_journal_route() {
+    let f64s = |vals: &[f64]| -> Vec<u8> { vals.iter().flat_map(|v| v.to_le_bytes()).collect() };
+    let mut cylinder = f64s(&[0.0, 0.0, 0.0]);
+    cylinder.push(0);
+    cylinder.extend(f64s(&[
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 12.0, -3.0, 3.0,
+    ]));
+    cylinder.push(7);
+    let mut plane = f64s(&[0.0, 0.0, 0.0]);
+    plane.push(0xc0);
+    plane.extend(f64s(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
+    let cone = f64s(&[
+        1.0,
+        2.0,
+        3.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.6,
+        4.0,
+        0.0,
+        2.0,
+        -1.0,
+        3.0,
+        4.0,
+        1.0,
+        0.0,
+        0.0,
+        std::f64::consts::TAU,
+    ]);
+    let sphere = f64s(&[
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        2.0,
+        0.0,
+        std::f64::consts::TAU,
+        -std::f64::consts::FRAC_PI_2,
+        std::f64::consts::FRAC_PI_2,
+        2.0,
+        0.0,
+    ]);
+    let assumed = crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind();
+    let check = |label: &str, frames: Vec<Vec<u8>>, wrapper_idx: usize, expect_assumed: bool| {
+        let bytes = frames.concat();
+        let records = crate::wire::records::consolidated_records(&bytes);
+        let journal = AllocationJournal::with_sources(&bytes, &[], &records);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let unwrapped = unwrap_surface_alias_record(
+            &bytes,
+            &[],
+            &journal,
+            wrapper_idx,
+            &records[wrapper_idx],
+            0,
+            Some(&mut refusal),
+        );
+        assert!(unwrapped.is_some(), "{label}: dropped target");
+        let saw = refusal.take_notes().iter().any(|n| n.code == assumed);
+        assert_eq!(saw, expect_assumed, "{label}: assumed={saw}");
+    };
+
+    // 0x2e good / damaged (leading 0x81).
+    check(
+        "0x2e good",
+        vec![b2_frame(0x28, 5, &cylinder), b2_frame(0x2e, 5, &[0x05])],
+        1,
+        false,
+    );
+    check(
+        "0x2e damaged",
+        vec![
+            b2_frame(0x28, 5, &cylinder),
+            b2_frame(0x2e, 5, &[0x81, 0x05]),
+        ],
+        1,
+        true,
+    );
+
+    // 0x37 0x85 analytic cylinder bridge good / damaged (wrong radius).
+    let mut b37_85_good = vec![0x85, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    b37_85_good.extend(f64s(&[2.0]));
+    b37_85_good.extend([0x01, 0x03]);
+    b37_85_good.extend([0; 8]);
+    b37_85_good.extend([0x01, 0x05]);
+    let mut b37_85_bad = b37_85_good.clone();
+    b37_85_bad[8..16].copy_from_slice(&99.0_f64.to_le_bytes());
+    check(
+        "0x37 0x85 good",
+        vec![
+            b2_frame(0x28, 5, &cylinder),
+            b2_frame(0x37, 5, &b37_85_good),
+        ],
+        1,
+        false,
+    );
+    check(
+        "0x37 0x85 bad",
+        vec![b2_frame(0x28, 5, &cylinder), b2_frame(0x37, 5, &b37_85_bad)],
+        1,
+        true,
+    );
+
+    // 0x37 0x87 extended rolling good / damaged (nonzero byte in zero lane).
+    let mut b37_87_frames = vec![crate::test_support::test_a5a8::a5_freeform_curve_stream()];
+    for class in [0x2e, 0x27, 0x18, 0x18, 0x2e, 0x18] {
+        b37_87_frames.push(b2_frame(class, 5, &[0]));
+    }
+    let mut b37_87_good = vec![0x87, 29, 25, 21, 17, 13, 9, 5, 0x11, 0x0d, 3, 5, 3];
+    b37_87_good.extend([0; 8]);
+    b37_87_good.extend([1, 5]);
+    let mut b37_87_bad = b37_87_good.clone();
+    b37_87_bad[13] = 1;
+    let mut good_frames = b37_87_frames.clone();
+    good_frames.push(b2_frame(0x37, 5, &b37_87_good));
+    let mut bad_frames = b37_87_frames;
+    bad_frames.push(b2_frame(0x37, 5, &b37_87_bad));
+    check("0x37 0x87 good", good_frames, 7, false);
+    check("0x37 0x87 bad", bad_frames, 7, true);
+
+    // 0x37 0x88 mapped sphere good / damaged (bad terminal).
+    let mut b37_88_good = vec![0x88, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05];
+    b37_88_good.extend([0x0d, 0x09, 3, 3]);
+    b37_88_good.extend([0; 8]);
+    b37_88_good.extend([5, 9]);
+    let mut b37_88_bad = b37_88_good.clone();
+    let len = b37_88_bad.len();
+    b37_88_bad[len - 1] = 1;
+    check(
+        "0x37 0x88 good",
+        vec![b2_frame(0x2a, 5, &sphere), b2_frame(0x37, 5, &b37_88_good)],
+        1,
+        false,
+    );
+    check(
+        "0x37 0x88 bad",
+        vec![b2_frame(0x2a, 5, &sphere), b2_frame(0x37, 5, &b37_88_bad)],
+        1,
+        true,
+    );
+
+    // 0x38 0x81 analytic class good (cone) / damaged (cylinder instead of cone).
+    check(
+        "0x38 good",
+        vec![
+            b2_frame(0x29, 5, &cone),
+            b2_frame(0x38, 5, &[0x81, 0x05, 0x05, 0x01, 0x09]),
+        ],
+        1,
+        false,
+    );
+    check(
+        "0x38 bad",
+        vec![
+            b2_frame(0x28, 5, &cylinder),
+            b2_frame(0x38, 5, &[0x81, 0x05, 0x05, 0x01, 0x09]),
+        ],
+        1,
+        true,
+    );
+
+    // 0x3b 0x85 chamfer bridge good / damaged (surface class in curve slot).
+    let mut b3b_good = vec![0x85, 0x05, 0x05, 0x05, 0x09, 0x09];
+    b3b_good.extend(2_u16.to_le_bytes()); // 0x27 plane
+    b3b_good.extend(0_u16.to_le_bytes());
+    b3b_good.push(1);
+    b3b_good.extend(1_i16.to_le_bytes());
+    b3b_good.extend(1_i16.to_le_bytes());
+    b3b_good.extend(4_u32.to_le_bytes());
+    b3b_good.extend(f64s(&[1.0, 2.0]));
+    let mut b3b_bad = b3b_good.clone();
+    b3b_bad[4] = 0x05;
+    check(
+        "0x3b good",
+        vec![
+            b2_frame(0x18, 5, &[0]),
+            b2_frame(0x27, 5, &plane),
+            b2_frame(0x3b, 5, &b3b_good),
+        ],
+        2,
+        false,
+    );
+    check(
+        "0x3b bad",
+        vec![
+            b2_frame(0x18, 5, &[0]),
+            b2_frame(0x27, 5, &plane),
+            b2_frame(0x3b, 5, &b3b_bad),
+        ],
+        2,
+        true,
+    );
+}
