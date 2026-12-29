@@ -10,7 +10,9 @@ use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityRole, Planar, PlanarCu
 use cadmpeg_ir::design::stated_relation::CurvePoint;
 
 use super::Points;
-use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Kind};
+use crate::design::sketches::{
+    polygon_sides, SketchConstraint, SketchConstraintDefinition as Kind,
+};
 
 /// The `Pole` roles that the spline groups of a sketch state.
 #[derive(Default)]
@@ -56,8 +58,8 @@ impl<'a> Poles<'a> {
 }
 
 /// The spline of the group `kind` and the point entity at each of its poles,
-/// where the other members are its control polygon: line `i` joins the poles
-/// `i` and `i + 1`, and two consecutive lines share a point entity.
+/// where the other members are its control polygon: two consecutive lines
+/// share a point entity, and the spline ends at the points of the polygon.
 fn polygon<'a>(
     kind: &'a Kind,
     points: &Points<'a>,
@@ -65,32 +67,37 @@ fn polygon<'a>(
     let Kind::SplineGroup { entities } = kind else {
         return None;
     };
-    let (spline, lines) = entities.split_last()?;
+    let spline = entities.last()?;
     let Some(PlanarCurve::Nurbs(curve)) = points.curve(spline) else {
         return None;
     };
-    let poles = curve.control_points();
     let weighted = curve
         .weights()
         .is_some_and(|weights| weights.windows(2).any(|pair| pair[0] != pair[1]));
-    if curve.periodic() || weighted || poles.len() != lines.len() + 1 {
+    if curve.periodic() || weighted {
         return None;
     }
+    let poles = curve.control_points();
     let mut held = Vec::<&SketchEntityId>::with_capacity(poles.len());
-    for (line, ends) in lines.iter().zip(poles.windows(2)) {
+    for (line, [first, second]) in polygon_sides(entities, &poles)? {
         let Some(PlanarCurve::Line { start, end }) = points.curve(line) else {
             return None;
         };
-        if !points.close(*start, ends[0]) || !points.close(*end, ends[1]) {
+        if !points.within_linear(*start, first) || !points.within_linear(*end, second) {
             return None;
         }
-        let first = points.standing(line, CurvePoint::Start)?;
+        let start = points.standing(line, CurvePoint::Start)?;
         match held.last() {
-            None => held.push(first),
-            Some(last) if *last == first => {}
+            None => held.push(start),
+            Some(last) if *last == start => {}
             Some(_) => return None,
         }
         held.push(points.standing(line, CurvePoint::End)?);
+    }
+    if points.standing(spline, CurvePoint::Start) != held.first().copied()
+        || points.standing(spline, CurvePoint::End) != held.last().copied()
+    {
+        return None;
     }
     Some((spline, held))
 }

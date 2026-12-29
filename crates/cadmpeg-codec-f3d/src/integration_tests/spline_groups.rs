@@ -62,6 +62,7 @@ fn spline_members(record: u32, owner: u32) -> Vec<u8> {
     bytes
 }
 
+/// The record of the group of `members`, in the order of its return run.
 fn spline_group(tag: [u8; 3], record: u32, members: &[u32], owner: u32) -> Vec<u8> {
     let count = u32::try_from(members.len()).unwrap().to_le_bytes();
     let mut bytes = Vec::new();
@@ -69,7 +70,7 @@ fn spline_group(tag: [u8; 3], record: u32, members: &[u32], owner: u32) -> Vec<u
     bytes.extend([0; 8]);
     bytes.push(1);
     bytes.extend(count);
-    for member in members {
+    for member in members.iter().rev() {
         push_marked_reference(&mut bytes, *member);
         bytes.extend(0_u32.to_le_bytes());
     }

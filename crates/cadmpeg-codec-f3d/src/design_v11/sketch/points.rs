@@ -259,12 +259,11 @@ impl<'a> Points<'a> {
         points_close(position, FinitePoint2::ZERO.get(), self.linear)
     }
 
-    pub(super) fn close(&self, a: FinitePoint2, b: FinitePoint2) -> bool {
-        points_close(a.get(), b.get(), self.linear)
+    pub(super) fn within_linear(&self, a: FinitePoint2, b: FinitePoint2) -> bool {
+        (a.get().u - b.get().u).hypot(a.get().v - b.get().v) <= self.linear
     }
 
-    /// The point entity that stands at `point` of `curve`, by the names that
-    /// the records give the points.
+    /// The point entity that stands at the stored `point` of `curve`.
     pub(super) fn standing(
         &self,
         curve: &SketchEntityId,

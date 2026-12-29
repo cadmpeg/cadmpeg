@@ -1577,16 +1577,14 @@ fn spline_terminals(item: &Value) -> Option<(Option<usize>, Option<usize>)> {
     ))
 }
 
-/// Makes the point `id` the control point `pole` of `spline`. Returns the point
-/// that holds the place already, as the end of the spline, where it is another
-/// one.
-fn bind_pole<'a>(
-    (id, spline, pole): (&'a SketchEntityId, &SketchEntityId, u32),
+/// Makes the point `id` the control point `pole` of `spline`.
+fn bind_pole(
+    (id, spline, pole): (&SketchEntityId, &SketchEntityId, u32),
     points: &Points,
-    claimed: &BTreeMap<usize, &'a SketchEntityId>,
+    claimed: &BTreeSet<usize>,
     entities: &mut SketchEntityMap,
     curves: &mut [Value],
-) -> Result<Option<&'a SketchEntityId>, CodecError> {
+) -> Result<(), CodecError> {
     let unmatched = || refuse("point role does not match its curve");
     let point = entities
         .0
@@ -1605,11 +1603,14 @@ fn bind_pole<'a>(
     let pole = usize::try_from(pole).map_err(|_| unmatched())?;
     let slot = controls.get_mut(pole).ok_or_else(unmatched)?;
     let stored = indexed_point(slot).ok_or_else(unmatched)?;
+    if stored == point {
+        return Ok(());
+    }
+    if claimed.contains(&stored) {
+        return Err(refuse("two points hold one control point of a spline"));
+    }
     if !points.agree(stored, points.0[point]) {
         return Err(unmatched());
-    }
-    if let Some(&holder) = claimed.get(&stored) {
-        return Ok((holder != id).then_some(holder));
     }
     *slot = json!(point);
     if pole == 0 {
@@ -1618,7 +1619,7 @@ fn bind_pole<'a>(
     if Some(pole) == last {
         target.end = Some(point);
     }
-    Ok(None)
+    Ok(())
 }
 
 fn bind_curve_point(curve: &mut Value, field: &str, point: usize) -> Result<(), CodecError> {
@@ -2069,7 +2070,7 @@ pub(super) fn record(
     if !text.links.is_empty() {
         check_text_references(ir, id, &mut text, index)?;
     }
-    let mut claimed = BTreeMap::new();
+    let mut claimed = BTreeSet::new();
     let mut poles = Vec::new();
     for (source, entity) in members.clone() {
         let EntityDefinition::Free(PlanarCurve::Point(position_value)) = &entity.definition else {
@@ -2104,9 +2105,9 @@ pub(super) fn record(
         let point = role_indices
             .first()
             .map(|(_, _, i)| *i)
-            .filter(|i| !claimed.contains_key(i))
+            .filter(|i| !claimed.contains(i))
             .unwrap_or_else(|| points.push(coords));
-        claimed.insert(point, &entity.id);
+        claimed.insert(point);
         for (curve_id, field, _) in role_indices {
             let target = entities
                 .0
@@ -2132,17 +2133,8 @@ pub(super) fn record(
             },
         );
     }
-    let mut shared_poles = Vec::new();
-    for (id, spline, pole) in poles {
-        if let Some(holder) = bind_pole(
-            (id, spline, pole),
-            &points,
-            &claimed,
-            &mut entities,
-            &mut curves,
-        )? {
-            shared_poles.push([holder, id]);
-        }
+    for role in poles {
+        bind_pole(role, &points, &claimed, &mut entities, &mut curves)?;
     }
     points.drop_unused(&mut entities, &mut curves);
     let origin_index = 0;
@@ -2270,16 +2262,6 @@ pub(super) fn record(
                 );
             }
             done => done?,
-        }
-    }
-    for pair in shared_poles {
-        if let [Some(p), Some(q)] = pair.map(|id| entities.0.get(id)?.point) {
-            if p != q {
-                push_named(
-                    &mut constraints,
-                    json!({"type": "coincident", "p": p, "q": q}),
-                );
-            }
         }
     }
     let assumed = assume_joints(&ends, &entities, &mut constraints);
@@ -2415,6 +2397,10 @@ mod tests {
 
     /// A spline of four poles and the first two lines of its control polygon.
     fn control_polygon(points: &[PolygonPoint<'_>]) -> CadIr {
+        control_polygon_to([4.0, 0.0], points)
+    }
+
+    fn control_polygon_to(last: [f64; 2], points: &[PolygonPoint<'_>]) -> CadIr {
         use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
         use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
@@ -2425,7 +2411,7 @@ mod tests {
                 Point2::new(0.0, 0.0),
                 Point2::new(1.0, 2.0),
                 Point2::new(3.0, 2.0),
-                Point2::new(4.0, 0.0),
+                Point2::new(last[0], last[1]),
             ],
             None,
             false,
@@ -2483,7 +2469,45 @@ mod tests {
     }
 
     #[test]
-    fn a_pole_beside_the_end_point_of_the_spline_is_coincident_with_it() {
+    fn a_point_with_only_the_pole_role_of_an_end_is_the_end_of_the_spline() {
+        let ends: [&[_]; 2] = [
+            &[("Sketch-0", DefiningRole::Pole(0))],
+            &[("Sketch-0", DefiningRole::Pole(3))],
+        ];
+        let ir = control_polygon(&[("p0", [0.0, 0.0], ends[0]), ("p3", [4.0, 0.0], ends[1])]);
+        let (value, entities) = lowered(&ir, &super::super::lower::Lineage::default()).unwrap();
+        let held = |key: &str| &entities.0[&cadmpeg_test_support::design::entity_id(key)];
+        let spline = held("Sketch-0");
+        let pts = &value["sketch"]["curves"][0]["pts"];
+        assert!(spline.start.is_some() && spline.end.is_some());
+        assert_eq!(spline.start, held("p0").point);
+        assert_eq!(spline.end, held("p3").point);
+        assert_eq!(json!(spline.start), pts[0]);
+        assert_eq!(json!(spline.end), pts[3]);
+    }
+
+    #[test]
+    fn one_point_is_the_first_and_the_last_control_point_of_a_closed_spline() {
+        let ir = control_polygon_to(
+            [0.0, 0.0],
+            &[(
+                "p0",
+                [0.0, 0.0],
+                &[
+                    ("Sketch-0", DefiningRole::Pole(0)),
+                    ("Sketch-0", DefiningRole::Pole(3)),
+                    ("Sketch-1", DefiningRole::Start),
+                ],
+            )],
+        );
+        let sketch = &write_sketch(&ir, "Sketch").unwrap()["sketch"];
+        let curves = &sketch["curves"];
+        assert_eq!(curves[0]["pts"][0], curves[1]["a"]);
+        assert_eq!(curves[0]["pts"][3], curves[1]["a"]);
+    }
+
+    #[test]
+    fn two_points_at_one_pole_are_refused() {
         let end: PolygonPoint<'_> = ("end", [0.0, 0.0], &[("Sketch-0", DefiningRole::Start)]);
         let pole: PolygonPoint<'_> = (
             "pole",
@@ -2493,25 +2517,11 @@ mod tests {
                 ("Sketch-1", DefiningRole::Start),
             ],
         );
-        let joint: PolygonPoint<'_> = (
-            "joint",
-            [1.0, 2.0],
-            &[
-                ("Sketch-1", DefiningRole::End),
-                ("Sketch-2", DefiningRole::Start),
-            ],
-        );
-        for points in [[end, pole, joint], [pole, end, joint]] {
-            let ir = control_polygon(&points);
-            let sketch = &write_sketch(&ir, "Sketch").unwrap()["sketch"];
-            let curves = &sketch["curves"];
-            let ties = sketch["constraints"].as_array().unwrap();
-            assert_eq!(ties.len(), 1);
-            assert_eq!(ties[0]["type"], "coincident");
-            assert_eq!(
-                [&ties[0]["p"], &ties[0]["q"]],
-                [&curves[0]["pts"][0], &curves[1]["a"]]
-            );
+        for points in [[end, pole], [pole, end]] {
+            assert!(matches!(
+                write_sketch(&control_polygon(&points), "Sketch"),
+                Err(CodecError::NotImplemented(_))
+            ));
         }
     }
 
@@ -2521,6 +2531,7 @@ mod tests {
             ([1.0, 2.1], "Sketch-0", 1),
             ([4.0, 0.0], "Sketch-0", 4),
             ([1.0, 2.0], "Sketch-1", 1),
+            ([1.0, 2.0], "Sketch-3", 1),
         ] {
             let ir = control_polygon(&[("p", at, &[(of, DefiningRole::Pole(pole))])]);
             assert!(

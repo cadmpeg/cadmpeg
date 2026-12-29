@@ -24,11 +24,15 @@ struct Group {
 }
 
 fn spline(weights: Option<Vec<f64>>, periodic: bool) -> SketchGeometry {
+    spline_of(POLES, weights, periodic)
+}
+
+fn spline_of(poles: [Point2; 3], weights: Option<Vec<f64>>, periodic: bool) -> SketchGeometry {
     SketchGeometry::Curve(PlanarCurve::Nurbs(
         PcurveNurbs::from_lanes(
             2,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            POLES.to_vec(),
+            poles.to_vec(),
             weights,
             periodic,
         )
@@ -181,17 +185,30 @@ fn a_spline_group_states_the_points_at_the_poles_of_its_spline() {
 }
 
 #[test]
-fn a_pole_is_the_end_of_its_line_where_the_spline_ends_at_another_point() {
+fn a_closed_control_polygon_has_one_point_at_its_first_and_last_pole() {
     let mut group = Group::new();
-    group.points[0].1 = &[1];
-    group.points.push((POLES[0], &[3]));
+    group.spline = spline_of([POLES[0], POLES[1], POLES[0]], None, false);
+    group.lines[1][1] = POLES[0];
+    group.points = vec![(POLES[0], &[1, 2, 3]), (POLES[1], &[1, 2])];
     let (out, losses) = group.restated();
-    assert_eq!(poles(&out)[0], (entity("point1"), 0));
     assert_eq!(
-        roles_of(&out, "point4"),
-        [role("spline", DefiningRole::Start)]
+        poles(&out),
+        [
+            (entity("point1"), 0),
+            (entity("point1"), 2),
+            (entity("point2"), 1)
+        ]
     );
     assert_eq!(native_groups(&out, &losses), 0);
+}
+
+#[test]
+fn a_group_that_is_no_control_polygon_leaves_the_poles_of_another_group() {
+    let mut group = Group::new();
+    group.groups.push(vec!["line1", "spline"]);
+    let (out, losses) = group.restated();
+    assert_eq!(poles(&out).len(), 3);
+    assert_eq!(native_groups(&out, &losses), 1);
 }
 
 #[test]
@@ -211,6 +228,9 @@ fn a_spline_group_that_is_no_control_polygon_stays_native() {
     });
     case("a line is absent", 1, &|group| {
         group.groups = vec![vec!["line1", "spline"]];
+    });
+    case("a line is left over", 1, &|group| {
+        group.groups = vec![vec!["line1", "line2", "line1", "spline"]];
     });
     case("a line is a circle", 1, &|group| {
         group.groups = vec![vec!["line1", "circle", "spline"]];
@@ -235,6 +255,17 @@ fn a_spline_group_that_is_no_control_polygon_stays_native() {
     case("two points at one pole", 1, &|group| {
         group.points[1].1 = &[1];
         group.points.push((POLES[1], &[2]));
+    });
+    case("the spline starts at another point", 1, &|group| {
+        group.points[0].1 = &[1];
+        group.points.push((POLES[0], &[3]));
+    });
+    case("the spline ends at another point", 1, &|group| {
+        group.points[2].1 = &[2];
+        group.points.push((POLES[2], &[3]));
+    });
+    case("two points at the start of the spline", 1, &|group| {
+        group.points.push((POLES[0], &[3]));
     });
     case("a pole at the sketch origin", 1, &|group| {
         group.origin = Some(1);
