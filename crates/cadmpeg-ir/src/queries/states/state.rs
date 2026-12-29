@@ -62,26 +62,12 @@ impl ScratchMarks {
         *slot |= bit;
         true
     }
-
-    fn collect_sorted(&self, out: &mut Vec<u32>) {
-        let mut touched = self.touched.clone();
-        touched.sort_unstable();
-        for word in touched {
-            let mut bits = self.words[index_from_u32(word)];
-            let base = word * 64;
-            while bits != 0 {
-                let tz = bits.trailing_zeros();
-                out.push(base + tz);
-                bits &= bits - 1;
-            }
-        }
-    }
 }
 
 #[derive(Default)]
 struct StateScratch {
     primary: ScratchMarks,
-    secondary: ScratchMarks,
+    pending: Vec<u32>,
 }
 
 impl Clone for StateScratch {
@@ -120,13 +106,6 @@ pub struct Applied {
 impl Applied {
     pub fn is_empty(&self) -> bool {
         self.base.is_empty()
-    }
-
-    fn base_slot(&self, id: u32, now: Option<u32>) -> Option<u32> {
-        match self.base.binary_search_by_key(&id, |&(changed, _)| changed) {
-            Ok(at) => self.base[at].1,
-            Err(_) => now,
-        }
     }
 }
 
@@ -481,14 +460,17 @@ impl<'a> State<'a> {
 
     fn region(&mut self, applied: &Applied) -> Vec<u32> {
         let graph = self.graph;
-        let StateScratch { primary, secondary } = &mut self.scratch;
+        let StateScratch { primary, pending } = &mut self.scratch;
         primary.reset(graph.len());
-        let mut pending = applied.seeds.clone();
+        pending.clear();
+        pending.extend_from_slice(&applied.seeds);
+        let mut out = Vec::new();
         while let Some(at) = pending.pop() {
             if !primary.insert(at) {
                 continue;
             }
             if let Some(slot) = self.held.get(at) {
+                out.push(at);
                 pending.extend_from_slice(graph.targets(slot));
             }
             pending.extend(graph.referrers(at).iter().filter_map(|&slot| {
@@ -496,37 +478,40 @@ impl<'a> State<'a> {
                 (self.held.get(own) == Some(slot)).then_some(own)
             }));
         }
-        let mut seen = Vec::new();
-        primary.collect_sorted(&mut seen);
-        secondary.reset(graph.len());
-        for id in seen {
-            if self.held.get(id).is_some() {
-                secondary.insert(id);
-            }
-        }
         for &(id, slot) in &applied.base {
-            if slot.is_some() {
-                secondary.insert(id);
+            if slot.is_some() && self.held.get(id).is_none() {
+                out.push(id);
             }
         }
-        let mut out = Vec::new();
-        secondary.collect_sorted(&mut out);
+        out.sort_unstable();
+        out.dedup();
         out
     }
 
     pub fn region_records(&mut self, applied: &Applied) -> RegionRecords<'a> {
         let graph = self.graph;
         let region = self.region(applied);
-        let base = region
-            .iter()
-            .filter_map(|&id| applied.base_slot(id, self.slot(id)))
-            .map(|slot| graph.located(slot))
-            .collect();
-        let state = region
-            .iter()
-            .filter_map(|&id| self.slot(id))
-            .map(|slot| graph.located(slot))
-            .collect();
+        let mut base = Vec::with_capacity(region.len());
+        let mut state = Vec::with_capacity(region.len());
+        let mut base_cursor = 0_usize;
+        for id in region {
+            let now = self.slot(id);
+            while base_cursor < applied.base.len() && applied.base[base_cursor].0 < id {
+                base_cursor += 1;
+            }
+            let base_slot = if base_cursor < applied.base.len() && applied.base[base_cursor].0 == id
+            {
+                applied.base[base_cursor].1
+            } else {
+                now
+            };
+            if let Some(slot) = base_slot {
+                base.push(graph.located(slot));
+            }
+            if let Some(slot) = now {
+                state.push(graph.located(slot));
+            }
+        }
         RegionRecords { base, state }
     }
 

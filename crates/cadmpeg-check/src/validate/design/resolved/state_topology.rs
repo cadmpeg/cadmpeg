@@ -53,7 +53,7 @@ impl Compared {
         let check =
             |topology| nested::check_with_schedule(ctx, document, topology, None, rules, schedule);
         let found = check(now)?;
-        let inherited = if found.is_empty() {
+        let inherited = if found.is_empty() || has_work_limit(&found) {
             Vec::new()
         } else {
             check(base())?
@@ -62,10 +62,7 @@ impl Compared {
     }
 
     fn limited(&self) -> bool {
-        self.inherited.iter().chain(&self.found).any(|finding| {
-            finding.rule
-                == cadmpeg_ir::rule_name!("eval.model-carrier-evaluations-reached-local-work")
-        })
+        has_work_limit(&self.inherited) || has_work_limit(&self.found)
     }
 
     fn report(self, holder: &str, findings: &mut Vec<Finding>) {
@@ -77,6 +74,12 @@ impl Compared {
                 .map(|finding| nested_finding(finding, Check::Design, holder, "resolved state")),
         );
     }
+}
+
+fn has_work_limit(findings: &[Finding]) -> bool {
+    findings.iter().any(|finding| {
+        finding.rule == cadmpeg_ir::rule_name!("eval.model-carrier-evaluations-reached-local-work")
+    })
 }
 
 struct Job<'a> {
@@ -208,6 +211,7 @@ struct WorkerQueue<'q, 'a> {
 pub(super) struct Checks<'s, 'c, 'd, 'a> {
     rules: &'s StateRules<'c, 'd>,
     queue: Option<WorkerQueue<'s, 'a>>,
+    only: Option<&'s HashSet<usize>>,
     sent: usize,
     found: &'s mut [Vec<Finding>],
 }
@@ -222,6 +226,22 @@ impl<'a> Checks<'_, '_, '_, 'a> {
         caches: bool,
     ) -> Result<(), CodecError> {
         if applied.is_empty() {
+            return Ok(());
+        }
+        if let Some(only) = self.only {
+            if !only.contains(&at) {
+                return Ok(());
+            }
+            let (base, now) = state.whole_topologies(applied);
+            let compared = Compared::of(
+                self.rules.ctx,
+                self.rules.document,
+                || base,
+                now,
+                caches,
+                None,
+            )?;
+            compared.report(holder, &mut self.found[at]);
             return Ok(());
         }
         let rules = self.rules;
@@ -275,16 +295,28 @@ impl<'c, 'd> StateRules<'c, 'd> {
         mut walk: impl FnMut(&mut Checks<'_, 'c, 'd, 'a>) -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
         // resource-cap: MAX_WORKERS = N
-        const MAX_WORKERS: usize = 4;
+        const MAX_WORKERS: usize = 12;
         let workers = workers.min(MAX_WORKERS).min(found.len());
         if workers >= 2 {
-            if let Some(walked) = self.on_workers(workers, found, &mut walk) {
-                return Ok(walked);
+            match self.on_workers(workers, found, &mut walk) {
+                WorkerOutcome::Done(walked) => return Ok(walked),
+                WorkerOutcome::Partial(_walked, failed) => {
+                    let mut checks = Checks {
+                        rules: self,
+                        queue: None,
+                        only: Some(&failed),
+                        sent: 0,
+                        found,
+                    };
+                    return walk(&mut checks);
+                }
+                WorkerOutcome::Fallback => {}
             }
         }
         let mut checks = Checks {
             rules: self,
             queue: None,
+            only: None,
             sent: 0,
             found,
         };
@@ -296,7 +328,7 @@ impl<'c, 'd> StateRules<'c, 'd> {
         workers: usize,
         found: &mut [Vec<Finding>],
         walk: &mut impl FnMut(&mut Checks<'_, 'c, 'd, 'a>) -> Result<T, CodecError>,
-    ) -> Option<T> {
+    ) -> WorkerOutcome<T> {
         let checkpoint = self.ctx.checkpoint();
         let document = self.document;
         let shared = SharedQueue::new(workers);
@@ -328,6 +360,7 @@ impl<'c, 'd> StateRules<'c, 'd> {
                         checkpoint: &checkpoint,
                         inline_done: Vec::new(),
                     }),
+                    only: None,
                     sent: 0,
                     found: &mut [],
                 };
@@ -346,24 +379,41 @@ impl<'c, 'd> StateRules<'c, 'd> {
             drain();
             walked
         });
-        let walked = walked.ok()?;
+        let Ok(walked) = walked else {
+            return WorkerOutcome::Fallback;
+        };
         let mut done = all_done
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        if done.iter().any(|done| done.findings.is_none()) {
-            return None;
-        }
         done.sort_by_key(|done| done.sent);
-        if !done.iter().all(|done| self.ctx.accept_trace(&done.trace)) {
-            return None;
+        if !done
+            .iter()
+            .filter(|done| done.findings.is_some())
+            .all(|done| self.ctx.accept_trace(&done.trace))
+        {
+            return WorkerOutcome::Fallback;
         }
+        let mut failed = HashSet::new();
         for done in done {
-            if let Some(mut reported) = done.findings {
-                found[done.at].append(&mut reported);
+            match done.findings {
+                Some(mut reported) => found[done.at].append(&mut reported),
+                None => {
+                    failed.insert(done.at);
+                }
             }
         }
-        Some(walked)
+        if failed.is_empty() {
+            WorkerOutcome::Done(walked)
+        } else {
+            WorkerOutcome::Partial(walked, failed)
+        }
     }
+}
+
+enum WorkerOutcome<T> {
+    Done(T),
+    Partial(T, HashSet<usize>),
+    Fallback,
 }
 
 #[cfg(test)]
