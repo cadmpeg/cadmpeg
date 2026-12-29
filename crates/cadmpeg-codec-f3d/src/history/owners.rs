@@ -225,7 +225,6 @@ pub(crate) fn attach(
         .collect();
     let listed = sketch_owners::read(
         scan,
-        scan,
         native,
         sketches,
         &sketch_owners::Components {

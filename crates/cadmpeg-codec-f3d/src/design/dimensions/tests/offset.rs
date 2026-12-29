@@ -331,7 +331,7 @@ fn counted_offset_accepts_concentric_full_circles() {
 }
 
 #[test]
-fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs() {
+fn spatial_counted_offset_projects_matching_curve_pairs() {
     let stream = "f3d:synthetic";
     let sketch_id = SpatialSketchId::mint("synthetic:test:spatial-sketch#offset").unwrap();
     let entity = |record_index, geometry| {
@@ -344,39 +344,13 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         .with_native_ref(Some(format!("{stream}:sketch-curve#{record_index}")))
     };
     let sources = [
-        SpatialSketchGeometry::line(Point3::new(-20.0, 5.0, 8.0), Point3::new(-15.0, 5.0, 8.0))
-            .unwrap(),
-        SpatialSketchGeometry::arc(
-            Point3::new(30.0, -12.0, 9.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Length::new(2.0).unwrap(),
-            [
-                Angle::new(0.0).unwrap(),
-                Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-            ],
-        )
-        .unwrap(),
-        SpatialSketchGeometry::circle(
-            Point3::new(50.0, 40.0, -7.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Length::new(4.0).unwrap(),
-        )
-        .unwrap(),
-        SpatialSketchGeometry::nurbs(
-            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![Point3::new(70.0, -5.0, 3.0), Point3::new(74.0, -2.0, 6.0)],
-                None,
-                false,
-            )
-            .unwrap(),
-        )
-        .unwrap(),
+        (Point3::new(0.0, -3.0, 0.0), Point3::new(10.0, -3.0, 0.0)),
+        (Point3::new(13.0, 0.0, 0.0), Point3::new(13.0, 10.0, 0.0)),
+        (Point3::new(10.0, 13.0, 0.0), Point3::new(0.0, 13.0, 0.0)),
+        (Point3::new(-3.0, 10.0, 0.0), Point3::new(-3.0, 0.0, 0.0)),
     ]
     .into_iter()
+    .map(|(start, end)| SpatialSketchGeometry::line(start, end).unwrap())
     .enumerate()
     .map(|(index, geometry)| {
         entity(
@@ -492,6 +466,7 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .expect("counted spatial offset");
     assert!(matches!(
@@ -515,7 +490,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         (&parameter, 3.0, -3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
-        &by_record
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
     assert!(spatial_counted_offset_dimension_definition(
@@ -523,7 +499,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         (&parameter, 3.0, -2.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
-        &by_record
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
     let outside_source = entity(
@@ -541,7 +518,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         (&parameter, 3.0, -3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
-        &by_record
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
     let mut wrong_operand_kind = operands.clone();
@@ -551,7 +529,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         (&parameter, 3.0, -3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
-        &by_record
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
     let mut ambiguous_sketch = sketch.clone();
@@ -561,7 +540,8 @@ fn spatial_counted_offset_projects_source_and_result_sets_without_metric_pairs()
         (&parameter, 3.0, -3.0),
         &sketch_id,
         std::slice::from_ref(&ambiguous_sketch),
-        &by_record
+        &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
 }
@@ -964,6 +944,7 @@ fn spatial_counted_offset_accepts_single_curve_pair() {
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_some());
 }
@@ -1070,6 +1051,7 @@ fn spatial_counted_offset_rejects_mismatched_curve_pair() {
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
+        TEST_LINEAR_TOLERANCE,
     )
     .is_none());
 }

@@ -20,7 +20,7 @@ use std::collections::{BTreeSet, HashSet};
 
 pub(crate) mod group_edges;
 pub(crate) mod shared_edge;
-mod surface_patch;
+pub(crate) mod surface_patch;
 use group_edges::GroupEdges;
 use shared_edge::common_edges;
 use surface_patch::{surface_patch_grouped_recipe_edges, SurfacePatchRecipeEdges};
@@ -276,14 +276,10 @@ fn name_unsettled_members(
     };
     let assigned = unique_edge_group_assignment(&members)
         .is_some_and(|edges| edges.as_slice() == slots.as_slice());
-    let stream = native_stream(&group.id);
     let identities = |record_index: u32| {
-        identity_operands.iter().filter(move |identity| {
-            native_stream(&identity.id) == stream
-                && identity.scope_record_index == group.scope_record_index
-                && identity.group_record_index == group.record_index
-                && identity.record_index() == record_index
-        })
+        identity_operands
+            .at(group, record_index)
+            .filter(move |identity| identity.group_record_index == group.record_index)
     };
     if !assigned {
         let own = members
@@ -377,7 +373,11 @@ fn treatment_group(
         treatment_group_with_corners(group, input, (&mut assumptions, shared_transition));
     let complete = selection.complete().is_some();
     selection = mark_side_neighbor_selection(group, input.operands, selection, losses);
-    if complete && (assumptions.deleted_set || assumptions.first_side_pair) {
+    if complete
+        && (assumptions.deleted_set
+            || assumptions.first_side_pair
+            || assumptions.leftover_partition)
+    {
         selection = selection.assumed();
     }
     if complete && assumptions.deleted_set {
@@ -388,6 +388,12 @@ fn treatment_group(
     }
     if complete && assumptions.first_side_pair {
         losses.push(first_side_pair_note(group));
+    }
+    if complete && assumptions.leftover_partition {
+        losses.push(crate::loss::F3dLossCode::HistoricalEdgeSelectionLeftoverAssumed.note(format!(
+            "Group {} is read with the assumption that it takes the transition edges that the other groups of its scope do not take.",
+            group.id
+        )));
     }
     selection
 }
@@ -559,6 +565,7 @@ fn treatment_group_with_corners(
 struct EdgeGroupAssumptions {
     deleted_set: bool,
     first_side_pair: bool,
+    leftover_partition: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -972,6 +979,7 @@ fn edge_group_with_transition_chain(
         }
         if slots.is_none() {
             slots = scope_partition_edge_group_candidates(group, groups, operands, members);
+            assumptions.leftover_partition = slots.is_some();
         }
         slots
     };
@@ -2150,42 +2158,15 @@ pub(crate) fn member_edge_readings(operand: &DesignEdgeOperand) -> Vec<Vec<i64>>
 }
 
 fn primary_side_peeled_edges(operands: &[&DesignEdgeOperand]) -> Option<Vec<Option<i64>>> {
-    let mut work = primary_side_changed_group_candidate_sets(operands)?;
-    let mut used = HashSet::new();
-    for set in &work {
-        if let [edge] = set.as_slice() {
-            if !used.insert(*edge) {
-                return None;
-            }
-        }
-    }
-    loop {
-        let mut changed = false;
-        for set in &mut work {
-            if set.len() <= 1 {
-                continue;
-            }
-            let before = set.len();
-            set.retain(|edge| !used.contains(edge));
-            if set.is_empty() {
-                return None;
-            }
-            if set.len() < before {
-                changed = true;
-                if let [edge] = set.as_slice() {
-                    if !used.insert(*edge) {
-                        return None;
-                    }
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    let settled = work
+    let work = primary_side_changed_group_candidate_sets(operands)?;
+    let matching = distinct_edges(&work)?;
+    let settled = matching
+        .possible(|member| work[member].iter().copied())
         .into_iter()
-        .map(|set| (set.len() == 1).then(|| set[0]))
+        .map(|edges| match edges.as_slice() {
+            [edge] => Some(*edge),
+            _ => None,
+        })
         .collect::<Vec<_>>();
     let newly_settled = operands
         .iter()
@@ -2256,34 +2237,26 @@ fn scope_partition_edge_group_candidates<'a>(
     for group in groups.iter().filter(|group| {
         native_stream(&group.id) == Some(stream)
             && group.scope_record_index == target.scope_record_index
-            && group.lost_edge_references.is_empty()
-            && !(if group.id == target.id {
-                target_members
-            } else {
-                group.members()
-            })
-            .is_empty()
     }) {
+        if !group.lost_edge_references.is_empty() {
+            return None;
+        }
         let group_members = if group.id == target.id {
             target_members
         } else {
             group.members()
         };
+        if group_members.is_empty() {
+            return None;
+        }
         let mut members = Vec::new();
-        let mut complete = true;
         for member in group_members.iter().map(|member| &member.value) {
-            let Some(operand) = operands.sole(group, *member) else {
-                complete = false;
-                break;
-            };
+            let operand = operands.sole(group, *member)?;
             members.push(EdgeGroupMember {
                 identity: operand.record_index(),
                 resolved_edge: resolved_edge_operand(operand),
                 deleted_boundary_edges: &operand.deleted_boundary_edge_slots,
             });
-        }
-        if !complete {
-            continue;
         }
         if group.id == target.id {
             target_ordinal = Some(scope_groups.len());
@@ -2742,16 +2715,9 @@ fn primary_side_changed_reference_candidates(operand: &DesignEdgeOperand) -> Opt
 
 fn primary_side_changed_reference_evidence(operand: &DesignEdgeOperand) -> Option<Vec<i64>> {
     let ordinals = primary_side_reference_ordinals(operand)?;
-    let [first_ordinal, second_ordinal] = ordinals.as_slice() else {
-        return None;
-    };
-    let mut shared = common_edges(
-        [first_ordinal, second_ordinal].map(|ordinal| changed_reference_edges(operand, *ordinal)),
-    )?;
-    if !operand.transition_deleted_edge_slots.is_empty() {
-        shared.retain(|edge| operand.transition_deleted_edge_slots.contains(edge));
-    }
-    (!shared.is_empty()).then_some(shared)
+    (ordinals.len() == 2)
+        .then(|| primary_side_changed_reference_pair_evidence(operand))
+        .flatten()
 }
 
 fn changed_reference_edges(operand: &DesignEdgeOperand, ordinal: usize) -> Option<&[i64]> {

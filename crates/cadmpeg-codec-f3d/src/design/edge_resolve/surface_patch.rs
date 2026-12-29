@@ -50,14 +50,16 @@ fn member_edge(
 ) -> Option<EdgeId> {
     if let Some(structure) = &operand.surface_patch_recipe_structure {
         let [first, second] = &structure.clauses;
-        let edge_ordinal = common_reference(
+        let edge_ordinal = usize::try_from(common_reference(
             &first.edge_reference_ordinals,
             &second.edge_reference_ordinals,
-        )?;
-        let face_ordinal = common_reference(
+        )?)
+        .ok()?;
+        let face_ordinal = usize::try_from(common_reference(
             &first.face_reference_ordinals,
             &second.face_reference_ordinals,
-        )?;
+        )?)
+        .ok()?;
         let lanes =
             cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references);
         let edge_lane = lanes.get(edge_ordinal)?;
@@ -100,13 +102,10 @@ fn member_edge(
     Some((*edge).clone())
 }
 
-fn common_reference(left: &[u32], right: &[u32]) -> Option<usize> {
+pub(crate) fn common_reference(left: &[u32], right: &[u32]) -> Option<u32> {
     let mut common = left.iter().copied().collect::<FastSet<_>>();
     common.retain(|ordinal| right.contains(ordinal));
-    if common.len() != 1 {
-        return None;
-    }
-    usize::try_from(common.into_iter().next()?).ok()
+    (common.len() == 1).then(|| common.into_iter().next())?
 }
 
 fn support_edges(

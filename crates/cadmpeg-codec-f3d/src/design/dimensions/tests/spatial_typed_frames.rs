@@ -565,3 +565,56 @@ fn a_spatial_typed_frame_yields_to_the_planar_relations_that_it_cannot_replace()
         assert!(read.stated_frames.is_empty());
     }
 }
+
+#[test]
+fn spatial_fallback_preserves_frame_driven_state() {
+    let mut spatial = Spatial::new("Linear Dimension-2", &[]);
+    spatial.parameter = spatial
+        .parameter
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    spatial = spatial.with_line(50, [[0.0, 0.0, 0.0], [25.0, 0.0, 0.0]]);
+    let mut bytes = vec![0; 129];
+    bytes[97..105].copy_from_slice(&1.0_f64.to_le_bytes());
+    bytes.push(1);
+    bytes.extend([0; 16]);
+    bytes.extend([1, 0]);
+    let mut driven = frame_of(FIRST, &[50], bytes);
+    driven.owner_reference = SKETCH_ENTITY;
+    let placement = placement();
+    let sketch = SpatialSketch {
+        id: neutral_spatial_sketch_id(&placement),
+        name: None,
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: Some(placement.id.clone()),
+    };
+    let read = crate::design::dimensions::project_spatial_dimension_constraints(
+        &DimensionConstraintInputs {
+            placements: std::slice::from_ref(&placement),
+            parameters: std::slice::from_ref(&spatial.parameter),
+            owners: &[owner(1.0)],
+            pairs: &[],
+            groups: &[],
+            annotation_frames: &[driven],
+            null_pairs: &[],
+            companions: &[companion().bound(DesignCompanionPayload::new(58, 200, Vec::new()))],
+            recipe_records: &[],
+            points: &spatial.points,
+            curves: &spatial.curves,
+            entities: &[],
+        },
+        &[sketch],
+        &spatial.entities,
+        EPS_DIMENSION_PROJECTION_LINEAR,
+    );
+    let [constraint] = read.constraints.as_slice() else {
+        panic!("one constraint: {:#?}", read.constraints);
+    };
+    assert_eq!(constraint.driving, Some(false));
+}

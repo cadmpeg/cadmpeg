@@ -20,6 +20,7 @@ pub(crate) struct ScopeOrder<'a> {
     pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
     pub(crate) items: HashMap<(&'a str, u64), u64>,
     pub(crate) leaders: HashMap<(&'a str, u32), u32>,
+    pub(crate) unread_streams: Vec<(&'a str, String)>,
 }
 
 impl ScopeOrder<'_> {

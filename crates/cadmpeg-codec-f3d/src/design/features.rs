@@ -46,14 +46,18 @@ pub(crate) fn ordinals<'a>(
         }
     }
     let mut order = ScopeOrder::default();
-    for stream in streams.into_values() {
-        if let Ok(found) = authored_scope_ordinals_for_stream(&stream, timelines) {
-            order.positions.extend(found.positions);
-            order.datum_envelopes.extend(found.datum_envelopes);
-            order.leaders.extend(found.leaders);
-            order.items.extend(found.items);
+    for (stream_name, stream) in streams {
+        match authored_scope_ordinals_for_stream(&stream, timelines) {
+            Ok(found) => {
+                order.positions.extend(found.positions);
+                order.datum_envelopes.extend(found.datum_envelopes);
+                order.leaders.extend(found.leaders);
+                order.items.extend(found.items);
+            }
+            Err(error) => order.unread_streams.push((stream_name, error.to_string())),
         }
     }
+    order.unread_streams.sort_unstable();
     order
 }
 
@@ -63,6 +67,14 @@ pub(crate) fn read<'a>(
     placements: &[DesignSketchPlacement],
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature<'a>> {
+    for (stream, reason) in &ordinals.unread_streams {
+        let note = F3dLossCode::FeatureOrderUnread.note(format!(
+            "Feature order in {stream} could not be read; its features are omitted: {reason}"
+        ));
+        if !losses.contains(&note) {
+            losses.push(note);
+        }
+    }
     let leaders = leaders(scopes, ordinals);
     scopes
         .iter()

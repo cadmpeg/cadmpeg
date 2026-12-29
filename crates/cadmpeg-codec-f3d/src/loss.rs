@@ -371,6 +371,7 @@ pub(crate) enum F3dLossCode {
     FeatureTimelineOwnerCompeting,
     FeatureTimelineNullSlotAssumed,
     FeatureTimelineOwnerUnpaired,
+    FeatureOrderUnread,
     FeaturePatternFeatureSeedSubstituted,
     /// The axis selection of a Revolve identifies no line, or an entity that does
     /// not state the stored line, so the axis is the line that the selection stores.
@@ -1443,6 +1444,7 @@ impl F3dLossCode {
             Self::FeatureTimelineOwnerCompeting => "feature.timeline-owner-competing",
             Self::FeatureTimelineNullSlotAssumed => "feature.timeline-null-slot-assumed",
             Self::FeatureTimelineOwnerUnpaired => "feature.timeline-owner-unpaired",
+            Self::FeatureOrderUnread => "feature.order-unread",
             Self::FeaturePatternFeatureSeedSubstituted => {
                 "feature.pattern-feature-seed-substituted"
             }
@@ -2660,6 +2662,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerCompeting
             | Self::FeatureTimelineNullSlotAssumed
             | Self::FeatureTimelineOwnerUnpaired
+            | Self::FeatureOrderUnread
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
@@ -3456,6 +3459,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerCompeting
             | Self::FeatureTimelineNullSlotAssumed
             | Self::FeatureTimelineOwnerUnpaired
+            | Self::FeatureOrderUnread
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed

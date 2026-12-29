@@ -77,7 +77,8 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
         SketchConstraintKind::Concentric,
         SketchConstraintKind::Symmetry,
     ] {
-        let definition = exact_atomic_constraint(kind, &[&first, &axis_entity, &second]).unwrap();
+        let definition =
+            exact_atomic_constraint(kind, &[&first, &axis_entity, &second], 0.0).unwrap();
         assert!(matches!(
             definition,
             SketchConstraintDefinition::Symmetric {
@@ -96,7 +97,8 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
     );
     assert!(exact_atomic_constraint(
         SketchConstraintKind::Concentric,
-        &[&first, &off_axis, &second]
+        &[&first, &off_axis, &second],
+        0.0
     )
     .is_none());
     let on_axis = sketch_entity(
@@ -107,7 +109,7 @@ fn three_member_symmetry_states_project_unique_reflection_axis() {
         SketchConstraintKind::Concentric,
         SketchConstraintKind::Symmetry,
     ] {
-        assert!(exact_atomic_constraint(kind, &[&on_axis, &axis_entity, &on_axis]).is_none());
+        assert!(exact_atomic_constraint(kind, &[&on_axis, &axis_entity, &on_axis], 0.0).is_none());
     }
 }
 
@@ -255,7 +257,9 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
     })
     .unwrap()
     .is_none());
-    assert!(exact_atomic_constraint(SketchConstraintKind::Coincident, &[&line, &line]).is_none());
+    assert!(
+        exact_atomic_constraint(SketchConstraintKind::Coincident, &[&line, &line], 0.0).is_none()
+    );
 }
 
 #[test]
@@ -1537,10 +1541,12 @@ fn parallel_group_binds_one_common_axis_angle() {
         ("Linear Dimension-2", false),
         ("Angular Dimension-2a", false),
     ] {
+        let candidate = dimension(source_kind);
         assert_eq!(
             crate::design::dimensions::parallel_group_axis_angle_definition(
                 &[&first, &second],
-                &dimension(source_kind),
+                &candidate,
+                candidate.evaluated_value().get(),
                 &parameter_id
             )
             .is_some(),
@@ -1550,7 +1556,12 @@ fn parallel_group_binds_one_common_axis_angle() {
     }
 
     assert!(matches!(
-        crate::design::dimensions::parallel_group_axis_angle_definition(&[&first, &second], &parameter, &parameter_id),
+        crate::design::dimensions::parallel_group_axis_angle_definition(
+            &[&first, &second],
+            &parameter,
+            parameter.evaluated_value().get(),
+            &parameter_id
+        ),
         Some(SketchConstraintDefinition::AngleToAxis {
             entity,
             axis: SketchAxis::Horizontal,
@@ -1561,6 +1572,7 @@ fn parallel_group_binds_one_common_axis_angle() {
         crate::design::dimensions::parallel_group_axis_angle_definition(
             &[&first, &mismatch],
             &parameter,
+            parameter.evaluated_value().get(),
             &parameter_id
         )
         .is_none()
@@ -1569,6 +1581,7 @@ fn parallel_group_binds_one_common_axis_angle() {
         crate::design::dimensions::parallel_group_axis_angle_definition(
             &[&first, &crossed],
             &parameter,
+            parameter.evaluated_value().get(),
             &parameter_id
         )
         .is_none()
@@ -1602,7 +1615,7 @@ fn atomic_midpoint_and_symmetry_respect_document_linear_tolerance() {
         SketchGeometry::point(Point2::new(5.000_01, 0.0)).unwrap(),
     );
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Midpoint, &[&line, &point]),
+        exact_atomic_constraint(SketchConstraintKind::Midpoint, &[&line, &point], 1.0e-4),
         Some(SketchConstraintDefinition::Midpoint { .. })
     ));
 
@@ -1619,7 +1632,11 @@ fn atomic_midpoint_and_symmetry_respect_document_linear_tolerance() {
         SketchGeometry::point(Point2::new(2.000_01, 3.0)).unwrap(),
     );
     assert!(matches!(
-        exact_atomic_constraint(SketchConstraintKind::Symmetry, &[&left, &axis, &right]),
+        exact_atomic_constraint(
+            SketchConstraintKind::Symmetry,
+            &[&left, &axis, &right],
+            1.0e-4
+        ),
         Some(SketchConstraintDefinition::Symmetric { .. })
     ));
 }

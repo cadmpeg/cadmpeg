@@ -1167,6 +1167,7 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
         &circles,
         &sketch,
         &parameter,
+        parameter.evaluated_value().get(),
         &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
             .expect("identity grammar"),
         0.0,
@@ -1207,6 +1208,7 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
             &circles,
             &sketch,
             &parameter,
+            parameter.evaluated_value().get(),
             &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
                 .expect("identity grammar"),
             0.0

@@ -388,6 +388,58 @@ fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record(
 }
 
 #[test]
+fn driven_owner_scoped_dimension_uses_measured_frame_value() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        entities,
+        points,
+        ..
+    } = exact_pair();
+    let stale = parameter
+        .clone()
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let line = SketchEntity::new(
+        cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap(),
+        entities[0].sketch.clone(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(4.0, 0.0)).unwrap(),
+    );
+    let projected = crate::design::dimensions::project_dimension_constraints(
+        &crate::design::dimensions::DimensionConstraintInputs {
+            placements: std::slice::from_ref(&placement),
+            parameters: std::slice::from_ref(&stale),
+            owners: std::slice::from_ref(&owner),
+            pairs: &[],
+            groups: &[],
+            annotation_frames: &[annotation_of(stream, measured(1, 0.4))],
+            null_pairs: &[],
+            companions: std::slice::from_ref(&companion),
+            recipe_records: &[],
+            points: &points,
+            curves: &[],
+            entities: &[line],
+        },
+        &[],
+        &[],
+        EPS_DIMENSION_PROJECTION_LINEAR,
+    )
+    .0;
+    assert!(projected.iter().any(|constraint| matches!(
+        constraint.definition,
+        crate::design::sketches::SketchConstraintDefinition::DistanceLoci { .. }
+    )));
+}
+
+#[test]
 fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
     let ExactPair {
         stream,

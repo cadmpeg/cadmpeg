@@ -278,17 +278,42 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
             normal = normal + a.cross(b);
         }
         let normal_length = normal.norm();
+        let max_distance = points[1..]
+            .iter()
+            .map(|point| point.vector_from(origin).norm())
+            .fold(0.0_f64, f64::max);
         let u = edges[uses[0].curve].1[1].vector_from(origin);
         let u_length = u.norm();
-        if normal_length <= tolerance || u_length <= tolerance {
+        if max_distance <= tolerance
+            || normal_length <= tolerance * max_distance
+            || u_length <= tolerance
+        {
             continue;
         }
         normal = normal.scale(1.0 / normal_length);
         let u_axis = u.scale(1.0 / u_length);
-        if points
-            .iter()
-            .any(|point| point.vector_from(origin).dot(normal).abs() > tolerance)
-        {
+        const EPS_PROFILE_NORMAL_PARALLEL: f64 = 1.0e-9;
+        let on_plane = |point: Point3| point.vector_from(origin).dot(normal).abs() <= tolerance;
+        let curve_planar = uses.iter().all(|link| match &edges[link.curve].0.geometry {
+            SpatialSketchGeometry::Line { .. } => true,
+            SpatialSketchGeometry::Circle {
+                center, normal: n, ..
+            }
+            | SpatialSketchGeometry::Arc {
+                center, normal: n, ..
+            }
+            | SpatialSketchGeometry::Ellipse {
+                center, normal: n, ..
+            } => {
+                on_plane(center.get())
+                    && n.as_raw().cross(normal).norm() <= EPS_PROFILE_NORMAL_PARALLEL
+            }
+            SpatialSketchGeometry::Nurbs { curve } => {
+                curve.poles().into_iter().all(|pole| on_plane(pole.get()))
+            }
+            _ => false,
+        });
+        if !curve_planar || points.iter().copied().any(|point| !on_plane(point)) {
             continue;
         }
         let boundary = uses

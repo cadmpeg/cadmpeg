@@ -64,10 +64,16 @@ pub(super) fn angle_matches(
     expected: f64,
     linear_tolerance: f64,
 ) -> bool {
+    use std::f64::consts::{PI, TAU};
+
     let angle = first.angle(second);
-    let supplement = std::f64::consts::PI - angle;
     let tolerance = angle_tolerance(first, second, expected, linear_tolerance);
-    (angle - expected).abs() <= tolerance || (supplement - expected).abs() <= tolerance
+    [angle, PI - angle, PI + angle, TAU - angle]
+        .into_iter()
+        .any(|sector| {
+            let difference = (expected - sector).rem_euclid(TAU);
+            difference.min(TAU - difference) <= tolerance
+        })
 }
 
 /// The largest difference of the angle of two solved lines from `expected`
@@ -90,22 +96,64 @@ pub(super) fn angle_tolerance(
     (EPS_EQUAL_ANGLE * (1.0 + expected.abs())).max(of_ends)
 }
 
-pub(super) fn lines<T>(shapes: impl Iterator<Item = (T, Shape)>) -> Vec<(T, Straight)> {
-    shapes
-        .filter_map(|(item, shape)| match shape {
-            Shape::Line(line) => Some((item, line)),
-            _ => None,
-        })
-        .collect()
+pub(super) struct SketchShapes<T> {
+    pub(super) points: Vec<(T, Vector3)>,
+    pub(super) lines: Vec<(T, Straight)>,
 }
 
-pub(super) fn points<T>(shapes: impl Iterator<Item = (T, Shape)>) -> Vec<(T, Vector3)> {
-    shapes
-        .filter_map(|(item, shape)| match shape {
-            Shape::Point(point) => Some((item, point)),
-            _ => None,
+impl<T: Copy> SketchShapes<T> {
+    pub(super) fn from_shapes(shapes: impl Iterator<Item = (T, Shape)>) -> Self {
+        let mut points = Vec::new();
+        let mut lines = Vec::new();
+        for (item, shape) in shapes {
+            match shape {
+                Shape::Point(point) => points.push((item, point)),
+                Shape::Line(line) => lines.push((item, line)),
+                _ => {}
+            }
+        }
+        Self { points, lines }
+    }
+
+    pub(super) fn lines_of_length(&self, expected: f64, linear_tolerance: f64) -> Vec<T> {
+        lines_of_length(&self.lines, |measured| {
+            linear_measurement_matches(measured, expected, linear_tolerance)
         })
-        .collect()
+    }
+
+    pub(super) fn only_parallel_lines(
+        &self,
+        expected: f64,
+        linear_tolerance: f64,
+    ) -> Option<[T; 2]> {
+        only_line_pair(&self.lines, |first, second| {
+            separated_by(
+                Shape::Line(first),
+                Shape::Line(second),
+                expected,
+                linear_tolerance,
+            )
+        })
+    }
+
+    pub(super) fn only_line_carrier_pair(
+        &self,
+        expected: f64,
+        linear_tolerance: f64,
+    ) -> Option<[Vec<T>; 2]> {
+        only_line_carrier_pair(&self.lines, linear_tolerance, |measured| {
+            linear_measurement_matches(measured, expected, linear_tolerance)
+        })
+    }
+
+    pub(super) fn only_point_and_line(&self, expected: f64, linear_tolerance: f64) -> Option<[T; 2]>
+    where
+        T: PartialEq,
+    {
+        only_point_and_line(&self.points, &self.lines, linear_tolerance, |measured| {
+            linear_measurement_matches(measured, expected, linear_tolerance)
+        })
+    }
 }
 
 pub(super) fn unordered_pairs<T: Copy>(
