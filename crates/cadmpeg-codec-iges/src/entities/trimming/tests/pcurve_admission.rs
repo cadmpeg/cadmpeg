@@ -222,3 +222,93 @@ fn decode_rejects_swapped_normalized_angle_pcurve_when_interior_disagrees() {
         result.report().losses
     );
 }
+
+#[test]
+fn pcurve_coincidence_refines_outside_curved_span_whose_interior_pole_overshoots() {
+    use super::super::super::geometry::DeclaredInterval;
+    use super::super::pcurve_excess_is_coincident;
+    use super::nurbs_pcurve;
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::CadIr;
+
+    let surface_id = SurfaceId::mint("iges:model:surface#D2").expect("surface id");
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 100.0, 0.0)],
+                        vec![Point3::new(100.0, 0.0, 0.0), Point3::new(100.0, 100.0, 0.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .expect("bilinear surface"),
+        )),
+    ));
+    let bounds = Some([
+        Some(DeclaredInterval::around(0.0, 0.0)),
+        Some(DeclaredInterval::around(1.0, 0.0)),
+        Some(DeclaredInterval::around(0.0, 0.0)),
+        Some(DeclaredInterval::around(1.0, 0.0)),
+    ]);
+    // Quadratic Bézier wholly past v = 1.0:
+    //   endpoints: v = 1.0 + 1e-7  (model excess 1e-5 mm < 1e-4 mm)
+    //   mid pole:  v = 1.0 + 1.5e-6 (model excess 1.5e-4 mm > 1e-4 mm)
+    //   true peak at t = 0.5: v = 1.0 + 0.5*(1e-7) + 0.5*(1.5e-6) = 1.0 + 8e-7 (8e-5 mm < 1e-4 mm)
+    let curved_outside = nurbs_pcurve(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.2, 1.0 + 1.0e-7),
+            Point2::new(0.5, 1.0 + 1.5e-6),
+            Point2::new(0.8, 1.0 + 1.0e-7),
+        ],
+    );
+    // Same shape with true peak at v = 1.0 + 1.2e-6 (1.2e-4 mm > 1e-4 mm): must reject.
+    let truly_outside = nurbs_pcurve(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.2, 1.0 + 1.0e-7),
+            Point2::new(0.5, 1.0 + 2.3e-6),
+            Point2::new(0.8, 1.0 + 1.0e-7),
+        ],
+    );
+    let index = ModelIndex::build(&ir);
+    crate::test_support::with_service_context(&[], |ctx| {
+        assert!(
+            pcurve_excess_is_coincident(
+                &index,
+                &surface_id,
+                (&curved_outside, [0.0, 1.0]),
+                (bounds, [false, false]),
+                1.0e-4,
+                ctx,
+            )
+            .expect("coincidence check"),
+            "curved outside span with sub-resolution true peak must be refined and admitted"
+        );
+        assert!(
+            !pcurve_excess_is_coincident(
+                &index,
+                &surface_id,
+                (&truly_outside, [0.0, 1.0]),
+                (bounds, [false, false]),
+                1.0e-4,
+                ctx,
+            )
+            .expect("coincidence check"),
+            "curved outside span with super-resolution true peak must still be rejected"
+        );
+    });
+}

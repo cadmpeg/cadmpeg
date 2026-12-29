@@ -663,6 +663,9 @@ pub struct DesignComponentOccurrence {
     pub current_pose: Option<crate::records::xref::XrefCurrentPose>,
     /// The definition-local pose retained from a direct operation table.
     pub operation_pose: Option<crate::records::xref::XrefOperationPose>,
+    /// Local component-path records that name this occurrence and its component
+    /// but have an unread pose.
+    pub unread_pose_records: Vec<u64>,
     /// The nonempty instance name the frame stores before its owner.
     instance_name: Option<String>,
     /// The source record that a fixed untyped frame references.
@@ -833,6 +836,7 @@ impl DesignComponentOccurrence {
             owner_type_guid: None,
             current_pose: None,
             operation_pose: None,
+            unread_pose_records: Vec::new(),
             instance_name: None,
             fixed_source_record_index: None,
         })
@@ -1391,6 +1395,8 @@ crate::wire_forms::wire_forms! {
         current_pose: Option<crate::records::xref::XrefCurrentPose> => Option<&'a crate::records::xref::XrefCurrentPose>,
         #[serde(default, deserialize_with = "deserialize_occurrence_operation_pose", skip_serializing_if = "Option::is_none")]
         operation_pose: Option<crate::records::xref::XrefOperationPose> => Option<&'a crate::records::xref::XrefOperationPose>,
+        #[serde(default, skip_serializing_if = "<[u64]>::is_empty")]
+        unread_pose_records: Vec<u64> => &'a [u64],
         #[serde(default, deserialize_with = "deserialize_occurrence_instance_name", skip_serializing_if = "Option::is_none")]
         instance_name: Option<String> => Option<&'a str>,
         /// Source record of a fixed untyped frame; an attributed frame states its
@@ -1535,6 +1541,7 @@ impl Serialize for DesignComponentOccurrence {
             role: self.typed_role(),
             current_pose: self.current_pose.as_ref(),
             operation_pose: self.operation_pose.as_ref(),
+            unread_pose_records: &self.unread_pose_records,
             instance_name: self.instance_name.as_deref(),
             source_record_index: self.fixed_source_record_index,
         }
@@ -1614,6 +1621,7 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
             record.owner_type_guid = value.owner_type_guid;
             record.current_pose = value.current_pose;
             record.operation_pose = value.operation_pose;
+            record.unread_pose_records = value.unread_pose_records;
             if let Some(name) = value.instance_name {
                 record = record.with_instance_name(name)?;
             }
@@ -1684,6 +1692,7 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
         }
         record.current_pose = value.current_pose;
         record.operation_pose = value.operation_pose;
+        record.unread_pose_records = value.unread_pose_records;
         Ok(record)
     }
 }
