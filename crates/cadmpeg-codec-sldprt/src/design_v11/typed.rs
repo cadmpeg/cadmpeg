@@ -1168,6 +1168,7 @@ mod tests {
             single_point: Vec::new(),
             not_applied: Vec::new(),
             unnamed_references: Vec::new(),
+            past_arcs: Vec::new(),
             unstated_dimensions: Vec::new(),
             ambiguous: vec![super::AmbiguousText {
                 curve: "C".to_owned(),
