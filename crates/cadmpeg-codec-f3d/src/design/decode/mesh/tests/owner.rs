@@ -69,7 +69,10 @@ fn named_collection_owner_keeps_its_frame() {
             expected.as_slice()
         );
         assert_eq!(decoded, *feature);
-        let losses: Vec<_> = super::super::mesh_owner_frame_losses(&features).collect();
+        let losses: Vec<_> = super::super::mesh_feature_losses(&features)
+            .into_iter()
+            .filter(|loss| loss.code.local_code() == "mesh.owner-bytes-uninterpreted")
+            .collect();
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code.local_code(),
