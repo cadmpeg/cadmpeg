@@ -120,7 +120,7 @@ fn material_texture_directory_entry_emits_no_loss() {
     };
     assert!(
         !crate::native::om::material_texture::is_material_texture_entry(
-            &container.entries.last().unwrap()
+            container.entries.last().unwrap()
         )
     );
     assert!(!crate::native::om::material_texture::is_material_texture_entry(&file_folder));

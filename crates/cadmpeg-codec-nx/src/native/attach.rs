@@ -515,6 +515,16 @@ fn attach_records(
             broken.stream_ordinal, broken.group_node_id
         )));
     }
+    if !model.om.part_attributes_assumptions.is_empty() {
+        losses.push(NxLossCode::PartAttributesSchemaAssumed.note(format!(
+            "{}: {}.",
+            PART_ATTRIBUTES_ENTRY,
+            model.om.part_attributes_assumptions.join("; ")
+        )));
+    }
+    for message in &model.om.part_attributes_skipped {
+        losses.push(Cause::Unreadable.note(message.clone()));
+    }
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
     let has_material_textures = scan
         .container
@@ -584,16 +594,6 @@ fn attach_records(
         unknowns,
         losses,
     )?;
-    if !model.om.part_attributes_assumptions.is_empty() {
-        losses.push(NxLossCode::PartAttributesSchemaAssumed.note(format!(
-            "{}: {}.",
-            PART_ATTRIBUTES_ENTRY,
-            model.om.part_attributes_assumptions.join("; ")
-        )));
-    }
-    for message in &model.om.part_attributes_skipped {
-        losses.push(Cause::Unreadable.note(message.clone()));
-    }
     attach_part_attributes(
         ir,
         model.om.part_attributes.iter().map(|attribute| {
