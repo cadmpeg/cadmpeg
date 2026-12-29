@@ -562,11 +562,12 @@ fn composite_arcs_edge_cases_guard_rescaled_apply_rate_and_keep_earlier_arcs() {
 fn a_swept_composite_with_states_scaled_by_two_matches_the_exact_circle() {
     use crate::geometry::analytic::CircleCurve;
     use crate::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use crate::geometry::surface_payloads::ExtrusionSurfaceConstruction;
     use crate::geometry::{
         CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition, Curve,
-        CurveGeometry, ProceduralSurface, ProceduralSurfaceDefinition, RecordBounds,
-        SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+        CurveGeometry, ProceduralSurface, RecordBounds, SolvedCurveGeometry, SolvedSurfaceGeometry,
+        SurfaceGeometry,
     };
     use crate::ids::{CurveId, ProceduralSurfaceId};
     use crate::scalar::IncreasingParameterInterval;
