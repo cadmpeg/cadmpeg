@@ -83,7 +83,11 @@ pub(super) fn check_resolved_states(
         return Ok(());
     }
     let large_graph = graph.record_count() >= 150_000;
-    let resolved_workers = if large_graph { workers.min(4) } else { workers };
+    let resolved_workers = if large_graph {
+        workers.min(12)
+    } else {
+        workers
+    };
     let forest = Forest::of_evaluations(evaluations);
     let (bottoms, children) = forest.branches();
     let bottoms: Vec<(Bottom<'_>, Vec<usize>)> = bottoms.into_iter().collect();
