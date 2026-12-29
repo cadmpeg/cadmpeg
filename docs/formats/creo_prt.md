@@ -493,6 +493,8 @@ Unit-definition records can include inactive units. `history_scale` is a version
 | `80..bf XX` | Two-byte big-endian integer: `((head - 0x80) << 8) \| XX`. |
 | `c0..ff`    | Control or special-token range on typed paths.             |
 
+In a counted integer array of a surface prototype, and in the bare integers of its positional replay, `e4`, `e5`, and `e6` repeat the integer before them one, two, or three times, and `e7 <count>` repeats it that many times. `tan_cond f8 02 00 e4` states the integers 0 and 0.
+
 Reference identifiers use a narrower grammar in `crv_array` suffixes, DEPDB suffixes, and terminator validation:
 
 | Bytes       | Meaning                                                  |
@@ -609,7 +611,7 @@ World-coordinate tokens normally occupy eight bytes. Their final seven bytes hol
 
 #### Constants and cache references
 
-`0d` encodes negative one, `0f` and `e6` encode zero, and `e4` encodes one. In row and `f9` scalar lanes, `e8 00` encodes standalone `1.0`; other contexts use a different selector grammar. `18 <index>` indexes a raw section-local `46` cache. Build that cache by scanning the raw section bytes, including `46` values that occur within other token tails. The standalone-zero test is local to the enclosing scalar lane: `18` followed by the first byte of a scalar form defined in that lane encodes zero, and the following byte begins a new token. A prefix defined only by another lane remains a compact cache index. The positional row lane additionally defines `0e` as negative one half; the positional surface-row lane additionally defines `73`, `92`, `a0`, `bb`, and `da`. In a saved-line coordinate row, `18` immediately before the row close or trailing entity reference is a standalone zero. At the byte-bounded end of a positional scalar-slot array, terminal `18` is a standalone zero.
+`0d` encodes negative one, `0f` and `e6` encode zero, and `e4` encodes one. In row and `f9` scalar lanes, `e8 00` encodes standalone `1.0`; other contexts use a different selector grammar. `18 <index>` indexes a raw section-local `46` cache. Build that cache by scanning the raw section bytes, including `46` values that occur within other token tails. The standalone-zero test is local to the enclosing scalar lane: `18` followed by the first byte of a scalar form defined in that lane encodes zero, and the following byte begins a new token. A prefix defined only by another lane remains a compact cache index. A byte `c0` through `ff` in that position is the index itself, although it opens no compact integer elsewhere. The positional row lane additionally defines `0e` as negative one half; the positional surface-row lane additionally defines `73`, `92`, `a0`, `bb`, and `da`. In a saved-line coordinate row, `18` immediately before the row close or trailing entity reference is a standalone zero. At the byte-bounded end of a positional scalar-slot array, terminal `18` is a standalone zero.
 
 An expanded `Model_L05P` or `Model_L05_PX` heap owns a count-bounded
 `double_xar` array of logical slots. Its physical token sequence starts with
@@ -689,7 +691,8 @@ tier for values at least `0x4000`.
 A counted surface-array frame ends at the next `srf_array`, `crv_array`,
 `lo_array`, or `qlt_array` label. Header-shaped bytes outside that frame do not
 belong to it. A byte range owned by a bounded named prototype parameter cannot
-start a sibling surface row. The count is the frame's slot extent; a slot may
+start a sibling surface row. The header of a row that starts at the frame start or
+after `e3` owns its bytes, and no other row starts in them. The count is the frame's slot extent; a slot may
 have no materialized fixed-prefix row header. Every unique validated row inside
 the frame is retained when the validated-row count does not exceed the stored
 count. More validated headers than slots makes the frame invalid and withholds
@@ -3474,7 +3477,8 @@ lane for `crv_id` and `feat_id`. `R0` and `R1` replay the named prototype fields
 `ref_geom[0]` and `ref_geom[1]` through the generic compact-integer lane, which
 likewise accepts the packed tier for values at least `0x4000`. The
 common `R0 = R1 = 0` form is the exact tail `00 00 e3`; nonzero reference
-geometry values replace the corresponding zero compact integer. These fields
+geometry values replace the corresponding zero compact integer, and the
+null token `f6` replaces it when the row states no reference. These fields
 are references, not curve parameters.
 
 After `e3`, a row can carry array-item linkage before its row terminator. The
@@ -4756,6 +4760,8 @@ Within the three four-slot `relat_ptr` operand vectors, `e5` expands to two
 zero slots and `e6` expands to three zero slots. `e4` is the integer value one,
 and `f6` is a null operand. Expansion is bounded independently at four slots
 for each of `a`, `b`, and `c`.
+After the three vectors, `f6` in the `sign` slot is minus one, and `f6` in the
+dimension selector slot states that the relation has no dimension.
 For relation types `9` and `21`, the complete duplicated-point profile
 `a=[p,q,p,q]`, `b=[0,1,1,1]`, `c=[15,16,1,15]` can end with one `f5`
 wrapper after the twelve logical integer slots. The wrapper is not an operand.

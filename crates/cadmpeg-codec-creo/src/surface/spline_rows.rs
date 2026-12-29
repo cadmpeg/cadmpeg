@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use cadmpeg_core::CodecError;
 
-use super::fillet::{read_named_field_prefix, read_scalars_with, skip_optional_ref, ScalarLane};
+use super::fillet::{read_named_field_prefix, read_scalars_with, ScalarLane};
 use super::row_prefix::positional_body_start;
 use super::{rows_within, surface_array_frames, SplineReplayPrototypes, SurfaceKind, SurfaceRow};
 use crate::interpolation_grid::InterpolationGrid;
@@ -44,7 +44,7 @@ fn close(body: &[u8], cursor: usize, named: bool) -> Option<()> {
         body.get(cursor..)?
             .starts_with(&[0xf1, psb::token::ENTITY_REF])
             .then_some(())?;
-        skip_optional_ref(body, cursor.checked_add(1)?)?
+        crate::psb::skip_entity_ref(body, cursor.checked_add(1)?)?
     } else {
         cursor
     };
@@ -91,7 +91,7 @@ struct RowArrays {
 
 fn header(body: &[u8]) -> Option<(Vec<f64>, bool, usize)> {
     let (envelope, end) = read_scalars_with(body, 0, 10, ScalarLane::SurfaceRow)?;
-    let cursor = skip_optional_ref(body, end)?;
+    let cursor = crate::psb::skip_entity_ref(body, end)?;
     let named = body.get(cursor) == Some(&psb::token::NAMED_RECORD);
     let cursor = field(body, cursor, "srf_prim_ptr(splsrf)", named)?;
     (body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
@@ -121,7 +121,7 @@ fn arrays(body: &[u8], previous: Option<Extents>) -> Option<RowArrays> {
             (_, false) => 0xf8,
         };
         let extent = if body.get(cursor) == Some(&marker) {
-            let (count, end) = psb::complete_compact_int(body, cursor.checked_add(1)?)?;
+            let (count, end) = psb::compact_int(body, cursor.checked_add(1)?)?;
             cursor = end;
             usize::try_from(count).ok()?
         } else {

@@ -473,10 +473,11 @@ mod tests {
         let panicked = AtomicBool::new(false);
         // The first panel's 15 nodes run in order; the next node runs ahead.
         let node = |eval: &Eval<'_, '_>, t: f64, _| {
-            if seen.fetch_add(1, Ordering::Relaxed) >= 15 && !panicked.swap(true, Ordering::Relaxed)
-            {
-                panic!("a node evaluated ahead panics");
-            }
+            let ahead = seen.fetch_add(1, Ordering::Relaxed) >= 15;
+            assert!(
+                !ahead || panicked.swap(true, Ordering::Relaxed),
+                "a node evaluated ahead panics"
+            );
             plane_node(eval, t)
         };
         let ctx = service_context();

@@ -229,7 +229,7 @@ fn unindexed_zero_sign_orientation_relation_ignores_unrelated_dim_zero() {
         DimensionValue::Resolved(-12.5);
     let relations = definition.relations.as_mut().expect("relations");
     relations.rows[0].sign = 0;
-    relations.rows[0].dimension_id = 0;
+    relations.rows[0].dimension_id = Some(0);
     let skamps = relations.skamps.as_mut().expect("incidences");
     let incidence = skamps
         .rows_mut()
@@ -303,7 +303,7 @@ fn unindexed_zero_sign_non_orientation_relation_falls_through_to_distance() {
         DimensionValue::Resolved(7.0);
     let relations = definition.relations.as_mut().expect("relations");
     relations.rows[0].sign = 0;
-    relations.rows[0].dimension_id = 0;
+    relations.rows[0].dimension_id = Some(0);
     let skamps = relations.skamps.as_mut().expect("incidences");
     let incidence = skamps
         .rows_mut()
