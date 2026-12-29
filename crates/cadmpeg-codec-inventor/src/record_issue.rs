@@ -30,17 +30,18 @@ struct RecordIssueId<'a>(&'a RecordIssue);
 
 impl std::fmt::Display for RecordIssueId<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let prefix = match self.0.family {
-            RecordIssueFamily::Assembly => "inventor:assembly:record-issue",
-            RecordIssueFamily::Presentation => "inventor:presentation:record-issue",
-            RecordIssueFamily::Design { .. } => "inventor:pmdc:record-issue",
-            RecordIssueFamily::Sketch { .. } => "inventor:pmdc:sketch-record-issue",
-            RecordIssueFamily::Feature { .. } => "inventor:pmdc:feature-record-issue",
+        let kind = match self.0.family {
+            RecordIssueFamily::Assembly => "assembly:record-issue",
+            RecordIssueFamily::Presentation => "presentation:record-issue",
+            RecordIssueFamily::Design { .. } => "pmdc:record-issue",
+            RecordIssueFamily::Sketch { .. } => "pmdc:sketch-record-issue",
+            RecordIssueFamily::Feature { .. } => "pmdc:feature-record-issue",
         };
-        formatter.write_fmt(format_args!(
-            "{prefix}#{}-{}",
+        write!(
+            formatter,
+            "inventor:{kind}#{}-{}",
             self.0.segment_token, self.0.record_ordinal
-        ))
+        )
     }
 }
 

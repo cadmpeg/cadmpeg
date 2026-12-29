@@ -18,9 +18,9 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{FiniteVector, UnitVector3};
 use cadmpeg_ir::transform::Turn;
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, Chunk};
+use crate::chunks::{chunk_at, open_long_chunk, ArchiveVersion, BoundedReader, Chunk};
 use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
-use crate::curves::{decode_embedded_curve_2d, points_coincident};
+use crate::curves::{decode_embedded_curve, points_coincident, scale_decoded_curve, CurveSpace};
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
@@ -112,11 +112,14 @@ pub(crate) fn decode(
         writer_version,
         scale,
     } = format;
-    let outer = chunk_at(data, range.start, range.end, archive, false)?;
-    if outer.typecode != ANONYMOUS || outer.short() {
-        return Err(error(range.start, "invalid extrusion anonymous framing"));
-    }
-    let mut reader = BoundedReader::new(data, outer.body().start, outer.body().end)?;
+    let (outer, mut reader) = open_long_chunk(
+        data,
+        range.start,
+        range.end,
+        archive,
+        ANONYMOUS,
+        "invalid extrusion anonymous framing",
+    )?;
     let version_offset = reader.position();
     let major = reader.i32()?;
     let minor = reader.i32()?;
@@ -128,7 +131,15 @@ pub(crate) fn decode(
     }
 
     let profile_start = reader.position();
-    let profile = decode_embedded_curve_2d(expand.ctx(), data, &mut reader, scale, archive, 1)?;
+    let mut profile = decode_embedded_curve(
+        expand.ctx(),
+        data,
+        &mut reader,
+        CurveSpace::Parameter2d,
+        archive,
+        1,
+    )?;
+    scale_decoded_curve(expand.ctx(), &mut profile, scale, profile_start)?;
     let profile_range = profile_start..reader.position();
     let path_from = crate::settings::scaled_point(point(&mut reader)?.0.get(), scale)
         .map_err(|unscaled| {
@@ -221,7 +232,7 @@ pub(crate) fn decode(
         warnings.extend(mesh.warnings.iter().cloned());
     }
     reader.skip_remaining()?;
-    crate::chunks::warn_direct_checksum(
+    crate::chunks::warn_checksum(
         data,
         &outer,
         &payload_children,
@@ -727,7 +738,7 @@ fn read_mesh_cache(
     warnings: &mut Diagnostics,
 ) -> Result<Vec<crate::mesh::DecodedMesh>, GeometryError> {
     let archive = format.archive;
-    let cache = anonymous_chunk(data, reader, archive, "extrusion mesh cache")?;
+    let cache = anonymous_chunk(reader, archive, "extrusion mesh cache")?;
     let mut cache_reader = BoundedReader::new(data, cache.body().start, cache.body().end)?;
     require_anonymous_version(&mut cache_reader, 1, 0, "extrusion mesh cache")?;
     let mut meshes = Vec::new();
@@ -744,7 +755,7 @@ fn read_mesh_cache(
                 ))
             }
         }
-        let item = anonymous_chunk(data, &mut cache_reader, archive, "mesh-cache item")?;
+        let item = anonymous_chunk(&mut cache_reader, archive, "mesh-cache item")?;
 
         cache_children.push(item.range());
         let mut item_reader = BoundedReader::new(data, item.body().start, item.body().end)?;
@@ -752,7 +763,7 @@ fn read_mesh_cache(
         item_reader.skip(16)?;
         let wrapper_start = item_reader.position();
         let wrapper = chunk_at(data, wrapper_start, item_reader.end(), archive, false)?;
-        item_reader.skip(wrapper.next_offset() - wrapper_start)?;
+        item_reader.advance_past(&wrapper)?;
         let id = crate::mesh::MeshId::ExtrusionCache(index);
         meshes.extend(cached_mesh(
             expand,
@@ -873,19 +884,15 @@ fn read_v5_mesh_cache(
 }
 
 fn anonymous_chunk(
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     name: &str,
 ) -> Result<Chunk, GeometryError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(
-            chunk.header_start,
-            format!("expected anonymous {name} chunk"),
-        ));
-    }
-    Ok(chunk)
+    Ok(crate::chunks::anonymous_chunk(
+        reader,
+        archive,
+        format!("expected anonymous {name} chunk"),
+    )?)
 }
 
 #[derive(Clone, Copy)]
@@ -903,8 +910,8 @@ fn finish_anonymous(
     warnings: &mut Diagnostics,
 ) -> Result<(), GeometryError> {
     child.skip_remaining()?;
-    crate::chunks::warn_direct_checksum(data, chunk, checksum.children, checksum.name, warnings)?;
-    parent.skip(chunk.next_offset() - parent.position())?;
+    crate::chunks::warn_checksum(data, chunk, checksum.children, checksum.name, warnings)?;
+    parent.advance_past(chunk)?;
     Ok(())
 }
 

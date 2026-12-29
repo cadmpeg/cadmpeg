@@ -163,6 +163,7 @@ pub(crate) fn cylinders(
         payload,
         &rows,
         &prototypes,
+        None,
         losses,
     )?;
     let frame_bounds = crate::surface::complete_surface_array_bounds(payload);

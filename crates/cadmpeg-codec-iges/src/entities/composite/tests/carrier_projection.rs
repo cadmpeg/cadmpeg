@@ -28,7 +28,6 @@ use crate::test_support::test_curves_and_surfaces::mixed_degree_composite_pcurve
 use crate::test_support::test_curves_and_surfaces::parametric_spline_composite_curve_file;
 
 use super::super::bounded_nurbs_for_curve;
-use super::super::bounded_nurbs_for_curve_with_tolerance;
 use super::super::concatenate_nurbs;
 use super::super::reverse_nurbs;
 use super::super::trim_nurbs_to_interval;
@@ -269,19 +268,14 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
             });
         }
         assert!(
-            bounded_nurbs_for_curve(&ir, &composite_id, decode_ctx, None)
+            bounded_nurbs_for_curve(&ir, &composite_id, None, decode_ctx, None)
                 .expect("carrier lanes pair")
                 .is_none()
         );
-        let (carrier, range) = bounded_nurbs_for_curve_with_tolerance(
-            &ir,
-            &composite_id,
-            Some(0.001),
-            decode_ctx,
-            None,
-        )
-        .expect("carrier lanes pair")
-        .expect("carrier join within the global resolution should project");
+        let (carrier, range) =
+            bounded_nurbs_for_curve(&ir, &composite_id, Some(0.001), decode_ctx, None)
+                .expect("carrier lanes pair")
+                .expect("carrier join within the global resolution should project");
         assert_eq!(range, [0.0, 2.0]);
         assert_eq!(carrier.control_points()[0], Point3::new(0.0, 0.0, 0.0));
     });

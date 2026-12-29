@@ -301,10 +301,11 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         .losses
         .iter()
         .any(|loss| loss.code == omitted));
-    let scope_rows = &rows(&wire["native"]["f3d"]["design_parameter_scopes"])
-        .iter()
-        .find(|row| row["id"] == scope.id.as_str())
-        .unwrap()["captured_positions"]["rows"];
+    let scope_rows = &cadmpeg_test_support::wire::row(
+        &wire["native"]["f3d"]["design_parameter_scopes"],
+        "id",
+        scope.id.as_str(),
+    )["captured_positions"]["rows"];
     let [placed, identity] = rows(scope_rows) else {
         panic!("two captured rows: {scope_rows}");
     };

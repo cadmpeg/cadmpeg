@@ -1,0 +1,382 @@
+#usda 1.0
+(
+    defaultPrim = "Plate"
+    metersPerUnit = 0.001
+    upAxis = "Z"
+    doc = """A plate with one sketch, one extrusion, one suppressed fillet,
+    three parameters, and two configurations. The B-rep and the mesh are
+    complete without the Design prim."""
+)
+
+def Xform "Plate" (
+    prepend apiSchemas = [
+        "CadmpegComponentAPI",
+        "CadmpegSourceIdAPI:pdm",
+        "CadmpegAttributeAPI:finish",
+        "CadmpegConfigurationAPI:size"
+    ]
+    kind = "component"
+    prepend variantSets = "size"
+    variants = {
+        string size = "Short"
+    }
+)
+{
+    uniform string cadmpeg:component:partNumber = "PL-100"
+    uniform string cadmpeg:sourceId:pdm:system = "https://pdm.example/items"
+    uniform string cadmpeg:sourceId:pdm:value = "PL-100/A.2"
+    uniform token cadmpeg:sourceId:pdm:scope = "definition"
+    uniform string cadmpeg:attribute:finish:name = "Surface finish"
+    custom string cadmpeg:attribute:finish:value = "anodized"
+    uniform token cadmpeg:configuration:size:role = "configuration"
+    uniform token[] cadmpeg:configuration:size:variants = ["Short", "Long"]
+    uniform token[] cadmpeg:configuration:size:parents = ["", "Short"]
+    uniform token[] cadmpeg:configuration:size:builtVariants = ["Short", "Long"]
+
+    variantSet "size" = {
+        "Short" {
+            over "Design"
+            {
+                over "Parameters"
+                {
+                    over "Length"
+                    {
+                        double cadmpeg:parameter:value = 40
+                    }
+
+                    over "Width"
+                    {
+                        double cadmpeg:parameter:value = 20
+                    }
+                }
+
+                over "Outline"
+                {
+                    uniform point3d[] cadmpeg:sketch:entityPoints = [(0, 0, 0), (40, 0, 0), (40, 0, 0), (40, 20, 0), (40, 20, 0), (0, 20, 0), (0, 20, 0), (0, 0, 0)]
+                    uniform double[] cadmpeg:sketch:constraintValues = [nan, nan, nan, nan, nan, nan, nan, nan, nan, 40, 20]
+                }
+            }
+
+            over "Body"
+            {
+                float3[] extent = [(0, 0, 0), (40, 20, 5)]
+                uniform point3d[] brep:vertexPoint:point:position = [(0, 0, 0), (40, 0, 0), (40, 20, 0), (0, 20, 0), (0, 0, 5), (40, 0, 5), (40, 20, 5), (0, 20, 5)]
+                uniform point3d[] brep:edge3dNurb:curve3d:nurb:controlVertices = [(0, 0, 0), (40, 0, 0), (40, 0, 0), (40, 20, 0), (40, 20, 0), (0, 20, 0), (0, 20, 0), (0, 0, 0), (0, 0, 5), (40, 0, 5), (40, 0, 5), (40, 20, 5), (40, 20, 5), (0, 20, 5), (0, 20, 5), (0, 0, 5), (0, 0, 0), (0, 0, 5), (40, 0, 0), (40, 0, 5), (40, 20, 0), (40, 20, 5), (0, 20, 0), (0, 20, 5)]
+                uniform point3d[] brep:surface:nurb:controlVertices = [(0, 0, 0), (40, 0, 0), (0, 20, 0), (40, 20, 0), (0, 0, 5), (0, 20, 5), (40, 0, 5), (40, 20, 5), (0, 0, 0), (0, 0, 5), (40, 0, 0), (40, 0, 5), (40, 0, 0), (40, 0, 5), (40, 20, 0), (40, 20, 5), (40, 20, 0), (40, 20, 5), (0, 20, 0), (0, 20, 5), (0, 20, 0), (0, 20, 5), (0, 0, 0), (0, 0, 5)]
+            }
+
+            over "Mesh"
+            {
+                float3[] extent = [(0, 0, 0), (40, 20, 5)]
+                point3f[] points = [(0, 0, 0), (40, 0, 0), (40, 20, 0), (0, 20, 0), (0, 0, 5), (40, 0, 5), (40, 20, 5), (0, 20, 5)]
+            }
+        }
+        "Long" {
+            over "Design"
+            {
+                over "Parameters"
+                {
+                    over "Length"
+                    {
+                        double cadmpeg:parameter:value = 60
+                    }
+
+                    over "Width"
+                    {
+                        double cadmpeg:parameter:value = 30
+                    }
+                }
+
+                over "Outline"
+                {
+                    uniform point3d[] cadmpeg:sketch:entityPoints = [(0, 0, 0), (60, 0, 0), (60, 0, 0), (60, 30, 0), (60, 30, 0), (0, 30, 0), (0, 30, 0), (0, 0, 0)]
+                    uniform double[] cadmpeg:sketch:constraintValues = [nan, nan, nan, nan, nan, nan, nan, nan, nan, 60, 30]
+                }
+            }
+
+            over "Body"
+            {
+                float3[] extent = [(0, 0, 0), (60, 30, 5)]
+                uniform point3d[] brep:vertexPoint:point:position = [(0, 0, 0), (60, 0, 0), (60, 30, 0), (0, 30, 0), (0, 0, 5), (60, 0, 5), (60, 30, 5), (0, 30, 5)]
+                uniform point3d[] brep:edge3dNurb:curve3d:nurb:controlVertices = [(0, 0, 0), (60, 0, 0), (60, 0, 0), (60, 30, 0), (60, 30, 0), (0, 30, 0), (0, 30, 0), (0, 0, 0), (0, 0, 5), (60, 0, 5), (60, 0, 5), (60, 30, 5), (60, 30, 5), (0, 30, 5), (0, 30, 5), (0, 0, 5), (0, 0, 0), (0, 0, 5), (60, 0, 0), (60, 0, 5), (60, 30, 0), (60, 30, 5), (0, 30, 0), (0, 30, 5)]
+                uniform point3d[] brep:surface:nurb:controlVertices = [(0, 0, 0), (60, 0, 0), (0, 30, 0), (60, 30, 0), (0, 0, 5), (0, 30, 5), (60, 0, 5), (60, 30, 5), (0, 0, 0), (0, 0, 5), (60, 0, 0), (60, 0, 5), (60, 0, 0), (60, 0, 5), (60, 30, 0), (60, 30, 5), (60, 30, 0), (60, 30, 5), (0, 30, 0), (0, 30, 5), (0, 30, 0), (0, 30, 5), (0, 0, 0), (0, 0, 5)]
+            }
+
+            over "Mesh"
+            {
+                float3[] extent = [(0, 0, 0), (60, 30, 5)]
+                point3f[] points = [(0, 0, 0), (60, 0, 0), (60, 30, 0), (0, 30, 0), (0, 0, 5), (60, 0, 5), (60, 30, 5), (0, 30, 5)]
+            }
+        }
+    }
+
+    def PrelimBrep "Body" (
+        prepend apiSchemas = [
+            "BrepPointAPI:vertexPoint",
+            "BrepCurve3dNurbAPI:edge3dNurb",
+            "BrepSurfaceNurbAPI",
+            "BrepCurveUvNurbAPI",
+            "CadmpegBrepElementAPI",
+            "CadmpegBrepExactCarrierAPI:planes"
+        ]
+    )
+    {
+        uniform double brep:intersectTol3d = 0.00001
+        uniform uint[] region:shellCount = [1, 1]
+        uniform token[] region:type = ["voidRegion", "solidRegion"]
+        uniform uint[] shell:faceuseCount = [6, 6]
+        uniform uint[] shell:wireEdgeCount = [0, 0]
+        uniform token[] shell:pointType = ["none", "none"]
+        uniform uint[] faceuse:faceIndex = [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5]
+        uniform token[] faceuse:orientationType = ["same", "same", "same", "same", "same", "same", "opposite", "opposite", "opposite", "opposite", "opposite", "opposite"]
+        uniform uint[] face:loopCount = [1, 1, 1, 1, 1, 1]
+        uniform token[] face:surfaceType = ["BrepSurfaceNurbAPI", "BrepSurfaceNurbAPI", "BrepSurfaceNurbAPI", "BrepSurfaceNurbAPI", "BrepSurfaceNurbAPI", "BrepSurfaceNurbAPI"]
+        uniform token[] face:trimType = ["rectangular", "rectangular", "rectangular", "rectangular", "rectangular", "rectangular"]
+        uniform double2[] face:range = [(0, 0), (1, 1), (0, 0), (1, 1), (0, 0), (1, 1), (0, 0), (1, 1), (0, 0), (1, 1), (0, 0), (1, 1)]
+        uniform uint[] loop:edgeuseCount = [4, 4, 4, 4, 4, 4]
+        uniform uint[] loop:vertexIndex = [0, 0, 0, 0, 0, 0]
+        uniform uint[] edgeuse:edgeIndex = [3, 2, 1, 0, 4, 5, 6, 7, 0, 9, 4, 8, 1, 10, 5, 9, 2, 11, 6, 10, 3, 8, 7, 11]
+        uniform token[] edgeuse:orientationType = ["opposite", "opposite", "opposite", "opposite", "same", "same", "same", "same", "same", "same", "opposite", "opposite", "same", "same", "opposite", "opposite", "same", "same", "opposite", "opposite", "same", "same", "opposite", "opposite"]
+        uniform uint[] edgeuse:nextRadialEUIndex = [20, 16, 12, 8, 10, 14, 18, 22, 3, 15, 4, 21, 2, 19, 5, 9, 1, 23, 6, 13, 0, 11, 7, 17]
+        uniform token[] edgeuse:thisRadialEntryType = ["topEntry", "topEntry", "topEntry", "topEntry", "bottomEntry", "bottomEntry", "bottomEntry", "bottomEntry", "bottomEntry", "bottomEntry", "topEntry", "topEntry", "bottomEntry", "bottomEntry", "topEntry", "topEntry", "bottomEntry", "bottomEntry", "topEntry", "topEntry", "bottomEntry", "bottomEntry", "topEntry", "topEntry"]
+        uniform token[] edge:curveType = ["BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI", "BrepCurve3dNurbAPI"]
+        uniform double[] edge:range = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]
+        uniform int2[] edge:vertexIndices = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
+        uniform token[] vertex:pointType = ["BrepPointAPI", "BrepPointAPI", "BrepPointAPI", "BrepPointAPI", "BrepPointAPI", "BrepPointAPI", "BrepPointAPI", "BrepPointAPI"]
+        uniform uint[] brep:edge3dNurb:curve3d:nurb:vertexCount = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+        uniform uint[] brep:edge3dNurb:curve3d:nurb:order = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+        uniform double[] brep:edge3dNurb:curve3d:nurb:knots = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1]
+        uniform double[] brep:edge3dNurb:curve3d:nurb:weights = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+        uniform uint[] brep:surface:nurb:uVertexCount = [2, 2, 2, 2, 2, 2]
+        uniform uint[] brep:surface:nurb:vVertexCount = [2, 2, 2, 2, 2, 2]
+        uniform uint[] brep:surface:nurb:uOrder = [2, 2, 2, 2, 2, 2]
+        uniform uint[] brep:surface:nurb:vOrder = [2, 2, 2, 2, 2, 2]
+        uniform double[] brep:surface:nurb:uKnots = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1]
+        uniform double[] brep:surface:nurb:vKnots = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1]
+        uniform double[] brep:surface:nurb:weights = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+        uniform double2[] brep:curveUv:nurb:controlVertices = [(0, 0), (1, 0), (1, 0), (1, 1), (1, 1), (0, 1), (0, 1), (0, 0), (0, 0), (1, 0), (1, 0), (1, 1), (1, 1), (0, 1), (0, 1), (0, 0), (0, 0), (1, 0), (1, 0), (1, 1), (1, 1), (0, 1), (0, 1), (0, 0), (0, 0), (1, 0), (1, 0), (1, 1), (1, 1), (0, 1), (0, 1), (0, 0), (0, 0), (1, 0), (1, 0), (1, 1), (1, 1), (0, 1), (0, 1), (0, 0), (0, 0), (1, 0), (1, 0), (1, 1), (1, 1), (0, 1), (0, 1), (0, 0)]
+        uniform uint[] brep:curveUv:nurb:vertexCount = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+        uniform uint[] brep:curveUv:nurb:order = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+        uniform double[] brep:curveUv:nurb:knots = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1]
+        uniform double[] brep:curveUv:nurb:weights = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+
+        uniform token cadmpeg:brepElement:bodyKind = "solid"
+        uniform string[] cadmpeg:brepElement:faceNames = ["Base", "", "", "", "", ""]
+        rel cadmpeg:brepElement:topologyNames = </Plate/Design/Names>
+        uniform int[] cadmpeg:brepElement:faceNameNodes = [0, 1, 2, 3, 4, 5]
+        uniform int[] cadmpeg:brepElement:edgeNameNodes = [-1, -1, -1, -1, 6, -1, -1, -1, -1, -1, -1, -1]
+
+        uniform token cadmpeg:brepExactCarrier:planes:elementType = "face"
+        uniform token cadmpeg:brepExactCarrier:planes:carrierType = "plane"
+        uniform int[] cadmpeg:brepExactCarrier:planes:elementIndices = [0, 1]
+        uniform point3d[] cadmpeg:brepExactCarrier:planes:origin = [(0, 0, 0), (0, 0, 5)]
+        uniform vector3d[] cadmpeg:brepExactCarrier:planes:axis = [(0, 0, -1), (0, 0, 1)]
+        uniform vector3d[] cadmpeg:brepExactCarrier:planes:refDirection = [(1, 0, 0), (1, 0, 0)]
+    }
+
+    def Mesh "Mesh" (
+        prepend apiSchemas = ["CadmpegBrepMeshAPI"]
+    )
+    {
+        rel cadmpeg:brepMesh:source = </Plate/Body>
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7]
+    }
+
+    def CadmpegDesign "Design"
+    {
+        rel cadmpeg:design:histories = </Plate/Design/Timeline>
+        uniform double cadmpeg:design:linearTolerance = 0.00001
+
+        def Scope "Parameters"
+        {
+            def CadmpegParameter "Length" (
+                prepend apiSchemas = ["CadmpegExpressionAPI:value"]
+            )
+            {
+                uniform token cadmpeg:parameter:kind = "quantity"
+                uniform int4 cadmpeg:parameter:dimension = (1, 0, 0, 0)
+                uniform string cadmpeg:parameter:displayUnit = "mm"
+                uniform token cadmpeg:parameter:definition = "expression"
+                uniform token cadmpeg:expression:value:language = "cadmpeg"
+                uniform string cadmpeg:expression:value:text = "40[mm]"
+            }
+
+            def CadmpegParameter "Width" (
+                prepend apiSchemas = ["CadmpegExpressionAPI:value"]
+            )
+            {
+                uniform token cadmpeg:parameter:kind = "quantity"
+                uniform int4 cadmpeg:parameter:dimension = (1, 0, 0, 0)
+                uniform token cadmpeg:parameter:definition = "expression"
+                uniform token cadmpeg:expression:value:language = "cadmpeg"
+                uniform string cadmpeg:expression:value:text = "$0 / 2"
+                rel cadmpeg:expression:value:inputs = </Plate/Design/Parameters/Length>
+            }
+
+            def CadmpegParameter "Thickness"
+            {
+                uniform token cadmpeg:parameter:kind = "quantity"
+                uniform int4 cadmpeg:parameter:dimension = (1, 0, 0, 0)
+                double cadmpeg:parameter:value = 5
+            }
+        }
+
+        def CadmpegHistory "Timeline"
+        {
+            uniform token cadmpeg:history:order = "ordered"
+            uniform token cadmpeg:history:role = "timeline"
+            rel cadmpeg:history:members = [
+                </Plate/Design/Profile>,
+                </Plate/Design/Extrude>,
+                </Plate/Design/Round>
+            ]
+        }
+
+        def CadmpegSketch "Outline"
+        {
+            uniform token cadmpeg:sketch:space = "planar"
+            uniform token cadmpeg:sketch:solveState = "full"
+            uniform int[] cadmpeg:sketch:entityIds = [1, 2, 3, 4]
+            uniform token[] cadmpeg:sketch:entityTypes = ["line", "line", "line", "line"]
+            uniform int[] cadmpeg:sketch:entityPointCounts = [2, 2, 2, 2]
+            uniform int[] cadmpeg:sketch:entityScalarCounts = [0, 0, 0, 0]
+            uniform int[] cadmpeg:sketch:constraintIds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+            uniform token[] cadmpeg:sketch:constraintTypes = ["coincident", "coincident", "coincident", "coincident", "horizontal", "vertical", "horizontal", "vertical", "coincident", "length", "length"]
+            uniform int[] cadmpeg:sketch:constraintOperandCounts = [2, 2, 2, 2, 1, 1, 1, 1, 2, 1, 1]
+            uniform int[] cadmpeg:sketch:operandEntities = [1, 2, 2, 3, 3, 4, 4, 1, 1, 2, 3, 4, 1, -1, 1, 2]
+            uniform token[] cadmpeg:sketch:operandRoles = ["end", "start", "end", "start", "end", "start", "end", "start", "self", "self", "self", "self", "start", "origin", "self", "self"]
+            rel cadmpeg:sketch:parameters = [
+                </Plate/Design/Parameters/Length>,
+                </Plate/Design/Parameters/Width>
+            ]
+            uniform int[] cadmpeg:sketch:constraintParameters = [-1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 1]
+            custom rel cadmpeg:op:_references = </Plate/Design/Profile>
+            custom uniform int64 cadmpeg:op:owner:_ref = 0
+        }
+
+        def CadmpegFeature "Profile"
+        {
+            uniform token cadmpeg:feature:operation = "sketch"
+            custom rel cadmpeg:op:_references = </Plate/Design/Outline>
+            custom uniform int64 cadmpeg:op:operation:_ref = 0
+        }
+
+        def CadmpegFeature "Extrude" (
+            prepend apiSchemas = [
+                "CadmpegExtrudeAPI",
+                "CadmpegResultAPI",
+                "CadmpegLimitAPI:start",
+                "CadmpegLimitAPI:end",
+                "CadmpegSelectionAPI:profile"
+            ]
+        )
+        {
+            uniform token cadmpeg:feature:operation = "extrude"
+            rel cadmpeg:feature:outputs = </Plate/Body>
+            uniform token cadmpeg:extrude:directionType = "profileNormal"
+            uniform token cadmpeg:result:bodyType = "solid"
+            uniform token cadmpeg:result:boolean = "newBody"
+            uniform token cadmpeg:limit:start:type = "atOrigin"
+            uniform token cadmpeg:limit:end:type = "amount"
+            double cadmpeg:limit:end:amount = 5
+            double cadmpeg:limit:end:amount.connect = </Plate/Design/Parameters/Thickness.cadmpeg:parameter:value>
+            uniform token cadmpeg:selection:profile:anchor = "input"
+            uniform token cadmpeg:selection:profile:form = "named"
+            rel cadmpeg:selection:profile:targets = </Plate/Design/Outline>
+            uniform int[] cadmpeg:selection:profile:pickTargets = [0]
+            uniform token[] cadmpeg:selection:profile:pickTypes = ["sketch"]
+            uniform int[] cadmpeg:selection:profile:pickElements = [-1]
+            custom rel cadmpeg:op:_references = </Plate/Design/Outline>
+            custom uniform string cadmpeg:op:operation:profile:at:kind = "input"
+            custom uniform string cadmpeg:op:operation:profile:picks:kind = "named"
+            custom uniform int64 cadmpeg:op:operation:profile:picks:value:_count = 1
+            custom uniform string cadmpeg:op:operation:profile:picks:value:_0:target:kind = "sketch"
+            custom uniform int64 cadmpeg:op:operation:profile:picks:value:_0:target:value:_ref = 0
+        }
+
+        def CadmpegFeature "Round" (
+            prepend apiSchemas = [
+                "CadmpegFilletAPI:set0",
+                "CadmpegSelectionAPI:set0"
+            ]
+        )
+        {
+            uniform token cadmpeg:feature:operation = "fillet"
+            bool cadmpeg:feature:suppressed = true
+            uniform token cadmpeg:fillet:set0:selectionType = "edges"
+            uniform token cadmpeg:fillet:set0:sizeType = "radius"
+            double cadmpeg:fillet:set0:radius = 2
+            uniform token cadmpeg:fillet:set0:profile = "circular"
+            uniform token cadmpeg:selection:set0:anchor = "input"
+            uniform token cadmpeg:selection:set0:form = "named"
+            rel cadmpeg:selection:set0:targets = </Plate/Body>
+            uniform int[] cadmpeg:selection:set0:pickTargets = [0]
+            uniform token[] cadmpeg:selection:set0:pickTypes = ["edge"]
+            uniform int[] cadmpeg:selection:set0:pickElements = [4]
+            rel cadmpeg:selection:set0:topologyNames = </Plate/Design/Names>
+            uniform int[] cadmpeg:selection:set0:pickNameNodes = [6]
+            uniform point3d[] cadmpeg:selection:set0:witnessPoints = [(20, 0, 5)]
+            uniform vector3d[] cadmpeg:selection:set0:witnessDirections = [(1, 0, 0)]
+            custom rel cadmpeg:op:_references = [</Plate/Design/Extrude>, </Plate/Design/Outline>]
+            custom uniform int64 cadmpeg:op:operation:sets:_count = 1
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:at:kind = "input"
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:kind = "named"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_count = 1
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:kind = "entity"
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:kind = "bounded"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:ends:_count = 0
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_count = 2
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_0:kind = "generated"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_0:value:feature:_ref = 0
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_0:value:kind = "face"
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_0:value:role:kind = "end"
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:kind = "generated"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:feature:_ref = 0
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:generator:kind = "sketch_entity"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:generator:value:_ref = 1
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:generator:value:_element = "entity"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:generator:value:_index = 0
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:kind = "face"
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:role:kind = "side"
+        }
+
+        def CadmpegTopologyNames "Names"
+        {
+            uniform token[] cadmpeg:topologyNames:nodeTypes = ["generated", "generated", "generated", "generated", "generated", "generated", "meeting"]
+            uniform token[] cadmpeg:topologyNames:elementTypes = ["face", "face", "face", "face", "face", "face", "edge"]
+            rel cadmpeg:topologyNames:features = </Plate/Design/Extrude>
+            uniform int[] cadmpeg:topologyNames:nodeFeatures = [0, 0, 0, 0, 0, 0, -1]
+            uniform token[] cadmpeg:topologyNames:nodeRoles = ["start", "end", "side", "side", "side", "side", ""]
+            rel cadmpeg:topologyNames:sketches = </Plate/Design/Outline>
+            uniform int[] cadmpeg:topologyNames:nodeSketches = [-1, -1, 0, 0, 0, 0, -1]
+            uniform int[] cadmpeg:topologyNames:nodeEntities = [-1, -1, 1, 2, 3, 4, -1]
+            uniform int[] cadmpeg:topologyNames:childCounts = [0, 0, 0, 0, 0, 0, 2]
+            uniform int[] cadmpeg:topologyNames:children = [1, 2]
+        }
+    }
+
+    def Scope "Annotations"
+    {
+        def "Flatness" (
+            prepend apiSchemas = [
+                "CadmpegPmiAPI",
+                "CadmpegGeometricToleranceAPI",
+                "CadmpegSelectionAPI:annotated"
+            ]
+        )
+        {
+            uniform token cadmpeg:pmi:type = "geometricTolerance"
+            uniform string cadmpeg:pmi:standard = "ISO 1101:2017"
+            uniform token cadmpeg:geometricTolerance:type = "flatness"
+            double cadmpeg:geometricTolerance:value = 0.05
+            uniform token cadmpeg:selection:annotated:anchor = "current"
+            uniform token cadmpeg:selection:annotated:form = "named"
+            rel cadmpeg:selection:annotated:targets = </Plate/Body>
+            uniform int[] cadmpeg:selection:annotated:pickTargets = [0]
+            uniform token[] cadmpeg:selection:annotated:pickTypes = ["face"]
+            uniform int[] cadmpeg:selection:annotated:pickElements = [0]
+        }
+    }
+}

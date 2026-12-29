@@ -123,12 +123,14 @@ pub(crate) fn project(
         .values()
         .map(|read| feature(read, &source, &sheets))
         .collect::<Vec<_>>();
+    let spanned = ir.spanned_definitions(&definition);
     ownership::assign(
         &mut features,
         objects,
         properties,
         &assembly.nodes.records,
         &ir.model.product_definitions,
+        &spanned,
         losses,
     );
     let mut grouped = history
@@ -260,6 +262,7 @@ pub(crate) fn project(
         &assembly.nodes.patterns,
         &mut features,
         &operations::index(&parameters, &document.read.parameters),
+        &spanned,
         losses,
     );
     let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);

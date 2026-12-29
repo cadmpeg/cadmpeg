@@ -201,6 +201,8 @@ pub(super) fn project<'a>(
         helper_points: &sketches.helper_points,
         point_records: &sketches.point_records,
         helper_curves: &sketches.helpers.curves,
+        deleted: &sketches.deleted,
+        slots: &stated.row_relations.slots,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
         faces: &scope.geometry.faces,
@@ -585,6 +587,11 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
+    let past_arcs = sketches
+        .past_arcs
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
     let unplaced = sketches
         .unplaced
         .iter()
@@ -657,6 +664,7 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         single_point,
         not_applied,
         unnamed_references,
+        past_arcs,
         unstated_dimensions,
         ambiguous: sketches.ambiguous.clone(),
         rest: notes,
@@ -673,6 +681,7 @@ pub(super) struct SketchNotes {
     single_point: Vec<String>,
     not_applied: Vec<String>,
     unnamed_references: Vec<String>,
+    past_arcs: Vec<String>,
     unstated_dimensions: Vec<String>,
     ambiguous: Vec<AmbiguousText>,
     rest: Vec<LossNote>,
@@ -702,6 +711,7 @@ impl SketchNotes {
         let single_point = present(self.single_point);
         let not_applied = present(self.not_applied);
         let unnamed_references = present(self.unnamed_references);
+        let past_arcs = present(self.past_arcs);
         let ambiguous = self
             .ambiguous
             .into_iter()
@@ -770,6 +780,17 @@ impl SketchNotes {
                 self.unstated_dimensions.len(),
                 NamedCount::of(self.unstated_dimensions),
             )));
+        }
+        if !past_arcs.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignSketchRelationPastArcAssumed.note(format!(
+                "{} rows of sketch relation tables hold a point or a tangent on the ellipse of an \
+                 elliptical arc, past the ends of the arc; the decoder assumes that the relation \
+                 is one to the whole ellipse, as that to a circular arc is one to the circle: {}",
+                past_arcs.len(),
+                NamedCount::of(past_arcs),
+            )),
+            );
         }
         if !unnamed_references.is_empty() {
             notes.push(SldprtLossCode::DesignSketchReferenceUnnamed.note(format!(

@@ -1058,6 +1058,22 @@ pub(super) fn unresolved_component_insert_carrier(
     Ok(Some((carrier, key)))
 }
 
+/// Whether the relation of the insert `scope` states its item as neither
+/// suppressed nor rolled back.
+pub(super) fn component_insert_is_active(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> bool {
+    let Some(index) = scope.reference_members().values().next() else {
+        return false;
+    };
+    sole(relations(bytes, records, *index, bytes.len(), |step| {
+        step.scope.0 == u64::from(scope.record_index)
+    }))
+    .is_some_and(|relation| relation.step.is_settled())
+}
+
 /// The bytes of the relation that a `Component Insert` frame of `frame_length`
 /// bytes with plain references has.
 fn relation_length(frame_length: u64) -> usize {
@@ -1082,8 +1098,7 @@ fn insert_relation<'a>(
         usize::try_from(scope.byte_offset()).ok()?,
         |step| {
             let (target, type_guid) = step.scope;
-            step.is_settled()
-                && target == u64::from(scope.record_index)
+            target == u64::from(scope.record_index)
                 && type_guid.is_none_or(|guid| {
                     super::parameter_scope::family::from_type_guid(guid)
                         == Some(scope::DesignFeatureKind::ComponentInsert)

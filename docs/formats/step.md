@@ -918,7 +918,9 @@ supplies no attribute.
 effective length of at most 256 characters. A non-empty `FILE_NAME` timestamp
 uses the complete extended calendar-date and time-of-day form
 `YYYY-MM-DDTHH:MM:SS`, with an optional fractional second and an optional `Z`
-or signed `HH:MM` time-zone offset. Each `FILE_SCHEMA` identifier has an
+or signed `HH:MM` time-zone offset. A second is `00` through `59`. Hour `24`
+is valid only when the minute and the second are `00`, and a fractional
+second on that hour is valid only when every fraction digit is `0`. Each `FILE_SCHEMA` identifier has an
 effective length of at most 1024 characters. Its schema name is an EXPRESS
 `simple_id`: an ASCII letter followed by ASCII letters, digits, or underscores.
 ASCII lowercase schema-name letters are converted to uppercase for schema
@@ -1860,7 +1862,8 @@ basis curve. Trim selects are parameter values, Cartesian points, or both.
 `master_representation` has the type `trimming_preference`, which states the
 preferred way of trimming where the trimming is multiply defined. A trim that
 states one form is therefore defined by that form under each value of the
-attribute. CADIR decision: `decode.warning` names a stated preference for an
+attribute. Only `.CARTESIAN.` prefers a Cartesian select; `.PARAMETER.`,
+`.UNSPECIFIED.`, and an absent value prefer a parameter select. CADIR decision: `decode.warning` names a stated preference for an
 absent form. A preferred form that gives no parameter of the basis leaves the
 trim to the other form, and an absent `master_representation` is read as
 `UNSPECIFIED`; `geometry.trim-selector-assumed` reports both. A trimmed curve in a
@@ -2207,7 +2210,11 @@ derived body lies in model coordinates. A primitive feature's frame is the
 composed placement. A swept-area feature keeps its profile, direction, and
 axis as stated, and its `Feature.placement` is the orientation frame. A
 representation that lists two or more such placements composes no frame, and
-the decode reports `csg.plant-orientation-ambiguous`.
+the decode reports `csg.plant-orientation-ambiguous`. A placement named
+`plant item orientation` that does not resolve composes no frame either, and
+the decode reports `csg.plant-orientation-unresolved`. An item listed by two
+representations with different frames keeps its own placement, and the decode
+reports `csg.plant-orientation-ambiguous`.
 
 CADIR decision: every CSG primitive, swept-area solid, and Boolean result is
 one design feature (CADIR v11 §6.3 and §6.5). The features of a product
@@ -3917,6 +3924,9 @@ The measure item names distinguish the quantities:
 Names are case-insensitive. Area and volume values use their explicit measure
 units; point coordinates use the representation context's length unit. Derived
 unit factors have total length exponents two for area and three for volume.
+A validation area or volume measure whose explicit or derived unit does not
+resolve is given up (`decode.opaque-record-preserved`) and the quantity is not
+compared.
 For `VOLUME_MEASURE` and `AREA_MEASURE`, `DeclaredMeasure.precision` is half a
 unit in the last stored decimal digit of the real literal token (scaled by the
 measure unit). For `CARTESIAN_POINT` centroids, `DeclaredMeasure.precision` is
@@ -4067,7 +4077,16 @@ any letter case, and another one is a `Native` name.
 A `DATUM_REFERENCE_MODIFIER_WITH_VALUE` states a diameter, a distance or a length
 by its type. CADIR decision: a typed length measure in the place of the
 `LENGTH_MEASURE_WITH_UNIT` states no unit. It is read in the length unit of the
-document and reports `pmi.length-unit-unresolved`. A value of another quantity, or one that is not positive where the
+document and reports `pmi.length-unit-unresolved`. In the Part 21 reader, a
+`LENGTH_MEASURE_WITH_UNIT` or `PLANE_ANGLE_MEASURE_WITH_UNIT` whose unit
+reference is absent or does not resolve keeps the value in the document's length
+or plane-angle unit and reports `pmi.length-unit-unresolved` or
+`pmi.angle-unit-unresolved`, naming whether the unit reference was absent or
+unresolved. (Unit-failure policies by caller: PMI measures fall back to the
+document unit with a loss; geometric validation area/volume measures skip the
+comparison when their explicit or derived unit does not resolve; material
+densities refuse the property with `material.property-unread` when the unit is
+not mass over length cubed.) A value of another quantity, or one that is not positive where the
 arm requires it, transfers no modifier and reports `pmi.datum-modifier-unread`,
 as does a type that AP242 does not name, which is a `Native` modifier without its
 value, and a modifier that is neither an enumerator nor such a record.

@@ -25,8 +25,13 @@ pub(crate) const SCHEMA_PROGRAM_OFFSET_FROM_CATALOG: usize =
     CATALOG_OPEN.len() + SCHEMA_PROGRAM_PREFIX.len();
 
 /// Stored legacy identity record lead.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(
+    repr = u8,
+    start = 0x81,
+    error_fmt = "lead {value:#x} is not 0x81 to 0x84, 0xe5, or 0xfd"
+)]
 pub(crate) enum CatiaLegacyIdentityLead {
     /// Lead `0x81`.
     Lead81,
@@ -37,38 +42,11 @@ pub(crate) enum CatiaLegacyIdentityLead {
     /// Lead `0x84`.
     Lead84,
     /// Lead `0xe5`.
+    #[wire(code = 0xe5)]
     LeadE5,
     /// Lead `0xfd`.
+    #[wire(code = 0xfd)]
     LeadFd,
-}
-
-impl TryFrom<u8> for CatiaLegacyIdentityLead {
-    type Error = String;
-
-    fn try_from(lead: u8) -> Result<Self, Self::Error> {
-        match lead {
-            0x81 => Ok(Self::Lead81),
-            0x82 => Ok(Self::Lead82),
-            0x83 => Ok(Self::Lead83),
-            0x84 => Ok(Self::Lead84),
-            0xe5 => Ok(Self::LeadE5),
-            0xfd => Ok(Self::LeadFd),
-            _ => Err(format!("lead {lead:#x} is not 0x81 to 0x84, 0xe5, or 0xfd")),
-        }
-    }
-}
-
-impl From<CatiaLegacyIdentityLead> for u8 {
-    fn from(lead: CatiaLegacyIdentityLead) -> Self {
-        match lead {
-            CatiaLegacyIdentityLead::Lead81 => 0x81,
-            CatiaLegacyIdentityLead::Lead82 => 0x82,
-            CatiaLegacyIdentityLead::Lead83 => 0x83,
-            CatiaLegacyIdentityLead::Lead84 => 0x84,
-            CatiaLegacyIdentityLead::LeadE5 => 0xe5,
-            CatiaLegacyIdentityLead::LeadFd => 0xfd,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

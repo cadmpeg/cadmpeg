@@ -179,11 +179,7 @@ fn check_pose(
 }
 
 fn first_occurrence(path: &OccurrencePath) -> Option<&str> {
-    path.0
-        .first()?
-        .occurrence
-        .occurrence_id()
-        .map(OccurrenceId::as_str)
+    path.first_occurrence_id().map(OccurrenceId::as_str)
 }
 
 #[cfg(test)]
