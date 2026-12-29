@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! References of the physical records and the primitive shapes of colliders.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::index::identities::BorrowedIdentities;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::physics::material_data::MaterialData;
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, PhysicsTarget};
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -146,8 +149,46 @@ fn primitive_defect(shape: &ColliderShape) -> Option<&'static str> {
     }
 }
 
+fn material_data_defect(data: &MaterialData) -> Option<String> {
+    let mut sources = BTreeSet::new();
+    if let Some(source) = data
+        .sources
+        .iter()
+        .find(|source| !sources.insert(&source.key))
+    {
+        return Some(format!("has two sources `{}`", source.key));
+    }
+    data.properties.iter().find_map(|property| {
+        if let Some(source) = &property.source {
+            if !sources.contains(source) {
+                return Some(format!("cites source `{source}`, which it does not hold"));
+            }
+        }
+        match property.conditions.thickness {
+            [Some(least), Some(greatest)] if least.get() > greatest.get() => {
+                Some("states a property over a reversed thickness range".to_owned())
+            }
+            _ => None,
+        }
+    })
+}
+
 pub(super) fn check_physics(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let model = &ids.ir().model;
+    for material in &model.physical_materials {
+        if let Some(defect) = material.data.as_deref().and_then(material_data_defect) {
+            record_finding(
+                findings,
+                Check::ReferentialIntegrity,
+                Severity::Error,
+                Some(material.id.as_str()),
+                cadmpeg_ir::rule!(
+                    "physics.material-data-invalid",
+                    "the material data {defect}"
+                ),
+            );
+        }
+    }
     if model.mass_properties.is_empty()
         && model.rigid_bodies.is_empty()
         && model.colliders.is_empty()

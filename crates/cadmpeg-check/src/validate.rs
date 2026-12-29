@@ -40,6 +40,7 @@ mod products;
 mod referential_integrity;
 mod tolerances;
 mod topology;
+mod views;
 
 use annotations_native::{check_annotations, check_native_links};
 use carriers_parameterization::{check_carrier_reachability, check_parameter_domains};
@@ -635,6 +636,9 @@ fn validate_model_findings_with_index<'ir>(
         }),
         Pass::plain(&["point_clouds"], |findings| {
             point_clouds::check_point_clouds(ir, findings);
+        }),
+        Pass::plain(&["saved_views"], |findings| {
+            views::check_saved_views(ir, findings);
         }),
         Pass::plain(&["presentation"], |findings| {
             check_presentation(ids, findings);

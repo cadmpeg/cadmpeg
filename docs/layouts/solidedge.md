@@ -2256,6 +2256,23 @@ Unstated regions:
 
 - `0..156` (156 B): Other feature fields.
 
+## `cutout_target_slot`
+
+Spec §6.1 · layout: byte offsets · size: 472 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_targets/recorded.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 468 | 4 | `target` | `u32` | little | spec | A `JMCutoutFunction` feature with one profile stores its target slot 468 bytes |
+
+Unstated regions:
+
+- `0..468` (468 B): Other feature fields.
+
 ## `reference_plane_construction`
 
 Spec §8.2 · layout: byte offsets · size: 526 B
@@ -3072,7 +3089,7 @@ Unstated regions:
 
 ## `contour_slots`
 
-Spec §15.5 · layout: byte offsets · size: 268 B
+Spec §15.5 · layout: byte offsets · size: 688 B
 
 Offsets are relative to the end of the function name.
 
@@ -3089,6 +3106,20 @@ Parsed by:
 | 208 | 4 | `width` | `u32` | little | spec | \| 208 \| `CLSID_JDim` extent distance along the profile normal \| |
 | 236 | 4 | `radius` | `u32` | little | spec | \| 236 \| `Double Value Object` inside bend radius \| |
 | 264 | 4 | `neutral_factor` | `u32` | little | spec | \| 264 \| `Double Value Object` neutral factor \| |
+| 292 | 4 | `first_code` | `u32` | little | spec | \| 292 \| `Double Value Object` first code; `57` is stored \| |
+| 320 | 4 | `miter_position` | `u32` | little | spec | \| 320 \| `Double Value Object` miter position code \| |
+| 348 | 4 | `miter_type_1` | `u32` | little | spec | \| 348 \| `Double Value Object` first miter type code \| |
+| 376 | 4 | `miter_type_2` | `u32` | little | spec | \| 376 \| `Double Value Object` second miter type code \| |
+| 404 | 4 | `miter_side_1` | `u32` | little | spec | \| 404 \| `Double Value Object` first miter side code \| |
+| 432 | 4 | `miter_side_2` | `u32` | little | spec | \| 432 \| `Double Value Object` second miter side code \| |
+| 460 | 4 | `miter_value_kind_1` | `u32` | little | spec | \| 460 \| `Double Value Object` kind code of the first miter angle \| |
+| 488 | 4 | `miter_value_kind_2` | `u32` | little | spec | \| 488 \| `Double Value Object` kind code of the second miter angle \| |
+| 516 | 4 | `miter_angle_1` | `u32` | little | spec | \| 516 \| `Double Value Object` first miter angle \| |
+| 544 | 4 | `miter_angle_2` | `u32` | little | spec | \| 544 \| `Double Value Object` second miter angle \| |
+| 572 | 4 | `miter_cut_type` | `u32` | little | spec | \| 572 \| `Double Value Object` miter cut type code \| |
+| 628 | 4 | `bend_method` | `u32` | little | spec | \| 628 \| `Double Value Object` bend method \| |
+| 656 | 4 | `bend_deduction` | `u32` | little | spec | \| 656 \| `Double Value Object` bend deduction \| |
+| 684 | 4 | `bend_allowance` | `u32` | little | spec | \| 684 \| `Double Value Object` bend allowance \| |
 
 Unstated regions:
 
@@ -3100,6 +3131,20 @@ Unstated regions:
 - `184..208` (24 B): Other feature fields.
 - `212..236` (24 B): Other feature fields.
 - `240..264` (24 B): Other feature fields.
+- `268..292` (24 B): Other feature fields.
+- `296..320` (24 B): Other feature fields.
+- `324..348` (24 B): Other feature fields.
+- `352..376` (24 B): Other feature fields.
+- `380..404` (24 B): Other feature fields.
+- `408..432` (24 B): Other feature fields.
+- `436..460` (24 B): Other feature fields.
+- `464..488` (24 B): Other feature fields.
+- `492..516` (24 B): Other feature fields.
+- `520..544` (24 B): Other feature fields.
+- `548..572` (24 B): Other feature fields.
+- `576..628` (52 B): Other feature fields.
+- `632..656` (24 B): Other feature fields.
+- `660..684` (24 B): Other feature fields.
 
 ## `unfold_slots`
 
@@ -3863,6 +3908,43 @@ Unstated regions:
 - `0..16` (16 B): Fields before the marker are not read.
 - `18..21` (3 B): Fields before the body identifier are not read.
 - `25..30` (5 B): Fields before the face name count are not read.
+
+## `topology_proxy_bodies`
+
+Spec §7.6 · layout: byte offsets · size: 29 B
+
+The entries of the bodies follow the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/proxy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 1 | `marker` | `u8` | little | spec | \| 16 \| `u8` `0xC8` \| · value `200` |
+| 17 | 1 | `entity_kind` | `u8` | little | spec | \| 17 \| `u8` entity kind: |
+| 25 | 4 | `count` | `u32` | little | spec | It stores a `u32` body count at object offset 25 |
+
+Unstated regions:
+
+- `0..16` (16 B): Fields before the marker are not read.
+- `18..25` (7 B): Fields before the body count are not read.
+
+## `topology_proxy_body`
+
+Spec §7.6 · layout: byte offsets · size: 17 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/proxy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `entity_kind` | `u8` | little | spec | \| 0 \| `u8` entity kind `15` \| |
+| 4 | 4 | `body_key` | `u32` | little | spec | \| 4 \| `u32` body identifier (§12.1) \| |
+
+Unstated regions:
+
+- `1..4` (3 B): Fields before the body identifier are not read.
+- `8..17` (9 B): Fields after the body identifier are not read.
 
 ## `spline_face`
 
@@ -4700,6 +4782,73 @@ Spec §6.2 · layout: byte offsets · size: 20 B
 Unstated regions:
 
 - `0..16` (16 B): The object frame and fields before the reverse-site reference.
+
+## `attached_contour_slots`
+
+Spec §15.9 · layout: byte offsets · size: 972 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/attached_contour.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `profile` | `u32` | little | spec | \| 68 \| the `CLSID_JProfile` open profile (§5.3) \| |
+| 96 | 4 | `edge` | `u32` | little | spec | \| 96 \| the `CLSID_JMTopologyProxy` first edge (§7.6) \| |
+| 124 | 4 | `thickness_side` | `u32` | little | spec | \| 124 \| `Double Value Object` thickness side \| |
+| 152 | 4 | `thickness` | `u32` | little | spec | \| 152 \| `Double Value Object` sheet thickness \| |
+| 180 | 4 | `kind` | `u32` | little | spec | \| 180 \| `Double Value Object` extent kind \| |
+| 208 | 4 | `projection_side` | `u32` | little | spec | \| 208 \| `Double Value Object` projection side \| |
+| 236 | 4 | `distance` | `u32` | little | spec | \| 236 \| `CLSID_JDim` extent distance \| |
+| 264 | 4 | `radius` | `u32` | little | spec | \| 264 \| `Double Value Object` inside bend radius \| |
+| 292 | 4 | `neutral_factor` | `u32` | little | spec | \| 292 \| `Double Value Object` neutral factor \| |
+| 348 | 4 | `relief_type` | `u32` | little | spec | \| 348 \| `Double Value Object` relief type \| |
+| 376 | 4 | `relief_width` | `u32` | little | spec | \| 376 \| `Double Value Object` relief width \| |
+| 404 | 4 | `relief_length` | `u32` | little | spec | \| 404 \| `Double Value Object` relief length \| |
+| 432 | 4 | `corner_relief` | `u32` | little | spec | \| 432 \| `Double Value Object` corner relief kind \| |
+| 460 | 4 | `miter_position` | `u32` | little | spec | \| 460 \| `Double Value Object` miter position code \| |
+| 488 | 4 | `miter_type_1` | `u32` | little | spec | \| 488 \| `Double Value Object` first miter type code \| |
+| 516 | 4 | `miter_type_2` | `u32` | little | spec | \| 516 \| `Double Value Object` second miter type code \| |
+| 544 | 4 | `miter_side_1` | `u32` | little | spec | \| 544 \| `Double Value Object` first miter side code \| |
+| 572 | 4 | `miter_side_2` | `u32` | little | spec | \| 572 \| `Double Value Object` second miter side code \| |
+| 656 | 4 | `miter_angle_1` | `u32` | little | spec | \| 656 \| `Double Value Object` first miter angle \| |
+| 684 | 4 | `miter_angle_2` | `u32` | little | spec | \| 684 \| `Double Value Object` second miter angle \| |
+| 740 | 4 | `more_edges` | `u32` | little | spec | \| 740 \| the `CLSID_JMTopologyProxy` further edges (§7.6) \| |
+| 828 | 4 | `corner_treatment` | `u32` | little | spec | \| 828 \| `Double Value Object` corner treatment code \| |
+| 884 | 4 | `corner_gap` | `u32` | little | spec | \| 884 \| `Double Value Object` corner gap \| |
+| 912 | 4 | `bend_method` | `u32` | little | spec | \| 912 \| `Double Value Object` bend method \| |
+| 940 | 4 | `bend_deduction` | `u32` | little | spec | \| 940 \| `Double Value Object` bend deduction \| |
+| 968 | 4 | `bend_allowance` | `u32` | little | spec | \| 968 \| `Double Value Object` bend allowance \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..124` (24 B): Other feature fields.
+- `128..152` (24 B): Other feature fields.
+- `156..180` (24 B): Other feature fields.
+- `184..208` (24 B): Other feature fields.
+- `212..236` (24 B): Other feature fields.
+- `240..264` (24 B): Other feature fields.
+- `268..292` (24 B): Other feature fields.
+- `296..348` (52 B): Other feature fields.
+- `352..376` (24 B): Other feature fields.
+- `380..404` (24 B): Other feature fields.
+- `408..432` (24 B): Other feature fields.
+- `436..460` (24 B): Other feature fields.
+- `464..488` (24 B): Other feature fields.
+- `492..516` (24 B): Other feature fields.
+- `520..544` (24 B): Other feature fields.
+- `548..572` (24 B): Other feature fields.
+- `576..656` (80 B): Other feature fields.
+- `660..684` (24 B): Other feature fields.
+- `688..740` (52 B): Other feature fields.
+- `744..828` (84 B): Other feature fields.
+- `832..884` (52 B): Other feature fields.
+- `888..912` (24 B): Other feature fields.
+- `916..940` (24 B): Other feature fields.
+- `944..968` (24 B): Other feature fields.
 
 ## Not tabulated
 
