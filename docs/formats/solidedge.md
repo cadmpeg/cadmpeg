@@ -3558,7 +3558,8 @@ pattern, and the decoder reports it with `assembly.pattern-unread`.
 A mirrored component is an occurrence (§9.2) whose rotation has determinant
 `+1`; the stored placement is not a reflection. A `CLSID_JAsmGroup` object
 stores the identifier of that occurrence as a `u32` at object offset 17.
-The copy names the same document site as its seed. Its placement stores the
+A rotated copy names the seed document site. A mirrored part names a different
+document site (§9.16). Its placement stores the
 proper rotation and translation of the copy independently of the seed.
 A change of mirror plane changes the copy placement. The group link
 continues to name the copy occurrence.
@@ -3581,29 +3582,71 @@ or `0`. For a mirror copy, the `u32` at `T` + 8 names the mirror plane
 (`JAsmRefPlane` or `ReferencePlaneObject`). A plane change changes this link.
 The name length determines both link positions.
 
-In the assembly-mirror form (`kind = 3` with a readable `ReferencePlaneObject`
-at `T` + 8), 16 zero bytes follow the plane identifier, followed by a counted
-list of `cnt1` 36-byte reference blocks (`u32 2`, `u32 20`, UTF-16LE
-`"References"`, `u32 4`, `u32 object_id`) and a counted list of `cnt2` 80-byte
-mirror entries. Each mirror entry holds a 36-byte reference block naming the
-seed `CLSID_JAsmReference`, a `u32` copy `CLSID_JAsmReference` identifier, a
-`u32` `CLSID_JExtRefObject` identifier, and a 36-byte reference block repeating
-the copy identifier.
+The local mirror form has kind `3`. Kind `2` names seeds in the document
+linked by its `CLSID_JAssemblyCopyReference`. A mirror plane can be a
+`ReferencePlaneObject` (§5.1) or a `JAsmRefPlane` (§9.7). After the plane
+identifier, 16 zero bytes precede a counted list of 36-byte reference values
+at `T` + 28. It names the excluded seeds. Each reference value has `u32 2`,
+`u32 20`, UTF-16LE `"References"`, `u32 4` and a `u32` object identifier.
+An excluded seed has no result. The list is followed by a counted list of
+80-byte mirror entries. Each entry holds a reference value naming the seed
+`CLSID_JAsmReference`, a `u32` result `CLSID_JAsmReference` identifier, a
+`u32` `CLSID_JExtRefObject` identifier, and a reference value that repeats the
+result identifier. In kind `2`, a seed identifier belongs to the linked
+document and a result identifier belongs to the assembly.
 
-Each referenced `CLSID_JExtRefObject` stores a `u32` mirror mode at offset 56
-(`5` for a rotated copy referencing the same `CLSID_JSite`, `1` for an
-opposite-hand mirrored part referencing a different `CLSID_JSite`), the seed
-occurrence's row-major rotation at offset 68 (nine `f64`), translation at
-offset 140 (three `f64` in metres), unit `f64` `1` at offset 164, copy-mode
-byte `1` at offset 172, the `u32` local axis reversal selector at offset 175
-(`0` for Z, `1` for X, `2` for Y), and the corresponding unit basis vector
-(`three f64`) at offset 203. When every seed-to-copy pair agrees with its
-mode's site relationship and matches the mirror plane reflection composed with
-the stated axis reversal about the seed origin, the decoder orders the mirror
-features topologically by seed dependency and emits typed `MirrorComponents`
-features in an ordered timeline container (with `SeedAxes` orientation for mode
-`5` and opposite-hand `None` orientation for mode `1`). Unmatched copy features
-remain native operations with `assembly.copy-operands-pending`.
+The `JAsmRefPlane` header has `u32 0x4101` at offset 8 and a `u32` UTF-16LE
+name code-unit count at offset 12. At the end of the name, its 80-byte plane
+frame has this layout:
+
+| Offset after name | Field |
+| ---: | --- |
+| 0 | header bytes `01 19 00 07 00 00 00 0E` |
+| 8 | three `f64`: a point on the assembly plane, in metres |
+| 32 | three `f64`: the unit normal of the assembly plane |
+| 56 | three `f64`: an orthogonal unit X-axis of the assembly plane |
+
+The `CLSID_JExtRefObject` object of an item states how the copy makes the result:
+
+| Offset | Field |
+| ---: | --- |
+| 56 | `u32` flags; bit `0x4` is set for a rotated part and clear for a mirrored part |
+| 68 | nine `f64`: the rotation of the seed, row-major as in §9.2 |
+| 140 | three `f64`: the translation of the seed, in metres |
+| 164 | `f64` `1` |
+| 172 | copy-mode byte `1` |
+| 175 | `u32` kind of the part plane |
+| 179 | three `f64`: a point on the part plane, in metres |
+| 203 | three `f64`: the unit normal of the part plane |
+| 227 | three `f64`: a unit direction of the part plane |
+
+Flags `5` state a rotated copy that uses the seed document. Flags `1` state
+a mirrored part that uses a different document. Other flag bits retain their
+stored values. The part plane is in the part frame. Kind `0` names the XY
+plane, `1` the YZ plane, and `2` the XZ plane. Kinds `3` and `4` can have a
+plane away from the part origin. The plane point and normal determine the
+reflection. A point of the result document goes to the assembly through a
+reflection in the part plane, the seed placement, and a reflection in the
+mirror plane. The two reflections give a proper rotation.
+
+The decoder checks the result position and rotation against this construction
+and the mode against the document sites for local seeds. It retains the excluded seed
+identifiers, flags, mode, plane kind, plane point and plane normal in native
+options. It states the rotated result with `SeedAxes` and the mirrored result
+with `None` orientation. A plane away from the part origin leaves the pivot
+unstated and charges `assembly.copy-operands-pending`. An absent or truncated
+external reference uses the seed and result placements to infer the reversed
+axis and charges `assembly.copy-assumed`. The pivot is the part origin when
+that reversal gives the result position. Otherwise a displacement along the
+reversed axis leaves the pivot unstated. An invalid complete reference leaves
+its result native. A result that disagrees with a readable
+external reference keeps its stored placement and native result identifier.
+The other readable results of the definition keep their typed seed-to-result
+pairs. The feature states unstated members and charges
+`assembly.copy-operands-pending`. Mirror features follow seed
+dependency order. Each placed occurrence stays placed once. Linked seeds keep their native
+identifiers and charge `assembly.copy-operands-pending`. Their external
+references supply the seed placements and result modes.
 
 ### 9.17 Embedded document of the assembly features
 
