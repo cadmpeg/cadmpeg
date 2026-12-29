@@ -5,9 +5,9 @@
 //! One curve or point off the Sketch plane makes the Sketch spatial. The other
 //! curves still divide the plane, and the stored rings name pieces of them as
 //! they do on a planar Sketch. Projected curves can lie in another plane along
-//! the Sketch plane, and the named curves tell which. The readings of a planar Sketch take the
-//! regions, and the curves around the regions state the profile, each with the
-//! piece that bounds them.
+//! the Sketch plane, and the named curves tell which. The readings of a planar
+//! Sketch take the regions, and the curves around the regions state the profile,
+//! each with the piece that bounds them.
 
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
@@ -459,9 +459,9 @@ fn named_curves(operand: &DesignSketchProfileOperand) -> BTreeSet<u64> {
         .collect()
 }
 
-/// The one height along the normal of the Sketch plane at which the curves
-/// that the operand names lie. `None` where they lie at several heights, or in
-/// the Sketch plane.
+/// The height along the normal of the Sketch plane at which the first curve
+/// that the operand names lies. `None` where it lies in the Sketch plane.
+/// [`InPlaneSketch::holds_every_member`] refuses a curve at another height.
 fn named_height(
     stream: &str,
     operand: &DesignSketchProfileOperand,
@@ -470,18 +470,13 @@ fn named_height(
 ) -> Option<f64> {
     let named = named_curves(operand);
     let owner = u32::try_from(operand.entity_id.suffix()).ok()?;
-    let mut heights = identities
-        .iter()
-        .filter(|curve| {
-            curve.owner_reference == Some(owner)
-                && named.contains(&curve.primary_id.get())
-                && native_stream(&curve.id) == Some(stream)
-        })
-        .map(|curve| Some(anchor(curve.geometry.as_ref()?)?.z));
-    let first = heights.next()??;
-    (first.abs() > tolerance
-        && heights.all(|height| height.is_some_and(|height| (height - first).abs() <= tolerance)))
-    .then_some(first)
+    let curve = identities.iter().find(|curve| {
+        curve.owner_reference == Some(owner)
+            && named.contains(&curve.primary_id.get())
+            && native_stream(&curve.id) == Some(stream)
+    })?;
+    let height = anchor(curve.geometry.as_ref()?)?.z;
+    (height.abs() > tolerance).then_some(height)
 }
 
 /// A point in the plane of `curve`, in the coordinates of the Sketch.
