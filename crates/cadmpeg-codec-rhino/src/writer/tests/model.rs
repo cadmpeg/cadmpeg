@@ -337,7 +337,9 @@ fn multi_face_solid_curve_count_error_does_not_say_planar_sheet() {
         face.name = None;
     }
     let shared_curve = ir.geometry.edges[0].curve().expect("edge 0 curve").clone();
-    let range = ir.geometry.edges[1].param_range().map(|r| r.get());
+    let range = ir.geometry.edges[1]
+        .param_range()
+        .map(cadmpeg_ir::scalar::FiniteVector::get);
     ir.geometry.edges[1].carrier =
         EdgeCarrier::new(Some(shared_curve), range).expect("shared curve carrier");
     let error = WritableModel::try_new(
