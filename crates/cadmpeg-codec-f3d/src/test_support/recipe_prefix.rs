@@ -19,7 +19,7 @@ fn push_operands(out: &mut Vec<u8>, operands: &[&[Name<'_>]]) {
     for names in operands {
         push(out, names.len());
         for (token, references) in *names {
-            super::lp_ascii(out, token);
+            cadmpeg_test_support::bytes::push_lp(out, token);
             push(out, 0);
             push(out, references.len());
             for reference in *references {

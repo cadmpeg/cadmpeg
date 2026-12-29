@@ -56,6 +56,7 @@ mod geom;
 mod instances;
 mod length;
 mod loss;
+pub mod mass_properties;
 mod mesh;
 mod occurrence;
 mod orientation;

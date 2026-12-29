@@ -695,3 +695,43 @@ fn a_terminated_declaration_keeps_a_seventeen_flag_extent_and_its_names() {
     );
     assert!(facts.unresolved.is_empty());
 }
+
+#[test]
+fn a_string_field_name_resolves_when_an_integer_value_shares_its_identity() {
+    let bytes = Fixture::new(&[
+        key(60, "CLASS"),
+        definition(50, 60, 1, [0; 8], 70, &FLAGS_14, &[1]),
+        field_name_list(70, &[101]),
+        counted_node(84, 4, 101, b"size"),
+        integers(101, &[42]),
+    ])
+    .bytes;
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.classes.len(), 1);
+    let names = facts.classes[0]
+        .field_names
+        .as_ref()
+        .expect("field names should resolve from the unique string value");
+    assert_eq!(names.names[0].text, "size");
+}
+
+#[test]
+fn a_scanned_declaration_with_a_damaged_next_pointer_is_refused() {
+    let mut bytes = key(60, "CLASS");
+    let offset = bytes.len();
+    let mut decl = definition(50, 60, 1, [0; 8], 1, &FLAGS_14, &[1]);
+    // Replace compact next pointer (encoded_xmt(1) = [0, 1], 2 bytes) with a
+    // 4-byte extended index whose quotient is zero: [0x80, 0x01, 0x00, 0x00].
+    // node header: tag(2) + count(4) + xmt(2) = 8 bytes.
+    decl.splice(8..10, [0x80, 0x01, 0x00, 0x00]);
+    bytes.extend(decl);
+
+    let facts = attribute_facts(&bytes).unwrap();
+    assert_eq!(facts.path, AttributeFactsPath::Scanned);
+    assert!(facts.classes.is_empty());
+    assert_eq!(
+        facts.unresolved,
+        [AttributeUnresolved::DefinitionRefused { offset, xmt: 50 }]
+    );
+}

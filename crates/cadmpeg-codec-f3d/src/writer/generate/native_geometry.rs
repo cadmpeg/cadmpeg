@@ -36,7 +36,7 @@ use super::native_bytes::{
     native_subident, native_surface_base, native_u16_string, native_vector,
 };
 use super::pcurve_domains::PcurveDomain;
-use crate::writer::primitives::{native_bool, unique_knot_count};
+use crate::writer::primitives::native_bool;
 use cadmpeg_asm::nurbs::support_chart::NativeChart;
 use cadmpeg_asm::units::LEN_TO_MM;
 
@@ -1109,9 +1109,13 @@ fn native_cached_procedural_surface(
         }
         ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
             let directrix = definition_payload.directrix();
-            let parameter_interval = definition_payload.parameter_interval();
+            let (parameter_interval, native_position) =
+                extrusion_bounds(model, definition_payload)?.ok_or_else(|| {
+                    CodecError::Malformed(
+                        "source-less F3D extrusion lacks its native interval or position".into(),
+                    )
+                })?;
             let direction = definition_payload.direction();
-            let native_position = definition_payload.native_position();
             let revision_form = definition_payload
                 .revision_form()
                 .map(cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm::to_raw);
@@ -1121,21 +1125,9 @@ fn native_cached_procedural_surface(
                 procedural,
                 crate::writer::generate::native_geometry::ExtrusionSurfaceRecord {
                     directrix,
-                    parameter_interval: parameter_interval
-                        .ok_or_else(|| {
-                            CodecError::Malformed(
-                                "source-less F3D extrusion lacks its native interval".into(),
-                            )
-                        })?
-                        .endpoints(),
+                    parameter_interval,
                     direction: direction.get(),
-                    native_position: native_position
-                        .ok_or_else(|| {
-                            CodecError::Malformed(
-                                "source-less F3D extrusion lacks its native position".into(),
-                            )
-                        })?
-                        .get(),
+                    native_position,
                     revision_form: revision_form.as_ref(),
                     solved_cache: Some(solved_cache),
                 },
@@ -1858,10 +1850,9 @@ fn native_cacheless_procedural_surface(
 ) -> Result<bool, CodecError> {
     if let ProceduralSurfaceDefinition::Extrusion(definition_payload) = procedural.definition() {
         let directrix = definition_payload.directrix();
-        let (Some(parameter_interval), Some(native_position)) = (
-            definition_payload.parameter_interval(),
-            definition_payload.native_position(),
-        ) else {
+        let Some((parameter_interval, native_position)) =
+            extrusion_bounds(model, definition_payload)?
+        else {
             return Ok(false);
         };
         let direction = definition_payload.direction();
@@ -1874,9 +1865,9 @@ fn native_cacheless_procedural_surface(
             procedural,
             crate::writer::generate::native_geometry::ExtrusionSurfaceRecord {
                 directrix,
-                parameter_interval: parameter_interval.endpoints(),
+                parameter_interval,
                 direction: direction.get(),
-                native_position: native_position.get(),
+                native_position,
                 revision_form: revision_form.as_ref(),
                 solved_cache: None,
             },
@@ -2812,6 +2803,47 @@ struct ExtrusionSurfaceRecord<'a> {
     solved_cache: Option<&'a NurbsSurface>,
 }
 
+fn extrusion_bounds(
+    model: &Carriers<'_>,
+    payload: &cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction,
+) -> Result<Option<([f64; 2], cadmpeg_ir::math::Point3)>, CodecError> {
+    let curve = model.curve(payload.directrix())?;
+    let interval = match payload.parameter_interval() {
+        Some(interval) => interval.endpoints(),
+        None => match curve {
+            SolvedCurveGeometry::Nurbs(nurbs) => {
+                let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                else {
+                    return Ok(None);
+                };
+                domain.endpoints()
+            }
+            _ => return Ok(None),
+        },
+    };
+    let position = match payload.native_position() {
+        Some(position) => position.get(),
+        None => match curve {
+            SolvedCurveGeometry::Nurbs(nurbs) => cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                nurbs,
+                interval[0],
+            )
+            .map_err(|error| match error {
+                cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit) => {
+                    CodecError::ResourceLimit(limit)
+                }
+                _ => CodecError::Malformed(
+                    "source-less F3D extrusion directrix start point could not be evaluated".into(),
+                ),
+            })?
+            .get(),
+            _ => return Ok(None),
+        },
+    };
+    Ok(Some((interval, position)))
+}
+
 fn encode_native_extrusion(
     bytes: &mut Vec<u8>,
     model: &Carriers<'_>,
@@ -2951,7 +2983,7 @@ fn native_variable_blend_value(
         } => {
             native_f64(bytes, parameters[0]);
             native_f64(bytes, parameters[1]);
-            native_f64(bytes, *width);
+            native_f64(bytes, *width / LEN_TO_MM);
         }
         VariableBlendValuePayload::EdgeOffset {
             scalars, lengths, ..
@@ -3672,7 +3704,7 @@ fn native_nurbs_1d<const D: usize>(
     native_enum(bytes, if periodic { 2 } else { 0 });
     native_count(
         bytes,
-        unique_knot_count(knots),
+        knots.chunk_by(|a, b| a == b).count(),
         "F3D unique-knot count exceeds i64",
     )?;
     native_nurbs_knots(bytes, knots)?;
@@ -5636,7 +5668,7 @@ fn native_nurbs_knot_counts(bytes: &mut Vec<u8>, knots: [&[f64]; 2]) -> Result<(
     for knots in knots {
         native_count(
             bytes,
-            unique_knot_count(knots),
+            knots.chunk_by(|a, b| a == b).count(),
             "F3D unique-knot count exceeds i64",
         )?;
     }
@@ -5644,26 +5676,20 @@ fn native_nurbs_knot_counts(bytes: &mut Vec<u8>, knots: [&[f64]; 2]) -> Result<(
 }
 
 fn native_nurbs_knots(bytes: &mut Vec<u8>, knots: &[f64]) -> Result<(), CodecError> {
-    let mut runs = Vec::<(f64, usize)>::new();
-    for knot in knots {
-        if let Some((value, count)) = runs.last_mut() {
-            if *value == *knot {
-                *count += 1;
-                continue;
-            }
-        }
-        runs.push((*knot, 1));
-    }
-    let run_count = runs.len();
-    for (index, (value, expanded)) in runs.into_iter().enumerate() {
-        let endpoint_extra = usize::from(index == 0 || index + 1 == run_count);
-        let stored = expanded
+    let mut runs = knots.chunk_by(|a, b| a == b).peekable();
+    let mut first = true;
+    while let Some(run) = runs.next() {
+        let last = runs.peek().is_none();
+        let endpoint_extra = usize::from(first || last);
+        first = false;
+        let stored = run
+            .len()
             .checked_sub(endpoint_extra)
             .filter(|value| *value > 0)
             .ok_or_else(|| {
                 CodecError::Malformed("F3D NURBS endpoint multiplicity is invalid".into())
             })?;
-        native_f64(bytes, value);
+        native_f64(bytes, run[0]);
         native_count(bytes, stored, "F3D knot multiplicity exceeds i64")?;
     }
     Ok(())
@@ -5728,6 +5754,68 @@ mod null_law_token_tests {
         };
         let error = error.to_string();
         assert!(error.contains(NULL_LAW_TOKEN), "{error}");
+    }
+
+    #[test]
+    fn extrusion_bounds_derives_nurbs_and_skips_non_nurbs() {
+        use cadmpeg_ir::geometry::analytic::LineCurve;
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+        use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::ids::CurveId;
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        let nurbs_id = CurveId::mint("test:curve:nurbs-directrix#0").expect("id");
+        let nurbs = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 2.0, 3.0)],
+            None,
+            false,
+        )
+        .expect("linear NURBS curve");
+        ir.geometry.curves.push(Curve::new(
+            nurbs_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        ));
+        let line_id = CurveId::mint("test:curve:line-directrix#0").expect("id");
+        let line = LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS);
+        ir.geometry.curves.push(Curve::new(
+            line_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        ));
+        let model = Carriers::new(&ir.geometry);
+
+        let nurbs_payload = ExtrusionSurfaceConstruction::try_new(
+            nurbs_id,
+            None,
+            Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+        .expect("extrusion payload");
+        let (interval, position) = super::extrusion_bounds(&model, &nurbs_payload)
+            .expect("valid NURBS directrix")
+            .expect("bounds derived from NURBS directrix");
+        assert_eq!(interval, [0.0, 1.0]);
+        assert_eq!(position, Point3::new(1.0, 2.0, 3.0));
+
+        let line_payload = ExtrusionSurfaceConstruction::try_new(
+            line_id,
+            None,
+            Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+        .expect("extrusion payload");
+        assert!(
+            super::extrusion_bounds(&model, &line_payload)
+                .expect("non-NURBS returns Ok(None)")
+                .is_none(),
+            "missing bounds on non-NURBS directrix should omit gracefully"
+        );
     }
 }
 

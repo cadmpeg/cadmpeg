@@ -9,6 +9,7 @@ mod cylinder_rows;
 mod general_tolerance;
 mod hole_places;
 mod pmi;
+mod pmi_notes;
 mod revolved_rows;
 mod row_owners;
 mod sketch_arc_sense;

@@ -22,8 +22,7 @@ pub const TOKEN_WRONG_BASE: &str = "SCH_SW_33103_11004";
 
 const DESCRIPTION: &str = "partition body";
 
-/// The base-11000 null-real tolerance sentinel.
-const NULL_REAL: [u8; 8] = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
+use crate::records::fields::NULL_REAL_BYTES as NULL_REAL;
 
 const RESOLUTION_SIZE: f64 = 1000.0;
 const RESOLUTION_LINEAR: f64 = 1.0e-8;

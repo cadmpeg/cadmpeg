@@ -169,18 +169,12 @@ fn validate_native(
     token: NativeToken,
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.own(token) else {
-        return Ok(Vec::new());
-    };
-    match native_findings(ctx, namespace, ir) {
-        Ok(findings) => Ok(findings),
-        Err(error) => {
-            Ok(vec![error.into_finding(
-                NATIVE_RECORDS,
-                "FCStd native records are invalid",
-            )?])
-        }
-    }
+    cadmpeg_ir::native::validate_own_native(
+        ir.native.own(token),
+        NATIVE_RECORDS,
+        "FCStd native records are invalid",
+        |namespace| native_findings(ctx, namespace, ir),
+    )
 }
 
 fn native_findings(

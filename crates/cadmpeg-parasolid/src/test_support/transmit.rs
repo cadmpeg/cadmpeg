@@ -280,7 +280,7 @@ fn wire_stream(circle: Option<WireCircle>) -> Vec<u8> {
     stream
 }
 
-const NULL_REAL: f64 = -3.14158e13;
+use crate::records::fields::NULL_REAL;
 
 fn node_head(out: &mut Vec<u8>, kind: u16, first: bool, xmt: u16) {
     out.extend_from_slice(&kind.to_be_bytes());

@@ -132,6 +132,7 @@ pub(crate) fn carrier_candidates(
                 "JMMirrorCopyFunction"
                     | "JMUserDefinedPatternFunction"
                     | "JMFastPatternFunction"
+                    | "JMBodyPatternFunction"
                     | "JMSmartPatternFunction"
                     | "JMFastMirrorFunction"
                     | "JMGroupDummyFastPatternFunction"
@@ -332,7 +333,8 @@ pub(crate) fn holds_assumed_class(
 pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
     let note = SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(
         "older class names use the corresponding profile, curve, axis, pattern, dimension, \
-         hole-property and topology-proxy layouts, and the current suppression bit",
+         hole-property, topology-proxy, construction and key-point-extent layouts, and the \
+         current suppression bit",
     );
     if losses.iter().all(|loss| loss.code != note.code) {
         losses.push(note);

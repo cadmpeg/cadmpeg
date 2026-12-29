@@ -808,7 +808,9 @@ fn accepts_and_validates_gui_custom_enumerations() {
 
     for invalid in [
         br#"<Integer value="1"/><CustomEnumList count="0"/>"#.as_slice(),
+        br#"<Integer value="0" CustomEnum="false"/><CustomEnumList count="1"><Enum value="None"/></CustomEnumList>"#.as_slice(),
         br#"<Integer value="1" CustomEnum="true"/><CustomEnumList count="2"><Enum value="None"/></CustomEnumList>"#.as_slice(),
+        br#"<Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="None"><Nested/></Enum></CustomEnumList>"#.as_slice(),
     ] {
         let gui = [
             br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Model"><Properties Count="1"><Property name="Pattern" type="App::PropertyEnumeration">"#.as_slice(),
@@ -820,6 +822,48 @@ fn accepts_and_validates_gui_custom_enumerations() {
             .expect("invalid GUI enum remains source-only");
         assert_gui_metadata_recovery(&recovered);
     }
+
+    let unselected = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Model"><Properties Count="1"><Property name="Pattern" type="App::PropertyEnumeration"><Integer value="-1"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+    let decoded = decode_gui(MODEL_DOCUMENT, unselected).expect("negative index selects nothing");
+    assert!(decoded.report().losses.iter().all(|loss| {
+        loss.code.local_code() != "source.gui-unreadable"
+            && loss.code.local_code() != "metadata.gui-metadata-unreadable"
+    }));
+}
+
+#[test]
+fn gui_file_property_records_name_attribute_side_entry() {
+    let gui = model_gui(
+        r#"<Property name="Side" type="App::PropertyFile"><String value="" name="side.txt"/></Property>"#,
+    );
+    let decoded = decode_entries(&[
+        ("Document.xml", MODEL_DOCUMENT),
+        ("GuiDocument.xml", gui.as_bytes()),
+        ("side.txt", b"hello"),
+    ])
+    .expect("GUI file property with name attribute");
+    let properties =
+        native_arena::<crate::native::GuiPropertyRecord>(decoded.ir(), "gui_properties");
+    let side = properties
+        .iter()
+        .find(|property| property.name == "Side")
+        .expect("Side property");
+    assert_eq!(side.side_entries, vec!["side.txt".to_owned()]);
+}
+
+#[test]
+fn gui_property_and_state_enforce_descendant_value_xml_copy_bound() {
+    let payload = "a".repeat(6 * 1024 * 1024);
+    let nested = format!("<Outer><Middle><Leaf>{payload}</Leaf></Middle></Outer>");
+    let provider_gui = model_gui(format!(
+        r#"<Property name="Big" type="App::PropertyString">{nested}</Property>"#
+    ));
+    assert_gui_given_up(decode_gui(MODEL_DOCUMENT, provider_gui.as_bytes()));
+
+    let state_gui = format!(
+        r#"<Document SchemaVersion="1"><ViewProviderData Count="0"/><Camera settings=""/><Extra>{nested}</Extra></Document>"#
+    );
+    assert_gui_given_up(decode_gui(MODEL_DOCUMENT, state_gui.as_bytes()));
 }
 
 #[test]
@@ -1454,6 +1498,17 @@ fn gui_document_given_up(
 mod give_up_cause;
 
 mod line_styles;
+
+#[test]
+fn requires_alpha_conversion_uses_parsed_program_version() {
+    use super::color::requires_alpha_conversion;
+    assert!(requires_alpha_conversion(Some("0.21.2")));
+    assert!(requires_alpha_conversion(Some("FreeCAD 0.21")));
+    assert!(requires_alpha_conversion(Some("1.0.2")));
+    assert!(!requires_alpha_conversion(Some("1.01")));
+    assert!(!requires_alpha_conversion(Some("1.1.0")));
+    assert!(!requires_alpha_conversion(None));
+}
 
 mod link_overrides;
 

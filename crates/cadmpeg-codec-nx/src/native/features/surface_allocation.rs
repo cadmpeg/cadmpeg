@@ -49,19 +49,6 @@ pub(in crate::native) struct FeatureSurfaceConstructionPayload {
     pub(super) content: FeaturePayloadContent<Vec<FeaturePayloadBlock>>,
 }
 
-fn check_byte_adjacent(spans: impl Iterator<Item = (u64, u64)>) -> Result<(), &'static str> {
-    let mut prev: Option<(u64, u64)> = None;
-    for span in spans {
-        if let Some((offset, len)) = prev {
-            if offset.checked_add(len) != Some(span.0) {
-                return Err("block_source_offsets must form a byte-adjacent allocation");
-            }
-        }
-        prev = Some(span);
-    }
-    Ok(())
-}
-
 fn check_consecutive_block_ids<'a>(
     items: impl IntoIterator<Item = (&'a str, u32)>,
 ) -> Result<(), &'static str> {
@@ -186,8 +173,13 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
             (b.id.as_str(), index)
         }))
         .map_err(serde::de::Error::custom)?;
-        check_byte_adjacent(blocks.iter().map(|b| (b.source_offset, b.byte_len)))
-            .map_err(serde::de::Error::custom)?;
+        for pair in blocks.windows(2) {
+            if pair[0].source_offset.checked_add(pair[0].byte_len) != Some(pair[1].source_offset) {
+                return Err(serde::de::Error::custom(
+                    "block_source_offsets must form a byte-adjacent allocation",
+                ));
+            }
+        }
         Ok(Self {
             id: wire.id,
             operation_label: wire.operation_label,
