@@ -5,12 +5,11 @@ use crate::test_support::assembly_fixture::{redirections_json, XREF_ROLE};
 use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::timeline_fixture::{append_timeline, TIMELINE_TYPE};
-use crate::test_support::{
-    legacy_attributed_external_placement, lp_ascii, lp_utf16, push_reference_u64,
-};
+use crate::test_support::{legacy_attributed_external_placement, lp_utf16, push_reference_u64};
 use cadmpeg_f3d_native::records::entity_header::PIN_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(crate) const PIN: u64 = 900;
 pub(crate) const LINKED_OCCURRENCE_KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
@@ -165,7 +164,7 @@ pub(crate) fn records(pin: Pin, extension: Extension, locator_version: u32) -> V
 
 pub(crate) fn tagged(tag: usize, bytes: &[u8]) -> Vec<u8> {
     let mut record = Vec::new();
-    lp_ascii(&mut record, &tag.to_string());
+    push_lp(&mut record, tag.to_string());
     record.extend_from_slice(bytes);
     record
 }

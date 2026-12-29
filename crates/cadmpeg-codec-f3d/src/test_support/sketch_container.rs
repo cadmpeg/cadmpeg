@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Records of a sketch container.
 
-use super::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
+use super::{indexed_header, lp_utf16, push_reference_u64};
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(crate) const HALF_TURN: [[f64; 4]; 4] = [
     [1.0, 0.0, 0.0, 5.0],
@@ -28,8 +29,8 @@ pub(crate) fn sketch_container(
         bytes.extend_from_slice(&[0; 9]);
         bytes.push(1);
         bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_ascii(&mut bytes, "EntityGenesis");
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+        push_lp(&mut bytes, "EntityGenesis");
+        push_lp(&mut bytes, "IntrinsicMetaTypeuint64");
         bytes.extend_from_slice(&2u64.to_le_bytes());
         lp_utf16(&mut bytes, &format!("0_{index}"));
     } else {

@@ -3164,11 +3164,12 @@ mod tests {
     };
     use crate::metastream::MetaStream;
     use crate::paramesh::MeshContainer;
-    use crate::test_support::{lp_ascii, lp_utf16};
+    use crate::test_support::lp_utf16;
     use cadmpeg_core::CodecError;
     use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
     use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::UnitVector3;
+    use cadmpeg_test_support::bytes::push_lp;
 
     #[track_caller]
     fn registered_type<'a>(meta: &'a MetaStream, type_guid: &str) -> &'a SegmentTypeData {
@@ -3269,7 +3270,7 @@ mod tests {
         let mut bytes = Vec::new();
         push_indexed_header(&mut bytes, class_tag, record_index);
         bytes.extend_from_slice(&[0; 21]);
-        lp_ascii(&mut bytes, fusion_uuid);
+        push_lp(&mut bytes, fusion_uuid);
         push_reference(&mut bytes, entry_name_record_index);
         bytes.extend_from_slice(&[0; 4]);
         bytes
@@ -3397,14 +3398,14 @@ mod tests {
             &(u32::try_from(flags.len()).expect("fixture value fits u32")).to_le_bytes(),
         );
         for (guid, value) in flags {
-            lp_ascii(&mut bytes, guid);
+            push_lp(&mut bytes, guid);
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(
             &(u32::try_from(filenames.len()).expect("fixture value fits u32")).to_le_bytes(),
         );
         for (guid, target) in filenames {
-            lp_ascii(&mut bytes, guid);
+            push_lp(&mut bytes, guid);
             push_reference(&mut bytes, *target);
         }
         bytes

@@ -209,16 +209,27 @@ pub(super) fn class_name<'a>(types: &[TypeDefinition<'a>], ordinal: u8) -> Optio
     types.get(idx).map(|def| def.name)
 }
 
+pub(super) fn resolve_unique_expression<'a, T>(
+    ref_index: u32,
+    ext_links: &ExtLinkTable,
+    exp_tables: &[ExpressionObjectTable<'a>],
+    mut decode: impl FnMut(&ExpressionObjectTable<'a>, usize) -> Option<T>,
+) -> Option<T> {
+    let link = ext_links.get(ref_index)?;
+    super::unique_candidate(exp_tables.iter().filter_map(|table| {
+        let idx = table.index_by_oid(link.object_id)?;
+        decode(table, idx)
+    }))
+}
+
 fn resolve_expression_name<'a>(
     ref_index: u32,
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'a>],
 ) -> Option<&'a str> {
-    let link = ext_links.get(ref_index)?;
-    super::unique_candidate(exp_tables.iter().filter_map(|table| {
-        let idx = table.index_by_oid(link.object_id)?;
+    resolve_unique_expression(ref_index, ext_links, exp_tables, |table, idx| {
         table.expression_name(idx)
-    }))
+    })
 }
 
 fn resolve_constant_scalar(
@@ -226,11 +237,30 @@ fn resolve_constant_scalar(
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'_>],
 ) -> Option<f64> {
-    let link = ext_links.get(ref_index)?;
-    super::unique_candidate(exp_tables.iter().filter_map(|table| {
-        let idx = table.index_by_oid(link.object_id)?;
+    resolve_unique_expression(ref_index, ext_links, exp_tables, |table, idx| {
         table.constant_scalar(idx)
-    }))
+    })
+}
+
+fn collect_linked_sketches(
+    oid: u32,
+    model_tables: &[ModelObjectTable<'_>],
+    curve_oid_to_sketch: &BTreeMap<u32, u64>,
+    sketches: &mut BTreeSet<u64>,
+) {
+    if let Some(&sketch_offset) = curve_oid_to_sketch.get(&oid) {
+        sketches.insert(sketch_offset);
+    }
+    if let Some(ref_oids) = resolve_unique_model(model_tables, oid, |table, idx| {
+        let refs = parse_section_sketch_refs(table, idx);
+        (!refs.is_empty()).then_some(refs)
+    }) {
+        for ref_oid in ref_oids {
+            if let Some(&sketch_offset) = curve_oid_to_sketch.get(&ref_oid) {
+                sketches.insert(sketch_offset);
+            }
+        }
+    }
 }
 
 fn iter_payload_refs(payload: &[u8]) -> Vec<(usize, PayloadIndexToken)> {
@@ -330,9 +360,6 @@ pub(crate) fn parse_extrude_construction(
         let Some(link) = ext_links.get(token.value()) else {
             continue;
         };
-        if let Some(&sketch_offset) = curve_oid_to_sketch.get(&link.object_id) {
-            sketches.insert(sketch_offset);
-        }
         for row in resolve_unique_model(model_tables, link.object_id, |table, idx| {
             let rows = section_chain_rows(table, idx);
             (!rows.is_empty()).then_some(rows)
@@ -350,16 +377,12 @@ pub(crate) fn parse_extrude_construction(
                     .or_insert(Some(row));
             }
         }
-        if let Some(ref_oids) = resolve_unique_model(model_tables, link.object_id, |table, idx| {
-            let refs = parse_section_sketch_refs(table, idx);
-            (!refs.is_empty()).then_some(refs)
-        }) {
-            for oid in ref_oids {
-                if let Some(&sketch_offset) = curve_oid_to_sketch.get(&oid) {
-                    sketches.insert(sketch_offset);
-                }
-            }
-        }
+        collect_linked_sketches(
+            link.object_id,
+            model_tables,
+            curve_oid_to_sketch,
+            &mut sketches,
+        );
         if let Some(dir) = resolve_unique_model(model_tables, link.object_id, |table, idx| {
             let (bytes, _) = table.object(idx)?;
             parse_direction_vector(bytes)
@@ -600,21 +623,12 @@ pub(crate) fn parse_revolve_construction(
     let mut sketches = BTreeSet::new();
     for (_, token) in iter_payload_refs(payload) {
         if let Some(link) = ext_links.get(token.value()) {
-            if let Some(&sketch_offset) = curve_oid_to_sketch.get(&link.object_id) {
-                sketches.insert(sketch_offset);
-            }
-            if let Some(ref_oids) =
-                resolve_unique_model(model_tables, link.object_id, |table, idx| {
-                    let refs = parse_section_sketch_refs(table, idx);
-                    (!refs.is_empty()).then_some(refs)
-                })
-            {
-                for oid in ref_oids {
-                    if let Some(&sketch_offset) = curve_oid_to_sketch.get(&oid) {
-                        sketches.insert(sketch_offset);
-                    }
-                }
-            }
+            collect_linked_sketches(
+                link.object_id,
+                model_tables,
+                curve_oid_to_sketch,
+                &mut sketches,
+            );
         }
     }
     if sketches.len() == 1 {

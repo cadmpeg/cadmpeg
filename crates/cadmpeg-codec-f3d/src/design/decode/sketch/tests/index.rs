@@ -31,11 +31,11 @@ fn record_header_primary_index_overrides_a_header_shaped_payload() {
 
     let bulk_name = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let mut bulk = Vec::new();
-    crate::test_support::lp_ascii(&mut bulk, "690");
+    cadmpeg_test_support::bytes::push_lp(&mut bulk, "690");
     bulk.extend_from_slice(&7_u32.to_le_bytes());
     bulk.extend_from_slice(&[0; 5]);
     let primary_offset = u64::try_from(bulk.len()).unwrap();
-    crate::test_support::lp_ascii(&mut bulk, "256");
+    cadmpeg_test_support::bytes::push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&7_u32.to_le_bytes());
     bulk.extend_from_slice(&[0; 20]);
     let meta = design_metastream_with_records(

@@ -1,5 +1,6 @@
 use super::*;
-use crate::test_support::{indexed_header, lp_ascii, push_marked_reference};
+use crate::test_support::{indexed_header, push_marked_reference};
+use cadmpeg_test_support::bytes::push_lp;
 
 /// CADIR §3.3: each give-up states its own cause. A nonfinite scalar breaks
 /// the frame, and the adjacent form without a reading conforms to it.
@@ -51,8 +52,8 @@ fn a_work_axis_scope_names_the_axis_entity_that_it_references() {
         bytes
     };
     let mut property = vec![1, 1, 0, 0, 0];
-    lp_ascii(&mut property, "EntityGenesis");
-    lp_ascii(&mut property, "IntrinsicMetaTypeuint64");
+    push_lp(&mut property, "EntityGenesis");
+    push_lp(&mut property, "IntrinsicMetaTypeuint64");
     property.extend_from_slice(&5u64.to_le_bytes());
     let entities = crate::design::decode::meta::StreamTypes::from_iter([
         (74, (ORIGIN_AXIS_TYPE_GUID, 0)),

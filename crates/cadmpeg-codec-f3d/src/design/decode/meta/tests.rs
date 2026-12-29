@@ -13,10 +13,10 @@ use std::io::{Cursor, Write};
 
 use zip::CompressionMethod;
 
-use crate::test_support::lp_ascii;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::with_scan;
+use cadmpeg_test_support::bytes::push_lp;
 
 use super::decode_component_naming_spaces;
 use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
@@ -146,10 +146,10 @@ fn unreadable_primary_headers_keep_their_indexed_sibling() {
         ("256", 41, vec![42]),
     ] {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, class);
+        push_lp(&mut bytes, class);
         bytes.extend_from_slice(&stored_entity.to_le_bytes());
         let sibling_start = bytes.len();
-        lp_ascii(&mut bytes, "256");
+        push_lp(&mut bytes, "256");
         bytes.extend_from_slice(&42u32.to_le_bytes());
         let meta = crate::metastream::MetaStream {
             types: vec![crate::design::test_support::design_type(
@@ -197,10 +197,10 @@ fn unreadable_primary_headers_keep_their_indexed_sibling() {
 fn unread_primary_headers_are_given_up_once_for_the_design_stream() {
     const GUID: &str = "00000000-0000-0000-0000-000000000001";
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, "bad");
+    push_lp(&mut bulk, "bad");
     bulk.extend_from_slice(&41u32.to_le_bytes());
     let sibling_start = bulk.len();
-    lp_ascii(&mut bulk, "256");
+    push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&42u32.to_le_bytes());
     let meta = design_metastream_with_records(
         &[(GUID, "", 0, "Test", &[41, 42])],
@@ -236,9 +236,9 @@ fn unread_primary_headers_are_given_up_once_for_the_design_stream() {
 
 fn timeline_with_items(items: &[Option<u64>]) -> Vec<u8> {
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, "256");
+    push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0, 1]);
     bulk.extend_from_slice(&17_u64.to_le_bytes());
     bulk.extend_from_slice(&[0, 0]);
@@ -260,9 +260,9 @@ fn timeline_with_items(items: &[Option<u64>]) -> Vec<u8> {
 fn feature_timeline_id_escapes_its_stream_scope() {
     let stream = "Fusion% Asset:Name[Active]/Design1/BulkStream.dat";
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, "256");
+    push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0, 1]);
     bulk.extend_from_slice(&17_u64.to_le_bytes());
     bulk.extend_from_slice(&[0, 0]);
@@ -632,7 +632,7 @@ fn design_feature_timeline_versions_share_variable_width_local_references() {
         out.push(1);
         out.extend_from_slice(&target.to_le_bytes());
         if inline_type {
-            lp_ascii(out, INLINE_TYPE_GUID);
+            push_lp(out, INLINE_TYPE_GUID);
         }
         out.extend_from_slice(&[0, 0]);
     }
@@ -650,9 +650,9 @@ fn design_feature_timeline_versions_share_variable_width_local_references() {
     }
 
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, "256");
+    push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0]);
     local_reference(&mut bulk, 17, false);
     bulk.extend_from_slice(&2_u32.to_le_bytes());
