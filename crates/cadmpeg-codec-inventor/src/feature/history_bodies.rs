@@ -7,7 +7,7 @@
 //! reader materializes that state, decodes it, and keeps the state together
 //! with the id that the one body with the checked key has in it.
 
-use cadmpeg_ir::topology::body_reach::{
+use cadmpeg_ir::queries::body_reach::{
     has_solved_geometry, is_self_contained, BodyIndex, ReachedIds, UsedRecord,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -20,8 +20,8 @@ use cadmpeg_asm::history::content::{payload, same_content};
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::schema::EntitySchema;
@@ -89,6 +89,8 @@ pub(crate) struct Outcome {
 pub(crate) struct StateRecords {
     pub(crate) geometry: Topology,
     pub(crate) unknowns: Vec<UnknownRecord>,
+    pub(crate) retained_kinds:
+        BTreeMap<cadmpeg_ir::ids::UnknownId, cadmpeg_asm::brep::loss::RetainedKind>,
     pub(crate) provenance: Vec<AnnotationRecord>,
     pub(crate) helix_axes_assumed: usize,
 }
@@ -340,6 +342,7 @@ pub(crate) fn build(
                     carriers.end_table();
                     let mut brep = decoded?;
                     let unknowns = std::mem::take(&mut brep.unknowns);
+                    let retained_kinds = std::mem::take(&mut brep.retained_kinds);
                     let provenance = std::mem::take(&mut brep.annotation_records);
                     let helix_axes_assumed = brep.stats.helix_axes_assumed;
                     let state = transfer_inspection(state_ctx, brep)?;
@@ -364,6 +367,7 @@ pub(crate) fn build(
                     let state = StateRecords {
                         geometry: state.geometry,
                         unknowns,
+                        retained_kinds,
                         provenance,
                         helix_axes_assumed,
                     };

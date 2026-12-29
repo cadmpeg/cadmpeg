@@ -18,9 +18,9 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 cadmpeg_core::named_optional_field!(deserialize_active<T>, T, "active");
 cadmpeg_core::named_optional_field!(deserialize_allocation_owner<T>, T, "allocation_owner");
@@ -622,13 +622,13 @@ pub(crate) struct CatiaConsolidatedCone {
     /// The radius of the cross-section at the origin.
     reference_radius: FiniteReal,
     /// Active azimuth interval.
-    angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    angular_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Native slant-coordinate interval.
-    slant_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    slant_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Scale from azimuth to stored U parameter.
     angular_scale: cadmpeg_ir::scalar::PositiveReal,
     /// Full-turn azimuth chart domain.
-    angular_domain: cadmpeg_ir::topology::IncreasingParameterInterval,
+    angular_domain: cadmpeg_ir::scalar::IncreasingParameterInterval,
 }
 
 #[derive(Deserialize)]
@@ -641,34 +641,35 @@ struct CatiaConsolidatedConeWire {
     axis: crate::checked::RelaxedUnitVector3,
     radial_angle: cadmpeg_ir::scalar::Angle,
     reference_radius: FiniteReal,
-    angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
-    slant_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    angular_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
+    slant_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     angular_scale: cadmpeg_ir::scalar::PositiveReal,
-    angular_domain: cadmpeg_ir::topology::IncreasingParameterInterval,
+    angular_domain: cadmpeg_ir::scalar::IncreasingParameterInterval,
+}
+
+impl CatiaConsolidatedCone {
+    pub(crate) fn is_valid(&self) -> bool {
+        crate::checked::UnitFrame3::beside_product(self.axis, self.direction_x, self.direction_y)
+            .is_some()
+            && crate::analytic::charts::cone_angles_are_valid(
+                self.radial_angle.get(),
+                self.angular_range.endpoints(),
+                self.angular_domain.endpoints(),
+            )
+            && crate::analytic::cone_radius_at(
+                self.reference_radius.get(),
+                self.radial_angle,
+                self.slant_range.lower(),
+            )
+            .is_some()
+    }
 }
 
 impl TryFrom<CatiaConsolidatedConeWire> for CatiaConsolidatedCone {
     type Error = &'static str;
 
     fn try_from(wire: CatiaConsolidatedConeWire) -> Result<Self, Self::Error> {
-        if crate::checked::UnitFrame3::either_handed(wire.axis, wire.direction_x, wire.direction_y)
-            .is_none()
-            || !(0.0 < wire.radial_angle.get()
-                && wire.radial_angle.get() < std::f64::consts::FRAC_PI_2)
-            || !crate::analytic::angular_range_is_in_turn(
-                wire.angular_range.endpoints(),
-                wire.angular_domain.endpoints(),
-            )
-            || crate::analytic::cone_radius_at(
-                wire.reference_radius.get(),
-                wire.radial_angle,
-                wire.slant_range.lower(),
-            )
-            .is_none()
-        {
-            return Err("invalid consolidated cone frame or chart");
-        }
-        Ok(Self {
+        let cone = Self {
             id: wire.id,
             byte_offset: wire.byte_offset,
             origin: wire.origin,
@@ -681,7 +682,10 @@ impl TryFrom<CatiaConsolidatedConeWire> for CatiaConsolidatedCone {
             slant_range: wire.slant_range,
             angular_scale: wire.angular_scale,
             angular_domain: wire.angular_domain,
-        })
+        };
+        cone.is_valid()
+            .then_some(cone)
+            .ok_or("invalid consolidated cone frame or chart")
     }
 }
 
@@ -704,7 +708,7 @@ pub(crate) struct CatiaConsolidatedCircle {
     /// Circle radius in millimetres.
     radius: cadmpeg_ir::scalar::PositiveLength,
     /// Arc-length parameter interval.
-    pub(crate) range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    pub(crate) range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Length-valued angular chart shift.
     chart_shift: FiniteReal,
 }
@@ -726,7 +730,7 @@ struct CatiaConsolidatedCircleWire {
     frame_token: u8,
     center_pair: FiniteVector<2>,
     radius: cadmpeg_ir::scalar::PositiveLength,
-    range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     full_circle: bool,
     chart_shift: FiniteReal,
 }
@@ -769,250 +773,21 @@ impl From<CatiaConsolidatedCircle> for CatiaConsolidatedCircleWire {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum CatiaConsolidatedCylinderPayload {
-    Layout52 {
-        frame_token: u8,
-        axis: crate::checked::RelaxedHypotUnitVector3,
-        reference_direction: crate::checked::RelaxedHypotUnitVector3,
-    },
-    Layout5a {
-        frame_token: u8,
-        axis: crate::checked::RelaxedHypotUnitVector3,
-        reference_direction: crate::checked::RelaxedHypotUnitVector3,
-    },
-    /// Complete layout-`0x62` frame and its redundant range origin.
-    RangeOrigin {
-        stored_vector: crate::checked::RelaxedUnitVector2,
-        axis: crate::checked::RelaxedHypotUnitVector3,
-        reference_direction: crate::checked::RelaxedHypotUnitVector3,
-        range_origin: f64,
-    },
-}
-
-impl CatiaConsolidatedCylinderPayload {
-    const fn layout(&self) -> u8 {
-        match self {
-            Self::Layout52 { .. } => 0x52,
-            Self::Layout5a { .. } => 0x5a,
-            Self::RangeOrigin { .. } => 0x62,
-        }
-    }
-
-    fn resolved_5a(
-        radius: cadmpeg_ir::scalar::PositiveLength,
-        u_range: cadmpeg_ir::topology::IncreasingParameterInterval,
-        frame_token: u8,
-        axis: crate::checked::RelaxedHypotUnitVector3,
-        reference_direction: crate::checked::RelaxedHypotUnitVector3,
-    ) -> Result<Self, String> {
-        let direction = axis.get();
-        if !matches!(frame_token, 0x19 | 0x1c)
-            || direction[2] != 0.0
-            || reference_direction.get() != [-direction[1], direction[0], 0.0]
-            || !crate::families::b2::records::circle_range_is_full_turn(
-                radius.get(),
-                u_range.endpoints(),
-            )
-        {
-            return Err("invalid layout-0x5a cylinder chart".to_owned());
-        }
-        Ok(Self::Layout5a {
-            frame_token,
-            axis,
-            reference_direction,
-        })
-    }
-}
-
 /// One structurally complete consolidated `B:28` cylinder chart.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "CatiaConsolidatedCylinderWire")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct CatiaConsolidatedCylinder {
     /// Stable native-record identity.
     id: String,
     /// Byte offset of the framed record.
     byte_offset: u64,
     header: crate::wire::records::WidthCodedToken,
-    /// Cylinder-axis origin.
-    origin: FiniteVector<3>,
-    /// Cylinder radius.
-    radius: cadmpeg_ir::scalar::PositiveLength,
-    /// Arc-length circumferential interval.
-    u_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    surface: cadmpeg_ir::geometry::analytic::CylinderSurface,
+    /// Circumferential interval in arc lengths, before `angular_factor`.
+    u_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Axial interval.
-    v_range: cadmpeg_ir::topology::IncreasingParameterInterval,
-    /// Layout-specific frame data.
-    payload: CatiaConsolidatedCylinderPayload,
-}
-
-#[derive(Serialize, Deserialize)]
-struct CatiaConsolidatedCylinderWire {
-    id: String,
-    byte_offset: u64,
-    header: crate::wire::records::WidthCodedToken,
-    layout: u8,
-    origin: FiniteVector<3>,
-    radius: cadmpeg_ir::scalar::PositiveLength,
-    u_range: cadmpeg_ir::topology::IncreasingParameterInterval,
-    v_range: cadmpeg_ir::topology::IncreasingParameterInterval,
-    payload: CatiaConsolidatedCylinderPayloadWire,
-}
-
-#[derive(Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum CatiaConsolidatedCylinderPayloadWire {
-    Resolved {
-        frame_token: u8,
-        axis: crate::checked::RelaxedHypotUnitVector3,
-        reference_direction: crate::checked::RelaxedHypotUnitVector3,
-    },
-    RangeOrigin {
-        stored_vector: crate::checked::RelaxedUnitVector2,
-        axis: crate::checked::RelaxedHypotUnitVector3,
-        reference_direction: crate::checked::RelaxedHypotUnitVector3,
-        range_origin: f64,
-    },
-}
-
-#[cfg(test)]
-impl From<CatiaConsolidatedCylinder> for CatiaConsolidatedCylinderWire {
-    fn from(value: CatiaConsolidatedCylinder) -> Self {
-        let layout = value.payload.layout();
-        let payload = match value.payload {
-            CatiaConsolidatedCylinderPayload::Layout52 {
-                frame_token,
-                axis,
-                reference_direction,
-            }
-            | CatiaConsolidatedCylinderPayload::Layout5a {
-                frame_token,
-                axis,
-                reference_direction,
-            } => CatiaConsolidatedCylinderPayloadWire::Resolved {
-                frame_token,
-                axis,
-                reference_direction,
-            },
-            CatiaConsolidatedCylinderPayload::RangeOrigin {
-                stored_vector,
-                axis,
-                reference_direction,
-                range_origin,
-            } => CatiaConsolidatedCylinderPayloadWire::RangeOrigin {
-                stored_vector,
-                axis,
-                reference_direction,
-                range_origin,
-            },
-        };
-        Self {
-            id: value.id,
-            byte_offset: value.byte_offset,
-            header: value.header,
-            layout,
-            origin: value.origin,
-            radius: value.radius,
-            u_range: value.u_range,
-            v_range: value.v_range,
-            payload,
-        }
-    }
-}
-
-impl TryFrom<CatiaConsolidatedCylinderWire> for CatiaConsolidatedCylinder {
-    type Error = String;
-
-    fn try_from(wire: CatiaConsolidatedCylinderWire) -> Result<Self, Self::Error> {
-        let payload = match (wire.layout, wire.payload) {
-            (
-                0x52,
-                CatiaConsolidatedCylinderPayloadWire::Resolved {
-                    frame_token,
-                    axis,
-                    reference_direction,
-                },
-            ) => {
-                if frame_token != 0x1d
-                    || axis.get() != [1.0, 0.0, 0.0]
-                    || reference_direction.get() != [0.0, 1.0, 0.0]
-                    || !crate::families::b2::records::circle_range_is_full_turn(
-                        wire.radius.get(),
-                        wire.u_range.endpoints(),
-                    )
-                {
-                    return Err("invalid layout-0x52 cylinder chart".to_owned());
-                }
-                CatiaConsolidatedCylinderPayload::Layout52 {
-                    frame_token,
-                    axis,
-                    reference_direction,
-                }
-            }
-            (
-                0x5a,
-                CatiaConsolidatedCylinderPayloadWire::Resolved {
-                    frame_token,
-                    axis,
-                    reference_direction,
-                },
-            ) => CatiaConsolidatedCylinderPayload::resolved_5a(
-                wire.radius,
-                wire.u_range,
-                frame_token,
-                axis,
-                reference_direction,
-            )?,
-            (
-                0x62,
-                CatiaConsolidatedCylinderPayloadWire::RangeOrigin {
-                    stored_vector,
-                    axis,
-                    reference_direction,
-                    range_origin,
-                },
-            ) => {
-                let vector = stored_vector.get();
-                if axis.get() != [0.0, 1.0, 0.0]
-                    || reference_direction.get() != [vector[0], 0.0, vector[1]]
-                    || !crate::families::b2::records::circle_range_is_within_full_turn(
-                        wire.radius.get(),
-                        wire.u_range.endpoints(),
-                    )
-                    || !range_origin.is_finite()
-                    || range_origin.to_bits()
-                        != crate::families::b2::records::cylinder_range_origin(
-                            wire.radius.get(),
-                            wire.u_range.endpoints(),
-                        )
-                        .to_bits()
-                {
-                    return Err("invalid layout-0x62 cylinder chart".to_owned());
-                }
-                CatiaConsolidatedCylinderPayload::RangeOrigin {
-                    stored_vector,
-                    axis,
-                    reference_direction,
-                    range_origin,
-                }
-            }
-            (layout, _) => {
-                return Err(format!(
-                    "cylinder layout {layout:#04x} does not match payload"
-                ));
-            }
-        };
-        Ok(Self {
-            id: wire.id,
-            byte_offset: wire.byte_offset,
-            header: wire.header,
-            origin: wire.origin,
-            radius: wire.radius,
-            u_range: wire.u_range,
-            v_range: wire.v_range,
-            payload,
-        })
-    }
+    v_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
+    /// The azimuth is `u * angular_factor / radius`.
+    angular_factor: f64,
 }
 
 /// One complete consolidated `B:18` parameter-space record.
@@ -1200,7 +975,7 @@ pub(crate) struct CatiaConsolidatedPcurve {
     /// Second derivatives at the parameter sites.
     second_derivatives: Vec<FiniteVector<2>>,
     /// Native evaluation interval.
-    range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Bytes following the evaluation interval in the framed payload.
     tail: NativeBytes<Vec<u8>>,
 }
@@ -1235,9 +1010,9 @@ pub(crate) struct CatiaConsolidatedSphere {
     /// Sphere radius.
     radius: cadmpeg_ir::scalar::PositiveLength,
     /// Active azimuth interval.
-    azimuth_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    azimuth_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Active latitude interval.
-    latitude_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    latitude_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
 }
 
 /// One structurally complete consolidated `B:2b` torus chart.
@@ -1260,13 +1035,13 @@ pub(crate) struct CatiaConsolidatedTorus {
     /// Minor radius.
     minor_radius: cadmpeg_ir::scalar::PositiveLength,
     /// Active major-angle interval.
-    major_angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    major_angular_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Full-turn major-angle chart domain.
-    major_angular_domain: cadmpeg_ir::topology::IncreasingParameterInterval,
+    major_angular_domain: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Active minor-angle interval.
-    minor_angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    minor_angular_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Full-turn minor-angle chart domain.
-    minor_angular_domain: cadmpeg_ir::topology::IncreasingParameterInterval,
+    minor_angular_domain: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Scale from major angle to stored U parameter.
     major_scale: cadmpeg_ir::scalar::PositiveReal,
     /// Scale from minor angle to stored V parameter.
@@ -1285,7 +1060,7 @@ pub(crate) struct CatiaConsolidatedLineProfile {
     /// Unit line direction.
     direction: crate::checked::ExactUnitVector3,
     /// Increasing stored parameter interval.
-    range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    range: cadmpeg_ir::scalar::IncreasingParameterInterval,
 }
 
 /// One structurally complete consolidated `B:2d` surface-of-revolution record.
@@ -1309,9 +1084,9 @@ pub(crate) struct CatiaConsolidatedRevolution {
     /// Revolution-axis unit direction.
     axis: crate::checked::ExactUnitVector3,
     /// Stored full-turn angular parameter interval.
-    angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    angular_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Stored profile parameter interval.
-    profile_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    profile_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Unique consolidated circle with the same stored profile interval.
     #[serde(
         default,
@@ -1334,7 +1109,7 @@ pub(crate) struct CatiaConsolidatedEdgeRun {
     /// Retained pcurve identities in serialized side order.
     pcurves: [String; 2],
     /// Shared native parameter interval.
-    parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Shared geometric tolerance.
     tolerance: FiniteReal,
     /// Exact terminal edge node.
@@ -3775,17 +3550,6 @@ fn charge_class_text(ctx: &DecodeContext<'_>, entry: &str, name: &str) -> Result
     )
 }
 
-fn retained_class_name(
-    ctx: &DecodeContext<'_>,
-    name: Option<&str>,
-) -> Result<Option<String>, CodecError> {
-    let Some(name) = name else {
-        return Ok(None);
-    };
-    ctx.retain_bytes(u64_from_index(name.len()), CLASS_TEXT_OPERATION)?;
-    Ok(Some(name.to_owned()))
-}
-
 fn design_class(
     ctx: &DecodeContext<'_>,
     record: &CatiaObjectRecord,
@@ -4154,7 +3918,11 @@ impl CatiaEntityReferenceIndex<'_> {
         Ok(CatiaEntityReference::Resolved {
             entity_id,
             entity: entity.to_owned(),
-            class_name: retained_class_name(ctx, self.classes.get(&key).map(String::as_str))?,
+            class_name: self
+                .classes
+                .get(&key)
+                .map(|name| ctx.retain_text(name, CLASS_TEXT_OPERATION))
+                .transpose()?,
         })
     }
 }
@@ -5481,9 +5249,9 @@ fn consolidated_cones(bytes: &[u8], records: &[ConsolidatedRecord]) -> Vec<Catia
             byte_offset: u64_from_index(cone.pos),
             origin: cone.origin.coordinates().into(),
             direction_x: cone.frame.reference(),
-            direction_y: cone.t2,
+            direction_y: cone.direction_y,
             axis: cone.frame.axis(),
-            radial_angle: cone.radial_angle,
+            radial_angle: cone.radial_angle.into(),
             reference_radius: cone.reference_radius,
             angular_range: cone.angular_range,
             slant_range: cone.slant_range,
@@ -5499,52 +5267,21 @@ fn consolidated_cylinders(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Vec<CatiaConsolidatedCylinder> {
-    let mut cylinders = Vec::new();
-    for (index, cylinder) in
-        crate::families::b2::records::b2_cylinders_from_records(bytes, records).enumerate()
-    {
-        let payload = match cylinder.layout {
-            crate::families::b2::records::B2CylinderLayout::RangeOrigin { stored_vector } => {
-                CatiaConsolidatedCylinderPayload::RangeOrigin {
-                    stored_vector,
-                    axis: cylinder.frame.axis(),
-                    reference_direction: cylinder.frame.reference(),
-                    range_origin: cylinder.range_origin().unwrap_or_else(|| {
-                        crate::families::b2::records::cylinder_range_origin(
-                            cylinder.radius.get(),
-                            cylinder.u_range.endpoints(),
-                        )
-                    }),
-                }
+    crate::families::b2::records::b2_cylinders_from_records(bytes, records)
+        .enumerate()
+        .map(|(index, cylinder)| {
+            let [u_range, v_range] = cylinder.carrier.bounds;
+            CatiaConsolidatedCylinder {
+                id: format!("catia:consolidated:cylinder#{index:00}"),
+                byte_offset: u64_from_index(cylinder.pos),
+                header: cylinder.header,
+                surface: cylinder.carrier.surface,
+                u_range,
+                v_range,
+                angular_factor: cylinder.carrier.chart.factor[0],
             }
-            crate::families::b2::records::B2CylinderLayout::Full52 => {
-                CatiaConsolidatedCylinderPayload::Layout52 {
-                    frame_token: cylinder.frame_token(),
-                    axis: cylinder.frame.axis(),
-                    reference_direction: cylinder.frame.reference(),
-                }
-            }
-            crate::families::b2::records::B2CylinderLayout::Full5a { frame_token } => {
-                CatiaConsolidatedCylinderPayload::Layout5a {
-                    frame_token,
-                    axis: cylinder.frame.axis(),
-                    reference_direction: cylinder.frame.reference(),
-                }
-            }
-        };
-        let value = CatiaConsolidatedCylinder {
-            id: format!("catia:consolidated:cylinder#{index:00}"),
-            byte_offset: u64_from_index(cylinder.pos),
-            header: cylinder.header,
-            origin: cylinder.origin.coordinates().into(),
-            radius: cylinder.radius,
-            u_range: cylinder.u_range,
-            v_range: cylinder.v_range,
-            payload,
-        };
-        cylinders.push(value);
-    }
-    cylinders
+        })
+        .collect()
 }
 
 fn consolidated_parameter_points(
@@ -6122,6 +5859,7 @@ impl CatiaNative {
             bounded_catalogs,
             bounded_graphs,
             assumed_heads,
+            unread_entity_tables,
         } = ObjectLayer::read(ctx, design.bytes(), |byte_offset, byte_len| {
             if let Some(run) = design.run_of(byte_offset) {
                 return GraphPlace {
@@ -6153,6 +5891,7 @@ impl CatiaNative {
         refusal.push_catalog_scan_bounded(bounded_catalogs);
         refusal.push_object_graph_scan_bounded(bounded_graphs);
         refusal.push_object_head_form_assumed(assumed_heads);
+        refusal.push_entity_tables_unread(unread_entity_tables);
         let catalogs_by_graph = named_records::graph_catalogs(&catalogs, &object_graphs);
         for entity in &mut entity_records {
             let catalog = catalogs_by_graph.get(entity.object_graph.as_str()).copied();
@@ -6472,6 +6211,9 @@ impl CatiaNative {
         let held = projection.record_count();
         projection.retain_identities(|id| referenced.contains(id));
         store_projection(ctx, &projection, namespace)?;
+        namespace
+            .arenas_mut()
+            .retain(|_, records| !records.is_empty());
         Ok((projection.record_count(), held))
     }
 }

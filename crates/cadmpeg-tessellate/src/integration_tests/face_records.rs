@@ -4,15 +4,15 @@
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, FaceId, LoopId, PcurveId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse,
     Sense,
 };
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 

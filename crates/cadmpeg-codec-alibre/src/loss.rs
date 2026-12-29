@@ -37,6 +37,7 @@ pub(crate) enum AlibreLossCode {
     TopologyFacesNotEmitted,
     SourceRecordNameUnresolved,
     SourceRecordExtensionsUnprojected,
+    SourceRecordsUnread,
     SourceDialectUnverified,
     SourceStreamsUndecoded,
     HistoryOperationUnmapped,
@@ -88,6 +89,12 @@ pub(crate) enum AlibreLossCode {
     AssemblyMemberToleranceUnmerged,
     AssemblyConstraintUnresolved,
     AssemblyConstraintFieldUnmapped,
+    DrawingSheetsNotTransferred,
+    DrawingViewsNotTransferred,
+    DrawingDimensionsNotTransferred,
+    DrawingAnnotationsNotTransferred,
+    DrawingModelsExternal,
+    DrawingStreamUnread,
 }
 }
 
@@ -189,6 +196,10 @@ impl AlibreLossCode {
             Self::SourceRecordExtensionsUnprojected => warning(
                 "source.record-extensions-unprojected",
                 LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SourceRecordsUnread => warning(
+                "source.records-unread",
+                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::SourceDialectUnverified => warning(
                 "source.kernel-dialect-unverified",
@@ -320,6 +331,31 @@ impl AlibreLossCode {
                 "assembly.constraint-field-unmapped",
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
+            Self::DrawingSheetsNotTransferred => warning(
+                "drawing.sheets-not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingViewsNotTransferred => warning(
+                "drawing.views-not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingDimensionsNotTransferred => warning(
+                "drawing.dimensions-not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingAnnotationsNotTransferred => warning(
+                "drawing.annotations-not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingModelsExternal => (
+                "drawing.models-external",
+                Severity::Info,
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::DrawingStreamUnread => warning(
+                "drawing.stream-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
         }
     }
 
@@ -378,6 +414,7 @@ mod tests {
                 "topology.faces-not-emitted",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
+                "source.records-unread",
                 "source.kernel-dialect-unverified",
                 "source.streams-undecoded",
                 "history.operation-unmapped",
@@ -428,6 +465,12 @@ mod tests {
                 "assembly.member-tolerance-unmerged",
                 "assembly.constraint-unresolved",
                 "assembly.constraint-field-unmapped",
+                "drawing.sheets-not-transferred",
+                "drawing.views-not-transferred",
+                "drawing.dimensions-not-transferred",
+                "drawing.annotations-not-transferred",
+                "drawing.models-external",
+                "drawing.stream-unread",
             ]
         );
     }

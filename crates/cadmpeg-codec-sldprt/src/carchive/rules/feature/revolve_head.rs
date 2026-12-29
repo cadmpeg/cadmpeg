@@ -1,6 +1,7 @@
 //! The bytes before a revolve's axis list.
 
-use super::{isclass, next_object_tag, Reader, Res, FFFEFF};
+use super::{isclass, next_object_tag, Reader, Res};
+use crate::framed_string::MARKER as STRING_MARKER;
 
 const REACH: usize = 128;
 
@@ -8,7 +9,7 @@ const REACH: usize = 128;
 /// objects stand before it: the `CString` within [`REACH`] bytes, and the list within [`REACH`]
 /// bytes of the string's end.
 pub(super) fn axis_list_after_text(reader: &mut Reader<'_>) -> Res<Option<usize>> {
-    let Some(text) = reader.find(&FFFEFF, reader.p, reader.p + REACH) else {
+    let Some(text) = reader.find(&STRING_MARKER, reader.p, reader.p + REACH) else {
         return Ok(None);
     };
     reader.look_ahead(|reader| {

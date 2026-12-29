@@ -23,26 +23,28 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picked, Selection};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
-use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{
-    ExternalDocument, NestedOverride, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
+use cadmpeg_ir::units::Tolerances;
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 
 use crate::assembly::{
     self, Assembly, Constraint, Datum, DatumKind, Inclusion, MateKind, Placement, Target,
@@ -194,9 +196,8 @@ pub(crate) fn decode_assembly<'a>(
     }
     facts.configurations = configurations::stated(&part);
     let own = own_reference(ctx, container)?;
-    let prop_meta = readable(container.stream(ctx, PROPERTIES_STREAM))?.and_then(|stream| {
-        crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly)
-    });
+    let prop_meta = readable(container.stream(ctx, PROPERTIES_STREAM))?
+        .and_then(|stream| crate::properties::read_and_verify(stream, &part, false));
     let light_config_carried = readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?
         .is_some_and(|stream| {
             crate::light_config::is_carried(stream, &part, DocumentKind::Assembly)
@@ -959,6 +960,12 @@ fn decode_file<'a>(
             expansion,
             &mut facts,
         )?,
+        DocumentKind::Drawing => {
+            return Err(CodecError::WrongFormat(
+                "assembly component file is an Alibre drawing (.AD_DRW), not a part or subassembly"
+                    .into(),
+            ));
+        }
     };
     Ok(FileDecode::Decoded(Box::new(decoded), Box::new(facts)))
 }

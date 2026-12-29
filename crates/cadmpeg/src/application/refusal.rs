@@ -200,7 +200,7 @@ impl ApplicationError {
     #[must_use]
     pub(crate) fn from_decode_failure(
         path: &Path,
-        format_id: cadmpeg_ir::codec::FormatId,
+        format_id: cadmpeg_ir::ids::FormatId,
         failure: DecodeFailure,
     ) -> Self {
         match failure {
@@ -223,7 +223,7 @@ impl ApplicationError {
     #[must_use]
     pub(crate) fn from_codec_failure(
         path: &Path,
-        format_id: cadmpeg_ir::codec::FormatId,
+        format_id: cadmpeg_ir::ids::FormatId,
         operation: &'static str,
         error: cadmpeg_core::CodecError,
     ) -> Self {

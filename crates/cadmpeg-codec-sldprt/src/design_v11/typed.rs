@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NamedCount;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -15,7 +16,6 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
@@ -218,6 +218,28 @@ pub(super) fn project<'a>(
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
+        face_by_id: scope
+            .geometry
+            .faces
+            .iter()
+            .map(|row| (&row.id, row))
+            .collect(),
+        surface_by_id: scope
+            .geometry
+            .surfaces
+            .iter()
+            .map(|row| (&row.id, row))
+            .collect(),
+        identities_by_producer: {
+            let mut by_producer =
+                HashMap::<u32, Vec<&crate::brep::attrib::NativeIdentity<_>>>::new();
+            for identity in names.identities() {
+                if let Some(&producer) = identity.values.get(1) {
+                    by_producer.entry(producer).or_default().push(identity);
+                }
+            }
+            by_producer
+        },
     };
     let untyped = timeline.features.clone();
     let mut operations = ops::project(&mut timeline.features, &context);
@@ -735,6 +757,18 @@ impl SketchNotes {
     }
 }
 
+/// One note naming the Origin features of inserted parts, which the first Origin places.
+pub(super) fn further_origins(origins: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
+    counted_note(
+        SldprtLossCode::DesignDatumSupportAssumed,
+        origins,
+        format_args!(
+            "Origin features of inserted parts are assumed to lie on the origin of the part"
+        ),
+        |(feature, name)| named(feature, name.as_deref()),
+    )
+}
+
 pub(super) fn counted_note<T>(
     code: SldprtLossCode,
     items: &[T],
@@ -971,7 +1005,7 @@ mod tests {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::options::Boolean;
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_test_support::design::{
         cube, feature_id, frame, line, polygon, push_extrusion, push_sketch, sketch_id,
     };

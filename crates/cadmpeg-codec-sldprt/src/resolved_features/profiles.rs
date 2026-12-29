@@ -78,7 +78,7 @@ use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
-use crate::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::word::{class_tag_at, CLASS_TAG_BIT};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -86,9 +86,9 @@ use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{HashMap, HashSet};
@@ -239,6 +239,32 @@ impl ExactProfiles {
     ) -> &[crate::carchive::references::ReferenceList] {
         let lists = self.slice(lane, |walk| &walk.reference_lists);
         in_span(lists, span, |list, at| list.at < at)
+    }
+
+    /// The closing words of the one surface feature in `span` of the lane
+    /// `lane`.
+    pub(crate) fn surface_words(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<crate::carchive::surface_words::SurfaceWords> {
+        let words = self.walks.get(lane)?.surfaces.words.iter();
+        let mut words = words.filter(|(end, _)| span.start < *end && *end <= span.end);
+        let (_, first) = words.next()?;
+        words.next().is_none().then_some(*first)
+    }
+
+    /// The boxes of pieces in `span` of the lane `lane`, in stream order.
+    pub(crate) fn piece_boxes(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::surface_words::PieceBox] {
+        let surfaces = self.walks.get(lane).map(|walk| &walk.surfaces);
+        let boxes = surfaces.map_or(&[][..], |surfaces| surfaces.boxes.as_slice());
+        let first = boxes.partition_point(|piece| piece.at < span.start);
+        let last = boxes.partition_point(|piece| piece.at < span.end);
+        boxes.get(first..last).unwrap_or_default()
     }
 
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
@@ -596,13 +622,12 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.fills, |fill| span.contains(&fill.at))
     }
 
-    pub(crate) fn mirror_plane(
+    pub(crate) fn mirror(
         &self,
         lane: &str,
         name: &str,
-    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+    ) -> Option<&crate::carchive::reader::WalkedMirror> {
         sole::sole_in(&self.walks.get(lane)?.mirrors, |held| held.name == name)
-            .map(|held| &held.plane)
     }
 
     /// The points at which the references of the lane `lane` name a face of the Hole Wizard feature
@@ -727,15 +752,9 @@ impl ExactProfiles {
     ) -> Option<&str> {
         let long = end
             .checked_sub(6)
-            .filter(|&at| View::u16_le_at(payload, at) == Some(LONG_TAG_WORD))
-            .and_then(|at| View::u32_le_at(payload, at + 2))
-            .filter(|index| index & LONG_CLASS_TAG_BIT != 0)
-            .and_then(|index| {
-                self.walks
-                    .get(lane)?
-                    .long_tags
-                    .get(&(index & !LONG_CLASS_TAG_BIT))
-            });
+            .and_then(|at| class_tag_at(payload, at))
+            .filter(|&(_, tag_end)| tag_end == end)
+            .and_then(|(index, _)| self.walks.get(lane)?.long_tags.get(&index));
         if let Some(class) = long {
             return Some(class);
         }
@@ -1996,7 +2015,7 @@ fn collect_marker_arc_centers(
         }
         let Some([u, v]) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -2461,6 +2480,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 .map(|marker| (marker.offset(), marker.id()))
                 .collect::<HashMap<_, _>>();
             let owns = |at: usize| object_marker_ids.contains_key(&u64_from_index(at));
+            let in_object = |at: usize| {
+                let offset = u64_from_index(at);
+                owns(at) || (start..end).contains(&offset) && !marker_offsets.contains(offset)
+            };
             let reads_from_record = |marker: &SketchInputEntity| {
                 index_from_u64(marker.offset())
                     .and_then(|offset| {
@@ -2819,9 +2842,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                         extended_linked_inline_line_endpoints,
                                         extended_identity_inline_line_endpoints,
                                     ];
-                                    let stored = |ends: [cadmpeg_ir::units::FiniteVector<2>; 2]| {
-                                        ends.map(cadmpeg_ir::units::FiniteVector::get)
-                                    };
+                                    let stored =
+                                        |ends: [cadmpeg_ir::scalar::FiniteVector<2>; 2]| {
+                                            ends.map(cadmpeg_ir::scalar::FiniteVector::get)
+                                        };
                                     let mut endpoints = readers
                                         .iter()
                                         .find_map(|read| {
@@ -3336,7 +3360,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     record_lists,
                     offset,
-                    &owns,
+                    &in_object,
                     &project_coordinates,
                     ChordTest::Required,
                     classes,
@@ -3358,9 +3382,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     .endpoints
                     .into_iter()
                     .flatten()
-                    .filter_map(|at| object_marker_ids.get(&u64_from_index(at)))
-                    .map(|id| (*id).to_owned())
-                    .collect();
+                    .map(|at| object_marker_ids.get(&u64_from_index(at)))
+                    .map(|id| id.map(|id| (*id).to_owned()))
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default();
                 let Some(bit) = listed.construction else {
                     continue;
                 };
@@ -5197,7 +5222,7 @@ mod detached_legacy_sketch_tests {
             constructed_marker = constructed_marker.with_test_identity(object_index, None);
             constructed_marker.state_value = None;
             constructed_marker.coordinates_m =
-                coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+                coordinates_m.and_then(cadmpeg_ir::scalar::FiniteVector::new);
             constructed_marker.links = None;
             constructed_marker
         }

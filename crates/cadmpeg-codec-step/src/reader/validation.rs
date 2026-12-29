@@ -13,8 +13,8 @@ use cadmpeg_ir::declared_measures::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{DeclaredMeasureId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids::{self, kind};
@@ -267,13 +267,7 @@ pub(super) fn decode(
     }
     let mut removed_points = BTreeSet::new();
     ir.geometry.points.retain(|point| {
-        let Some(id) = point
-            .id
-            .as_str()
-            .rsplit('#')
-            .next()
-            .and_then(|id| id.parse::<u64>().ok())
-        else {
+        let Some(id) = super::step_instance_id(point.id.as_str()) else {
             return true;
         };
         let retained =
@@ -608,31 +602,38 @@ fn scaled(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(DeclaredQuantity, Option<f64>)>, CodecError> {
     let literal_precision = item_literal_precision(input, record, stated, ctx);
+    let give_up_non_finite = |what: &str| {
+        exchange.lost().give_up(
+            id,
+            Cause::Unreadable,
+            format!("validation {what} #{id} is not finite after unit conversion"),
+        );
+    };
     let point = |[x, y, z]: [f64; 3]| {
-        FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        let value = FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             x * length_scale,
             y * length_scale,
             z * length_scale,
-        ))
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "validation point #{id} is not finite after unit conversion"
-            ))
-        })
+        ));
+        if value.is_none() {
+            give_up_non_finite("point");
+        }
+        value
     };
     let point_precision = literal_precision.map(|precision| precision * length_scale);
     let measure =
         |value: f64, kind: &str| -> Result<Option<(FiniteReal, Option<f64>)>, CodecError> {
-            measure_scale(id, record, exchange, kind, ctx)?
-                .map(|scale| {
-                    let value = FiniteReal::new(value * scale).ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "validation measure #{id} is not finite after unit conversion"
-                        ))
-                    })?;
-                    Ok((value, literal_precision.map(|precision| precision * scale)))
-                })
-                .transpose()
+            let Some(scale) = measure_scale(id, record, exchange, kind, ctx)? else {
+                return Ok(None);
+            };
+            let Some(value) = FiniteReal::new(value * scale) else {
+                give_up_non_finite("measure");
+                return Ok(None);
+            };
+            Ok(Some((
+                value,
+                literal_precision.map(|precision| precision * scale),
+            )))
         };
     Ok(match stated {
         Stated::Volume(value) => measure(value, "VOLUME_MEASURE")?
@@ -643,18 +644,12 @@ fn scaled(
             .map(|(value, precision)| (DeclaredQuantity::WettedArea { value }, precision)),
         Stated::SheetArea(value) => measure(value, "AREA_MEASURE")?
             .map(|(value, precision)| (DeclaredQuantity::SheetArea { value }, precision)),
-        Stated::SolidCentroid(value) => Some((
-            DeclaredQuantity::SolidCentroid {
-                value: point(value)?,
-            },
-            point_precision,
-        )),
-        Stated::SheetCentroid(value) => Some((
-            DeclaredQuantity::SheetCentroid {
-                value: point(value)?,
-            },
-            point_precision,
-        )),
+        Stated::SolidCentroid(value) => {
+            point(value).map(|value| (DeclaredQuantity::SolidCentroid { value }, point_precision))
+        }
+        Stated::SheetCentroid(value) => {
+            point(value).map(|value| (DeclaredQuantity::SheetCentroid { value }, point_precision))
+        }
     })
 }
 
@@ -775,5 +770,9 @@ fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) 
 
 mod materials;
 
+#[cfg(test)]
+mod ap242_rules;
+#[cfg(test)]
+mod ap242_rules_tests;
 #[cfg(test)]
 mod tests;

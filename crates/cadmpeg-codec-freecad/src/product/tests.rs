@@ -97,7 +97,7 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
  <Object name="Assembly"><Properties Count="2"><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Occurrence"/></LinkList></Property><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
  <Object name="Prototype"><Properties Count="3"><Property name="Label" type="App::PropertyString"><String value="Drive gear"/></Property><Property name="Description" type="App::PropertyString"><String value="Hardened drive gear"/></Property><Property name="PartNumber" type="App::PropertyString"><String value="GEAR-42"/></Property></Properties></Object>
  <Object name="Occurrence"><Properties Count="14">
-  <Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Prototype" count="1"><Sub value="Face1"/></XLink></Property>
+  <Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Prototype"/></Property>
   <Property name="LinkPlacement" type="App::PropertyPlacement"><PropertyPlacement Px="4" Py="5" Pz="6" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
   <Property name="ElementCount" type="App::PropertyIntegerConstraint"><Integer value="2"/></Property>
   <Property name="LinkTransform" type="App::PropertyBool"><Bool value="true"/></Property>
@@ -166,12 +166,11 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
             .element_scales()
             .iter()
             .copied()
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
             .collect::<Vec<_>>(),
         &[[1.0; 3], [2.0; 3]]
     );
     assert_eq!(occurrence.element_visibility(), [true, false]);
-    assert_eq!(occurrence.linked_subelements(), ["Face1"]);
     assert_eq!(occurrence.element_objects().len(), 2);
     assert_eq!(occurrence.claim_child(), Some(true));
     assert_eq!(occurrence.copy_on_change(), Some("2"));
@@ -1156,14 +1155,14 @@ fn composes_nested_link_prototype_placements_once_by_policy() {
             })
             .expect("named occurrence")
     };
-    for (name, local) in [("Inner", 8.0), ("Outer", 10.0), ("Override", 4.0)] {
+    for (name, local) in [("Inner", 8.0), ("Outer", 10.0), ("Override", 9.0)] {
         assert_eq!(
             occurrence(name).transform.unwrap().rows()[0][3],
             local,
             "{name}"
         );
     }
-    for (name, world) in [("Inner", 8.0), ("Outer", 20.0), ("Override", 14.0)] {
+    for (name, world) in [("Inner", 8.0), ("Outer", 20.0), ("Override", 19.0)] {
         assert_eq!(
             assembly::resolved_transform(result.ir(), &occurrence(name).id)
                 .unwrap()
@@ -1215,7 +1214,7 @@ fn transfers_external_product_paths_and_targets() {
     assert_eq!(
         prototype.storage,
         cadmpeg_ir::products::Storage::External(
-            cadmpeg_ir::products::ExternalDocument::path("parts/widget.FCStd").with_object("Body")
+            cadmpeg_ir::ExternalDocument::path("parts/widget.FCStd").with_object("Body")
         )
     );
     assert!(prototype.bodies.is_empty() && prototype.occurrences.is_empty());

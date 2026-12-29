@@ -221,7 +221,7 @@ fn patch_asm_geometry(
             let offset = edit.stored_uv_offset();
             geometry.try_map_control_points(|_, point| {
                 let point = point.get();
-                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     point.u - offset[0],
                     point.v - offset[1],
                 ))
@@ -537,9 +537,19 @@ fn patch_asm_geometry(
             }
         } else if matches!(record.head(), "edge" | "tedge") {
             if let Some(range) = edge_ranges.get(&id) {
+                let scale = record
+                    .ref_at(8)
+                    .and_then(|curve_idx| usize::try_from(curve_idx).ok())
+                    .and_then(|curve_idx| records_by_index.get(&curve_idx))
+                    .filter(|curve_rec| curve_rec.head() == "straight")
+                    .map(|curve_rec| {
+                        cadmpeg_asm::brep::geometry::straight_parameter_scale(curve_rec)
+                    })
+                    .filter(|&scale| scale.is_finite() && scale > 0.0)
+                    .unwrap_or(1.0);
                 for (index, value) in [(4usize, range[0]), (6, range[1])] {
                     let offset = asm_edits.required_payload_field(bytes, record, index, 0x06)?;
-                    AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
+                    AsmEditSet::patch_f64_payload(bytes, offset + 1, value / scale)?;
                 }
             }
         } else if record.head() == "point" {
@@ -573,13 +583,20 @@ fn patch_asm_geometry(
                     asm_edits.required_payload_field(bytes, record, field_indices[0], 0x13)?,
                     asm_edits.required_payload_field(bytes, record, field_indices[1], 0x14)?,
                 ];
+                let (_, [ox, oy, oz]) =
+                    asm_edits.required_payload_vector(bytes, record, field_indices[1])?;
+                let scale = ox.hypot(oy).hypot(oz);
                 for (offset, values) in fields.into_iter().zip([
                     [
                         origin.x / LEN_TO_MM,
                         origin.y / LEN_TO_MM,
                         origin.z / LEN_TO_MM,
                     ],
-                    [direction.x, direction.y, direction.z],
+                    [
+                        direction.x * scale,
+                        direction.y * scale,
+                        direction.z * scale,
+                    ],
                 ]) {
                     for (component, value) in values.into_iter().enumerate() {
                         let at = offset + 1 + component * 8;
@@ -679,15 +696,13 @@ fn patch_asm_geometry(
                 let (_, [x, y, z]) =
                     asm_edits.required_payload_vector(bytes, record, field_indices[2])?;
                 let scale = x.hypot(y).hypot(z);
-                for (offset, values) in fields.into_iter().zip([
-                    [
-                        origin.x / LEN_TO_MM,
-                        origin.y / LEN_TO_MM,
-                        origin.z / LEN_TO_MM,
-                    ],
+                let (origin_v, normal_v, u_axis_v) = crate::writer::primitives::plane_record_fields(
+                    [origin.x, origin.y, origin.z],
                     [normal.x, normal.y, normal.z],
-                    [u_axis.x * scale, u_axis.y * scale, u_axis.z * scale],
-                ]) {
+                    [u_axis.x, u_axis.y, u_axis.z],
+                    scale,
+                );
+                for (offset, values) in fields.into_iter().zip([origin_v, normal_v, u_axis_v]) {
                     for (component, value) in values.into_iter().enumerate() {
                         let at = offset + 1 + component * 8;
                         AsmEditSet::patch_f64_payload(bytes, at, value)?;
@@ -712,21 +727,23 @@ fn patch_asm_geometry(
                     asm_edits.required_payload_field(bytes, record, field_indices[2], 0x14)?,
                     asm_edits.required_payload_field(bytes, record, field_indices[3], 0x14)?,
                 ];
-                for (offset, values) in [fields[0], fields[2], fields[3]].into_iter().zip([
-                    [
-                        center.x / LEN_TO_MM,
-                        center.y / LEN_TO_MM,
-                        center.z / LEN_TO_MM,
-                    ],
-                    [ref_direction.x, ref_direction.y, ref_direction.z],
-                    [axis.x, axis.y, axis.z],
-                ]) {
+                let (center_v, scaled_radius, ref_v, axis_v) =
+                    crate::writer::primitives::sphere_record_fields(
+                        [center.x, center.y, center.z],
+                        [axis.x, axis.y, axis.z],
+                        [ref_direction.x, ref_direction.y, ref_direction.z],
+                        *radius,
+                    );
+                for (offset, values) in [fields[0], fields[2], fields[3]]
+                    .into_iter()
+                    .zip([center_v, ref_v, axis_v])
+                {
                     for (component, value) in values.into_iter().enumerate() {
                         let at = offset + 1 + component * 8;
                         AsmEditSet::patch_f64_payload(bytes, at, value)?;
                     }
                 }
-                AsmEditSet::patch_f64_payload(bytes, fields[1] + 1, radius / LEN_TO_MM)?;
+                AsmEditSet::patch_f64_payload(bytes, fields[1] + 1, scaled_radius)?;
             }
         } else if record.head() == "torus" {
             if let Some((center, axis, ref_direction, major_radius, minor_radius)) = tori.get(&id) {
@@ -747,24 +764,24 @@ fn patch_asm_geometry(
                     asm_edits.required_payload_field(bytes, record, field_indices[3], 0x06)?,
                     asm_edits.required_payload_field(bytes, record, field_indices[4], 0x14)?,
                 ];
-                for (offset, values) in [fields[0], fields[1], fields[4]].into_iter().zip([
-                    [
-                        center.x / LEN_TO_MM,
-                        center.y / LEN_TO_MM,
-                        center.z / LEN_TO_MM,
-                    ],
-                    [axis.x, axis.y, axis.z],
-                    [ref_direction.x, ref_direction.y, ref_direction.z],
-                ]) {
+                let (center_v, axis_v, major, minor, ref_v) =
+                    crate::writer::primitives::torus_record_fields(
+                        [center.x, center.y, center.z],
+                        [axis.x, axis.y, axis.z],
+                        [ref_direction.x, ref_direction.y, ref_direction.z],
+                        *major_radius,
+                        *minor_radius,
+                    );
+                for (offset, values) in [fields[0], fields[1], fields[4]]
+                    .into_iter()
+                    .zip([center_v, axis_v, ref_v])
+                {
                     for (component, value) in values.into_iter().enumerate() {
                         let at = offset + 1 + component * 8;
                         AsmEditSet::patch_f64_payload(bytes, at, value)?;
                     }
                 }
-                for (offset, value) in [fields[2], fields[3]]
-                    .into_iter()
-                    .zip([major_radius / LEN_TO_MM, minor_radius / LEN_TO_MM])
-                {
+                for (offset, value) in [fields[2], fields[3]].into_iter().zip([major, minor]) {
                     AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
                 }
             }
@@ -795,34 +812,26 @@ fn patch_asm_geometry(
                     asm_edits.required_payload_field(bytes, record, field_indices[6], 0x06)?;
                 let sine_sign = if old_sine < 0.0 { -1.0 } else { 1.0 };
                 let cosine_sign = if old_cosine < 0.0 { -1.0 } else { 1.0 };
-                let native_axis = if *half_angle > 0.0 && sine_sign * cosine_sign < 0.0 {
-                    Vector3::new(-axis.x, -axis.y, -axis.z)
-                } else {
-                    *axis
-                };
-                let scaled_radius = radius / LEN_TO_MM;
-                for (offset, values) in fields.iter().zip([
-                    [
-                        origin.x / LEN_TO_MM,
-                        origin.y / LEN_TO_MM,
-                        origin.z / LEN_TO_MM,
-                    ],
-                    [native_axis.x, native_axis.y, native_axis.z],
-                    [
-                        ref_direction.x * scaled_radius,
-                        ref_direction.y * scaled_radius,
-                        ref_direction.z * scaled_radius,
-                    ],
-                ]) {
+                let (origin_v, axis_v, ref_v, ratio, sine, cosine, scaled_radius) =
+                    crate::writer::primitives::cone_record_fields(
+                        [origin.x, origin.y, origin.z],
+                        [axis.x, axis.y, axis.z],
+                        [ref_direction.x, ref_direction.y, ref_direction.z],
+                        *radius,
+                        *ratio,
+                        *half_angle,
+                        [sine_sign, cosine_sign],
+                    );
+                for (offset, values) in fields.iter().zip([origin_v, axis_v, ref_v]) {
                     for (component, value) in values.into_iter().enumerate() {
                         let at = offset + 1 + component * 8;
                         AsmEditSet::patch_f64_payload(bytes, at, value)?;
                     }
                 }
                 for (offset, value) in [
-                    (ratio_offset, *ratio),
-                    (sine_offset, sine_sign * half_angle.sin()),
-                    (cosine_offset, cosine_sign * half_angle.cos()),
+                    (ratio_offset, ratio),
+                    (sine_offset, sine),
+                    (cosine_offset, cosine),
                     (radius_offset, scaled_radius),
                 ] {
                     AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;

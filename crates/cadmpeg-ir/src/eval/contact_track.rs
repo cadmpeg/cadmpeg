@@ -10,7 +10,7 @@ use super::{
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 
 #[derive(Clone, Copy)]
 pub(super) struct ContactTrack {

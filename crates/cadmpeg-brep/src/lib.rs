@@ -5,6 +5,8 @@ mod geometry_records;
 /// Canonical OCCT location-chain identity normalization and bounded composition.
 pub mod location_identity;
 mod record_source;
+/// Restriction of a parsed shape to numbered subelements.
+pub mod selection;
 mod topology_records;
 /// Occurrence-aware transfer of parsed OCCT B-rep topology into neutral CADIR.
 pub mod topology_transfer;
@@ -28,10 +30,10 @@ use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonNegativeReal, NonZeroLength, PositiveLength,
     PositiveReal,
 };
-use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{
+use cadmpeg_ir::scalar::{
     FinitePoint2, FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3,
 };
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::SourceObjectAssociation;
 use geometry_records::{read_curve, read_curve2d, read_surface, read_table};
 use record_source::{binary_index, binary_orientation, BinaryCursor, RecordSource, TextLexer};
@@ -1775,6 +1777,16 @@ pub fn periodic_knot_padding(knots: &[FiniteReal], degree: u32) -> Result<usize,
         ));
     }
     Ok(degree + 1 - first_multiplicity)
+}
+
+/// Extends a periodic B-spline knot vector, control points, and optional weights by `padding`.
+pub fn periodic_to_full<T: Clone, W: Clone>(
+    knots: Vec<FiniteReal>,
+    control_points: &mut Vec<T>,
+    weights: Option<&mut Vec<W>>,
+    padding: usize,
+) -> Result<Vec<FiniteReal>, CodecError> {
+    geometry_records::periodic_to_full(knots, control_points, weights, padding)
 }
 
 /// Extends a periodic B-spline knot vector by `padding` wrapped knots on each side.

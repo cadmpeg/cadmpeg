@@ -289,53 +289,30 @@ pub(crate) struct FeatureReferenceName {
 }
 
 pub(crate) fn reference_names(payload: &[u8]) -> Vec<FeatureReferenceName> {
-    let mut names = Vec::new();
-    let Some(last) = payload.len().checked_sub(2) else {
-        return names;
-    };
-    for offset in 0..last {
-        if payload.get(offset..offset + 2) != Some(&[psb::token::ENTITY_REF, 0x71]) {
-            continue;
-        }
-        let (own_reference_id, after_reference) = psb::compact_int(payload, offset + 2);
-        let (reference_type, after_type) = psb::compact_int(payload, after_reference);
-        let (feature_id, name_start) = psb::compact_int(payload, after_type);
-        if after_reference == offset + 2
-            || after_type == after_reference
-            || name_start == after_type
-            || feature_id == 0
-        {
-            continue;
-        }
-        let Some(name_end) = payload
-            .get(name_start..)
-            .and_then(|tail| tail.iter().take(256).position(|byte| *byte == 0))
-            .map(|relative| name_start + relative)
-        else {
-            continue;
-        };
-        let name_bytes = &payload[name_start..name_end];
-        if name_bytes.is_empty() || name_bytes.iter().any(u8::is_ascii_control) {
-            continue;
-        }
-        let (first_close, after_first_close) = psb::compact_int(payload, name_end + 1);
-        let (second_close, after_second_close) = psb::compact_int(payload, after_first_close);
-        if after_first_close == name_end + 1
-            || after_second_close == after_first_close
-            || first_close != own_reference_id
-            || second_close != own_reference_id
-        {
-            continue;
-        }
-        names.push(FeatureReferenceName {
-            feature_id,
-            name_bytes: name_bytes.to_vec(),
-            own_reference_id,
-            reference_type,
-            offset,
-        });
-    }
-    names
+    (0..payload.len())
+        .filter_map(|offset| reference_name(payload, offset))
+        .collect()
+}
+
+fn reference_name(payload: &[u8], offset: usize) -> Option<FeatureReferenceName> {
+    let row = payload.get(offset..)?;
+    let after_class = row.strip_prefix(&[psb::token::ENTITY_REF, 0x71])?;
+    let (own_reference_id, next) = psb::compact_int(after_class, 0)?;
+    let (reference_type, next) = psb::compact_int(after_class, next)?;
+    let (feature_id, name_start) = psb::compact_int(after_class, next)?;
+    (feature_id != 0).then_some(())?;
+    let name = after_class.get(name_start..)?;
+    let name = &name[..name.iter().take(256).position(|byte| *byte == 0)?];
+    (!name.is_empty() && !name.iter().any(u8::is_ascii_control)).then_some(())?;
+    let (first_close, next) = psb::compact_int(after_class, name_start + name.len() + 1)?;
+    let (second_close, _) = psb::compact_int(after_class, next)?;
+    ([first_close, second_close] == [own_reference_id; 2]).then(|| FeatureReferenceName {
+        feature_id,
+        name_bytes: name.to_vec(),
+        own_reference_id,
+        reference_type,
+        offset,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -347,53 +324,31 @@ struct FeatureRecipeBinding {
 }
 
 fn recipe_bindings(payload: &[u8]) -> Vec<(u32, FeatureRecipeBinding)> {
-    let mut bindings = Vec::new();
-    for marker in 0..payload.len() {
-        if payload.get(marker) != Some(&psb::token::ENTITY_REF) {
-            continue;
-        }
-        let Ok((_, after_marker)) = psb::reference_id(payload, marker + 1) else {
-            continue;
-        };
-        let (feature_id, after_feature) = psb::compact_int(payload, after_marker);
-        let (schema_class, after_schema) = psb::compact_int(payload, after_feature);
-        if after_feature == after_marker
-            || after_schema == after_feature
-            || !matches!(schema_class, 916 | 917)
-            || payload.get(after_schema) != Some(&0xf6)
-        {
-            continue;
-        }
-        let (parent_feature_id, display_start) = psb::compact_int(payload, after_schema + 1);
-        let Some(display_end) = payload
-            .get(display_start..)
-            .and_then(|bytes| bytes.iter().take(96).position(|byte| *byte == 0))
-            .map(|relative| display_start + relative)
-        else {
-            continue;
-        };
-        let recipe_start = display_end + 3;
-        if display_end == display_start
-            || payload.get(display_end + 1..recipe_start) != Some(&[0xf6, 0x00])
-        {
-            continue;
-        }
-        if let Some((_, recipe)) = FEATURE_RECIPES
-            .iter()
-            .find(|(name, _)| payload.get(recipe_start..recipe_start + name.len()) == Some(*name))
-        {
-            bindings.push((
-                feature_id,
-                FeatureRecipeBinding {
-                    recipe: *recipe,
-                    root_schema_class: SchemaClass::from(schema_class),
-                    parent_feature_id,
-                    offset: marker,
-                },
-            ));
-        }
-    }
-    bindings
+    (0..payload.len())
+        .filter_map(|marker| recipe_binding(payload, marker))
+        .collect()
+}
+
+fn recipe_binding(payload: &[u8], marker: usize) -> Option<(u32, FeatureRecipeBinding)> {
+    let (_, after_marker) = psb::entity_ref(payload, marker)?;
+    let (feature_id, next) = psb::compact_int(payload, after_marker)?;
+    let (schema_class, next) = psb::compact_int(payload, next)?;
+    (matches!(schema_class, 916 | 917) && payload.get(next) == Some(&0xf6)).then_some(())?;
+    let (parent_feature_id, display_start) = psb::compact_int(payload, next + 1)?;
+    let display = payload.get(display_start..)?;
+    let length = display.iter().take(96).position(|byte| *byte == 0)?;
+    (length > 0).then_some(())?;
+    let recipe_name = display[length..].strip_prefix(&[0x00, 0xf6, 0x00])?;
+    let (_, recipe) = FEATURE_RECIPES
+        .iter()
+        .find(|(name, _)| recipe_name.starts_with(name))?;
+    let binding = FeatureRecipeBinding {
+        recipe: *recipe,
+        root_schema_class: SchemaClass::from(schema_class),
+        parent_feature_id,
+        offset: marker,
+    };
+    Some((feature_id, binding))
 }
 
 fn agreeing_recipe_binding(bindings: &[FeatureRecipeBinding]) -> Option<FeatureRecipeBinding> {
@@ -460,12 +415,12 @@ fn timestamp_ends_at(payload: &[u8], end: usize) -> bool {
         }
         let mut cursor = start + 1;
         for range in &TIMESTAMP_FIELD_RANGES {
-            match psb::complete_compact_int(payload, cursor) {
+            match psb::compact_int(payload, cursor) {
                 Some((value, next)) if range.contains(&value) => cursor = next,
                 _ => return false,
             }
         }
-        psb::complete_compact_int(payload, cursor).is_some_and(|(_, next)| next == end)
+        psb::compact_int(payload, cursor).is_some_and(|(_, next)| next == end)
     })
 }
 

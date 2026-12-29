@@ -17,9 +17,9 @@ use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use cadmpeg_ir::transform::Transform2;
-use cadmpeg_ir::units::UnitVector3;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
@@ -52,7 +52,7 @@ use point_tail::PointPairedAssociation;
 
 const EPS_SKETCH_LINE_CARRIER_MATCHES_E10: f64 = 1.0e-10;
 const EPS_SKETCH_LINE_ON_CARRIER_CM: f64 = 1.0e-6;
-const EPS_SKETCH_PROJECT_PLACEMENT_E10: f64 = 1.0e-10;
+const EPS_SKETCH_PROJECT_PLACEMENT_E10: f64 = crate::units::EPS_FRAME_TIGHT;
 const EPS_SKETCH_ARC_END_ON_CIRCLE_CM: f64 = 1.0e-6;
 const EPS_SKETCH_ELLIPSE_END_ON_CURVE: f64 = 1.0e-6;
 const MIDPOINT_VALUE_VERSION: u8 = 20;
@@ -841,6 +841,7 @@ pub(crate) fn inventory(
                     record_ordinal: record.ordinal,
                     box_member: None,
                     role_failures: Vec::new(),
+                    parsed: None,
                 });
                 continue;
             }
@@ -866,6 +867,7 @@ pub(crate) fn inventory(
                             record_ordinal: record.ordinal,
                             box_member,
                             role_failures: Vec::new(),
+                            parsed: None,
                         });
                     }
                     Err(CodecError::NotImplemented(_)) => {}
@@ -1061,6 +1063,7 @@ pub(crate) fn inventory(
         }
     }
     box_member::check_roles(&mut inventory);
+    text::admit_members(ctx, document, &mut inventory);
     member_curve::resolve_referents(ctx, document, &mut inventory)?;
     Ok(inventory)
 }
@@ -2557,6 +2560,8 @@ pub(crate) fn project(
         });
     }
     blocks.sort_by(|a, b| a.id.cmp(&b.id));
+    let (texts, projected_text_members) =
+        text::resolve_texts(inventory, &read_sketches, &read_entities);
     Ok(SketchProjection {
         reads: read::SketchReads {
             sketches: read_sketches,
@@ -2567,6 +2572,8 @@ pub(crate) fn project(
             projected_edges,
             blocks,
             block_instances,
+            texts,
+            projected_text_members,
         },
         unresolved_sketches,
         unresolved_entities,
@@ -3494,7 +3501,7 @@ fn place_nurbs_curve(
     curve
         .try_map_control_points(|_, point| {
             let placed = placement.apply_point(point.get());
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(
+            cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(
                 placed.u * MM_PER_CM,
                 placed.v * MM_PER_CM,
             ))
@@ -3536,7 +3543,7 @@ fn read_placed_geometry(
         }
         PmDcSketchEntityKind::Point { position, .. } => Some(read::ReadCurve::geometric(
             cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(
-                cadmpeg_ir::units::FinitePoint2::new(neutral_point(place(*position)?))?,
+                cadmpeg_ir::scalar::FinitePoint2::new(neutral_point(place(*position)?))?,
             ),
         )),
         PmDcSketchEntityKind::Line {
@@ -3560,8 +3567,8 @@ fn read_placed_geometry(
             }
             Some(read::ReadCurve::geometric(
                 cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
-                    start: cadmpeg_ir::units::FinitePoint2::new(neutral_point(start))?,
-                    end: cadmpeg_ir::units::FinitePoint2::new(neutral_point(end))?,
+                    start: cadmpeg_ir::scalar::FinitePoint2::new(neutral_point(start))?,
+                    end: cadmpeg_ir::scalar::FinitePoint2::new(neutral_point(end))?,
                 },
             ))
         }
@@ -3575,7 +3582,7 @@ fn read_placed_geometry(
             let token = entity.identity.segment_token.as_str();
             let center_cm = resolve_point(token, center.index())?;
             let stored_radius = radius.get();
-            let center = cadmpeg_ir::units::FinitePoint2::new(neutral_point(center_cm))?;
+            let center = cadmpeg_ir::scalar::FinitePoint2::new(neutral_point(center_cm))?;
             let radius = cadmpeg_ir::scalar::PositiveLength::new(stored_radius * MM_PER_CM)?;
             let curve = match (curve_ends(points)?, *state) {
                 (CurveEnds::Closed, CIRCLE_STATE_FULL) => {
@@ -3672,14 +3679,14 @@ fn read_placed_geometry(
             let major_angle = Angle::new(axes.angle)?;
             let (sin, cos) =
                 cadmpeg_ir::math::portable::Portable::portable_sin_cos(major_angle.get());
-            let major = cadmpeg_ir::units::UnitVector2::new([cos, sin])?;
+            let major = cadmpeg_ir::scalar::UnitVector2::new([cos, sin])?;
             let range = match axes.range {
                 Some([first, last]) => Some([Angle::new(first)?, Angle::new(last)?]),
                 None => None,
             };
             Some(read::ReadCurve::geometric(
                 cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
-                    center: cadmpeg_ir::units::FinitePoint2::new(neutral_point(center))?,
+                    center: cadmpeg_ir::scalar::FinitePoint2::new(neutral_point(center))?,
                     major,
                     radii: [
                         cadmpeg_ir::scalar::PositiveLength::new(axes.radii[0] * MM_PER_CM)?,
@@ -3751,15 +3758,15 @@ fn line_carrier_matches(
     end: [f64; 2],
 ) -> bool {
     let Some(unit) =
-        cadmpeg_ir::units::FiniteVector3::new(Vector3::new(direction[0], direction[1], 0.0))
-            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
+        cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(direction[0], direction[1], 0.0))
+            .and_then(cadmpeg_ir::scalar::FiniteVector3::unit_nonzero)
     else {
         return false;
     };
     let span = Vector3::new(end[0] - start[0], end[1] - start[1], 0.0);
     let span_scale = span.x.abs().max(span.y.abs());
-    let Some(span) = cadmpeg_ir::units::FiniteVector3::new(span)
-        .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
+    let Some(span) = cadmpeg_ir::scalar::FiniteVector3::new(span)
+        .and_then(cadmpeg_ir::scalar::FiniteVector3::unit_nonzero)
     else {
         return false;
     };
@@ -3779,12 +3786,12 @@ fn line_carrier_matches(
         return true;
     }
     let Some(exponent) =
-        cadmpeg_ir::math::power_of_two_bound(direction[0].abs().max(direction[1].abs()))
+        cadmpeg_ir::scalar::power_of_two_bound(direction[0].abs().max(direction[1].abs()))
     else {
         return false;
     };
     let [Some(dx), Some(dy)] = direction.map(|value| {
-        cadmpeg_ir::math::scale_power_of_two(value, -exponent)
+        cadmpeg_ir::scalar::scale_power_of_two(value, -exponent)
             .map(cadmpeg_ir::scalar::FiniteReal::get)
     }) else {
         return false;
@@ -3792,18 +3799,18 @@ fn line_carrier_matches(
     // Scale position and span separately so a subnormal perpendicular offset
     // survives the determinant and a distant origin cannot overflow it.
     let (Some(offset_exponent), Some(span_exponent)) = (
-        cadmpeg_ir::math::power_of_two_bound(offset_scale),
-        cadmpeg_ir::math::power_of_two_bound(span_scale),
+        cadmpeg_ir::scalar::power_of_two_bound(offset_scale),
+        cadmpeg_ir::scalar::power_of_two_bound(span_scale),
     ) else {
         return false;
     };
     let [Some(x), Some(y)] = [from_origin.x, from_origin.y].map(|value| {
-        cadmpeg_ir::math::scale_power_of_two(value, -offset_exponent)
+        cadmpeg_ir::scalar::scale_power_of_two(value, -offset_exponent)
             .map(cadmpeg_ir::scalar::FiniteReal::get)
     }) else {
         return false;
     };
-    let Some(scaled_span) = cadmpeg_ir::math::scale_power_of_two(span_scale, -span_exponent)
+    let Some(scaled_span) = cadmpeg_ir::scalar::scale_power_of_two(span_scale, -span_exponent)
         .map(cadmpeg_ir::scalar::FiniteReal::get)
     else {
         return false;
@@ -3811,7 +3818,7 @@ fn line_carrier_matches(
     let right = dy * x;
     let determinant = dx.mul_add(y, -right) - dy.mul_add(x, -right);
     let carrier_error = determinant.abs() / dx.hypot(dy) / scaled_span;
-    cadmpeg_ir::math::scale_power_of_two(carrier_error, offset_exponent - span_exponent)
+    cadmpeg_ir::scalar::scale_power_of_two(carrier_error, offset_exponent - span_exponent)
         .is_some_and(|error| error.get() <= EPS_SKETCH_LINE_CARRIER_MATCHES_E10)
 }
 
@@ -4004,7 +4011,12 @@ fn placement_axes(
     let [u_axis, _, normal] = placement.linear_columns();
     let u_axis = u_axis.get().unit()?;
     let normal = normal.get().unit()?;
-    if normal.dot(*direction.unit()?.as_raw()) < 1.0 - EPS_SKETCH_PROJECT_PLACEMENT_E10 {
+    if cadmpeg_ir::topology::parallel::directions(
+        cadmpeg_ir::scalar::UnitVector3::normalized(normal)?,
+        direction.unit()?,
+        (2.0 * EPS_SKETCH_PROJECT_PLACEMENT_E10).sqrt(),
+    ) != Some(cadmpeg_ir::topology::Sense::Forward)
+    {
         return None;
     }
     let origin = placement.translation().get();
@@ -4027,7 +4039,7 @@ pub(crate) fn project_placement(
 fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
     let mut profiles = Vec::new();
     let mut curves = Vec::new();
-    let mut ends = Vec::new();
+    let mut ref_ends = Vec::new();
     for (position, entity) in entities.iter().enumerate() {
         if entity.is_construction() || entity.is_point() {
             continue;
@@ -4037,31 +4049,54 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
             Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. })
         ) || spline::is_closed(&entity.curve);
         if closed {
-            let whole = read::CurveUse {
-                entity: entity.id.clone(),
-                reversed: false,
-            };
-            profiles.push((position, vec![whole]));
+            profiles.push((
+                position,
+                vec![read::CurveUse {
+                    entity: entity.id.clone(),
+                    reversed: false,
+                }],
+            ));
         } else if let (Some(_), [start, end]) =
             (&entity.curve.planar, entity.endpoint_refs.as_slice())
         {
             curves.push(position);
-            ends.push([start.as_str(), end.as_str()]);
+            ref_ends.push([start.as_str(), end.as_str()]);
         }
     }
-    let is_line = |curve: usize| {
+    let is_line = |index: usize| {
         matches!(
-            entities[curves[curve]].curve.planar,
+            entities[curves[index]].curve.planar,
             Some(PlanarCurve::Line { .. })
         )
     };
-    for links in loops(&ends).closed {
+    let mut used = vec![false; curves.len()];
+    for links in loops(&ref_ends).closed {
         if links.len() > 1 && bounds_area(&links, is_line) {
+            for link in &links {
+                used[link.curve] = true;
+            }
             let uses = links.iter().map(|link| read::CurveUse {
                 entity: entities[curves[link.curve]].id.clone(),
                 reversed: link.reversed,
             });
             profiles.push((curves[links[0].curve], uses.collect()));
+        }
+    }
+    let mut grid = cadmpeg_ir::math::point_grid::PointGrid::<_, 2>::new(crate::units::EPS_POINT_MM);
+    let (rest, point_ends): (Vec<usize>, Vec<[usize; 2]>) = (0..curves.len())
+        .filter(|&index| !used[index])
+        .filter_map(|index| {
+            let [start, end] = entities[curves[index]].curve.planar.as_ref()?.ends()?;
+            Some((index, [grid.weld(start.get()), grid.weld(end.get())]))
+        })
+        .unzip();
+    for links in loops(&point_ends).closed {
+        if links.len() > 1 && bounds_area(&links, |index| is_line(rest[index])) {
+            let uses = links.iter().map(|link| read::CurveUse {
+                entity: entities[curves[rest[link.curve]]].id.clone(),
+                reversed: link.reversed,
+            });
+            profiles.push((curves[rest[links[0].curve]], uses.collect()));
         }
     }
     profiles.sort_by_key(|(first, _)| *first);
@@ -5185,8 +5220,8 @@ pub(crate) mod tests {
         })
     }
 
-    fn finite_point(x: f64, y: f64) -> cadmpeg_ir::units::FinitePoint2 {
-        cadmpeg_ir::units::FinitePoint2::new(Point2::new(x, y)).expect("point")
+    fn finite_point(x: f64, y: f64) -> cadmpeg_ir::scalar::FinitePoint2 {
+        cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(x, y)).expect("point")
     }
 
     fn test_entity(

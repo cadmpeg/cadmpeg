@@ -19,7 +19,7 @@ use crate::container::{self, ContainerScan};
 use super::super::native::annotate;
 use super::super::native::emit_arena;
 use super::super::native::emit_canonical_arena;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 pub(super) fn preserve_passthrough_sections(
     ctx: &DecodeContext<'_>,
@@ -31,10 +31,7 @@ pub(super) fn preserve_passthrough_sections(
         section.role() == SectionRole::PsbGeometry
             || section.role() == SectionRole::Thumbnail
             || section.name() == "NeuPrtSld"
-            || scan
-                .references
-                .unresolved_conic_sections
-                .contains(&section.offset())
+            || scan.references.unread_sections.contains(&section.offset())
             || (section.name() == "DEPDB_DATA"
                 && scan
                     .framing
@@ -88,10 +85,7 @@ pub(super) fn preserve_passthrough_sections(
                 Exactness::ByteExact,
             )
         } else if section.name() == "NeuPrtSld"
-            || scan
-                .references
-                .unresolved_conic_sections
-                .contains(&section.offset())
+            || scan.references.unread_sections.contains(&section.offset())
         {
             (
                 section_bytes,
@@ -105,7 +99,7 @@ pub(super) fn preserve_passthrough_sections(
                     continue;
                 };
                 let Some(marker_offset) =
-                    cadmpeg_core::bytes::find(&expanded.data, container::JPEG_MAGIC)
+                    cadmpeg_core::bytes::find(&expanded.data, &cadmpeg_ir::assets::JPEG_MAGIC)
                 else {
                     continue;
                 };
@@ -117,7 +111,7 @@ pub(super) fn preserve_passthrough_sections(
                 )
             } else {
                 let Some(marker_offset) =
-                    cadmpeg_core::bytes::find(section_bytes, container::JPEG_MAGIC)
+                    cadmpeg_core::bytes::find(section_bytes, &cadmpeg_ir::assets::JPEG_MAGIC)
                 else {
                     continue;
                 };

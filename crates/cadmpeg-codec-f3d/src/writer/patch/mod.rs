@@ -84,12 +84,18 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         ));
     }
     let baseline_native = f3d_native(ctx, token, baseline.ir())?;
-    let target_was_compacted = match (baseline_native.as_ref(), target.native.own(token)) {
-        (Some(baseline), Some(namespace)) => {
-            cadmpeg_f3d_native::native::F3dNative::is_source_image_compacted(baseline, namespace)
-        }
-        _ => false,
-    };
+    let target_was_compacted = baseline
+        .ir()
+        .native
+        .own(token)
+        .zip(target.native.own(token))
+        .is_some_and(|(stated, namespace)| {
+            cadmpeg_f3d_native::native::F3dNative::is_source_image_compacted(
+                baseline.ir(),
+                stated,
+                namespace,
+            )
+        });
     let mut target_native = f3d_native(ctx, token, target)?;
     if target_was_compacted {
         if let (Some(baseline), Some(target_native)) =
@@ -154,6 +160,25 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
     let moved_points = edited_points(&baseline.ir().geometry.points, &target.geometry.points)?;
     let edited_curves =
         validate_curve_edits(&baseline.ir().geometry.curves, &target.geometry.curves)?;
+    let edge_senses = target_native
+        .as_ref()
+        .or(baseline_native.as_ref())
+        .map(|native| {
+            native
+                .edge_continuities
+                .iter()
+                .map(|c| (c.edge.as_str(), c.sense))
+                .collect::<std::collections::HashMap<_, _>>()
+        })
+        .unwrap_or_default();
+    let reversed_curves =
+        crate::writer::primitives::reversed_curve_ids(&target.geometry.edges, |edge| {
+            edge_senses
+                .get(edge.id.as_str())
+                .copied()
+                .unwrap_or(cadmpeg_ir::topology::Sense::Forward)
+        });
+    let subset_shifts = native_subset_shifts(target);
     let nurbs_curve_edits =
         edited_curves
             .iter()
@@ -166,7 +191,10 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
                     return None;
                 };
                 let mut nurbs = nurbs.clone();
-                if let Some(shift) = native_subset_shift(target, &after.id) {
+                if reversed_curves.contains(&after.id) {
+                    nurbs.reverse_parameterization();
+                }
+                if let Some(&shift) = subset_shifts.get(after.id.as_str()) {
                     nurbs
                         .edit_knots(|knots| knots.iter_mut().for_each(|knot| *knot += shift))
                         .ok()?;
@@ -278,7 +306,7 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         if let Some(carrier) = records.curves(curve.as_str()) {
             *range = native_edge_range(*range, &carrier.geometry);
         }
-        if let Some(shift) = native_subset_shift(target, curve) {
+        if let Some(&shift) = subset_shifts.get(curve.as_str()) {
             range[0] += shift;
             range[1] += shift;
         }
@@ -448,16 +476,13 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         }
     }
     let mut stated = target.clone();
-    if target_was_compacted {
-        if let Some(namespace) = stated.native.own_get_mut(token) {
-            namespace.arenas_mut().retain(|name, records| {
-                !cadmpeg_f3d_native::native::F3dNative::is_source_backed_arena(name.as_str())
-                    || !records.is_empty()
-            });
-        }
-    }
     for document in [&mut supported_target, &mut stated] {
         document.design = cadmpeg_ir::document::Design::default();
+        if let Some(namespace) = document.native.own_get_mut(token) {
+            namespace
+                .arenas_mut()
+                .retain(|_, records| !records.is_empty());
+        }
     }
     if decode::document_local_sha256(ctx, &supported_target)?
         != decode::document_local_sha256(ctx, &stated)?
@@ -518,11 +543,20 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
             continue;
         };
         let id = (*id).to_owned();
+        let reverse = reversed_curves.contains(&curve.id);
         match geometry {
             SolvedCurveGeometry::Line(line) => {
+                let mut line = *line;
+                if reverse {
+                    line.reverse_parameterization();
+                }
                 lines.insert(id, (line.origin().get(), *line.direction().as_raw()));
             }
             SolvedCurveGeometry::Circle(circle) => {
+                let mut circle = *circle;
+                if reverse {
+                    circle.reverse_parameterization();
+                }
                 let (frame, radius) = (circle.frame(), circle.radius().get());
                 conics.insert(
                     id,
@@ -536,6 +570,10 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
                 );
             }
             SolvedCurveGeometry::Ellipse(ellipse) => {
+                let mut ellipse = *ellipse;
+                if reverse {
+                    ellipse.reverse_parameterization();
+                }
                 conics.insert(
                     id,
                     (
@@ -758,22 +796,22 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
     Ok(dropped)
 }
 
-fn native_subset_shift(ir: &CadIr, curve: &cadmpeg_ir::ids::CurveId) -> Option<f64> {
-    ir.geometry.procedural_curves.iter().find_map(|procedural| {
-        let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(subset) =
-            procedural.definition()
-        else {
-            return None;
-        };
-        (ir.geometry.procedural_curve_owner(&procedural.id) == Some(curve)).then(|| {
+fn native_subset_shifts(ir: &CadIr) -> std::collections::HashMap<&str, f64> {
+    ir.geometry
+        .procedural_curves
+        .iter()
+        .filter_map(|procedural| {
+            let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(subset) =
+                procedural.definition()
+            else {
+                return None;
+            };
+            let curve = ir.geometry.procedural_curve_owner(&procedural.id)?;
             let [first, last] = subset.parameter_range().endpoints();
-            if *subset.sense() {
-                first
-            } else {
-                -last
-            }
+            let shift = if *subset.sense() { first } else { -last };
+            Some((curve.as_str(), shift))
         })
-    })
+        .collect()
 }
 
 #[cfg(test)]

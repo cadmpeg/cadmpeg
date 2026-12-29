@@ -14,14 +14,15 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_parameters};
+use cadmpeg_ir::eval::nurbs_curve_parameter_near_point;
 use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
-use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
 use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{
     index_knots, KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis,
 };
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{
@@ -34,13 +35,15 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Point};
+use cadmpeg_ir::scalar::{HypotDirection2, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::geometry::knot_domain;
@@ -556,8 +559,7 @@ pub(super) fn decode(
     ir: &mut CadIr,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<(StageOutcome<GeometryData>, CarrierIndex), CodecError> {
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let mut losses = Vec::new();
     let units::DocumentLengthUnitOutcome {
@@ -1280,7 +1282,7 @@ pub(super) fn decode(
                 },
             );
             ir.geometry.curves.push(Curve::new(curve.clone(), geometry));
-            let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &curve, procedural)?;
             carrier_index.curves.insert(id, curve_index);
             if let Some(offset) = curve_parameter_offsets.get(&parent_step).copied() {
                 curve_parameter_offsets.insert(id, offset);
@@ -1399,7 +1401,7 @@ pub(super) fn decode(
             };
             ir.geometry.curves.push(Curve::new(curve.clone(), geometry));
 
-            let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &curve, procedural)?;
 
             carrier_index.curves.insert(id, curve_index);
             typed.insert(id);
@@ -1539,7 +1541,7 @@ pub(super) fn decode(
         };
         let procedural = ProceduralCurve::new(construction, definition);
         ir.geometry.curves.push(Curve::new(curve.clone(), geometry));
-        let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
+        let _attached = procedural_admission.add(&mut ir.geometry, &curve, procedural)?;
         carrier_index.curves.insert(id, curve_index);
         if let Some(offset) = curve_parameter_offsets.get(&source_step).copied() {
             curve_parameter_offsets.insert(id, offset);
@@ -1720,7 +1722,7 @@ pub(super) fn decode(
             surface.clone(),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         ));
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface,
             ProceduralSurface::new(
@@ -2036,8 +2038,7 @@ pub(super) fn decode(
                 surface.clone(),
                 SurfaceGeometry::Solved(copied_surface(solved_geometry)),
             ));
-            let _attached =
-                procedural_admission.add_surface(&mut ir.geometry, &surface, construction)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &surface, construction)?;
             carrier_index
                 .surfaces
                 .insert(id, SurfaceIndex(ir.geometry.surfaces.len() - 1));
@@ -2100,7 +2101,7 @@ pub(super) fn decode(
             ir.geometry
                 .surfaces
                 .push(Surface::new(surface.clone(), geometry));
-            let _attached = procedural_admission.add_surface(
+            let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &surface,
                 ProceduralSurface::new(
@@ -2157,8 +2158,7 @@ pub(super) fn decode(
                 surface.clone(),
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             ));
-            let _attached =
-                procedural_admission.add_surface(&mut ir.geometry, &surface, construction)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &surface, construction)?;
             carrier_index.surfaces.insert(id, surface_index);
             typed.insert(id);
             true
@@ -2205,7 +2205,7 @@ pub(super) fn decode(
                 surface.clone(),
                 SurfaceGeometry::Solved(geometry),
             ));
-            let _attached = procedural_admission.add_surface(
+            let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &surface,
                 ProceduralSurface::new(
@@ -2506,7 +2506,7 @@ pub(super) fn decode(
             continue;
         }
         let surface = SurfaceId::from(ids::data(kind!("surface"), id));
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface,
             ProceduralSurface::new(
@@ -2534,7 +2534,7 @@ pub(super) fn decode(
         if !carrier_index.surfaces.contains_key(&id) {
             continue;
         }
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface,
             ProceduralSurface::new(
@@ -2721,6 +2721,9 @@ fn decode_tessellated_curve_sets(
     Ok(unplaced)
 }
 
+// resource-cap: MAX_REPOSITIONED_PLACEMENTS = 4
+pub(super) const MAX_REPOSITIONED_PLACEMENTS: usize = 64;
+
 struct TessellatedContainers<'a> {
     exchange: &'a Exchange,
     placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
@@ -2782,7 +2785,9 @@ impl<'a> TessellatedContainers<'a> {
                 let placement = outer
                     .zip(local)
                     .and_then(|(outer, local)| outer.compose(local).ok());
-                if placements.len() < 2 && !placements.contains(&placement) {
+                if placements.len() < MAX_REPOSITIONED_PLACEMENTS
+                    && !placements.contains(&placement)
+                {
                     placements.push(placement);
                 }
             }
@@ -3753,6 +3758,9 @@ fn is_presentation_or_style_record(record: &RawRecord) -> bool {
                 | "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"
                 | "PRESENTATION_AREA"
                 | "PRESENTATION_VIEW"
+                | "DRAWING_SHEET_REVISION"
+                | "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_AREA"
+                | "MECHANICAL_DESIGN_SHADED_PRESENTATION_AREA"
                 | "PRESENTATION_STYLE_ASSIGNMENT"
                 | "PRESENTATION_STYLE_BY_CONTEXT"
         )
@@ -4255,7 +4263,7 @@ fn trimmed_curve_parameter_range(
 ) -> [f64; 2] {
     let period = geometry
         .period()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
     directed_parameter_range(period, start, end, sense).0
 }
 
@@ -4416,7 +4424,7 @@ fn curve_parameter_at_point(
         }
         SolvedCurveGeometry::Nurbs(curve) => {
             let Some(domain) = nurbs_curve_parameter_domain(curve)
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             else {
                 return Ok(None);
             };
@@ -5005,9 +5013,9 @@ fn decode_pcurve_geometry(
                     records.insert(placement);
                     PcurveGeometry::Circle(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::CirclePcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(center)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
+                            geometry_or_none!(cadmpeg_ir::scalar::FinitePoint2::new(center)),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis),
                             geometry_or_none!(PositiveReal::new(radius)),
                         )
                     ))
@@ -5027,9 +5035,9 @@ fn decode_pcurve_geometry(
                     records.insert(placement);
                     PcurveGeometry::Ellipse(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::EllipsePcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(center)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
+                            geometry_or_none!(cadmpeg_ir::scalar::FinitePoint2::new(center)),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis),
                             geometry_or_none!(PositiveReal::new(major_radius)),
                             geometry_or_none!(PositiveReal::new(minor_radius)),
                         )
@@ -5048,8 +5056,8 @@ fn decode_pcurve_geometry(
                     PcurveGeometry::Parabola(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
                             vertex,
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis).get(),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis).get(),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis).get(),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis).get(),
                             focal_distance,
                         )
                         .ok()
@@ -5070,9 +5078,9 @@ fn decode_pcurve_geometry(
                     records.insert(placement);
                     PcurveGeometry::Hyperbola(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::HyperbolaPcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(center)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
+                            geometry_or_none!(cadmpeg_ir::scalar::FinitePoint2::new(center)),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis),
                             geometry_or_none!(PositiveReal::new(major_radius)),
                             geometry_or_none!(PositiveReal::new(minor_radius)),
                         )

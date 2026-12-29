@@ -315,7 +315,7 @@ pub(super) fn losses(
             "records 199, 200 and 201 (owner collection, B65B5682 and dependency table: f3d-open-items.md DR-919's orders, stated for one Sketch item, applied item by item)".to_owned(),
         );
     }
-    cadmpeg_ir::codec::write::record_residual_unavailable(
+    cadmpeg_ir::codec::write::ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "writes the sketch-driven Extrude with these values where the specification states no rule",
         entries,

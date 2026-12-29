@@ -3,8 +3,8 @@
 
 use super::edit_atomically;
 use crate::math::Point3;
+use crate::scalar::FinitePoint3;
 use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
-use crate::units::FinitePoint3;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

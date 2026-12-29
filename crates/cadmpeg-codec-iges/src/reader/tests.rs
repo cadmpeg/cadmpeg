@@ -464,3 +464,51 @@ fn spline_tokens_are_cleared_after_projection_and_summary_count_is_preserved() {
         decoded.report().notes
     );
 }
+
+#[test]
+fn unresolved_directory_pointer_is_attributed_in_transfer_ledger() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "PT",
+        "00000000",
+        "116,1,2,3,0;",
+    )]);
+    let mut patched = bytes;
+    let d1_start = patched
+        .windows(8)
+        .position(|w| w == b"D      1")
+        .map(|pos| pos - 72)
+        .expect("D1 card");
+    // Directory Entry field 8 (Label Display Associativity pointer) occupies columns 57..=64.
+    patched[d1_start + 56..d1_start + 64].copy_from_slice(b"      99");
+
+    let decoded = decode(patched);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::PointerUnresolved.kind()),
+        "expected PointerUnresolved loss: {:?}",
+        decoded.report().losses
+    );
+    let entry = decoded
+        .report()
+        .transfer_ledger
+        .entries
+        .iter()
+        .find(|entry| entry.source == "D1")
+        .expect("D1 ledger entry");
+    let note = match &entry.outcome {
+        cadmpeg_ir::report::decode::TransferOutcome::Retained { note, .. } => note.as_deref(),
+        other => panic!("unexpected outcome: {other:#?}"),
+    };
+    assert_eq!(
+        note,
+        Some("native record retained; semantic projection emitted with an attributed loss"),
+        "{entry:#?}"
+    );
+}

@@ -395,6 +395,24 @@
           "tag": "directory_entry:D1"
         },
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "entity.retained-unprojected",
+            "kind": "record_not_typed",
+            "namespace": "iges"
+          }
+        },
+        "message": "IGES entity type 430 form 0 retained without neutral projection",
+        "provenance": {
+          "format": "iges",
+          "offset": 405,
+          "stream": "iges",
+          "tag": "directory_entry:D3"
+        },
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -423,7 +441,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection omitted with an attributed loss",
             "target": "iges:entity:directory#3"
           },
           "source": "D3"

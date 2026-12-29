@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{check_pcurves, untrimmed_surface_curve};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{EdgeEnds, Sense};
 
 const AGAINST: &str = "geometry_consistency.pcurve-interval-runs-against-coedge";

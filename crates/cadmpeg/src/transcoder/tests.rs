@@ -6,7 +6,7 @@ use std::path::Path;
 #[cfg(feature = "fcstd")]
 use std::path::PathBuf;
 
-#[cfg(feature = "usd")]
+#[cfg(any(feature = "usd", feature = "xt"))]
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::CadIr;
@@ -167,7 +167,7 @@ fn rhino_omitted_model_arena_is_rejected_by_the_shared_plan_gate() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#pin").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
             .expect("finite position"),
         None,
     ));
@@ -209,7 +209,7 @@ fn rhino_omitted_model_arena_is_rejected_by_the_shared_plan_gate() {
 struct NotImplementedEncoder;
 
 impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
-    const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::format_id!("notimplementedtest");
+    const FORMAT: cadmpeg_ir::ids::FormatId = cadmpeg_ir::format_id!("notimplementedtest");
     const NAME: &'static str = "test";
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
@@ -718,7 +718,7 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
 struct PerFile;
 
 impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
-    const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::format_id!("cadir");
+    const FORMAT: cadmpeg_ir::ids::FormatId = cadmpeg_ir::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
@@ -771,10 +771,18 @@ fn prepare(
 #[cfg(feature = "xt")]
 #[test]
 fn a_read_only_output_extension_names_the_written_extension() {
-    let error = TargetSelection::resolve(None, Some(Path::new("part.x_t")))
-        .expect_err("x_t is not a written extension");
-    let message = error.to_string();
-    assert!(message.contains("reads .x_t as xt"), "{message}");
-    assert!(message.contains("only as .x_b"), "{message}");
-    assert!(message.contains("--to xt"), "{message}");
+    for (path, ext) in [("part.x_t", ".x_t"), ("part.xmt_txt", ".xmt_txt")] {
+        let error = TargetSelection::resolve(None, Some(Path::new(path)))
+            .expect_err("text Parasolid transmit extension is not a written extension");
+        let message = error.to_string();
+        assert!(message.contains(&format!("reads {ext} as xt")), "{message}");
+        assert!(message.contains("only as .x_b, .xmt_bin"), "{message}");
+        assert!(message.contains("--to xt"), "{message}");
+    }
+    for path in ["part.x_b", "part.xmt_bin", "PART.XMT_BIN"] {
+        let selection = TargetSelection::resolve(None, Some(Path::new(path)))
+            .expect("binary Parasolid transmit extension infers xt");
+        assert_eq!(selection.format, Format::Xt);
+        assert_eq!(selection.request(), TargetRequest::Unnamed);
+    }
 }

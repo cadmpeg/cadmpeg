@@ -108,7 +108,7 @@ mod tests {
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityRole};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     fn entity(name: &str, construction: bool) -> SketchEntity<Planar> {
         SketchEntity {

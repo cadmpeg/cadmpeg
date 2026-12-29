@@ -150,9 +150,63 @@ impl Family {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum PresentationFamily {
+    #[serde(rename = "DxDocDcSegmentType")]
+    Document,
+    #[serde(rename = "DxDcSegmentType")]
+    Design,
+    #[serde(rename = "DxBRxSegmentType")]
+    Browser,
+    #[serde(rename = "DxGRxSegmentType")]
+    Graphics,
+    #[serde(rename = "DxAppSegmentType")]
+    Application,
+    #[serde(rename = "DxViewSegmentType")]
+    View,
+    #[serde(rename = "IpnDocSegmentType")]
+    IpnDocument,
+    #[serde(rename = "IpnStoryboardSegmentType")]
+    Storyboard,
+    #[serde(rename = "PresentationDocSegmentType")]
+    PresentationDocument,
+}
+
+impl PresentationFamily {
+    pub(crate) fn from_type_name(name: &str) -> Option<Self> {
+        match name {
+            "DxDocDcSegmentType" => Some(Self::Document),
+            "DxDcSegmentType" => Some(Self::Design),
+            "DxBRxSegmentType" => Some(Self::Browser),
+            "DxGRxSegmentType" => Some(Self::Graphics),
+            "DxAppSegmentType" => Some(Self::Application),
+            "DxViewSegmentType" => Some(Self::View),
+            "IpnDocSegmentType" => Some(Self::IpnDocument),
+            "IpnStoryboardSegmentType" => Some(Self::Storyboard),
+            "PresentationDocSegmentType" => Some(Self::PresentationDocument),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn type_name(self) -> &'static str {
+        match self {
+            Self::Document => "DxDocDcSegmentType",
+            Self::Design => "DxDcSegmentType",
+            Self::Browser => "DxBRxSegmentType",
+            Self::Graphics => "DxGRxSegmentType",
+            Self::Application => "DxAppSegmentType",
+            Self::View => "DxViewSegmentType",
+            Self::IpnDocument => "IpnDocSegmentType",
+            Self::Storyboard => "IpnStoryboardSegmentType",
+            Self::PresentationDocument => "PresentationDocSegmentType",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SegmentKind {
     Drawing(Family),
+    Presentation(PresentationFamily),
     PmBRep,
     MbBRep,
     PmDc,
@@ -182,6 +236,8 @@ pub(crate) struct RegistryJoin {
 pub(crate) enum DocumentKind {
     Part,
     Assembly,
+    Drawing,
+    Presentation,
     Mixed,
     Unknown,
 }
@@ -191,6 +247,8 @@ impl DocumentKind {
         match self {
             Self::Part => "part",
             Self::Assembly => "assembly",
+            Self::Drawing => "drawing",
+            Self::Presentation => "presentation",
             Self::Mixed => "mixed_part_assembly",
             Self::Unknown => "unknown",
         }
@@ -201,6 +259,9 @@ impl SegmentKind {
     fn classify(display_name: &str, type_name: Option<&str>) -> Self {
         if let Some(family) = type_name.and_then(Family::from_type_name) {
             return Self::Drawing(family);
+        }
+        if let Some(family) = type_name.and_then(PresentationFamily::from_type_name) {
+            return Self::Presentation(family);
         }
         match type_name {
             Some("PmBrepSegmentType") => Self::PmBRep,
@@ -227,6 +288,7 @@ impl SegmentKind {
     pub(crate) fn label(&self) -> &str {
         match self {
             Self::Drawing(family) => family.type_name(),
+            Self::Presentation(family) => family.type_name(),
             Self::PmBRep => "pm_brep",
             Self::MbBRep => "mb_brep",
             Self::PmDc => "pm_dc",
@@ -261,6 +323,16 @@ pub(crate) struct SegmentMeta<'a> {
     pub(crate) body_form: u8,
     pub(crate) body: View<'a>,
     pub(crate) tables: MetaTables<'a>,
+}
+
+impl SegmentMeta<'_> {
+    pub(crate) fn version_major(&self) -> u8 {
+        meta_version_major(&self.header_values)
+    }
+}
+
+pub(crate) fn meta_version_major(header_values: &[u16; 8]) -> u8 {
+    header_values[5].to_le_bytes()[0]
 }
 
 #[derive(Debug)]
@@ -310,7 +382,13 @@ impl<'a> SegmentDescriptor<'a> {
     }
 
     pub(crate) fn version_major(&self) -> Option<u8> {
-        self.registry.map(|join| join.version_major)
+        self.registry.map(|join| join.version_major).or_else(|| {
+            if let SegmentMetaState::Parsed(meta) = &self.meta {
+                Some(meta.version_major())
+            } else {
+                None
+            }
+        })
     }
 
     pub(crate) fn readable_version(&self) -> Option<u8> {
@@ -746,11 +824,24 @@ fn document_kind_for_segments(segments: &[SegmentDescriptor<'_>]) -> DocumentKin
                 | SegmentKind::AmRx
         )
     });
+    let has_drawing = segments.iter().any(|segment| {
+        matches!(
+            segment.kind,
+            SegmentKind::Drawing(family) if family != Family::Application
+        )
+    });
+    let has_presentation = segments
+        .iter()
+        .any(|segment| matches!(segment.kind, SegmentKind::Presentation(_)));
     match (has_part, has_assembly) {
         (true, false) => DocumentKind::Part,
         (false, true) => DocumentKind::Assembly,
         (true, true) => DocumentKind::Mixed,
-        (false, false) => DocumentKind::Unknown,
+        (false, false) => match (has_drawing, has_presentation) {
+            (true, false) => DocumentKind::Drawing,
+            (false, true) => DocumentKind::Presentation,
+            _ => DocumentKind::Unknown,
+        },
     }
 }
 
@@ -876,28 +967,31 @@ fn frame_segment_records<'a>(
                 SegmentBulkState::Malformed(detail) => SegmentBulkState::Malformed(detail),
                 SegmentBulkState::Framed(bulk) => {
                     let token = Some(segment.pair.token.as_str());
-                    let records = match (&segment.meta, segment.registry) {
-                        (SegmentMetaState::Parsed(meta), Some(registry)) => {
+                    let records = match &segment.meta {
+                        SegmentMetaState::Parsed(meta) => {
+                            let version = segment
+                                .registry
+                                .map_or_else(|| meta.version_major(), |join| join.version_major);
                             let tables = &meta.tables;
                             if tables.block_table.failure().is_some() || tables.type_table.failure().is_some() {
                                 RecordFrameState::Unavailable(
                                     "malformed container: RSe record framing requires the admitted metadata block and type tables".into(),
                                 )
                             } else {
-                                match frame_bulk_records(bulk.expanded, tables, registry.version_major, token) {
+                                match frame_bulk_records(bulk.expanded, tables, version, token) {
                                     Ok((mut records, trailer)) => {
                                         streams.add([trailer]);
                                         if matches!(
                                             segment.kind,
                                             SegmentKind::PmDc | SegmentKind::PmBRep | SegmentKind::AmDc
                                         ) {
-                                            number_by_reference(&mut records, registry.version_major)?;
+                                            number_by_reference(&mut records, version)?;
                                         }
                                         if matches!(
                                             segment.kind,
                                             SegmentKind::PmDc | SegmentKind::PmBRep
                                         ) {
-                                            remove_class_offsets(ctx, &mut records, registry.version_major)?;
+                                            remove_class_offsets(ctx, &mut records, version)?;
                                         }
                                         RecordFrameState::Framed(records)
                                     },
@@ -911,10 +1005,7 @@ fn frame_segment_records<'a>(
                                 }
                             }
                         }
-                        (SegmentMetaState::Parsed(_), None) => RecordFrameState::Unavailable(
-                            "malformed container: RSe record framing requires the segment registry version".into()
-                        ),
-                        _ => RecordFrameState::Unavailable(
+                        SegmentMetaState::Malformed { .. } => RecordFrameState::Unavailable(
                             "malformed container: RSe record framing requires parsed segment metadata".into()
                         ),
                     };
@@ -1007,7 +1098,7 @@ fn parse_meta_stream_v8<'a>(
     let compressed = cursor.rest("metadata body")?;
     let body = expand_rse_body(ctx, compressed, body_form)?;
     let mut tables = parse_meta_tables(body, token)?;
-    if header_values[5] & 0xff == 10 && tables.references[0].count.is_none() {
+    if meta_version_major(&header_values) == 10 && tables.references[0].count.is_none() {
         let section = &tables.sections[6];
         if let Ok(entries) = crate::records::long_references::read(ctx, section, 10) {
             tables.long_references = entries;
@@ -1334,9 +1425,9 @@ fn select_carrier<'a>(
             "{name} contains {carrier_count} typed kernel-carrier records; expected one"
         ));
     };
-    let Some(version) = segment.registry.map(|join| join.version_major) else {
+    let Some(version) = segment.version_major() else {
         return ActiveCarrierState::Unavailable(format!(
-            "{name} segment version is unavailable from the registry"
+            "{name} segment version is unavailable from the registry or metadata"
         ));
     };
     match parse_carrier(
@@ -1381,9 +1472,9 @@ pub(crate) fn take_derived_issues(
         .segments
         .iter()
         .filter(|segment| {
-            segment.registry.is_some_and(|join| {
-                crate::pmdc::class_offsets::stores_class_offsets(join.version_major)
-            })
+            segment
+                .version_major()
+                .is_some_and(crate::pmdc::class_offsets::stores_class_offsets)
         })
         .map(|segment| segment.pair.token.key())
         .collect::<Vec<_>>();

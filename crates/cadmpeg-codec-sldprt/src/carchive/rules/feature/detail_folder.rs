@@ -1,7 +1,8 @@
 //! The author record of a detail folder (`moDetailFolder_c`).
 
 use super::super::super::reader::{Reader, Res, V};
-use super::{block, objat, FFFEFF};
+use super::{block, objat};
+use crate::framed_string::MARKER as STRING_MARKER;
 
 /// The bytes after a detail folder's block before its author record, zero but for an f64 `1`.
 const AUTHOR_LEAD: usize = 104;
@@ -29,7 +30,7 @@ pub(super) fn author_record(r: &mut Reader<'_>, class: &str) -> Res<Option<(V, V
         .iter()
         .filter(|&&byte| byte != 0)
         .count();
-    if lead_set > AUTHOR_LEAD_SET || !r.eq(r.p + AUTHOR_LEAD + AUTHOR_WORD, &FFFEFF) {
+    if lead_set > AUTHOR_LEAD_SET || !r.eq(r.p + AUTHOR_LEAD + AUTHOR_WORD, &STRING_MARKER) {
         return Ok(None);
     }
     r.skip(AUTHOR_LEAD);

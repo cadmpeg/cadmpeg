@@ -125,6 +125,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-brlcad"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
+name = "cadmpeg-codec-c3d"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-catia"
 version = "0.7.18"
 dependencies = [
@@ -154,6 +171,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-ckd"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
+name = "cadmpeg-codec-cocreate"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-creo"
 version = "0.7.18"
 dependencies = [
@@ -172,6 +207,16 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+]
+
+[[package]]
+name = "cadmpeg-codec-dwf"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
 ]
 
 [[package]]
@@ -223,6 +268,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-fbx"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-freecad"
 version = "0.7.18"
 dependencies = [
@@ -237,6 +291,23 @@ dependencies = [
  "serde_json",
  "sha2",
  "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-idf"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
+name = "cadmpeg-codec-idx"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
 ]
 
 [[package]]
@@ -299,6 +370,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-kompas"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-nwd"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-nx"
 version = "0.7.18"
 dependencies = [
@@ -314,6 +404,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "twox-hash",
 ]
 
 [[package]]
@@ -327,6 +418,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "cadmpeg-codec-openscad"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "serde",
 ]
 
 [[package]]
@@ -365,7 +465,15 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "crc32fast",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-qif"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
  "roxmltree",
 ]
 
@@ -509,7 +617,37 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "zip",
  "zmij",
+]
+
+[[package]]
+name = "cadmpeg-codec-svg"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-topsolid"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-u3d"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
 ]
 
 [[package]]
@@ -524,6 +662,14 @@ dependencies = [
  "crc32fast",
  "unicode-ident",
  "zmij",
+]
+
+[[package]]
+name = "cadmpeg-codec-vda"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
 ]
 
 [[package]]
@@ -619,27 +765,39 @@ dependencies = [
  "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-brep",
+ "cadmpeg-codec-brlcad",
+ "cadmpeg-codec-c3d",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-catiav4",
  "cadmpeg-codec-cgr",
+ "cadmpeg-codec-ckd",
+ "cadmpeg-codec-cocreate",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
+ "cadmpeg-codec-dwf",
  "cadmpeg-codec-dwg",
  "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
+ "cadmpeg-codec-fbx",
  "cadmpeg-codec-freecad",
+ "cadmpeg-codec-idf",
+ "cadmpeg-codec-idx",
  "cadmpeg-codec-ifc",
  "cadmpeg-codec-iges",
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-jt",
+ "cadmpeg-codec-kompas",
+ "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
+ "cadmpeg-codec-openscad",
  "cadmpeg-codec-plasticity",
  "cadmpeg-codec-pln",
  "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
+ "cadmpeg-codec-qif",
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-rvt",
  "cadmpeg-codec-sat",
@@ -651,7 +809,11 @@ dependencies = [
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
+ "cadmpeg-codec-svg",
+ "cadmpeg-codec-topsolid",
+ "cadmpeg-codec-u3d",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-vda",
  "cadmpeg-codec-vwx",
  "cadmpeg-codec-wire",
  "cadmpeg-codec-xt",

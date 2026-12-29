@@ -11,7 +11,6 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
 
 use crate::container::ContainerScan;
@@ -70,14 +69,41 @@ pub(in crate::decode) fn counterbore_dimensions(
     }) {
         generated_radii.push(radius);
     }
-    let dimension_tables = || {
-        scan.features
-            .definitions
-            .iter()
-            .filter(|definition| definition.identity.id() == 911)
-            .filter_map(|definition| definition.dimensions.as_ref())
+    let tables = scan
+        .features
+        .definitions
+        .iter()
+        .filter(|definition| definition.identity.id() == 911)
+        .filter_map(|definition| Some((definition.offset, definition.dimensions.as_ref()?)))
+        .collect::<Vec<_>>();
+    let has_feat_defs = scan
+        .framing
+        .sections
+        .iter()
+        .any(|section| section.name() == "FeatDefs");
+    let own_entry = super::drilled::current_definitions::current_entry_range(scan, feature_id);
+    let own = tables
+        .iter()
+        .filter(|(offset, _)| {
+            own_entry
+                .as_ref()
+                .is_some_and(|entry| entry.contains(offset))
+        })
+        .map(|(_, table)| *table)
+        .collect::<Vec<_>>();
+    // A FeatDefs section that names no range for this hole contributes no table.
+    // An entry that holds no 911 table, and a file with no FeatDefs section, are
+    // proved from every 911 table.
+    let proving = if has_feat_defs && own_entry.is_none() {
+        Vec::new()
+    } else if own.is_empty() {
+        tables.into_iter().map(|(_, table)| table).collect()
+    } else {
+        own.clone()
     };
-    if let Some(dimensions) = counterbore_dimension_values(dimension_tables(), &generated_radii) {
+    if let Some(dimensions) =
+        counterbore_dimension_values(proving.iter().copied(), &generated_radii)
+    {
         return Some(dimensions);
     }
     let sources = counterbore_cylinder_sources(scan, feature_id)?;
@@ -96,9 +122,9 @@ pub(in crate::decode) fn counterbore_dimensions(
     };
     let source_spans = [source_span(first_source), source_span(second_source)];
     if source_spans.iter().any(Option::is_some) {
-        counterbore_envelope_dimension_values(dimension_tables(), &source_spans)
+        counterbore_envelope_dimension_values(proving.into_iter(), &source_spans)
     } else {
-        counterbore_unenveloped_dimension_values(dimension_tables())
+        counterbore_unenveloped_dimension_values(own.into_iter())
     }
 }
 
@@ -108,11 +134,7 @@ pub(in crate::decode) fn counterbore_dimension_tuple_matches_radius(
 ) -> bool {
     [0.5 * bore_diameter, 0.5 * counterbore_diameter]
         .into_iter()
-        .any(|expected| {
-            (FiniteReal::new(radius))
-                .zip(FiniteReal::new(expected))
-                .is_some_and(|(first, second)| approximately_equal(first, second))
-        })
+        .any(|expected| approximately_equal(radius, expected))
 }
 
 pub(in crate::decode) fn counterbore_dimension_values<'a>(
@@ -182,11 +204,10 @@ pub(in crate::decode) fn counterbore_envelope_dimension_values<'a>(
     let cylinder_diameter_matches = |diameter: f64, spans: [[Option<PositiveLength>; 2]; 3]| {
         (0..3)
             .filter(|axis| {
-                spans[*axis].into_iter().flatten().any(|span| {
-                    (FiniteReal::new(span.get()))
-                        .zip(FiniteReal::new(diameter))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
-                })
+                spans[*axis]
+                    .into_iter()
+                    .flatten()
+                    .any(|span| approximately_equal(span.get(), diameter))
             })
             .count()
             == 2
@@ -194,11 +215,10 @@ pub(in crate::decode) fn counterbore_envelope_dimension_values<'a>(
     let counterbore_matches =
         |diameter: f64, depth: f64, spans: [[Option<PositiveLength>; 2]; 3]| {
             let mut diameter_axes = (0..3).filter(|axis| {
-                spans[*axis].into_iter().flatten().any(|span| {
-                    (FiniteReal::new(span.get()))
-                        .zip(FiniteReal::new(diameter))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
-                })
+                spans[*axis]
+                    .into_iter()
+                    .flatten()
+                    .any(|span| approximately_equal(span.get(), diameter))
             });
             let (Some(first_axis), Some(second_axis), None) = (
                 diameter_axes.next(),
@@ -210,11 +230,10 @@ pub(in crate::decode) fn counterbore_envelope_dimension_values<'a>(
             (0..3)
                 .find(|axis| *axis != first_axis && *axis != second_axis)
                 .is_some_and(|axis| {
-                    spans[axis].into_iter().flatten().any(|span| {
-                        (FiniteReal::new(span.get()))
-                            .zip(FiniteReal::new(depth))
-                            .is_some_and(|(first, second)| approximately_equal(first, second))
-                    })
+                    spans[axis]
+                        .into_iter()
+                        .flatten()
+                        .any(|span| approximately_equal(span.get(), depth))
                 })
         };
     let candidates = tables.filter_map(|table| {
@@ -312,11 +331,7 @@ fn counterbore_tuples_approximately_equal(
     [candidate.0, candidate.1, candidate.2]
         .into_iter()
         .zip([first.0, first.1, first.2])
-        .all(|(candidate, first)| {
-            (FiniteReal::new(candidate))
-                .zip(FiniteReal::new(first))
-                .is_some_and(|(first, second)| approximately_equal(first, second))
-        })
+        .all(|(candidate, first)| approximately_equal(candidate, first))
 }
 
 pub(in crate::decode) fn counterbore_patch_geometries<'a>(
@@ -518,7 +533,7 @@ pub(in crate::decode) fn counterbore_support_axis_placement(
     let frame = frame.frame();
     let origin = frame.origin?;
     Some(crate::decode::operation::HolePlacement::Axis {
-        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::from(origin))?,
+        origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::from(origin))?,
         axis: frame.normal?.into(),
     })
 }
@@ -533,7 +548,7 @@ pub(in crate::decode) fn counterbore_axis_placement_from_sources(
     }))?;
     Some(crate::decode::operation::HolePlacement::Axis {
         origin: carrier.origin(),
-        axis: cadmpeg_ir::units::NonzeroVector3::from(*carrier.frame().axis()),
+        axis: cadmpeg_ir::scalar::NonzeroVector3::from(*carrier.frame().axis()),
     })
 }
 

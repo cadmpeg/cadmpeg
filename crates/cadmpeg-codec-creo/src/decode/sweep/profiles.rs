@@ -10,10 +10,10 @@ use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, forward_arc, seam_a
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, pcurve::PcurveGeometry};
-use cadmpeg_ir::math::planar::segment::{angle_in_sweep, loop_winding, PlanarSegment};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::{angle_in_sweep, loop_winding, PlanarSegment};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 macro_rules! require_some {
     ($value:expr) => {
@@ -424,8 +424,8 @@ impl ProfileGeometry {
 pub(in super::super) struct ProfileEntity {
     geometry: ProfileGeometry,
     reversed: bool,
-    start: cadmpeg_ir::units::FinitePoint2,
-    end: cadmpeg_ir::units::FinitePoint2,
+    start: cadmpeg_ir::scalar::FinitePoint2,
+    end: cadmpeg_ir::scalar::FinitePoint2,
 }
 
 impl ProfileEntity {
@@ -438,8 +438,8 @@ impl ProfileEntity {
             return Ok(None);
         };
         let (Some(start), Some(end)) = (
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(start[0], start[1])),
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(end[0], end[1])),
+            cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(start[0], start[1])),
+            cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(end[0], end[1])),
         ) else {
             return Ok(None);
         };
@@ -709,7 +709,7 @@ fn segments_intersect(
 ) -> bool {
     use std::cmp::Ordering::{Greater, Less};
     let orient = |a: [f64; 2], b: [f64; 2], p: [f64; 2]| {
-        cadmpeg_ir::math::planar::orientation(
+        cadmpeg_ir::numeric::planar::orientation(
             Point2::new(a[0], a[1]),
             Point2::new(b[0], b[1]),
             Point2::new(p[0], p[1]),
@@ -806,7 +806,7 @@ pub(in super::super) fn line_arc_intersect(
         return false;
     }
     let parameter_tolerance = tolerance / length;
-    cadmpeg_ir::math::planar::line_circle_intersections(
+    cadmpeg_ir::numeric::planar::line_circle_intersections(
         start,
         end,
         Point2::new(arc.0[0], arc.0[1]),
@@ -830,7 +830,7 @@ pub(in super::super) fn arcs_intersect(
     let circle = |arc: ([f64; 2], f64, f64, f64)| (Point2::new(arc.0[0], arc.0[1]), arc.1);
     let (center, radius) = circle(first);
     let (other_center, other_radius) = circle(second);
-    if cadmpeg_ir::math::planar::same_circle(circle(first), circle(second), tolerance) {
+    if cadmpeg_ir::numeric::planar::same_circle(circle(first), circle(second), tolerance) {
         let endpoints = |arc: ([f64; 2], f64, f64, f64)| {
             [
                 [
@@ -858,7 +858,7 @@ pub(in super::super) fn arcs_intersect(
     if (other_center.u - center.u).hypot(other_center.v - center.v) <= tolerance {
         return false;
     }
-    cadmpeg_ir::math::planar::circle_intersections(center, radius, other_center, other_radius)
+    cadmpeg_ir::numeric::planar::circle_intersections(center, radius, other_center, other_radius)
         .is_some_and(|points| {
             points.into_iter().flatten().any(|point| {
                 point_on_profile_arc([point.u, point.v], first, tolerance)

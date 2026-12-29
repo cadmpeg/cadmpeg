@@ -12,10 +12,6 @@ fn geometry_tables(rows: &[FeatureRow]) -> Vec<super::FeatureGeometryTable> {
     super::geometry_tables(rows).expect("geometry tables are admitted")
 }
 
-fn replay_affected_ids(rows: &[FeatureRow]) -> Vec<super::FeatureReplayAffectedIds> {
-    super::replay_affected_ids(rows).expect("replay affected ids are admitted")
-}
-
 fn loop_history_entries(
     rows: &[FeatureRow],
     tables: &[super::FeatureGeometryTable],
@@ -254,7 +250,7 @@ fn positional_round_replay_inherits_each_array_extent() {
     body[3] = 0xc8;
     rows[0].body = body.try_into().expect("row body");
 
-    let decoded = replay_affected_ids(&rows);
+    let decoded = super::replay_affected_ids(&rows);
 
     assert_eq!(decoded.len(), 3);
     assert_eq!(decoded[0].geometry_ids, vec![10, 11]);
@@ -303,4 +299,86 @@ fn schema_prefix_requires_complete_class_and_close() {
     for end in 0..payload.len() {
         assert!(rows(&payload[..end], &BTreeSet::from([9877]), 0).is_empty());
     }
+}
+
+#[test]
+fn section_owner_rows_retain_unlisted_datum_prototypes_and_refuse_truncated_heads() {
+    let bytes = b"#ND:0:AllFeatur:0\n\x28\x00\x00\xe3\xf6\x83\x95\xe1\x01\xe0\x00dtm_id_tab\0\xf8\x01\xf7\x4f\xfb\xe2\xe0\x01dtm_id\0\x29\xe3\x32\x00\x00\xe3\xf6\x83\x95\xe1\x01\xf8\x01\xf7\x4f\xfb\xe2\xf7\x50\x33\xf6";
+    let rows = super::section_owner_rows(bytes, 0);
+    let tables = super::geometry_tables(&rows).expect("datum tables");
+    assert_eq!(
+        tables
+            .iter()
+            .filter_map(|table| table.kind.datum_ids().map(|ids| (table.feature_id, ids)))
+            .collect::<Vec<_>>(),
+        [(40, &[41][..]), (50, &[51][..])]
+    );
+    let truncated = super::section_owner_rows(b"\x28\x00\x00\xe3\xf6\x83", 0);
+    assert!(truncated.is_empty());
+}
+
+#[test]
+fn row_spans_stops_retained_row_at_dropped_duplicate_row() {
+    let mut payload = Vec::new();
+    let row = |id: u8, class: u8| {
+        [
+            id, 0xeb, 0x04, 0, 0, 0xe3, 0xf6, 0x83, class, 0xe1, 0xaa, 0xe3,
+        ]
+    };
+    let first = payload.len();
+    payload.extend_from_slice(&row(10, 0x95));
+    let second = payload.len();
+    payload.extend_from_slice(&row(20, 0x91));
+    let duplicate = payload.len();
+    payload.extend_from_slice(&row(10, 0x95));
+    let third = payload.len();
+    payload.extend_from_slice(&row(30, 0x92));
+    let feature_ids = BTreeSet::from([10, 20, 30]);
+
+    let spans = super::row_spans(&payload, &feature_ids);
+    assert_eq!(
+        spans,
+        vec![
+            (first, second, 10),
+            (second, duplicate, 20),
+            (third, payload.len(), 30),
+        ]
+    );
+}
+
+#[test]
+fn surface_merge_replay_resets_inherited_extents_after_skipped_row() {
+    let merge_row = |feature_id: u32, payload: &[u8]| FeatureRow {
+        feature_id,
+        root_schema_class: Some(crate::feature::schema::SchemaClass::SurfaceMerge),
+        stream_offset: 100,
+        body: payload.to_vec().try_into().expect("row body"),
+        body_offset: 200,
+        offset: 190,
+    };
+    let explicit = [
+        0xf7, 0x80, 0x96, 0xf8, 0x01, 0x05, 0x01, 0xe3, 0xf8, 0x02, 0x0a, 0x0b, 0xf8, 0x01, 0x14,
+        0xf0, 0xf7, 0x80, 0x99, 0xf8, 0x01, 0x1e, 0xe1, 0xe1, 0x07, 0xe3, 0xe3, 0x01, 0x07, 0x00,
+        0xe1, 0x00, 0xe3,
+    ];
+    let broken = [0xf7, 0x80, 0x96, 0xf8, 0x01, 0x05, 0x00, 0xe3];
+    let inherited = [
+        0xf7, 0x80, 0x96, 0xf8, 0x01, 0x05, 0x01, 0xe3, 0x0c, 0x0d, 0x15, 0xf0, 0xf7, 0x80, 0x99,
+        0x1f, 0xe1, 0xe1, 0x08, 0xe3, 0xe3, 0x01, 0x08, 0x00, 0xe1, 0x00, 0xe3,
+    ];
+    let rows = [
+        merge_row(1, &explicit),
+        merge_row(2, &broken),
+        merge_row(3, &inherited),
+    ];
+    let decoded = super::surface_merge_replay_affected_ids(&rows, &[]);
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].feature_id, 1);
+}
+
+#[test]
+fn a_round_replay_steps_over_a_high_cache_index() {
+    let body = [0x18, 0xe5, 0x18, 0x80, 0x07, 0x0f];
+    assert_eq!(super::round_replay_token_end(&body, 0, body.len()), Some(2));
+    assert_eq!(super::round_replay_token_end(&body, 2, body.len()), Some(5));
 }

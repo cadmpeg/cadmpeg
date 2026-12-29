@@ -19,8 +19,12 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
         }
         if rows.is_empty() && !family.windows(2).any(|pair| pair[0] == pair[1]) {
             let mut paged = crate::history_records::PagedSlots::from(std::mem::take(family));
-            let res =
-                apply_membership_paged(membership, &mut paged, updated_records, trusted_sorted);
+            let mode = if trusted_sorted {
+                ApplyMode::TrustedFamily
+            } else {
+                ApplyMode::CheckAll
+            };
+            let res = apply_membership_paged(membership, &mut paged, updated_records, mode);
             *family = paged.to_vec();
             return res;
         }
@@ -33,10 +37,15 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
         {
             let mut paged_slots =
                 crate::history_records::PagedSlots::from(std::mem::take(&mut slots));
-            apply_membership_paged(membership, &mut paged_slots, updated_records, true)?;
+            apply_membership_paged(
+                membership,
+                &mut paged_slots,
+                updated_records,
+                ApplyMode::TrustedFamily,
+            )?;
             slots = paged_slots.to_vec();
         }
-        rows.apply_inner(&mut repeats, true)?;
+        rows.apply_inner_shared(&mut repeats, ApplyMode::TrustedFamily)?;
         if repeats
             .iter()
             .any(|repeat| repeat.count < 2 || slots.binary_search(&repeat.slot).is_err())

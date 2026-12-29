@@ -52,7 +52,7 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::Exactness;
 use std::num::NonZeroU32;
 
@@ -640,7 +640,7 @@ pub(crate) fn diameter_relation_table(
             operands: Vec::new(),
             operand_vectors: Some(operand_vectors),
             sign: 1,
-            dimension_id: 0,
+            dimension_id: Some(0),
             relation_type,
             body: Vec::new(),
             offset: 0,
@@ -1097,16 +1097,7 @@ pub(crate) fn closed_loop(
     face_id: Option<std::num::NonZeroU32>,
     half_edges: Vec<crate::topology::HalfEdgeId>,
 ) -> crate::topology::Loop {
-    let graph = half_edges
-        .iter()
-        .zip(half_edges.iter().cycle().skip(1))
-        .map(|(id, next)| crate::topology::HalfEdge {
-            id: *id,
-            face_id,
-            next: Some(*next),
-        })
-        .collect::<Vec<_>>();
-    { crate::topology::Loop::new(face_id, half_edges, &graph) }.expect("ring admission")
+    crate::topology::Loop::from_test_ring(face_id, half_edges).expect("ring admission")
 }
 
 pub(crate) fn empty_container_scan() -> crate::container::ContainerScan<'static> {

@@ -3,16 +3,14 @@
 
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::normalize;
-use cadmpeg_ir::geometry::{
-    nurbs::{
-        sameness::ParameterRelation, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface,
-        SurfaceParameterAxis,
-    },
-    CurveGeometry, SolvedCurveGeometry,
+use cadmpeg_ir::geometry::nurbs::{
+    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, SurfaceParameterAxis,
 };
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint3;
 
 use crate::decode::quadratic::{real_roots, Coefficient};
 use crate::plane::PlaneEquation;
@@ -23,19 +21,6 @@ const EPS_BOUNDARY_EXTENT: f64 = 1.0e-9;
 const EPS_WEIGHT_SYMMETRY: f64 = 1.0e-12;
 const EPS_SPLINE_AGREEMENT: f64 = 1.0e-12;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-12;
-
-fn report_cubic_generator_loss(
-    surface_id: u32,
-    refused: &[String],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    let message = format!(
-        "VisibGeom surface row {surface_id} states no cubic-extrusion plane generator \
-     carrier: {}",
-        JoinedLaneRecords(refused)
-    );
-    losses.push(crate::loss::CreoLossCode::NurbsBoundaryCarrierUnresolved.note(message));
-}
 
 struct NurbsSurfaceBoundary {
     curve: NurbsCurve,
@@ -654,7 +639,14 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
     if refused.is_empty() {
         return recognized;
     }
-    report_cubic_generator_loss(surface_id, &refused, losses);
+    crate::loss::CreoLossCode::NurbsBoundaryCarrierUnresolved.push(
+        losses,
+        format_args!(
+            "VisibGeom surface row {surface_id} states no cubic-extrusion plane generator \
+             carrier: {}",
+            JoinedLaneRecords(&refused)
+        ),
+    );
     None
 }
 

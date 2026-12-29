@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! External-reference designs, their references and the placement transform they state.
 
-use super::identity::DesignAffineTransform;
-use cadmpeg_ir::transform::Transform;
+use super::identity::{DesignAffineTransform, EPS_PLACEMENT_RIGID};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_transform, XrefPlacementTransform, "transform");
@@ -24,7 +23,6 @@ cadmpeg_core::named_optional_field!(
     super::mesh::DesignRelaxedGuidText,
     "occurrence_guid"
 );
-const EPS_XREF_PLACEMENT_RIGID_E8: f64 = 1.0e-8;
 
 /// A finite proper rigid transform from an F3D XREF placement record.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -40,10 +38,14 @@ impl XrefPlacementTransform {
 impl TryFrom<[[f64; 4]; 4]> for XrefPlacementTransform {
     type Error = String;
     fn try_from(rows: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        Transform::from_matrix(rows)
-            .and_then(|transform| transform.nearest_rigid(EPS_XREF_PLACEMENT_RIGID_E8))
-            .ok_or("transform must be a finite proper rigid affine matrix")?;
-        Ok(Self(DesignAffineTransform::try_from(rows)?.chained()?))
+        Ok(Self(
+            DesignAffineTransform::try_from_checked(
+                rows,
+                |transform| transform.nearest_rigid(EPS_PLACEMENT_RIGID).is_some(),
+                "transform must be a finite proper rigid affine matrix",
+            )?
+            .chained()?,
+        ))
     }
 }
 

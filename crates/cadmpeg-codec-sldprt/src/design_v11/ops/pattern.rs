@@ -23,8 +23,9 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::super::names::Copies;
 use super::sizes::{ANGLE, LENGTH};
@@ -33,12 +34,14 @@ use super::{
     PATTERN_SPACING,
 };
 use crate::carchive::reader::{
-    PatternBodyCarrier, TablePatternData, TablePatternSkipped, WalkedEntity, WalkedFill,
+    PatternBodyCarrier, TablePatternData, TablePatternSkipped, TableReference, WalkedEntity,
+    WalkedFill,
 };
 use crate::classification::FeatureClass;
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
 use crate::records::classify;
+use crate::resolved_features::datums::PlaneFrame;
 use crate::resolved_features::hops;
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
@@ -662,8 +665,10 @@ impl Reader<'_> {
 
     fn mirror(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let frame = one(&operands.planes);
-        let resolved =
-            frame.and_then(|frame| datum::plane_value(frame, &self.context.read.tolerances));
+        let walked = self.context.read.mirror(self.record);
+        let resolved = frame
+            .or_else(|| stored_plane_frame(walked?.stored_plane?))
+            .and_then(|frame| datum::plane_value(frame, &self.context.read.tolerances));
         let datum = one(&operands.plane_sources)
             .or_else(|| self.walked_mirror_plane())
             .and_then(|record| self.context.features.get(&record.id))
@@ -692,8 +697,7 @@ impl Reader<'_> {
                 plane
             }
             (None, None) => {
-                let walked = self.context.read.mirror_plane(self.record);
-                let walked = walked.and_then(|entity| self.entity(entity));
+                let walked = walked.and_then(|mirror| self.entity(&mirror.plane));
                 match picks::named(std::iter::once(walked)) {
                     Some(walked) => {
                         let mut plane = picks::coincident(self.selection(walked));
@@ -747,6 +751,23 @@ impl Reader<'_> {
             self.table_pattern_unread("the coordinate system of a table-driven pattern");
             self.table_pattern_unread("the reference point of a table-driven pattern");
         }
+    }
+
+    fn table_reference(&self, table: &TablePatternData) -> Option<Picked> {
+        let TableReference::SketchPoint { sketch, slot } = table.reference else {
+            return None;
+        };
+        let (record, feature) = self.preceding(sketch)?;
+        if classify(record) != Some(FeatureClass::Sketch) {
+            return None;
+        }
+        self.table_point(sketch, slot, table.reference_point)
+            .or_else(|| {
+                picks::text(
+                    &format!("sgPointHandle:{slot}"),
+                    Some(NativeOwner::Feature(feature.clone())),
+                )
+            })
     }
 
     fn table_pattern_options(
@@ -823,10 +844,25 @@ impl Reader<'_> {
             None => self.table_pattern_unread("the reference point of a table-driven pattern"),
         }
 
-        if table.has_selected_reference_point {
-            self.table_pattern_unread("the selected reference point of a table-driven pattern");
-        } else if let Some(key) = option_name("table_pattern_reference_mode") {
-            native_options.insert(key, NativeOption::text("centroid"));
+        if table.reference == TableReference::Centroid {
+            if let Some(key) = option_name("table_pattern_reference_mode") {
+                native_options.insert(key, NativeOption::text("centroid"));
+            }
+        } else {
+            let picked = self.table_reference(table);
+            let resolved = matches!(
+                picked.as_ref().map(|pick| &pick.target),
+                Some(PickTarget::SketchEntity(_))
+            );
+            if let (Some(key), Some(picks)) = (
+                option_name("table_pattern_reference_selection"),
+                picks::named(std::iter::once(picked)),
+            ) {
+                native_options.insert(key, NativeOption::OrderedSelection(self.selection(picks)));
+            }
+            if !resolved {
+                self.table_pattern_unread("the selected reference point of a table-driven pattern");
+            }
         }
 
         match &table.skipped_instances {
@@ -845,6 +881,17 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+/// The frame of the plane that a body mirror's object states by a point and a normal, in metres. The
+/// object states no direction within the plane.
+fn stored_plane_frame((point, normal): ([f64; 3], [f64; 3])) -> Option<PlaneFrame> {
+    let normal = Vector3::from(normal);
+    Some((
+        millimetres(point)?.get(),
+        normal,
+        derive_reference_direction(normal),
+    ))
 }
 
 fn skipped_table_overrides(

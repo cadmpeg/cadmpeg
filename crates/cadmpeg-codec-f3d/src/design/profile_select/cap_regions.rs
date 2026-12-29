@@ -29,6 +29,7 @@ pub(super) mod compact;
 pub(super) mod joined;
 pub(super) mod material;
 pub(super) mod new_body;
+pub(crate) mod outline;
 pub(super) mod overlap;
 pub(super) mod placed;
 pub(super) mod section_face;
@@ -43,10 +44,12 @@ use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::math::planar::circle;
-use cadmpeg_ir::math::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
-use cadmpeg_ir::math::planar::{encloses, joined_bounds, points_bounds, ray_crosses, same_circle};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::circle;
+use cadmpeg_ir::numeric::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
+use cadmpeg_ir::numeric::planar::{
+    encloses, joined_bounds, points_bounds, ray_crosses, same_circle,
+};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::region_outline::without_shared;
@@ -109,7 +112,7 @@ impl PlaneFrame {
     }
 
     pub(super) fn of_plane(origin: Point3, normal: Vector3) -> Option<Self> {
-        let normal = cadmpeg_ir::units::UnitVector3::normalized(normal)?;
+        let normal = cadmpeg_ir::scalar::UnitVector3::normalized(normal)?;
         let [u, v] = normal.derived_basis().map(Vector3::from);
         Some(Self {
             origin,
@@ -1495,7 +1498,7 @@ impl<'a> CoedgesByEdge<'a> {
     }
 }
 
-pub(super) struct HistoricalTopologyIndex<'a> {
+pub(crate) struct HistoricalTopologyIndex<'a> {
     topology: &'a AsmHistoricalTopology,
     face_surfaces: KeyedRows<'a, AsmHistoricalCarrierBinding>,
     surface_planes: KeyedRows<'a, AsmHistoricalPlane>,
@@ -1509,7 +1512,7 @@ pub(super) struct HistoricalTopologyIndex<'a> {
 }
 
 impl<'a> HistoricalTopologyIndex<'a> {
-    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+    pub(crate) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
             topology,
             face_surfaces: KeyedRows::new(&topology.face_surfaces),
@@ -2229,7 +2232,7 @@ fn sample_points(regions: &[AtomicSketchRegion], tolerance: f64) -> Vec<RegionSa
 /// and, where the grid has no clear point, of the scan lines between the
 /// corners, with that clearance. The first ring is the outer one, and the
 /// others are holes in it.
-fn deepest_point<'a>(
+pub(super) fn deepest_point<'a>(
     rings: impl Iterator<Item = (&'a [Point2], Aabb2)>,
     tolerance: f64,
 ) -> Option<(Point2, f64)> {

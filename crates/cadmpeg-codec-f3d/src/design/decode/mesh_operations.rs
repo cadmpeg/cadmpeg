@@ -42,6 +42,28 @@ pub(crate) struct Read {
 }
 
 impl Read {
+    /// What `read` gives, or a loss that names the field where it stops.
+    fn framed<T>(
+        &mut self,
+        scope: &DesignParameterScope,
+        read: Result<T, MeshOperationFraming>,
+    ) -> Option<T> {
+        read.map_err(|field| self.unread(scope, &BTreeSet::from([field.0])))
+            .ok()
+    }
+
+    fn unread(&mut self, scope: &DesignParameterScope, fields: &BTreeSet<&str>) {
+        if !fields.is_empty() {
+            self.losses.push(
+                crate::loss::F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                    "scope {}: these mesh operation fields do not have the specified form: {}.",
+                    scope.id,
+                    fields.iter().copied().collect::<Vec<_>>().join(", ")
+                )),
+            );
+        }
+    }
+
     fn omitted(&mut self, scope: &DesignParameterScope, fields: &[&str]) {
         if !fields.is_empty() {
             self.losses.push(
@@ -129,9 +151,11 @@ pub(crate) fn read(
             continue;
         }
         if kind == combine::SOURCE_KIND {
-            let Ok(parsed) = records.combine_scope(ctx, scope.record_index)? else {
+            let Some(parsed) = out.framed(scope, records.combine_scope(ctx, scope.record_index)?)
+            else {
                 continue;
             };
+            out.unread(scope, &parsed.framing.iter().map(|field| field.0).collect());
             if let Some((groups, operation)) = parsed.operation() {
                 let sources = groups
                     .into_iter()
@@ -198,9 +222,11 @@ pub(crate) fn read(
             continue;
         }
         if kind == PLANE_CUT_KIND {
-            let Ok(parsed) = records.plane_cut_scope(scope.record_index) else {
+            let Some(parsed) = out.framed(scope, records.plane_cut_scope(scope.record_index))
+            else {
                 continue;
             };
+            out.unread(scope, &parsed.framing.iter().map(|field| field.0).collect());
             if let Some((group, operation)) = parsed.operation() {
                 out.sources
                     .push((scope.id.clone(), vec![source(None, Some(group))?]));
@@ -267,9 +293,11 @@ pub(crate) fn read(
             continue;
         }
         if kind == "MeshSeparate" {
-            let Ok(parsed) = records.separate_scope(ctx, scope.record_index)? else {
+            let Some(parsed) = out.framed(scope, records.separate_scope(ctx, scope.record_index)?)
+            else {
                 continue;
             };
+            out.unread(scope, &parsed.framing.iter().map(|field| field.0).collect());
             if let Some((group, operation)) = parsed.operation() {
                 out.sources
                     .push((scope.id.clone(), vec![source(None, Some(group))?]));
@@ -306,7 +334,9 @@ pub(crate) fn read(
             continue;
         }
         if kind == "MeshTessellate" {
-            let Ok(parsed) = records.tessellate_scope(ctx, scope.record_index)? else {
+            let Some(parsed) =
+                out.framed(scope, records.tessellate_scope(ctx, scope.record_index)?)
+            else {
                 continue;
             };
             let mut deviations = parsed.deviations;
@@ -338,15 +368,7 @@ pub(crate) fn read(
                 operands[ordinal] = Some(held);
             }
             unread.extend(deviations.iter().map(|(field, _)| *field));
-            if !unread.is_empty() {
-                out.losses.push(
-                    crate::loss::F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                        "scope {}: these tessellation fields do not have the specified form: {}.",
-                        scope.id,
-                        Vec::from_iter(unread).join(", ")
-                    )),
-                );
-            }
+            out.unread(scope, &unread);
             out.tessellations.push((
                 scope.id.clone(),
                 DesignMeshTessellation {
@@ -364,12 +386,18 @@ pub(crate) fn read(
             continue;
         }
         if let Some(operation) = MeshOperationKind::from_name(kind) {
-            let Ok(frame) = records.validate_scope(operation, scope.record_index) else {
+            let Some(frame) =
+                out.framed(scope, records.validate_scope(operation, scope.record_index))
+            else {
                 continue;
             };
-            let Ok(parsed) = read_scope(operation, frame.window()) else {
+            let Some(parsed) = out.framed(scope, read_scope(operation, frame.window())) else {
                 continue;
             };
+            out.unread(
+                scope,
+                &parsed.tail_error.iter().map(|field| field.0).collect(),
+            );
             if let Some(settings) = stated_settings(parsed.fields) {
                 let group = (parsed.source_group != 0).then_some(parsed.source_group);
                 out.sources
@@ -427,9 +455,15 @@ pub(crate) fn read(
             continue;
         }
         let sources = {
-            let Ok(parsed) = records.conversion_scope(ctx, scope.record_index)? else {
+            let Some(parsed) =
+                out.framed(scope, records.conversion_scope(ctx, scope.record_index)?)
+            else {
                 continue;
             };
+            out.unread(
+                scope,
+                &parsed.tail_error.iter().map(|field| field.0).collect(),
+            );
             let mut omitted = Vec::new();
             if let Some(method) = parsed.control.filter(|_| parsed.tail_error.is_none()) {
                 out.operations.push((
@@ -927,7 +961,7 @@ pub(crate) struct MeshOperationRecords<'a> {
     meta: std::sync::Arc<crate::metastream::MetaStream>,
     frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
     frame_of_entity: HashMap<u64, usize>,
-    registrations: HashMap<u64, Option<usize>>,
+    registrations: cadmpeg_f3d_native::history_records::fast_map::FastMap<u64, Option<usize>>,
 }
 
 impl<'a> MeshOperationRecords<'a> {
@@ -941,12 +975,7 @@ impl<'a> MeshOperationRecords<'a> {
             .enumerate()
             .map(|(place, frame)| (frame.entity_id, place))
             .collect();
-        let mut registrations = HashMap::new();
-        for (ordinal, row) in meta.types.iter().enumerate() {
-            for &entity in row.entities.values() {
-                cadmpeg_core::decode::insert_unique(&mut registrations, entity, ordinal);
-            }
-        }
+        let registrations = meta.registrations();
         Self {
             bytes,
             meta,
