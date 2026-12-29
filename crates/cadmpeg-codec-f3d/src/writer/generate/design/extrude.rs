@@ -205,9 +205,12 @@ fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'st
         Some(Dimension::Literal(reversed)) => Some(reversed),
         _ => None,
     };
+    // Refuse any native option rather than inspecting foreign codec keys
+    // (foreign_codec_semantics) or letting geometry-altering options such as
+    // `fcstd:FaceMakerClass` or `f3d:Side1WallThickness` pass as a note.
     reversed
-        .filter(|_| extrude.options().next().is_none())
-        .ok_or("its direction, start or draft is not established")
+        .filter(|_| extrude.options().next().is_none() && extrude.native_options.is_empty())
+        .ok_or("its direction, start, draft or native option is not established")
 }
 
 fn amount(extrude: &Extrude) -> Result<(Amount<'_>, bool), &'static str> {

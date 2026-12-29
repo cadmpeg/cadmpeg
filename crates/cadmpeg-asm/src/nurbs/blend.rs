@@ -495,7 +495,7 @@ fn blend_head(
 }
 
 pub(crate) fn rolling_ball_spine_curve_pos(toks: &[Token]) -> Option<usize> {
-    let (start, _, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
+    let (start, name, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     if cur.take_long().is_some() {
@@ -503,28 +503,21 @@ pub(crate) fn rolling_ball_spine_curve_pos(toks: &[Token]) -> Option<usize> {
         read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::Revision)?.ok()?;
         let curve_pos = start + cur.pos();
         read_rolling_ball_curve(&mut cur, SupportCaches::Skip)?.ok()?;
-        Some(curve_pos)
-    } else {
-        let mut support_count = 0;
-        while matches!(cur.peek(), Some(Token::Str(label)) if label == "blend_support_surface") {
-            if support_count == 2 {
-                return None;
-            }
-            cur.take_str()?;
-            if toks::marker_at(cur.toks(), cur.pos()).is_none() {
-                cur.take_ident()?;
-            }
-            let payload_start = cur.pos();
-            if cur.take_surface_block().is_none() {
-                cur.set_pos(payload_start);
-                embedded_surface(&mut cur)?;
-            }
-            support_count += 1;
-        }
-        let curve_pos = start + cur.pos();
-        cur.take_curve_block()?;
-        Some(curve_pos)
+        return Some(curve_pos);
     }
+    let head_start = cur.pos();
+    if let Some((_, curve_pos)) = compact_rolling_ball_head_pos(&mut cur) {
+        return Some(start + curve_pos);
+    }
+    if name == "sss_blend_spl_sur" || name == "sssblndsur" {
+        return None;
+    }
+    cur.set_pos(head_start);
+    read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::ZeroRevision)?.ok()?;
+    read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::ZeroRevision)?.ok()?;
+    let curve_pos = start + cur.pos();
+    take_bounded_base_curve(&mut cur)?;
+    Some(curve_pos)
 }
 
 pub(super) fn rolling_ball_third_side(cur: &mut Cur<'_>) -> Option<EmbeddedRollingBallThirdSide> {
@@ -1313,6 +1306,10 @@ struct CompactRollingBallHead {
 }
 
 fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead> {
+    compact_rolling_ball_head_pos(cur).map(|(head, _)| head)
+}
+
+fn compact_rolling_ball_head_pos(cur: &mut Cur<'_>) -> Option<(CompactRollingBallHead, usize)> {
     let mut supports = [None, None];
     let mut support_count = 0usize;
     while matches!(cur.peek(), Some(Token::Str(label)) if label == "blend_support_surface") {
@@ -1333,12 +1330,16 @@ fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead
         supports[support_count] = Some(surface);
         support_count += 1;
     }
+    let curve_pos = cur.pos();
     let spine = cur.take_curve_block()?;
-    Some(CompactRollingBallHead {
-        supports,
-        spine,
-        offsets: [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
-    })
+    Some((
+        CompactRollingBallHead {
+            supports,
+            spine,
+            offsets: [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
+        },
+        curve_pos,
+    ))
 }
 
 pub(super) fn unstamped_rb_blend_spl_sur(

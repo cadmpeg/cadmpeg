@@ -1012,7 +1012,7 @@ fn negative_one_sided_blind_extrude_flips_direction() {
 }
 
 #[test]
-fn extrude_with_native_option_writes_and_reports_option() {
+fn extrude_with_native_option_is_refused() {
     let span = Span::Between {
         start: Box::new(Limit::AtOrigin),
         end: Box::new(Limit::Amount(Dimension::Literal(
@@ -1034,18 +1034,15 @@ fn extrude_with_native_option_writes_and_reports_option() {
         );
     }
     let (report, decoded, _) = write_bytes(&ir);
-    assert_eq!(
-        kinds(&decoded),
-        ["sketch", "extrude"],
-        "{:#?}",
+    assert!(
+        !kinds(&decoded).contains(&"extrude"),
+        "extrude with native option must be refused until non-geometric options are marked portably: {:#?}",
         report.losses
     );
     let omitted = loss(&report, "f3d/writer.design-record-omitted");
     assert!(
-        omitted
-            .iter()
-            .any(|msg| msg.contains("fcstd:InnerWireTaper")),
-        "expected loss naming native option, got {omitted:#?}"
+        omitted.iter().any(|msg| msg.contains("native option")),
+        "expected loss naming native option refusal, got {omitted:#?}"
     );
 }
 
@@ -1102,5 +1099,90 @@ fn malformed_timeline_problem_is_refused_by_design_plan() {
     assert!(
         matches!(err, cadmpeg_core::CodecError::Malformed(_)),
         "unexpected error: {err:?}"
+    );
+}
+
+#[test]
+fn state_at_marker_reports_loss_for_unresolved_current_evaluation() {
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::ids::EvaluationId;
+    use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let scope = ir.design.scopes[0].definition.clone();
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let at = Position::After(Member::Feature(extrude_id));
+    let missing_base = EvaluationId::mint("synthetic:test:evaluation#missing").expect("eval id");
+    let broken_id = EvaluationId::mint("synthetic:test:evaluation#broken").expect("eval id");
+    ir.design.evaluations.push(Evaluation {
+        content: Some(StateContent {
+            base: StateBase::Evaluation(missing_base),
+            delta: StateDelta::default(),
+        }),
+        ..Evaluation::new(
+            broken_id.clone(),
+            scope,
+            Evaluated::State(at),
+            EvaluationStatus::Current,
+        )
+    });
+    let limits = cadmpeg_core::decode::ResourceLimits::default();
+    let (staged, loss) = super::super::state_at_marker(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &ir,
+        &limits,
+    )
+    .expect("non-limit resolution failure becomes a loss");
+    assert!(staged.is_none());
+    let loss = loss.expect("unresolved evaluation at marker must report a loss");
+    assert!(
+        loss.message.contains(broken_id.as_str()),
+        "expected loss naming {broken_id}, got {}",
+        loss.message
+    );
+}
+
+#[test]
+fn extrude_with_geometry_altering_native_option_is_refused() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == extrude_id)
+        .expect("extrude feature");
+    if let FeatureOperation::Extrude(ref mut op) = feature.definition.operation {
+        op.native_options.insert(
+            cadmpeg_ir::codec_name!("fcstd:FaceMakerClass"),
+            cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(
+                cadmpeg_core::nonblank_literal!("Part::FaceMakerCustom"),
+            )),
+        );
+    }
+    let (report, decoded, _) = write_bytes(&ir);
+    assert!(
+        !kinds(&decoded).contains(&"extrude"),
+        "geometry-altering native option must not pass through as an extrude note: {:#?}",
+        report.losses
+    );
+    let omitted = loss(&report, "f3d/writer.design-record-omitted");
+    assert!(
+        omitted.iter().any(|msg| msg.contains("native option")),
+        "expected loss naming native option refusal, got {omitted:#?}"
     );
 }

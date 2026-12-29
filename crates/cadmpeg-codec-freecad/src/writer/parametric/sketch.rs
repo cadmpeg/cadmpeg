@@ -341,11 +341,10 @@ pub(super) fn lower(
                 _ => return Err(refuse(format!("invalid point role on {}", point.id))),
             };
             if (point_at.u - expected.u).hypot(point_at.v - expected.v) > linear {
-                dropped(
-                    losses,
-                    point.id.as_str(),
-                    "defining role position differs from its curve endpoint",
-                );
+                losses.push(crate::loss::FreecadLossCode::WriterRecordOmitted.note(format!(
+                    "FCStd export moves {} onto its curve endpoint: defining role position differs from its curve endpoint",
+                    point.id
+                )));
             }
             selected.insert(Selector {
                 position,
@@ -569,5 +568,70 @@ impl SketchPlan {
             .collect::<Vec<_>>();
         expressions(builder, name, &bindings)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::ops::sketch::DefiningRole;
+    use cadmpeg_ir::scalar::UnitVector3;
+    use cadmpeg_test_support::design;
+
+    #[test]
+    fn drifted_defining_role_keeps_join_and_reports_move() {
+        let mut ir = design::cube();
+        let frame = design::frame(UnitVector3::Z_AXIS);
+        design::push_sketch(
+            &mut ir,
+            "Drifted",
+            frame,
+            vec![
+                design::line([0.0, 0.0], [10.0, 0.0]),
+                design::line([10.0, 0.0], [10.0, 10.0]),
+                design::line([10.0, 10.0], [0.0, 10.0]),
+                design::line([0.0, 10.0], [0.0, 0.0]),
+            ],
+        );
+        // Point lies 1.0 mm away from line 0 start (0, 0) and line 3 end (0, 0).
+        design::push_defining_point(
+            &mut ir,
+            "Drifted",
+            "corner",
+            [1.0, 0.0],
+            &[
+                ("Drifted-0", DefiningRole::Start),
+                ("Drifted-3", DefiningRole::End),
+            ],
+        );
+        let sketch = &ir.design.sketches[0];
+        let entities: Vec<_> = ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch.id)
+            .collect();
+        let members = Members {
+            entities,
+            constraints: Vec::new(),
+        };
+        let parameters =
+            Parameters::lower(&[], &ir.design.scopes[0].definition, &mut Vec::new()).unwrap();
+        let mut losses = Vec::new();
+        let plan = lower(&ir, sketch, members, None, &parameters, None, &mut losses)
+            .expect("drifted defining role keeps sketch valid");
+        assert_eq!(
+            plan.constraints.len(),
+            1,
+            "expected coincident join constraint to remain"
+        );
+        assert!(
+            losses.iter().any(|loss| {
+                loss.message.contains("FCStd export moves")
+                    && loss.message.contains("Drifted-corner")
+                    && !loss.message.contains("omits")
+            }),
+            "expected move loss note without 'omits', got {losses:#?}"
+        );
     }
 }

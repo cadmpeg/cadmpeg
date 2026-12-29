@@ -541,10 +541,17 @@ fn in_cache_scope<T>(
     build: impl FnOnce(&LexedPayload, usize, &[Token], &[usize]) -> Option<T>,
 ) -> Option<T> {
     let payload = LexedPayload::new(record, int_width);
+    in_cache_scope_with_payload(&payload, build)
+}
+
+fn in_cache_scope_with_payload<T>(
+    payload: &LexedPayload,
+    build: impl FnOnce(&LexedPayload, usize, &[Token], &[usize]) -> Option<T>,
+) -> Option<T> {
     let owned = toks::OwnedDefs::collect(payload.tokens())?;
     let (start, scope, markers) =
         toks::cache_scope_with_markers_from_owned(payload.tokens(), &owned)?;
-    build(&payload, start, scope, markers)
+    build(payload, start, scope, markers)
 }
 
 /// Locate the solved surface of a spline record, the one that
@@ -631,7 +638,7 @@ pub fn final_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<Cu
             return CurvePatchLayout::new(&payload, 0, block);
         }
     }
-    in_cache_scope(record, int_width, |payload, start, scope, markers| {
+    in_cache_scope_with_payload(&payload, |payload, start, scope, markers| {
         let mut blocks = markers
             .iter()
             .rev()

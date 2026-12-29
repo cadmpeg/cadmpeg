@@ -5755,6 +5755,67 @@ mod null_law_token_tests {
         let error = error.to_string();
         assert!(error.contains(NULL_LAW_TOKEN), "{error}");
     }
+
+    #[test]
+    fn extrusion_bounds_derives_nurbs_and_skips_non_nurbs() {
+        use cadmpeg_ir::geometry::curves::{Curve, CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+        use cadmpeg_ir::geometry::{Line, NurbsCurve};
+        use cadmpeg_ir::ids::CurveId;
+        use cadmpeg_ir::math::{Point3, Vector3};
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        let nurbs_id = CurveId::mint("test:curve:nurbs-directrix#0").expect("id");
+        let nurbs = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 2.0, 3.0)],
+            None,
+            false,
+        )
+        .expect("linear NURBS curve");
+        ir.geometry.curves.push(Curve::new(
+            nurbs_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        ));
+        let line_id = CurveId::mint("test:curve:line-directrix#0").expect("id");
+        let line =
+            Line::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).expect("line");
+        ir.geometry.curves.push(Curve::new(
+            line_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        ));
+        let model = Carriers::new(&ir.geometry);
+
+        let nurbs_payload = ExtrusionSurfaceConstruction::try_new(
+            nurbs_id,
+            None,
+            Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+        .expect("extrusion payload");
+        let (interval, position) = extrusion_bounds(&model, &nurbs_payload)
+            .expect("valid NURBS directrix")
+            .expect("bounds derived from NURBS directrix");
+        assert_eq!(interval, [0.0, 1.0]);
+        assert_eq!(position, Point3::new(1.0, 2.0, 3.0));
+
+        let line_payload = ExtrusionSurfaceConstruction::try_new(
+            line_id,
+            None,
+            Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+        .expect("extrusion payload");
+        assert!(
+            extrusion_bounds(&model, &line_payload)
+                .expect("non-NURBS returns Ok(None)")
+                .is_none(),
+            "missing bounds on non-NURBS directrix should omit gracefully"
+        );
+    }
 }
 
 #[cfg(test)]

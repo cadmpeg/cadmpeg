@@ -753,11 +753,6 @@ pub(super) fn plan_with_expressions<'a>(
                     .keys()
                     .map(|name| format!("{} {name}", record.id))
                     .collect(),
-                FeatureOperation::Extrude(extrude) => extrude
-                    .native_options
-                    .keys()
-                    .map(|name| format!("{} {name}", record.id))
-                    .collect(),
                 _ => Vec::new(),
             }),
     ));
@@ -1059,29 +1054,20 @@ pub(in crate::writer::generate) fn state_at_marker(
         .iter()
         .map(|feature| Position::After(Member::Feature((*feature).clone())))
         .collect::<Vec<_>>();
-    let Some((evaluation, state)) = target
-        .usable_state_at(
+    let (usable, first_error) = target
+        .usable_state_or_error(
             &scope.definition,
             scope.active_configuration.as_ref(),
             &positions,
             limits,
         )
-        .map_err(CodecError::ResourceLimit)?
-    else {
-        let loss = positions.iter().find_map(|position| {
-            let evaluation = target.design.evaluations.iter().find(|evaluation| {
-                matches!(&evaluation.of, Evaluated::State(at) if at == position)
-                    && evaluation.scope == scope.definition
-                    && evaluation.configuration == scope.active_configuration
-                    && evaluation.status == EvaluationStatus::Current
-            })?;
-            let error = target
-                .resolved_evaluation_state(&evaluation.id, limits)
-                .err()?;
-            Some(F3dLossCode::WriterDesignRecordOmitted.note(format!(
+        .map_err(CodecError::ResourceLimit)?;
+    let Some((evaluation, state)) = usable else {
+        let loss = first_error.map(|(evaluation, error)| {
+            F3dLossCode::WriterDesignRecordOmitted.note(format!(
                 "the stored state in evaluation {} at the timeline marker could not be resolved: {error}",
                 evaluation.id
-            )))
+            ))
         });
         return Ok((None, loss));
     };

@@ -355,7 +355,32 @@ impl CadIr {
         positions: impl IntoIterator<Item = &'p Position>,
         limits: &ResourceLimits,
     ) -> Result<Option<(&Evaluation, ResolvedState)>, ResourceLimit> {
-        let refused = |error: StateResolutionError| error.resource_limit().map_or(Ok(()), Err);
+        Ok(self
+            .usable_state_or_error(scope, configuration, positions, limits)?
+            .0)
+    }
+
+    /// Like [`Self::usable_state_at`], also returning the first non-limit
+    /// resolution error encountered so callers can report it without resolving
+    /// the evaluation a second time.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of a chain past
+    /// [`ResourceLimits::max_state_chain_depth`] (§2.5).
+    pub fn usable_state_or_error<'p>(
+        &self,
+        scope: &ProductDefinitionId,
+        configuration: Option<&ConfigurationId>,
+        positions: impl IntoIterator<Item = &'p Position>,
+        limits: &ResourceLimits,
+    ) -> Result<
+        (
+            Option<(&Evaluation, ResolvedState)>,
+            Option<(&Evaluation, StateResolutionError)>,
+        ),
+        ResourceLimit,
+    > {
         let evaluations = &self.design.evaluations;
         let holds = |evaluation: &Evaluation| {
             evaluation.scope == *scope
@@ -363,6 +388,7 @@ impl CadIr {
                 && evaluation.status == EvaluationStatus::Current
         };
         let mut chains = None;
+        let mut first_error = None;
         for position in positions {
             let Some(index) = evaluations.iter().position(|evaluation| {
                 matches!(&evaluation.of, Evaluated::State(at) if at == position)
@@ -374,7 +400,12 @@ impl CadIr {
             let chain = match chains.chain(index, limits) {
                 Ok(chain) => chain,
                 Err(error) => {
-                    refused(error)?;
+                    if let Some(limit) = error.resource_limit() {
+                        return Err(limit);
+                    }
+                    if first_error.is_none() {
+                        first_error = Some((&evaluations[index], error));
+                    }
                     continue;
                 }
             };
@@ -390,11 +421,18 @@ impl CadIr {
             }
             let evaluation = &evaluations[index];
             match self.resolved_evaluation_state(&evaluation.id, limits) {
-                Ok(state) => return Ok(Some((evaluation, state))),
-                Err(error) => refused(error)?,
+                Ok(state) => return Ok((Some((evaluation, state)), first_error)),
+                Err(error) => {
+                    if let Some(limit) = error.resource_limit() {
+                        return Err(limit);
+                    }
+                    if first_error.is_none() {
+                        first_error = Some((evaluation, error));
+                    }
+                }
             }
         }
-        Ok(None)
+        Ok((None, first_error))
     }
 
     /// The current states of `scope` that show the result at one of

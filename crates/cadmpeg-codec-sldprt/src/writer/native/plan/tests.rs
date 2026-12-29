@@ -506,3 +506,18 @@ fn dimensions_of_one_sketch_take_different_names_and_a_cut_name_is_reported() {
         ["value.unwritable"]
     );
 }
+
+#[test]
+fn malformed_timeline_problem_is_reported_by_sldprt_plan() {
+    let mut ir = cube_with_sketches(10.0, 10.0);
+    let missing =
+        ContainerId::mint("synthetic:test:container#missing").expect("valid container id");
+    ir.design.scopes[0].roots.push(missing);
+    assert!(
+        losses(&ir)
+            .iter()
+            .any(|(_, message)| message.contains("malformed timeline")),
+        "expected malformed timeline field loss, got {:#?}",
+        losses(&ir)
+    );
+}

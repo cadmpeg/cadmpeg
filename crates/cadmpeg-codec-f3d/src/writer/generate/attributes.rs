@@ -562,7 +562,13 @@ pub(super) fn owner_attribute_ref(
     }
     let persistent = match owner {
         AttributeOwner::Body(body) => body_persistent_attribute_ref(index, body, attribute_start),
-        AttributeOwner::Face(face) => face_persistent_attribute_ref(index, face, attribute_start),
+        AttributeOwner::Face(face) => tag_group_ref(
+            &index.face_group_ordinals,
+            index.before_face_groups(),
+            face.id.as_str(),
+            attribute_start,
+            false,
+        ),
     }?;
     if let Some(reference) = persistent {
         return Ok(reference);
@@ -579,30 +585,18 @@ fn tag_group_count(tags: &[&PersistentSubentityTag]) -> usize {
         .count()
 }
 
-fn face_persistent_attribute_ref(
-    index: &AttributeIndex<'_>,
-    face: &Face,
+fn tag_group_ref(
+    ordinals: &HashMap<&str, (usize, usize)>,
+    base: usize,
+    id: &str,
     attribute_start: i64,
+    last: bool,
 ) -> Result<Option<i64>, CodecError> {
-    let Some(&(ordinal, _)) = index.face_group_ordinals.get(face.id.as_str()) else {
+    let Some(&(ordinal, count)) = ordinals.get(id) else {
         return Ok(None);
     };
-    native_record_index(attribute_start, index.before_face_groups() + ordinal).map(Some)
-}
-
-fn last_face_persistent_attribute_ref(
-    index: &AttributeIndex<'_>,
-    face: &Face,
-    attribute_start: i64,
-) -> Result<Option<i64>, CodecError> {
-    let Some(&(ordinal, count)) = index.face_group_ordinals.get(face.id.as_str()) else {
-        return Ok(None);
-    };
-    native_record_index(
-        attribute_start,
-        index.before_face_groups() + ordinal + count - 1,
-    )
-    .map(Some)
+    let offset = if last { ordinal + count - 1 } else { ordinal };
+    native_record_index(attribute_start, base + offset).map(Some)
 }
 
 fn face_name_attribute_ref(
@@ -623,25 +617,13 @@ pub(super) fn edge_persistent_attribute_ref(
     _edge_ordinal: usize,
     attribute_start: i64,
 ) -> Result<Option<i64>, CodecError> {
-    let Some(&(ordinal, _)) = index.edge_group_ordinals.get(edge.id.as_str()) else {
-        return Ok(None);
-    };
-    native_record_index(attribute_start, index.before_edge_groups() + ordinal).map(Some)
-}
-
-fn last_edge_persistent_attribute_ref(
-    index: &AttributeIndex<'_>,
-    edge: &Edge,
-    attribute_start: i64,
-) -> Result<Option<i64>, CodecError> {
-    let Some(&(ordinal, count)) = index.edge_group_ordinals.get(edge.id.as_str()) else {
-        return Ok(None);
-    };
-    native_record_index(
+    tag_group_ref(
+        &index.edge_group_ordinals,
+        index.before_edge_groups(),
+        edge.id.as_str(),
         attribute_start,
-        index.before_edge_groups() + ordinal + count - 1,
+        false,
     )
-    .map(Some)
 }
 
 fn sketch_links<'i, 'n>(
@@ -728,9 +710,13 @@ fn attribute_before_timestamp(
                 .get(owner_ordinal)
                 .filter(|face| face.id == *id)
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D face {id}")))?;
-            if let Some(reference) =
-                last_face_persistent_attribute_ref(index, face, attribute_start)?
-            {
+            if let Some(reference) = tag_group_ref(
+                &index.face_group_ordinals,
+                index.before_face_groups(),
+                face.id.as_str(),
+                attribute_start,
+                true,
+            )? {
                 return Ok(reference);
             }
             if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
@@ -754,7 +740,14 @@ fn attribute_before_timestamp(
             {
                 return Ok(reference);
             }
-            Ok(last_edge_persistent_attribute_ref(index, edge, attribute_start)?.unwrap_or(-1))
+            Ok(tag_group_ref(
+                &index.edge_group_ordinals,
+                index.before_edge_groups(),
+                edge.id.as_str(),
+                attribute_start,
+                true,
+            )?
+            .unwrap_or(-1))
         }
         AttributeTarget::Coedge(id) => {
             let coedge = target
@@ -986,8 +979,13 @@ pub(super) fn encode_source_less_attributes(
         let owner_target = AttributeTarget::Face(face.id.clone());
         let next = if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
             reference
-        } else if let Some(reference) = face_persistent_attribute_ref(index, face, attribute_start)?
-        {
+        } else if let Some(reference) = tag_group_ref(
+            &index.face_group_ordinals,
+            index.before_face_groups(),
+            face.id.as_str(),
+            attribute_start,
+            false,
+        )? {
             reference
         } else {
             timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
@@ -1034,12 +1032,17 @@ pub(super) fn encode_source_less_attributes(
         .filter_map(|(ordinal, face)| Some((ordinal, face, face.name.as_deref()?)))
     {
         let owner_target = AttributeTarget::Face(face.id.clone());
-        let next =
-            if let Some(reference) = face_persistent_attribute_ref(index, face, attribute_start)? {
-                reference
-            } else {
-                timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
-            };
+        let next = if let Some(reference) = tag_group_ref(
+            &index.face_group_ordinals,
+            index.before_face_groups(),
+            face.id.as_str(),
+            attribute_start,
+            false,
+        )? {
+            reference
+        } else {
+            timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
+        };
         let previous = if face.color.is_none() {
             -1
         } else {
@@ -1139,7 +1142,14 @@ pub(super) fn encode_source_less_attributes(
             Ok((
                 AttributeTarget::Edge(edge.id.clone()),
                 native_record_index(owners.edge, ordinal)?,
-                last_edge_persistent_attribute_ref(index, edge, attribute_start)?.unwrap_or(-1),
+                tag_group_ref(
+                    &index.edge_group_ordinals,
+                    index.before_edge_groups(),
+                    edge.id.as_str(),
+                    attribute_start,
+                    true,
+                )?
+                .unwrap_or(-1),
             ))
         })
         .chain(geometry.coedges.iter().enumerate().map(
