@@ -35,8 +35,14 @@ cadmpeg_core::named_optional_field!(
     "table_record_index_offset"
 );
 /// ACT component-link registry flag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u32", into = "u32")]
+#[wire(
+    repr = u32,
+    start = 0,
+    method = code,
+    error_fmt = "act registry flag must be 0 or 1, not {value}"
+)]
 pub enum ActRegistryFlag {
     Off,
     On,
@@ -50,28 +56,6 @@ impl ActRegistryFlag {
             1 => Some(Self::On),
             _ => None,
         }
-    }
-
-    #[must_use]
-    pub fn code(self) -> u32 {
-        match self {
-            Self::Off => 0,
-            Self::On => 1,
-        }
-    }
-}
-
-impl TryFrom<u32> for ActRegistryFlag {
-    type Error = String;
-
-    fn try_from(code: u32) -> Result<Self, Self::Error> {
-        Self::from_code(code).ok_or_else(|| format!("act registry flag must be 0 or 1, not {code}"))
-    }
-}
-
-impl From<ActRegistryFlag> for u32 {
-    fn from(flag: ActRegistryFlag) -> Self {
-        flag.code()
     }
 }
 

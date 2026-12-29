@@ -1902,7 +1902,7 @@ fn placement_instruction_rows(
             (true, cursor + 1)
         } else {
             let (value, next) = decode_variable_scalar(payload, cursor, payload.len(), &cache);
-            if next <= cursor {
+            let Some(scalar) = value.value().filter(|_| next > cursor) else {
                 return Some(FeaturePlacementInstruction {
                     kind,
                     zero_offset: false,
@@ -1915,8 +1915,8 @@ fn placement_instruction_rows(
                     member2: 0,
                     offset: definition_offset + marker,
                 });
-            }
-            (value.value() == Some(0.0), next)
+            };
+            (scalar == 0.0, next)
         };
         cursor = after_offset;
         let Ok(dimension_id) = next_nullable_segment_int(payload, &mut cursor) else {

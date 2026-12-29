@@ -456,7 +456,7 @@ impl<'a> State<'a> {
         {
             return None;
         }
-        if distance(start, end) > self.tolerance {
+        if !super::edge_is_closed(&self.index, edge)? {
             return super::arc_through(center, radius, start, middle, end);
         }
         // An ellipse can hold its two sampled points at one distance from its

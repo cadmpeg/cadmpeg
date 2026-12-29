@@ -1085,7 +1085,7 @@ fn zero_offset_standard_section_plane_equation_rejects_mixed_nonzero_offset_row(
     let cap_plane = PlaneLocalSystem {
         surface_id: 18,
         body: Vec::new(),
-        slots: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 10.0].map(Some),
+        slots: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 10.0].map(Some),
         layout: Some(crate::scalar::PlaneSupportFrameLayout::DirectNormalTriples),
         classification: crate::surface::LocalSystemClassification::Unclassified,
         row_offset: 10,
