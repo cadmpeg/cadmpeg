@@ -207,22 +207,20 @@ impl<'a> Forest<'a> {
 
     pub fn walk_roots(
         &self,
-        state: State<'a>,
+        mut state: State<'a>,
         roots: &[usize],
         children: &[Vec<usize>],
         last_batch: bool,
         mut visit: impl FnMut(usize, Stored<'a>, &mut State<'a>) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
         let independent = state.is_empty() && state.poses.is_empty() && state.names.is_empty();
-        let mut state = Some(state);
         self.walk_dfs(
             &mut state,
             roots,
             children,
             |state, at, record| {
-                let current = state.as_mut().expect("state present during walk");
-                let mark = current.mark();
-                visit(at, record, current)?;
+                let mark = state.mark();
+                visit(at, record, state)?;
                 Ok(mark)
             },
             |state, mark, done| {
@@ -230,11 +228,9 @@ impl<'a> Forest<'a> {
                     return;
                 }
                 if mark == 0 && independent {
-                    if let Some(current) = state.take() {
-                        *state = Some(current.emptied());
-                    }
-                } else if let Some(current) = state.as_mut() {
-                    current.undo(mark);
+                    *state = state.emptied();
+                } else {
+                    state.undo(mark);
                 }
             },
         )
