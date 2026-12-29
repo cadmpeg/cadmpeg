@@ -252,6 +252,19 @@ fn a_mesh_with_another_number_of_faces_than_it_states_is_not_read() {
 }
 
 #[test]
+fn the_block_of_an_instance_in_a_sub_assembly_ends_the_block_before_it() {
+    let (directory, section) = meshes(&[
+        ("Pin-2@Top", 1, vec![face(RAISED)]),
+        ("Sub-1@Top/Bolt-1@Sub", 2, vec![face(FLAT), face(FLAT)]),
+    ]);
+    let parts = read(Vec::new(), directory, section);
+    let [part] = parts.as_slice() else {
+        panic!("one flexible part: {parts:#?}")
+    };
+    assert_eq!(part.mesh.as_ref().map(Vec::len), Some(1));
+}
+
+#[test]
 fn the_search_for_the_meshes_grows_with_the_section_and_not_with_its_square() {
     let paths = |count: usize| {
         (1..=count)

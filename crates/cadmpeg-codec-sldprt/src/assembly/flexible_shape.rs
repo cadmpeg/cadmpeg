@@ -191,7 +191,11 @@ impl<'a> Sections<'a> {
                 .manager()
                 .filter(|_| reached)
                 .and_then(|payload| component_record(payload, &strings, name));
-            let entry = sole(directory.iter().filter(|entry| entry.instance == **name));
+            let entry = sole(
+                directory
+                    .iter()
+                    .filter(|entry| entry.instance.as_deref() == Some(*name)),
+            );
             let mesh = match entry.filter(|_| reached) {
                 Some(entry) => {
                     let blocks = blocks
@@ -479,8 +483,9 @@ fn circle_at(record: &[u8], at: usize) -> Option<ReferenceCircle> {
 /// One entry of the mesh directory.
 #[derive(Debug)]
 struct MeshEntry {
-    /// The instance name, for an instance of the root model.
-    instance: String,
+    /// The instance name, for an instance of the root model. An instance in a
+    /// sub-assembly has none, and its block still ends the one before it.
+    instance: Option<String>,
     /// The section that holds the mesh, empty where another instance of the
     /// same shape holds it.
     section: String,
@@ -541,14 +546,16 @@ fn mesh_directory(
         }
         // A path with more than one segment names an instance in a
         // sub-assembly.
-        if path.contains('/') {
-            continue;
-        }
-        let Some((instance, _)) = path.rsplit_once('@') else {
-            return Ok(None);
+        let instance = if path.contains('/') {
+            None
+        } else {
+            let Some((instance, _)) = path.rsplit_once('@') else {
+                return Ok(None);
+            };
+            Some(instance.to_owned())
         };
         entries.push(MeshEntry {
-            instance: instance.to_owned(),
+            instance,
             section,
             key,
         });
