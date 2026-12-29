@@ -359,6 +359,7 @@ fn decode_constructed_plane_entities(
             let Some((scope_record_index, display_name)) =
                 constructed_plane_scope(framed_bytes, frame.entity_id, version)
             else {
+                unread.push(&format!("record {} of {}", frame.entity_id, entry.name));
                 continue;
             };
 
