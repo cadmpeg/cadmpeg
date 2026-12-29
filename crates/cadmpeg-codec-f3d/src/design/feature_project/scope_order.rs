@@ -20,6 +20,7 @@ pub(crate) struct ScopeOrder<'a> {
     pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
     pub(crate) items: HashMap<(&'a str, u64), u64>,
     pub(crate) leaders: HashMap<(&'a str, u32), u32>,
+    pub(crate) unread_streams: Vec<(&'a str, String)>,
 }
 
 impl ScopeOrder<'_> {
@@ -209,6 +210,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             datum_envelopes,
             leaders: HashMap::new(),
             items: HashMap::new(),
+            unread_streams: Vec::new(),
         });
     }
 
@@ -302,6 +304,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             .into_iter()
             .map(|(record, position)| ((stream, record), position))
             .collect(),
+        unread_streams: Vec::new(),
     })
 }
 

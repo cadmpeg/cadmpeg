@@ -4,6 +4,7 @@
 
 use super::face_moves::{self, FaceMove, FACE_MOVE_CLASS};
 use super::reader::{Reader, Trace};
+use super::surface_cuts::{self, SurfaceCut, SURFACE_CUT_CLASS};
 
 /// What the closing words of one surface feature state.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,6 +52,8 @@ pub(crate) struct WalkedSurfaces {
     pub(crate) boxes: Vec<PieceBox>,
     /// The face moves, in stream order.
     pub(crate) moves: Vec<FaceMove>,
+    /// The cuts by a surface, in stream order.
+    pub(crate) cuts: Vec<SurfaceCut>,
 }
 
 /// What the walk of `reader` read of the surface features.
@@ -59,6 +62,7 @@ pub(super) fn surfaces(reader: &Reader<'_>) -> WalkedSurfaces {
         words: closings(reader),
         boxes: boxes(reader),
         moves: face_moves::moves(reader),
+        cuts: surface_cuts::cuts(reader),
     }
 }
 
@@ -74,6 +78,7 @@ const HANDLE_CLASS: &str = "moFavoriteHandle_c";
 /// The zero bytes after the display dimension of a shell.
 const SHELL_ZEROS: usize = 48;
 /// The classes whose objects are read up to their ends.
+/// The classes whose objects are read up to their ends.
 pub(super) const CLOSED_CLASSES: &[&str] = &[
     KNIT_CLASS,
     DELETION_CLASS,
@@ -81,6 +86,7 @@ pub(super) const CLOSED_CLASSES: &[&str] = &[
     THICKEN_CLASS,
     FACE_MOVE_CLASS,
     SHELL_CLASS,
+    SURFACE_CUT_CLASS,
 ];
 /// The class of the arrays after the words of a face deletion.
 const ARRAY_CLASS: &str = "su_CDWordArray";

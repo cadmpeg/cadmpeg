@@ -293,7 +293,6 @@ fn a_bodyless_design_reports_its_body_history_tails() {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         let mut losses = Vec::new();
         crate::decode::store_bodyless_design(
-            ctx,
             &scan,
             design,
             &mut native,

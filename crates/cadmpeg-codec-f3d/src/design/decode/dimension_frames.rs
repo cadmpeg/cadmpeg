@@ -1834,8 +1834,7 @@ pub(crate) fn decode_dimension_annotation_frames(
                 }
             }
         }
-        let mut registered = Vec::new();
-        let mut repeating = Vec::new();
+        let mut candidates = Vec::new();
         for record in registered_dimension_frames(scan, &entry.name)? {
             let (start, end) = (record.start, record.end);
             if decoded.get(&(stream, u64_from_index(start))) == Some(&false) {
@@ -1864,23 +1863,42 @@ pub(crate) fn decode_dimension_annotation_frames(
             }) else {
                 continue;
             };
+            frame.id = design_record_id(
+                &entry.name,
+                ":design-dimension-annotation-frame#",
+                frame.byte_offset(),
+            );
+            candidates.push(frame);
+        }
+        let parameters_by_record = parameter_of_owner
+            .iter()
+            .map(|((scope, _), parameter)| ((*scope, parameter.record_index), *parameter))
+            .collect::<HashMap<_, _>>();
+        let readings = crate::design::dimensions::annotation_frame_readings(
+            stream,
+            out.iter()
+                .filter(|frame| native_stream(&frame.id) == Some(stream))
+                .chain(&candidates),
+            owners,
+            &parameters_by_record,
+        );
+        let mut registered = Vec::new();
+        let mut repeating = Vec::new();
+        for frame in candidates {
             let repeats = parameter_of_owner
                 .get(&(stream, frame.governing_owner_record_index))
                 .is_some_and(|parameter| {
                     crate::design::dimensions::repeats_a_radial_size(
+                        stream,
                         parameter,
                         curves_of_owner
                             .get(&(stream, frame.owner_reference))
                             .into_iter()
                             .flatten()
                             .copied(),
+                        &readings,
                     )
                 });
-            frame.id = design_record_id(
-                &entry.name,
-                ":design-dimension-annotation-frame#",
-                frame.byte_offset(),
-            );
             if repeats {
                 repeating.push(frame);
             } else {
@@ -1892,6 +1910,7 @@ pub(crate) fn decode_dimension_annotation_frames(
             owners,
             parameters: &parameter_of_owner,
             curves,
+            readings: &readings,
         }
         .with_own_circle(
             out.iter()

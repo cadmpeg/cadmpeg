@@ -948,3 +948,67 @@ fn keeps_report_member_inherits_single_entity_source_kind() {
         assert!(names.cells.get(&13).and_then(Option::as_ref).is_none());
     });
 }
+
+#[test]
+fn shell_keyed_multi_face_node_forms_assumed_partial_name() {
+    const SHELL: u8 = 60;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.push(NamedEntity::new(SHELL, "Shell"));
+    let stream = named_part(&[PAD, SHELL, DRAFT, FILLET, PATTERN], records);
+    let native = CatiaNative::decode(&stream);
+    let named_records = NamedRecords::new(&stream, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let shell = id(SHELL);
+    let pad = id(PAD);
+    let mut st = stated();
+    st.features.insert(u32::from(SHELL), shell.clone());
+    let face_cell = |key: &str| {
+        Cell::Entity(Entity {
+            name: generated(NameKind::Face, &pad, numbered_role(key), None),
+            origin: generated(NameKind::Face, &pad, numbered_role(key), None),
+            kind: Some(NameKind::Face),
+            partial: false,
+            assumed: false,
+            nodes: 1,
+            depth: 1,
+        })
+    };
+    let f1 = face_cell("1");
+    let f2 = face_cell("2");
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        let shell_rec = named_records
+            .record(graph, u32::from(SHELL))
+            .expect("shell");
+        let mut room = MAX_LABEL_NAME_NODES;
+        assert!(generates("Shell"));
+        let cell = names
+            .face(
+                &Making {
+                    record: shell_rec,
+                    feature: &shell,
+                    key: "1",
+                    kind: NameKind::Face,
+                },
+                &[&f1, &f2],
+                &mut room,
+            )
+            .expect("shell partial face");
+        assert!(matches!(
+            cell,
+            Cell::Entity(e)
+                if e.assumed
+                    && e.partial
+                    && e.name == generated(NameKind::Face, &shell, numbered_role("1"), None)
+        ));
+    });
+}

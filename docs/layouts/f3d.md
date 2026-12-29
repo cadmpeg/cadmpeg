@@ -8168,8 +8168,8 @@ Parsed by:
 | 115 | 40 | `first_type_guid` | `bytes[40]` | little | spec | an LP-ASCII type GUID |
 | 155 | 76 | `first_role_guid` | `bytes[76]` | little | spec | an LP-UTF16 occurrence-role GUID |
 | 231 | 10 | `metadata_marker` | `bytes[10]` | little | spec | The class-`382` and class-`380` forms use `00 01 00 00 00 00 01 00 00 00` after the role |
-| 241 | 76 | `metadata_guid_a` | `bytes[76]` | little | spec | two LP-UTF16 metadata GUIDs |
-| 317 | 76 | `metadata_guid_b` | `bytes[76]` | little | spec | two LP-UTF16 metadata GUIDs |
+| 241 | 76 | `metadata_guid_a` | `bytes[76]` | little | spec | is followed by two LP-UTF16 GUIDs and |
+| 317 | 76 | `metadata_guid_b` | `bytes[76]` | little | spec | is followed by two LP-UTF16 GUIDs and |
 | 393 | 15 | `placement_marker` | `bytes[15]` | little | spec | `00 01 03 00 00 00 00 00 00 00 01 00 00 00 00` |
 | 408 | 76 | `repeated_component_guid` | `bytes[76]` | little | spec | It then repeats the component GUID |
 | 484 | 1 | `repeated_component_separator` | `u8` | little | spec | separator byte |
@@ -14911,6 +14911,8 @@ Unstated regions:
 ## `captured_position_v4_path_wrapper`
 
 Spec §Captured component positions · layout: byte offsets · size: 37 B
+
+The size is that of a wrapper with one path record. Each further path record adds an eleven-byte reference.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_operand_paths.rs`
