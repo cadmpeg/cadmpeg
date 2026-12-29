@@ -1883,9 +1883,15 @@ fn placement_instruction_rows(
     payload: &[u8],
     definition_offset: usize,
 ) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
-    let table_class = named_array_class(payload, b"place_instruction_ptrs\0", 0, payload.len());
+    let header = named_array_header(payload, b"place_instruction_ptrs\0", 0, payload.len());
     let cache = scalar::ScalarCache::default();
-    (0..payload.len()).filter_map(move |marker| {
+    let mut emitted = 0usize;
+    let mut prev_row_end: Option<usize> = None;
+    let (table_count, table_class, table_start) = match header {
+        Some((count, class, start)) => (usize::try_from(count).unwrap_or(0), Some(class), start),
+        None => (0, None, payload.len()),
+    };
+    (table_start..payload.len()).filter_map(move |marker| {
         let table_class = table_class?;
         if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
             return None;
@@ -1898,25 +1904,35 @@ fn placement_instruction_rows(
         }
         let mut cursor = after_class + 1;
         let kind = next_solver_int(payload, &mut cursor)?;
-        let (zero_offset, after_offset) = if payload.get(cursor) == Some(&0x18) {
-            (true, cursor + 1)
+        let (zero_offset, offset_unread, after_offset) = if payload.get(cursor) == Some(&0x18) {
+            (true, false, cursor + 1)
         } else {
             let (value, next) = decode_variable_scalar(payload, cursor, payload.len(), &cache);
-            let Some(scalar) = value.value().filter(|_| next > cursor) else {
-                return Some(FeaturePlacementInstruction {
-                    kind,
-                    zero_offset: false,
-                    offset_unread: true,
-                    dimension_id: None,
-                    reference_id: None,
-                    geometry1_id: None,
-                    geometry2_id: None,
-                    member1: 0,
-                    member2: 0,
-                    offset: definition_offset + marker,
-                });
-            };
-            (scalar == 0.0, next)
+            match value {
+                ScalarLane::Value(scalar) if next > cursor => (scalar == 0.0, false, next),
+                ScalarLane::OpaqueFullWidth if next > cursor => (false, true, next),
+                _ => {
+                    let in_slot = (marker == table_start || prev_row_end == Some(marker))
+                        && emitted < table_count;
+                    if !in_slot {
+                        return None;
+                    }
+                    emitted += 1;
+                    prev_row_end = None;
+                    return Some(FeaturePlacementInstruction {
+                        kind,
+                        zero_offset: false,
+                        offset_unread: true,
+                        dimension_id: None,
+                        reference_id: None,
+                        geometry1_id: None,
+                        geometry2_id: None,
+                        member1: 0,
+                        member2: 0,
+                        offset: definition_offset + marker,
+                    });
+                }
+            }
         };
         cursor = after_offset;
         let Ok(dimension_id) = next_nullable_segment_int(payload, &mut cursor) else {
@@ -1933,10 +1949,12 @@ fn placement_instruction_rows(
         };
         let member1 = next_segment_int(payload, &mut cursor)?;
         let member2 = next_segment_int(payload, &mut cursor)?;
+        emitted += 1;
+        prev_row_end = Some(cursor);
         Some(FeaturePlacementInstruction {
             kind,
             zero_offset,
-            offset_unread: false,
+            offset_unread,
             dimension_id,
             reference_id,
             geometry1_id,
@@ -4320,14 +4338,30 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
     (rows, Some(rows_end))
 }
 
-fn named_array_class(payload: &[u8], label: &[u8], start: usize, end: usize) -> Option<u32> {
+fn named_array_header(
+    payload: &[u8],
+    label: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<(u32, u32, usize)> {
     let label = find_bytes(payload, label, start, end)? + label.len();
     let array =
         (label..end).find(|offset| payload.get(*offset) == Some(&psb::token::ARRAY_OPEN))?;
-    let (_, Some((class, _)), _) = array_count_and_entity_ref(payload, array)? else {
+    let (count, Some((class, _)), after_ref) = array_count_and_entity_ref(payload, array)? else {
         return None;
     };
-    Some(class)
+    let mut body_start = after_ref;
+    if payload.get(body_start) == Some(&psb::token::ARRAY_CLOSE) {
+        body_start += 1;
+    }
+    if payload.get(body_start) == Some(&0xe2) {
+        body_start += 1;
+    }
+    Some((count, class, body_start))
+}
+
+fn named_array_class(payload: &[u8], label: &[u8], start: usize, end: usize) -> Option<u32> {
+    named_array_header(payload, label, start, end).map(|(_, class, _)| class)
 }
 
 fn named_solver_table_header(

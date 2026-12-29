@@ -1154,10 +1154,40 @@ mod tests {
 
     #[test]
     fn unread_placement_instruction_offset_charges_feature_construction_incomplete() {
-        let records = [
-            placement_instruction_test_record("creo:featdefs:placement_instruction#42:0", true),
-            placement_instruction_test_record("creo:featdefs:placement_instruction#42:16", false),
-        ];
+        let mut stray = vec![0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xff];
+        stray.extend_from_slice(b"place_instruction_ptrs\0\xf8\x01\xf7\x42\xfb\xe2");
+        stray.extend_from_slice(&[
+            0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xed, 1, 2, 3, 4, 5, 6, 7, 8,
+        ]);
+        let mut stray_def = crate::test_support::blank_definition(42, Some(42));
+        stray_def.body = stray;
+        let stray_records: Vec<_> = crate::feature::definitions::placement_instructions(&stray_def)
+            .map(|row| {
+                placement_instruction_test_record(
+                    &format!("creo:featdefs:placement_instruction#42:{}", row.offset),
+                    row.offset_unread,
+                )
+            })
+            .collect();
+        let mut stray_losses = Vec::new();
+        push_unread_placement_instruction_losses(&stray_records, &mut stray_losses);
+        assert!(stray_losses.is_empty());
+
+        let mut real = b"place_instruction_ptrs\0\xf8\x01\xf7\x42\xfb\xe2".to_vec();
+        real.extend_from_slice(&[
+            0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xed, 1, 2, 3, 4, 5, 6, 7, 8, 0xf6,
+            0xf6, 0x05, 0xf6, 0x00, 0x00,
+        ]);
+        let mut real_def = crate::test_support::blank_definition(42, Some(42));
+        real_def.body = real;
+        let records: Vec<_> = crate::feature::definitions::placement_instructions(&real_def)
+            .map(|row| {
+                placement_instruction_test_record(
+                    &format!("creo:featdefs:placement_instruction#42:{}", row.offset),
+                    row.offset_unread,
+                )
+            })
+            .collect();
         let mut losses = Vec::new();
         push_unread_placement_instruction_losses(&records, &mut losses);
         assert_eq!(losses.len(), 1);
@@ -1165,12 +1195,7 @@ mod tests {
             losses[0].code,
             CreoLossCode::FeatureConstructionIncomplete.kind()
         );
-        assert!(losses[0]
-            .message
-            .contains("creo:featdefs:placement_instruction#42:0"));
-        assert!(!losses[0]
-            .message
-            .contains("creo:featdefs:placement_instruction#42:16"));
+        assert!(losses[0].message.contains(&records[0].id));
     }
 
     fn boundary_plane(

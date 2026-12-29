@@ -186,7 +186,7 @@ fn section_3d_stops_dim_id_tab_at_next_gsec3d_ptr() {
 
 #[test]
 fn placement_instructions_keeps_nonzero_scalar_offset_row() {
-    let mut payload = b"place_instruction_ptrs\0\xf8\x02\xf7\x42\xfb\xe2".to_vec();
+    let mut payload = b"place_instruction_ptrs\0\xf8\x03\xf7\x42\xfb\xe2".to_vec();
     // Row 1: kind 20127 (ea 9f 4e 00), offset 0x18 (0.0), dim f6, ref f6, g1 0x05, g2 f6, m1 0, m2 0
     payload.extend_from_slice(&[
         0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0x18, 0xf6, 0xf6, 0x05, 0xf6, 0x00, 0x00,
@@ -196,14 +196,44 @@ fn placement_instructions_keeps_nonzero_scalar_offset_row() {
         0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0x2f, 0x14, 0x00, 0xf6, 0xf6, 0x05, 0xf6,
         0x00, 0x00,
     ]);
-    // Row 3: undecodable scalar offset 0xff stays as an unread non-zero row without shifting.
+    // Row 3: undecodable scalar offset 0xff inside declared table count stays unread without shifting.
+    payload.extend_from_slice(&[0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xff]);
+    // Same byte pattern past declared count 3 must be ignored.
     payload.extend_from_slice(&[0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xff]);
     let rows: Vec<_> = super::placement_instruction_rows(&payload, 0).collect();
     assert_eq!(rows.len(), 3);
     assert!(rows[0].zero_offset);
+    assert!(!rows[0].offset_unread);
     assert!(!rows[1].zero_offset);
+    assert!(!rows[1].offset_unread);
     assert!(!rows[2].zero_offset);
     assert!(rows[2].offset_unread);
     assert_eq!(rows[2].dimension_id, None);
     assert_eq!(rows[2].geometry1_id, None);
+}
+
+#[test]
+fn placement_instruction_unread_offset_ignores_stray_patterns_outside_rows() {
+    // Stray undefined-scalar pattern before place_instruction_ptrs must produce no row.
+    let mut stray = vec![0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xff];
+    stray.extend_from_slice(b"place_instruction_ptrs\0\xf8\x01\xf7\x42\xfb\xe2");
+    // OpaqueFullWidth (0xed + 8 bytes) with missing trailing fields must produce no row.
+    stray.extend_from_slice(&[
+        0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xed, 1, 2, 3, 4, 5, 6, 7, 8,
+    ]);
+    assert!(super::placement_instruction_rows(&stray, 0)
+        .collect::<Vec<_>>()
+        .is_empty());
+
+    // OpaqueFullWidth with all 6 valid trailing fields produces one unread row.
+    let mut opaque = b"place_instruction_ptrs\0\xf8\x01\xf7\x42\xfb\xe2".to_vec();
+    opaque.extend_from_slice(&[
+        0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xed, 1, 2, 3, 4, 5, 6, 7, 8, 0xf6, 0xf6,
+        0x05, 0xf6, 0x00, 0x00,
+    ]);
+    let rows: Vec<_> = super::placement_instruction_rows(&opaque, 0).collect();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].offset_unread);
+    assert!(!rows[0].zero_offset);
+    assert_eq!(rows[0].geometry1_id, Some(5));
 }
