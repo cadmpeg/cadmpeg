@@ -3640,8 +3640,14 @@ pub(crate) fn placement_occurrence_key(
 }
 
 /// Whether the carrier `body` has none of the forms in which the key of an
-/// external occurrence is settled.
+/// external occurrence is settled. An identity insertion carrier can also have
+/// the frame of an external placement; its key stays an assumption.
 pub(crate) fn assumes_occurrence_key(body: &[u8]) -> Result<bool, CodecError> {
+    if View::u32_le_at(body, 7).is_some_and(|record| {
+        identity_component_insert_carrier(body, 0, body.len(), record).is_some()
+    }) {
+        return Ok(true);
+    }
     Ok(legacy_external_placement_details(body).is_none()
         && repeated_target_occurrence_placement_details(body)?.is_none())
 }
