@@ -58,11 +58,11 @@ fn entity_id(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("inventor:design:entity#{name}")).expect("id")
 }
 fn fixture() -> Fixture {
-    use crate::sketch::read::{ReadSketch, SketchAxes};
+    use crate::sketch::read::{PlaneFrame, ReadSketch};
     let mut document = crate::test_support::root_part_ir();
     crate::test_support::hold_native_record(&mut document, "inventor:pmdc:sketch#test");
     let owner = mint::<FeatureId>("inventor:design:feature#sketch");
-    let axes = SketchAxes::new(
+    let axes = PlaneFrame::new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),

@@ -1784,7 +1784,7 @@ fn decode_container<'a>(
         }
         losses.extend(crate::feature::loft_sweep::retained_control_losses(
             read,
-            &unresolved.refused_surface_lofts,
+            &unresolved.refused_loft_sweeps,
         ));
         losses.extend(crate::feature::loft_sweep::native_path_losses(
             projected_operations.values(),
@@ -2720,7 +2720,7 @@ struct UnresolvedDesign {
     revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    refused_surface_lofts: std::collections::HashSet<String>,
+    refused_loft_sweeps: std::collections::HashSet<String>,
     whole_edge_joints: std::collections::HashSet<cadmpeg_ir::design::ids::FeatureId>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     operand_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2850,7 +2850,7 @@ fn project_design(
             revolve_losses: features.revolve_losses,
             edge_treatment_losses: features.edge_treatment_losses,
             loft_losses: features.loft_losses,
-            refused_surface_lofts: features.refused_surface_lofts,
+            refused_loft_sweeps: features.refused_loft_sweeps,
             whole_edge_joints: features.whole_edge_joints,
             split_losses: features.split_losses,
             operand_losses: features.operand_losses,

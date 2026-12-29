@@ -37,6 +37,10 @@ pub(crate) enum NativeReason {
 
 impl NativeReason {
     pub(crate) fn note(self) -> cadmpeg_ir::report::loss::LossNote {
+        self.note_for("solid")
+    }
+
+    pub(crate) fn note_for(self, kind: &str) -> cadmpeg_ir::report::loss::LossNote {
         use crate::loss::InventorLossCode;
         let code = match self {
             Self::SectionParameters => InventorLossCode::FeatureLoftSectionScalarsNative,
@@ -72,7 +76,7 @@ impl NativeReason {
             Self::ResultIdentity => "result body identity does not resolve".to_owned(),
         };
         code.note(format!(
-            "Inventor solid loft construction operands remain native: {reason}."
+            "Inventor {kind} loft construction operands remain native: {reason}."
         ))
     }
 }
@@ -240,54 +244,27 @@ fn admit<'a>(
         source_value: 0,
     }; 2];
     for (ordinal, section) in sections.into_iter().enumerate() {
-        if section.identity.type_id.as_str() != type_id_string(SECTION_TYPE) {
+        let read = read_loft_section(section, &property).map_err(|error| match error {
+            SectionError::Record => NativeReason::SectionRecord,
+            SectionError::Condition => NativeReason::SectionCondition,
+            SectionError::Option => NativeReason::SectionOption,
+        })?;
+        if read.source_index == 1 {
             return Err(NativeReason::SectionRecord);
         }
-        let PmDcFeaturePropertyKind::LoftSection {
-            entity_link,
-            value: 0,
-            condition,
-            parameters,
-            map_value: 0,
-            source_value,
-            option,
-        } = section.kind
-        else {
-            return Err(NativeReason::SectionRecord);
-        };
-        if section.header.source_index == 1
-            || (source_value != 1 && source_value != section.header.source_index)
-        {
-            return Err(NativeReason::SectionRecord);
-        }
-        if entity_link.index() == 0 {
-            return Err(NativeReason::SectionRecord);
-        }
-        if !zero_control(
-            property(condition).ok_or(NativeReason::SectionCondition)?,
-            SECTION_CONDITION_TYPE,
-            2,
-        ) {
+        if read.condition != 0 {
             return Err(NativeReason::SectionCondition);
-        }
-        if option.index() != 0
-            && !matches!(
-                property(option).ok_or(NativeReason::SectionOption)?.kind,
-                PmDcFeaturePropertyKind::Boolean { value: false, .. }
-            )
-        {
-            return Err(NativeReason::SectionOption);
         }
         admitted[ordinal] = AdmittedSection {
             record: [*first, *last][ordinal],
-            entity_link,
-            source_index: section.header.source_index,
-            source_value,
+            entity_link: read.entity_link,
+            source_index: read.source_index,
+            source_value: read.source_value,
         };
         let (first, first_value) =
-            parameter(parameters[0]).ok_or(NativeReason::SectionParameters)?;
+            parameter(read.parameters[0]).ok_or(NativeReason::SectionParameters)?;
         let (second, second_value) =
-            parameter(parameters[1]).ok_or(NativeReason::SectionParameters)?;
+            parameter(read.parameters[1]).ok_or(NativeReason::SectionParameters)?;
         if first.nominal_value.get() != 0.0
             || first.model_value.get() != 0.0
             || !matches!(first_value, ParameterValue::Real(value) if value.get() == 0.0)
@@ -299,6 +276,80 @@ fn admit<'a>(
         }
     }
     Ok((admitted, op))
+}
+
+pub(crate) struct ReadLoftSection {
+    pub(crate) entity_link: PmDcReference,
+    pub(crate) source_index: u32,
+    pub(crate) source_value: u32,
+    pub(crate) condition: u16,
+    pub(crate) parameters: [PmDcReference; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SectionError {
+    Record,
+    Condition,
+    Option,
+}
+
+pub(crate) fn read_loft_section<'a>(
+    section: &PmDcFeatureProperty,
+    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> Result<ReadLoftSection, SectionError> {
+    use crate::feature::PmDcFeatureEnumFamily;
+    use crate::pmdc::type_id_eq;
+
+    if !type_id_eq(section.identity.type_id.as_str(), SECTION_TYPE) {
+        return Err(SectionError::Record);
+    }
+    let PmDcFeaturePropertyKind::LoftSection {
+        entity_link,
+        value: 0,
+        condition,
+        parameters,
+        map_value: 0,
+        source_value,
+        option,
+    } = section.kind
+    else {
+        return Err(SectionError::Record);
+    };
+    if entity_link.index() == 0
+        || (source_value != 1 && source_value != section.header.source_index)
+    {
+        return Err(SectionError::Record);
+    }
+    let condition_record = property(condition).ok_or(SectionError::Condition)?;
+    if !type_id_eq(
+        condition_record.identity.type_id.as_str(),
+        SECTION_CONDITION_TYPE,
+    ) {
+        return Err(SectionError::Condition);
+    }
+    let PmDcFeaturePropertyKind::Enumeration {
+        family: PmDcFeatureEnumFamily::Auxiliary,
+        type_value: 2,
+        value: condition,
+    } = condition_record.kind
+    else {
+        return Err(SectionError::Condition);
+    };
+    if option.index() != 0
+        && !matches!(
+            property(option).ok_or(SectionError::Option)?.kind,
+            PmDcFeaturePropertyKind::Boolean { value: false, .. }
+        )
+    {
+        return Err(SectionError::Option);
+    }
+    Ok(ReadLoftSection {
+        entity_link,
+        source_index: section.header.source_index,
+        source_value,
+        condition,
+        parameters,
+    })
 }
 
 pub(crate) fn face_loop_participant<'a, 't>(

@@ -9,6 +9,7 @@ pub(super) fn plane() -> operation::MirrorPlane {
         origin: point(1.0, 2.0, 3.0),
         normal: unit(0.0, 1.0, 0.0),
         record: PLANE.to_owned(),
+        supplier: None,
     }
 }
 

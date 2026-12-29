@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use cadmpeg_ir::scalar::UnitVector3;
 
 use super::operation::{
-    BodyBoolean, Extent, ExtrudeOrigin, FaceSelection, Operation, PlaneFrame, PlaneSource,
-    PlaneTarget, Side, Termination,
+    BodyBoolean, Extent, ExtrudeOrigin, FaceSelection, Operation, PlaneSource, PlaneTarget, Side,
+    Termination,
 };
 use super::{
     boolean, enum16, extent_target_plane, extent_target_point, extrusion_side, references,
@@ -17,6 +17,7 @@ use super::{
     EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
 use crate::label::PmDcFeatureLabel;
+use crate::sketch::read::PlaneFrame;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
@@ -142,7 +143,7 @@ fn profile_axes(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Option<crate::sketch::read::SketchAxes> {
+) -> Option<PlaneFrame> {
     let [participant] = label.participants.references() else {
         return None;
     };
@@ -166,19 +167,18 @@ pub(super) fn work_point_plane(
     if !resolve_direction(source, 2, index)?.is_plain() {
         return None;
     }
-    let crate::sketch::read::SketchAxes {
+    let PlaneFrame {
         origin: profile_origin,
         normal,
         u_axis,
     } = profile_axes(source, label, index)?;
-    let normal = UnitVector3::normalized(normal.get())?;
     let travel = *direction.as_raw();
     let profile_origin = profile_origin.get();
     let ahead = point.origin.vector_from(profile_origin).dot(travel);
     let reversed = (ahead > EPS_POINT_AHEAD)
         .then(|| ExtrudeDirection::reversal_against_normal(*direction, normal))??;
     let oriented_normal = Vector3::from(if reversed { normal.negated() } else { normal });
-    let plane = super::operation::PlaneFrame::new(point.origin, oriented_normal, u_axis.get())?;
+    let plane = PlaneFrame::new(point.origin, oriented_normal, u_axis.into())?;
     Some(Termination::ToPlane(PlaneTarget {
         plane,
         native: cadmpeg_core::text::NonBlankString::new(point.native)?,
@@ -188,7 +188,7 @@ pub(super) fn work_point_plane(
 
 fn plane_is_ahead(
     travel: UnitVector3,
-    axes: &crate::sketch::read::SketchAxes,
+    axes: &PlaneFrame,
     profile: Option<&(FrameValue, Vec<&PlanarCurve>)>,
     plane: &PlaneFrame,
 ) -> Option<bool> {

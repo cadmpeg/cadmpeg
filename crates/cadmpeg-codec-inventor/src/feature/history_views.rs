@@ -97,7 +97,7 @@ pub(crate) struct StateViews<'c, 'a> {
     carrier: &'c ActiveCarrier<'a>,
     closed: &'c Closed<'a>,
     work: WorkBudget,
-    decoded: RefCell<HashMap<u32, Rc<StateModel>>>,
+    decoded: RefCell<Vec<(u32, Rc<StateModel>)>>,
 }
 
 impl<'c, 'a> StateViews<'c, 'a> {
@@ -294,8 +294,12 @@ impl StateViews<'_, '_> {
         header: &BinaryHeader,
         ordinal: u32,
     ) -> Result<Rc<StateModel>, CodecError> {
-        if let Some(model) = self.decoded.borrow().get(&ordinal) {
-            return Ok(Rc::clone(model));
+        {
+            let mut cache = self.decoded.borrow_mut();
+            if let Some(pos) = cache.iter().position(|(key, _)| *key == ordinal) {
+                cache[pos..].rotate_left(1);
+                return Ok(Rc::clone(&cache.last().expect("non-empty cache").1));
+            }
         }
         let model = Rc::new(self.decode(ctx, header, ordinal)?);
         keep(
@@ -359,15 +363,20 @@ impl ResultStates for StateViews<'_, '_> {
 }
 
 fn keep(
-    cache: &mut HashMap<u32, Rc<StateModel>>,
+    cache: &mut Vec<(u32, Rc<StateModel>)>,
     limit: usize,
     ordinal: u32,
     model: &Rc<StateModel>,
 ) {
-    if cache.len() >= limit {
-        cache.clear();
+    if limit == 0 {
+        return;
     }
-    cache.insert(ordinal, Rc::clone(model));
+    if let Some(pos) = cache.iter().position(|(key, _)| *key == ordinal) {
+        cache.remove(pos);
+    } else if cache.len() >= limit {
+        cache.remove(0);
+    }
+    cache.push((ordinal, Rc::clone(model)));
 }
 
 #[cfg(test)]

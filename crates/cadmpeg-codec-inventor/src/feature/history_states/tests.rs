@@ -680,3 +680,25 @@ fn each_reader_that_a_work_limit_cut_charges_one_loss() {
         ]
     );
 }
+
+#[test]
+fn given_up_history_body_emits_one_loss_without_split_base_attribution() {
+    let mut bodies = super::super::history_bodies::Built::default();
+    bodies.outcome.open[1] = 1;
+    bodies.unbuilt.push((
+        cadmpeg_ir::ids::Identity::new("inventor:history-body:nest#h0000").expect("id"),
+        super::super::history_bodies::Unbuilt::NotClosed(super::super::history_bodies::Open::Kind),
+        "inventor:pmdc:feature#segment-6".to_owned(),
+    ));
+    let projection = Projection {
+        schema_assumed: 0,
+        records: Vec::new(),
+        unread: None,
+        cut: Vec::new(),
+        bodies,
+        step_effects: BTreeMap::new(),
+    };
+    let notes = losses(&projection);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(!notes[0].message.contains("Split and Base"), "{notes:?}");
+}

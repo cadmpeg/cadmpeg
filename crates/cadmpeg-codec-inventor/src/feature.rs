@@ -265,7 +265,7 @@ pub(crate) struct FeatureProjection {
     pub(crate) revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    pub(crate) refused_surface_lofts: std::collections::HashSet<String>,
+    pub(crate) refused_loft_sweeps: std::collections::HashSet<String>,
     pub(crate) split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// The refused operands of the families without a loss list of their own.
     pub(crate) operand_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2226,7 +2226,7 @@ pub(crate) fn project(
             revolve_losses: Vec::new(),
             edge_treatment_losses: Vec::new(),
             loft_losses: Vec::new(),
-            refused_surface_lofts: std::collections::HashSet::new(),
+            refused_loft_sweeps: std::collections::HashSet::new(),
             split_losses: Vec::new(),
             operand_losses: Vec::new(),
             plate_losses: (!inventory.sheet_metal_flanges.is_empty())
@@ -2424,7 +2424,7 @@ pub(crate) fn project(
     let mut revolve_losses = Vec::new();
     let mut edge_treatment_losses = Vec::new();
     let mut loft_losses = Vec::new();
-    let mut refused_surface_lofts = std::collections::HashSet::new();
+    let mut refused_loft_sweeps = std::collections::HashSet::new();
     let mut split_losses = Vec::new();
     let mut operand_losses = Vec::new();
     let mut bends_with_options = 0_usize;
@@ -2576,10 +2576,11 @@ pub(crate) fn project(
                                 &mut loft_losses,
                             )
                         {
-                            refused_surface_lofts.insert(feature.id());
+                            refused_loft_sweeps.insert(feature.id());
                             None
                         } else {
-                            loft_sweep::projection::project(
+                            let before = loft_losses.len();
+                            let projected = loft_sweep::projection::project(
                                 ctx,
                                 feature,
                                 label,
@@ -2593,7 +2594,11 @@ pub(crate) fn project(
                                         .as_deref()
                                 },
                                 &mut loft_losses,
-                            )
+                            );
+                            if projected.is_none() && loft_losses.len() > before {
+                                refused_loft_sweeps.insert(feature.id());
+                            }
+                            projected
                         }
                     }
                     FeatureFamily::Coil => {
@@ -2602,7 +2607,9 @@ pub(crate) fn project(
                     FeatureFamily::Revolve => {
                         project_revolve(ctx, feature, label, &index, &mut revolve_losses)
                     }
-                    FeatureFamily::Motion => motion::project(ctx, feature, label, &index),
+                    FeatureFamily::Motion => {
+                        motion::project(ctx, feature, label, &index, &mut operand_losses)
+                    }
                     FeatureFamily::Combine => combine::project(ctx, feature, &index)
                         .map_err(|reason| {
                             refused(
@@ -3210,7 +3217,7 @@ pub(crate) fn project(
         revolve_losses,
         edge_treatment_losses,
         loft_losses,
-        refused_surface_lofts,
+        refused_loft_sweeps,
         split_losses,
         operand_losses: operand_losses
             .into_iter()
@@ -4145,7 +4152,7 @@ fn plate_profile(
     let profile = index
         .profiles
         .material(token, sketch_ordinal, neutral_sketch, &[link])?;
-    Some((profile, neutral_sketch.axes.normal))
+    Some((profile, neutral_sketch.axes.normal.into()))
 }
 
 fn plate_result(
@@ -4527,13 +4534,19 @@ fn target_plane(
     u_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     v_axis: [cadmpeg_ir::scalar::FiniteReal; 3],
     native: String,
-) -> Option<(operation::PlaneFrame, cadmpeg_core::text::NonBlankString)> {
+) -> Option<(
+    crate::sketch::read::PlaneFrame,
+    cadmpeg_core::text::NonBlankString,
+)> {
     let vector = |value: [cadmpeg_ir::scalar::FiniteReal; 3]| {
         Vector3::new(value[0].get(), value[1].get(), value[2].get())
     };
     let u_axis = vector(u_axis);
-    let plane =
-        operation::PlaneFrame::new(point_mm(&origin), u_axis.cross(vector(v_axis)), u_axis)?;
+    let plane = crate::sketch::read::PlaneFrame::new(
+        point_mm(&origin),
+        u_axis.cross(vector(v_axis)),
+        u_axis,
+    )?;
     Some((plane, cadmpeg_core::text::NonBlankString::new(native)?))
 }
 

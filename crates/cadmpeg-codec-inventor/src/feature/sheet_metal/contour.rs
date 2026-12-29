@@ -431,8 +431,7 @@ fn project<'a>(
         .and_then(|sketch| index.sketch_ids.get(sketch.id().as_str()))
         .and_then(|id| index.sketches_by_id.get(id.as_str()))
         .refuse(PlateRefusal::ProfileSketch)?;
-    let normal = UnitVector3::normalized(*sketch.axes.normal.as_raw())
-        .refuse(PlateRefusal::ProfileSketch)?;
+    let normal = sketch.axes.normal;
     let direction = |reference: PmDcReference| {
         index
             .directions

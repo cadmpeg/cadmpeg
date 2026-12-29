@@ -391,4 +391,67 @@ mod proof {
             Err(NativeReason::Section)
         );
     }
+
+    #[test]
+    fn sweep_falls_back_to_history_state_when_final_model_misses_cap_face() {
+        use crate::feature::history_views::{ResultStates, StateModel};
+        use cadmpeg_asm::brep::transfer::InspectionGeometry;
+        use std::rc::Rc;
+
+        struct OneState(CadIr);
+        impl ResultStates for OneState {
+            fn after(
+                &self,
+                _: &cadmpeg_core::decode::DecodeContext<'_>,
+                _: u32,
+            ) -> Result<Rc<StateModel>, cadmpeg_core::CodecError> {
+                Ok(Rc::new(StateModel::Model(Box::new(InspectionGeometry {
+                    geometry: self.0.geometry.clone(),
+                    attributes: self.0.model.attributes.clone(),
+                    ..InspectionGeometry::default()
+                }))))
+            }
+
+            fn introduces(&self, _: u32, _: i64) -> bool {
+                false
+            }
+        }
+
+        let complete = model();
+        let mut incomplete = complete.clone();
+        incomplete.model.attributes.remove(0);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .expect("context");
+        let native = path(false, false);
+        assert_eq!(
+            prove_with_fallback(
+                &ctx,
+                (Some(&incomplete), None),
+                GENERATOR,
+                BodyBoolean::NewBody,
+                Some((3.0, SECTION)),
+                &native,
+                None,
+            ),
+            Err(NativeReason::ResultTopology)
+        );
+        let states = OneState(complete);
+        assert_eq!(
+            prove_with_fallback(
+                &ctx,
+                (Some(&incomplete), Some(&states)),
+                GENERATOR,
+                BodyBoolean::NewBody,
+                Some((3.0, SECTION)),
+                &native,
+                None,
+            ),
+            Ok(())
+        );
+    }
 }

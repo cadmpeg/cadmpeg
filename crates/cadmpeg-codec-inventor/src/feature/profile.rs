@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion profile selections resolved through stored boundary loops.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -103,7 +102,17 @@ pub(crate) fn decode_profile_bodies(
                 record.payload_offset,
                 version,
             ) {
-                Ok(Ok(body)) => {
+                Ok(Ok((body, incomplete))) => {
+                    if incomplete.missing_coedges > 0 || incomplete.missing_vertices > 0 {
+                        decoded.bounded.push(
+                            crate::loss::InventorLossCode::FeatureProfileBodyUndecoded.note(
+                                format!(
+                                    "PmDc profile body {token}:{ordinal}: {} loop(s) lacked a coedge and {} wire(s) lacked an edge vertex.",
+                                    incomplete.missing_coedges, incomplete.missing_vertices
+                                ),
+                            ),
+                        );
+                    }
                     let mut bytes = 0_u64;
                     let mut entities = 1_u64;
                     for wire in &body.wires {
@@ -157,7 +166,7 @@ fn decode_profile_body(
         version,
     )?;
     let header = carrier.header.as_deref().map_err(CodecError::malformed)?;
-    let wires = ctx.scratch(carrier.bytes.window().len(), |scratch| {
+    let (wires, incomplete) = ctx.scratch(carrier.bytes.window().len(), |scratch| {
         let brep = crate::kernel::inspect_kernel_carrier(scratch, &carrier, header)?;
         profile_wires(
             scratch,
@@ -165,10 +174,15 @@ fn decode_profile_body(
             matches!(version, 10 | 13).then_some(i64::from(carrier.schema)),
         )
     })?;
-    Ok(wires.map(|wires| ProfileBody {
-        segment_token: segment_token.clone(),
-        record_ordinal,
-        wires,
+    Ok(wires.map(|(wires, incomplete)| {
+        (
+            ProfileBody {
+                segment_token: segment_token.clone(),
+                record_ordinal,
+                wires,
+            },
+            incomplete,
+        )
     }))
 }
 
@@ -180,11 +194,17 @@ fn spline_bytes(curve: &NurbsCurve) -> u64 {
     u64_from_index(poles + std::mem::size_of_val(curve.knots().as_slice()))
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct IncompleteWires {
+    missing_coedges: usize,
+    missing_vertices: usize,
+}
+
 fn profile_wires(
     ctx: &DecodeContext<'_>,
     brep: &AsmBrep,
     implicit_naming_type: Option<i64>,
-) -> Result<Vec<ProfileWire>, CodecError> {
+) -> Result<(Vec<ProfileWire>, IncompleteWires), CodecError> {
     let curves = brep
         .curves
         .iter()
@@ -243,6 +263,7 @@ fn profile_wires(
         .iter()
         .map(|coedge| (coedge.id.as_str(), coedge))
         .collect::<HashMap<_, _>>();
+    let mut incomplete = IncompleteWires::default();
     for loop_ in &brep.loops {
         let Some(key) = faces
             .get(loop_.face.as_str())
@@ -251,12 +272,18 @@ fn profile_wires(
         else {
             continue;
         };
-        let members = loop_
+        let members = match loop_
             .coedges()
             .iter()
             .map(|id| coedges.get(id.as_str()).map(|coedge| &coedge.edge))
             .collect::<Option<Vec<_>>>()
-            .unwrap_or_default();
+        {
+            Some(members) => members,
+            None => {
+                incomplete.missing_coedges += 1;
+                Vec::new()
+            }
+        };
         rings.push((*key, members));
     }
     let mut wires = Vec::new();
@@ -269,6 +296,7 @@ fn profile_wires(
                     *vertices.get(edge.end()?.as_str())?,
                 ))
             }) else {
+                incomplete.missing_vertices += 1;
                 wire_edges.clear();
                 break;
             };
@@ -318,7 +346,7 @@ fn profile_wires(
             edges: wire_edges,
         });
     }
-    Ok(wires)
+    Ok((wires, incomplete))
 }
 
 fn profile_edge_name(
@@ -382,7 +410,6 @@ pub(super) struct ProfileIndex<'a> {
     by_id: HashMap<&'a str, &'a ReadEntity>,
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
-    added: RefCell<HashMap<String, Vec<Vec<CurveUse>>>>,
     split_limit_hits: std::cell::Cell<usize>,
 }
 
@@ -566,7 +593,6 @@ impl<'a> ProfileIndex<'a> {
                 .iter()
                 .map(|entity| (entity.id.as_str(), entity))
                 .collect(),
-            added: RefCell::default(),
             split_limit_hits: std::cell::Cell::new(0),
         }
     }
@@ -582,19 +608,6 @@ impl<'a> ProfileIndex<'a> {
                 )
             },
         )
-    }
-
-    pub(in crate::feature) fn added_loops(
-        &self,
-    ) -> HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>> {
-        self.added.borrow().clone()
-    }
-
-    pub(in crate::feature) fn restore_added_loops(
-        &self,
-        added: HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>>,
-    ) {
-        *self.added.borrow_mut() = added;
     }
 
     fn remember_regions(
@@ -719,14 +732,14 @@ impl<'a> ProfileIndex<'a> {
                 return None;
             }
         }
+        let marks = inner.map(|_| ring_marks.as_slice());
         if rings
             .iter()
             .all(|ring| ring.iter().all(|piece| piece.whole))
         {
-            let marks = inner.map(|_| ring_marks.as_slice());
             self.loop_regions(sketch, &rings, marks, material, incomplete)
         } else {
-            trimmed_regions(sketch, &rings)
+            trimmed_regions(sketch, &rings, marks)
         }
     }
 
@@ -802,10 +815,6 @@ impl<'a> ProfileIndex<'a> {
         incomplete: &[Option<LoopCurve>],
     ) -> Option<ProfileRead> {
         let mut table = sketch.profiles.clone();
-        if let Some(added) = self.added.borrow().get(sketch.id.as_str()) {
-            table.extend(added.iter().cloned());
-        }
-        let known = table.len();
         let mut ring_loops = Vec::new();
         for ring in rings {
             let mut curves = Vec::<&ReadEntity>::new();
@@ -856,13 +865,7 @@ impl<'a> ProfileIndex<'a> {
             .map(|index| self.loop_curves(table.get(*index)?))
             .collect::<Option<Vec<_>>>()?;
         let nesting = ring_nesting(&geometry)?;
-        let nested = match marks {
-            Some(_) => nest_marked(&nesting, &inner)?,
-            None => nesting
-                .alternating()
-                .map(|(outer, holes)| (outer, holes.to_vec()))
-                .collect(),
-        };
+        let nested = nest_rings(&nesting, marks.map(|_| inner.as_slice()))?;
         let mut regions = Vec::new();
         for (outer, holes) in &nested {
             let holes = holes
@@ -882,15 +885,7 @@ impl<'a> ProfileIndex<'a> {
         if let Some(faces) = faces {
             regions = faces;
         }
-        let read = Self::remember_regions(&sketch.id, &regions, &table)?;
-        if table.len() > known {
-            self.added
-                .borrow_mut()
-                .entry(sketch.id.as_str().to_owned())
-                .or_default()
-                .extend(table.drain(known..));
-        }
-        Some(read)
+        Self::remember_regions(&sketch.id, &regions, &table)
     }
 
     fn ring(
@@ -1019,18 +1014,25 @@ fn closed_spline_matches(
         })
 }
 
-fn trimmed_regions(sketch: &ReadSketch, rings: &[Vec<Piece<'_>>]) -> Option<ProfileRead> {
+fn trimmed_regions(
+    sketch: &ReadSketch,
+    rings: &[Vec<Piece<'_>>],
+    marks: Option<&[RingMark]>,
+) -> Option<ProfileRead> {
     let geometry = rings
         .iter()
         .map(|ring| ring.iter().map(Piece::loop_curve).collect::<Vec<_>>())
         .collect::<Vec<_>>();
+    let nesting = ring_nesting(&geometry)?;
+    let inner = marks.map(|marks| inner_rings(&nesting, marks));
+    let nested = nest_rings(&nesting, inner.as_deref())?;
     let pieces = |ring: &[Piece<'_>]| {
         ring.iter()
             .map(Piece::read_piece)
             .collect::<Option<Vec<_>>>()
     };
     let mut regions = Vec::new();
-    for (outer, holes) in ring_nesting(&geometry)?.alternating() {
+    for (outer, holes) in nested {
         let hole_pieces = holes
             .iter()
             .map(|hole| pieces(&rings[*hole]))
@@ -1044,6 +1046,18 @@ fn trimmed_regions(sketch: &ReadSketch, rings: &[Vec<Piece<'_>>]) -> Option<Prof
         sketch: sketch.id.clone(),
         regions,
     })
+}
+
+fn nest_rings(nesting: &Nesting, inner: Option<&[bool]>) -> Option<Vec<(usize, Vec<usize>)>> {
+    match inner {
+        Some(inner) => nest_marked(nesting, inner),
+        None => Some(
+            nesting
+                .alternating()
+                .map(|(outer, holes)| (outer, holes.to_vec()))
+                .collect(),
+        ),
+    }
 }
 
 struct RingMark {

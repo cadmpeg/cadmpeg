@@ -213,8 +213,39 @@ fn selection_link(property: &PmDcFeatureProperty) -> Option<PmDcReference> {
     }
 }
 
+#[cfg(test)]
 fn prove(
     result: &cadmpeg_ir::CadIr,
+    generator: u32,
+    op: BodyBoolean,
+    circle: Option<(f64, i64)>,
+    path: &SelectedPath,
+    section: Option<&SectionWire>,
+) -> Result<(), NativeReason> {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("context");
+    prove_with_fallback(
+        &ctx,
+        (Some(result), None),
+        generator,
+        op,
+        circle,
+        path,
+        section,
+    )
+}
+
+fn prove_with_fallback(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    (final_model, states): (
+        Option<&cadmpeg_ir::CadIr>,
+        Option<&dyn crate::feature::history_views::ResultStates>,
+    ),
     generator: u32,
     op: BodyBoolean,
     circle: Option<(f64, i64)>,
@@ -225,20 +256,33 @@ fn prove(
         if op == BodyBoolean::Cut {
             return Err(NativeReason::ResultTopology);
         }
-        return projection::evidence::sweep(
-            result,
+        let spans = path
+            .names
+            .iter()
+            .enumerate()
+            .map(|(at, name)| (*name, path.spans.get(at).map(|span| span.curve)))
+            .collect::<Vec<_>>();
+        return projection::evidence::prove_sweep_with_fallback(
+            ctx,
+            final_model,
+            states,
             generator,
-            op != BodyBoolean::NewBody,
-            radius,
-            name,
-            &path
-                .names
-                .iter()
-                .enumerate()
-                .map(|(at, name)| (*name, path.spans.get(at).map(|span| span.curve)))
-                .collect::<Vec<_>>(),
-            path.endpoints,
+            |ir| {
+                projection::evidence::sweep_in(
+                    ir,
+                    generator,
+                    op != BodyBoolean::NewBody,
+                    radius,
+                    name,
+                    &spans,
+                    path.endpoints,
+                )
+                .is_some()
+            },
         )
+        .ok()
+        .filter(|proved| *proved)
+        .map(|_| ())
         .ok_or(NativeReason::ResultTopology);
     }
     let section = section.ok_or(NativeReason::Section)?;
@@ -248,18 +292,25 @@ fn prove(
     if !path.tangent {
         return Err(NativeReason::PathCorner);
     }
-    projection::evidence::sweep_partition(
-        result,
-        generator,
-        op,
-        &section.curves,
-        section.plane,
-        &path.spans,
-    )
+    projection::evidence::prove_sweep_with_fallback(ctx, final_model, states, generator, |ir| {
+        projection::evidence::sweep_partition_in(
+            ir,
+            generator,
+            op,
+            &section.curves,
+            section.plane,
+            &path.spans,
+        )
+        .is_some()
+    })
+    .ok()
+    .filter(|proved| *proved)
+    .map(|_| ())
     .ok_or(NativeReason::ResultTopology)
 }
 
 pub(super) fn project(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
@@ -297,7 +348,9 @@ pub(super) fn project(
             &sketches,
         )
         .ok_or(NativeReason::Path)?;
-    let result = index.result_model.ok_or(NativeReason::ResultTopology)?;
+    if index.result_model.is_none() && index.result_states.is_none() {
+        return Err(NativeReason::ResultTopology);
+    }
     let mut circles = sketches.iter().filter_map(|(ordinal, sketch)| {
         index.profiles.circle(token, *ordinal, sketch, section_link)
     });
@@ -330,8 +383,9 @@ pub(super) fn project(
             (profile.clone(), Some(section))
         }
     };
-    prove(
-        result,
+    prove_with_fallback(
+        ctx,
+        (index.result_model, index.result_states),
         source.header.source_index,
         links.op,
         circle,

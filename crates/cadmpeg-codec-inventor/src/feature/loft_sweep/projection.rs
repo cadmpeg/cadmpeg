@@ -29,7 +29,7 @@ pub(in crate::feature) fn project<'a>(
 ) -> Option<Result<FeatureResult, CodecError>> {
     let mut face_loop_loss = None;
     match family {
-        FeatureFamily::Sweep => match super::sweep::project(source, label, index) {
+        FeatureFamily::Sweep => match super::sweep::project(ctx, source, label, index) {
             Ok(()) => {}
             Err(reason) => {
                 losses.push(reason.note());
@@ -52,7 +52,10 @@ pub(in crate::feature) fn project<'a>(
         },
         FeatureFamily::SurfaceLoft => match surface_loft(source, label, index, type_at) {
             Ok(()) => {}
-            Err(_) => return None,
+            Err(reason) => {
+                losses.push(reason.note_for("surface"));
+                return None;
+            }
         },
         _ => return None,
     }
@@ -100,12 +103,11 @@ fn result(
     let result = match result {
         Some(Ok(value)) => value,
         Some(Err(error)) => return Some(Err(error)),
-        None if matches!(family, FeatureFamily::SurfaceLoft) => return None,
         None => {
-            losses.push(if matches!(family, FeatureFamily::Sweep) {
-                super::sweep::NativeReason::ResultIdentity.note()
-            } else {
-                NativeReason::ResultIdentity.note()
+            losses.push(match family {
+                FeatureFamily::Sweep => super::sweep::NativeReason::ResultIdentity.note(),
+                FeatureFamily::SurfaceLoft => NativeReason::ResultIdentity.note_for("surface"),
+                _ => NativeReason::ResultIdentity.note(),
             });
             return None;
         }
@@ -462,7 +464,6 @@ fn resolve_refused_selections(
 ) {
     let token = source.identity.segment_token.as_str();
     let sketches = participant_sketches(source, label, index);
-    let added = index.profiles.added_loops();
     let mut reads = index.selection_reads.borrow_mut();
     match family {
         FeatureFamily::Sweep => {
@@ -505,7 +506,6 @@ fn resolve_refused_selections(
         }
         _ => {}
     }
-    index.profiles.restore_added_loops(added);
 }
 
 fn selection_link_ordinal(record: &PmDcFeatureProperty) -> Option<u32> {
