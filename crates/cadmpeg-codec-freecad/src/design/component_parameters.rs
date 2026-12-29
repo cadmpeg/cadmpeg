@@ -246,7 +246,7 @@ pub(super) fn append<'a>(
                 .iter()
                 .filter(|property| property.name == "Proxy")
                 .any(|proxy| proxy.is_python_class("Draft", "_Array")))
-            || crate::product::copies::is_draft_array(object, owned)
+            || crate::product::copies::is_draft_path_array(object, owned)
     };
     let mut existing = HashSet::<ParameterId>::new();
     let mut existing_owned = HashSet::<(FeatureId, String)>::new();

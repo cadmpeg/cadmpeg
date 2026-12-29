@@ -1261,7 +1261,7 @@ impl UnitSource for Parser<'_> {
     fn close_group(&mut self, inner: Option<Unit>) -> Option<Unit> {
         self.nesting -= 1;
         let inner = inner?;
-        self.symbol(')').then_some(inner)
+        self.eat(')').then_some(inner)
     }
 
     fn atom(&mut self) -> Option<(Unit, bool)> {
