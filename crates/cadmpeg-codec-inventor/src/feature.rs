@@ -6309,8 +6309,34 @@ pub(crate) mod tests {
 
     #[test]
     fn duplicate_ordinal_nodes_report_removal_loss() {
+        let pattern = |ordinal: u32| {
+            Located::new(
+                super::PmDcPatternFeaturePayload {
+                    save_version_major: 16,
+                    header: test_header(),
+                    state: 0,
+                    outline_value: 0,
+                    properties: reference_list(&[]),
+                    value: 0,
+                    participants: reference_list(&[]),
+                    family: super::PmDcPatternFamily::Rectangular,
+                    property_slots: Vec::new(),
+                    control: 0,
+                    extension_values: Vec::new(),
+                },
+                crate::record_identity::RecordTypeId::from_bytes(
+                    super::RECTANGULAR_PATTERN_CLASS_ID
+                        .0
+                        .as_ref()
+                        .try_into()
+                        .expect("type id"),
+                ),
+                segment(),
+                ordinal,
+            )
+        };
         let inventory = super::FeatureInventory {
-            features: vec![test_feature(10, 0, &[]), test_feature(11, 0, &[])],
+            pattern_features: vec![pattern(10), pattern(11)],
             labels: vec![
                 test_label(10, 7, EXTRUSION_CLASS_ID, &[]),
                 test_label(11, 7, EXTRUSION_CLASS_ID, &[]),

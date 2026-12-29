@@ -822,7 +822,7 @@ fn two_block_placements_keep_stored_point_endpoint_roles() {
         line("line-b", 10.0, 15.0),
         pt("pt-b", 10.0),
     ];
-    let block_id = mint::<SketchId>("inventor:design:sketch#block");
+    let block_id = mint::<SketchId>("inventor:design:sketch#z-block");
     let block_owner = mint::<FeatureId>("inventor:design:feature#block");
     let block_line = entity_id("block-line");
     let block_pt = entity_id("block-pt");

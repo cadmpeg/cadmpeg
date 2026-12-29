@@ -272,8 +272,7 @@ fn duplicate_member_keys_are_refused_as_ambiguous() {
                 header: spatial_header(10),
                 entity_flags: 0,
                 values: Vec::new(),
-                points: PmDcReferenceList::new(2, Some(PmDcListMetadata::U32([0, 0])), Vec::new())
-                    .expect("points"),
+                points: PmDcReferenceList::new(2, None, Vec::new()).expect("points"),
                 center: [finite(0.0), finite(0.0), finite(0.0)],
                 normal: [finite(0.0), finite(0.0), finite(1.0)],
                 direction: [finite(1.0), finite(0.0), finite(0.0)],
@@ -392,10 +391,8 @@ fn point_on_curve_constraint_matches_nurbs_interior() {
                     values: Vec::new(),
                     origin: xyz.map(finite),
                     references: [
-                        PmDcReferenceList::new(2, Some(PmDcListMetadata::U32([0, 0])), Vec::new())
-                            .expect("r0"),
-                        PmDcReferenceList::new(2, Some(PmDcListMetadata::U32([0, 0])), Vec::new())
-                            .expect("r1"),
+                        PmDcReferenceList::new(2, None, Vec::new()).expect("r0"),
+                        PmDcReferenceList::new(2, None, Vec::new()).expect("r1"),
                     ],
                 },
             },
