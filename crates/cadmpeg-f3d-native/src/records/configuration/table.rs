@@ -75,6 +75,36 @@ pub enum ColumnTarget {
     Feature(u32),
 }
 
+/// A stored type name and the target that a column with this type configures.
+type RecordTarget = (&'static str, fn(u32) -> ColumnTarget);
+
+const RECORD_TARGETS: [RecordTarget; 3] = [
+    ("UserParameterValue", ColumnTarget::Parameter),
+    ("ParameterDoubleValue", ColumnTarget::OwnedParameter),
+    ("DcFeature", ColumnTarget::Feature),
+];
+
+impl ColumnTarget {
+    fn of_record(kind: &str, record: u32) -> Option<Self> {
+        let (_, target) = RECORD_TARGETS.iter().find(|(name, _)| *name == kind)?;
+        Some(target(record))
+    }
+
+    /// The type name and the id of the configured record.
+    fn record(&self) -> Option<(&'static str, u32)> {
+        let record = match self {
+            Self::Property(_) => return None,
+            Self::Parameter(record) | Self::OwnedParameter(record) | Self::Feature(record) => {
+                *record
+            }
+        };
+        let (kind, _) = RECORD_TARGETS
+            .iter()
+            .find(|(_, target)| target(record) == *self)?;
+        Some((kind, record))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellData {
     Text(String),
@@ -107,7 +137,10 @@ impl AdmittedTables {
                                     admitted.tables.push(table);
                                     admitted.unassigned += unassigned;
                                 }
-                                None => admitted.unassigned += 1,
+                                None => {
+                                    let rows = value.get("rows").and_then(Value::as_array);
+                                    admitted.unassigned += 1 + rows.map_or(0, Vec::len);
+                                }
                             }
                         }
                         true
@@ -209,11 +242,10 @@ fn table(value: &Value, position: usize, unassigned: &mut usize) -> Option<Confi
     let mut targets = HashMap::new();
     let mut typed_columns = Vec::new();
     for (column_id, column) in columns {
-        let column = typed_component(column, "columnData-1.1.0")?;
-        if string(column, "id")? != column_id {
-            return None;
-        }
-        match column_target(column) {
+        let target = typed_component(column, "columnData-1.1.0")
+            .filter(|column| string(column, "id") == Some(column_id))
+            .and_then(column_target);
+        match target {
             Some(target) => {
                 typed_columns.push(ConfigurationColumn {
                     id: column_id.clone(),
@@ -484,11 +516,8 @@ pub fn push_column(
     title: &str,
     target: &ColumnTarget,
 ) -> bool {
-    let (kind, record) = match target {
-        ColumnTarget::Parameter(record) => ("UserParameterValue", record),
-        ColumnTarget::OwnedParameter(record) => ("ParameterDoubleValue", record),
-        ColumnTarget::Feature(record) => ("DcFeature", record),
-        ColumnTarget::Property(_) => return false,
+    let Some((kind, record)) = target.record() else {
+        return false;
     };
     let object = typed_value(
         &format!("{COMPONENT_PREFIX}configuredObject-1.0.0"),
@@ -506,11 +535,8 @@ pub fn bind_column_target(
     column: &str,
     target: &ColumnTarget,
 ) -> bool {
-    let (kind, target) = match target {
-        ColumnTarget::Parameter(record) => ("UserParameterValue", record),
-        ColumnTarget::OwnedParameter(record) => ("ParameterDoubleValue", record),
-        ColumnTarget::Feature(record) => ("DcFeature", record),
-        ColumnTarget::Property(_) => return false,
+    let Some((kind, record)) = target.record() else {
+        return false;
     };
     let Some(object) = table_mut(payload, position)
         .and_then(|table| table.get_mut("asset"))
@@ -527,7 +553,7 @@ pub fn bind_column_target(
     };
     object.insert(
         "id".to_owned(),
-        typed_value("String", Value::from(target.to_string())),
+        typed_value("String", Value::from(record.to_string())),
     );
     object.insert("type".to_owned(), typed_value("String", Value::from(kind)));
     true
@@ -921,13 +947,7 @@ fn column_target(column: &Map<String, Value>) -> Option<ColumnTarget> {
     if record.is_empty() || !record.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let record = record.parse().ok()?;
-    match string(object, "type")? {
-        "UserParameterValue" => Some(ColumnTarget::Parameter(record)),
-        "ParameterDoubleValue" => Some(ColumnTarget::OwnedParameter(record)),
-        "DcFeature" => Some(ColumnTarget::Feature(record)),
-        _ => None,
-    }
+    ColumnTarget::of_record(string(object, "type")?, record.parse().ok()?)
 }
 
 fn row(
@@ -953,13 +973,14 @@ fn row(
     .as_object()?;
     let mut typed_cells = Vec::new();
     for (column_id, cell) in cells {
-        let cell = typed_component(cell, "rowCell-1.0.0")?;
-        if string(cell, "columnId")? != column_id || !columns.contains_key(column_id) {
+        if !columns.contains_key(column_id) {
             return None;
         }
-        let value = targets
-            .get(column_id.as_str())
-            .and_then(|target| cell_value(target, cell.get("data")?));
+        let value = targets.get(column_id.as_str()).and_then(|target| {
+            let cell = typed_component(cell, "rowCell-1.0.0")
+                .filter(|cell| string(cell, "columnId") == Some(column_id))?;
+            cell_value(target, cell.get("data")?)
+        });
         match value {
             Some(value) => typed_cells.push(ConfigurationCell {
                 column_id: column_id.clone(),

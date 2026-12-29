@@ -18,6 +18,10 @@ use crate::pmdc::{flags_extension, inventor_id, reference_list, PmDcReference, P
 use crate::reader::Cursor;
 use crate::record_identity::{record_index, Located, RecordIdentity, RecordPayload};
 
+mod annotation_layout;
+
+pub(crate) use annotation_layout::resolve as resolve_annotation_layout_scopes;
+
 pub(crate) const MODEL_ROOT_TYPE: [u8; 16] = inventor_id(0x9087_4d16);
 pub(crate) const PARAMETER_TABLE_TYPE: [u8; 16] = inventor_id(0x9087_4d63);
 
@@ -132,6 +136,9 @@ pub(crate) struct BrepSegmentName {
 pub(crate) enum ParameterScope {
     Document,
     FlatPattern(FeatureId),
+    /// A detached annotation-layout parameter table whose parameters remain
+    /// native and are neither model parameters nor unresolved scopes.
+    AnnotationLayout,
 }
 
 #[derive(Debug)]
@@ -147,6 +154,12 @@ pub(crate) struct ParameterScopes {
 }
 
 impl ParameterScopes {
+    pub(crate) fn has_table(&self, token: &str, table_ordinal: u32) -> bool {
+        self.tables
+            .get(token)
+            .is_some_and(|tables| tables.contains_key(&table_ordinal))
+    }
+
     pub(crate) fn of(
         &self,
         token: &str,
