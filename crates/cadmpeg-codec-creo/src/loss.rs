@@ -169,6 +169,9 @@ pub(crate) enum CreoLossCode {
     VisibGeomSurfaceAmbiguous => ("geometry.visibgeom-surface-ambiguous", Info, GeometryNotTransferred),
     SurfaceRowPackedReading => ("geometry.surface-row-packed-reading", Info, DecodeDiagnostic),
     SurfaceRowCompactReading => ("geometry.surface-row-compact-reading", Info, DecodeDiagnostic),
+    /// A surface array has more row headers than its count. The edges name those
+    /// at row starts, and the others are read as bytes of row bodies.
+    SurfaceRowStartReading => ("geometry.surface-row-start-reading", Info, DecodeDiagnostic),
     VisibGeomCurveAmbiguous => ("geometry.visibgeom-curve-ambiguous", Info, GeometryNotTransferred),
     SectionSegmentGeometryUnresolved => ("geometry.section-segment-unresolved", Warning, GeometryNotTransferred),
     CarrierVisibGeomPlanes => ("carrier.visibgeom-planes", Info, CarrierSummary),
@@ -503,6 +506,7 @@ mod tests {
                 "geometry.visibgeom-surface-ambiguous",
                 "geometry.surface-row-packed-reading",
                 "geometry.surface-row-compact-reading",
+                "geometry.surface-row-start-reading",
                 "geometry.visibgeom-curve-ambiguous",
                 "geometry.section-segment-unresolved",
                 "carrier.visibgeom-planes",
