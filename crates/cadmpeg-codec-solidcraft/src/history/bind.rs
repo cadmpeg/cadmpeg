@@ -307,6 +307,9 @@ impl BodyNames {
                 "move" => {
                     let copy = record.get("copy").and_then(Value::as_bool) == Some(true);
                     self.counter.step_untracked(copy);
+                    if copy {
+                        self.counter.step_explicit(id, explicit_body_names(record));
+                    }
                 }
                 "pattern" | "mirror" => {
                     let list = |key: &str| {
@@ -319,6 +322,7 @@ impl BodyNames {
                         list("features").iter().filter_map(Value::as_u64).collect();
                     self.counter
                         .step_pattern(!list("bodies").is_empty(), &seeds);
+                    self.counter.step_explicit(id, explicit_body_names(record));
                 }
                 _ => {}
             }
@@ -511,6 +515,54 @@ mod tests {
         ] {
             assert_eq!(after(record.clone()).maker("Body2"), Some(4), "{record}");
         }
+    }
+
+    #[test]
+    fn explicit_body_names_on_copies_resolve_without_resuming_counter() {
+        let after = |record: Value| {
+            let features = json!([
+                {"id": 1, "type": "box", "operation": "new_body"},
+                record,
+                {"id": 4, "type": "box", "operation": "new_body"}
+            ]);
+            body_names(features.as_array().unwrap())
+        };
+        for (record, expected_name) in [
+            (
+                json!({"id": 3, "type": "pattern", "bodies": ["Body1"], "body_names": ["Copy1"]}),
+                "Copy1",
+            ),
+            (
+                json!({"id": 3, "type": "mirror", "bodies": ["Body1"], "body_names": ["Mirrored"]}),
+                "Mirrored",
+            ),
+            (
+                json!({"id": 3, "type": "move", "bodies": ["Body1"], "copy": true, "body_names": ["Moved"]}),
+                "Moved",
+            ),
+        ] {
+            let names = after(record.clone());
+            assert_eq!(names.maker(expected_name), Some(3), "{record}");
+            assert_eq!(names.maker("Body2"), None, "{record}");
+        }
+        // Multiple explicit copy names on one feature are not a sole maker.
+        let multi = after(json!({
+            "id": 3,
+            "type": "pattern",
+            "bodies": ["Body1"],
+            "body_names": ["CopyA", "CopyB"]
+        }));
+        assert_eq!(multi.maker("CopyA"), None);
+        assert_eq!(multi.maker("CopyB"), None);
+        // Move without copy ignores body_names.
+        let non_copy = after(json!({
+            "id": 3,
+            "type": "move",
+            "bodies": ["Body1"],
+            "body_names": ["Ignored"]
+        }));
+        assert_eq!(non_copy.maker("Ignored"), None);
+        assert_eq!(non_copy.maker("Body2"), Some(4));
     }
 
     #[test]

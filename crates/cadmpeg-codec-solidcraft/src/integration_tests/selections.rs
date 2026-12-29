@@ -397,3 +397,103 @@ fn ring_sided_curves_profile_preserves_holes_on_round_trip() {
     let codes = loss_codes(&out);
     assert_eq!(unread_selections(&codes), 0, "{codes:?}");
 }
+
+#[test]
+fn curves_profile_multi_curve_loops_decode_as_sketch_region() {
+    let make_doc = |profiles: Value| {
+        json!({"format": "solidcraft/87", "name": "MultiCurves", "units": "mm",
+        "params": [], "features": [
+            {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+             "plane": {"type": "origin", "name": "XY"},
+             "sketch": {"points": [
+                 {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [20.0, 0.0]},
+                 {"id": "p3", "pos": [20.0, 10.0]}, {"id": "p4", "pos": [0.0, 10.0]}],
+              "curves": [
+                 {"id": "l1", "type": "line", "a": 0, "b": 1},
+                 {"id": "l2", "type": "line", "a": 1, "b": 2},
+                 {"id": "l3", "type": "line", "a": 2, "b": 3},
+                 {"id": "l4", "type": "line", "a": 3, "b": 0}]}},
+            {"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+             "profiles": profiles,
+             "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+             "operation": "new_body"}
+        ]})
+    };
+    for profiles in [
+        json!({"type": "curves", "loops": [["l1", "l2", "l3", "l4"]]}),
+        json!({
+            "type": "curves",
+            "loops": [["l1", "l2", "l3", "l4"]],
+            "sides": [[
+                {"curve": "l1", "side": "left"}, {"curve": "l2", "side": "left"},
+                {"curve": "l3", "side": "left"}, {"curve": "l4", "side": "left"}
+            ]]
+        }),
+    ] {
+        let doc = make_doc(profiles);
+        let validation =
+            cadmpeg_check::validate::validate_neutral(&crate::test_support::design_ir(&doc))
+                .unwrap();
+        assert!(validation.is_ok(), "{:?}", validation.findings);
+        let bytes = serde_json::to_vec(&doc).unwrap();
+        let ops = features(&bytes);
+        let codes = loss_codes(&bytes);
+        let kind = ops[1]["definition"]["operation"]["value"]["profile"]["picks"]["value"][0]
+            ["target"]["kind"]
+            .as_str()
+            .unwrap();
+        assert_eq!(kind, "sketch_region", "{ops:?}");
+        assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+    }
+    // Mismatched sides or unknown curves fail closed to native + selection-unread.
+    for bad in [
+        json!({
+            "type": "curves",
+            "loops": [["l1", "l2", "l3", "l4"]],
+            "sides": [[{"curve": "l1", "side": "right"}]]
+        }),
+        json!({"type": "curves", "loops": [["l1", "missing"]]}),
+    ] {
+        let bytes = serde_json::to_vec(&make_doc(bad)).unwrap();
+        let ops = features(&bytes);
+        let codes = loss_codes(&bytes);
+        let kind = ops[1]["definition"]["operation"]["value"]["profile"]["picks"]["value"][0]
+            ["target"]["kind"]
+            .as_str()
+            .unwrap();
+        assert_eq!(kind, "native", "{ops:?}");
+        assert_eq!(unread_selections(&codes), 1, "{codes:?}");
+    }
+}
+
+#[test]
+fn pattern_explicit_body_name_resolves_in_combine() {
+    let document = json!({"format": "solidcraft/87", "name": "PatCombine", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Box1", "type": "box", "corner": [0.0, 0.0, 0.0],
+         "length": "10 mm", "width": "10 mm", "height": "5 mm",
+         "operation": "new_body", "body_names": ["Base"]},
+        {"id": 2, "name": "Foot", "type": "box", "corner": [0.0, 0.0, -2.0],
+         "length": "3 mm", "width": "3 mm", "height": "2 mm",
+         "operation": "new_body", "body_names": ["Foot"]},
+        {"id": 3, "name": "Pat", "type": "pattern", "bodies": ["Foot"],
+         "body_names": ["Foot (2)"], "features": [],
+         "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": "7 mm"}},
+        {"id": 4, "name": "Combine1", "type": "combine", "target": "Base",
+         "tools": ["Foot", "Foot (2)"], "operation": "join", "keep_tools": false}
+    ]});
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&crate::test_support::design_ir(&document))
+            .unwrap();
+    assert!(validation.is_ok(), "{:?}", validation.findings);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let codes = loss_codes(&bytes);
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+    let ops = features(&bytes);
+    let tools = ops[3]["definition"]["operation"]["value"]["tools"]["picks"]["value"]
+        .as_array()
+        .unwrap();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0]["target"]["value"], "solidcraft:design:feature#2");
+    assert_eq!(tools[1]["target"]["value"], "solidcraft:design:feature#3");
+}
