@@ -3,7 +3,7 @@
 
 use super::{
     around_a_strip, block, body, edge_sample, middle_cell, over_all, picked_from, row, step_beside,
-    Block, OFF, PART,
+    with_own_body, Block, OFF, PART,
 };
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEnvelope, AsmHistoricalTopology,
@@ -262,4 +262,59 @@ fn a_round_bar_that_changes_off_the_picked_region_shows_no_region() {
     }
     let open = body(&[first, last]);
     assert_eq!(picked_from([full, open], DesignExtrudeOperation::Cut), None);
+}
+
+/// A Cut that takes the middle cell from -1 to 6 leaves a bar between two round
+/// ends there, and a Join that fills the cell leaves air between two of them.
+#[test]
+fn what_a_step_leaves_between_two_round_ends_refuses_the_region() {
+    let [first, last] = outer_cells();
+    let whole = block(14, [1.0, 2.0], -1.0, 6.0);
+    let bar = block(15, [1.0, 2.0], 0.0, 5.0);
+    let lower = block(15, [1.0, 2.0], -1.0, 1.0);
+    let upper = block(16, [1.0, 2.0], 4.0, 6.0);
+    let shown = |before: &[Block], after: &[Block], ends: &[(Block, bool)], operation| {
+        let mut result = body(after);
+        for (part, is_top) in ends {
+            round(&mut result, *part, *is_top);
+        }
+        picked_from([body(before), result], operation)
+    };
+    let full = [first, last, whole];
+    let open = [first, last];
+    let cut = DesignExtrudeOperation::Cut;
+    let join = DesignExtrudeOperation::Join;
+    assert_eq!(shown(&full, &open, &[], cut), Some(middle_cell()));
+    assert_eq!(shown(&open, &full, &[], join), Some(middle_cell()));
+    let ends = [(bar, false), (bar, true)];
+    assert_eq!(shown(&full, &[first, last, bar], &ends, cut), None);
+    let ends = [(lower, true), (upper, false)];
+    let parts = [first, last, lower, upper];
+    assert_eq!(shown(&open, &parts, &ends, join), None);
+}
+
+/// The Cut takes a part of the middle cell from each of two bodies. The second
+/// body has a round top.
+#[test]
+fn a_bar_with_round_ends_in_one_of_two_changed_bodies_refuses_the_region() {
+    let [first, last] = outer_cells();
+    let own = block(15, [1.4, 2.0], -1.0, 6.0);
+    let beside = block(16, [6.0, 7.0], -1.0, 6.0);
+    let bar = block(17, [1.4, 2.0], 0.0, 5.0);
+    let bodies = |blocks: &[Block], own: &[Block], round_ends: &[(Block, bool)]| {
+        let mut topology = body(&[blocks, own].concat());
+        for (part, is_top) in round_ends {
+            round(&mut topology, *part, *is_top);
+        }
+        let slots = own.iter().map(|block| block.slot).collect::<Vec<_>>();
+        with_own_body(topology, &slots)
+    };
+    let shown = |left: &[Block], round_ends: &[(Block, bool)]| {
+        let part = block(14, [1.0, 1.4], -1.0, 6.0);
+        let before = bodies(&[first, last, part], &[own, beside], &[(own, true)]);
+        let after = bodies(&[first, last], &[&[beside], left].concat(), round_ends);
+        picked_from([before, after], DesignExtrudeOperation::Cut)
+    };
+    assert_eq!(shown(&[], &[]), Some(middle_cell()));
+    assert_eq!(shown(&[bar], &[(bar, false), (bar, true)]), None);
 }
