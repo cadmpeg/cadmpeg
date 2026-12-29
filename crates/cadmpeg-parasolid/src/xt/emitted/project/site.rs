@@ -2710,13 +2710,18 @@ where
                                 Some(super::super::blend_fit::Side::Surface(surface))
                             }
                             (None, Some(support)) => {
-                                match rolling.side(&support.surface, fit_spine, points, 0, &memo)? {
-                                    Some(side) => Some(side),
-                                    None => match members[slot] {
-                                        Some(member) => {
+                                let surface = &support.surface;
+                                match rolling.edge(surface, fit_spine, radius, points)? {
+                                    Some(edge) => Some(edge),
+                                    None => match (
+                                        rolling.side(surface, fit_spine, points, 0, &memo)?,
+                                        members[slot],
+                                    ) {
+                                        (Some(side), _) => Some(side),
+                                        (None, Some(member)) => {
                                             rolling.side(member, fit_spine, points, 0, &memo)?
                                         }
-                                        None => None,
+                                        (None, None) => None,
                                     },
                                 }
                             }
@@ -2726,12 +2731,13 @@ where
                     let [Some(first), Some(second)] = sides else {
                         continue;
                     };
-                    let on_nurbs = [&first, &second].iter().any(|side| {
+                    let checks_cover = [&first, &second].iter().any(|side| {
                         matches!(
                             side,
-                            super::super::blend_fit::Side::Surface(SurfaceGeometry::Solved(
-                                SolvedSurfaceGeometry::Nurbs(_)
-                            ))
+                            super::super::blend_fit::Side::Edge(_)
+                                | super::super::blend_fit::Side::Surface(SurfaceGeometry::Solved(
+                                    SolvedSurfaceGeometry::Nurbs(_)
+                                ))
                         )
                     });
                     match ReplaySolves::fit_rolling(
@@ -2748,7 +2754,7 @@ where
                                 surface: fit.surface,
                                 fit_tolerance: fit.fit_tolerance,
                             };
-                            if on_nurbs {
+                            if checks_cover {
                                 let covered: Vec<_> = face_points
                                     .iter()
                                     .flat_map(|(_, covered, _)| covered.iter().copied())
@@ -2773,7 +2779,7 @@ where
                                         sections: Box::new(sections),
                                         rolling: miss.map_or_else(
                                             || "a point of the face boundary does not project onto the spine".to_owned(),
-                                            |miss| format!("the fit on a NURBS support misses the face boundary by {miss:.6} mm, more than {branch:.6} mm"),
+                                            |miss| format!("the fit misses the face boundary by {miss:.6} mm, more than {branch:.6} mm"),
                                         ),
                                     };
                                     continue;
@@ -3743,6 +3749,13 @@ impl<'a> RollingIndex<'a> {
             if !allow_zero {
                 return None;
             }
+            match self.spines.get(id) {
+                Some(edge) => {
+                    key.add([1].into_iter())?;
+                    key.curve(edge)?;
+                }
+                None => key.add([0].into_iter())?,
+            }
             if let Some([first, second]) = self.solved_support_pair(id) {
                 key.add([3].into_iter())?;
                 key.surface_geometry(first)?;
@@ -3964,6 +3977,41 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
         }
     }
 
+    /// The curve that a support of radius zero stands for, where the ball rolls
+    /// on it. Two analytic surfaces that meet there are a [`Wedge`] instead.
+    ///
+    /// [`Wedge`]: super::super::blend_fit::Wedge
+    fn edge(
+        &self,
+        surface: &cadmpeg_ir::ids::SurfaceId,
+        spine: &cadmpeg_ir::geometry::CurveGeometry,
+        radius: f64,
+        points: FacePoints<'_>,
+    ) -> Result<Option<super::super::blend_fit::Side<'a, 'ctx>>, CodecError> {
+        use super::super::blend_fit::{analytic, rolled_edge};
+        use cadmpeg_ir::geometry::SurfaceGeometry;
+        let index = self.index;
+        let Some(SurfaceGeometry::Procedural { construction, .. }) = index.surfaces.get(surface)
+        else {
+            return Ok(None);
+        };
+        if index.pair_members(construction).is_none()
+            || index
+                .solved_support_pair(construction)
+                .is_some_and(|pair| pair.into_iter().all(analytic))
+        {
+            return Ok(None);
+        }
+        let Some(edge) = index
+            .spines
+            .get(construction)
+            .filter(|edge| edge.solved().is_some())
+        else {
+            return Ok(None);
+        };
+        rolled_edge(self.ctx, spine, edge, radius, points, self.solved_spines)
+    }
+
     pub(super) fn pair_support(
         &self,
         surface: &cadmpeg_ir::ids::SurfaceId,
@@ -4062,6 +4110,11 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
                 let Some(support) = support else {
                     return Ok(None);
                 };
+                let radius = signed_radius.magnitude().get();
+                if let Some(edge) = self.edge(&support.surface, spine, radius, points)? {
+                    sides[slot].push(edge);
+                    continue;
+                }
                 let Some(candidates) =
                     self.candidates(&support.surface, spine, points, depth, memo)?
                 else {

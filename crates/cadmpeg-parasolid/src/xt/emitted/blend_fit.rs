@@ -32,6 +32,9 @@ use super::spine_samples::{closed_form_parameter, gap_squared, SpineSamples, SPI
 
 const BLEND_FIT_TOLERANCE_MM: f64 = 1.0e-5;
 const BLEND_FIT_LIMIT_MM: f64 = 1.0e-3;
+/// How far the distance of a ball's center from an edge can be from the radius
+/// where the ball rolls on that edge.
+const ROLLED_EDGE_TOLERANCE_MM: f64 = 1.0e-3;
 const SEED_SPANS: usize = 4;
 // resource-cap: MAX_SPLIT_DEPTH = 4
 const MAX_SPLIT_DEPTH: usize = 12;
@@ -447,7 +450,7 @@ fn member_nurbs_ptr(
 ) -> Option<*const cadmpeg_ir::geometry::nurbs::NurbsSurface> {
     let surface = match member {
         Side::Surface(surface) | Side::Offset { base: surface, .. } => surface,
-        Side::Blend(_) | Side::Wedge(_) => return None,
+        Side::Blend(_) | Side::Wedge(_) | Side::Edge(_) => return None,
     };
     match surface {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
@@ -531,6 +534,8 @@ pub(crate) enum Side<'a, 'ctx> {
     },
     Blend(std::rc::Rc<BlendGeometry<'a, 'ctx>>),
     Wedge(Box<Wedge<'a>>),
+    /// A curve that the ball rolls on, held as the spine of a ball of radius zero.
+    Edge(Box<BlendGeometry<'a, 'ctx>>),
 }
 
 pub(crate) type KeyAliases<'a, 'ctx> =
@@ -562,6 +567,10 @@ impl<'a, 'ctx> Side<'a, 'ctx> {
                     key.surface_geometry(member)?;
                 }
                 key.numbers(&wedge.outside)
+            }
+            Self::Edge(edge) => {
+                key.add([4].into_iter())?;
+                key.curve(edge.spine)
             }
         }
     }
@@ -617,6 +626,33 @@ impl<'a> Wedge<'a> {
             outside,
         }))
     }
+}
+
+/// The curve `edge` as the support of a ball of radius `radius`, where the
+/// centers on `spine` lie at that distance from it (`parasolid.md` §6.5).
+pub(crate) fn rolled_edge<'a, 'ctx>(
+    ctx: &'a DecodeContext<'ctx>,
+    spine: &CurveGeometry,
+    edge: &'a CurveGeometry,
+    radius: f64,
+    points: FacePoints<'_>,
+    solved_spines: &'a SolvedSpines,
+) -> Result<Option<Side<'a, 'ctx>>, CodecError> {
+    let centers = spine_samples(ctx, spine, face_interval(ctx, spine, points)?)?;
+    let edge = BlendGeometry::with_sides(ctx, edge, [Vec::new(), Vec::new()], 0.0, solved_spines);
+    let rolls = !centers.is_empty()
+        && centers.iter().all(|center| {
+            edge.edge_foot(*center).is_some_and(|(foot, _)| {
+                (center.distance(foot) - radius).abs() <= ROLLED_EDGE_TOLERANCE_MM
+            })
+        });
+    if let Some(limit) = edge.take_refusal() {
+        return Err(limit);
+    }
+    Ok(rolls.then(|| {
+        edge.reset_seed();
+        Side::Edge(Box::new(edge))
+    }))
 }
 
 fn face_interval(
@@ -988,7 +1024,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
                             )
                     }
-                    Side::Blend(_) | Side::Wedge(_) => true,
+                    Side::Blend(_) | Side::Wedge(_) | Side::Edge(_) => true,
                 })
         })
     }
@@ -1231,6 +1267,16 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         found
     }
 
+    /// The nearest point of the spine itself and the direction from it to
+    /// `point`. The whole spine is searched each time.
+    fn edge_foot(&self, point: Point3) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        self.reset_seed();
+        let (_, foot, _) = self.nearest_on(point, |s| self.spine_point(s))?;
+        let offset = point.vector_from(foot);
+        let length = offset.norm();
+        (length > 0.0 && length.is_finite()).then(|| (foot, offset.scale(1.0 / length)))
+    }
+
     pub(crate) fn pipe_foot(&self, point: Point3) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
         let (_, center, _) = self.nearest_on(point, |s| self.center(s))?;
         let offset = point.vector_from(center);
@@ -1451,6 +1497,13 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 foot
             }
             Side::Wedge(wedge) => Self::wedge_foot(wedge, point),
+            Side::Edge(edge) => {
+                let foot = edge.edge_foot(point);
+                if let Some(limit) = edge.take_refusal() {
+                    self.refusal.borrow_mut().get_or_insert(limit);
+                }
+                foot
+            }
         }
     }
 
@@ -2577,7 +2630,7 @@ fn offset_stays_on_sheet(
     }
 }
 
-const fn analytic(surface: &SurfaceGeometry) -> bool {
+pub(crate) const fn analytic(surface: &SurfaceGeometry) -> bool {
     matches!(
         surface,
         SurfaceGeometry::Solved(
@@ -2816,6 +2869,50 @@ mod tests {
             .unwrap()
             .expect("wedge");
         assert_eq!(wedge.outside, [1.0, -1.0]);
+    }
+
+    #[test]
+    fn a_ball_rolls_on_an_edge_that_its_spine_keeps_the_radius_from() {
+        let floor = floor_plane();
+        let edge = line(Point3::new(0.0, 0.0, 0.4), Vector3::new(0.0, 1.0, 0.0));
+        let spine = line(Point3::new(0.8, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
+        let vertices = [
+            Point3::new(0.8, 0.0, 0.0),
+            Point3::new(0.0, 0.0, 0.4),
+            Point3::new(0.8, 2.0, 0.0),
+            Point3::new(0.0, 2.0, 0.4),
+        ];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let rolled = |edge, radius| {
+            super::rolled_edge(&ctx, &spine, edge, radius, ends(&vertices), &solved_spines).unwrap()
+        };
+        let higher = line(Point3::new(0.0, 0.0, 0.5), Vector3::new(0.0, 1.0, 0.0));
+        assert!(rolled(&higher, 1.0).is_none());
+        let fitted = super::fit(
+            &ctx,
+            &spine,
+            [Side::Surface(&floor), rolled(&edge, 1.0).unwrap()],
+            1.0,
+            ends(&vertices),
+            &solved_spines,
+        )
+        .unwrap()
+        .unwrap();
+        let surface = SolvedSurfaceGeometry::Nurbs(fitted.surface);
+        for station in 0..=8 {
+            let y = f64::from(station) / 4.0;
+            for (v, x, z) in [(0.0, 0.8, 0.0), (1.0, 0.0, 0.4)] {
+                let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, y, v)
+                    .unwrap()
+                    .into_raw()
+                    .point;
+                let miss = point.distance(Point3::new(x, y, z));
+                assert!(miss <= 1.0e-5, "v {v} at {y}: {miss}");
+            }
+        }
     }
 
     #[test]
