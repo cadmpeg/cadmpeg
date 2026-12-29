@@ -336,6 +336,7 @@ mod tests {
                 "carrier.blend-section-order-assumed",
                 "carrier.linear-pcurve-extension-assumed",
                 "carrier.swept-scale-assumed",
+                "carrier.surface-profile-unresolved",
                 "carrier.spun-frame-assumed",
                 "carrier.mesh-receive-assumed",
                 "carrier.polyline-parameter-assumed",
