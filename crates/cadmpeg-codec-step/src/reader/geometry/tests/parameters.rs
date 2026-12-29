@@ -692,12 +692,12 @@ fn infer_edge_parameter_ranges_honors_vertex_tolerance_and_off_carrier_ellipse()
     .expect("scale");
     let placed_circle = SolvedCurveGeometry::Transformed(
         cadmpeg_ir::geometry::PlacedCurve::try_new(
-            solved_circle(
+            Box::new(solved_circle(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 1.0,
-            ),
+            )),
             scale,
         )
         .expect("placed circle"),

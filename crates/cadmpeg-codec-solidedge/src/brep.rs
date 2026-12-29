@@ -2811,7 +2811,7 @@ mod tests {
                 (Point3::new(2.0, 0.0, 0.0), None),
                 (Point3::new(0.0, 2.0, 0.01), None),
             ],
-            circle,
+            cadmpeg_ir::geometry::CurveGeometry::Solved(circle),
             None,
         ));
         let range = ir.geometry.edges[0]
