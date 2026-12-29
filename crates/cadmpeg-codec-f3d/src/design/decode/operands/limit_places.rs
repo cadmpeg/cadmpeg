@@ -61,9 +61,18 @@ pub(crate) struct LimitPlace {
 pub(crate) struct LimitPlaces {
     pub(crate) own: LimitPlace,
     pub(crate) target: LimitPlace,
+    /// Whether an end cap of the Extrude agrees with a face of the other
+    /// component that the member names.
+    pub(crate) confirmed: bool,
 }
 
 impl LimitPlaces {
+    /// Whether no face that a rule selects in the history of the Extrude, at
+    /// its place in the component of the Extrude, is the selected one.
+    pub(crate) fn elsewhere(&self) -> bool {
+        self.confirmed || self.same_component()
+    }
+
     pub(crate) fn same_component(&self) -> bool {
         same(&self.own.context, &self.target.context)
     }
@@ -245,7 +254,7 @@ impl<'a> Reader<'a> {
                     .recipe_profiles
                     .insert(group.id.clone(), found.clone());
             }
-            let LimitPlaces { own, target } = found;
+            let LimitPlaces { own, target, .. } = found;
             places.profiles.push((
                 group.id.clone(),
                 DesignProfilePlaces {
@@ -270,6 +279,7 @@ impl<'a> Reader<'a> {
         Some(LimitPlaces {
             own: self.place(scope, own.value)?,
             target: self.place(scope, target.value)?,
+            confirmed: false,
         })
     }
 
