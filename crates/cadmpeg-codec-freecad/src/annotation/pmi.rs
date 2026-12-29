@@ -5,20 +5,17 @@
 //! measures, and the presentation that depicts it. Every other object is one
 //! presentation.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU32;
-use std::ops::ControlFlow;
 
 use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{DeviationPair, Tolerance};
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition};
 use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::display::LineDirections;
@@ -30,14 +27,14 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteVector;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{AnnotationBuilder, Annotations, CadIr};
 
 use super::hosts::{Frame, Host, Hosts, On};
 use super::{dimension_type, number_format, optional_scalar_property, texts, DimensionType};
-use crate::drawing_roles::{LinkTargets, Role};
+use crate::drawing_roles::{Frames, LinkTargets, Role};
 use crate::facts::{
     bool_property, codec_name, link_targets, link_text, optional_vector_property, Facts,
 };
@@ -197,78 +194,6 @@ fn pixel_leaders(gui: &crate::gui::Graph) -> HashSet<&str> {
         .filter(|provider| pixels.contains(provider.id.as_str()))
         .filter_map(|provider| provider.object.as_ref().map(NonBlankString::as_str))
         .collect()
-}
-
-struct Frames<'a> {
-    drawings: HashMap<&'a DrawingId, &'a Drawing>,
-    listed: HashMap<&'a DrawingId, (&'a DrawingId, Option<Angle>)>,
-    sheet_scales: HashMap<&'a DrawingId, Option<PositiveReal>>,
-}
-
-impl<'a> Frames<'a> {
-    fn new(drawings: &'a [Drawing]) -> Self {
-        let mut listed = HashMap::new();
-        for drawing in drawings {
-            let items = match &drawing.definition {
-                DrawingDefinition::Sheet(sheet) => &sheet.items,
-                DrawingDefinition::ProjectionGroup(group) => &group.items,
-                DrawingDefinition::Clip(clip) => &clip.items,
-                _ => continue,
-            };
-            for item in items {
-                listed
-                    .entry(&item.drawing)
-                    .or_insert((&drawing.id, item.rotation));
-            }
-        }
-        let by_id = drawings
-            .iter()
-            .map(|drawing| (&drawing.id, drawing))
-            .collect::<HashMap<_, _>>();
-        let mut sheet_scales = HashMap::new();
-        for drawing in drawings {
-            follow(&drawing.id, &mut sheet_scales, |id| {
-                let Some((lister, _)) = listed.get(id) else {
-                    return ControlFlow::Break(None);
-                };
-                match by_id.get(lister).map(|drawing| &drawing.definition) {
-                    Some(DrawingDefinition::Sheet(sheet)) => ControlFlow::Break(sheet.scale),
-                    _ => ControlFlow::Continue(*lister),
-                }
-            });
-        }
-        Self {
-            drawings: by_id,
-            listed,
-            sheet_scales,
-        }
-    }
-
-    fn scale(&self, id: &DrawingId) -> Option<PositiveReal> {
-        let DrawingDefinition::View(view) = &self.drawings.get(id)?.definition else {
-            return None;
-        };
-        let group = self.listed.get(id).and_then(|(lister, _)| {
-            match &self.drawings.get(lister)?.definition {
-                DrawingDefinition::ProjectionGroup(group) => Some(group),
-                _ => None,
-            }
-        });
-        view.scale_in_force(group, self.sheet_scales.get(id).copied().flatten())
-    }
-
-    fn is_upright(&self, id: &DrawingId) -> bool {
-        self.listed
-            .get(id)
-            .is_some_and(|(_, rotation)| rotation.is_none_or(|angle| angle.get() == 0.0))
-    }
-
-    fn rotation(&self, id: &DrawingId) -> Option<f64> {
-        self.listed
-            .get(id)
-            .and_then(|(_, rotation)| *rotation)
-            .map(Angle::get)
-    }
 }
 
 struct Reader<'a, 'ctx> {
@@ -839,10 +764,9 @@ impl Reader<'_, '_> {
             DimensionType::Area => PmiDimensionKind::Area {
                 holes_excluded: self.facts.flag("UseActualArea"),
             },
-            DimensionType::Other(value) => PmiDimensionKind::Native(NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: value.clone(),
-            }),
+            DimensionType::Other(value) => {
+                PmiDimensionKind::Native(crate::facts::native_name_from(value.clone()))
+            }
         }
     }
 
@@ -1020,10 +944,9 @@ impl Reader<'_, '_> {
                 }
                 targets.extend(elements.into_iter().map(|name| PmiTarget::ViewElement {
                     view: view.clone(),
-                    element: Some(ViewElementRef::Native(NativeName {
-                        codec: cadmpeg_ir::codec_id!("fcstd"),
-                        value: NativeNameValue::Text(name),
-                    })),
+                    element: Some(ViewElementRef::Native(crate::facts::native_name_from(
+                        cadmpeg_ir::design::names::NativeNameValue::Text(name),
+                    ))),
                 }));
             }
         }

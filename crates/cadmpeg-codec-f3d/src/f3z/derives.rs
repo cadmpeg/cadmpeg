@@ -11,7 +11,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::selection::SetSelection;
+use cadmpeg_ir::design::selection::{PickContext, Picks, SetSelection};
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
@@ -96,6 +96,38 @@ fn read_document(
     readable(read)
 }
 
+fn unique_path<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let mut paths = paths.into_iter();
+    let path = paths.next()?;
+    paths.all(|other| other == path).then_some(path)
+}
+
+fn linked_definitions(features: &[Feature]) -> BTreeSet<ProductDefinitionId> {
+    let mut linked = BTreeSet::new();
+    for feature in features {
+        let FeatureOperation::Stored {
+            origin: StoredOrigin::Linked(link),
+            ..
+        } = &feature.definition.operation
+        else {
+            continue;
+        };
+        linked.extend(link.document.iter().map(|named| named.definition.clone()));
+        if let Some(Picks::Named(picks)) = link.source.as_ref().map(|source| &source.picks) {
+            linked.extend(
+                picks
+                    .as_slice()
+                    .iter()
+                    .filter_map(|pick| match &pick.context {
+                        Some(PickContext::Definition(named)) => Some(named.definition.clone()),
+                        _ => None,
+                    }),
+            );
+        }
+    }
+    linked
+}
+
 fn locate(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
@@ -103,6 +135,7 @@ fn locate(
     candidates: &[String],
     guid: &str,
 ) -> Result<Option<String>, CodecError> {
+    let mut matching = Vec::new();
     for path in candidates {
         if !cache.contains_key(path) {
             let document = read_document(ctx, session, path)?;
@@ -114,10 +147,10 @@ fn locate(
             .and_then(|document| document.asset_guid.as_deref())
             .is_some_and(|asset| asset.eq_ignore_ascii_case(guid));
         if matches {
-            return Ok(Some(path.clone()));
+            matching.push(path.as_str());
         }
     }
-    Ok(None)
+    Ok(unique_path(matching).map(str::to_owned))
 }
 
 pub(super) fn resolve(
@@ -212,42 +245,42 @@ fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<
     found
 }
 
-fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetSelection) -> bool {
+fn is_derive_timeline_item(feature: &Feature, record_index: u32) -> bool {
     let suffix = format!(":{record_index}");
-    for feature in features {
-        if !feature.id.as_str().ends_with(&suffix) {
-            continue;
-        }
-        let FeatureOperation::Native {
-            kind,
-            native_options,
-            source_settings,
-            ..
-        } = &feature.definition.operation
-        else {
-            continue;
-        };
-        if !kind
-            .as_str()
-            .strip_prefix("f3d:")
-            .is_some_and(|name| name.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE))
-        {
-            continue;
-        }
-        feature.definition.operation = FeatureOperation::Stored {
-            bodies: None,
-            tessellations: Vec::new(),
-            origin: derived_origin(
-                LinkSource::Elements(source.clone()),
-                Some(true),
-                feature.native_ref.clone(),
-            ),
-            native_options: native_options.clone(),
-            source_settings: source_settings.clone(),
-        };
-        return true;
+    feature.id.as_str().ends_with(&suffix)
+        && matches!(
+            &feature.definition.operation,
+            FeatureOperation::Native { kind, .. }
+                if kind.as_str().strip_prefix("f3d:").is_some_and(|name| {
+                    name.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
+                })
+        )
+}
+
+fn link_timeline_item(feature: &mut Feature, record_index: u32, source: &SetSelection) -> bool {
+    if !is_derive_timeline_item(feature, record_index) {
+        return false;
     }
-    false
+    let FeatureOperation::Native {
+        native_options,
+        source_settings,
+        ..
+    } = &feature.definition.operation
+    else {
+        return false;
+    };
+    feature.definition.operation = FeatureOperation::Stored {
+        bodies: None,
+        tessellations: Vec::new(),
+        origin: derived_origin(
+            LinkSource::Elements(source.clone()),
+            Some(true),
+            feature.native_ref.clone(),
+        ),
+        native_options: native_options.clone(),
+        source_settings: source_settings.clone(),
+    };
+    true
 }
 
 fn link_features(
@@ -284,21 +317,12 @@ fn link_features(
 }
 
 fn timeline_item(features: &[Feature], member: Option<&str>, record_index: u32) -> Option<usize> {
-    let suffix = format!(":{record_index}");
     features.iter().position(|feature| {
         let own = feature
             .native_ref
             .as_ref()
             .and_then(|native| cadmpeg_f3d_native::ids::member_key(native.as_str()));
-        own == member
-            && feature.id.as_str().ends_with(&suffix)
-            && matches!(
-                &feature.definition.operation,
-                FeatureOperation::Native { kind, .. }
-                    if kind.as_str().strip_prefix("f3d:").is_some_and(|name| {
-                        name.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
-                    })
-            )
+        own == member && is_derive_timeline_item(feature, record_index)
     })
 }
 
@@ -335,10 +359,21 @@ pub(super) fn apply(
     followed: &Followed,
     losses: &mut Vec<LossNote>,
     notes: &mut Vec<String>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<ProductDefinitionId>, CodecError> {
     if followed.documents.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
+    let held: BTreeSet<_> = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|definition| definition.id.clone())
+        .collect();
+    let merged_defs: BTreeSet<_> = followed
+        .merged
+        .values()
+        .map(|(definition, _)| definition.clone())
+        .collect();
     let mut definitions = BTreeMap::new();
     for (path, document) in &followed.identities {
         if let Some((definition, _)) = followed.merged.get(path) {
@@ -430,11 +465,7 @@ pub(super) fn apply(
             if linked.is_empty() {
                 let item = item.and_then(|at| ir.design.features.get_mut(at));
                 if let (Some(selection), Some(item)) = (selection.as_ref(), item) {
-                    if link_timeline_item(
-                        std::slice::from_mut(item),
-                        derive.record_index,
-                        selection,
-                    ) {
+                    if link_timeline_item(item, derive.record_index, selection) {
                         linked.push(format!(
                             "timeline item of derive record {}",
                             derive.record_index
@@ -449,37 +480,27 @@ pub(super) fn apply(
                 }
             }
             for native_ref in &linked {
-                let Some(feature) = ir.design.features.iter().find(|feature| {
-                    feature.native_ref.as_ref().map(Identity::as_str) == Some(native_ref.as_str())
-                }) else {
+                let Some(feature_id) = ir
+                    .design
+                    .features
+                    .iter()
+                    .find(|feature| {
+                        feature.native_ref.as_ref().map(Identity::as_str)
+                            == Some(native_ref.as_str())
+                    })
+                    .map(|feature| feature.id.clone())
+                else {
                     continue;
                 };
-                let prefix = format!("feature {}:", feature.id);
-                *losses = losses
-                    .drain(..)
-                    .filter_map(|loss| {
-                        if loss.code != F3dLossCode::FeatureDesignOperandOmitted.kind()
-                            || !loss.message.starts_with(&prefix)
-                        {
-                            return Some(loss);
+                crate::design_v11::rewrite_omitted_operands(losses, &feature_id, |operand| {
+                    match operand {
+                        "the source of the derived bodies" => None,
+                        "the source and the frame of the derived bodies" => {
+                            Some("the frame of the derived bodies")
                         }
-                        if loss.message.ends_with("the source of the derived bodies.") {
-                            return None;
-                        }
-                        if loss
-                            .message
-                            .contains("the source and the frame of the derived bodies")
-                        {
-                            return Some(F3dLossCode::FeatureDesignOperandOmitted.note(
-                                loss.message.replace(
-                                    "the source and the frame of the derived bodies",
-                                    "the frame of the derived bodies",
-                                ),
-                            ));
-                        }
-                        Some(loss)
-                    })
-                    .collect();
+                        other => Some(other),
+                    }
+                });
             }
             let others = other_elements(derive);
             if others > 0 && !linked.is_empty() {
@@ -511,7 +532,13 @@ pub(super) fn apply(
             ));
         }
     }
-    Ok(())
+    let linked = linked_definitions(&ir.design.features);
+    ir.model.product_definitions.retain(|definition| {
+        held.contains(&definition.id)
+            || merged_defs.contains(&definition.id)
+            || linked.contains(&definition.id)
+    });
+    Ok(linked)
 }
 
 #[cfg(test)]

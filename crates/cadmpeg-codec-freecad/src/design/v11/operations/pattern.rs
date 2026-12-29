@@ -13,7 +13,6 @@ use cadmpeg_ir::design::ops::shared::{
     MirrorLayout, PatternLayout, PatternRun, RunSides, ScaleLayout, Spacing,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::OrderedSelection;
 
 use crate::design::operand::ReadSelection;
@@ -23,9 +22,9 @@ use crate::design::pattern::{
 };
 
 use super::{
-    along_line, kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput,
-    DesignParameter, Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode,
-    InputReference, Length, LossNote, Members, PickTarget, Picks, Selection, Stating,
+    along_line, kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput, Dimension,
+    FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode, InputReference, Length, LossNote,
+    Members, PickTarget, Picks, Selection, Stating,
 };
 
 pub(super) fn state(
@@ -238,14 +237,12 @@ impl Layout<'_, '_> {
     }
 
     fn linear(&mut self, first: &ReadLinear, second: Option<&ReadLinear>) -> Option<LinearLayout> {
-        Some(LinearLayout {
-            second: match second {
-                Some(second) => Some(self.linear_run(second, "2")?),
-                None => None,
-            },
-            seed_only: second.map(|_| Dimension::Literal(false)),
-            ..LinearLayout::new(self.linear_run(first, "")?)
-        })
+        let first = self.linear_run(first, "")?;
+        let second = match second {
+            Some(second) => Some(self.linear_run(second, "2")?),
+            None => None,
+        };
+        Some(super::linear_layout(first, second))
     }
 
     fn linear_run(&mut self, read: &ReadLinear, suffix: &str) -> Option<LinearRun> {
@@ -267,7 +264,10 @@ impl Layout<'_, '_> {
             read.count_name,
             read.offset_name,
             ("Length", suffix),
-            Length::new,
+            |millimetres| {
+                let length = Length::new(millimetres)?;
+                Some((length, length.get()))
+            },
         )?;
         Some(LinearRun {
             direction,
@@ -276,14 +276,16 @@ impl Layout<'_, '_> {
     }
 
     fn polar(&mut self, read: &ReadPolar) -> Option<CircularLayout> {
-        let angle = |degrees: f64| Angle::new(degrees.to_radians());
         let spacing = self.spacing(
             read.spacing.as_ref(),
             read.count,
             read.count_name,
             Some("Offset"),
             ("Angle", ""),
-            angle,
+            |degrees| {
+                let angle = Angle::new(degrees.to_radians())?;
+                Some((angle, angle.get()))
+            },
         )?;
         let mut axis = Construction::<kinds::Axis>::new(
             self.reference(&read.reference, Relation::Coincident),
@@ -310,16 +312,16 @@ impl Layout<'_, '_> {
         count_name: Option<&'static str>,
         offset_name: Option<&'static str>,
         (extent, suffix): (&str, &str),
-        value: impl Fn(f64) -> Option<Q>,
+        value: impl Fn(f64) -> Option<(Q, f64)>,
     ) -> Option<Spacing<Q>> {
         let stated = |layout: &Self| {
             let name = count_name.map_or_else(|| format!("Occurrences{suffix}"), str::to_owned);
             Some(layout.dimension(&name, count, f64::from(count)))
         };
         let gap = |layout: &Self, stored: f64| {
-            let val = value(stored)?;
+            let (val, number) = value(stored)?;
             Some(match offset_name {
-                Some(name) => layout.held(name, val),
+                Some(name) => layout.dimension(name, val, number),
                 None => Dimension::Literal(val),
             })
         };
@@ -334,10 +336,13 @@ impl Layout<'_, '_> {
             Some(ReadSpacing::Fit) => Spacing::Fit {
                 count: stated(self),
             },
-            Some(ReadSpacing::Extent(stored)) => Spacing::Span {
-                count: stated(self),
-                span: Some(self.held(&format!("{extent}{suffix}"), value(stored.get())?)),
-            },
+            Some(ReadSpacing::Extent(stored)) => {
+                let (converted, number) = value(stored.get())?;
+                Spacing::Span {
+                    count: stated(self),
+                    span: Some(self.dimension(&format!("{extent}{suffix}"), converted, number)),
+                }
+            }
             Some(ReadSpacing::Gaps(gaps)) if gaps.is_even() => Spacing::Pitch {
                 count: stated(self),
                 pitch: Some(gap(self, gaps.offset.get())?),
@@ -354,7 +359,7 @@ impl Layout<'_, '_> {
                     (0..usize::try_from(count).ok()?.checked_sub(1)?)
                         .map(|index| {
                             Some(Some(match gaps.stored(index) {
-                                Some(stored) => Dimension::Literal(value(stored.get())?),
+                                Some(stored) => Dimension::Literal(value(stored.get())?.0),
                                 None => offset.clone(),
                             }))
                         })
@@ -375,23 +380,6 @@ impl Layout<'_, '_> {
             None => CodecName::new(&codec, name),
             Some(member) => CodecName::new(&codec, &format!("{}.{name}", member.name)),
         }
-    }
-
-    fn parameter(&self, name: &str) -> Option<&DesignParameter> {
-        self.stating
-            .context
-            .parameters
-            .get(&(self.holder(), name))?
-            .first()
-            .copied()
-            .filter(|parameter| matches!(parameter.value, Some(ParameterValue::Number(_))))
-    }
-
-    fn held<Q>(&self, name: &str, value: Q) -> Dimension<Q> {
-        self.parameter(name)
-            .map_or(Dimension::Literal(value), |parameter| {
-                Dimension::Parameter(parameter.id.clone())
-            })
     }
 
     fn dimension<Q>(&self, name: &str, value: Q, number: f64) -> Dimension<Q> {

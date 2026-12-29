@@ -1141,20 +1141,26 @@ pub(crate) fn helper_record(
     }
     let selector = record_selector(payload, offset)?;
     let open = selector & SELECTOR_OPEN_BIT != 0;
+    let open_kind = if deleted_selector(selector) {
+        Helper::Deleted
+    } else {
+        Helper::Stated
+    };
     if curve_fields(payload, offset).is_some() {
         let listed = shorter_head_record(payload, offset) || lists.record(offset).is_some();
         let open_helper =
             helper_curve_selector(selector) && line_or_arc_record(payload, offset) && listed;
         let construction_helper =
             selector == SELECTOR_CONSTRUCTION_BIT && line_or_arc_record(payload, offset);
-        return (open_helper || construction_helper).then_some(Helper::Stated);
+        let construction = construction_helper.then_some(Helper::Stated);
+        return open_helper.then_some(open_kind).or(construction);
     }
     if open && point_fields(payload, offset).is_some() && shorter_head_record(payload, offset) {
-        return Some(Helper::Stated);
+        return Some(open_kind);
     }
     lists.record(offset)?;
     if open && point_fields(payload, offset).is_some() {
-        return Some(Helper::Stated);
+        return Some(open_kind);
     }
     match point_type(payload, offset)? {
         2 | 19 => Some(Helper::Stated),
@@ -1164,11 +1170,16 @@ pub(crate) fn helper_record(
     }
 }
 
+/// Whether a record of `selector` is that of a deleted entity.
+fn deleted_selector(selector: u16) -> bool {
+    let bits = SELECTOR_OPEN_BIT | SELECTOR_MADE_BIT;
+    selector & bits == bits
+}
+
 /// Whether a line, arc or circle record of `selector` is a helper by bit 0: the
 /// record of a deleted entity, or a record of selector `1` or `9`.
 fn helper_curve_selector(selector: u16) -> bool {
-    let bits = SELECTOR_OPEN_BIT | SELECTOR_MADE_BIT;
-    selector & bits == bits || selector & !SELECTOR_CONSTRUCTION_BIT == SELECTOR_OPEN_BIT
+    deleted_selector(selector) || selector & !SELECTOR_CONSTRUCTION_BIT == SELECTOR_OPEN_BIT
 }
 
 /// Whether the curve record at `offset` is a line or an arc or a full circle:
