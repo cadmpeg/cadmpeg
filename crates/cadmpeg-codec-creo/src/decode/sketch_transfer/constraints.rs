@@ -717,9 +717,9 @@ pub(super) fn section_equation_function_forty_two_midpoint_coordinate_constraint
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
+) -> Vec<(SectionRelation, usize)> {
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
-    Ok(collect_equation_constraints(
+    collect_equation_constraints(
         sketch,
         section_equation_function_forty_two_midpoint_coordinate_rows(
             definition,
@@ -742,16 +742,16 @@ pub(super) fn section_equation_function_forty_two_midpoint_coordinate_constraint
                 equation.offset,
             ))
         },
-    ))
+    )
 }
 
 pub(super) fn section_equation_function_thirty_one_point_coordinate_constraints_resolved(
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
+) -> Vec<(SectionRelation, usize)> {
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
-    Ok(collect_equation_constraints(
+    collect_equation_constraints(
         sketch,
         section_equation_function_thirty_one_point_coordinate_rows(
             definition,
@@ -776,14 +776,14 @@ pub(super) fn section_equation_function_thirty_one_point_coordinate_constraints_
                 equation.offset,
             ))
         },
-    ))
+    )
 }
 
 pub(super) fn section_equation_function_sixteen_angle_difference_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    Ok(collect_equation_constraints(
+) -> Vec<(SectionRelation, usize)> {
+    collect_equation_constraints(
         sketch,
         section_equation_function_sixteen_angle_difference_rows(definition),
         |equation| {
@@ -799,14 +799,14 @@ pub(super) fn section_equation_function_sixteen_angle_difference_constraints(
                 equation.offset,
             ))
         },
-    ))
+    )
 }
 
 pub(super) fn section_equation_function_five_scalar_equality_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    Ok(collect_equation_constraints(
+) -> Vec<(SectionRelation, usize)> {
+    collect_equation_constraints(
         sketch,
         section_equation_function_five_scalar_equality_rows(definition),
         |equation| {
@@ -820,7 +820,7 @@ pub(super) fn section_equation_function_five_scalar_equality_constraints(
                 equation.offset,
             ))
         },
-    ))
+    )
 }
 
 pub(super) fn section_equation_polar_distance_constraints_resolved(
@@ -2118,8 +2118,7 @@ mod tests {
         };
         let sketch = mint::<SketchId>("creo:model:sketch#angle-difference");
         let constraints =
-            section_equation_function_sixteen_angle_difference_constraints(&definition, &sketch)
-                .expect("section_equation_function_sixteen_angle_difference_constraints admitted");
+            section_equation_function_sixteen_angle_difference_constraints(&definition, &sketch);
         assert_eq!(constraints.len(), 1);
         assert_eq!(constraints[0].1, 28);
         assert_eq!(constraints[0].0.active, None);
@@ -2156,8 +2155,7 @@ mod tests {
         };
         let sketch = mint::<SketchId>("creo:model:sketch#scalar-equality");
         let constraints =
-            section_equation_function_five_scalar_equality_constraints(&definition, &sketch)
-                .expect("section_equation_function_five_scalar_equality_constraints admitted");
+            section_equation_function_five_scalar_equality_constraints(&definition, &sketch);
         assert_eq!(constraints.len(), 1);
         assert_eq!(constraints[0].0.active, None);
         assert_eq!(
@@ -2173,7 +2171,6 @@ mod tests {
             crate::feature::definitions::ScalarLane::Value(3.5);
         assert!(
             section_equation_function_five_scalar_equality_constraints(&conflicting, &sketch)
-                .expect("section_equation_function_five_scalar_equality_constraints admitted")
                 .is_empty()
         );
     }

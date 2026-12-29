@@ -201,10 +201,13 @@ pub(in super::super) fn section_skamp_locus(
     }
     if let Some(row) = unique_segment_row(definition, item.entity_id) {
         return match (row, item.sense) {
-            (SegmentRow::ReferenceLine(_), 0)
-            | (SegmentRow::BoundedCurve(_), 0)
-            | (SegmentRow::CenteredLine(_), 0)
-            | (SegmentRow::Circle(_), 0) => Some(SketchLocus::Entity(entity)),
+            (
+                SegmentRow::ReferenceLine(_)
+                | SegmentRow::BoundedCurve(_)
+                | SegmentRow::CenteredLine(_)
+                | SegmentRow::Circle(_),
+                0,
+            ) => Some(SketchLocus::Entity(entity)),
             (SegmentRow::ReferenceLine(segment), 2) if segment.point_ids[0].is_some() => {
                 Some(SketchLocus::Start(entity))
             }
@@ -221,12 +224,15 @@ pub(in super::super) fn section_skamp_locus(
             (SegmentRow::CenteredLine(_) | SegmentRow::Circle(_), 4) => {
                 Some(SketchLocus::Center(entity))
             }
-            (SegmentRow::Ordinary(_), _)
-            | (SegmentRow::ReferenceLine(_), _)
-            | (SegmentRow::BoundedCurve(_), _)
-            | (SegmentRow::Point(_), _)
-            | (SegmentRow::CenteredLine(_), _)
-            | (SegmentRow::Circle(_), _) => None,
+            (
+                SegmentRow::Ordinary(_)
+                | SegmentRow::ReferenceLine(_)
+                | SegmentRow::BoundedCurve(_)
+                | SegmentRow::Point(_)
+                | SegmentRow::CenteredLine(_)
+                | SegmentRow::Circle(_),
+                _,
+            ) => None,
             (SegmentRow::Conic(_) | SegmentRow::Opaque(_), _) => {
                 return section_incidence_curve_locus(definition, entity, item);
             }

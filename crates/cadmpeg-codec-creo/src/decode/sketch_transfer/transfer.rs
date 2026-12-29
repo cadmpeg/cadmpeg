@@ -789,20 +789,20 @@ pub(in super::super) fn transfer_sketches(
                 variable_points,
                 definition,
                 &sketch_id,
-            )?,
+            ),
         )
         .chain(
             section_equation_function_forty_two_midpoint_coordinate_constraints_resolved(
                 variable_points,
                 definition,
                 &sketch_id,
-            )?,
+            ),
         )
         .chain(section_equation_function_five_scalar_equality_constraints(
             definition, &sketch_id,
-        )?)
+        ))
         .chain(
-            section_equation_function_sixteen_angle_difference_constraints(definition, &sketch_id)?,
+            section_equation_function_sixteen_angle_difference_constraints(definition, &sketch_id),
         )
         .chain(section_equation_radius_dimension_constraints(
             definition, &sketch_id,

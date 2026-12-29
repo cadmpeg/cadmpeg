@@ -362,8 +362,9 @@ pub(super) fn transfer_section_entities(
             Some(family),
         )
     };
+    use crate::feature::segment_rows::SegmentRows;
     let rows = definition.segments.iter().map(|table| &table.rows);
-    for segment in rows.clone().flat_map(|rows| rows.circles()) {
+    for segment in rows.clone().flat_map(SegmentRows::circles) {
         let geometry = copied_or_native_geometry(circle_geometries, segment.offset, "circle")?;
         let (note, exactness) = solved_or_native(
             matches!(geometry, SectionGeometry::Circle { .. }),
@@ -384,7 +385,7 @@ pub(super) fn transfer_section_entities(
             Vec::new(),
         )?;
     }
-    for segment in rows.clone().flat_map(|rows| rows.points()) {
+    for segment in rows.clone().flat_map(SegmentRows::points) {
         let geometry = copied_or_native_geometry(point_geometries, segment.offset, "point")?;
         let (note, exactness) = solved_or_native(
             matches!(geometry, SectionGeometry::Point { .. }),
@@ -405,7 +406,7 @@ pub(super) fn transfer_section_entities(
             admitted_endpoint_refs(sketch_id, [segment.point_id]),
         )?;
     }
-    for segment in rows.clone().flat_map(|rows| rows.centered_lines()) {
+    for segment in rows.clone().flat_map(SegmentRows::centered_lines) {
         let geometry = copied_or_native_geometry(centered_line_geometries, segment.offset, "line")?;
         let (note, exactness) = solved_or_native(
             matches!(geometry, SectionGeometry::Line { .. }),
@@ -426,7 +427,7 @@ pub(super) fn transfer_section_entities(
             admitted_endpoint_refs(sketch_id, [0, 1]),
         )?;
     }
-    for segment in rows.clone().flat_map(|rows| rows.reference_lines()) {
+    for segment in rows.clone().flat_map(SegmentRows::reference_lines) {
         let geometry =
             copied_or_native_geometry(reference_line_geometries, segment.offset, "reference_line")?;
         let (note, exactness) = solved_or_native(
@@ -448,7 +449,7 @@ pub(super) fn transfer_section_entities(
             admitted_endpoint_refs(sketch_id, segment.point_ids.into_iter().flatten()),
         )?;
     }
-    for segment in rows.clone().flat_map(|rows| rows.bounded_curves()) {
+    for segment in rows.clone().flat_map(SegmentRows::bounded_curves) {
         emit_segment_row(
             ctx,
             annotations,
@@ -463,7 +464,7 @@ pub(super) fn transfer_section_entities(
             admitted_endpoint_refs(sketch_id, segment.point_ids),
         )?;
     }
-    for segment in rows.clone().flat_map(|rows| rows.conics()) {
+    for segment in rows.clone().flat_map(SegmentRows::conics) {
         emit_segment_row(
             ctx,
             annotations,
@@ -478,7 +479,7 @@ pub(super) fn transfer_section_entities(
             Vec::new(),
         )?;
     }
-    for segment in rows.flat_map(|rows| rows.opaque()) {
+    for segment in rows.flat_map(SegmentRows::opaque) {
         let unique = unique_segment_ids.contains(&segment.external_id);
         let owned_conic = complete_segment_table
             && unique

@@ -910,9 +910,9 @@ impl SourceUnitCarriers {
             return Some(geometry);
         }
         let mut cache = self.fallback_curve_indices.borrow_mut();
-        if !cache
+        if cache
             .as_ref()
-            .is_some_and(|(len, _)| *len == ir.geometry.curves.len())
+            .is_none_or(|(len, _)| *len != ir.geometry.curves.len())
         {
             let index = ir
                 .geometry
