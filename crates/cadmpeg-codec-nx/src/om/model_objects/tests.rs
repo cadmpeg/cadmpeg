@@ -1042,14 +1042,14 @@ fn expression_object_bytes_do_not_overlap_next_object() {
 }
 
 #[test]
-fn fixed_object_table_handles_repeated_zero_words_before_monotone_run() {
+fn fixed_object_table_handles_boundary_crossing_monotone_run() {
     let mut sec = vec![0u8; 32];
-    for i in 0..256u32 {
-        sec.extend_from_slice(&0u32.to_le_bytes());
-        sec.extend_from_slice(&(i + 1).to_le_bytes());
+    sec.extend_from_slice(&0u32.to_le_bytes());
+    for v in [1u32, 1, 0x100, 0x100] {
+        sec.extend_from_slice(&v.to_le_bytes());
     }
-    for i in 0..256u32 {
-        sec.extend_from_slice(&(300 + i).to_le_bytes());
+    for _ in 0..20_000 {
+        sec.extend_from_slice(&0x10000u32.to_le_bytes());
     }
     sec.extend_from_slice(&999_999u32.to_le_bytes());
     assert!(ModelObjectTable::parse(OmSectionSpan {
