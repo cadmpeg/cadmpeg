@@ -4117,6 +4117,13 @@ the outward normals. Each offset charges `feature.construction-offset-assumed`,
 which names the assumed direction and the output closure, and also face
 membership when the face selection is incomplete.
 
+A construction body record (§12.3) names its creator. When the creator is an
+active offset and no feature is rolled back, the decoder states the body in the
+`result_body` option of the offset. A body without a stored shape keeps its
+native identifier only. When a record states no creator identifier, the decoder
+assumes that an offset in its feature list made the body, and charges
+`feature.construction-offset-assumed`.
+
 A construction object with the counted ASCII function name
 `JMExtrudedSurfaceAssocFunc` stores an extruded surface. These slots hold
 object identifiers of the surface:
