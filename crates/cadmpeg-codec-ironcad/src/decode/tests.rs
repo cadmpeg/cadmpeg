@@ -625,7 +625,7 @@ fn acis_header_tolerances_and_unreadable_metadata_are_transferred() {
         assert_eq!(count(&decoded.body.losses, code), 0);
     }
 
-    let mut damaged = body;
+    let mut damaged = body.clone();
     damaged[first_string_at] = 0xff;
     damaged[resabs_at..resabs_at + 8].copy_from_slice(&(-1.0_f64).to_le_bytes());
     let payload = part(&damaged, &damaged);
