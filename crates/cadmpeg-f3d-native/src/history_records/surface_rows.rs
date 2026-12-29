@@ -37,7 +37,7 @@ impl Carrier<'_> {
                     UnitVector3::normalized(right.axis)?,
                     sine,
                 )?;
-                if sense != Sense::Forward || !close(right.half_angle - left.half_angle) {
+                if sense != Sense::Forward || (right.half_angle - left.half_angle).abs() > sine {
                     return None;
                 }
                 (sense, right.apex.vector_from(left.apex).norm())

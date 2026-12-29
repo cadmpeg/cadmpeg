@@ -4,6 +4,7 @@
 use crate::bytes::{local_reference_len, local_reference_target, reference_run, take_reference};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Deserializer, Serialize};
 pub(super) const IDENTITY_MATRIX: [[f64; 4]; 4] = [
@@ -279,17 +280,6 @@ impl<T, O> ReferenceRun<T, O> {
                 .collect(),
         ))
     }
-
-    #[cfg(test)]
-    pub(super) fn into_wire(self) -> (Vec<T>, Vec<O>) {
-        match self.0 {
-            ReferenceRunData::Unlocated(values) => (values, Vec::new()),
-            ReferenceRunData::Located(values) => values
-                .into_iter()
-                .map(|row| (row.value, row.offset))
-                .unzip(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,11 +292,6 @@ impl<T> NonEmptyVec<T> {
 
     pub(super) fn as_slice(&self) -> &[T] {
         &self.0
-    }
-
-    #[cfg(test)]
-    pub(super) fn into_vec(self) -> Vec<T> {
-        self.0
     }
 }
 
@@ -393,15 +378,6 @@ impl<T: Copy> MaybeRecordedValue<T> {
     }
 }
 
-#[cfg(test)]
-#[allow(clippy::ref_option)]
-pub(super) fn serialize_absent_u64_offset<S: serde::Serializer>(
-    value: &Option<u64>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_u64(value.unwrap_or(0))
-}
-
 pub(super) fn deserialize_absent_u64_offset<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<u64>, D::Error> {
@@ -420,6 +396,9 @@ pub fn is_chainable(rows: &[[f64; 4]; 4]) -> bool {
         .all(|row| row[3].abs() <= LARGEST_CHAINED_TRANSLATION)
 }
 
+/// The largest deviation of a stored placement from a rigid one.
+pub(super) const EPS_PLACEMENT_RIGID: f64 = 1.0e-8;
+
 /// A finite, invertible row-major affine placement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
@@ -437,6 +416,15 @@ impl DesignAffineTransform {
             .filter(|map| map.orientation().is_some())
             .map(|map| (Self(rows), map))
             .ok_or_else(|| "transform must be finite, affine and invertible".into())
+    }
+
+    /// The placement with another translation.
+    pub(super) fn with_translation(self, translation: [FiniteReal; 3]) -> Self {
+        let mut rows = self.0;
+        for (row, value) in rows.iter_mut().zip(translation) {
+            row[3] = value.get();
+        }
+        Self(rows)
     }
 
     pub(super) fn try_from_checked(

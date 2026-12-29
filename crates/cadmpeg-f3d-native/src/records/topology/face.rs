@@ -125,65 +125,7 @@ pub struct DesignFaceOperand {
 
 impl Serialize for DesignFaceOperand {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct BorrowedWire<'a> {
-            id: &'a str,
-            scope_record_index: u32,
-            scope_reference_ordinal: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            group_record_index: Option<u32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            group_member_ordinal: Option<u32>,
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            paired_byte_offset: u64,
-            paired_class_tag: &'a str,
-            recipe_record_index: u32,
-            recipe_record_byte_offset: u64,
-            recipe_id: &'a str,
-            recipe_prefix_offset: u64,
-            recipe_prefix_bytes: NativeBytes<&'a [u8]>,
-            recipe_references: &'a Vec<DesignRecipeReference>,
-            recipe_kind: ConstructionRecipeKind,
-            recipe_program_offset: u64,
-            recipe_program: &'a Vec<i32>,
-            recipe_node_offsets: SliceColumn<'a, DesignFaceRecipeNode, u64>,
-            recipe_nodes: &'a Vec<DesignFaceRecipeNode>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            unreferenced_candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            alternate_selector_candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            past_candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            preceding_candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            changed_candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            historical_support_contexts: &'a Vec<DesignHistoricalFaceSupportContext>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            first_reference_support_contexts: &'a Vec<DesignHistoricalFaceSupportContext>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            tangent_boundary_edge_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            undetermined_continuity_edge_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            resolved_face_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolved_active_face: Option<&'a FaceId>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            placement_face: Option<DesignPlacementFace>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            recipe_face_bindings: Option<&'a Vec<i64>>,
-            next_record_index: u32,
-            next_byte_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            registered_recipe_frame: Option<RegisteredFaceRecipeFrame>,
-        }
-        BorrowedWire {
+        DesignFaceOperandWireRef {
             id: &self.id,
             scope_record_index: self.scope_record_index,
             scope_reference_ordinal: self.scope_reference_ordinal,
@@ -411,134 +353,115 @@ pub struct DesignFaceOperandDraft {
     pub next_byte_offset: u64,
 }
 
-/// Face-selection operand owned by a parameter scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignFaceOperandWire {
-    /// Globally unique deterministic identifier for this native operand.
-    id: String,
-    /// Owning parameter-scope record.
-    scope_record_index: u32,
-    /// Zero-based position in the scope's ordered reference table.
-    scope_reference_ordinal: u32,
-    /// Owning construction-operand group, absent for a direct scope operand.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_group_record_index"
-    )]
-    group_record_index: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_group_member_ordinal"
-    )]
-    group_member_ordinal: Option<u32>,
-    /// Primary indexed-record identity named by a face operand group.
-    record_index: u32,
-    /// Byte offset of the primary indexed-record header.
-    byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
-    class_tag: String,
-    /// Byte offset of the same-index paired header.
-    paired_byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII paired class tag.
-    paired_class_tag: String,
-    /// Indexed record containing the face regeneration recipe.
-    recipe_record_index: u32,
-    /// Byte offset of the recipe record's indexed header.
-    recipe_record_byte_offset: u64,
-    /// Native construction-recipe arena id.
-    recipe_id: String,
-    /// Byte offset of the recipe-specific prefix after the indexed header.
-    recipe_prefix_offset: u64,
-    /// Complete recipe-specific prefix before the length-prefixed family name.
-    recipe_prefix_bytes: NativeBytes<Vec<u8>>,
-    /// Persistent Design selector/reference entries decoded from the prefix.
-    recipe_references: Vec<DesignRecipeReference>,
-    /// Exact face-recipe family.
-    recipe_kind: ConstructionRecipeKind,
-    /// Byte offset of the first i32 after the framed recipe-family name.
-    recipe_program_offset: u64,
-    /// Complete post-name i32 program ending at the next indexed record.
-    recipe_program: Vec<i32>,
-    /// Byte offsets of the `[-1, -1, 2]` node openers declared by the program.
-    recipe_node_offsets: Vec<u64>,
-    /// Ordered nodes partitioning the program after its three-word header.
-    recipe_nodes: Vec<DesignFaceRecipeNode>,
-    /// Active solved faces carrying the recipe's persistent Design reference.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    candidate_faces: Vec<FaceId>,
-    /// Candidate faces not explicitly named as topology context by a prefix
-    /// selector carrying the recipe's own Design reference.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    unreferenced_candidate_faces: Vec<FaceId>,
-    /// Faces named by a prefix operand carrying the recipe's own token and
-    /// Design reference under a different native selector.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    alternate_selector_candidate_faces: Vec<FaceId>,
-    /// Further faces of bodies outside the current model that the recipe of a
-    /// Work Plane or Work Axis without a bound history names.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    past_candidate_faces: Vec<FaceId>,
-    /// Candidate faces present in the ASM topology immediately preceding the
-    /// owning feature.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    preceding_candidate_faces: Vec<FaceId>,
-    /// Preceding candidate faces deleted or updated by the owning feature's
-    /// exact ASM state transition.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    changed_candidate_faces: Vec<FaceId>,
-    /// Active candidates mapped through an invariant surface carrier to face
-    /// owners in the immediately preceding historical topology.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    historical_support_contexts: Vec<DesignHistoricalFaceSupportContext>,
-    /// Faces of the first recipe reference mapped through an invariant
-    /// surface carrier to face owners in the immediately preceding historical
-    /// topology.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    first_reference_support_contexts: Vec<DesignHistoricalFaceSupportContext>,
-    /// Loop edges of the support-context boundaries of a Chamfer bounded-face
-    /// operand whose two adjacent faces meet with tangent continuity.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    tangent_boundary_edge_slots: Vec<i64>,
-    /// Loop edges of the support-context boundaries of a Chamfer bounded-face
-    /// operand whose continuity the preceding topology does not determine.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    undetermined_continuity_edge_slots: Vec<i64>,
-    /// Ordered stable historical face slots proven by the preceding topology
-    /// or exact feature transition.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    resolved_face_slots: Vec<i64>,
-    /// Current active-BREP face identity proven by a legacy Extrude recipe
-    /// when no preceding historical slot exists.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolved_active_face"
-    )]
-    resolved_active_face: Option<FaceId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_placement_face"
-    )]
-    placement_face: Option<DesignPlacementFace>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_recipe_face_bindings"
-    )]
-    recipe_face_bindings: Option<Vec<i64>>,
-    /// Identity of the indexed record following the operand frame.
-    next_record_index: u32,
-    /// Byte offset of the indexed record following the operand frame.
-    next_byte_offset: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_registered_recipe_frame"
-    )]
-    registered_recipe_frame: Option<RegisteredFaceRecipeFrame>,
+crate::wire_forms::wire_forms! {
+    /// Face-selection operand owned by a parameter scope.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignFaceOperandWire;
+    #[derive(Serialize)]
+    struct DesignFaceOperandWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native operand.
+        id: String => &'a str,
+        /// Owning parameter-scope record.
+        scope_record_index: u32,
+        /// Zero-based position in the scope's ordered reference table.
+        scope_reference_ordinal: u32,
+        /// Owning construction-operand group, absent for a direct scope operand.
+        #[serde(default, deserialize_with = "deserialize_group_record_index", skip_serializing_if = "Option::is_none")]
+        group_record_index: Option<u32>,
+        #[serde(default, deserialize_with = "deserialize_group_member_ordinal", skip_serializing_if = "Option::is_none")]
+        group_member_ordinal: Option<u32>,
+        /// Primary indexed-record identity named by a face operand group.
+        record_index: u32,
+        /// Byte offset of the primary indexed-record header.
+        byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII primary class tag.
+        class_tag: String => &'a str,
+        /// Byte offset of the same-index paired header.
+        paired_byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII paired class tag.
+        paired_class_tag: String => &'a str,
+        /// Indexed record containing the face regeneration recipe.
+        recipe_record_index: u32,
+        /// Byte offset of the recipe record's indexed header.
+        recipe_record_byte_offset: u64,
+        /// Native construction-recipe arena id.
+        recipe_id: String => &'a str,
+        /// Byte offset of the recipe-specific prefix after the indexed header.
+        recipe_prefix_offset: u64,
+        /// Complete recipe-specific prefix before the length-prefixed family name.
+        recipe_prefix_bytes: NativeBytes<Vec<u8>> => NativeBytes<&'a [u8]>,
+        /// Persistent Design selector/reference entries decoded from the prefix.
+        recipe_references: Vec<DesignRecipeReference> => &'a Vec<DesignRecipeReference>,
+        /// Exact face-recipe family.
+        recipe_kind: ConstructionRecipeKind,
+        /// Byte offset of the first i32 after the framed recipe-family name.
+        recipe_program_offset: u64,
+        /// Complete post-name i32 program ending at the next indexed record.
+        recipe_program: Vec<i32> => &'a Vec<i32>,
+        /// Byte offsets of the `[-1, -1, 2]` node openers declared by the program.
+        recipe_node_offsets: Vec<u64> => SliceColumn<'a, DesignFaceRecipeNode, u64>,
+        /// Ordered nodes partitioning the program after its three-word header.
+        recipe_nodes: Vec<DesignFaceRecipeNode> => &'a Vec<DesignFaceRecipeNode>,
+        /// Active solved faces carrying the recipe's persistent Design reference.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        candidate_faces: Vec<FaceId> => &'a Vec<FaceId>,
+        /// Candidate faces not explicitly named as topology context by a prefix
+        /// selector carrying the recipe's own Design reference.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unreferenced_candidate_faces: Vec<FaceId> => &'a Vec<FaceId>,
+        /// Faces named by a prefix operand carrying the recipe's own token and
+        /// Design reference under a different native selector.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        alternate_selector_candidate_faces: Vec<FaceId> => &'a Vec<FaceId>,
+        /// Further faces of bodies outside the current model that the recipe of a
+        /// Work Plane or Work Axis without a bound history names.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        past_candidate_faces: Vec<FaceId> => &'a Vec<FaceId>,
+        /// Candidate faces present in the ASM topology immediately preceding the
+        /// owning feature.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        preceding_candidate_faces: Vec<FaceId> => &'a Vec<FaceId>,
+        /// Preceding candidate faces deleted or updated by the owning feature's
+        /// exact ASM state transition.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changed_candidate_faces: Vec<FaceId> => &'a Vec<FaceId>,
+        /// Active candidates mapped through an invariant surface carrier to face
+        /// owners in the immediately preceding historical topology.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        historical_support_contexts: Vec<DesignHistoricalFaceSupportContext> => &'a Vec<DesignHistoricalFaceSupportContext>,
+        /// Faces of the first recipe reference mapped through an invariant
+        /// surface carrier to face owners in the immediately preceding historical
+        /// topology.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        first_reference_support_contexts: Vec<DesignHistoricalFaceSupportContext> => &'a Vec<DesignHistoricalFaceSupportContext>,
+        /// Loop edges of the support-context boundaries of a Chamfer bounded-face
+        /// operand whose two adjacent faces meet with tangent continuity.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tangent_boundary_edge_slots: Vec<i64> => &'a Vec<i64>,
+        /// Loop edges of the support-context boundaries of a Chamfer bounded-face
+        /// operand whose continuity the preceding topology does not determine.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        undetermined_continuity_edge_slots: Vec<i64> => &'a Vec<i64>,
+        /// Ordered stable historical face slots proven by the preceding topology
+        /// or exact feature transition.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        resolved_face_slots: Vec<i64> => &'a Vec<i64>,
+        /// Current active-BREP face identity proven by a legacy Extrude recipe
+        /// when no preceding historical slot exists.
+        #[serde(default, deserialize_with = "deserialize_resolved_active_face", skip_serializing_if = "Option::is_none")]
+        resolved_active_face: Option<FaceId> => Option<&'a FaceId>,
+        #[serde(default, deserialize_with = "deserialize_placement_face", skip_serializing_if = "Option::is_none")]
+        placement_face: Option<DesignPlacementFace>,
+        #[serde(default, deserialize_with = "deserialize_recipe_face_bindings", skip_serializing_if = "Option::is_none")]
+        recipe_face_bindings: Option<Vec<i64>> => Option<&'a Vec<i64>>,
+        /// Identity of the indexed record following the operand frame.
+        next_record_index: u32,
+        /// Byte offset of the indexed record following the operand frame.
+        next_byte_offset: u64,
+        #[serde(default, deserialize_with = "deserialize_registered_recipe_frame", skip_serializing_if = "Option::is_none")]
+        registered_recipe_frame: Option<RegisteredFaceRecipeFrame>,
+    }
 }
 
 impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
@@ -613,67 +536,6 @@ impl TryFrom<DesignFaceOperandWire> for DesignFaceOperand {
     }
 }
 
-#[cfg(test)]
-impl From<DesignFaceOperand> for DesignFaceOperandWire {
-    fn from(mut operand: DesignFaceOperand) -> Self {
-        let registered_recipe_frame = operand.registered_recipe_frame;
-        let placement_face = operand.placement_face;
-        let recipe_face_bindings = operand.recipe_face_bindings.take();
-        let past_candidate_faces = std::mem::take(&mut operand.past_candidate_faces);
-        let first_reference_support_contexts =
-            std::mem::take(&mut operand.first_reference_support_contexts);
-        let tangent_boundary_edge_slots = std::mem::take(&mut operand.tangent_boundary_edge_slots);
-        let undetermined_continuity_edge_slots =
-            std::mem::take(&mut operand.undetermined_continuity_edge_slots);
-        let operand = operand.into_draft();
-        let recipe_node_offsets = operand
-            .recipe_nodes
-            .iter()
-            .map(|node| node.byte_offset)
-            .collect();
-        Self {
-            id: operand.id,
-            scope_record_index: operand.scope_record_index,
-            scope_reference_ordinal: operand.scope_reference_ordinal,
-            group_record_index: operand.group.map(|group| group.group_record_index),
-            group_member_ordinal: operand.group.map(|group| group.group_member_ordinal),
-            record_index: operand.record_index,
-            byte_offset: operand.byte_offset,
-            class_tag: operand.class_tag.into(),
-            paired_byte_offset: operand.paired_byte_offset,
-            paired_class_tag: operand.paired_class_tag.into(),
-            recipe_record_index: operand.recipe_record_index,
-            recipe_record_byte_offset: operand.recipe_record_byte_offset,
-            recipe_id: operand.recipe_id,
-            recipe_prefix_offset: operand.recipe_prefix_offset,
-            recipe_prefix_bytes: (operand.recipe_prefix_bytes).into(),
-            recipe_references: operand.recipe_references,
-            recipe_kind: operand.recipe_kind,
-            recipe_program_offset: operand.recipe_program_offset,
-            recipe_program: operand.recipe_program,
-            recipe_node_offsets,
-            recipe_nodes: operand.recipe_nodes,
-            candidate_faces: operand.candidate_faces,
-            unreferenced_candidate_faces: operand.unreferenced_candidate_faces,
-            alternate_selector_candidate_faces: operand.alternate_selector_candidate_faces,
-            past_candidate_faces,
-            preceding_candidate_faces: operand.preceding_candidate_faces,
-            changed_candidate_faces: operand.changed_candidate_faces,
-            historical_support_contexts: operand.historical_support_contexts,
-            first_reference_support_contexts,
-            tangent_boundary_edge_slots,
-            undetermined_continuity_edge_slots,
-            resolved_face_slots: operand.resolved_face_slots,
-            resolved_active_face: operand.resolved_active_face,
-            placement_face,
-            recipe_face_bindings,
-            next_record_index: operand.next_record_index,
-            next_byte_offset: operand.next_byte_offset,
-            registered_recipe_frame,
-        }
-    }
-}
-
 impl DesignFaceOperand {
     pub fn is_terminal_face_recipe(&self) -> bool {
         self.recipe_kind == ConstructionRecipeKind::Face
@@ -719,25 +581,7 @@ pub struct DesignFaceSourceGroup {
 
 impl Serialize for DesignFaceSourceGroup {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            scope_record_index: u32,
-            carrier_reference_ordinal: u32,
-            carrier_record_index: u32,
-            carrier_byte_offset: u64,
-            carrier_class_tag: &'a str,
-            carrier_frame_length: u64,
-            paired_record_index: u32,
-            paired_byte_offset: u64,
-            paired_class_tag: &'a str,
-            source_reference_offsets: SliceColumn<'a, Located<DesignFaceSourceMember>, u64>,
-            source_members:
-                SliceColumn<'a, Located<DesignFaceSourceMember>, &'a DesignFaceSourceMember>,
-            #[serde(skip_serializing_if = "<[_]>::is_empty")]
-            source_profiles: &'a [Option<DesignSketchProfileOperand>],
-        }
-        WireRef {
+        DesignFaceSourceGroupWireRef {
             id: &self.id,
             scope_record_index: self.scope_record_index,
             carrier_reference_ordinal: self.carrier_reference_ordinal,
@@ -758,36 +602,41 @@ impl Serialize for DesignFaceSourceGroup {
     }
 }
 
-/// Native source-shape carrier owned by a `Face` parameter scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignFaceSourceGroupWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Owning `Face` parameter-scope record.
-    scope_record_index: u32,
-    /// Zero-based position of the source carrier in the scope reference table.
-    carrier_reference_ordinal: u32,
-    /// Indexed record carrying the ordered source-shape references.
-    carrier_record_index: u32,
-    /// Byte offset of the source carrier's indexed header.
-    carrier_byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
-    carrier_class_tag: String,
-    /// Bytes from the carrier header to its paired carrier header.
-    carrier_frame_length: u64,
-    /// Indexed record paired with the source carrier.
-    paired_record_index: u32,
-    /// Byte offset of the paired carrier's indexed header.
-    paired_byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII paired class tag.
-    paired_class_tag: String,
-    /// Absolute byte offsets of the marked source-reference slots.
-    source_reference_offsets: Vec<u64>,
-    /// Ordered persistent source-shape identities.
-    source_members: Vec<DesignFaceSourceMember>,
-    /// Sketch-profile operand of each source pair, in source-member order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    source_profiles: Vec<Option<DesignSketchProfileOperand>>,
+crate::wire_forms::wire_forms! {
+    /// Native source-shape carrier owned by a `Face` parameter scope.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignFaceSourceGroupWire;
+    #[derive(Serialize)]
+    struct DesignFaceSourceGroupWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Owning `Face` parameter-scope record.
+        scope_record_index: u32,
+        /// Zero-based position of the source carrier in the scope reference table.
+        carrier_reference_ordinal: u32,
+        /// Indexed record carrying the ordered source-shape references.
+        carrier_record_index: u32,
+        /// Byte offset of the source carrier's indexed header.
+        carrier_byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII primary class tag.
+        carrier_class_tag: String => &'a str,
+        /// Bytes from the carrier header to its paired carrier header.
+        carrier_frame_length: u64,
+        /// Indexed record paired with the source carrier.
+        paired_record_index: u32,
+        /// Byte offset of the paired carrier's indexed header.
+        paired_byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII paired class tag.
+        paired_class_tag: String => &'a str,
+        /// Absolute byte offsets of the marked source-reference slots.
+        source_reference_offsets: Vec<u64> => SliceColumn<'a, Located<DesignFaceSourceMember>, u64>,
+        /// Ordered persistent source-shape identities.
+        source_members: Vec<DesignFaceSourceMember> => SliceColumn<'a, Located<DesignFaceSourceMember>, &'a DesignFaceSourceMember>,
+        /// Sketch-profile operand of each source pair, in source-member order.
+        #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+        source_profiles: Vec<Option<DesignSketchProfileOperand>> => &'a [Option<DesignSketchProfileOperand>],
+    }
 }
 
 impl TryFrom<DesignFaceSourceGroupWire> for DesignFaceSourceGroup {
@@ -828,32 +677,6 @@ impl TryFrom<DesignFaceSourceGroupWire> for DesignFaceSourceGroup {
     }
 }
 
-#[cfg(test)]
-impl From<DesignFaceSourceGroup> for DesignFaceSourceGroupWire {
-    fn from(group: DesignFaceSourceGroup) -> Self {
-        let (source_members, source_reference_offsets) = group
-            .source_members
-            .into_iter()
-            .map(|member| (member.value, member.offset))
-            .unzip();
-        Self {
-            source_members,
-            source_reference_offsets,
-            source_profiles: group.source_profiles,
-            id: group.id,
-            scope_record_index: group.scope_record_index,
-            carrier_reference_ordinal: group.carrier_reference_ordinal,
-            carrier_record_index: group.carrier_record_index,
-            carrier_byte_offset: group.carrier_span.start(),
-            carrier_class_tag: group.carrier_class_tag.into(),
-            carrier_frame_length: group.carrier_span.byte_len(),
-            paired_record_index: group.paired_record_index,
-            paired_byte_offset: group.carrier_span.end(),
-            paired_class_tag: group.paired_class_tag.into(),
-        }
-    }
-}
-
 /// Persistent source-shape identity named by a `Face` source carrier.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignFaceSourceMember {
@@ -881,7 +704,7 @@ pub struct DesignFaceRecipeNode {
 }
 
 /// Structured topology program following a face-recipe node opener.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignFaceRecipeStructure {
     /// Scalar before the prelude delimiters.
     pub root: i32,
@@ -895,6 +718,7 @@ pub struct DesignFaceRecipeStructure {
         default,
         rename = "postlude",
         skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_face_recipe_postlude",
         deserialize_with = "deserialize_face_recipe_postlude"
     )]
     pub postlude_value: Option<i32>,
@@ -967,19 +791,15 @@ impl DesignFaceRecipeStructure {
     }
 }
 
-impl Serialize for DesignFaceRecipeStructure {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let count = if self.postlude_value.is_some() { 4 } else { 3 };
-        let mut row = serializer.serialize_struct("DesignFaceRecipeStructure", count)?;
-        row.serialize_field("root", &self.root)?;
-        row.serialize_field("prelude", &self.prelude)?;
-        row.serialize_field("sides", &self.sides)?;
-        if let Some(value) = self.postlude_value {
-            row.serialize_field("postlude", &[-1, value, -1, 0, 0, -1])?;
-        }
-        row.end()
-    }
+fn serialize_face_recipe_postlude<V, S>(value: &V, serializer: S) -> Result<S::Ok, S::Error>
+where
+    V: Copy + Into<Option<i32>>,
+    S: serde::Serializer,
+{
+    (*value)
+        .into()
+        .map(|value| [-1, value, -1, 0, 0, -1])
+        .serialize(serializer)
 }
 
 fn deserialize_face_recipe_postlude<'de, D: serde::Deserializer<'de>>(

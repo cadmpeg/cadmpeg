@@ -2750,8 +2750,13 @@ fn project_design(
     let sketch = sketches.sketch;
     let spatial = sketches.spatial;
     let mut admitted_entities = 0_u64;
-    let scopes =
+    let mut scopes =
         crate::design::parameter_scopes(design, &designs.assembly.roots, &designs.assembly.tables)?;
+    crate::design::scope::resolve_annotation_layout_scopes(
+        rse,
+        &design.parameter_tables,
+        &mut scopes,
+    );
     let parameters = crate::design::project_parameters(
         ctx,
         design,
