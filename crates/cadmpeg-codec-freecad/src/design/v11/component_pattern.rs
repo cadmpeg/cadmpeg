@@ -79,12 +79,11 @@ pub(super) fn parameters(
             else {
                 continue;
             };
-            let component_path = match component {
-                Some(component) => vec![name, component],
-                None => vec![name],
-            };
+            let two = component.map(|component| [name, component]);
+            let one = [name];
+            let component_path = two.as_ref().map_or(&one[..], |pair| &pair[..]);
             let Some(read) =
-                component_parameters::component(&[property], &component_path, false, false, true)
+                component_parameters::component(&[property], component_path, false, false, true)
             else {
                 losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
                     "array {} binds {path}, which is no one number; the pattern states its stored value",

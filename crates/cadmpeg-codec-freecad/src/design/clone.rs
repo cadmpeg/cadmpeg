@@ -40,7 +40,7 @@ const NO_SHAPE: &str = "its shape or that of its source is not decoded";
 const NO_MATCH: &str = "its stored shape is not that of its source at its placement";
 
 pub(super) fn is_clone(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    super::is_python_proxy(
+    crate::native::is_python_proxy(
         object,
         properties,
         &["Part::FeaturePython", "Part::Part2DObjectPython"],

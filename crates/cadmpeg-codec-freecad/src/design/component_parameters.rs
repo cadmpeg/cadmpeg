@@ -241,11 +241,7 @@ pub(super) fn append<'a>(
     let is_feature = |object: &ObjectRecord| is_feature_object(object, properties_by_owner);
     let is_array_without_feature = |object: &ObjectRecord| {
         let owned = owned(object);
-        (object.type_name == "Part::FeaturePython"
-            && owned
-                .iter()
-                .filter(|property| property.name == "Proxy")
-                .any(|proxy| proxy.is_python_class("Draft", "_Array")))
+        crate::native::is_python_proxy(object, owned, &["Part::FeaturePython"], "Draft", "_Array")
             || crate::product::copies::is_draft_path_array(object, owned)
     };
     let mut existing = HashSet::<ParameterId>::new();

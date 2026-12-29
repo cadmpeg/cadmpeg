@@ -676,7 +676,7 @@ fn read_operation(
         "Part::Reverse" => {
             combine::read_selection(owned, links, "Source", 1..=1).map(Read::Reverse)
         }
-        "Part::RuledSurface" => surface::read_ruled(ctx, owned, links)?.map(Read::Ruled),
+        "Part::RuledSurface" => surface::read_ruled(owned, links)?.map(Read::Ruled),
         "Part::Section" => curve::read_section(ctx, owned, links)?.map(Read::Section),
         "Part::ProjectOnSurface" => {
             curve::read_projection(ctx, owned, links)?.map(Read::Projection)
@@ -1472,9 +1472,13 @@ fn stored_expression(
 }
 
 fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    object.type_name == "App::FeaturePython"
-        && property(properties, "Proxy")
-            .is_some_and(|proxy| proxy.is_python_class("Path.Base.PropertyBag", "PropertyBag"))
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["App::FeaturePython"],
+        "Path.Base.PropertyBag",
+        "PropertyBag",
+    )
 }
 
 fn native_geometry(
@@ -4122,17 +4126,6 @@ pub(super) fn body_placements_by_property<'a>(
         cadmpeg_core::collections::insert_consistent(&mut placements, *property, placement);
     }
     placements
-}
-
-pub(super) fn is_python_proxy(
-    object: &ObjectRecord,
-    properties: &[&PropertyRecord],
-    type_names: &[&str],
-    module: &str,
-    class: &str,
-) -> bool {
-    type_names.contains(&object.type_name.as_str())
-        && property(properties, "Proxy").is_some_and(|proxy| proxy.is_python_class(module, class))
 }
 
 fn read_open_conic_frame(

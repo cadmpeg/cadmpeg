@@ -1338,4 +1338,55 @@ fn degenerate_ellipse_with_equal_angles_is_refused() {
     }
 }
 
+#[test]
+fn unreadable_ruled_surface_orientation_stays_native() {
+    for (name, body) in [
+        (
+            "negative",
+            r#"<Property name="Orientation" type="App::PropertyEnumeration"><Integer value="-1"/></Property>"#,
+        ),
+        (
+            "string",
+            r#"<Property name="Orientation" type="App::PropertyEnumeration"><String value="bad"/></Property>"#,
+        ),
+    ] {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3">
+ <Object type="Part::Box" name="First" id="1"/>
+ <Object type="Part::Box" name="Second" id="2"/>
+ <Object type="Part::RuledSurface" name="Ruled" id="3"/>
+</Objects>
+<ObjectData Count="3">
+ <Object name="First"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="1"/></Property><Property name="Width" type="App::PropertyLength"><Float value="1"/></Property><Property name="Height" type="App::PropertyLength"><Float value="1"/></Property></Properties></Object>
+ <Object name="Second"><Properties Count="3"><Property name="Length" type="App::PropertyLength"><Float value="2"/></Property><Property name="Width" type="App::PropertyLength"><Float value="2"/></Property><Property name="Height" type="App::PropertyLength"><Float value="2"/></Property></Properties></Object>
+ <Object name="Ruled"><Properties Count="3">
+  <Property name="Curve1" type="App::PropertyLinkSub"><LinkSub value="First" count="1"><Sub value="Edge1"/></LinkSub></Property>
+  <Property name="Curve2" type="App::PropertyLinkSub"><LinkSub value="Second" count="1"><Sub value="Wire1"/></LinkSub></Property>
+  {body}
+ </Properties></Object>
+</ObjectData></Document>"#
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("decode");
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Ruled"))
+            .expect("Ruled feature");
+        let operation = cadmpeg_core::serde_erase::json::to_value(&feature.definition.operation)
+            .expect("operation json");
+        assert_eq!(
+            operation["kind"], "native",
+            "{name}: expected native operation, got {operation}"
+        );
+    }
+}
+
 mod remaining;

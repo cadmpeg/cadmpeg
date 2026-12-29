@@ -260,23 +260,29 @@ fn record(object: &ObjectRecord, link: LinkOccurrence) -> ProductNodeRecord {
 }
 
 pub(crate) fn is_draft_path_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    object.type_name == "Part::FeaturePython"
-        && properties
-            .iter()
-            .filter(|property| property.name == "Proxy")
-            .any(|proxy| proxy.is_python_class("draftobjects.patharray", "PathArray"))
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["Part::FeaturePython"],
+        "draftobjects.patharray",
+        "PathArray",
+    )
 }
 
 pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    (object.type_name == "Part::FeaturePython"
-        && properties
-            .iter()
-            .filter(|property| property.name == "Proxy")
-            .any(|proxy| {
-                proxy.is_python_class("draftobjects.array", "Array")
-                    || proxy.is_python_class("draftobjects.pointarray", "PointArray")
-            }))
-        || is_draft_path_array(object, properties)
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["Part::FeaturePython"],
+        "draftobjects.array",
+        "Array",
+    ) || crate::native::is_python_proxy(
+        object,
+        properties,
+        &["Part::FeaturePython"],
+        "draftobjects.pointarray",
+        "PointArray",
+    ) || is_draft_path_array(object, properties)
 }
 
 fn array(

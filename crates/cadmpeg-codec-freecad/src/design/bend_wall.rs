@@ -128,7 +128,7 @@ pub(super) fn is_command(
     module: &str,
     class: &str,
 ) -> bool {
-    super::is_python_proxy(
+    crate::native::is_python_proxy(
         object,
         properties,
         &["PartDesign::FeaturePython", "Part::FeaturePython"],
@@ -664,11 +664,10 @@ impl<'a> StoredShapes<'a> {
     ) -> Self {
         let topology = &ir.geometry;
         let records = TopologyRecords::new(topology);
-        let topology_records = TopologyRecords::new(topology);
         let mut face_edges = HashMap::<_, Vec<_>>::new();
         let mut edge_faces = HashMap::<_, Vec<_>>::new();
         for coedge in &topology.coedges {
-            if let Some(face) = topology_records
+            if let Some(face) = records
                 .loops(coedge.owner_loop.as_str())
                 .map(|face_loop| face_loop.face.as_str())
             {
@@ -690,6 +689,13 @@ impl<'a> StoredShapes<'a> {
             .collect();
         if !transformed.is_empty() {
             let owners = topology.body_owners();
+            let place_edge = |placements: &mut HashMap<&'a str, Transform>, edge_id: &'a str, t| {
+                placements.insert(edge_id, t);
+                if let Some(ends) = records.edges(edge_id).and_then(|e| e.ends.as_ref()) {
+                    placements.insert(ends.start.as_str(), t);
+                    placements.insert(ends.end.as_str(), t);
+                }
+            };
             for face in &topology.faces {
                 let Some(t) = owners
                     .of_shell(&face.shell)
@@ -700,10 +706,26 @@ impl<'a> StoredShapes<'a> {
                 };
                 placements.insert(face.id.as_str(), t);
                 for edge_id in face_edges.get(face.id.as_str()).into_iter().flatten() {
-                    placements.insert(*edge_id, t);
-                    if let Some(ends) = records.edges(edge_id).and_then(|e| e.ends.as_ref()) {
-                        placements.insert(ends.start.as_str(), t);
-                        placements.insert(ends.end.as_str(), t);
+                    place_edge(&mut placements, edge_id, t);
+                }
+            }
+            for shell in &topology.shells {
+                let Some(t) = owners
+                    .of_shell(&shell.id)
+                    .and_then(|b| transformed.get(b))
+                    .copied()
+                else {
+                    continue;
+                };
+                for member in &shell.members {
+                    match member {
+                        cadmpeg_ir::topology::ShellMember::WireEdge { id } => {
+                            place_edge(&mut placements, id.as_str(), t);
+                        }
+                        cadmpeg_ir::topology::ShellMember::FreeVertex { id } => {
+                            placements.insert(id.as_str(), t);
+                        }
+                        _ => {}
                     }
                 }
             }

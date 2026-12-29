@@ -5,9 +5,7 @@
 
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-use super::{
-    parse_unit_expression, parse_unit_term, unit_word, Cursor, Unit, UnitPower, UnitSource,
-};
+use super::{parse_unit_expression, parse_unit_term, unit_word, Cursor, Unit, UnitCursor};
 
 // resource-cap: MAX_TOKENS = 2
 const MAX_TOKENS: usize = 1024;
@@ -1111,11 +1109,17 @@ impl<'a> Parser<'a> {
     }
 
     fn unit_suffix(&mut self) -> Option<(Unit, bool)> {
-        parse_unit_term(self)
+        let mut nesting = self.nesting;
+        let result = parse_unit_term(self, &mut nesting);
+        self.nesting = nesting;
+        result
     }
 
     fn unit_expression(&mut self) -> Option<Unit> {
-        parse_unit_expression(self)
+        let mut nesting = self.nesting;
+        let result = parse_unit_expression(self, &mut nesting);
+        self.nesting = nesting;
+        result
     }
 
     fn call(&mut self, name: &'a str) -> Result<Node<'a>, Unparsed> {
@@ -1244,26 +1248,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-impl UnitSource for Parser<'_> {
-    fn open_group(&mut self) -> Option<bool> {
-        if !matches!(self.peek(), Some(Token::Symbol('('))) {
-            return Some(false);
-        }
-        if self.nesting == MAX_NESTING {
-            self.unit_limit = true;
-            return None;
-        }
-        self.at += 1;
-        self.nesting += 1;
-        Some(true)
-    }
-
-    fn close_group(&mut self, inner: Option<Unit>) -> Option<Unit> {
-        self.nesting -= 1;
-        let inner = inner?;
-        self.eat(')').then_some(inner)
-    }
-
+impl UnitCursor for Parser<'_> {
     fn atom(&mut self) -> Option<(Unit, bool)> {
         let result = match self.peek()? {
             Token::Unit(unit) => (unit.clone(), false),
@@ -1274,42 +1259,29 @@ impl UnitSource for Parser<'_> {
         Some(result)
     }
 
-    fn power(&mut self) -> UnitPower {
-        if !self.eat('^') {
-            return UnitPower::None;
-        }
-        let negative = matches!(self.peek(), Some(Token::Minus));
-        if negative {
+    fn eat(&mut self, ch: char) -> bool {
+        if ch == '-' && matches!(self.peek(), Some(Token::Minus)) {
             self.at += 1;
-        } else {
-            self.eat('+');
+            return true;
         }
+        Self::eat(self, ch)
+    }
+
+    fn integer(&mut self) -> Option<i8> {
         let Some(Token::Number {
             integer: Some(power),
             ..
         }) = self.peek()
         else {
-            return UnitPower::Invalid;
+            return None;
         };
-        let Some(power) = (if negative {
-            power.checked_neg()
-        } else {
-            Some(*power)
-        }) else {
-            return UnitPower::Invalid;
-        };
+        let power = *power;
         self.at += 1;
-        UnitPower::Value(power)
+        Some(power)
     }
 
-    fn operator(&mut self) -> Option<i8> {
-        if self.eat('*') {
-            Some(1)
-        } else if self.eat('/') {
-            Some(-1)
-        } else {
-            None
-        }
+    fn over_limit(&mut self) {
+        self.unit_limit = true;
     }
 }
 

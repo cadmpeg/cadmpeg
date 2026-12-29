@@ -11,6 +11,13 @@ use crate::product::{readable_property, stored_frame};
 
 pub(crate) const SUPPORT_NAMES: [&str; 2] = ["AttachmentSupport", "Support"];
 
+/// The attachment support property, preferring `AttachmentSupport` over legacy `Support`.
+pub(crate) fn support_property<'a>(
+    get: impl Fn(&str) -> Option<&'a PropertyRecord>,
+) -> Option<&'a PropertyRecord> {
+    SUPPORT_NAMES.iter().find_map(|name| get(name))
+}
+
 pub(crate) fn transfer(
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
@@ -22,14 +29,12 @@ pub(crate) fn transfer(
         let Some(owned) = by_owner.get(object.id().as_str()) else {
             continue;
         };
-        let [current, former] = SUPPORT_NAMES;
-        let support = stored_property(owned, current);
         let mode = stored_property(owned, "MapMode");
         // A sketch of an early version states no mode. A shape binder names its
         // own operand `Support`, so an object without a mode is taken only there.
         let attached = mode.is_some() || crate::type_names::is_sketch(&object.type_name);
-        let support =
-            support.or_else(|| attached.then(|| stored_property(owned, former)).flatten());
+        let support = support_property(|name| stored_property(owned, name))
+            .filter(|property| attached || property.name == SUPPORT_NAMES[0]);
         let placement = stored_property(owned, "Placement")
             .and_then(crate::placement::placement_matrix_unreported);
         let supports = readable_property(losses, support, support_links)?;

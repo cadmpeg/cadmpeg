@@ -2122,6 +2122,19 @@ pub(crate) fn freecad_program_version(value: &str) -> Option<(u64, u64)> {
         })
 }
 
+pub(crate) fn is_python_proxy(
+    object: &ObjectRecord,
+    properties: &[&PropertyRecord],
+    type_names: &[&str],
+    module: &str,
+    class: &str,
+) -> bool {
+    type_names.contains(&object.type_name.as_str())
+        && properties
+            .iter()
+            .any(|property| property.name == "Proxy" && property.is_python_class(module, class))
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Binding<'a> {
     pub(crate) path: &'a str,

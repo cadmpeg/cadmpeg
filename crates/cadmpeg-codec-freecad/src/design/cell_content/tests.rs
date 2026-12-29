@@ -169,11 +169,33 @@ fn raw_fractions_accept_grouped_denominators_and_constants() {
 
 #[test]
 fn unit_exponents_with_plus_and_chains_agree_with_formula_parser() {
-    for text in ["mm^+2", "mm^2^3"] {
-        assert!(neutral_unit(text).is_some(), "{text}");
-        assert!(
-            super::formula::parse(&format!("1 {text}")).is_ok(),
+    for (text, expected_power) in [("mm^+2", 2_i8), ("mm^2^3", 6_i8)] {
+        let (quantity, unit) = neutral_unit(text).expect(text);
+        assert_eq!(quantity, Quantity::of(expected_power, 0, 0, 0), "{text}");
+        assert_eq!(unit.0.len(), 1, "{text}");
+        assert_eq!(unit.0[0].symbol, UnitSymbol::Mm, "{text}");
+        assert_eq!(unit.0[0].power.get(), expected_power, "{text}");
+        let node = super::formula::parse(&format!("1 {text}")).expect(text);
+        let super::formula::Node::Number {
+            unit: Some(parsed), ..
+        } = node
+        else {
+            panic!("expected number with unit for {text}: {node:?}");
+        };
+        assert_eq!(
+            parsed.quantity,
+            Quantity::of(expected_power, 0, 0, 0),
+            "{text}"
+        );
+        assert_eq!(
+            parsed.symbols,
+            Some(vec![(UnitSymbol::Mm, i32::from(expected_power))]),
             "{text}"
         );
     }
+    assert!(neutral_unit("(mm/m)^100^100^100^100^100").is_none());
+    assert_eq!(
+        super::formula::parse("1 (mm/m)^100^100^100^100^100").err(),
+        Some(super::formula::Unparsed::Syntax)
+    );
 }

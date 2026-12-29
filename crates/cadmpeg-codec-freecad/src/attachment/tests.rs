@@ -181,7 +181,7 @@ fn a_script_object_with_a_string_map_mode_does_not_refuse_the_document() {
 }
 
 #[test]
-fn primitive_with_both_support_names_retains_attachment_and_stays_native() {
+fn primitive_with_both_support_names_retains_attachment_and_places_primitive() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
  <Object type="PartDesign::Feature" name="Base" id="1"/>
@@ -230,8 +230,36 @@ fn primitive_with_both_support_names_retains_attachment_and_stays_native() {
         10.0
     );
     assert_eq!(attachment.offset().expect("offset").rows()[0][3], 2.0);
-    assert!(result.report().losses.iter().any(|loss| loss.code
+    assert!(!result.report().losses.iter().any(|loss| loss.code
         == crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
             .note("")
             .code));
+    let primitive = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Box"))
+        .expect("Box feature");
+    let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
+        &primitive.definition.operation
+    else {
+        panic!(
+            "expected Primitive, got {:?}",
+            primitive.definition.operation
+        );
+    };
+    assert_eq!(
+        primitive
+            .placement
+            .as_ref()
+            .expect("primitive placement")
+            .resolved
+            .as_ref()
+            .expect("resolved placement")
+            .origin
+            .get()
+            .x,
+        10.0
+    );
 }
