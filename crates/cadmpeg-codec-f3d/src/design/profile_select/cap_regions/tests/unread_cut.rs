@@ -211,7 +211,7 @@ fn a_drafted_cut_leaves_the_wall_around_its_profile_out() {
             &[(0.0, vec![wall.clone()]), (LOWER, vec![wall.clone()])],
             &[
                 (0.0, vec![wall.clone(), outline()]),
-                (LOWER, vec![wall, opened]),
+                (LOWER, vec![wall.clone(), opened]),
             ],
         ],
     );
