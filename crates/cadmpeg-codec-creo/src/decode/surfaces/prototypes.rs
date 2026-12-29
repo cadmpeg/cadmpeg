@@ -22,7 +22,7 @@ use crate::surface::revolution::complete_rows;
 use crate::surface::{SurfaceParameterRecord, SurfacePrototypeRecord};
 
 use super::super::sweep::nurbs::interpolation_spline_surface;
-use crate::vecmath::{cross, dot, local_system_lanes, normalize};
+use crate::vecmath::{cross, dot, local_system_lanes};
 
 const EPS_PROTOTYPE_AGREEMENT: f64 = 1.0e-10;
 

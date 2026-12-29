@@ -5651,7 +5651,7 @@ pub(crate) fn parameter_records_for_rows_cached(
         } else {
             (None, None)
         };
-        let positional_spline_close = if fillet_body_end.is_some() {
+        let row_spline_close = if fillet_body_end.is_some() {
             None
         } else {
             positional_spline_close(
@@ -5668,7 +5668,7 @@ pub(crate) fn parameter_records_for_rows_cached(
             revolution::complete_rows::envelope_len_before_prototype(row.kind, body)
         });
         let inline = if fillet_body_end.is_none()
-            && positional_spline_close.is_none()
+            && row_spline_close.is_none()
             && named_envelope.is_none()
         {
             inline_surface_body(ctx, row, &payload[*body_start..body_end], cache, losses)?
@@ -5693,7 +5693,7 @@ pub(crate) fn parameter_records_for_rows_cached(
             if named_boundary.is_none() {
                 boundary = SurfaceBodyBoundary::CompoundClose;
             }
-        } else if let Some(close) = positional_spline_close {
+        } else if let Some(close) = row_spline_close {
             body_end = close;
             boundary = SurfaceBodyBoundary::CompoundClose;
         } else if let Some(layout) = inline {
@@ -5748,7 +5748,7 @@ pub(crate) fn parameter_records_for_rows_cached(
             if *body_start < contour_row_end {
                 let (spline_close, row_inline, row_envelope_close) =
                     if fillet_body_end.is_none() && named_envelope.is_none() {
-                        (positional_spline_close, inline, envelope_close)
+                        (row_spline_close, inline, envelope_close)
                     } else {
                         let span = *body_start..contour_row_end;
                         let spline = positional_spline_close(

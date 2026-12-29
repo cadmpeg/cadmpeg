@@ -220,10 +220,7 @@ pub(in crate::surface) fn envelope_len_before_prototype(bytes: &[u8]) -> Option<
     let mut view = View::over_retained(bytes);
     Envelope::read(bytes, &mut view)?;
     let end = view.read_len();
-    bytes
-        .get(end..)?
-        .starts_with(b"\xe0\x00srf_prim_ptr(cylinder)\0")
-        .then_some(end)
+    super::super::starts_with_cylinder_prototype(bytes, end).then_some(end)
 }
 
 /// The length of the scalar of a named `radius` field that ends at its record
