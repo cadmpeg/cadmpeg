@@ -440,3 +440,131 @@ fn a_swept_composite_with_an_arc_maps_only_the_arc() {
     assert_eq!(chart.point(Point2::new(1.0, 0.0)).u, 1.0);
     assert_eq!(chart.point(Point2::new(2.25, 0.0)).u, arc.parameter(0.25));
 }
+
+#[test]
+fn composite_arcs_edge_cases_guard_rescaled_apply_rate_and_keep_earlier_arcs() {
+    use crate::geometry::analytic::{CircleCurve, LineCurve};
+    use crate::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use crate::geometry::{
+        CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition, Curve,
+        CurveGeometry, SolvedCurveGeometry,
+    };
+    use crate::ids::CurveId;
+    use crate::scalar::IncreasingParameterInterval;
+
+    let arc_id = CurveId::mint("test:model:curve#comp-arc").expect("curve id");
+    let missing_id = CurveId::mint("test:model:curve#comp-missing").expect("curve id");
+    let un_ranged_id = CurveId::mint("test:model:curve#comp-unranged").expect("curve id");
+    let arc_curve = Curve {
+        parameter_range: Some(IncreasingParameterInterval::new([0.0, FRAC_PI_2]).expect("range")),
+        ..Curve::new(
+            arc_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .expect("circle"),
+            )),
+        )
+    };
+    let un_ranged_curve = Curve::new(
+        un_ranged_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                .expect("line"),
+        )),
+    );
+    let segments_for = |tail: CurveId| {
+        CompositeCurveSegments::try_from(vec![
+            CompositeCurveSegment {
+                curve: arc_id.clone(),
+                same_sense: true,
+                transition: CompositeCurveTransition::Continuous,
+            },
+            CompositeCurveSegment {
+                curve: tail,
+                same_sense: true,
+                transition: CompositeCurveTransition::Discontinuous,
+            },
+        ])
+        .expect("segments")
+    };
+    let comp_for = |tail: CurveId| Curve {
+        parameter_range: Some(IncreasingParameterInterval::new([0.0, 2.0]).expect("r")),
+        ..Curve::new(
+            CurveId::mint("test:model:curve#comp-edge").expect("id"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                segments: segments_for(tail),
+                self_intersect: None,
+            }),
+        )
+    };
+    let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+    let spline = |end: f64| {
+        let u_knots = vec![0.0, 0.0, 0.0, end, end, end];
+        let points = (0..3)
+            .map(|i| {
+                vec![
+                    Point3::new(f64::from(i), 0.0, 0.0),
+                    Point3::new(f64::from(i), 0.0, 1.0),
+                ]
+            })
+            .collect();
+        let weights = vec![vec![1.0, 1.0], vec![w_mid, w_mid], vec![1.0, 1.0]];
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(2, u_knots, false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(points, Some(weights)),
+            false,
+        )
+        .expect("spline")
+    };
+    let lookup = |id: &CurveId| {
+        if id == &arc_id {
+            Some(&arc_curve)
+        } else if id == &un_ranged_id {
+            Some(&un_ranged_curve)
+        } else {
+            None
+        }
+    };
+    let s1 = spline(FRAC_PI_2);
+    let comp_missing = comp_for(missing_id);
+    let Some(SolvedCurveGeometry::Composite { segments, .. }) = comp_missing.geometry.solved()
+    else {
+        panic!("composite");
+    };
+    // Degenerate rescaled interval (until == from) yields empty instead of NaN.
+    assert!(super::composite_arcs(
+        segments,
+        &comp_missing,
+        Some([[1.0, 1.0], [0.0, FRAC_PI_2]]),
+        1.0,
+        &s1,
+        0,
+        &lookup,
+    )
+    .is_empty());
+    // Earlier arc is kept even when the following segment is missing or lacks a parameter range.
+    assert_eq!(
+        super::composite_arcs(segments, &comp_missing, None, 1.0, &s1, 0, &lookup).len(),
+        1
+    );
+    let comp_unranged = comp_for(un_ranged_id);
+    let Some(SolvedCurveGeometry::Composite { segments, .. }) = comp_unranged.geometry.solved()
+    else {
+        panic!("composite");
+    };
+    assert_eq!(
+        super::composite_arcs(segments, &comp_unranged, None, 1.0, &s1, 0, &lookup).len(),
+        1
+    );
+    // Linear rate applies when rescaled is None.
+    let s2 = spline(PI);
+    let found = super::composite_arcs(segments, &comp_unranged, None, 2.0, &s2, 0, &lookup);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].domain(), [0.0, PI]);
+}

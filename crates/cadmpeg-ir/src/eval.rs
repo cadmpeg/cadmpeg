@@ -1998,9 +1998,9 @@ fn nurbs_curve_witness(
                 return Ok(Some(middle));
             }
             let (start_value, middle_value, end_value) = (start.get(), middle.get(), end.get());
-            if should_prune_interval(
+            if should_prune_with_margin(
                 middle_distance,
-                speed_bound,
+                prune_interval_margin(speed_bound, [start_value, middle_value, end_value]),
                 [start_value, middle_value, end_value],
                 tolerance,
             ) {
@@ -2856,7 +2856,12 @@ pub fn nurbs_contains_point<const D: usize>(
         if distance <= tolerance {
             return Some(true);
         }
-        if should_prune_interval(distance, speed_bound, [start, middle, end], tolerance) {
+        if should_prune_with_margin(
+            distance,
+            prune_interval_margin(speed_bound, [start, middle, end]),
+            [start, middle, end],
+            tolerance,
+        ) {
             continue;
         }
 
@@ -2866,8 +2871,17 @@ pub fn nurbs_contains_point<const D: usize>(
     (!search.truncated).then_some(false)
 }
 
-fn should_prune_interval(distance: f64, speed: f64, [s, m, e]: [f64; 3], tol: f64) -> bool {
-    distance - speed * (e - m).max(m - s) > tol || m == s || m == e
+/// Lipschitz travel margin from the midpoint of `[s, m, e]` to either end.
+#[must_use]
+pub fn prune_interval_margin(speed: f64, [s, m, e]: [f64; 3]) -> f64 {
+    speed * (e - m).max(m - s)
+}
+
+/// Whether the interval `[s, m, e]` cannot hold a point within `tol` given its
+/// midpoint distance and precomputed Lipschitz `margin`.
+#[must_use]
+pub fn should_prune_with_margin(distance: f64, margin: f64, [s, m, e]: [f64; 3], tol: f64) -> bool {
+    distance - margin > tol || m == s || m == e
 }
 
 fn pay_at_once(scratch: &decode::Scratch<'_, '_>, work: usize) -> Option<()> {

@@ -533,3 +533,41 @@ fn a_near_stretch_in_the_middle_gives_both_ends() {
         .expect("near stretch in the middle must settle with both ends");
     assert_eq!(found.len(), 2, "got {found:?}");
 }
+
+#[test]
+fn a_span_pair_with_a_near_stretch_and_a_crossing_gives_both() {
+    let tolerance = 1.0e-5;
+    let first = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, 0.0),
+            (500.0 / 3.0, 500.0 / 3.0),
+            (1000.0 / 3.0, 500.0 / 3.0),
+            (500.0, 0.0),
+        ],
+        None,
+    );
+    let second = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[
+            (0.0, -0.000_382_5),
+            (500.0 / 3.0, 166.667_284_166_666_66),
+            (1000.0 / 3.0, 166.665_867_5),
+            (500.0, 0.000_367_5),
+        ],
+        None,
+    );
+    let found = first
+        .crossings(None, &second, None, tolerance, &mut { WORK })
+        .expect("span pair with both near stretch and separate crossing settles");
+    assert!(
+        found.iter().any(|p| p.u > 400.0 && p.u < 450.0),
+        "separate crossing near x=425 missing from {found:?}"
+    );
+    assert!(
+        found.iter().any(|p| p.u > 100.0 && p.u < 200.0),
+        "interior near-stretch near x=150 missing from {found:?}"
+    );
+}

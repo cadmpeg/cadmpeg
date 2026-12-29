@@ -2191,13 +2191,24 @@ fn anchored_rolling_ball_section(
             tangent.y - first_normal.y * tangent.dot(first_normal),
             tangent.z - first_normal.z * tangent.dot(first_normal),
         );
+        const PARALLEL_PLANE_COSINE: f64 = 0.05;
+        let max_plane_step = radius.abs().max(1.0);
         let plane_step = match unit(projected) {
-            Some(direction) if direction.dot(tangent).abs() >= SECTION_MIN_DETERMINANT => {
-                (changes[2] / direction.dot(tangent), direction)
+            Some(direction) if direction.dot(tangent).abs() >= PARALLEL_PLANE_COSINE => {
+                let raw = changes[2] / direction.dot(tangent);
+                if raw.is_finite() {
+                    (raw.clamp(-max_plane_step, max_plane_step), direction)
+                } else {
+                    (0.0, first_normal)
+                }
             }
             _ => (0.0, first_normal),
         };
-        center = offset(center, &[(normal_step, first_normal), plane_step]);
+        let next = offset(center, &[(normal_step, first_normal), plane_step]);
+        if !next.is_finite() {
+            return Ok(None);
+        }
+        center = next;
     }
     Ok(settled)
 }
@@ -4053,5 +4064,40 @@ mod tests {
         for contact in section.contacts {
             assert!((distance(section.center, contact) - radius).abs() < 1.0e-6);
         }
+    }
+
+    #[test]
+    fn section_between_parallel_planes_bounds_plane_step_for_nearly_normal_seed_tangent() {
+        let radius = 5.0;
+        let bottom = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let top = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 2.0 * radius),
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let supports = [&bottom, &top];
+        let seed = Point3::new(3.0, 4.0, radius + 1.0e-8);
+        let nearly_normal = unit(Vector3::new(1.0e-11, 0.0, 1.0)).unwrap();
+        let section = rolling_ball_section(
+            |side, point| Ok(supports[side].nearest_point(point).map(FinitePoint3::get)),
+            seed,
+            nearly_normal,
+            radius,
+        )
+        .unwrap()
+        .expect("nearly normal seed tangent must still settle cleanly");
+        assert!(section.center.is_finite());
+        assert!((section.center.z - radius).abs() < 1.0e-9);
+        assert!((section.center.x - seed.x).abs() <= radius);
     }
 }

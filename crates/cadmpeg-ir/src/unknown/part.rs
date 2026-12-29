@@ -1017,7 +1017,8 @@ impl GivenUpPart {
             return Ok(self);
         }
         let base = part_address(self.kind, self.stream.as_ref(), self.offset);
-        for attempt in 1_u64.. {
+        let mut attempt = 1_u64;
+        loop {
             let mut address = base.clone();
             address.extend_from_slice(&attempt.to_be_bytes());
             let candidate = part_id(self.codec, &address)?;
@@ -1025,8 +1026,10 @@ impl GivenUpPart {
                 self.stub.id = candidate;
                 return Ok(self);
             }
+            attempt = attempt
+                .checked_add(1)
+                .ok_or_else(|| already_present(&self.stub.id))?;
         }
-        Err(already_present(&self.stub.id))
     }
 
     /// Adds the stub to the codec's native `unknowns` arena of `ir` and the
