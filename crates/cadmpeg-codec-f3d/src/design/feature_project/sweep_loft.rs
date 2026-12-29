@@ -27,6 +27,8 @@ pub(crate) const LOFT_SECTION_ROLES: [DesignOperandRole; 4] = [
 pub(crate) const LOFT_RAIL_ROLES: [DesignOperandRole; 2] =
     [DesignOperandRole::ROLE_0X5, DesignOperandRole::ROLE_0X7];
 
+const EPS_PROFILE_NORMAL_PARALLEL: f64 = 1.0e-9;
+
 pub(crate) struct LoftGroups<'a> {
     pub(crate) sections: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) rails: Vec<&'a DesignConstructionOperandGroup>,
@@ -292,7 +294,6 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
         }
         normal = normal.scale(1.0 / normal_length);
         let u_axis = u.scale(1.0 / u_length);
-        const EPS_PROFILE_NORMAL_PARALLEL: f64 = 1.0e-9;
         let on_plane = |point: Point3| point.vector_from(origin).dot(normal).abs() <= tolerance;
         let curve_planar = uses.iter().all(|link| match &edges[link.curve].0.geometry {
             SpatialSketchGeometry::Line { .. } => true,
