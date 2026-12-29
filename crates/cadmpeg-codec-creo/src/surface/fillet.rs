@@ -122,17 +122,9 @@ fn decode_scalar_run(
 ) -> Option<(f64, usize, usize)> {
     let mut view = View::over_retained(body).child(offset, body.len())?;
     let head = view.u8()?;
-    if matches!(head, 0xe4..=0xe6) {
-        let value = previous?;
-        let repeat = usize::from(head - 0xe3);
-        return Some((value, repeat, offset.checked_add(view.read_len())?));
-    }
-    if head == 0xe7 {
-        let value = previous?;
-        let (repeat, end) = psb::complete_compact_int(body, offset.checked_add(1)?)?;
-        let repeat = usize::try_from(repeat).ok()?;
-        (repeat > 0 && (!matches!(lane, ScalarLane::SurfaceRow) || repeat <= 127)).then_some(())?;
-        return Some((value, repeat, end));
+    if let Some((repeat, end)) = psb::repeat_run(body, offset, psb::compact_repeat_count) {
+        (!matches!(lane, ScalarLane::SurfaceRow) || repeat <= 127).then_some(())?;
+        return Some((previous?, repeat, end));
     }
     let value = match head {
         0x00..=0x02 => {
@@ -213,27 +205,20 @@ fn read_named_tangents(body: &[u8], offset: usize) -> Option<(Vec<[f64; 3]>, usi
     read_points(body, start, count)
 }
 
-pub(super) fn skip_optional_ref(body: &[u8], offset: usize) -> Option<usize> {
-    if body.get(offset) != Some(&psb::token::ENTITY_REF) {
-        return Some(offset);
-    }
-    psb::complete_compact_int(body, offset.checked_add(1)?).map(|(_, end)| end)
-}
-
 fn read_signed_or_compact(body: &[u8], offset: usize) -> Option<(Option<u32>, usize)> {
     if body.get(offset) == Some(&0xf6) {
         return Some((None, offset + 1));
     }
-    psb::complete_compact_int(body, offset).map(|(value, end)| (Some(value), end))
+    psb::compact_int(body, offset).map(|(value, end)| (Some(value), end))
 }
 
 fn read_positional_spline_header(body: &[u8], offset: usize) -> Option<(u32, usize)> {
     let (_, cursor) = read_signed_or_compact(body, offset)?;
-    let (spline_type, cursor) = psb::complete_compact_int(body, cursor)?;
+    let (spline_type, cursor) = psb::compact_int(body, cursor)?;
     (spline_type == SPLINE_TYPE_FILLET).then_some(())?;
     (body.get(cursor) == Some(&GEN_INFO_EMPTY_ARRAY)).then_some(())?;
     let (_, cursor) = read_signed_or_compact(body, cursor + 1)?;
-    let (tan_cond, cursor) = psb::complete_compact_int(body, cursor)?;
+    let (tan_cond, cursor) = psb::compact_int(body, cursor)?;
     matches!(
         tan_cond,
         TAN_COND_ENDPOINT | TAN_COND_CURVE_END | TAN_COND_ALL_POINTS
@@ -263,7 +248,7 @@ fn read_positional_spline_block(
 ) -> Option<(DecodedFilletSpline, usize)> {
     let (tan_cond, mut cursor) = read_positional_spline_header(body, offset)?;
     let count = if body.get(cursor) == Some(&0xfc) {
-        let (explicit, next) = psb::complete_compact_int(body, cursor + 1)?;
+        let (explicit, next) = psb::compact_int(body, cursor + 1)?;
         cursor = next;
         usize::try_from(explicit).ok()?
     } else {
@@ -273,7 +258,7 @@ fn read_positional_spline_block(
         return None;
     }
     let (points, next) = read_points(body, cursor, count)?;
-    cursor = skip_optional_ref(body, next)?;
+    cursor = psb::skip_entity_ref(body, next)?;
 
     let tangents = if allow_named_tangents && body.get(cursor) == Some(&psb::token::NAMED_RECORD) {
         let (vecs, next) = read_named_tangents(body, cursor)?;
@@ -290,7 +275,7 @@ fn read_positional_spline_block(
             2
         };
         if body.get(cursor) == Some(&0xfc) {
-            let (explicit, next) = psb::complete_compact_int(body, cursor + 1)?;
+            let (explicit, next) = psb::compact_int(body, cursor + 1)?;
             t_count = usize::try_from(explicit).ok()?;
             cursor = next;
         }
@@ -302,9 +287,9 @@ fn read_positional_spline_block(
         vecs
     };
 
-    cursor = skip_optional_ref(body, cursor)?;
+    cursor = psb::skip_entity_ref(body, cursor)?;
     if body.get(cursor) == Some(&0xf8) {
-        let (param_count, next) = psb::complete_compact_int(body, cursor + 1)?;
+        let (param_count, next) = psb::compact_int(body, cursor + 1)?;
         (usize::try_from(param_count).ok() == Some(count)).then_some(())?;
         cursor = next;
     }
@@ -390,7 +375,7 @@ pub(crate) fn decode_positional_fillet_body(
     inherited_point_count: Option<usize>,
 ) -> Option<(FilletSurfaceCarrier, usize)> {
     let (envelope, env_end) = read_scalars(body, 0, 10)?;
-    let env_end = skip_optional_ref(body, env_end)?;
+    let env_end = psb::skip_entity_ref(body, env_end)?;
     (body.get(env_end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let mut cursor = env_end + 1;
     if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
@@ -399,18 +384,18 @@ pub(crate) fn decode_positional_fillet_body(
 
     let (pnt, next) = read_positional_spline_block(body, cursor, inherited_point_count, true)?;
     let n = pnt.params.len();
-    cursor = skip_optional_ref(body, next)?;
+    cursor = psb::skip_entity_ref(body, next)?;
     (body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let (ctr, next) = read_positional_spline_block(body, cursor + 1, Some(n), false)?;
     (ctr.params.len() == n).then_some(())?;
-    cursor = skip_optional_ref(body, next)?;
+    cursor = psb::skip_entity_ref(body, next)?;
     (body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let (tan, next) = read_positional_spline_block(body, cursor + 1, Some(n), false)?;
     (tan.params.len() == n).then_some(())?;
-    cursor = skip_optional_ref(body, next)?;
+    cursor = psb::skip_entity_ref(body, next)?;
 
     let (par_v, next) = read_scalars(body, cursor, 2)?;
-    let (offset_type, after_offset) = psb::complete_compact_int(body, next)?;
+    let (offset_type, after_offset) = psb::compact_int(body, next)?;
     (offset_type == 0).then_some(())?;
     (body.get(after_offset) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let body_end = after_offset + 1;
@@ -421,7 +406,7 @@ pub(crate) fn decode_positional_fillet_body(
 
 pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSurfaceCarrier> {
     let (envelope, env_end) = read_scalars(body, 0, 10)?;
-    let env_end = skip_optional_ref(body, env_end)?;
+    let env_end = psb::skip_entity_ref(body, env_end)?;
     let (_, mut cursor) = read_named_field_prefix(body, env_end, "srf_prim_ptr(fillet_srf)")?;
     (body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     cursor += 1;
@@ -433,7 +418,7 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
     let (_, after_id_name) = read_named_field_prefix(body, cursor, "id")?;
     let (_, after_id) = read_signed_or_compact(body, after_id_name)?;
     let (_, after_type_name) = read_named_field_prefix(body, after_id, "type")?;
-    let (spline_type, after_type) = psb::complete_compact_int(body, after_type_name)?;
+    let (spline_type, after_type) = psb::compact_int(body, after_type_name)?;
     (spline_type == SPLINE_TYPE_FILLET).then_some(())?;
     let (_, after_gen_name) = read_named_field_prefix(body, after_type, "gen_info")?;
     (body.get(after_gen_name) == Some(&GEN_INFO_EMPTY_ARRAY)).then_some(())?;
@@ -444,7 +429,7 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
     }
     let (_, after_flip) = read_signed_or_compact(body, flip_cursor)?;
     let (_, after_tc_name) = read_named_field_prefix(body, after_flip, "tan_cond")?;
-    let (_, after_tc) = psb::complete_compact_int(body, after_tc_name)?;
+    let (_, after_tc) = psb::compact_int(body, after_tc_name)?;
 
     let (_, after_ipnts_name) = read_named_field_prefix(body, after_tc, "i_pnts")?;
     let (count, points_start) = read_point_array_header(body, after_ipnts_name)?;
@@ -457,7 +442,7 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
 
     let (_, after_params_name) = read_named_field_prefix(body, after_pnt_tangents, "params")?;
     (body.get(after_params_name) == Some(&0xf8)).then_some(())?;
-    let (p_count, after_p_count) = psb::complete_compact_int(body, after_params_name + 1)?;
+    let (p_count, after_p_count) = psb::compact_int(body, after_params_name + 1)?;
     (usize::try_from(p_count).ok() == Some(count)).then_some(())?;
     let (pnt_params, after_pnt_params) = read_scalars(body, after_p_count, count)?;
     let pnt = DecodedFilletSpline {
@@ -471,7 +456,7 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
         ctr_cursor += 1;
     }
     (body.get(ctr_cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    ctr_cursor = skip_optional_ref(body, ctr_cursor + 1)?;
+    ctr_cursor = psb::skip_entity_ref(body, ctr_cursor + 1)?;
     let (ctr, after_ctr) = read_positional_spline_block(body, ctr_cursor, Some(count), false)?;
 
     let (_, mut tan_cursor) = read_named_field_prefix(body, after_ctr, "tan_spline")?;
@@ -479,7 +464,7 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
         tan_cursor += 1;
     }
     (body.get(tan_cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    tan_cursor = skip_optional_ref(body, tan_cursor + 1)?;
+    tan_cursor = psb::skip_entity_ref(body, tan_cursor + 1)?;
     let (tan, after_tan) = read_positional_spline_block(body, tan_cursor, Some(count), false)?;
 
     let (_, after_p0_name) = read_named_field_prefix(body, after_tan, "par_v_0")?;

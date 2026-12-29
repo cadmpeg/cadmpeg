@@ -494,7 +494,7 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
                 record_index: 41,
                 scope_record_index: 40,
                 local_ordinal: 1,
-                evaluated_value: 0.4,
+                evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(0.4).unwrap(),
                 evaluated_value_offset: 160,
                 parameter_record_index: 40,
                 owned_ordinal: 0,
