@@ -980,10 +980,10 @@ pub(crate) fn project_spatial_sketch_design(
         };
         let (name, visible, native_ref) = sketch_head(placement);
         sketches.push(SpatialSketch {
-            profiles,
             id,
             name,
             visible,
+            profiles,
             native_ref,
         });
     }

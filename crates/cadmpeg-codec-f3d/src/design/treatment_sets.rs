@@ -600,7 +600,7 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             sets[first..].iter_mut().for_each(|set| set.shared = true);
         }
     }
-    for group in unheld(&groups, sets.iter().filter_map(|set| set.group)) {
+    for group in unheld(groups, sets.iter().filter_map(|set| set.group)) {
         sets.push(BevelSet::new(Some(group), Bevel::Unread));
     }
     sets

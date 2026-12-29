@@ -232,9 +232,7 @@ pub(super) fn resolve_stale(
         &named,
         &stored.region,
         &rings,
-        scoped.linear_tolerance,
-        scoped.profile_work,
-        scoped.ctx,
+        scoped,
     )?
     else {
         return Ok(None);

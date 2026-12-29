@@ -843,7 +843,7 @@ fn overlay(
     let evaluations = |overrides| {
         parameter_values(
             overrides,
-            &scoped,
+            scoped,
             input.parameters,
             input.programs,
             ParameterValueSource::EvaluatedOnly,

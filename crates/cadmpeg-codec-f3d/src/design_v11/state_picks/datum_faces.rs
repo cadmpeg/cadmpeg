@@ -280,7 +280,7 @@ impl FeatureWalker<'_, '_> {
                             Picks::Named(members) => members.as_slice().first(),
                             _ => None,
                         },
-                        _ => None,
+                        InputReference::Built(_) => None,
                     })
                     .and_then(|pick| pick.witness.as_ref()?.surface.as_ref())
                 else {
