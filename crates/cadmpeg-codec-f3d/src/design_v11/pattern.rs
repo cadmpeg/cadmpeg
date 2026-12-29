@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular patterns in the v11 design layer (§6.5).
 
-use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::construction::{AxisValue, Construction};
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
