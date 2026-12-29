@@ -1786,14 +1786,14 @@ fn legacy_vertex(
     Ok(index)
 }
 
-fn read_mesh_slot_loop(
+fn read_mesh_slot_loop<'a>(
     ctx: &DecodeContext<'_>,
-    reader: &mut BoundedReader<'_>,
+    reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
     face_count: usize,
     (label, mut read_present): (
         &'static str,
-        impl FnMut(&mut BoundedReader<'_>) -> Result<bool, crate::chunks::FramingError>,
+        impl FnMut(&mut BoundedReader<'a>) -> Result<bool, crate::chunks::FramingError>,
     ),
     children: &mut Vec<Range<usize>>,
     warnings: &mut Diagnostics,
