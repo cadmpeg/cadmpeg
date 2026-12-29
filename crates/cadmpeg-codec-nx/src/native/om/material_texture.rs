@@ -98,8 +98,30 @@ impl MaterialTextureAsset {
         &self.source_entry()[ROOT_PREFIX.len()..]
     }
 
-    pub(super) fn source_entry(&self) -> &str {
+    pub(in crate::native) fn source_entry(&self) -> &str {
         &self.source_entry
+    }
+
+    #[cfg(test)]
+    pub(in crate::native) fn with_sha256(
+        mut self,
+        sha256: cadmpeg_ir::hash::digest::Sha256Digest,
+    ) -> Self {
+        self.sha256 = sha256;
+        self
+    }
+
+    #[cfg(test)]
+    pub(in crate::native) fn with_source(
+        mut self,
+        id: String,
+        source_entry: String,
+        source_offset: u64,
+    ) -> Self {
+        self.id = id;
+        self.source_entry = source_entry;
+        self.source_offset = source_offset;
+        self
     }
 
     #[cfg(test)]
@@ -165,6 +187,13 @@ impl TryFrom<TextureWire> for MaterialTextureAsset {
     }
 }
 
+pub(in crate::native) fn is_material_texture_entry(entry: &crate::container::DirEntry) -> bool {
+    entry.content() == crate::container::EntryContent::MaterialTexture
+        && entry
+            .name
+            .strip_prefix(TEXTURE_PREFIX)
+            .is_some_and(|name| !name.is_empty())
+}
 pub(in crate::native) fn parse_material_texture_header(
     entry_name: &str,
     payload: &[u8],
@@ -188,7 +217,7 @@ pub(in crate::native) fn material_texture_assets(
     let mut entries = container
         .entries
         .iter()
-        .filter(|entry| entry.name.starts_with(TEXTURE_PREFIX))
+        .filter(|entry| is_material_texture_entry(entry))
         .collect::<Vec<_>>();
     entries.sort_by(|first, second| first.name.cmp(&second.name));
     let mut assets = Vec::new();
