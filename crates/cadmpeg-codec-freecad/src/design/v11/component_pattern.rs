@@ -5,7 +5,7 @@
 //! definition of the array as its component, so the layout is in the frame of
 //! the copies.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
@@ -36,7 +36,7 @@ use super::super::{feature_id, parameter_id, ParameterPlace};
 use super::operations::{dimension, linear_layout, Parameters};
 use super::{joints, Source};
 use crate::loss::FreecadLossCode;
-use crate::native::ObjectRecord;
+use crate::native::{ObjectRecord, PropertyRecord};
 use crate::product::array_layout::{CopyLayout, CopyPattern, CopyRun};
 
 const AXES: [&str; 3] = ["x", "y", "z"];
@@ -44,19 +44,31 @@ const AXES: [&str; 3] = ["x", "y", "z"];
 pub(super) fn parameters(
     patterns: &[CopyPattern],
     objects: &[ObjectRecord],
+    properties: &[PropertyRecord],
+    reads: &[StoredParameter],
+    existing_minted: &[StoredParameter],
     source: &Source<'_>,
-    existing: &BTreeSet<ParameterId>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<StoredParameter>, CodecError> {
     let mut parameters = Vec::new();
     if patterns.is_empty() {
         return Ok(parameters);
     }
+    let mut existing = HashSet::new();
+    let mut existing_owned = HashSet::new();
+    for parameter in reads.iter().chain(existing_minted) {
+        existing.insert(parameter.id.clone());
+        if let Some(owner) = parameter.owner.as_ref() {
+            existing_owned.insert((owner.clone(), parameter.name.clone()));
+        }
+    }
     let by_id = objects
         .iter()
         .map(|object| (object.id().as_str(), object))
         .collect::<HashMap<_, _>>();
+    let mut targets = HashSet::new();
     for pattern in patterns {
+        targets.insert(pattern.object.as_str());
         let (Some(&object), Some(engine)) = (
             by_id.get(pattern.object.as_str()),
             source.property(&pattern.object, "ExpressionEngine"),
@@ -64,7 +76,6 @@ pub(super) fn parameters(
             continue;
         };
         let owner = feature_id(object)?;
-        let mut stated = BTreeSet::new();
         for binding in engine.bindings() {
             let Some(expression) = binding.expression else {
                 continue;
@@ -93,7 +104,9 @@ pub(super) fn parameters(
             };
             let value = read.value;
             let id = parameter_id(object, ParameterPlace::Property(path))?;
-            if existing.contains(&id) || !stated.insert(path) {
+            if !existing.insert(id.clone())
+                || !existing_owned.insert((owner.clone(), path.to_owned()))
+            {
                 continue;
             }
             let position = u32::try_from(property.order)
@@ -113,6 +126,15 @@ pub(super) fn parameters(
             });
         }
     }
+    component_parameters::append_referenced(
+        &mut parameters,
+        &mut existing,
+        &mut existing_owned,
+        objects,
+        properties,
+        reads,
+        &targets,
+    )?;
     Ok(parameters)
 }
 
@@ -523,8 +545,10 @@ mod tests {
         let params = parameters(
             &[ortho_pattern("fcstd:native:object#Arr")],
             &objects,
+            &properties,
+            &[],
+            &[],
             &source,
-            &std::collections::BTreeSet::new(),
             &mut losses,
         )
         .unwrap();
@@ -570,8 +594,10 @@ mod tests {
         let params = parameters(
             &[ortho_pattern("fcstd:native:object#Arr")],
             &objects,
+            &properties,
+            &[],
+            &[],
             &source,
-            &std::collections::BTreeSet::new(),
             &mut losses,
         )
         .unwrap();
@@ -643,5 +669,74 @@ mod tests {
                 .map(|p| p.id.as_str())
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn incoming_spreadsheet_reference_to_draft_array_mints_owned_parameter() {
+        let objects = [object("Arr"), object("Sheet")];
+        let properties = [
+            prop(
+                "fcstd:native:object#Arr",
+                "NumberX",
+                "App::PropertyInteger",
+                3,
+                vec![val("Integer", &[("value", "2")])],
+            ),
+            prop(
+                "fcstd:native:object#Arr",
+                "IntervalX",
+                "App::PropertyVectorDistance",
+                4,
+                vec![val(
+                    "PropertyVector",
+                    &[("valueX", "20"), ("valueY", "0"), ("valueZ", "0")],
+                )],
+            ),
+        ];
+        let reads = [
+            StoredParameter {
+                id: ParameterId::mint("fcstd:design:parameter#Sheet:cell:A1".to_owned()).unwrap(),
+                owner: Some(feature_id(&objects[1]).unwrap()),
+                position: 0,
+                name: "A1".to_owned(),
+                expression: "=Arr.NumberX".to_owned(),
+                value: None,
+                properties: BTreeMap::new(),
+                native_ref: None,
+            },
+            StoredParameter {
+                id: ParameterId::mint("fcstd:design:parameter#Sheet:cell:A2".to_owned()).unwrap(),
+                owner: Some(feature_id(&objects[1]).unwrap()),
+                position: 1,
+                name: "A2".to_owned(),
+                expression: "=Arr.IntervalX.x".to_owned(),
+                value: None,
+                properties: BTreeMap::new(),
+                native_ref: None,
+            },
+        ];
+        let source = Source::of(
+            &objects,
+            &properties,
+            crate::persistence::Vocabulary::Objects,
+        );
+        let mut losses = Vec::new();
+        let params = parameters(
+            &[ortho_pattern("fcstd:native:object#Arr")],
+            &objects,
+            &properties,
+            &reads,
+            &[],
+            &source,
+            &mut losses,
+        )
+        .unwrap();
+        let owner = feature_id(&objects[0]).unwrap();
+        let by_name: BTreeMap<_, _> = params
+            .iter()
+            .map(|p| (p.name.as_str(), (p.owner.as_ref(), p.position)))
+            .collect();
+        assert_eq!(by_name.get("NumberX"), Some(&(Some(&owner), 3)));
+        assert_eq!(by_name.get("IntervalX.x"), Some(&(Some(&owner), 4)));
     }
 }

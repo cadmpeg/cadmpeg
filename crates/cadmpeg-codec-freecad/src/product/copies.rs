@@ -282,11 +282,13 @@ pub(crate) fn is_draft_path_array(object: &ObjectRecord, properties: &[&Property
 }
 
 fn is_arch_section_plane(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
-    object.type_name == "App::FeaturePython"
-        && properties
-            .iter()
-            .filter(|property| property.name == "Proxy")
-            .any(|proxy| proxy.is_python_class("ArchSectionPlane", "_SectionPlane"))
+    crate::native::is_python_proxy(
+        object,
+        properties,
+        &["App::FeaturePython"],
+        "ArchSectionPlane",
+        "_SectionPlane",
+    )
 }
 
 pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {

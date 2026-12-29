@@ -20,7 +20,7 @@ pub(crate) fn resolve(
             return None;
         }
     } else if support_property(|name| property(owned, name))
-        .is_some_and(|property| property.links().iter().any(Option::is_some))
+        .is_some_and(|chosen| chosen.property.links().iter().any(Option::is_some))
     {
         return None;
     }

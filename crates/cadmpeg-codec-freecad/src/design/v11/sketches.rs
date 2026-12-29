@@ -1803,6 +1803,7 @@ fn unlinked(targets: &Targets, holder: &FeatureId) -> Anchor {
 
 fn support_property<'a>(source: &Source<'a>, object: &str) -> Option<&'a PropertyRecord> {
     crate::attachment::support_property(|name| source.property(object, name))
+        .map(|chosen| chosen.property)
 }
 
 pub(super) fn support_links(source: &Source<'_>, object: &str) -> Vec<(String, Vec<String>)> {

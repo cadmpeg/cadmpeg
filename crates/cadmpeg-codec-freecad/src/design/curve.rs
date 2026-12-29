@@ -209,11 +209,7 @@ pub(super) fn read_section(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadSection>, CodecError> {
-    let operand = |name: &str| {
-        crate::native::property(properties, name)
-            .filter(|property| property.links().len() == 1)
-            .map(|property| links.selection(property))
-    };
+    let operand = |name: &str| super::combine::read_selection(properties, links, name, 1..=1);
     Ok(Some(ReadSection {
         base: required!(operand("Base")),
         tool: required!(operand("Tool")),

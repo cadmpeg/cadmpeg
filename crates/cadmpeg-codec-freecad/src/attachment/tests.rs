@@ -181,8 +181,43 @@ fn a_script_object_with_a_string_map_mode_does_not_refuse_the_document() {
 }
 
 #[test]
-fn primitive_with_both_support_names_retains_attachment_and_places_primitive() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+fn primitive_with_both_support_names_follows_file_order_and_reports_conflict() {
+    let repeated_code = crate::loss::FreecadLossCode::PersistencePropertyRepeated
+        .note("")
+        .code;
+    let current = r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Base" sub="Face1"/></LinkSubList></Property>"#;
+    let former = r#"<Property name="Support" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Base" sub="Face2"/></LinkSubList></Property>"#;
+    let empty_former = r#"<Property name="Support" type="App::PropertyLinkSubList"><LinkSubList count="0"/></Property>"#;
+    let dynamic_former = r#"<Property name="Support" type="App::PropertyLinkSubList" group="User" doc="" attr="0" ro="0" hide="0"><LinkSubList count="1"><Link obj="Base" sub="Face2"/></LinkSubList></Property>"#;
+
+    for (label, props, expected_sub, expected_taken) in [
+        (
+            "Support before AttachmentSupport",
+            format!("{former}{current}"),
+            "Face1",
+            Some("took AttachmentSupport"),
+        ),
+        (
+            "AttachmentSupport before Support",
+            format!("{current}{former}"),
+            "Face2",
+            Some("took Support"),
+        ),
+        (
+            "empty later Support",
+            format!("{current}{empty_former}"),
+            "Face1",
+            None,
+        ),
+        (
+            "dynamic later Support",
+            format!("{current}{dynamic_former}"),
+            "Face1",
+            None,
+        ),
+    ] {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
  <Object type="PartDesign::Feature" name="Base" id="1"/>
  <Object type="Part::Box" name="Box" id="2"/>
@@ -193,73 +228,102 @@ fn primitive_with_both_support_names_retains_attachment_and_places_primitive() {
   <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
   <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
   <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
-  <Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Base" sub="Face1"/></LinkSubList></Property>
-  <Property name="Support" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Base" sub="Face2"/></LinkSubList></Property>
+  {props}
   <Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/></Property>
   <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
   <Property name="AttachmentOffset" type="App::PropertyPlacement"><PropertyPlacement Px="2" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
  </Properties></Object>
-</ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
-    let namespace = result.ir().native.namespace_any("fcstd").expect("native");
-    let attachments = namespace
-        .arena_as::<crate::native::AttachmentRecord>("attachments")
-        .expect("attachments");
-    let attachment = attachments
-        .iter()
-        .find(|record| record.object == "fcstd:native:object#Box")
-        .expect("Box attachment record must be retained");
-    assert_eq!(
-        attachment.supports[0]
-            .as_ref()
-            .expect("support")
-            .subelements(),
-        ["Face1"]
-    );
-    assert_eq!(
-        attachment.map_mode.map(|mode| mode.to_string()),
-        Some("5".to_owned())
-    );
-    assert_eq!(
-        attachment.placement().expect("placement").rows()[0][3],
-        10.0
-    );
-    assert_eq!(attachment.offset().expect("offset").rows()[0][3], 2.0);
-    assert!(!result.report().losses.iter().any(|loss| loss.code
-        == crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
-            .note("")
-            .code));
-    let primitive = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| crate::test_support::of_object(feature, "Box"))
-        .expect("Box feature");
-    let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
-        &primitive.definition.operation
-    else {
-        panic!(
-            "expected Primitive, got {:?}",
-            primitive.definition.operation
+</ObjectData></Document>"#
         );
-    };
-    assert_eq!(
-        primitive
-            .placement
-            .as_ref()
-            .expect("primitive placement")
-            .resolved
-            .as_ref()
-            .expect("resolved placement")
-            .origin
-            .get()
-            .x,
-        10.0
-    );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect(label);
+        let namespace = result.ir().native.namespace_any("fcstd").expect("native");
+        let attachments = namespace
+            .arena_as::<crate::native::AttachmentRecord>("attachments")
+            .expect("attachments");
+        let attachment = attachments
+            .iter()
+            .find(|record| record.object == "fcstd:native:object#Box")
+            .expect("Box attachment record must be retained");
+        assert_eq!(
+            attachment.supports[0]
+                .as_ref()
+                .expect("support")
+                .subelements(),
+            [expected_sub],
+            "{label}"
+        );
+        assert_eq!(
+            attachment.map_mode.map(|mode| mode.to_string()),
+            Some("5".to_owned()),
+            "{label}"
+        );
+        assert_eq!(
+            attachment.placement().expect("placement").rows()[0][3],
+            10.0,
+            "{label}"
+        );
+        assert_eq!(
+            attachment.offset().expect("offset").rows()[0][3],
+            2.0,
+            "{label}"
+        );
+        assert!(
+            !result.report().losses.iter().any(|loss| loss.code
+                == crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
+                    .note("")
+                    .code),
+            "{label}"
+        );
+        let conflict_losses: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == repeated_code)
+            .collect();
+        match expected_taken {
+            Some(taken) => {
+                assert_eq!(conflict_losses.len(), 1, "{label}: {conflict_losses:?}");
+                assert!(
+                    conflict_losses[0].message.contains(taken),
+                    "{label}: {}",
+                    conflict_losses[0].message
+                );
+            }
+            None => assert!(conflict_losses.is_empty(), "{label}: {conflict_losses:?}"),
+        }
+        let primitive = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, "Box"))
+            .expect("Box feature");
+        let cadmpeg_ir::design::feature::FeatureOperation::Primitive(primitive) =
+            &primitive.definition.operation
+        else {
+            panic!(
+                "{label}: expected Primitive, got {:?}",
+                primitive.definition.operation
+            );
+        };
+        assert_eq!(
+            primitive
+                .placement
+                .as_ref()
+                .expect("primitive placement")
+                .resolved
+                .as_ref()
+                .expect("resolved placement")
+                .origin
+                .get()
+                .x,
+            10.0,
+            "{label}"
+        );
+    }
 }
