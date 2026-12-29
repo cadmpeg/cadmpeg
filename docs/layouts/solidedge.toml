@@ -5978,7 +5978,19 @@ anchor = "| 68 | face topology proxy |"
 
 [[record.gap]]
 offset = 72
-size = 52
+size = 24
+note = "Fields before the side identifier."
+
+[[record.field]]
+name = "side"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | side `Double Value Object` |"
+
+[[record.gap]]
+offset = 100
+size = 24
 note = "Fields before the distance dimension identifier."
 
 [[record.field]]

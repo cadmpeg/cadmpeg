@@ -69,6 +69,7 @@ fn stated(datum: Option<f64>, edges: &[DesignEdgeOperand]) -> (Option<AxisValue>
             types: &[],
         },
         body: (&[], &[]),
+        places: &[],
     };
     let mut read = read(&scopes, &sources);
     state_stored_lines(
