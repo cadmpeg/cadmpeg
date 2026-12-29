@@ -394,7 +394,8 @@ fn quaternion_branches_preserve_a_non_coordinate_rotation_axis() {
         let (translation, rotation) = rigid_motion(rows).expect("valid synthetic motion");
         let rotation = rotation.expect("valid synthetic motion");
         let reached = apply_motion(Vector3::new(2.0, -3.0, 5.0), translation, &rotation);
-        let expected = rows.map(|r| r[0] * 2.0 - r[1] * 3.0 + r[2] * 5.0 + r[3] * 10.0);
+        let expected =
+            rows.map(|r| r[0] * 2.0 - r[1] * 3.0 + r[2] * 5.0 + r[3] * crate::units::MM_PER_CM);
         for (actual, expected) in [reached.x, reached.y, reached.z].into_iter().zip(expected) {
             assert!((actual - expected).abs() < 1e-10);
         }

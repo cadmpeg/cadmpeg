@@ -72,6 +72,14 @@ fn profile_caps(
     let profile = |index: &u32| sketch.profiles.get(usize::try_from(*index).ok()?);
     let first = selected.first().and_then(profile)?;
     let frame = PlaneFrame::of_plane(first.origin.get(), Vector3::from(first.normal))?;
+    let mut by_id = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    cadmpeg_core::decode::extend_unique(
+        &mut by_id,
+        entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch.id)
+            .map(|entity| (entity.id(), entity)),
+    );
     let mut caps = Vec::new();
     for index in selected {
         let profile = profile(index)?;
@@ -80,27 +88,23 @@ fn profile_caps(
         {
             return None;
         }
-        caps.push(profile_cap(&frame, sketch, profile, entities, tolerance)?);
+        caps.push(profile_cap(&frame, profile, &by_id, tolerance)?);
     }
     Some((frame, caps))
 }
 
 fn profile_cap(
     frame: &PlaneFrame,
-    sketch: &SpatialSketch,
     profile: &crate::design::sketches::SpatialSketchProfile,
-    entities: &[SpatialSketchEntity],
+    by_id: &cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        &cadmpeg_ir::design::ids::SpatialSketchEntityId,
+        Option<&SpatialSketchEntity>,
+    >,
     tolerance: f64,
 ) -> Option<Cap> {
     let mut pieces = Vec::new();
     for use_ in &profile.boundary {
-        let mut matches = entities
-            .iter()
-            .filter(|entity| entity.sketch == sketch.id && entity.id() == &use_.entity);
-        let entity = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
+        let entity = by_id.get(&use_.entity).copied().flatten()?;
         pieces.push(boundary_piece(
             frame,
             &entity.geometry,

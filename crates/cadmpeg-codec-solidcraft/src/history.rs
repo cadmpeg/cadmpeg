@@ -111,6 +111,7 @@ struct Tally {
     rounded_counts: usize,
     unit_param_assumed: bool,
     power_sign_assumed: bool,
+    revolve_side_assumed: bool,
     omitted: Vec<Omitted>,
 }
 
@@ -258,6 +259,7 @@ pub(crate) fn decode(
             faces: names::FaceCatalog {
                 faces: &walk.faces,
                 order: &walk.order,
+                bodies: &walk.bodies,
             },
             sketches: &walk.sketches,
             bodies: &walk.bodies,
@@ -528,6 +530,12 @@ impl Tally {
                     .note("an unparenthesized minus before a power operator was read as (-a)^b"),
             );
         }
+        if self.revolve_side_assumed {
+            losses.push(SolidcraftLossCode::HistoryRevolveSideAssumed.note(
+                "a partial revolve profile spanned the axis, so its side was chosen from the \
+                 mean of its bounding curve endpoints",
+            ));
+        }
         losses
     }
 }
@@ -712,6 +720,7 @@ impl Walk<'_, '_> {
                 &self.sketches,
                 &self.bodies,
                 &self.ir.design.sketch_entities,
+                &mut self.tally.revolve_side_assumed,
             ),
             "box" | "cylinder" | "cone" | "sphere" | "torus" => {
                 primitive(kind, record, &self.scope, &self.bodies)
@@ -724,6 +733,7 @@ impl Walk<'_, '_> {
                     faces: names::FaceCatalog {
                         faces: &self.faces,
                         order: &self.order,
+                        bodies: &self.bodies,
                     },
                     integers: &self.integers,
                     replays: &self.replays,
@@ -859,6 +869,7 @@ impl Walk<'_, '_> {
                     names::FaceCatalog {
                         faces: &self.faces,
                         order: &self.order,
+                        bodies: &self.bodies,
                     },
                 )
             }) {
@@ -1355,14 +1366,13 @@ impl Walk<'_, '_> {
     ) -> Result<(), CodecError> {
         let root = make::product_id("0");
         self.parameters(params, &root)?;
-        let known: BTreeSet<ProductDefinitionId> = self
+        let span: BTreeSet<String> = self
             .ir
-            .model
-            .product_definitions
-            .iter()
-            .map(|definition| definition.id.clone())
+            .spanned_definitions(&root)
+            .into_iter()
+            .map(str::to_owned)
             .collect();
-        let spanned = known.len() > 1;
+        let several = span.len() > 1;
         let owned: BTreeSet<BodyId> = self
             .ir
             .model
@@ -1376,7 +1386,7 @@ impl Walk<'_, '_> {
         for (record, component, mut feature) in std::mem::take(&mut self.features) {
             let made = outputs.get(&record).map_or(&[][..], Vec::as_slice);
             let definition = make::product_id(&component.to_string());
-            if spanned && known.contains(&definition) {
+            if several && span.contains(definition.as_str()) {
                 feature.component = Some(definition);
             }
             for (index, body) in (0_u32..).zip(made.iter().filter(|body| owned.contains(*body))) {
@@ -1392,7 +1402,7 @@ impl Walk<'_, '_> {
             features.push(feature);
         }
         let mut joints = assembled.joints;
-        if spanned {
+        if several {
             for joint in &mut joints {
                 joint.component = Some(root.clone());
             }
@@ -1594,6 +1604,72 @@ fn region_targets(
     Some(targets)
 }
 
+/// How far apart (in mm) two line endpoints may lie to count as the same
+/// segment when ignoring an unselected duplicate copy of a selected curve.
+const DUPLICATE_LINE_TOLERANCE: f64 = 1.0e-9;
+
+fn line_endpoints(
+    entity: &SketchEntity<Planar>,
+) -> Option<(cadmpeg_ir::math::Point2, cadmpeg_ir::math::Point2)> {
+    let geometry = match &entity.definition {
+        EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+    }?;
+    match geometry {
+        PlanarCurve::Line { start, end } => Some((start.get(), end.get())),
+        _ => None,
+    }
+}
+
+fn without_duplicate_lines(
+    sketch_entities: &[SketchEntity<Planar>],
+    selected: &BTreeSet<&str>,
+) -> Option<Vec<SketchEntity<Planar>>> {
+    let close = |a: cadmpeg_ir::math::Point2, b: cadmpeg_ir::math::Point2| {
+        (a.u - b.u).hypot(a.v - b.v) <= DUPLICATE_LINE_TOLERANCE
+    };
+    let selected_lines: Vec<_> = sketch_entities
+        .iter()
+        .filter(|entity| {
+            entity
+                .id
+                .as_str()
+                .rsplit_once("%3A")
+                .is_some_and(|(_, name)| selected.contains(name))
+        })
+        .filter_map(line_endpoints)
+        .collect();
+    if selected_lines.is_empty() {
+        return None;
+    }
+    let mut dropped = false;
+    let filtered: Vec<_> = sketch_entities
+        .iter()
+        .filter(|entity| {
+            let is_selected = entity
+                .id
+                .as_str()
+                .rsplit_once("%3A")
+                .is_some_and(|(_, name)| selected.contains(name));
+            if is_selected {
+                return true;
+            }
+            if let Some((a, b)) = line_endpoints(entity) {
+                let duplicate = selected_lines.iter().any(|&(sa, sb)| {
+                    (close(a, sa) && close(b, sb)) || (close(a, sb) && close(b, sa))
+                });
+                if duplicate {
+                    dropped = true;
+                    return false;
+                }
+            }
+            true
+        })
+        .cloned()
+        .collect();
+    dropped.then_some(filtered)
+}
+
 fn decode_profile(
     record: &Value,
     sketch: u64,
@@ -1675,61 +1751,67 @@ fn decode_profile(
                 .and_then(|p| p.get("sides"))
                 .filter(|v| !v.is_null())
                 .and_then(Value::as_array);
-            let decoded_loops = region_targets(
-                profiles,
-                &sketch_id,
-                sketch_entities,
-                |loop_index, face_refs, entities| {
-                    let loop_curves = loops?.get(loop_index)?.as_array()?;
-                    let mut want_curves = BTreeSet::new();
-                    for entry in loop_curves {
-                        want_curves.insert(entry.as_str()?);
-                    }
-                    if want_curves.is_empty() {
+            let match_curves = |loop_index: usize,
+                                face_refs: &[&cadmpeg_ir::design::regions::Face],
+                                entities: &SketchEntityMap<'_>| {
+                let loop_curves = loops?.get(loop_index)?.as_array()?;
+                let mut want_curves = BTreeSet::new();
+                for entry in loop_curves {
+                    want_curves.insert(entry.as_str()?);
+                }
+                if want_curves.is_empty() {
+                    return None;
+                }
+                if let Some(sides) = sides {
+                    if sides.len() != loops?.len() {
                         return None;
                     }
-                    if let Some(sides) = sides {
-                        if sides.len() != loops?.len() {
-                            return None;
-                        }
-                        let entries = sides.get(loop_index)?.as_array()?;
-                        let mut want_sides = BTreeMap::new();
-                        for entry in entries {
-                            want_sides.insert(
-                                entry.get("curve")?.as_str()?,
-                                entry.get("side")?.as_str()?,
-                            );
-                        }
-                        if want_sides.is_empty() {
-                            return None;
-                        }
-                        return match_sided(&want_sides, Some(&want_curves), face_refs, entities);
+                    let entries = sides.get(loop_index)?.as_array()?;
+                    let mut want_sides = BTreeMap::new();
+                    for entry in entries {
+                        want_sides
+                            .insert(entry.get("curve")?.as_str()?, entry.get("side")?.as_str()?);
                     }
-                    let mut matched_index = None;
-                    for (index, face) in face_refs.iter().enumerate() {
-                        if face.pinched || face.outer.iter().any(|usage| usage.doubled) {
-                            continue;
-                        }
-                        let mut got_curves = BTreeSet::new();
-                        let mut valid = true;
-                        for usage in &face.outer {
-                            let Some((_, name)) = usage.entity.as_str().rsplit_once("%3A") else {
-                                valid = false;
-                                break;
-                            };
-                            got_curves.insert(name);
-                        }
-                        if !valid || got_curves != want_curves {
-                            continue;
-                        }
-                        if matched_index.is_some() {
-                            return None;
-                        }
-                        matched_index = Some(index);
+                    if want_sides.is_empty() {
+                        return None;
                     }
-                    matched_index
-                },
-            );
+                    return match_sided(&want_sides, Some(&want_curves), face_refs, entities);
+                }
+                let mut matched_index = None;
+                for (index, face) in face_refs.iter().enumerate() {
+                    if face.pinched || face.outer.iter().any(|usage| usage.doubled) {
+                        continue;
+                    }
+                    let mut got_curves = BTreeSet::new();
+                    let mut valid = true;
+                    for usage in &face.outer {
+                        let Some((_, name)) = usage.entity.as_str().rsplit_once("%3A") else {
+                            valid = false;
+                            break;
+                        };
+                        got_curves.insert(name);
+                    }
+                    if !valid || got_curves != want_curves {
+                        continue;
+                    }
+                    if matched_index.is_some() {
+                        return None;
+                    }
+                    matched_index = Some(index);
+                }
+                matched_index
+            };
+            let decoded_loops = region_targets(profiles, &sketch_id, sketch_entities, match_curves)
+                .or_else(|| {
+                    let mut selected = BTreeSet::new();
+                    for loop_val in loops? {
+                        for entry in loop_val.as_array()? {
+                            selected.insert(entry.as_str()?);
+                        }
+                    }
+                    let filtered = without_duplicate_lines(sketch_entities, &selected)?;
+                    region_targets(profiles, &sketch_id, &filtered, match_curves)
+                });
             if let Some(targets) = decoded_loops {
                 return make::named(targets);
             }
@@ -2036,6 +2118,7 @@ fn revolve(
     sketches: &BTreeMap<u64, SketchUse>,
     bodies: &bind::BodyNames,
     sketch_entities: &[SketchEntity<Planar>],
+    revolve_side_assumed: &mut bool,
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {
@@ -2067,28 +2150,45 @@ fn revolve(
         let angle = rounded_turn(angle);
         (angle > 0.0 && angle <= TAU).then(|| linked_angle(scope, expr, angle))?
     };
-    let span = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
-        Span::symmetric(turn(angle_expr, angle)?, SymmetricMeasure::Total)
+    let (span, total_turn) = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
+        (
+            Span::symmetric(turn(angle_expr, angle)?, SymmetricMeasure::Total),
+            rounded_turn(angle),
+        )
     } else if let Some(second) = second {
-        let start = turn(second, scope.eval_json(second, Kind::Angle)?)?;
-        Span::between(
-            Limit::Amount(start),
-            Limit::Amount(turn(angle_expr, angle)?),
+        let start_angle = scope.eval_json(second, Kind::Angle)?;
+        let start = turn(second, start_angle)?;
+        (
+            Span::between(
+                Limit::Amount(start),
+                Limit::Amount(turn(angle_expr, angle)?),
+            ),
+            rounded_turn(start_angle + angle),
         )
     } else {
-        Span::one_side(Limit::Amount(turn(angle_expr, angle)?))
+        (
+            Span::one_side(Limit::Amount(turn(angle_expr, angle)?)),
+            rounded_turn(angle),
+        )
     };
+    let spans_axis = ranges
+        .iter()
+        .flatten()
+        .any(|&value| value < -PROFILE_ON_AXIS_MM)
+        && ranges
+            .iter()
+            .flatten()
+            .any(|&value| value > PROFILE_ON_AXIS_MM);
+    let profile = decode_profile(record, sketch, sketch_entities)?;
+    let axis = make::axis(origin, if reversed { axis.map(|c| -c) } else { axis })?;
+    if spans_axis && total_turn < TAU {
+        *revolve_side_assumed = true;
+    }
     Some(FeatureOperation::Revolve(Box::new(Revolve {
         loops: operations::loop_nesting(record),
-        axis: Some(make::axis(
-            origin,
-            if reversed { axis.map(|c| -c) } else { axis },
-        )?),
+        axis: Some(axis),
         span: Some(span),
-        ..Revolve::new(
-            decode_profile(record, sketch, sketch_entities)?,
-            make::output(record, bodies),
-        )
+        ..Revolve::new(profile, make::output(record, bodies))
     })))
 }
 

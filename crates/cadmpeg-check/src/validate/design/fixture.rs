@@ -90,6 +90,20 @@ pub(in crate::validate) fn design_findings(ir: &CadIr) -> Vec<Finding> {
     })
 }
 
+pub(in crate::validate) fn design_rule_findings(
+    ir: &CadIr,
+    rule: &str,
+    severity: Option<Severity>,
+) -> Vec<Finding> {
+    design_findings(ir)
+        .into_iter()
+        .filter(|finding| {
+            finding.rule.as_str() == rule
+                && severity.is_none_or(|wanted| finding.severity == wanted)
+        })
+        .collect()
+}
+
 #[track_caller]
 pub(in crate::validate) fn assert_no_design_finding(ir: &CadIr) {
     let findings = design_findings(ir);

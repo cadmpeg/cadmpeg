@@ -11,8 +11,8 @@ use cadmpeg_ir::transform::Transform;
 use serde::{ser::SerializeStruct, Serialize};
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, kept, warn_direct_checksum, ArchiveVersion, BoundedReader,
-    FramingError,
+    checked_count_bytes, chunk_at, kept, long_chunk_at, open_long_chunk, warn_checksum,
+    ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataDescriptor,
@@ -336,19 +336,17 @@ fn anonymous_versioned<'a>(
     verify_container_crc: bool,
     warnings: &mut Diagnostics,
 ) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, (i32, i32)), FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            format!("{label} is not anonymous"),
-        ));
-    }
+    let (chunk, payload, version) = crate::chunks::open_versioned_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        format!("{label} is not anonymous"),
+    )?;
     if verify_container_crc {
-        crate::chunks::warn_checksum(data, &chunk, label, warnings)?;
+        crate::chunks::warn_checksum(data, &chunk, &[], label, warnings)?;
     }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let version = (payload.i32()?, payload.i32()?);
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok((chunk, payload, version))
 }
 
@@ -393,14 +391,15 @@ fn model_component(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(Option<i32>, Uuid, String), FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != MODEL_ATTRIBUTES || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "missing model-component attributes",
-        ));
-    }
-    crate::chunks::warn_checksum(data, &chunk, "model-component attributes", warnings)?;
+    let chunk = long_chunk_at(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        MODEL_ATTRIBUTES,
+        "missing model-component attributes",
+    )?;
+    crate::chunks::warn_checksum(data, &chunk, &[], "model-component attributes", warnings)?;
     let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let major = payload.i32()?;
     let minor = payload.i32()?;
@@ -462,7 +461,7 @@ fn model_component(
         }
     };
     payload.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok((index, id, name))
 }
 
@@ -483,14 +482,14 @@ pub(crate) fn file_reference<'a>(
     }
     let full_path = utf16_retained(ctx, &mut payload, "Rhino file reference full path")?;
     let relative_path = utf16_retained(ctx, &mut payload, "Rhino file reference relative path")?;
-    let hash = chunk_at(data, payload.position(), payload.end(), archive, false)?;
-    if hash.typecode != ANONYMOUS || hash.short() {
-        return Err(FramingError::structural(
-            payload.position(),
-            "missing content-hash chunk",
-        ));
-    }
-    let mut hash_payload = BoundedReader::new(data, hash.body().start, hash.body().end)?;
+    let (hash, mut hash_payload) = open_long_chunk(
+        data,
+        payload.position(),
+        payload.end(),
+        archive,
+        ANONYMOUS,
+        "missing content-hash chunk",
+    )?;
     let hash_major = hash_payload.i32()?;
     let hash_minor = hash_payload.i32()?;
     if hash_major != 1 || hash_minor < 0 {
@@ -504,14 +503,8 @@ pub(crate) fn file_reference<'a>(
     let content_time = hash_payload.u64()?;
     let mut read_sha1 =
         |payload: &mut BoundedReader<'a>| -> Result<([u8; 20], Range<usize>), FramingError> {
-            let digest = chunk_at(data, payload.position(), payload.end(), archive, false)?;
-            if digest.typecode != ANONYMOUS || digest.short() {
-                return Err(FramingError::structural(
-                    payload.position(),
-                    "missing SHA-1 chunk",
-                ));
-            }
-            crate::chunks::warn_checksum(data, &digest, "SHA-1 hash", warnings)?;
+            let digest = crate::chunks::anonymous_chunk(payload, archive, "missing SHA-1 chunk")?;
+            crate::chunks::warn_checksum(data, &digest, &[], "SHA-1 hash", warnings)?;
             let mut bytes = BoundedReader::new(data, digest.body().start, digest.body().end)?;
             let digest_major = bytes.i32()?;
             let digest_minor = bytes.i32()?;
@@ -523,7 +516,7 @@ pub(crate) fn file_reference<'a>(
             }
             let value = bytes.array()?;
             bytes.skip_remaining()?;
-            payload.skip(digest.next_offset() - payload.position())?;
+            payload.advance_past(&digest)?;
             Ok((value, digest.range()))
         };
     let (name_sha1, name_range) = read_sha1(&mut hash_payload)?;
@@ -536,14 +529,14 @@ pub(crate) fn file_reference<'a>(
         content_sha1,
     };
     hash_payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &hash,
         &[name_range, content_range],
         "content hash",
         warnings,
     )?;
-    payload.skip(hash.next_offset() - payload.position())?;
+    payload.advance_past(&hash)?;
     let path_status = payload.u32()?;
     let embedded_file_id = if version.1 >= 1 {
         Some(uuid(&mut payload)?)
@@ -551,7 +544,7 @@ pub(crate) fn file_reference<'a>(
         None
     };
     payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         std::slice::from_ref(&hash.range()),
@@ -593,7 +586,7 @@ fn skip_object_array(
             ));
         }
         ranges.push(chunk.range());
-        reader.skip(chunk.next_offset() - reader.position())?;
+        reader.advance_past(&chunk)?;
     }
     Ok(())
 }
@@ -648,11 +641,10 @@ fn reference_settings<'a>(
             }
 
             children.push(parent.range());
-            implementation_payload
-                .skip(parent.next_offset() - implementation_payload.position())?;
+            implementation_payload.advance_past(&parent)?;
         }
         implementation_payload.skip_remaining()?;
-        warn_direct_checksum(
+        warn_checksum(
             data,
             &implementation,
             &children,
@@ -662,7 +654,7 @@ fn reference_settings<'a>(
         implementation_range = Some(implementation.range());
     }
     payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         implementation_range.as_slice(),
@@ -839,7 +831,7 @@ fn parse_v6(
             linked_children.push(range);
         }
         linked.skip_remaining()?;
-        warn_direct_checksum(
+        warn_checksum(
             data,
             &linked_chunk,
             &linked_children,
@@ -853,7 +845,7 @@ fn parse_v6(
         None
     };
     reader.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &outer_chunk,
         &outer_children,
@@ -875,22 +867,6 @@ fn parse_v6(
         linked_appearance,
         link: linked_file.map_or(LinkSource::None, LinkSource::Structured),
     })
-}
-
-fn skip_definition_child(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-    typecode: u32,
-) -> Result<(), FramingError> {
-    let child = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if child.typecode != typecode || child.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "unexpected definition metadata child",
-        ));
-    }
-    reader.skip(child.next_offset() - reader.position())
 }
 
 fn extract_member_ids(
@@ -926,9 +902,19 @@ fn extract_member_ids(
         ));
     }
     outer.skip_remaining()?;
-    skip_definition_child(data, &mut reader, archive, MODEL_ATTRIBUTES)?;
+    crate::chunks::skip_next_chunk(
+        &mut reader,
+        archive,
+        Some(MODEL_ATTRIBUTES),
+        "unexpected definition metadata child",
+    )?;
     reader.skip(4)?;
-    skip_definition_child(data, &mut reader, archive, ANONYMOUS)?;
+    crate::chunks::skip_next_chunk(
+        &mut reader,
+        archive,
+        Some(ANONYMOUS),
+        "unexpected definition metadata child",
+    )?;
     for _ in 0..3 {
         let count = usize::try_from(reader.u32()?).map_err(|_| FramingError::Overflow {
             offset: reader.position(),

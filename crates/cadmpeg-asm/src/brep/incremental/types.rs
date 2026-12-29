@@ -14,7 +14,8 @@ use crate::history::{
 use crate::sab::Record;
 
 /// Canonical emission pass ordinal matching baseline `brep::units::Pass`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, cadmpeg_derive::WireCode)]
+#[wire(repr = u8, start = 3, method = ordinal)]
 pub(crate) enum OrderPass {
     Carriers,
     Pcurves,
@@ -31,29 +32,6 @@ pub(crate) enum OrderPass {
     InheritedAttributes,
     Unknowns,
     PointEdges,
-}
-
-impl OrderPass {
-    #[inline]
-    pub(crate) const fn ordinal(self) -> u8 {
-        match self {
-            Self::Carriers => 3,
-            Self::Pcurves => 4,
-            Self::Points => 5,
-            Self::Vertices => 6,
-            Self::Edges => 7,
-            Self::Coedges => 8,
-            Self::Loops => 9,
-            Self::FaceRows => 10,
-            Self::Shells => 11,
-            Self::Containers => 12,
-            Self::SavedEdges => 13,
-            Self::Attributes => 14,
-            Self::InheritedAttributes => 15,
-            Self::Unknowns => 16,
-            Self::PointEdges => 17,
-        }
-    }
 }
 
 /// Opaque canonical row ordering key matching baseline `decode_graph_with_workers`
