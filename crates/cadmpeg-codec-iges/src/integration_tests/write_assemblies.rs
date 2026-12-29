@@ -257,6 +257,44 @@ fn hidden_occurrences_are_blank_and_ascii_names_are_kept() {
                     .to_string()));
 }
 
+#[test]
+fn occurrence_names_and_order_survive_a_round_trip() {
+    let mut ir = assembly();
+    for (occurrence, name) in ir.model.occurrences.iter_mut().zip([
+        "parent placement",
+        "turned placement",
+        "shifted placement",
+        "mirrored placement",
+    ]) {
+        occurrence.name = Some(name.into());
+    }
+    let (_, _, read) = written(&ir, IgesVersion::V5_3);
+    assert_valid_model(read.ir());
+    let model = &read.ir().model;
+    let names = |definition: &ProductDefinition| {
+        definition
+            .occurrences
+            .iter()
+            .map(|id| {
+                let occurrence = model.occurrences.iter().find(|o| &o.id == id).unwrap();
+                occurrence.name.clone().unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let root = model
+        .product_definitions
+        .iter()
+        .find(|d| d.is_root())
+        .unwrap();
+    let parent = model
+        .product_definitions
+        .iter()
+        .find(|d| d.source_name.as_deref() == Some("parent"))
+        .unwrap();
+    assert_eq!(names(root), ["parent placement"]);
+    assert_eq!(names(parent), ["turned placement", "shifted placement"]);
+}
+
 type Change = Box<dyn Fn(&mut CadIr)>;
 
 #[test]
