@@ -15,6 +15,7 @@ mod assembly;
 mod body;
 mod bounds;
 mod dressup;
+mod fabrication;
 mod options;
 pub(in crate::validate) mod picks;
 mod sheet_metal;
@@ -190,6 +191,15 @@ fn check_operation(
             body::check_transform_bodies(site, transform, findings);
         }
         FeatureOperation::Flex(flex) => body::check_flex(site, flex, findings),
+        FeatureOperation::CellField(field) => {
+            fabrication::check_cell_field(index, site, field, findings);
+        }
+        FeatureOperation::LivingHinge(hinge) => {
+            fabrication::check_living_hinge(index, site, hinge, findings);
+        }
+        FeatureOperation::PlateJoint(joint) => {
+            fabrication::check_plate_joint(site, joint, findings);
+        }
         FeatureOperation::MoveFaces(faces) => body::check_move_faces(site, faces, findings),
         FeatureOperation::DeleteFaces(faces) => body::check_delete_faces(site, faces, findings),
         FeatureOperation::ReplaceFaces(faces) => body::check_replace_faces(site, faces, findings),

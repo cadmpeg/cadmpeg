@@ -3,10 +3,8 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::branch_reference::{check_references, BranchReference};
-use super::{
-    format_feature_history_id, unique_offset_data_block_id, visit_feature_history_operation_records,
-};
+use super::branch_reference::{check_references, take_branch_items, BranchReference};
+use super::unique_offset_data_block_id;
 use crate::container::Container;
 use crate::om::branch_items::BranchItems;
 use crate::om::thru_curve_branches::{
@@ -112,14 +110,10 @@ impl TryFrom<GroupWire> for FeatureThruCurveConstructionBranchGroup {
             .try_reserve_exact(wire.branches.len())
             .map_err(|_| "branches: allocation failed")?;
         for branch in &mut wire.branches {
-            let mut members = Vec::new();
-            members
-                .try_reserve_exact(branch.members.len())
-                .map_err(|_| "members: allocation failed")?;
-            members.extend(branch.members.iter_mut().map(BranchReference::take_target));
+            let members = take_branch_items(&mut branch.members)?;
             branches.push(ThruCurveBranch {
                 mode: branch.mode,
-                members: ThruCurveBranchItems::from_parts(members, &branch.state_lane)?,
+                members: ThruCurveBranchItems::from_parts(members.into_vec(), &branch.state_lane)?,
                 terminal: branch.terminal.take_target(),
                 suffix: branch.suffix,
             });
@@ -163,36 +157,20 @@ pub(in crate::native) fn feature_thru_curve_construction_branch_groups(
     container: &Container,
 ) -> Result<Vec<FeatureThruCurveConstructionBranchGroup>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut groups = Vec::new();
-    visit_feature_history_operation_records(
+    super::collect_operation_lanes(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(group) = thru_curve_payload_branch_group(record.payload_view()) else {
-                return;
-            };
-            let Some(frame) = group.resolve(entry_offset, |token| {
+        "thru-curve-construction-branch-group",
+        |payload, entry_offset| {
+            thru_curve_payload_branch_group(payload)?.resolve(entry_offset, |token| {
                 unique_offset_data_block_id(&indexed, token.value())
-            }) else {
-                return;
-            };
-            groups.push(FeatureThruCurveConstructionBranchGroup {
-                id: format_feature_history_id(
-                    "thru-curve-construction-branch-group",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                ),
-                operation_label: format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                ),
-                frame,
-            });
+            })
         },
-    )?;
-    Ok(groups)
+        |id, operation_label, _, frame| FeatureThruCurveConstructionBranchGroup {
+            id,
+            operation_label,
+            frame,
+        },
+    )
 }
 
 #[cfg(test)]

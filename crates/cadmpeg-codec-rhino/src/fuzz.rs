@@ -124,7 +124,7 @@ pub fn nurbs(data: &[u8]) {
             data,
             class,
             2..data.len(),
-            crate::settings::MillimeterScale::IDENTITY,
+            crate::curves::CurveSpace::Model(crate::settings::MillimeterScale::IDENTITY),
             selected_archive(data[1]),
         );
     });

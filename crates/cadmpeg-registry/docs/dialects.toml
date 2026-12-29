@@ -1152,7 +1152,7 @@ witness = "code:crates/cadmpeg-codec-f3d/src/manifest.rs"
 # goldens are code-built. Both rows rest on code.
 [format.inventor]
 complete = false
-aliases = ["iam", "ipt"]
+aliases = ["iam", "idw", "ipn", "ipt"]
 
 [[dialect]]
 id = "inventor:cfb3-rse31-meta8"
@@ -1160,6 +1160,20 @@ title = "Inventor CFB document, RSe database schema 31, Meta Stream version 8"
 discriminants = { cfb_storage = "RSeStorage", corroboration = "RSeStorage/RSeSegInfo or RSeStorage/V<digits>/RSeDb", rse_db_schema = "31", meta_stream_marker = "RSe Meta Stream Version 8", meta_stream_version = "8" }
 seam = "schema 31 selects the supported registry grammar; the Meta Stream marker and version select the segment metadata layout"
 witness = "code:crates/cadmpeg-codec-inventor/src/dialect.rs:230"
+
+[[dialect]]
+id = "inventor:idw"
+title = "Inventor drawing document (.idw)"
+discriminants = { cfb_storage = "RSeStorage or drawing root CLSID", document_kind = "drawing", markers = "DlDocDcSegmentType / DlSheet* segments, drawing root CLSID {BBF9FDF1-52DC-11D0-8C04-0800090BE8EC}, Design Tracking Document Subtype/Type, or DLDoc/Drawing streams" }
+seam = "2D drawing document envelope; container, RSe segment inventory, OLE properties, and external model references are extracted while 2D views, sheets, dimensions, and annotations stay native or unmodeled"
+witness = "code:crates/cadmpeg-codec-inventor/src/dialect.rs"
+
+[[dialect]]
+id = "inventor:ipn"
+title = "Inventor presentation document (.ipn)"
+discriminants = { cfb_storage = "RSeStorage or presentation root CLSID", document_kind = "presentation", markers = "presentation RSe segments (Dx*/Ipn*/Presentation*), presentation root CLSID {76283A80-50DD-11D3-A7E3-00C04F79D7BC}, Design Tracking Document Subtype/Type, or Presentation/IPN streams" }
+seam = "exploded-view presentation envelope; container, RSe segment inventory, OLE properties, and external model references are extracted while exploded-view tweaks, trails, camera paths, and storyboard timelines remain unmodeled"
+witness = "code:crates/cadmpeg-codec-inventor/src/dialect.rs"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). Disposition: admitted and degraded, never
@@ -1249,9 +1263,14 @@ witness = "code:crates/cadmpeg-codec-sat/src/detect.rs:43"
 # An `.AD_ASM` is the same kind of compound file with the streams `CONSTITUENTS`,
 # `GLOBAL_PARAMETER_DATA_CACHE`, `LIGHT_CONFIGURATION_DATA`, `PROP_DATA`,
 # `STEP_DATA`, and `VERSION`, and no `SAB_DATA`. It selects `alibre:cfb-assembly`.
+#
+# An `.AD_DRW` is a compound file without `SAB_DATA` that carries Alibre drawing
+# workspace evidence (a dedicated Alibre drawing stream such as `DRAWING_DATA`,
+# a `VERSION` stream with kind `3`, `PROP_DATA` with `subType = 3`, or
+# `STEP_DATA` drawing workspace entities). It selects `alibre:ad-drw`.
 [format.alibre]
 complete = false
-aliases = ["adprt"]
+aliases = ["adprt", "addrw"]
 
 [[dialect]]
 id = "alibre:cfb-acis-binary"
@@ -1266,6 +1285,13 @@ title = "Alibre Design assembly, compound file with a STEP_DATA feature model an
 discriminants = { cfb_streams = "CONSTITUENTS and STEP_DATA without SAB_DATA" }
 seam = "the host row is Admitted when the compound file holds CONSTITUENTS and STEP_DATA and no SAB_DATA. There is no kernel layer: an assembly holds no ACIS body, and its parts are read from their own files"
 witness = "corpus:corpus/alibre/asm_two.AD_ASM"
+
+[[dialect]]
+id = "alibre:ad-drw"
+title = "Alibre Design drawing, compound file without an ACIS body stream"
+discriminants = { cfb_streams = "Alibre drawing stream or STEP_DATA/PROP_DATA/VERSION drawing workspace markers without SAB_DATA" }
+seam = "the host row is Admitted when the compound file carries Alibre drawing workspace evidence and no SAB_DATA stream. There is no kernel layer: a drawing holds 2D sheets, views, dimensions, and annotations rather than a 3D ACIS body, and referenced 3D parts or assemblies remain external documents"
+witness = "spec:docs/formats/alibre.md section 6"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). A `SAB_DATA` stream whose leading bytes are not
@@ -1772,7 +1798,7 @@ witness = "code:crates/cadmpeg-asm/src/dialect.rs"
 # its carrier: SLDPRT uses the 64-byte region after its u16-length description;
 # NX uses the first 512 inflated bytes. No complete token value causes refusal.
 #
-# A standalone transmit file (.x_b/.x_t) is the `xt` format below; its binary
+# A standalone transmit file (.x_b/.x_t/.xmt_bin/.xmt_txt) is the `xt` format below; its binary
 # stream classifies against these rows as an extra layer.
 #
 # The schema token selects one shared identity row. Admission remains a host
@@ -1899,7 +1925,7 @@ title = "Onshape bundle with another schema"
 discriminants = { schema = "other" }
 witness = "code:crates/cadmpeg-codec-onshape/src/dialect.rs"
 # --------------------------------------------------------------------------
-# Standalone Parasolid transmit files (.x_b/.x_t)
+# Standalone Parasolid transmit files (.x_b/.x_t/.xmt_bin/.xmt_txt)
 # --------------------------------------------------------------------------
 # A transmit file opens with two fixed banner lines and a `**PART<n>;`
 # preamble that ends at a `**END_OF_HEADER` line (`parasolid.md` §3.1). The
@@ -1990,34 +2016,54 @@ discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-vwx/src/container.rs"
 
 # --------------------------------------------------------------------------
-# Dassault Systemes 3DXML (.3dxml)
+# Dassault Systemes 3DXML / 3DEXPERIENCE (.3dxml, .3dxc)
 # --------------------------------------------------------------------------
-# A 3DXML file is either a ZIP package carrying `Manifest.xml` (whose
-# `<Manifest>/<Root>` element names the root `Model_3dxml` member) paired with
-# `.3DRep` representation members, or a standalone UTF-8 XML document whose
-# root element is `<Model_3dxml>`.
+# A 3DXML or 3DEXPERIENCE exchange file is one of:
+# - a standard visualization 3DXML ZIP archive (`3dxml:archive`) carrying
+#   `Manifest.xml` and `<Model_3dxml>` visualization data;
+# - an authored v4.x/v5.x 3DXML package or document (`3dxml:authored`) carrying
+#   `WithAuthoringData=true`, `<Authoring>` sections, V6/3DEXPERIENCE PLM
+#   authored structure (`VPMReference`, `CAT3DRepReference`, `CATPart`,
+#   `CATShape`), or embedded CATIA authoring streams;
+# - a CATIA V6 / 3DEXPERIENCE `.3dxc` ZIP exchange package (`3dxml:3dxc`)
+#   carrying `.3dxc` manifest/descriptor metadata, VPM/CAT3DRep product
+#   structure, and embedded representation payloads;
+# - or a standalone UTF-8 `<Model_3dxml>` visualization XML document
+#   (`3dxml:xml`).
 [format.3dxml]
 complete = false
 
 [[dialect]]
 id = "3dxml:archive"
-title = "Dassault Systemes 3DXML ZIP archive"
+title = "Dassault Systemes 3DXML visualization ZIP archive"
 discriminants = { container = "ZIP", member = "Manifest.xml (<Manifest>/<Root>)" }
 witness = "spec:docs/formats/3dxml.md"
 
 [[dialect]]
+id = "3dxml:authored"
+title = "Dassault Systemes 3DXML v4.x/v5.x authored package or document"
+discriminants = { container = "ZIP or flat-xml", markers = "WithAuthoringData=true, <Authoring>, VPMReference/CAT3DRepReference, or .CATPart/.CATShape streams" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+id = "3dxml:3dxc"
+title = "Dassault Systemes CATIA V6 / 3DEXPERIENCE .3dxc exchange ZIP package"
+discriminants = { container = "ZIP", markers = "3DXC Manifest.xml / 3dxc.xml / 3DXCManifest.xml package metadata and VPM/CAT3DRep members" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
 id = "3dxml:xml"
-title = "Dassault Systemes 3DXML standalone XML document"
+title = "Dassault Systemes 3DXML standalone visualization XML document"
 discriminants = { container = "flat-xml", root_element = "Model_3dxml" }
 witness = "spec:docs/formats/3dxml.md"
 
 [[dialect]]
 # Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
 # decode or inspect returns `CodecError::WrongFormat` for every input outside
-# `3dxml:archive` and `3dxml:xml`.
+# `3dxml:archive`, `3dxml:authored`, `3dxml:3dxc`, and `3dxml:xml`.
 id = "3dxml:unknown"
 unknown_kind = "detect-unreachable"
-title = "Input outside the 3DXML archive and standalone XML identities"
+title = "Input outside the 3DXML and 3DEXPERIENCE .3dxc identities"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-3dxml/src/container.rs"
 
@@ -3119,3 +3165,321 @@ title = "Truncated or noncanonical Navisworks container"
 unknown_kind = "recovered-residual"
 discriminants = { container = "noncanonical", header = "truncated #LcUStream or labeled NavisWorks prefix" }
 witness = "code:crates/cadmpeg-codec-nwd/src/header.rs"
+
+
+
+# --------------------------------------------------------------------------
+# Autodesk FBX binary and ASCII (.fbx)
+# --------------------------------------------------------------------------
+# Hierarchical node-tree 3D scene exchange format in two physical encodings:
+#   - Binary 32-bit (`fbx:binary-7100`): 23-byte `Kaydara FBX Binary  \0\x1a\0`
+#     magic + little-endian u32 version < 7500 with 32-bit node record offsets.
+#   - Binary 64-bit (`fbx:binary-7500`): 23-byte binary magic + version >= 7500
+#     with 64-bit node record offsets.
+#   - ASCII (`fbx:ascii`): UTF-8/ASCII text node tree (`; FBX `,
+#     `FBXHeaderExtension:`, `GlobalSettings:`, `Objects:`, `Connections:`).
+[format.fbx]
+complete = false
+aliases = []
+
+[[dialect]]
+id = "fbx:binary-7100"
+title = "Autodesk FBX Binary (32-bit node offsets, < 7500)"
+discriminants = { container = "binary", magic = "Kaydara FBX Binary  \\0\\x1a\\0", version = "< 7500" }
+witness = "spec:docs/formats/fbx.md"
+
+[[dialect]]
+id = "fbx:binary-7500"
+title = "Autodesk FBX Binary (64-bit node offsets, >= 7500)"
+discriminants = { container = "binary", magic = "Kaydara FBX Binary  \\0\\x1a\\0", version = ">= 7500" }
+witness = "spec:docs/formats/fbx.md"
+
+[[dialect]]
+id = "fbx:ascii"
+title = "Autodesk FBX ASCII node tree"
+discriminants = { container = "flat", grammar = "FBXHeaderExtension / Objects / Connections text blocks" }
+witness = "spec:docs/formats/fbx.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and decode/inspect refuse) for inputs that
+# match neither the binary FBX header nor the ASCII FBX node-tree grammar.
+id = "fbx:unknown"
+title = "Unrecognized FBX input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-fbx/src/detect.rs"
+
+
+
+# --------------------------------------------------------------------------
+# PTC Creo Elements/Direct (CoCreate / OneSpace Designer) (.pkg, .bdl, .sdpc, .sdac)
+# --------------------------------------------------------------------------
+# Plain, GZIP, Unix compress (LZW), or ZIP-wrapped CoCreate / SolidDesigner /
+# Creo Elements/Direct Modeling packages, bundles, part content, and assembly
+# content containers.
+[format.cocreate]
+complete = false
+aliases = ["pkg", "bdl", "sdpc", "sdac", "soliddesigner", "onespace"]
+
+[[dialect]]
+id = "cocreate:pkg"
+title = "PTC Creo Elements/Direct (CoCreate) package (.pkg)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-Package, PESD, SolidDesigner, CoCreate, OneSpace, Creo Elements/Direct, or corroborated pkg header" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+id = "cocreate:bdl"
+title = "PTC Creo Elements/Direct (CoCreate) bundle (.bdl)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-Bundle / PESD-Bundle / bundle manifest or multi-member CoCreate bundle" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+id = "cocreate:sdpc"
+title = "PTC Creo Elements/Direct (CoCreate) SolidDesigner part content (.sdpc)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-PartContent / SDPC / PESD-Part part content stream" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+id = "cocreate:sdac"
+title = "PTC Creo Elements/Direct (CoCreate) SolidDesigner assembly content (.sdac)"
+discriminants = { container = "plain, GZIP, Unix compress LZW, or ZIP", header = "SD-AssemblyContent / SDAC / PESD-Assembly assembly content stream" }
+witness = "spec:docs/formats/cocreate.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (or `Low` for a
+# markerless ZIP prefix and `No` on whole-input detection) and forced
+# inspect/decode returns `CodecError::WrongFormat` for every input outside the
+# verified CoCreate package, bundle, SDPC, and SDAC framing identities.
+id = "cocreate:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the PTC Creo Elements/Direct (CoCreate) container identities"
+discriminants = { container = "any other input, including generic gzip/ZIP/tar and Creo Parametric PSB" }
+witness = "code:crates/cadmpeg-codec-cocreate/src/container.rs"
+
+
+
+# --------------------------------------------------------------------------
+# BRL-CAD (.g)
+# --------------------------------------------------------------------------
+# BRL-CAD geometry databases exist in two binary generations: v5 big-endian
+# 8-byte-aligned object records (opening with a Magic1=0x76 / Magic2=0x35
+# Header Object) and v4 128-byte big-endian granules (opening with an
+# ID_IDENT 'I' granule carrying version "v4").
+[format.brlcad]
+complete = false
+
+[[dialect]]
+id = "brlcad:v5"
+title = "BRL-CAD Database Format v5 (.g)"
+discriminants = { header = "8-byte-aligned big-endian Header Object with Magic1=0x76, DLI=1, MajorType=0, and Magic2=0x35" }
+witness = "spec:docs/formats/brlcad.md"
+
+[[dialect]]
+id = "brlcad:v4"
+title = "BRL-CAD Database Format v4 (.g)"
+discriminants = { header = "128-byte ID_IDENT ('I') granule with unit code 0..=9 and version \"v4\"" }
+witness = "spec:docs/formats/brlcad.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and forced
+# inspect/decode returns `CodecError::WrongFormat` for every input outside
+# `brlcad:v5` and `brlcad:v4`.
+id = "brlcad:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the BRL-CAD v5 and v4 database identities"
+discriminants = { header = "any input lacking a valid BRL-CAD v5 Header Object or v4 ID_IDENT granule" }
+witness = "code:crates/cadmpeg-codec-brlcad/src/container.rs"
+
+
+
+# --------------------------------------------------------------------------
+# Kubotek KeyCreator / CADKEY (.ckd)
+# --------------------------------------------------------------------------
+# Kubotek KeyCreator (and its CADKEY predecessor) stores native parts,
+# assemblies, and 2D drawing layouts in `.ckd` files across two container
+# envelopes:
+#   - OLE2 Compound File Binary (`ckd:cfb`): CFBF containers carrying
+#     KeyCreator/CADKEY/Kubotek/CKD directory markers or companion CAD streams
+#     (`PartData`, `ModelData`, `ACIS`) corroborated by vendor
+#     `SummaryInformation` metadata.
+#   - Native binary stream (`ckd:binary`): explicit CADKEY / KeyCreator /
+#     Kubotek binary `.ckd` framing headers at offset 0.
+#   - Refused residual (`ckd:unknown`): inputs matching neither container
+#     envelope are rejected at detection and refused with `WrongFormat`.
+[format.ckd]
+complete = false
+aliases = ["keycreator", "cadkey", "kubotek"]
+
+[[dialect]]
+id = "ckd:cfb"
+title = "Kubotek KeyCreator / CADKEY OLE2 compound document (.ckd)"
+discriminants = { container = "cfb", markers = "KeyCreator/CADKEY/Kubotek/CKD storage or stream markers, or PartData/ModelData/ACIS corroborated by KeyCreator/CADKEY/Kubotek SummaryInformation" }
+witness = "spec:docs/formats/ckd.md"
+
+[[dialect]]
+id = "ckd:binary"
+title = "Kubotek KeyCreator / CADKEY native binary document (.ckd)"
+discriminants = { container = "stream", header = "explicit CADKEY / KeyCreator / Kubotek binary .ckd framing signature" }
+witness = "spec:docs/formats/ckd.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Inputs without a KeyCreator / CADKEY CFB or binary
+# framing signature are rejected by detection and refused with `WrongFormat`.
+id = "ckd:unknown"
+unknown_kind = "detect-unreachable"
+title = "Unrecognized KeyCreator / CADKEY input"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-ckd/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# ASCON KOMPAS-3D (.m3d, .a3d, .cdw)
+# --------------------------------------------------------------------------
+# ASCON KOMPAS-3D part (`.m3d`), assembly (`.a3d`), and 2D drawing (`.cdw`)
+# containers occur in two physical generations:
+#   - Modern v17+ ZIP packages carrying `MetaInfo` / `MetaProductInfo` XML
+#     manifests alongside opaque binary `Model` / `C3D` / `Graphic` streams
+#     (`kompas:m3d-zip`, `kompas:a3d-zip`, `kompas:cdw-zip`).
+#   - Legacy pre-v17 OLE2 Compound File Binary (CFBF) containers carrying
+#     `FileHeader` / `MetaInfo` / `Kompas*` / `Model` / `Part` / `Assembly` /
+#     `Drawing` streams (`kompas:ole2`).
+[format.kompas]
+complete = false
+aliases = ["kompas3d", "m3d", "a3d", "cdw"]
+
+[[dialect]]
+id = "kompas:m3d-zip"
+title = "ASCON KOMPAS-3D v17+ ZIP part (.m3d)"
+discriminants = { container = "zip", manifest = "MetaInfo / MetaProductInfo XML (part/m3d) and Model/C3D streams" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+id = "kompas:a3d-zip"
+title = "ASCON KOMPAS-3D v17+ ZIP assembly (.a3d)"
+discriminants = { container = "zip", manifest = "MetaInfo / MetaProductInfo XML (assembly/a3d) with component references" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+id = "kompas:cdw-zip"
+title = "ASCON KOMPAS-3D v17+ ZIP drawing (.cdw)"
+discriminants = { container = "zip", manifest = "MetaInfo XML (drawing/cdw) and Graphic/Stamp/Sheet streams" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+id = "kompas:ole2"
+title = "ASCON KOMPAS-3D legacy OLE2 compound container (.m3d/.a3d/.cdw)"
+discriminants = { container = "cfb", marker = "FileHeader / MetaInfo / MetaProductInfo / Kompas* CFB streams" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and `open()` refuses with `WrongFormat`)
+# for inputs matching neither a KOMPAS-3D ZIP package nor a KOMPAS-3D OLE2 CFBF.
+id = "kompas:unknown"
+title = "Unrecognized KOMPAS-3D input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-kompas/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# C3D Labs Geometric Kernel (.c3d)
+# --------------------------------------------------------------------------
+# C3D Labs (ASCON / KOMPAS-3D) geometric modeling kernel standalone `.c3d`
+# model streams (`MbModel`) across three canonical container forms:
+#   - Binary (`c3d:binary`): versioned binary header (`C3D\0` / `C3DB` +
+#     endianness/encoding flags + kernel version) or labeled binary header
+#     (`c3d:binary`, `#C3D-V<M>.<m> binary`, `C3D V<M>.<m> binary`, or
+#     `MbModel C3D binary`).
+#   - ASCII (`c3d:ascii`): structured ASCII stream header (`c3d:ascii`,
+#     `#C3D-V<M>.<m> ascii`, `C3D V<M>.<m> ascii`, or `VersionedBinary`
+#     envelope with ASCII mode `0x02`).
+#   - ZIP-wrapped (`c3d:zip`): ZIP archive wrapping a verified canonical
+#     `.c3d` binary or ASCII model stream member.
+#   - Residual refusal (`c3d:unknown`): recognized C3D framing prefix with
+#     unrecognized encoding mode, reserved flag bits, or truncated header;
+#     detection returns `Confidence::No` and forced decode refuses with
+#     `UnsupportedDialect`.
+[format.c3d]
+complete = false
+aliases = ["c3dlabs"]
+
+[[dialect]]
+id = "c3d:binary"
+title = "C3D Labs Geometric Kernel binary model stream (.c3d)"
+discriminants = { container = "stream", header = "C3D\\0 / C3DB versioned binary header (mode 0x01) or labeled binary stream header" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+id = "c3d:ascii"
+title = "C3D Labs Geometric Kernel ASCII model stream (.c3d)"
+discriminants = { container = "stream", header = "c3d:ascii / #C3D-V<M>.<m> ascii / C3D V<M>.<m> ascii header or versioned binary mode 0x02" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+id = "c3d:zip"
+title = "ZIP-wrapped C3D Labs Geometric Kernel model container (.c3d)"
+discriminants = { container = "zip", member = "verified canonical .c3d kernel stream member without foreign CAD ZIP markers" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Inputs carrying a recognized C3D header prefix
+# (`C3D\0`, `C3DB`, `c3d:`, `#C3D-`, or a ZIP wrapping one) with an
+# unsupported encoding mode, non-zero reserved flag bits, or truncated
+# header fail detection (`Confidence::No`) and are refused by decode with
+# `CodecError::UnsupportedDialect`.
+id = "c3d:unknown"
+title = "Unsupported or noncanonical C3D Labs stream framing"
+unknown_kind = "refused-residual"
+discriminants = { container = "noncanonical", header = "C3D prefix with unsupported encoding mode, reserved flags, or truncated header" }
+witness = "code:crates/cadmpeg-codec-c3d/src/header.rs"
+
+
+
+# --------------------------------------------------------------------------
+# TopSolid (.TopPrt, .TopAsm, .top)
+# --------------------------------------------------------------------------
+# TopSolid (Missler Software / TopSolid SAS) spans two container generations:
+#   - TopSolid 7 Part (`topsolid:v7-part`): `.TopPrt` ZIP package or TopSolid 7
+#     binary stream carrying `TopSolid` / `Missler` / `TopSolid.Cad` /
+#     `TopSolid.Kernel` part document headers and optional embedded Parasolid
+#     transmit payloads.
+#   - TopSolid 7 Assembly (`topsolid:v7-asm`): `.TopAsm` ZIP package or
+#     TopSolid 7 binary stream carrying explicit assembly document/constraint
+#     markers (`TopAsm`, `AssemblyDocument`, `TopSolid.Cad.Assembly`,
+#     `AssemblyConstraints`).
+#   - TopSolid 6 (`topsolid:v6`): legacy Missler TopSolid v6 `.top` OLE2 CFBF
+#     or binary stream carrying `Missler` / `TopSolid` / `Top6` markers.
+#   - Unrecognized (`topsolid:unknown`): detection returns `Confidence::No`
+#     (or `Low` for markerless ZIP prefixes, `No` on `detect_whole`) and open
+#     refuses with `WrongFormat`.
+[format.topsolid]
+complete = false
+aliases = ["topprt", "topasm"]
+
+[[dialect]]
+id = "topsolid:v7-part"
+title = "TopSolid 7 Part (.TopPrt)"
+discriminants = { container = "zip-or-stream", marker = "TopSolid/Missler v7 part manifest, TopSolid.Cad.Design, or TopPrt framing" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+id = "topsolid:v7-asm"
+title = "TopSolid 7 Assembly (.TopAsm)"
+discriminants = { container = "zip-or-stream", marker = "TopSolid/Missler v7 assembly manifest, TopSolid.Cad.Assembly, AssemblyConstraints, or TopAsm framing" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+id = "topsolid:v6"
+title = "TopSolid 6 Legacy (.top)"
+discriminants = { container = "cfb-or-stream", marker = "OLE2 CFB with TopSolid6/Top6/Missler streams or legacy TopSolid v6 binary header" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` on whole inputs and `open()` refuses with
+# `WrongFormat` for inputs that match none of `topsolid:v7-part`,
+# `topsolid:v7-asm`, or `topsolid:v6`.
+id = "topsolid:unknown"
+title = "Unrecognized TopSolid input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-topsolid/src/container.rs"

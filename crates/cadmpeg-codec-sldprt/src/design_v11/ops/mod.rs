@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation of a feature, stated from its record.
 
+mod agreement;
 mod body;
 mod body_move;
 mod chamfer_witness;
 pub(super) mod datum;
+pub(super) mod dimensions;
 mod draft_witness;
 mod dressup;
 mod extrude;
@@ -14,6 +16,7 @@ mod offset_witness;
 pub(super) mod outside;
 mod pattern;
 mod picks;
+pub(super) mod relation_groups;
 pub(super) mod revolve;
 mod sizes;
 mod sketch_chain;
@@ -74,8 +77,10 @@ pub(super) struct Out {
     sweep_walls: Vec<FeatureId>,
     /// The surface features whose closing words or boxes are read.
     surface_words: Vec<FeatureId>,
-    /// The surface offsets whose side rests on their reversal flag.
+    /// The offsets of faces whose side rests on their reversal flag.
     offset_sides: Vec<FeatureId>,
+    /// The shells taken to have their walls inside.
+    shell_sides: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
     /// The drafts whose object names parting edges and no face.
     draft_edges: Vec<FeatureId>,
@@ -444,11 +449,21 @@ impl Out {
             )),
             );
         }
+        if !self.shell_sides.is_empty() {
+            let features = self.shell_sides.iter();
+            notes.push(SldprtLossCode::DesignShellSideAssumed.note(format!(
+                "{} shells have zero bytes after their thickness and are taken to have their \
+                 walls inside the body, as the stored solids of such shells show; no field that \
+                 states the side is known: {}",
+                self.shell_sides.len(),
+                NamedCount::of(features)
+            )));
+        }
         if !self.offset_sides.is_empty() {
             let features = self.offset_sides.iter();
             notes.push(SldprtLossCode::DesignOffsetSideAssumed.note(format!(
-                "{} surface offsets are taken along the normals of their faces, or against them \
-                 where the last word of the object is 1; the normal that this word refers to is \
+                "{} offsets of faces are taken along the normals of their faces, or against them \
+                 where the object states a reversal; the normal that this flag refers to is \
                  not established (DI-126): {}",
                 self.offset_sides.len(),
                 NamedCount::of(features)

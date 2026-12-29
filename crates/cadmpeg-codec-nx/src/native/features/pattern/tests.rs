@@ -66,26 +66,27 @@ fn pattern_transform_lane_preserves_wire_and_requires_complete_rows() {
         "encodings",
         "values",
         "raw_values",
-        "selectors",
-        "raw_selectors",
+        "places",
+        "keys",
+        "raw_instances",
         "value_source_offsets",
-        "selector_source_offsets",
+        "instance_source_offsets",
     ];
     check_lane_wire::<FeaturePatternTransformLane>(
-        r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":3,"encodings":["binary32","binary64"],"values":[2.0,1.0],"raw_values":["50200000","3010000000000000"],"selectors":[7,8],"raw_selectors":["07","08"],"source_offset":100,"value_source_offsets":[110,120],"selector_source_offsets":[114,128]}"#,
+        r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":3,"encodings":["binary32","binary64"],"values":[2.0,1.0],"raw_values":["50200000","3010000000000000"],"places":[[1,0],[0,1]],"keys":[0,3],"raw_instances":["020101","010204"],"source_offset":100,"value_source_offsets":[110,120],"instance_source_offsets":[114,128]}"#,
         columns,
     );
     check_lane_wire::<FeaturePatternTransformLane>(
-        r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"wide_rows","declared_count":2,"encodings":["binary64","binary64","binary64","binary64","exact_one"],"values":[0.625,1.0,1.25,1.5,1.0],"raw_values":["3004000000000000","3010000000000000","3014000000000000","3018000000000000","01"],"selectors":[7],"raw_selectors":["07"],"source_offset":100,"value_source_offsets":[110,118,126,134,142],"selector_source_offsets":[143]}"#,
+        r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"wide_rows","declared_count":2,"encodings":["binary64","binary64","binary64","binary64","exact_one"],"values":[0.625,1.0,1.25,1.5,1.0],"raw_values":["3004000000000000","3010000000000000","3014000000000000","3018000000000000","01"],"places":[[1,0]],"keys":[0],"raw_instances":["020101"],"source_offset":100,"value_source_offsets":[110,118,126,134,142],"instance_source_offsets":[143]}"#,
         columns,
     );
 }
 
 #[test]
 fn pattern_rows_reject_scalar_families_outside_their_layout() {
-    let narrow = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":2,"encodings":["exact_one"],"values":[1.0],"raw_values":["01"],"selectors":[7],"raw_selectors":["07"],"source_offset":100,"value_source_offsets":[110],"selector_source_offsets":[111]}"#;
+    let narrow = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":2,"encodings":["exact_one"],"values":[1.0],"raw_values":["01"],"places":[[1,0]],"keys":[0],"raw_instances":["020101"],"source_offset":100,"value_source_offsets":[110],"instance_source_offsets":[111]}"#;
     assert!(serde_json::from_str::<FeaturePatternTransformLane>(narrow).is_err());
-    let wide = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"wide_rows","declared_count":2,"encodings":["binary64","binary64","binary64","binary64","exact_one"],"values":[0.625,1.0,1.25,1.5,1.0],"raw_values":["3004000000000000","3010000000000000","3014000000000000","3018000000000000","01"],"selectors":[7],"raw_selectors":["07"],"source_offset":100,"value_source_offsets":[110,118,126,134,142],"selector_source_offsets":[143]}"#;
+    let wide = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"wide_rows","declared_count":2,"encodings":["binary64","binary64","binary64","binary64","exact_one"],"values":[0.625,1.0,1.25,1.5,1.0],"raw_values":["3004000000000000","3010000000000000","3014000000000000","3018000000000000","01"],"places":[[1,0]],"keys":[0],"raw_instances":["020101"],"source_offset":100,"value_source_offsets":[110,118,126,134,142],"instance_source_offsets":[143]}"#;
     let mut wrong_first: serde_json::Value = serde_json::from_str(wide).unwrap();
     wrong_first["encodings"][0] = cadmpeg_core::json!("binary32");
     wrong_first["raw_values"][0] = cadmpeg_core::json!("50200000");
@@ -102,27 +103,29 @@ fn pattern_rows_reject_scalar_families_outside_their_layout() {
 
 #[test]
 fn pattern_transform_values_follow_the_quarter_scaled_atom_reading() {
-    let json = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":2,"encodings":["binary32"],"values":[2.0],"raw_values":["50200000"],"selectors":[7],"raw_selectors":["07"],"source_offset":100,"value_source_offsets":[110],"selector_source_offsets":[114]}"#;
+    let json = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":2,"encodings":["binary32"],"values":[2.0],"raw_values":["50200000"],"places":[[1,0]],"keys":[0],"raw_instances":["020101"],"source_offset":100,"value_source_offsets":[110],"instance_source_offsets":[114]}"#;
     check_lane_wire::<FeaturePatternTransformLane>(json, &[]);
     let binary32_reading = json.replace("\"values\":[2.0]", "\"values\":[2.5]");
     assert!(serde_json::from_str::<FeaturePatternTransformLane>(&binary32_reading).is_err());
 }
 
 #[test]
-fn pattern_transform_selectors_require_matching_compact_tokens() {
-    let json = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":2,"encodings":["binary32"],"values":[2.0],"raw_values":["50200000"],"selectors":[4096],"raw_selectors":["9000"],"source_offset":100,"value_source_offsets":[110],"selector_source_offsets":[114]}"#;
+fn pattern_transform_instances_require_matching_tokens() {
+    let json = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":2,"encodings":["binary32"],"values":[2.0],"raw_values":["50200000"],"places":[[128,1]],"keys":[300],"raw_instances":["808002812c"],"source_offset":100,"value_source_offsets":[110],"instance_source_offsets":[114]}"#;
     check_lane_wire::<FeaturePatternTransformLane>(json, &[]);
     for (field, value) in [
-        ("selectors", cadmpeg_core::json!([4097])),
-        ("raw_selectors", cadmpeg_core::json!(["90"])),
-        ("raw_selectors", cadmpeg_core::json!(["900000"])),
-        ("raw_selectors", cadmpeg_core::json!(["ff"])),
+        ("places", cadmpeg_core::json!([[127, 1]])),
+        ("places", cadmpeg_core::json!([[128, 2]])),
+        ("keys", cadmpeg_core::json!([299])),
+        ("raw_instances", cadmpeg_core::json!(["80800281"])),
+        ("raw_instances", cadmpeg_core::json!(["808002812c00"])),
+        ("raw_instances", cadmpeg_core::json!(["808000812c"])),
     ] {
         assert_rejects_edit::<FeaturePatternTransformLane>(
             json,
             &format!("/{field}"),
             value,
-            "selectors",
+            "raw_instances",
         );
     }
 }

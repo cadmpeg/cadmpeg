@@ -74,6 +74,24 @@ impl<Id> BodyCounter<Id> {
         self.uncounted |= allocates;
     }
 
+    /// Registers explicit `body_names` emitted by a feature whose implicit
+    /// body count is untracked (such as a pattern, mirror, or copy move).
+    /// This never clears `uncounted` and never invents implicit `BodyN` names.
+    pub(crate) fn step_explicit(
+        &mut self,
+        id: Option<Id>,
+        explicit_names: impl IntoIterator<Item = String>,
+    ) where
+        Id: Clone,
+    {
+        let Some(id) = id else {
+            return;
+        };
+        for name in explicit_names {
+            self.register(name, id.clone());
+        }
+    }
+
     fn register(&mut self, name: String, id: Id) -> bool {
         if self.makers.contains_key(&name) {
             return false;

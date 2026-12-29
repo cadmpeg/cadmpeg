@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "cocreate"
+name = "PTC Creo Elements/Direct"
+scopes = ["cocreate"]
+codec = "CoCreateCodec"
+extensions = ["pkg", "bdl", "sdpc", "sdac"]

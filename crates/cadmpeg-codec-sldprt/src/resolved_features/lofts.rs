@@ -26,6 +26,7 @@ struct Operands {
     sections: Vec<u32>,
     guides: Result<Vec<Option<u32>>, &'static str>,
     short_form: bool,
+    guide_short_form: bool,
     all_reference: bool,
 }
 
@@ -218,6 +219,7 @@ fn operands_at(
         sections,
         guides,
         short_form: short_form || guide_short,
+        guide_short_form: guide_short,
         all_reference: reference_sections == usize::from(count),
     })
 }
@@ -303,6 +305,10 @@ fn consensus(
         sections: first.sections,
         guides,
         short_form: votes.iter().flatten().any(|reading| reading.short_form),
+        guide_short_form: votes
+            .iter()
+            .flatten()
+            .any(|reading| reading.guide_short_form),
         all_reference: votes.iter().flatten().all(|reading| reading.all_reference),
     })
 }
@@ -348,7 +354,10 @@ fn is_loft(feature: &Feature) -> bool {
 pub(crate) struct LoftOperands {
     pub(crate) sections: Result<Vec<Result<String, String>>, String>,
     pub(crate) guides: Result<Vec<Option<Result<String, String>>>, &'static str>,
+    /// Whether a section or a guide has an assumed source form.
     pub(crate) short_form: bool,
+    /// Whether a guide has an assumed source form.
+    pub(crate) guide_short_form: bool,
 }
 
 const SURFACE_SECTION_FORM: &str = "its sections do not use the header-word source placement";
@@ -358,6 +367,7 @@ fn unread(reason: &'static str) -> LoftOperands {
         sections: Err(reason.to_owned()),
         guides: Err(reason),
         short_form: false,
+        guide_short_form: false,
     }
 }
 
@@ -393,6 +403,7 @@ pub(crate) fn operands(
         sections: Ok(sections),
         guides,
         short_form: operands.short_form,
+        guide_short_form: operands.guide_short_form,
     })
 }
 

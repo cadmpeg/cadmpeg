@@ -10,7 +10,9 @@ use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_me
 use super::{indexed_header, lp_utf16, push_reference_u64};
 
 const SCOPE: u32 = 1400;
+const SCOPE_ENTITY: u64 = 1400;
 const EDGE_ROLE: u64 = 0x0000_0008_0000_0000;
+const FACE_ROLE: u64 = 0x0000_0010_0000_0000;
 const BASE_TYPE: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const TYPES: [&str; 5] = [
     "00000000-0000-0000-0000-000000001410",
@@ -71,6 +73,36 @@ impl Set {
             padding: 0,
         }
     }
+}
+
+/// Constant sets of one type version in a scope with a compact flag run.
+#[derive(Clone, Copy)]
+struct Earlier {
+    version: u32,
+    corner: u8,
+    paired: Option<PairedWeights>,
+}
+
+/// Two constant sets of one scope and the weights in its reference table.
+#[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent fixture toggles model orthogonal stream mutations"
+)]
+pub(crate) struct PairedWeights {
+    pub(crate) layouts: [u32; 2],
+    pub(crate) weights: [Option<f64>; 2],
+    /// Each radius is before its weight in the reference table.
+    pub(crate) is_radius_first: bool,
+    /// Each set names the weight that the table pairs with the second.
+    pub(crate) is_crossed: bool,
+    /// The reference table does not list the weight of the second set.
+    pub(crate) is_last_weight_unlisted: bool,
+    /// The second set names a face group that the reference table lists after
+    /// the first edge group, and the radius of the first set.
+    pub(crate) is_radius_shared: bool,
+    /// The sets store the flag 0.
+    pub(crate) is_chain_off: bool,
 }
 
 struct Stream {
@@ -174,6 +206,104 @@ impl Stream {
         indexed_header(&mut self.bytes, edge_class, edge + 80);
     }
 
+    /// A constant set of version 4, 7, or 9 at `ordinal`, its edge group and its
+    /// owners, in the layouts of DR-390 and `docs/formats/f3d.md` §3.1.
+    fn earlier_constant(&mut self, ordinal: u32, radius: f64, version: u32) {
+        let [_, group, edge] = set_records(ordinal);
+        self.references.extend([u64::from(group), u64::from(edge)]);
+        self.owner(group + 10, "Radius", radius);
+        self.owner(group + 13, "TangencyWeight", 1.0);
+        self.earlier_set(ordinal, version, [group + 10, group + 13], EDGE_ROLE, 1);
+    }
+
+    /// The owner-local order of the weights is the reverse of the set order.
+    fn paired_weights(&mut self, paired: PairedWeights) {
+        let PairedWeights {
+            layouts, weights, ..
+        } = paired;
+        let chain = u8::from(!paired.is_chain_off);
+        let sets = [(0, 0.1), (1, 0.2)];
+        for ((ordinal, _), weight) in sets.into_iter().zip(weights).rev() {
+            if let Some(weight) = weight {
+                self.owner(set_records(ordinal)[1] + 13, "TangencyWeight", weight);
+            }
+        }
+        self.references.clear();
+        for (((ordinal, radius), weight), layout) in sets.into_iter().zip(weights).zip(layouts) {
+            let [_, group, edge] = set_records(ordinal);
+            if paired.is_radius_shared && ordinal == 1 {
+                let first = set_records(0)[1];
+                self.earlier_set(ordinal, layout, [first + 10, first + 13], FACE_ROLE, chain);
+                continue;
+            }
+            self.references.extend([u64::from(group), u64::from(edge)]);
+            if paired.is_radius_shared {
+                let [_, face_group, face] = set_records(1);
+                self.references
+                    .extend([u64::from(face_group), u64::from(face)]);
+            }
+            let is_listed = ordinal == 0 || !paired.is_last_weight_unlisted;
+            let weight = weight.filter(|_| is_listed).map(|_| u64::from(group + 13));
+            if !paired.is_radius_first {
+                self.references.extend(weight);
+            }
+            self.owner(group + 10, "Radius", radius);
+            if paired.is_radius_first {
+                self.references.extend(weight);
+            }
+            let named = if paired.is_crossed { 1 } else { ordinal };
+            let named_weight = set_records(named)[1] + 13;
+            self.earlier_set(
+                ordinal,
+                layout,
+                [group + 10, named_weight],
+                EDGE_ROLE,
+                chain,
+            );
+        }
+    }
+
+    /// The constant set of `version` at `ordinal` with its radius and weight
+    /// owners and the flag `chain`, and its operand group with `role`.
+    fn earlier_set(
+        &mut self,
+        ordinal: u32,
+        version: u32,
+        [radius, weight]: [u32; 2],
+        role: u64,
+        chain: u8,
+    ) {
+        let [set_record, group, edge] = set_records(ordinal);
+        let (flag, group_at, radius_at, ordinal_at, weight_at, length) = match version {
+            4 => (23, 26, 57, 72, None, 80),
+            7 => (23, 26, 58, 73, Some(77), 92),
+            9 => (24, 27, 59, 74, Some(78), 93),
+            _ => panic!("no fixture for version {version}"),
+        };
+        let mut body = vec![0; length - 11];
+        let mut put = |at: usize, bytes: &[u8]| {
+            body[at - 11..at - 11 + bytes.len()].copy_from_slice(bytes);
+        };
+        put(22, &[1]);
+        put(flag, &[chain]);
+        put(ordinal_at, &ordinal.to_le_bytes());
+        for (at, record) in [(group_at, group), (radius_at, radius)]
+            .into_iter()
+            .chain(weight_at.map(|at| (at, weight)))
+        {
+            let mut reference = Vec::new();
+            push_reference_u64(&mut reference, u64::from(record));
+            put(at, &reference);
+        }
+        self.append(Kind::Set, set_record, &body);
+        self.append(
+            Kind::Group,
+            group,
+            &operand_group(group, &[u64::from(edge)], role),
+        );
+        indexed_header(&mut self.bytes, *b"259", group);
+    }
+
     /// The set at `ordinal`, its edge group and its owners. The set frame is
     /// the current form of `docs/formats/f3d.md` §3.1.
     fn set(&mut self, ordinal: u32, set: &Set) {
@@ -237,7 +367,11 @@ impl Stream {
         body.extend_from_slice(&[set.padding; 4]);
         self.append(Kind::Set, set_record, &body);
 
-        self.append(Kind::Group, group, &edge_group(group, edge));
+        self.append(
+            Kind::Group,
+            group,
+            &operand_group(group, &[u64::from(edge)], EDGE_ROLE),
+        );
         indexed_header(&mut self.bytes, *b"259", group);
     }
 }
@@ -262,12 +396,12 @@ fn run(out: &mut Vec<u8>, targets: &[u64]) {
     }
 }
 
-fn edge_group(group: u32, edge: u32) -> Vec<u8> {
+fn operand_group(group: u32, members: &[u64], role: u64) -> Vec<u8> {
     let mut out = vec![0; 10];
-    run(&mut out, &[u64::from(edge)]);
+    run(&mut out, members);
     out.extend_from_slice(&[0; 2]);
     out.extend_from_slice(&0_u32.to_le_bytes());
-    out.extend_from_slice(&EDGE_ROLE.to_le_bytes());
+    out.extend_from_slice(&role.to_le_bytes());
     out.extend_from_slice(&[0; 10]);
     out.extend_from_slice(&1_u32.to_le_bytes());
     out.extend_from_slice(&1.0_f64.to_le_bytes());
@@ -280,18 +414,18 @@ fn edge_group(group: u32, edge: u32) -> Vec<u8> {
     out
 }
 
-fn scope(count: u32, references: &[u64], run_flag: bool) -> Vec<u8> {
+fn scope(count: u32, references: &[u64], class: [u8; 3], flag_run: &[u8]) -> Vec<u8> {
     let column = |place: usize| {
         (0..count)
             .map(|ordinal| u64::from(set_records(ordinal)[place]))
             .collect::<Vec<_>>()
     };
     let mut out = Vec::new();
-    indexed_header(&mut out, *b"268", SCOPE);
+    indexed_header(&mut out, class, SCOPE);
     out.extend_from_slice(&[0; 10]);
     run(&mut out, &column(0));
     out.extend_from_slice(&0_u32.to_le_bytes());
-    out.extend_from_slice(&[1, 0, u8::from(run_flag)]);
+    out.extend_from_slice(flag_run);
     out.extend_from_slice(&[0; 9]);
     run(&mut out, &column(1));
     lp_utf16(&mut out, "00000000-0000-0000-0000-000000000000");
@@ -306,18 +440,47 @@ fn scope(count: u32, references: &[u64], run_flag: bool) -> Vec<u8> {
 }
 
 pub(crate) fn f3d_with_fillet(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
-    archive(smbh, sets, true, false)
+    archive(smbh, sets, true, false, None)
 }
 
 pub(crate) fn f3d_with_clear_run_flag(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
-    archive(smbh, sets, false, false)
+    archive(smbh, sets, false, false, None)
 }
 
 pub(crate) fn f3d_with_fillet_edge_past_a_position(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
-    archive(smbh, sets, true, true)
+    archive(smbh, sets, true, true, None)
 }
 
-fn archive(smbh: &[u8], sets: &[Set], run_flag: bool, edge_past_a_position: bool) -> Vec<u8> {
+/// One constant set of `version` under the compact flag run `corner 01`.
+pub(crate) fn f3d_with_earlier_fillet(smbh: &[u8], version: u32, corner: u8) -> Vec<u8> {
+    let sets = [Set::new(Law::Radius(0.1))];
+    let earlier = Earlier {
+        version,
+        corner,
+        paired: None,
+    };
+    archive(smbh, &sets, true, false, Some(earlier))
+}
+
+/// Two sets of type version 4 in the given layouts, each weight paired with its
+/// set by the reference table alone.
+pub(crate) fn f3d_with_paired_fillet_weights(smbh: &[u8], paired: PairedWeights) -> Vec<u8> {
+    let sets = [0.1, 0.2].map(|radius| Set::new(Law::Radius(radius)));
+    let earlier = Earlier {
+        version: 4,
+        corner: 1,
+        paired: Some(paired),
+    };
+    archive(smbh, &sets, true, false, Some(earlier))
+}
+
+fn archive(
+    smbh: &[u8],
+    sets: &[Set],
+    run_flag: bool,
+    edge_past_a_position: bool,
+    earlier: Option<Earlier>,
+) -> Vec<u8> {
     let (bytes, records) = generated_design_bulkstream();
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> =
         generated_design_types(GeneratedDesignMetastreamVariant::BaseFeature);
@@ -329,8 +492,18 @@ fn archive(smbh: &[u8], sets: &[Set], run_flag: bool, edge_past_a_position: bool
         references: Vec::new(),
         local_ordinal: 0,
     };
-    for (ordinal, set) in (0..).zip(sets) {
-        stream.set(ordinal, set);
+    let paired = earlier.and_then(|earlier| earlier.paired);
+    if let Some(paired) = paired {
+        stream.paired_weights(paired);
+    }
+    let unpaired = if paired.is_some() { &[] } else { sets };
+    for (ordinal, set) in (0..).zip(unpaired) {
+        match (earlier, &set.law) {
+            (Some(earlier), Law::Radius(radius)) => {
+                stream.earlier_constant(ordinal, *radius, earlier.version);
+            }
+            _ => stream.set(ordinal, set),
+        }
     }
     if edge_past_a_position {
         stream.edge_past_a_position();
@@ -338,10 +511,25 @@ fn archive(smbh: &[u8], sets: &[Set], run_flag: bool, edge_past_a_position: bool
     let count = u32::try_from(sets.len()).expect("set count");
     let offset = u64::try_from(stream.bytes.len()).expect("scope offset");
     stream.records.push((u64::from(SCOPE), offset));
-    let scope = scope(count, &stream.references, run_flag);
+    let compact_run;
+    let current_run = [1, 0, u8::from(run_flag)];
+    let flag_run: &[u8] = match earlier {
+        Some(earlier) => {
+            compact_run = [earlier.corner, 1];
+            &compact_run
+        }
+        None => &current_run,
+    };
+    let scope = scope(count, &stream.references, *b"268", flag_run);
     stream.bytes.extend_from_slice(&scope);
-    for (guid, entities) in TYPES.into_iter().zip(&stream.entities) {
-        types.push((guid, BASE_TYPE, 1, "Fusion", entities));
+    for (place, (guid, entities)) in TYPES.into_iter().zip(&stream.entities).enumerate() {
+        let (guid, version) = if place == Kind::Set.place() {
+            let version = earlier.map_or(10, |earlier| earlier.version);
+            ("4A557CE2-375C-4F69-AA76-2403109F1493", version)
+        } else {
+            (guid, 1)
+        };
+        types.push((guid, BASE_TYPE, version, "Fusion", entities));
     }
     append_timeline(
         &mut stream.bytes,
@@ -350,6 +538,17 @@ fn archive(smbh: &[u8], sets: &[Set], run_flag: bool, edge_past_a_position: bool
         u64::from(SCOPE),
     );
     types.push(TIMELINE_TYPE);
+    let row = types
+        .iter_mut()
+        .find(|(.., entities)| *entities == [SCOPE_ENTITY])
+        .expect("the type row of the scope");
+    *row = (
+        "A07D5F17-68CB-464D-9935-BF68E98A865F",
+        BASE_TYPE,
+        if earlier.is_some() { 2 } else { 3 },
+        "Fusion",
+        &[SCOPE_ENTITY],
+    );
     if edge_past_a_position {
         types.push((
             "00000000-0000-0000-0000-000000001505",

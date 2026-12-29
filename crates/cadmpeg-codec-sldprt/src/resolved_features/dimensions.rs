@@ -11,7 +11,7 @@ use super::endpoints::{
 };
 use super::markers::{
     current_geometry_locus_arc_handle_point, has_prefix, inline_arc_coordinates,
-    sketch_marker_follows, sketch_marker_prefix_at,
+    sketch_marker_follows, sketch_marker_offsets, sketch_marker_prefix_at,
 };
 use super::relation_geometry::{
     declared_entity_handle_circular_marker, declared_entity_handle_has_resolved_pair,
@@ -679,7 +679,7 @@ fn transformed_dimensioned_arc(
     arc: &DimensionedArcNative,
 ) -> Option<DimensionedArcGeometry> {
     let geometry = (|| {
-        let transform_point = |stored: [f64; 2]| transform.place(native_cell(stored));
+        let transform_point = |stored: [f64; 2]| transform.place_native(stored);
         let center = transform_point(arc.center)?;
         let start = transform_point(arc.start)?;
         let end = transform_point(arc.end)?;
@@ -810,7 +810,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         let Some(construction) = carrier.construction else {
             continue;
         };
-        let Some(center) = transform.place(native_cell(carrier.center())) else {
+        let Some(center) = transform.place_native(carrier.center()) else {
             continue;
         };
         if entities.iter().any(|entity| {
@@ -1074,13 +1074,7 @@ pub(super) fn compact_legacy_radial_circle_index(payload: &[u8], offset: usize) 
 
 fn radial_circle_records(payload: &[u8]) -> Vec<(usize, usize, bool)> {
     let mut records = Vec::new();
-    let Some(scan_len) = payload.len().checked_sub(LEGACY_SKETCH_MARKER.len() - 1) else {
-        return records;
-    };
-    for offset in 0..scan_len {
-        if !sketch_marker_prefix_at(payload, offset) {
-            continue;
-        }
+    for offset in sketch_marker_offsets(payload, 0..payload.len()) {
         let Some(radial) = compact_radial_circle_index(payload, offset)
             .or_else(|| extended_terminal_repeated_radial_circle_index(payload, offset))
         else {

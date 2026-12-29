@@ -9,10 +9,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
 use cadmpeg_ir::report::check::Finding;
+
+use super::fit::possible_kinds;
 
 use super::index::DesignIndex;
 use super::matching::Matchers;
@@ -133,27 +134,13 @@ pub(super) fn check<'a>(
 }
 
 fn picks_bodies(pick: &Picked) -> bool {
-    match &pick.target {
-        PickTarget::Entity(name) => {
-            let kinds = name.kinds();
-            kinds.is_empty() || kinds.contains(&NameKind::Body)
-        }
-        PickTarget::Native { .. }
-        | PickTarget::FeatureResult(_)
-        | PickTarget::ContainerResult(_)
-        | PickTarget::Publication(_)
-        | PickTarget::TemplateInput { .. } => true,
-        PickTarget::Sketch(_)
-        | PickTarget::SketchEntity(_)
-        | PickTarget::SpatialSketchEntity(_)
-        | PickTarget::SketchRegion { .. }
-        | PickTarget::SketchLoopRegion { .. }
-        | PickTarget::SketchFrame { .. }
-        | PickTarget::Datum { .. }
-        | PickTarget::Principal { .. }
-        | PickTarget::Feature(_)
-        | PickTarget::Component => false,
+    if matches!(
+        pick.target,
+        PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_) | PickTarget::Datum { .. }
+    ) {
+        return false;
     }
+    possible_kinds(None, &pick.target).is_none_or(super::fit::KindSet::contains_body)
 }
 
 #[cfg(test)]

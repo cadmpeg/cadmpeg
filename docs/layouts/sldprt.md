@@ -2549,7 +2549,8 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 14 | `zeros` | `bytes[14]` | little | spec | fourteen zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 14 | 4 | `relation_type` | `u32` | little | spec | the u32 relation type |
-| 18 | 4 | `second` | `u32` | little | spec | a u32, a u32 in place of the u16 |
+| 18 | 2 | `operand_count` | `u16` | little | spec | the operand count, the row flag |
+| 20 | 2 | `row_flag` | `u16` | little | spec | the operand count, the row flag |
 | 22 | 4 | `third` | `u32` | little | spec | a u32 in place of the u16 (its high half is zero) |
 | 26 | 4 | `last` | `u32` | little | spec | and the last u32 |
 
@@ -5047,6 +5048,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `object_id` | `u32` | little | spec | the parameter's object identifier as a little-endian u32 at trailer +0 |
+| 18 | 4 | `measure` | `u32` | little | spec | the operand count stands at trailer +22 |
 | 22 | 2 | `operand_count` | `u16` | little | spec | the operand count stands at trailer +22 |
 | 24 | 4 | `word` | `u32` | little | spec | the u32 at trailer +24 |
 | 28 | 2 | `flag` | `u16` | little | spec | Before 10000 the u16 at trailer +28 is a separate word |
@@ -5055,7 +5057,6 @@ Parsed by:
 Unstated regions:
 
 - `4..18` (14 B): Fourteen bytes.
-- `18..22` (4 B): The relation code of the measure, two bytes before its place in later files.
 
 ## `sketch_external_handle_block_54`
 
@@ -5993,7 +5994,8 @@ Parsed by:
 | 0 | 14 | `zeros` | `bytes[14]` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 14 | 2 | `flag` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 16 | 4 | `relation_type` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
-| 20 | 4 | `second` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 20 | 2 | `operand_count` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 22 | 2 | `row_flag` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 24 | 2 | `third` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 26 | 4 | `last` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 
@@ -6016,6 +6018,26 @@ Parsed by:
 | 74 | 8 | `operand_ff` | `bytes[8]` | little | spec | Each relation in this form is 126 bytes |
 | 82 | 24 | `tail_zeros` | `bytes[24]` | little | spec | Each relation in this form is 126 bytes |
 | 106 | 20 | `member_data` | `bytes[20]` | little | spec | Each relation in this form is 126 bytes |
+
+## `sketch_group_member`
+
+Spec §Sketch objects · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `entry` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 2 | 2 | `previous` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 4 | 2 | `next` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 6 | 2 | `own` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 8 | 2 | `step` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 10 | 2 | `one` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 12 | 2 | `first_steps` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 14 | 2 | `zero` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 16 | 2 | `second_steps` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 18 | 2 | `last_zero` | `u16` | little | spec | each followed by a 20-byte group member record |
 
 ## `compact_mirror_plane_tail`
 
@@ -7420,6 +7442,43 @@ Parsed by:
 Unstated regions:
 
 - `0..5` (5 B): The spec gives no field here.
+
+## `face_move_lead`
+
+Spec §2.3 · layout: byte offsets · size: 16 B
+
+The words of a face move before its first face.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/face_moves.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `motion` | `u32` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces |
+| 4 | 2 | `zero` | `u16` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces · value `0` |
+| 6 | 4 | `reversed` | `u32` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces |
+| 10 | 4 | `one` | `u32` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces · value `1` |
+| 14 | 2 | `face_count` | `u16` | little | spec | a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces |
+
+## `face_move_frame_tail`
+
+Spec §2.3 · layout: byte offsets · size: 200 B
+
+The frame of a face move from its rotation to the bytes that close it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/face_moves.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 72 | `rotation` | `f64[9]` | little | spec | a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres |
+| 72 | 4 | `zero` | `u32` | little | spec | a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres · value `0` |
+| 76 | 24 | `translation` | `f64[3]` | little | spec | a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres |
+| 186 | 14 | `end` | `bytes[14]` | little | spec | `03 02` and twelve zero bytes stand 186 bytes after the start of the rotation · value `[3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
+Unstated regions:
+
+- `100..186` (86 B): Undecoded bytes between the translation and the closing bytes.
 
 ## Not tabulated
 
