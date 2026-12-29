@@ -210,9 +210,10 @@ fn a_bare_stream_with_zero_user_fields_strips_them_and_refuses_nonzero_words() {
     );
 
     let mut nz_cells = header("SCH_1_13006", None);
+    let (_, neutral_header) = streams(&nz_cells);
     nz_cells.pop();
     nz_cells.push(Cell::U32(2));
-    let (body, neutral_header) = streams(&nz_cells);
+    let (body, _) = streams(&nz_cells);
     nz_cells.extend([Cell::U16(29), Cell::I16(3)]);
     nz_cells.extend(point_fields(7));
     nz_cells.extend([Cell::U32(0), Cell::U32(42)]);

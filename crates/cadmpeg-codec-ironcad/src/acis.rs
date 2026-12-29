@@ -4,8 +4,9 @@
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
-use cadmpeg_asm::sab::frame_solved;
+use cadmpeg_asm::sab::{frame_solved, PartitionEnd};
 use cadmpeg_asm::sat;
+use cadmpeg_asm::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
@@ -87,11 +88,25 @@ pub(crate) fn decode(
     let start = header.record_stream_start(bytes).ok_or_else(|| {
         AcisFailure::unreadable(CodecError::malformed("ACIS record has no record stream"))
     })?;
-    let solved = frame_solved(ctx, bytes, start, header).map_err(|failure| {
-        AcisFailure::unreadable(failure.into_codec_error(ctx, |error| {
-            CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
-        }))
-    })?;
+    let solved = frame_solved(ctx, bytes, start, header)
+        .and_then(|solved| {
+            if solved.end == PartitionEnd::Unmarked && header.metadata.has_extended_records() {
+                return Err(StreamFailure::from(StreamError {
+                    format: StreamFormat::Binary,
+                    offset: solved.limit,
+                    reason: format!(
+                        "record stream ends without `{}`",
+                        header.family.end_record()
+                    ),
+                }));
+            }
+            Ok(solved)
+        })
+        .map_err(|failure| {
+            AcisFailure::unreadable(failure.into_codec_error(ctx, |error| {
+                CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
+            }))
+        })?;
     let brep = decode_with_header(
         ctx,
         &solved.records,
