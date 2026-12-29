@@ -568,6 +568,7 @@ thread_local! {
     static SPARE: RefCell<Vec<Vec<u64>>> = const { RefCell::new(Vec::new()) };
 }
 
+#[derive(Default)]
 pub(super) struct Marks {
     words: Vec<u64>,
     touched: Vec<u32>,
@@ -585,6 +586,17 @@ impl Marks {
         }
     }
 
+    pub(in crate::queries::states) fn reset(&mut self, len: usize) {
+        for word in self.touched.drain(..) {
+            self.words[index_from_u32(word)] = 0;
+        }
+        let needed = len.div_ceil(64);
+        if self.words.len() < needed {
+            self.words.resize(needed, 0);
+        }
+    }
+
+    #[inline]
     pub(in crate::queries::states) fn insert(&mut self, id: u32) -> bool {
         let (word, bit) = (index_from_u32(id / 64), 1_u64 << (id % 64));
         let Some(slot) = self.words.get_mut(word) else {
@@ -614,6 +626,9 @@ impl Marks {
 
 impl Drop for Marks {
     fn drop(&mut self) {
+        if self.words.is_empty() {
+            return;
+        }
         for &word in &self.touched {
             self.words[index_from_u32(word)] = 0;
         }
