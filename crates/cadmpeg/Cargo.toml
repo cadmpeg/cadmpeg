@@ -26,9 +26,12 @@ default = [
   "3dxml",
   "alibre",
   "brep",
+  "brlcad",
+  "c3d",
   "catia",
   "catiav4",
   "cgr",
+  "ckd",
   "cocreate",
   "creo",
   "dgn",
@@ -46,6 +49,7 @@ default = [
   "inventor",
   "ironcad",
   "jt",
+  "kompas",
   "nwd",
   "nx",
   "onshape",
@@ -67,6 +71,7 @@ default = [
   "solidedge",
   "step",
   "svg",
+  "topsolid",
   "u3d",
   "usd",
   "vda",
@@ -84,9 +89,12 @@ default = [
 3dxml = ["cadmpeg-registry/3dxml"]
 alibre = ["cadmpeg-registry/alibre"]
 brep = ["cadmpeg-registry/brep", "fcstd"]
+brlcad = ["cadmpeg-registry/brlcad"]
+c3d = ["cadmpeg-registry/c3d"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
 cgr = ["cadmpeg-registry/cgr"]
+ckd = ["cadmpeg-registry/ckd"]
 cocreate = ["cadmpeg-registry/cocreate"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
@@ -104,6 +112,7 @@ iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
+kompas = ["cadmpeg-registry/kompas"]
 nwd = ["cadmpeg-registry/nwd"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
@@ -125,6 +134,7 @@ solidcraft = ["cadmpeg-registry/solidcraft"]
 solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
 svg = ["cadmpeg-registry/svg"]
+topsolid = ["cadmpeg-registry/topsolid"]
 u3d = ["cadmpeg-registry/u3d"]
 usd = ["cadmpeg-registry/usd"]
 vda = ["cadmpeg-registry/vda"]

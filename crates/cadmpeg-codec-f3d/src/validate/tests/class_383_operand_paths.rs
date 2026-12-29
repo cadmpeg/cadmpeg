@@ -156,7 +156,7 @@ fn class_383_assemble_scope_with_class_378_locators_is_valid() {
                 record_index: members[ref_ordinal],
                 scope_record_index: scope_index,
                 local_ordinal: ordinal_u32,
-                evaluated_value: 0.0,
+                evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
                 evaluated_value_offset: 140 + ordinal_u64 * 10,
                 parameter_record_index: members[ref_ordinal] + 1,
                 owned_ordinal: 0,

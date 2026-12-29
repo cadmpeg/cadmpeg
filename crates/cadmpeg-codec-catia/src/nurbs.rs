@@ -68,6 +68,7 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
     unbound_offset_supports: Vec<usize>,
+    ambiguous_offset_supports: Vec<usize>,
     given_up: Vec<RefusedFrame>,
     refused: usize,
     charged: std::collections::BTreeSet<(&'static str, usize)>,
@@ -110,6 +111,16 @@ impl LaneRefusals {
                 )),
             );
         }
+        let ambiguous = std::mem::take(&mut self.ambiguous_offset_supports);
+        if let Some(&first) = ambiguous.first() {
+            notes.push(
+                crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound.note(format!(
+                    "{} offset surface record(s), the first at byte {first}, are not transferred: \
+                     more than one spline carrier matches the parameter box.",
+                    ambiguous.len()
+                )),
+            );
+        }
         notes
     }
 
@@ -124,6 +135,8 @@ impl LaneRefusals {
         self.notes.extend_from_slice(&read.notes);
         self.unbound_offset_supports
             .extend_from_slice(&read.unbound_offset_supports);
+        self.ambiguous_offset_supports
+            .extend_from_slice(&read.ambiguous_offset_supports);
         self.refused += read.refused;
         for frame in &read.given_up {
             if self.charged.insert((frame.kind, frame.offset)) {
@@ -133,7 +146,10 @@ impl LaneRefusals {
     }
 
     pub(crate) fn note_count(&self) -> usize {
-        self.notes.len() + self.refused + usize::from(!self.unbound_offset_supports.is_empty())
+        self.notes.len()
+            + self.refused
+            + usize::from(!self.unbound_offset_supports.is_empty())
+            + usize::from(!self.ambiguous_offset_supports.is_empty())
     }
 
     pub(crate) fn take_given_up(
@@ -974,6 +990,17 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_b5_implicit_pcurves_ambiguous(&mut self, count: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.note_count(
+                count,
+                format!(
+                    "{count} implicit B5 pcurve(s) bind to more than one surface and were dropped."
+                ),
+            ),
+        );
+    }
+
     pub(crate) fn push_b5_population_bounded(
         &mut self,
         bounded_runs: usize,
@@ -1029,13 +1056,21 @@ impl LaneRefusals {
             .extend_from_slice(source_offsets);
     }
 
-    /// Withdraws previously recorded unbound offset records that were later
-    /// bound through another route (for example, the allocation journal).
+    pub(crate) fn push_offset_supports_ambiguous(&mut self, source_offsets: &[usize]) {
+        self.ambiguous_offset_supports
+            .extend_from_slice(source_offsets);
+    }
+
+    /// Withdraws previously recorded unbound or ambiguous offset records that
+    /// were later bound through another route (for example, the allocation
+    /// journal).
     pub(crate) fn remove_offset_supports_unbound(
         &mut self,
         bound_offsets: &std::collections::HashSet<usize>,
     ) {
         self.unbound_offset_supports
+            .retain(|offset| !bound_offsets.contains(offset));
+        self.ambiguous_offset_supports
             .retain(|offset| !bound_offsets.contains(offset));
     }
 
@@ -1123,6 +1158,97 @@ pub(crate) fn give_up_refused<T>(
             None
         }
     }
+}
+
+pub(crate) enum SurfaceWeights {
+    Raw(Vec<f64>),
+    Checked(Vec<cadmpeg_ir::scalar::NonZeroReal>),
+}
+
+pub(crate) fn read_surface_poles(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    view: &mut cadmpeg_core::decode::View<'_>,
+    count: usize,
+    tag: &'static str,
+) -> Result<Option<Vec<Point3>>, cadmpeg_core::CodecError> {
+    let mut poles = ctx.alloc_filled(count, Point3::new(0.0, 0.0, 0.0), tag)?;
+    for slot in &mut poles {
+        let (Some(x), Some(y), Some(z)) = (view.f64_le(), view.f64_le(), view.f64_le()) else {
+            return Ok(None);
+        };
+        *slot = Point3::new(x, y, z);
+    }
+    Ok(Some(poles))
+}
+
+pub(crate) fn read_surface_weights(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    view: &mut cadmpeg_core::decode::View<'_>,
+    count: usize,
+    tag: &'static str,
+) -> Result<Option<Vec<f64>>, cadmpeg_core::CodecError> {
+    let mut weights = ctx.alloc_filled(count, 0.0_f64, tag)?;
+    for slot in &mut weights {
+        let Some(weight) = view.f64_le() else {
+            return Ok(None);
+        };
+        *slot = weight;
+    }
+    Ok(Some(weights))
+}
+
+fn grid_rows<T>(values: Vec<T>, row_len: usize) -> Result<Vec<Vec<T>>, cadmpeg_core::CodecError> {
+    if row_len == 0 || !values.len().is_multiple_of(row_len) {
+        return Err(cadmpeg_core::CodecError::malformed(
+            "CATIA NURBS pole grid is ragged",
+        ));
+    }
+    let mut rows = Vec::with_capacity(values.len() / row_len);
+    let mut iter = values.into_iter();
+    while iter.len() > 0 {
+        rows.push(iter.by_ref().take(row_len).collect());
+    }
+    Ok(rows)
+}
+
+pub(crate) fn assemble_nurbs_surface(
+    [u, v]: [cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis; 2],
+    v_count: usize,
+    (poles, weights): (Vec<Point3>, Option<SurfaceWeights>),
+    field_prefix: &str,
+    refusal: &mut LaneRefusals,
+    record: &dyn std::fmt::Display,
+    give_up: Option<SourceFrame<'_>>,
+) -> Result<Option<NurbsSurface>, cadmpeg_core::CodecError> {
+    let checked = finite_poles(&format!("{field_prefix} poles"), poles).and_then(|poles| {
+        let weights = match weights {
+            Some(SurfaceWeights::Raw(raw)) => {
+                Some(usable_weights(&format!("{field_prefix} weights"), raw)?)
+            }
+            Some(SurfaceWeights::Checked(checked)) => Some(checked),
+            None => None,
+        };
+        Ok((poles, weights))
+    });
+    let result = match checked {
+        Ok((poles, weights)) => {
+            let pole_rows = grid_rows(poles, v_count)?;
+            let weight_rows = weights
+                .map(|weights| grid_rows(weights, v_count))
+                .transpose()?;
+            NurbsSurface::from_checked_lanes(
+                u,
+                v,
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(pole_rows, weight_rows),
+                false,
+            )
+        }
+        Err(error) => Err(error),
+    };
+    Ok(match give_up {
+        Some(frame) => give_up_refused(result, refusal, record, frame),
+        None => note_refusal(result, refusal, record),
+    })
 }
 
 pub(crate) fn finite_poles(
@@ -2275,6 +2401,24 @@ mod tests {
         let mut refusal = LaneRefusals::new();
         refusal.push_offset_supports_unbound(&[100, 200]);
         refusal.remove_offset_supports_unbound(&std::collections::HashSet::from([100, 200]));
+        assert_eq!(refusal.note_count(), 0);
+        assert!(refusal.take_notes().is_empty());
+
+        let mut refusal = LaneRefusals::new();
+        refusal.push_offset_supports_ambiguous(&[300, 400]);
+        assert_eq!(refusal.note_count(), 1);
+        refusal.remove_offset_supports_unbound(&std::collections::HashSet::from([300]));
+        assert_eq!(refusal.ambiguous_offset_supports, vec![400]);
+        let notes = refusal.take_notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(
+            notes[0].code,
+            crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound.kind()
+        );
+
+        let mut refusal = LaneRefusals::new();
+        refusal.push_offset_supports_ambiguous(&[300, 400]);
+        refusal.remove_offset_supports_unbound(&std::collections::HashSet::from([300, 400]));
         assert_eq!(refusal.note_count(), 0);
         assert!(refusal.take_notes().is_empty());
 

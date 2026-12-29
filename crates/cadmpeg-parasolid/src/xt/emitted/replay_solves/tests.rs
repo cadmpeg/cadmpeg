@@ -133,6 +133,38 @@ fn fit_word(
 }
 
 #[test]
+fn a_retired_spine_generation_is_evicted_and_a_later_insert_caches() {
+    use crate::xt::emitted::blend_fit::SOLVED_SPINE_BYTES;
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let bytes = SOLVED_SPINE_BYTES / 3;
+    replay.next_state();
+    for word in 0..2 {
+        replay
+            .shared
+            .spines
+            .remember(&ctx, word, bytes, &calls)
+            .unwrap();
+    }
+    let filled = calls.get();
+    replay.next_state();
+    replay
+        .shared
+        .spines
+        .remember(&ctx, 2, bytes, &calls)
+        .unwrap();
+    replay
+        .shared
+        .spines
+        .remember(&ctx, 2, bytes, &calls)
+        .unwrap();
+    assert_eq!(calls.get(), filled + 1);
+}
+
+#[test]
 fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -996,10 +1028,10 @@ fn rejected_lookup_point_chart_does_not_update_used_or_steer_eviction() {
     let solves = ReplaySolves::default();
     let payload = point_chart_bytes_payload(3 * 1024 * 1024);
 
-    let (_, trace_a) = generous.record_trace(|| {
+    let ((), trace_a) = generous.record_trace(|| {
         generous.charge_entities(1, "point chart A").unwrap();
     });
-    let (_, trace_b) = generous.record_trace(|| {});
+    let ((), trace_b) = generous.record_trace(|| {});
     let key_a = key_word(1);
     let key_b = key_word(2);
     let key_c = key_word(3);
@@ -1041,7 +1073,7 @@ fn rejected_lookup_point_chart_does_not_update_used_or_steer_eviction() {
         state_2
     );
 
-    let (_, trace_c) = generous.record_trace(|| {});
+    let ((), trace_c) = generous.record_trace(|| {});
     solves.store_point_chart(&generous, key_c, payload, trace_c);
     let entries = read_lock(&solves.shared.point_charts);
     assert!(!entries.entries.contains_key(&key_a));
@@ -1080,12 +1112,12 @@ fn rejected_lookup_intersection_support_uv_does_not_update_used() {
         let solves = ReplaySolves::default();
         let payload = support_uv_bytes_payload(384 * 1024);
 
-        let (_, trace_a) = generous.record_trace(|| {
+        let ((), trace_a) = generous.record_trace(|| {
             if !reject_via_can_charge {
                 generous.charge_entities(1, "support uv A").unwrap();
             }
         });
-        let (_, trace_b) = generous.record_trace(|| {});
+        let ((), trace_b) = generous.record_trace(|| {});
         let key_a = key_word(11);
         let key_b = key_word(12);
         let key_c = key_word(13);
@@ -1114,7 +1146,7 @@ fn rejected_lookup_intersection_support_uv_does_not_update_used() {
         assert!(solves
             .lookup_intersection_support_uv(&generous, &key_b, |_| true)
             .is_some());
-        let (_, trace_c) = generous.record_trace(|| {});
+        let ((), trace_c) = generous.record_trace(|| {});
         solves.store_intersection_support_uv(&generous, key_c, payload, trace_c);
         let entries = read_lock(&solves.shared.intersection_support_uvs);
         assert!(!entries.entries.contains_key(&key_a));
@@ -1199,9 +1231,9 @@ fn duplicate_store_point_chart_and_support_uv_do_not_evict_or_latch_exhausted() 
         let solves = ReplaySolves::default();
         let p4 = point_chart_bytes_payload(4 * 1024 * 1024);
         let p3 = point_chart_bytes_payload(3 * 1024 * 1024);
-        let (_, t1) = ctx.record_trace(|| {});
-        let (_, t2) = ctx.record_trace(|| {});
-        let (_, t3) = ctx.record_trace(|| {});
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
         let key_old = key_word(1);
         let key_cur = key_word(2);
         solves.store_point_chart(&ctx, key_old, p4, t1);
@@ -1218,9 +1250,9 @@ fn duplicate_store_point_chart_and_support_uv_do_not_evict_or_latch_exhausted() 
         let solves = ReplaySolves::default();
         let p4 = point_chart_bytes_payload(4 * 1024 * 1024);
         let p3 = point_chart_bytes_payload(3 * 1024 * 1024);
-        let (_, t1) = ctx.record_trace(|| {});
-        let (_, t2) = ctx.record_trace(|| {});
-        let (_, t3) = ctx.record_trace(|| {});
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
         solves.store_point_chart(&ctx, key_word(1), p4, t1);
         solves.store_point_chart(&ctx, key_word(2), p3.clone(), t2);
         assert_eq!(lock(&solves.shared.point_chart_budget.held).exhausted, None);
@@ -1233,9 +1265,9 @@ fn duplicate_store_point_chart_and_support_uv_do_not_evict_or_latch_exhausted() 
         let solves = ReplaySolves::default();
         let p512 = support_uv_bytes_payload(512 * 1024);
         let p384 = support_uv_bytes_payload(384 * 1024);
-        let (_, t1) = ctx.record_trace(|| {});
-        let (_, t2) = ctx.record_trace(|| {});
-        let (_, t3) = ctx.record_trace(|| {});
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
         solves.store_intersection_support_uv(&ctx, key_word(1), p512, t1);
         solves.next_state();
         solves.store_intersection_support_uv(&ctx, key_word(2), p384.clone(), t2);
@@ -1248,9 +1280,9 @@ fn duplicate_store_point_chart_and_support_uv_do_not_evict_or_latch_exhausted() 
         let solves = ReplaySolves::default();
         let p512 = support_uv_bytes_payload(512 * 1024);
         let p384 = support_uv_bytes_payload(384 * 1024);
-        let (_, t1) = ctx.record_trace(|| {});
-        let (_, t2) = ctx.record_trace(|| {});
-        let (_, t3) = ctx.record_trace(|| {});
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
         solves.store_intersection_support_uv(&ctx, key_word(1), p512, t1);
         solves.store_intersection_support_uv(&ctx, key_word(2), p384.clone(), t2);
         solves.store_intersection_support_uv(&ctx, key_word(2), p384, t3);
@@ -1294,7 +1326,7 @@ fn try_warm_chart_arc_shared_skips_in_flight_warms_cold_and_propagates_refusal()
             let arena = DecodeArena::new();
             let policy = DecodePolicy::service();
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-            solves_ref.chart_arc_shared(&ctx, Some(in_flight_ref.clone()), || {
+            solves_ref.chart_arc_shared(&ctx, Some(*in_flight_ref), || {
                 worker_ran_ref.fetch_add(1, Ordering::Relaxed);
                 started_ref.wait();
                 release_ref.wait();
@@ -1330,7 +1362,7 @@ fn try_warm_chart_arc_shared_skips_in_flight_warms_cold_and_propagates_refusal()
         })
         .unwrap());
     assert!(solves
-        .chart_arc_shared(&ctx, Some(cold_key.clone()), || {
+        .chart_arc_shared(&ctx, Some(cold_key), || {
             calls.fetch_add(1, Ordering::Relaxed);
             Ok(None)
         })
@@ -1353,7 +1385,7 @@ fn try_warm_chart_arc_shared_skips_in_flight_warms_cold_and_propagates_refusal()
         })
         .expect_err("refusal must propagate");
     assert!(matches!(err, CodecError::ResourceLimit(_)));
-    let mut stored_key = refused_key.clone();
+    let mut stored_key = refused_key;
     stored_key.add([1].into_iter()).unwrap();
     assert!(!read_lock(&solves.shared.charts)
         .entries

@@ -8,6 +8,7 @@ use super::branch_items::BranchItems;
 use super::scalar::{
     is_shifted_ieee_f32_marker, is_shifted_ieee_f64_marker, shifted_four_bytes, ShiftedBinary64,
 };
+use super::state_index::StateIndexToken;
 
 const PATTERN_ATOM_SCALE: f64 = 0.25;
 
@@ -155,19 +156,95 @@ pub(crate) struct PatternWideValues<O> {
     pub(crate) terminal: PatternValue<PatternTerminal, O>,
 }
 
+const INSTANCE_MARK: [u8; 3] = [0x01, 0x01, 0x03];
+const INSTANCE_END: [u8; 5] = [0x00, 0x00, 0xff, 0x00, 0x00];
+
+/// The instance that a transform row states at its end: two places and a key,
+/// each in the form of an object number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PatternInstance([StateIndexToken; 3], [u32; 3]);
+
+impl PatternInstance {
+    /// Reads `01 01 03  place[2]  key  00 00 ff 00 00`, and gives the offset
+    /// of the first place.
+    pub(super) fn read_row_end(bytes: &[u8], at: &mut usize) -> Option<(Self, usize)> {
+        let start = *at + INSTANCE_MARK.len();
+        bytes.get(*at..start)?.eq(&INSTANCE_MARK).then_some(())?;
+        let instance = Self::read(bytes.get(start..)?)?;
+        let end = start + instance.byte_len();
+        let next = end + INSTANCE_END.len();
+        bytes.get(end..next)?.eq(&INSTANCE_END).then_some(())?;
+        *at = next;
+        Some((instance, start))
+    }
+
+    fn read(bytes: &[u8]) -> Option<Self> {
+        let first = StateIndexToken::read_at(bytes, 0)?;
+        let mut at = first.raw().len();
+        let second = StateIndexToken::read_at(bytes, at)?;
+        at += second.raw().len();
+        let tokens = [first, second, StateIndexToken::read_at(bytes, at)?];
+        let [Some(first), Some(second), Some(key)] = tokens.map(StateIndexToken::object_number)
+        else {
+            return None;
+        };
+        Some(Self(tokens, [first, second, key]))
+    }
+
+    pub(crate) fn from_wire(place: [u32; 2], key: u32, raw: &[u8]) -> Result<Self, &'static str> {
+        let instance = Self::read(raw)
+            .filter(|instance| instance.byte_len() == raw.len())
+            .ok_or("must contain two places and a key")?;
+        if instance.place() != place || instance.key() != key {
+            return Err("decoded place or key disagrees with its token");
+        }
+        Ok(instance)
+    }
+
+    /// The place in the grid of the pattern, from 0 in each direction.
+    pub(crate) fn place(self) -> [u32; 2] {
+        let [first, second, _] = self.1;
+        [first, second]
+    }
+
+    /// The number of the instance less one.
+    pub(crate) fn key(self) -> u32 {
+        self.1[2]
+    }
+
+    pub(crate) fn raw(&self) -> Vec<u8> {
+        self.0
+            .iter()
+            .flat_map(StateIndexToken::raw)
+            .copied()
+            .collect()
+    }
+
+    fn byte_len(&self) -> usize {
+        self.0.iter().map(|token| token.raw().len()).sum()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LocatedPatternInstance<O> {
+    pub(crate) instance: PatternInstance,
+    /// The offset of the first place.
+    pub(crate) offset: O,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PatternRow<V, I> {
+pub(crate) struct PatternRow<V, O> {
     pub(crate) values: V,
-    pub(crate) selector: I,
+    pub(crate) end: LocatedPatternInstance<O>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PatternRows<I, O> {
-    Scalar(BranchItems<PatternRow<PatternValue<PatternAtom, O>, I>>),
-    Wide(BranchItems<PatternRow<PatternWideValues<O>, I>>),
+pub(crate) enum PatternRows<O> {
+    Scalar(BranchItems<PatternRow<PatternValue<PatternAtom, O>, O>>),
+    Wide(BranchItems<PatternRow<PatternWideValues<O>, O>>),
 }
 
-impl<I, O> PatternRows<I, O> {
+impl<O: Copy> PatternRows<O> {
     pub(crate) fn declared_count(&self) -> u8 {
         match self {
             Self::Scalar(rows) => rows.declared_count(),
@@ -175,18 +252,25 @@ impl<I, O> PatternRows<I, O> {
         }
     }
 
-    pub(crate) fn map<J, P>(
-        self,
-        mut selector: impl FnMut(I) -> J,
-        mut offset: impl FnMut(O) -> P,
-    ) -> PatternRows<J, P> {
+    /// The instance of each row, in the order of the rows.
+    pub(crate) fn instances(&self) -> Vec<LocatedPatternInstance<O>> {
+        match self {
+            Self::Scalar(rows) => rows.as_slice().iter().map(|row| row.end).collect(),
+            Self::Wide(rows) => rows.as_slice().iter().map(|row| row.end).collect(),
+        }
+    }
+
+    pub(crate) fn map<P>(self, mut offset: impl FnMut(O) -> P) -> PatternRows<P> {
         match self {
             Self::Scalar(rows) => PatternRows::Scalar(rows.map_indexed(|_, row| PatternRow {
                 values: PatternValue {
                     scalar: row.values.scalar,
                     offset: offset(row.values.offset),
                 },
-                selector: selector(row.selector),
+                end: LocatedPatternInstance {
+                    instance: row.end.instance,
+                    offset: offset(row.end.offset),
+                },
             })),
             Self::Wide(rows) => PatternRows::Wide(rows.map_indexed(|_, row| PatternRow {
                 values: PatternWideValues {
@@ -199,11 +283,14 @@ impl<I, O> PatternRows<I, O> {
                         offset: offset(row.values.terminal.offset),
                     },
                 },
-                selector: selector(row.selector),
+                end: LocatedPatternInstance {
+                    instance: row.end.instance,
+                    offset: offset(row.end.offset),
+                },
             })),
         }
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -66,7 +66,7 @@ use crate::xt::carrier::offset::{
 };
 use crate::xt::carrier::pcurves::{
     attach_deferred_fin_pcurves_with_budget_and_workers_and_solves,
-    complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers,
+    complete_intersection_pcurves_from_opposite_charts_with_budget,
     completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes_with_workers,
     transfer_budget_exhausted, CacheRaises, EndpointWitnesses, IntersectionEntityStarts,
     IntersectionIncidenceIndex, MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
@@ -74,10 +74,9 @@ use crate::xt::carrier::pcurves::{
 use crate::xt::carrier::polyline;
 use crate::xt::carrier::support_uv::{
     assign_ext11_support_uv_with_index,
-    attach_completed_intersection_pcurves_for_model_with_budget_and_workers,
-    attach_completed_intersection_pcurves_for_stream_with_budget_and_workers,
-    complete_ext11_support_uv_with_budget_and_workers,
-    complete_parameterization_equivalent_support_uv,
+    attach_completed_intersection_pcurves_for_model_with_budget,
+    attach_completed_intersection_pcurves_for_stream_with_budget,
+    complete_ext11_support_uv_with_budget, complete_parameterization_equivalent_support_uv,
     complete_support_uv_with_budget_and_endpoint_witnesses,
     invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers,
     support_uv_budget_exhausted, support_uv_completion_budget_limit,
@@ -2085,16 +2084,17 @@ fn scan_intersections(
         uncharted_intersections.insert(curve.xmt, curve);
     }
     let intersection_support_uv = {
-        let solves = pass.host.hooks.replay_solves();
-        let _digest_scope = crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
-            &ir.geometry.surfaces,
-        );
-        let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         type PendingSupportUvMemo = (
             crate::xt::emitted::replay_solves::CompactInputKey,
             (SupportUv, usize),
             cadmpeg_core::decode::DecodeTrace,
         );
+
+        let solves = pass.host.hooks.replay_solves();
+        let _digest_scope = crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
+            &ir.geometry.surfaces,
+        );
+        let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let eval_one = |construction: &crate::xt::topology::CompositeCurve,
                         geometry_budget: &GeometryWorkBudget<'_>|
          -> Result<
@@ -2173,13 +2173,13 @@ fn scan_intersections(
                 let before = geometry_budget.consumed();
                 let (result, trace) = geometry_budget.ctx.record_trace(eval_uncached);
                 let (support_uv, exhausted) = result?;
-                let memo = if !exhausted {
+                let memo = if exhausted {
+                    None
+                } else {
                     geometry_budget
                         .consumed()
                         .checked_sub(before)
                         .map(|work_used| (key, (support_uv.clone(), work_used), trace))
-                } else {
-                    None
                 };
                 (support_uv, memo)
             } else {
@@ -3576,12 +3576,13 @@ fn complete_stream_lanes(
         intersection_starts.procedural_curves,
     );
     let (permit, lane_workers) = acquire_lane_workers();
-    complete_ext11_support_uv_with_budget_and_workers(
-        ir,
-        pending_ext11_support_uv,
-        serialized_support_uv_geometry_budget,
-        lane_workers,
-    )?;
+    serialized_support_uv_geometry_budget.with_workers(lane_workers, || {
+        complete_ext11_support_uv_with_budget(
+            ir,
+            pending_ext11_support_uv,
+            serialized_support_uv_geometry_budget,
+        )
+    })?;
     drop(permit);
     let mut stated_lanes = stated_lanes.clone();
     stated_lanes.extend(
@@ -3622,13 +3623,14 @@ fn complete_stream_lanes(
     completion_geometry_budget.clear_blend_frame_cache();
     if derive_lanes {
         let (permit, lane_workers) = acquire_lane_workers();
-        complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers(
-            ir,
-            (intersection_starts.procedural_curves, completion_ledger),
-            transfer_budget,
-            completion_geometry_budget,
-            lane_workers,
-        )?;
+        completion_geometry_budget.with_workers(lane_workers, || {
+            complete_intersection_pcurves_from_opposite_charts_with_budget(
+                ir,
+                (intersection_starts.procedural_curves, completion_ledger),
+                transfer_budget,
+                completion_geometry_budget,
+            )
+        })?;
         drop(permit);
     }
     let mut validated_endpoint_witnesses = topology_projection.endpoint_witnesses;
@@ -3740,22 +3742,23 @@ fn complete_stream_lanes(
         });
     }
     let (permit, lane_workers) = acquire_lane_workers();
-    attach_completed_intersection_pcurves_for_stream_with_budget_and_workers(
-        ir,
-        crate::xt::carrier::support_uv::IntersectionStream {
-            graph,
-            scope: &host.profiles.identity.scope(XtScopeRole::Stream(ordinal))?,
-            coedge_start: intersection_starts.coedges,
-            procedural_start: intersection_starts.procedural_curves,
-            source_stream: source_stream.clone(),
-            validated_endpoint_witnesses: &validated_endpoint_witnesses,
-            profiles: host.profiles,
-            raises: completion_ledger,
-        },
-        annotations,
-        attachment_geometry_budget,
-        lane_workers,
-    )?;
+    attachment_geometry_budget.with_workers(lane_workers, || {
+        attach_completed_intersection_pcurves_for_stream_with_budget(
+            ir,
+            crate::xt::carrier::support_uv::IntersectionStream {
+                graph,
+                scope: &host.profiles.identity.scope(XtScopeRole::Stream(ordinal))?,
+                coedge_start: intersection_starts.coedges,
+                procedural_start: intersection_starts.procedural_curves,
+                source_stream: source_stream.clone(),
+                validated_endpoint_witnesses: &validated_endpoint_witnesses,
+                profiles: host.profiles,
+                raises: completion_ledger,
+            },
+            annotations,
+            attachment_geometry_budget,
+        )
+    })?;
     drop(permit);
     let completion_budgets = [
         adaptive_geometry_budget,
@@ -3842,14 +3845,15 @@ fn complete_model_lanes(
         let workers = permit
             .as_ref()
             .map_or(max_workers, |permit| 1 + permit.count());
-        attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
-            ir,
-            &sources,
-            annotations,
-            (model_endpoint_witnesses, completion_ledger),
-            attachment_geometry_budget,
-            workers,
-        )?;
+        attachment_geometry_budget.with_workers(workers, || {
+            attach_completed_intersection_pcurves_for_model_with_budget(
+                ir,
+                &sources,
+                annotations,
+                (model_endpoint_witnesses, completion_ledger),
+                attachment_geometry_budget,
+            )
+        })?;
         drop(permit);
     }
     let (raise_permit, raise_workers) = {

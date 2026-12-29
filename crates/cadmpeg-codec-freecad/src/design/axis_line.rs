@@ -32,8 +32,9 @@ const LINE_CARRIERS: [&str; 7] = [
     "PullDirection",
     "ReferenceAxis",
 ];
-const COINCIDENT_DISTANCE: f64 = 1.0e-6;
-const PARALLEL_SINE: f64 = 1.0e-9;
+use crate::native::{
+    COINCIDENT_MM as COINCIDENT_DISTANCE, PERPENDICULAR_TOLERANCE as PARALLEL_SINE,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Selector {

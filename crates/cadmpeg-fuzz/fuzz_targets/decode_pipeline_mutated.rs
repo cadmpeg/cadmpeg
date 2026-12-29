@@ -15,6 +15,10 @@ use cadmpeg_codec_alibre::AlibreCodec;
 use cadmpeg_codec_3dxml::ThreeDxmlCodec;
 #[cfg(feature = "brep")]
 use cadmpeg_codec_brep::BrepCodec;
+#[cfg(feature = "brlcad")]
+use cadmpeg_codec_brlcad::BrlcadCodec;
+#[cfg(feature = "c3d")]
+use cadmpeg_codec_c3d::C3dCodec;
 #[cfg(feature = "catia")]
 use cadmpeg_codec_catia::CatiaCodec;
 #[cfg(feature = "catiav4")]
@@ -23,6 +27,9 @@ use cadmpeg_codec_catiav4::CatiaV4Codec;
 use cadmpeg_codec_cgr::CgrCodec;
 #[cfg(feature = "cocreate")]
 use cadmpeg_codec_cocreate::CoCreateCodec;
+
+#[cfg(feature = "ckd")]
+use cadmpeg_codec_ckd::CkdCodec;
 #[cfg(feature = "creo")]
 use cadmpeg_codec_creo::CreoCodec;
 #[cfg(feature = "dgn")]
@@ -56,6 +63,8 @@ use cadmpeg_codec_inventor::InventorCodec;
 use cadmpeg_codec_ironcad::IronCadCodec;
 #[cfg(feature = "jt")]
 use cadmpeg_codec_jt::JtCodec;
+#[cfg(feature = "kompas")]
+use cadmpeg_codec_kompas::KompasCodec;
 #[cfg(feature = "nwd")]
 use cadmpeg_codec_nwd::NwdCodec;
 #[cfg(feature = "nx")]
@@ -96,6 +105,8 @@ use cadmpeg_codec_solidcraft::SolidcraftCodec;
 use cadmpeg_codec_solidedge::SolidEdgeCodec;
 #[cfg(feature = "step")]
 use cadmpeg_codec_step::StepCodec;
+#[cfg(feature = "topsolid")]
+use cadmpeg_codec_topsolid::TopSolidCodec;
 #[cfg(feature = "u3d")]
 use cadmpeg_codec_u3d::U3dCodec;
 
@@ -213,6 +224,10 @@ fuzz_target!(|data: &[u8]| {
         Box::new(VdaCodec),
         #[cfg(feature = "nwd")]
         Box::new(NwdCodec),
+        #[cfg(feature = "ckd")]
+        Box::new(CkdCodec),
+        #[cfg(feature = "c3d")]
+        Box::new(C3dCodec),
         #[cfg(feature = "zw3d")]
         Box::new(Zw3dCodec),
         #[cfg(feature = "plasticity")]
@@ -243,6 +258,10 @@ fuzz_target!(|data: &[u8]| {
         Box::new(SvgCodec),
         #[cfg(feature = "cocreate")]
         Box::new(CoCreateCodec),
+        #[cfg(feature = "kompas")]
+        Box::new(KompasCodec),
+        #[cfg(feature = "topsolid")]
+        Box::new(TopSolidCodec),
         #[cfg(feature = "cgr")]
         Box::new(CgrCodec),
         #[cfg(feature = "brep")]
@@ -251,6 +270,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(U3dCodec),
         #[cfg(feature = "qif")]
         Box::new(QifCodec),
+        #[cfg(feature = "brlcad")]
+        Box::new(BrlcadCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

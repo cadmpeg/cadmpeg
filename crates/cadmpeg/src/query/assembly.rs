@@ -297,6 +297,19 @@ impl<'a> Walk<'a> {
     }
 }
 
+fn tristate(values: impl Iterator<Item = Option<bool>>, dominant: bool) -> Option<bool> {
+    let mut all_opposite = true;
+    for value in values {
+        if value == Some(dominant) {
+            return Some(dominant);
+        }
+        if value != Some(!dominant) {
+            all_opposite = false;
+        }
+    }
+    all_opposite.then_some(!dominant)
+}
+
 fn suppressed(
     definitions: &BTreeMap<&ProductDefinitionId, &ProductDefinition>,
     owner: Option<&ProductDefinitionId>,
@@ -304,27 +317,14 @@ fn suppressed(
 ) -> Option<bool> {
     let inactive =
         |id: &ProductDefinitionId| definitions.get(id).is_some_and(|d| d.active == Some(false));
-    if owner.is_some_and(inactive)
-        || levels
-            .iter()
-            .any(|level| level.suppressed == Some(true) || inactive(&level.prototype))
-    {
+    if owner.is_some_and(inactive) || levels.iter().any(|level| inactive(&level.prototype)) {
         return Some(true);
     }
-    levels
-        .iter()
-        .all(|level| level.suppressed == Some(false))
-        .then_some(false)
+    tristate(levels.iter().map(|level| level.suppressed), true)
 }
 
 fn visible(levels: &[ResolvedOccurrence]) -> Option<bool> {
-    if levels.iter().any(|level| level.visible == Some(false)) {
-        return Some(false);
-    }
-    levels
-        .iter()
-        .all(|level| level.visible == Some(true))
-        .then_some(true)
+    tristate(levels.iter().map(|level| level.visible), false)
 }
 
 fn composed(levels: &[ResolvedOccurrence]) -> Option<Transform> {

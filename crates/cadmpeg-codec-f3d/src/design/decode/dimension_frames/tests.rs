@@ -370,7 +370,7 @@ fn companion_interval_ends_only_at_members_another_scope_lists() {
             record_index: 10,
             scope_record_index: 12,
             local_ordinal: 0,
-            evaluated_value: 1.0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 12,
             owned_ordinal: 0,
@@ -870,4 +870,19 @@ fn a_recipe_takes_named_faces_with_a_discriminator_where_it_joins_no_other() {
     let other = RecipeTags::new(&tags[1..]);
     assert_eq!(faces(&other, &names), ["f3d:brep:entity#20"]);
     assert!(faces(&other, &[]).is_empty());
+}
+
+#[test]
+fn recipe_envelope_reads_the_program_after_the_family_name_and_drops_a_longer_one() {
+    let mut bytes = vec![0u8; 23];
+    bytes[11..15].copy_from_slice(&4u32.to_le_bytes());
+    bytes[15..19].copy_from_slice(b"name");
+    bytes[19..23].copy_from_slice(&7i32.to_le_bytes());
+    let kept = super::recipe_envelope(&bytes, 0, 15, 4, 23, 4).unwrap();
+    assert_eq!(kept.prefix_offset, 11);
+    assert!(kept.prefix_bytes.is_empty());
+    assert!(kept.references.is_empty());
+    assert_eq!(kept.program_at, 19);
+    assert_eq!(kept.program, vec![7]);
+    assert!(super::recipe_envelope(&bytes, 0, 15, 4, 23, 3).is_none());
 }

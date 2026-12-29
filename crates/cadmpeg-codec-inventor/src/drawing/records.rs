@@ -297,7 +297,12 @@ fn parse(
     } else if type_id == MODEL_REFERENCE {
         let prefix =
             crate::reader::array(&mut view, "drawing modeled-document reference prefix")?.into();
-        let path = text(ctx, &mut view, "drawing modeled-document path")?;
+        let path = crate::reader::counted_utf16_text(
+            ctx,
+            &mut view,
+            "drawing modeled-document path",
+            "retain drawing text",
+        )?;
         let supported_suffix = path.rsplit_once('.').is_some_and(|(_, suffix)| {
             ["ipt", "iam"]
                 .iter()
@@ -313,7 +318,12 @@ fn parse(
     } else if type_id == SHEET {
         let header = crate::reader::array(&mut view, "drawing sheet header")?.into();
         let identifier = crate::reader::array(&mut view, "drawing sheet identifier")?.into();
-        let label = text(ctx, &mut view, "drawing sheet label")?;
+        let label = crate::reader::counted_utf16_text(
+            ctx,
+            &mut view,
+            "drawing sheet label",
+            "retain drawing text",
+        )?;
         let properties = list(&mut view, "drawing sheet properties")?;
         if cadmpeg_core::decode::u64_from_index(properties.references().len())
             != u64::from(sheet_list::COUNT_VALUE)
@@ -374,7 +384,12 @@ fn parse(
         } else {
             None
         };
-        let text = text(ctx, &mut view, "drawing view text")?;
+        let text = crate::reader::counted_utf16_text(
+            ctx,
+            &mut view,
+            "drawing view text",
+            "retain drawing text",
+        )?;
         let tail = Tail::of(view);
         Ok(Fields::View {
             prefix,
@@ -386,18 +401,6 @@ fn parse(
             tail,
         })
     }
-}
-
-fn text(
-    ctx: &DecodeContext<'_>,
-    view: &mut View<'_>,
-    field: &'static str,
-) -> Result<String, CodecError> {
-    let count = crate::reader::u32(view, "drawing text length")?;
-    let bounded = view
-        .counted(u64::from(count), 2)
-        .ok_or_else(|| CodecError::malformed("drawing text count exceeds its payload"))?;
-    crate::reader::utf16_text(ctx, view, bounded.get(), field, "retain drawing text")
 }
 
 fn list(view: &mut View<'_>, field: &str) -> Result<PmDcReferenceList, CodecError> {

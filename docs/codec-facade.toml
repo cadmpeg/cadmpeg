@@ -91,7 +91,7 @@ fuzz_reason = "focused targets call SatCodec"
 
 [[crate]]
 id = "solidcraft"
-names = ["SolidcraftCodec", "SolidcraftEncoder", "StepExporter"]
+names = ["SolidcraftCodec", "SolidcraftEncoder", "StepExporter", "export_step_with"]
 fuzz = "required"
 
 [[crate]]
@@ -338,3 +338,43 @@ id = "cocreate"
 names = ["CoCreateCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls CoCreateCodec directly"
+
+
+
+[[crate]]
+id = "brlcad"
+names = ["BrlcadCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls BrlcadCodec directly"
+
+
+
+[[crate]]
+id = "ckd"
+names = ["CkdCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls CkdCodec directly"
+
+
+
+[[crate]]
+id = "kompas"
+names = ["KompasCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls KompasCodec directly"
+
+
+
+[[crate]]
+id = "c3d"
+names = ["C3dCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls C3dCodec directly"
+
+
+
+[[crate]]
+id = "topsolid"
+names = ["TopSolidCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls TopSolidCodec directly"

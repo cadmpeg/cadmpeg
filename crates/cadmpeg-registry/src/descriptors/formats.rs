@@ -15,6 +15,14 @@ reader!(
     &["ad_prt", "ad_asm", "ad_drw"],
     || Box::new(cadmpeg_codec_alibre::AlibreCodec)
 );
+#[cfg(feature = "brlcad")]
+reader!(BRLCAD, cadmpeg_ir::format_id!("brlcad"), &["g"], || {
+    Box::new(cadmpeg_codec_brlcad::BrlcadCodec)
+});
+#[cfg(feature = "c3d")]
+reader!(C3D, cadmpeg_ir::format_id!("c3d"), &["c3d"], || Box::new(
+    cadmpeg_codec_c3d::C3dCodec
+));
 #[cfg(feature = "catia")]
 reader!(
     CATIA,
@@ -32,6 +40,10 @@ reader!(
 #[cfg(feature = "cgr")]
 reader!(CGR, cadmpeg_ir::format_id!("cgr"), &["cgr"], || Box::new(
     cadmpeg_codec_cgr::CgrCodec
+));
+#[cfg(feature = "ckd")]
+reader!(CKD, cadmpeg_ir::format_id!("ckd"), &["ckd"], || Box::new(
+    cadmpeg_codec_ckd::CkdCodec
 ));
 #[cfg(feature = "cocreate")]
 reader!(
@@ -140,6 +152,13 @@ reader!(
 reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
     cadmpeg_codec_jt::JtCodec
 ));
+#[cfg(feature = "kompas")]
+reader!(
+    KOMPAS,
+    cadmpeg_ir::format_id!("kompas"),
+    &["m3d", "a3d", "cdw"],
+    || Box::new(cadmpeg_codec_kompas::KompasCodec)
+);
 #[cfg(feature = "nwd")]
 reader!(NWD, cadmpeg_ir::format_id!("nwd"), &["nwd", "nwc"], || {
     Box::new(cadmpeg_codec_nwd::NwdCodec)
@@ -247,6 +266,13 @@ reader!(
 reader!(SVG, cadmpeg_ir::format_id!("svg"), &["svg"], || Box::new(
     cadmpeg_codec_svg::SvgCodec
 ));
+#[cfg(feature = "topsolid")]
+reader!(
+    TOPSOLID,
+    cadmpeg_ir::format_id!("topsolid"),
+    &["topprt", "topasm", "top"],
+    || Box::new(cadmpeg_codec_topsolid::TopSolidCodec)
+);
 #[cfg(feature = "u3d")]
 reader!(U3D, cadmpeg_ir::format_id!("u3d"), &["u3d", "pdf"], || {
     Box::new(cadmpeg_codec_u3d::U3dCodec)
@@ -293,12 +319,18 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &ALIBRE,
     #[cfg(feature = "brep")]
     &super::BREP,
+    #[cfg(feature = "brlcad")]
+    &BRLCAD,
+    #[cfg(feature = "c3d")]
+    &C3D,
     #[cfg(feature = "catia")]
     &CATIA,
     #[cfg(feature = "catiav4")]
     &CATIAV4,
     #[cfg(feature = "cgr")]
     &CGR,
+    #[cfg(feature = "ckd")]
+    &CKD,
     #[cfg(feature = "cocreate")]
     &COCREATE,
     #[cfg(feature = "creo")]
@@ -333,6 +365,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &IRONCAD,
     #[cfg(feature = "jt")]
     &JT,
+    #[cfg(feature = "kompas")]
+    &KOMPAS,
     #[cfg(feature = "nwd")]
     &NWD,
     #[cfg(feature = "nx")]
@@ -375,6 +409,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &super::STEP,
     #[cfg(feature = "svg")]
     &SVG,
+    #[cfg(feature = "topsolid")]
+    &TOPSOLID,
     #[cfg(feature = "u3d")]
     &U3D,
     #[cfg(feature = "usd")]

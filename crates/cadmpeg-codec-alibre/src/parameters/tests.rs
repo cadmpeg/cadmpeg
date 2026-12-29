@@ -94,3 +94,23 @@ fn a_parameter_of_another_quantity_drives_no_constraint() {
     assert_eq!(driver(&model, &model.constraints[0]), None);
     assert!(driver(&model, &model.constraints[1]).is_some());
 }
+
+#[test]
+fn a_numbered_name_does_not_collide_with_an_existing_suffixed_name() {
+    let mut model = assembly("", "0.375");
+    model.parameters[0].name = "D1".to_owned();
+    model.parameters[1].name = "D1".to_owned();
+    model.parameters[2].name = "D1#11".to_owned();
+    let (parameters, _) = project(&model, |_| None);
+    let names: Vec<_> = parameters
+        .iter()
+        .map(|parameter| parameter.name.as_ref().map(NonBlankString::as_str))
+        .collect();
+    let unique: std::collections::BTreeSet<_> = names.iter().copied().collect();
+    assert_eq!(
+        unique.len(),
+        names.len(),
+        "duplicate parameter names emitted: {names:?}"
+    );
+    assert_eq!(names[2], Some("D1#11"));
+}

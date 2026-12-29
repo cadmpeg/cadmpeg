@@ -82,7 +82,11 @@ fn decoded(
                 scan,
                 std::slice::from_ref(&scope),
                 &[],
-                &[header(100, 0), header(103, 44), header(104, 98)],
+                &crate::design::decode::operands::face_sources::indexed_operand_headers(&[
+                    header(100, 0),
+                    header(103, 44),
+                    header(104, 98),
+                ]),
                 std::slice::from_ref(&recipe),
                 &[],
             )

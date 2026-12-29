@@ -269,9 +269,8 @@ impl<'a> AttachedGeometry<'a> {
 
     fn vertex(&self, shape: &StoredShape<'_>, name: &str) -> Result<Point3, &'static str> {
         self.id(&shape.property.id, "Vertex", name)
-            .and_then(|id| self.records.vertices(id))
-            .and_then(|vertex| self.records.points(vertex.point.as_str()))
-            .and_then(|point| shape.point(point.position().get()))
+            .and_then(|id| crate::design::stored_shape::vertex_position(&self.records, id))
+            .and_then(|point| shape.point(point))
             .ok_or("the decoder reads no placed vertex of that name")
     }
 
@@ -526,10 +525,9 @@ impl<'a> AttachedGeometry<'a> {
         };
         let at = self
             .id(&vertex_shape.property.id, "Vertex", vertex)
-            .and_then(|id| self.records.vertices(id))
-            .and_then(|vertex| self.records.points(vertex.point.as_str()))
+            .and_then(|id| crate::design::stored_shape::vertex_position(&self.records, id))
             .ok_or("the decoder reads no stored vertex of that name")?;
-        let at = vertex_shape.point(at.position().get()).ok_or(OVERFLOW)?;
+        let at = vertex_shape.point(at).ok_or(OVERFLOW)?;
         let origin = face_shape.point(cylinder.origin().get()).ok_or(OVERFLOW)?;
         let axis = face_shape
             .vector(*cylinder.frame().axis().as_raw())
