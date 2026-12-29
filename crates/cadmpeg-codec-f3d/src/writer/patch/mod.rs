@@ -484,14 +484,30 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
                 .retain(|_, records| !records.is_empty());
         }
     }
-    if decode::document_local_sha256(ctx, &supported_target)?
-        != decode::document_local_sha256(ctx, &stated)?
-    {
-        return Err(CodecError::NotImplemented(
+    if let Some(losses) = cadmpeg_lower::edits::edits_outside_digest(
+        ctx,
+        "f3d",
+        "F3D",
+        cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
+        "does not write these edited records",
+        &supported_target,
+        &stated,
+    )? {
+        let named = losses
+            .into_iter()
+            .map(|loss| loss.message)
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(CodecError::NotImplemented(if named.is_empty() {
             "the document has an edit outside its design, in a record or a field that the F3D \
              patch does not write"
-                .into(),
-        ));
+                .into()
+        } else {
+            format!(
+                "the document has an edit outside its design, in a record or a field that the F3D \
+                 patch does not write: {named}"
+            )
+        }));
     }
 
     let active_brep = baseline

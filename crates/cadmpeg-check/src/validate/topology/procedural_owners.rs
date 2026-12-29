@@ -12,47 +12,86 @@ use cadmpeg_ir::report::Severity;
 
 pub(in crate::validate) fn check_procedural_owners(ir: &CadIr, findings: &mut Vec<Finding>) {
     let geometry = &ir.geometry;
-    let mut surfaces: BTreeMap<&str, usize> = geometry
-        .procedural_surfaces
-        .iter()
-        .map(|procedural| (procedural.id.as_str(), 0))
-        .collect();
-    for surface in &geometry.surfaces {
-        if let Some(construction) = surface.geometry.procedural_construction() {
-            if let Some(count) = surfaces.get_mut(construction.as_str()) {
-                *count += 1;
+    let check_family = |findings: &mut Vec<Finding>,
+                        kind: &str,
+                        constructions: Vec<(&str, bool)>,
+                        users: Vec<(Option<&str>, bool)>| {
+        let mut counts: BTreeMap<&str, (usize, bool)> = constructions
+            .into_iter()
+            .map(|(id, has_fit)| (id, (0, has_fit)))
+            .collect();
+        for (construction, has_cache) in users {
+            if let Some(id) = construction {
+                if let Some((count, has_fit)) = counts.get_mut(id) {
+                    *count += 1;
+                    if !has_cache && *has_fit {
+                        record_finding(
+                            findings,
+                            Check::ReferentialIntegrity,
+                            Severity::Error,
+                            Some(id),
+                            cadmpeg_ir::rule!(
+                                "topology.procedural-cacheless-carrier-has-fit-tolerance",
+                                "cacheless procedural {kind} carries a cache_fit_tolerance"
+                            ),
+                        );
+                    }
+                }
             }
         }
-    }
-    let mut curves: BTreeMap<&str, usize> = geometry
-        .procedural_curves
-        .iter()
-        .map(|procedural| (procedural.id.as_str(), 0))
-        .collect();
-    for curve in &geometry.curves {
-        if let Some(construction) = curve.geometry.procedural_construction() {
-            if let Some(count) = curves.get_mut(construction.as_str()) {
-                *count += 1;
+        for (id, (count, _)) in counts {
+            if count != 1 {
+                record_finding(
+                    findings,
+                    Check::ReferentialIntegrity,
+                    Severity::Error,
+                    Some(id),
+                    cadmpeg_ir::rule!(
+                        "topology.procedural-construction-construction-exactly-one",
+                        "procedural {kind} is the construction of {count} {kind}s; it is the construction of exactly one"
+                    ),
+                );
             }
         }
-    }
-    let counted = surfaces
-        .into_iter()
-        .map(|(id, count)| (id, count, "surface"))
-        .chain(curves.into_iter().map(|(id, count)| (id, count, "curve")));
-    for (id, count, kind) in counted {
-        if count != 1 {
-            record_finding(
-                findings,
-                Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(id),
-                cadmpeg_ir::rule!("topology.procedural-construction-construction-exactly-one", 
-                    "procedural {kind} is the construction of {count} {kind}s; it is the construction of exactly one"
-                ),
-            );
-        }
-    }
+    };
+    check_family(
+        findings,
+        "surface",
+        geometry
+            .procedural_surfaces
+            .iter()
+            .map(|p| (p.id.as_str(), p.cache_fit_tolerance().is_some()))
+            .collect(),
+        geometry
+            .surfaces
+            .iter()
+            .map(|s| {
+                (
+                    s.geometry.procedural_construction().map(|id| id.as_str()),
+                    s.geometry.solved_cache().is_some(),
+                )
+            })
+            .collect(),
+    );
+    check_family(
+        findings,
+        "curve",
+        geometry
+            .procedural_curves
+            .iter()
+            .map(|p| (p.id.as_str(), p.cache_fit_tolerance().is_some()))
+            .collect(),
+        geometry
+            .curves
+            .iter()
+            .map(|c| {
+                (
+                    c.geometry.procedural_construction().map(|id| id.as_str()),
+                    c.geometry.solved_cache().is_some(),
+                )
+            })
+            .collect(),
+    );
 }
 
 #[cfg(test)]

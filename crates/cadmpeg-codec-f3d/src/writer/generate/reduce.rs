@@ -3006,4 +3006,19 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    fn named_loss_deduplicates_repeated_ids() {
+        let note = super::named_loss(
+            crate::loss::F3dLossCode::WriterDesignRecordOmitted,
+            "test",
+            "repeated",
+            ["b".to_owned(), "a".to_owned(), "b".to_owned()],
+        )
+        .expect("nonempty loss");
+        assert_eq!(
+            note.message,
+            "2 test record(s) were not written, because repeated: a, b"
+        );
+    }
 }

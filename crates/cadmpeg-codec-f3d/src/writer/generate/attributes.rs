@@ -102,8 +102,10 @@ pub(super) struct AttributeIndex<'a> {
     counts: RecordCounts<'a>,
     creation_timestamps: &'a [CreationTimestamp],
     body_group_ordinals: HashMap<String, usize>,
-    face_group_ordinals: HashMap<String, usize>,
-    edge_group_ordinals: HashMap<String, usize>,
+    face_group_ordinals: HashMap<String, (usize, usize)>,
+    face_group_count: usize,
+    edge_group_ordinals: HashMap<String, (usize, usize)>,
+    edge_group_count: usize,
     sketch_ordinals: HashMap<(LinkOwner, &'a str), usize>,
     body_links: HashMap<&'a str, Vec<&'a PersistentDesignLink>>,
     face_tags: HashMap<&'a str, Vec<&'a PersistentSubentityTag>>,
@@ -251,22 +253,24 @@ impl<'a> AttributeIndex<'a> {
             .enumerate()
             .map(|(ordinal, body)| (body.id.as_str().to_owned(), ordinal))
             .collect();
-        let face_group_ordinals = target
-            .geometry
-            .faces
-            .iter()
-            .filter(|face| face_tags.contains_key(face.id.as_str()))
-            .enumerate()
-            .map(|(ordinal, face)| (face.id.as_str().to_owned(), ordinal))
-            .collect();
-        let edge_group_ordinals = target
-            .geometry
-            .edges
-            .iter()
-            .filter(|edge| edge_tags.contains_key(edge.id.as_str()))
-            .enumerate()
-            .map(|(ordinal, edge)| (edge.id.as_str().to_owned(), ordinal))
-            .collect();
+        let mut face_group_ordinals = HashMap::new();
+        let mut face_group_count = 0;
+        for face in &target.geometry.faces {
+            if let Some(tags) = face_tags.get(face.id.as_str()) {
+                let count = tag_group_count(tags);
+                face_group_ordinals.insert(face.id.as_str().to_owned(), (face_group_count, count));
+                face_group_count += count;
+            }
+        }
+        let mut edge_group_ordinals = HashMap::new();
+        let mut edge_group_count = 0;
+        for edge in &target.geometry.edges {
+            if let Some(tags) = edge_tags.get(edge.id.as_str()) {
+                let count = tag_group_count(tags);
+                edge_group_ordinals.insert(edge.id.as_str().to_owned(), (edge_group_count, count));
+                edge_group_count += count;
+            }
+        }
         let links = sketch_links
             .values()
             .flat_map(HashMap::values)
@@ -304,7 +308,9 @@ impl<'a> AttributeIndex<'a> {
             creation_timestamps: &native.creation_timestamps,
             body_group_ordinals,
             face_group_ordinals,
+            face_group_count,
             edge_group_ordinals,
+            edge_group_count,
             sketch_ordinals,
             body_links,
             face_tags,
@@ -328,11 +334,11 @@ impl<'a> AttributeIndex<'a> {
     }
 
     fn before_edge_groups(&self) -> usize {
-        self.before_face_groups() + self.face_group_ordinals.len()
+        self.before_face_groups() + self.face_group_count
     }
 
     fn before_sketch_links(&self) -> usize {
-        self.before_edge_groups() + self.edge_group_ordinals.len()
+        self.before_edge_groups() + self.edge_group_count
     }
 
     fn before_timestamps(&self) -> usize {
@@ -568,16 +574,35 @@ pub(super) fn owner_attribute_ref(
     Ok(timestamp_attribute_ref(index, &entity, attribute_start)?.unwrap_or(-1))
 }
 
+fn tag_group_count(tags: &[&PersistentSubentityTag]) -> usize {
+    tags.chunk_by(|a, b| a.attribute_id() == b.attribute_id())
+        .count()
+}
+
 fn face_persistent_attribute_ref(
     index: &AttributeIndex<'_>,
     face: &Face,
     attribute_start: i64,
 ) -> Result<Option<i64>, CodecError> {
-    if face_persistent_tags(index, face).is_empty() {
+    let Some(&(ordinal, _)) = index.face_group_ordinals.get(face.id.as_str()) else {
         return Ok(None);
-    }
-    let ordinal = index.face_group_ordinals[face.id.as_str()];
+    };
     native_record_index(attribute_start, index.before_face_groups() + ordinal).map(Some)
+}
+
+fn last_face_persistent_attribute_ref(
+    index: &AttributeIndex<'_>,
+    face: &Face,
+    attribute_start: i64,
+) -> Result<Option<i64>, CodecError> {
+    let Some(&(ordinal, count)) = index.face_group_ordinals.get(face.id.as_str()) else {
+        return Ok(None);
+    };
+    native_record_index(
+        attribute_start,
+        index.before_face_groups() + ordinal + count - 1,
+    )
+    .map(Some)
 }
 
 fn face_name_attribute_ref(
@@ -598,11 +623,25 @@ pub(super) fn edge_persistent_attribute_ref(
     _edge_ordinal: usize,
     attribute_start: i64,
 ) -> Result<Option<i64>, CodecError> {
-    if edge_persistent_tags(index, edge).is_empty() {
+    let Some(&(ordinal, _)) = index.edge_group_ordinals.get(edge.id.as_str()) else {
         return Ok(None);
-    }
-    let ordinal = index.edge_group_ordinals[edge.id.as_str()];
+    };
     native_record_index(attribute_start, index.before_edge_groups() + ordinal).map(Some)
+}
+
+fn last_edge_persistent_attribute_ref(
+    index: &AttributeIndex<'_>,
+    edge: &Edge,
+    attribute_start: i64,
+) -> Result<Option<i64>, CodecError> {
+    let Some(&(ordinal, count)) = index.edge_group_ordinals.get(edge.id.as_str()) else {
+        return Ok(None);
+    };
+    native_record_index(
+        attribute_start,
+        index.before_edge_groups() + ordinal + count - 1,
+    )
+    .map(Some)
 }
 
 fn sketch_links<'i, 'n>(
@@ -689,7 +728,9 @@ fn attribute_before_timestamp(
                 .get(owner_ordinal)
                 .filter(|face| face.id == *id)
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D face {id}")))?;
-            if let Some(reference) = face_persistent_attribute_ref(index, face, attribute_start)? {
+            if let Some(reference) =
+                last_face_persistent_attribute_ref(index, face, attribute_start)?
+            {
                 return Ok(reference);
             }
             if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
@@ -713,10 +754,7 @@ fn attribute_before_timestamp(
             {
                 return Ok(reference);
             }
-            Ok(
-                edge_persistent_attribute_ref(index, edge, owner_ordinal, attribute_start)?
-                    .unwrap_or(-1),
-            )
+            Ok(last_edge_persistent_attribute_ref(index, edge, attribute_start)?.unwrap_or(-1))
         }
         AttributeTarget::Coedge(id) => {
             let coedge = target
@@ -795,6 +833,34 @@ fn native_persistent_design_attribute(
         for value in [link.design_reference, 0, 0] {
             native_i64(records, value);
         }
+    }
+    Ok(())
+}
+
+fn encode_tag_groups(
+    records: &mut Vec<u8>,
+    tags: &[&PersistentSubentityTag],
+    attribute_start: i64,
+    (group_base, count): (usize, usize),
+    (before_all, after_all): (i64, i64),
+    owner: i64,
+) -> Result<(), CodecError> {
+    for (group_index, group) in tags
+        .chunk_by(|a, b| a.attribute_id() == b.attribute_id())
+        .enumerate()
+    {
+        let previous = if group_index == 0 {
+            before_all
+        } else {
+            native_record_index(attribute_start, group_base + group_index - 1)?
+        };
+        let next = if group_index + 1 < count {
+            native_record_index(attribute_start, group_base + group_index + 1)?
+        } else {
+            after_all
+        };
+        native_persistent_subentity_attribute(records, group, next, previous, owner)?;
+        records.push(0x11);
     }
     Ok(())
 }
@@ -1021,13 +1087,13 @@ pub(super) fn encode_source_less_attributes(
         if tags.is_empty() {
             continue;
         }
-        let next = timestamp_attribute_ref(
+        let after_all = timestamp_attribute_ref(
             index,
             &AttributeTarget::Face(face.id.clone()),
             attribute_start,
         )?
         .unwrap_or(-1);
-        let previous =
+        let before_all =
             if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
                 reference
             } else if face.color.is_none() {
@@ -1035,33 +1101,35 @@ pub(super) fn encode_source_less_attributes(
             } else {
                 color_attribute_ref(index, face_ordinal, ColorOwner::Face, attribute_start)?
             };
-        native_persistent_subentity_attribute(
+        let (start_ordinal, count) = index.face_group_ordinals[face.id.as_str()];
+        encode_tag_groups(
             records,
             tags,
-            next,
-            previous,
+            attribute_start,
+            (index.before_face_groups() + start_ordinal, count),
+            (before_all, after_all),
             native_record_index(owners.face, face_ordinal)?,
         )?;
-        records.push(0x11);
     }
     for (edge_ordinal, edge) in geometry.edges.iter().enumerate() {
         let tags = edge_persistent_tags(index, edge);
         if tags.is_empty() {
             continue;
         }
-        let next = link_chain_attribute_ref(
+        let after_all = link_chain_attribute_ref(
             index,
             &AttributeTarget::Edge(edge.id.clone()),
             attribute_start,
         )?;
-        native_persistent_subentity_attribute(
+        let (start_ordinal, count) = index.edge_group_ordinals[edge.id.as_str()];
+        encode_tag_groups(
             records,
             tags,
-            next,
-            -1,
+            attribute_start,
+            (index.before_edge_groups() + start_ordinal, count),
+            (-1, after_all),
             native_record_index(owners.edge, edge_ordinal)?,
         )?;
-        records.push(0x11);
     }
     let link_owners = geometry
         .edges
@@ -1071,7 +1139,7 @@ pub(super) fn encode_source_less_attributes(
             Ok((
                 AttributeTarget::Edge(edge.id.clone()),
                 native_record_index(owners.edge, ordinal)?,
-                edge_persistent_attribute_ref(index, edge, ordinal, attribute_start)?.unwrap_or(-1),
+                last_edge_persistent_attribute_ref(index, edge, attribute_start)?.unwrap_or(-1),
             ))
         })
         .chain(geometry.coedges.iter().enumerate().map(

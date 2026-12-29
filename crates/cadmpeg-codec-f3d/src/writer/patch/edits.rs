@@ -3098,4 +3098,27 @@ mod tests {
             .expect("a right baseline half angle refuses no radius edit");
         assert_eq!(edited, [("f3d:brep:entity#9", &baseline[0], &target[0])]);
     }
+
+    #[test]
+    fn procedural_surface_fit_edits_refuse_mismatched_id_sets() {
+        let mut baseline = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        let target = baseline.clone();
+        let id = cadmpeg_ir::ids::ProceduralSurfaceId::mint("f3d:brep:procedural-surface#0")
+            .expect("valid id");
+        let def = cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Exact(
+            cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
+                Some([[0.0, 1.0], [0.0, 1.0]]),
+                None,
+            )
+            .expect("exact payload"),
+        );
+        baseline
+            .geometry
+            .procedural_surfaces
+            .push(cadmpeg_ir::geometry::ProceduralSurface::new(id, def, None));
+        assert!(matches!(
+            super::validate_procedural_surface_fit_edits(&baseline, &target),
+            Err(cadmpeg_core::CodecError::NotImplemented(_))
+        ));
+    }
 }

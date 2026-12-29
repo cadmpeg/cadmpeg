@@ -323,18 +323,30 @@ pub(super) fn lower(
         );
     }
     let mut joins = Vec::new();
+    let linear = ir.tolerances.linear.get();
     for point in role_points {
+        let EntityDefinition::Free(PlanarCurve::Point(position_value)) = &point.definition else {
+            continue;
+        };
+        let point_at = position_value.get();
         let mut selected = BTreeSet::new();
         for role in &point.roles {
             let target = selectors
                 .get(&role.of)
                 .ok_or_else(|| refuse(format!("unresolved role target {}", role.of)))?;
-            let position = match (target.curve(&geometry), &role.role) {
-                (Some(Curve::Line { .. }), DefiningRole::Start) => 1,
-                (Some(Curve::Line { .. }), DefiningRole::End) => 2,
-                (Some(Curve::Circle { .. }), DefiningRole::Center) => 3,
+            let (position, expected) = match (target.curve(&geometry), &role.role) {
+                (Some(Curve::Line { start, .. }), DefiningRole::Start) => (1, start.get()),
+                (Some(Curve::Line { end, .. }), DefiningRole::End) => (2, end.get()),
+                (Some(Curve::Circle { center, .. }), DefiningRole::Center) => (3, center.get()),
                 _ => return Err(refuse(format!("invalid point role on {}", point.id))),
             };
+            if (point_at.u - expected.u).hypot(point_at.v - expected.v) > linear {
+                dropped(
+                    losses,
+                    point.id.as_str(),
+                    "defining role position differs from its curve endpoint",
+                );
+            }
             selected.insert(Selector {
                 position,
                 ..*target

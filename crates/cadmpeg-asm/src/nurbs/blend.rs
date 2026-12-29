@@ -494,6 +494,39 @@ fn blend_head(
     }))
 }
 
+pub(crate) fn rolling_ball_spine_curve_pos(toks: &[Token]) -> Option<usize> {
+    let (start, _, scope) = toks::find_owned_subtype_scope(toks, &ROLLING_BALL_NAMES)?;
+    let span = scope.tokens();
+    let mut cur = Cur::at(span, 2);
+    if cur.take_long().is_some() {
+        read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::Revision)?.ok()?;
+        read_rolling_ball_side(&mut cur, SupportCaches::Skip, SideLayout::Revision)?.ok()?;
+        let curve_pos = start + cur.pos();
+        read_rolling_ball_curve(&mut cur, SupportCaches::Skip)?.ok()?;
+        Some(curve_pos)
+    } else {
+        let mut support_count = 0;
+        while matches!(cur.peek(), Some(Token::Str(label)) if label == "blend_support_surface") {
+            if support_count == 2 {
+                return None;
+            }
+            cur.take_str()?;
+            if toks::marker_at(cur.toks(), cur.pos()).is_none() {
+                cur.take_ident()?;
+            }
+            let payload_start = cur.pos();
+            if cur.take_surface_block().is_none() {
+                cur.set_pos(payload_start);
+                embedded_surface(&mut cur)?;
+            }
+            support_count += 1;
+        }
+        let curve_pos = start + cur.pos();
+        cur.take_curve_block()?;
+        Some(curve_pos)
+    }
+}
+
 pub(super) fn rolling_ball_third_side(cur: &mut Cur<'_>) -> Option<EmbeddedRollingBallThirdSide> {
     let EmbeddedG2Side {
         label,
@@ -565,7 +598,7 @@ fn variable_blend_value(
         "fixed_width" => VariableBlendValuePayload::FixedWidth {
             discriminator,
             parameters: [cur.take_f64()?, cur.take_f64()?],
-            width: cur.take_f64()?,
+            width: cur.take_f64()? * LEN_TO_MM,
         },
         "two_ends" => VariableBlendValuePayload::TwoEnds {
             discriminator,

@@ -494,6 +494,9 @@ pub(super) fn plan_with_expressions<'a>(
     let Some(scope) = target.root_scope() else {
         return Ok(None);
     };
+    if let Some(problem) = Timelines::new(&target.design).of(scope).problems.first() {
+        return Err(CodecError::malformed(problem));
+    }
     let mut parameters = parameters::plan(target, &scope.definition, expressions);
     let features = scope_features(target, scope);
     let mut sketches = sketch_plan(
@@ -721,16 +724,36 @@ pub(super) fn plan_with_expressions<'a>(
                 None => feature.to_string(),
             }),
     ));
+    losses.extend(
+        ListedExportLoss::FeatureLowered.note(
+            "F3D",
+            "writes a solid for the form of the result that these features do not state",
+            item.items()
+                .iter()
+                .chain(&rolled_items)
+                .filter_map(|item| match item {
+                    Item::Extrude(extrude) if extrude.assumed_solid => {
+                        Some(extrude.feature.to_string())
+                    }
+                    _ => None,
+                }),
+        ),
+    );
     losses.extend(named_loss(
         F3dLossCode::WriterDesignRecordOmitted,
         "native option",
-        "the F3D Revolve item has no carrier for these options",
+        "the F3D item has no carrier for these options",
         item.items()
             .iter()
             .chain(&rolled_items)
             .filter_map(|item| records.get(item.feature()))
             .flat_map(|record| match &record.definition.operation {
                 FeatureOperation::Revolve(revolve) => revolve
+                    .native_options
+                    .keys()
+                    .map(|name| format!("{} {name}", record.id))
+                    .collect(),
+                FeatureOperation::Extrude(extrude) => extrude
                     .native_options
                     .keys()
                     .map(|name| format!("{} {name}", record.id))
@@ -1008,29 +1031,29 @@ pub(in crate::writer::generate) fn state_at_marker(
     token: NativeToken,
     target: &CadIr,
     limits: &ResourceLimits,
-) -> Result<Option<(CadIr, Option<LossNote>)>, CodecError> {
+) -> Result<(Option<CadIr>, Option<LossNote>), CodecError> {
     if target.native.own(token).is_some() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let Some(scope) = target.root_scope() else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let features = scope_features(target, scope);
     let Some((end, _)) = run_end(target, scope, &features, &BTreeMap::new()) else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let run = &features[..end];
     let [current] = scope.current.as_slice() else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if !current.poses.is_empty() || !item::after_the_run(&current.at, run) {
-        return Ok(None);
+        return Ok((None, None));
     }
     let Some(last) = run
         .iter()
         .rposition(|feature| !is_stateless(target, feature))
     else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let positions = run[last..]
         .iter()
@@ -1045,32 +1068,55 @@ pub(in crate::writer::generate) fn state_at_marker(
         )
         .map_err(CodecError::ResourceLimit)?
     else {
-        return Ok(None);
+        let loss = positions.iter().find_map(|position| {
+            let evaluation = target.design.evaluations.iter().find(|evaluation| {
+                matches!(&evaluation.of, Evaluated::State(at) if at == position)
+                    && evaluation.scope == scope.definition
+                    && evaluation.configuration == scope.active_configuration
+                    && evaluation.status == EvaluationStatus::Current
+            })?;
+            let error = target
+                .resolved_evaluation_state(&evaluation.id, limits)
+                .err()?;
+            Some(F3dLossCode::WriterDesignRecordOmitted.note(format!(
+                "the stored state in evaluation {} at the timeline marker could not be resolved: {error}",
+                evaluation.id
+            )))
+        });
+        return Ok((None, loss));
     };
     let Evaluated::State(at) = &evaluation.of else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if state.records().bodies.is_empty() {
-        return Ok(None);
+        return Ok((None, None));
     }
     let mut staged = target.clone();
-    staged.geometry = state.records().clone();
+    let bodies = state
+        .records()
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    let poses = state.poses().clone();
+    staged.geometry = Default::default();
+    staged.design.names = Default::default();
+    for definition in &mut staged.model.product_definitions {
+        definition.bodies.clear();
+        definition.instance_bodies.clear();
+    }
+    staged.install_state(&scope.definition, state);
     let Some(root) = staged
         .design
         .scopes
         .iter_mut()
         .find(|candidate| candidate.definition == scope.definition)
     else {
-        return Ok(None);
+        return Ok((None, None));
     };
     root.current = vec![CurrentState {
-        bodies: state
-            .records()
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect(),
-        poses: state.poses().clone(),
+        bodies,
+        poses,
         ..CurrentState::new(at.clone(), EvaluationStatus::Current)
     }];
     staged
@@ -1087,7 +1133,7 @@ pub(in crate::writer::generate) fn state_at_marker(
             unwritten.join("; ")
         ))
     });
-    Ok(Some((staged, loss)))
+    Ok((Some(staged), loss))
 }
 
 pub(super) struct HeldState {

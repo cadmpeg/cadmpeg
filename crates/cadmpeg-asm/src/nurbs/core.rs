@@ -625,6 +625,12 @@ pub fn solved_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<C
 /// Locate the final 3D curve cache of a record, such as the spine of a
 /// rolling-ball blend, at the stream's known integer width.
 pub fn final_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<CurvePatchLayout> {
+    let payload = LexedPayload::new(record, int_width);
+    if let Some(pos) = crate::nurbs::blend::rolling_ball_spine_curve_pos(payload.tokens()) {
+        if let Some(block) = located_curve_block(payload.tokens(), pos) {
+            return CurvePatchLayout::new(&payload, 0, block);
+        }
+    }
     in_cache_scope(record, int_width, |payload, start, scope, markers| {
         let mut blocks = markers
             .iter()

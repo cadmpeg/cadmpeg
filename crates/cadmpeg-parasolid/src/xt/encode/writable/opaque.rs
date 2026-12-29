@@ -432,6 +432,7 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
     if left_out.faces.is_empty() {
         return OpaqueOmission::default();
     }
+    let mut used: BTreeSet<ShellId> = model.shells.iter().map(|shell| shell.id.clone()).collect();
     ShellArenas {
         faces: &mut model.faces,
         loops: &model.loops,
@@ -443,11 +444,15 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
     .split_shells(
         Join::EdgeOrVertex,
         |shell| left_out.opened_shells.contains(&shell.id),
-        |shell, ordinal, _| {
+        |shell, mut ordinal, _| loop {
             let tail = IdentityKeyTail::empty()
                 .dash(cadmpeg_ir::identity_key!("component"))
                 .dash(ordinal);
-            Identity::from(shell).with_key_tail(&tail).into()
+            let id = ShellId::from(Identity::from(shell).with_key_tail(&tail));
+            if used.insert(id.clone()) {
+                break id;
+            }
+            ordinal += 1;
         },
     );
     let mut sheet_bodies = Vec::new();

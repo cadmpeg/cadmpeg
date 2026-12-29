@@ -123,6 +123,37 @@ pub fn dropped_edits(format: &str, edits: &[DesignEdit]) -> Vec<LossNote> {
         .collect()
 }
 
+/// Compares the local digests of `stored` and `edited` and, when they differ,
+/// returns [`dropped_records`] naming every added, removed or changed record.
+/// Returns `Ok(None)` when the digests match.
+///
+/// # Errors
+///
+/// Returns [`CodecError`] when digest computation fails.
+pub fn edits_outside_digest(
+    ctx: &DecodeContext<'_>,
+    format: &str,
+    label: &str,
+    source_image_id: &str,
+    reason: &str,
+    stored: &CadIr,
+    edited: &CadIr,
+) -> Result<Option<Vec<LossNote>>, CodecError> {
+    let digest = |ir: &CadIr| {
+        cadmpeg_ir::document_digest::document_local_sha256(
+            ctx,
+            ir,
+            ir.source.as_ref(),
+            format,
+            source_image_id,
+        )
+    };
+    if digest(stored)? == digest(edited)? {
+        return Ok(None);
+    }
+    Ok(Some(dropped_records(label, reason, stored, edited)))
+}
+
 /// `export:edit.dropped` for each arena in which `edited` differs from
 /// `stored`, naming each added, removed or changed record. `reason` completes
 /// "the `format` write …".

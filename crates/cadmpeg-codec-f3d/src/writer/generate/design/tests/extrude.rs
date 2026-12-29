@@ -992,3 +992,114 @@ fn a_design_of_d_names_writes_the_stated_context_value_without_a_loss() {
     let notes = context_notes(&report);
     assert!(notes.is_empty(), "{notes:#?}");
 }
+
+#[test]
+fn negative_one_sided_blind_extrude_flips_direction() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(-SIDE).expect("negative length"),
+        ))),
+    };
+    let ir = sketch_and_extrude_of(square(), span, false);
+    let (report, decoded, _) = write_bytes(&ir);
+    assert_eq!(
+        kinds(&decoded),
+        ["sketch", "extrude"],
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn extrude_with_native_option_writes_and_reports_option() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == extrude_id)
+        .expect("extrude feature");
+    if let FeatureOperation::Extrude(ref mut op) = feature.definition.operation {
+        op.native_options.insert(
+            cadmpeg_core::text::NonBlankString::new("fcstd:InnerWireTaper").unwrap(),
+            cadmpeg_ir::design::options::NativeOption::Integer(Dimension::Literal(0)),
+        );
+    }
+    let (report, decoded, _) = write_bytes(&ir);
+    assert_eq!(
+        kinds(&decoded),
+        ["sketch", "extrude"],
+        "{:#?}",
+        report.losses
+    );
+    let omitted = loss(&report, "f3d/writer.design-record-omitted");
+    assert!(
+        omitted
+            .iter()
+            .any(|msg| msg.contains("fcstd:InnerWireTaper")),
+        "expected loss naming native option, got {omitted:#?}"
+    );
+}
+
+#[test]
+fn extrude_with_unstated_body_form_and_no_result_reports_feature_lowered() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id == extrude_id)
+        .expect("extrude feature");
+    if let FeatureOperation::Extrude(ref mut op) = feature.definition.operation {
+        op.output.body = None;
+    }
+    ir.design.evaluations.clear();
+    ir.geometry.bodies.clear();
+    let (report, _, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
+    let lowered = loss(&report, "export/feature.lowered");
+    assert!(
+        lowered.iter().any(|msg| msg.contains(EXTRUDE)),
+        "expected feature.lowered for unstated body form, got {lowered:#?}"
+    );
+}
+
+#[test]
+fn malformed_timeline_problem_is_refused_by_design_plan() {
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let missing =
+        cadmpeg_ir::design::ids::ContainerId::mint("synthetic:test:container#missing").unwrap();
+    ir.design.scopes[0].roots.push(missing);
+    let limits = cadmpeg_core::decode::ResourceLimits::default();
+    let err = super::super::plan(
+        &ir,
+        MissingStateForm::GeometryTrue,
+        &limits,
+        &Default::default(),
+    )
+    .expect_err("missing container in scope.roots must be refused");
+    assert!(
+        matches!(err, cadmpeg_core::CodecError::Malformed(_)),
+        "unexpected error: {err:?}"
+    );
+}

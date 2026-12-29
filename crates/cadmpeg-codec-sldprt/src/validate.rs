@@ -15,22 +15,24 @@ pub(crate) fn validate_native(
     token: NativeToken,
     ir: &cadmpeg_ir::CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.own(token) else {
-        return Ok(Vec::new());
-    };
-    let native = match crate::native::SldprtNative::load_with_context(
-        ctx,
-        namespace,
-        ir.tolerances.linear,
-    ) {
-        Ok(native) => native,
-        Err(error) => {
-            return Ok(vec![error.into_finding(
-                cadmpeg_ir::rule_name!("sldprt/validate.invalid-solidworks-native-namespace"),
-                "invalid SolidWorks native namespace",
-            )?]);
-        }
-    };
+    const RULE: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("sldprt/validate.invalid-solidworks-native-namespace");
+    cadmpeg_ir::native::validate_own_native(
+        ir.native.own(token),
+        RULE,
+        "invalid SolidWorks native namespace",
+        |namespace| {
+            let native = crate::native::SldprtNative::load_with_context(
+                ctx,
+                namespace,
+                ir.tolerances.linear,
+            )?;
+            Ok(validate_loaded(ir, &native))
+        },
+    )
+}
+
+fn validate_loaded(ir: &cadmpeg_ir::CadIr, native: &crate::native::SldprtNative) -> Vec<Finding> {
     let mut findings = Vec::new();
     for history in &native.feature_histories {
         if let Err(error) = crate::history::validate_feature_graph(&history.features) {
@@ -244,7 +246,7 @@ pub(crate) fn validate_native(
         }
     }
 
-    Ok(findings)
+    findings
 }
 
 #[cfg(test)]
