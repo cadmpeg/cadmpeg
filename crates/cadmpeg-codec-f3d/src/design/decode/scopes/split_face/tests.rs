@@ -1,5 +1,7 @@
 use super::split_face_operation;
-use crate::design::decode::meta::unambiguous_design_primary_frames;
+use crate::design::decode::meta::{
+    design_primary_frames, filter_unambiguous_design_primary_frames,
+};
 use crate::test_support::direction_frame::{push_locator, Locator};
 use crate::test_support::split_face::metadata;
 use crate::test_support::split_face::split_face_scope;
@@ -82,7 +84,11 @@ fn decode_registered_carrier(
     let meta = crate::metastream::parse(metadata, "synthetic/MetaStream.dat").ok();
     let frames = meta
         .as_ref()
-        .and_then(|meta| unambiguous_design_primary_frames(bytes, meta).ok())
+        .and_then(|meta| {
+            design_primary_frames(bytes, meta)
+                .ok()
+                .map(|frames| filter_unambiguous_design_primary_frames(frames, meta))
+        })
         .unwrap_or_default();
     let operation = crate::test_support::with_decode_context(|ctx| {
         split_face_operation(ctx, bytes, &split_face_scope(), &frames)
@@ -166,7 +172,10 @@ fn carrier_input_budget_refusal_propagates() {
         &[(55, 228)],
     );
     let meta = crate::metastream::parse(&metadata, "synthetic/MetaStream.dat").unwrap();
-    let frames = unambiguous_design_primary_frames(&bytes, &meta).unwrap();
+    let frames = filter_unambiguous_design_primary_frames(
+        design_primary_frames(&bytes, &meta).unwrap(),
+        &meta,
+    );
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_retained_bytes = 0;
     let result = crate::test_support::with_decode_policy(&policy, |ctx| {

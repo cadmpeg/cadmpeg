@@ -38,9 +38,9 @@ use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 use super::{
     atomic_sketch_regions, boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance,
-    edge_piece, full_circle, oriented_loops, refined_samples, ring_bounds, sides_of_middle,
-    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame,
-    Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
+    edge_piece, full_circle, oriented_loops, parallel_vectors, refined_samples, ring_bounds,
+    sides_of_middle, unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline,
+    PlaneFrame, Sampled, Step, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::geometry::ProfileGeometryWork;
@@ -334,8 +334,7 @@ impl<'a> State<'a> {
             };
             return Some(Reading::Covers(vec![self.sheet(face, height)]));
         }
-        let parallel =
-            |axis: Vector3| (axis.dot(normal).abs() / axis.norm() - 1.0).abs() <= PARALLEL_CAP;
+        let parallel = |axis: Vector3| parallel_vectors(axis, normal);
         if let Some(cylinder) = self.index.surface_cylinders.at_most_one(surface).ok()? {
             if parallel(cylinder.axis) {
                 return Some(Reading::Wall(Wall::Cylinder {
@@ -536,8 +535,7 @@ impl<'a> State<'a> {
     fn circle_piece(&self, edge: i64, (from, to): (Point3, Point3)) -> Option<PlanarSegment> {
         let curve = self.index.edge_curve(edge).ok()??.carrier?;
         let axis = self.index.curve_axis(curve).ok()??;
-        let along = axis.direction.dot(self.frame.normal).abs() / axis.direction.norm();
-        if (along - 1.0).abs() > PARALLEL_CAP {
+        if !parallel_vectors(axis.direction, self.frame.normal) {
             return None;
         }
         let center = self.frame.project(axis.origin);

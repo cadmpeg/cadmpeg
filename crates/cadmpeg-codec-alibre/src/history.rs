@@ -306,11 +306,22 @@ pub(crate) fn read_parameter(
             let number = instance
                 .arg(11)
                 .and_then(Value::as_real)
-                .ok_or_else(|| bad("a DOUBLEPARAMETER has no value"))?;
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| bad("a DOUBLEPARAMETER has no finite value"))?;
             match instance.arg(5).and_then(Value::as_int) {
                 Some(UNITLESS_CODE) => (ParameterKind::Real, number),
-                Some(LENGTH_CODE) => (ParameterKind::Length, number * CM_TO_MM),
+                Some(LENGTH_CODE) => {
+                    let value = number * CM_TO_MM;
+                    if !value.is_finite() {
+                        return Err(bad("a DOUBLEPARAMETER length overflows millimetres"));
+                    }
+                    (ParameterKind::Length, value)
+                }
                 code => {
+                    let value = number * CM_TO_MM;
+                    if !value.is_finite() {
+                        return Err(bad("a DOUBLEPARAMETER length overflows millimetres"));
+                    }
                     let code = code.map_or_else(
                         || "no unit code".to_owned(),
                         |code| format!("the unit code {code}"),
@@ -318,7 +329,7 @@ pub(crate) fn read_parameter(
                     losses.push(AlibreLossCode::HistoryParameterUnitAssumed.note(format!(
                         "parameter {name} is a DOUBLEPARAMETER with {code}; it is read as a length in centimetres"
                     )));
-                    (ParameterKind::Length, number * CM_TO_MM)
+                    (ParameterKind::Length, value)
                 }
             }
         }
@@ -343,7 +354,8 @@ pub(crate) fn read_parameter(
                 angle
                     .arg(0)
                     .and_then(Value::as_real)
-                    .ok_or_else(|| bad("an ANGLEUV has no value"))?,
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| bad("an ANGLEUV has no finite value"))?,
             )
         }
         _ => return Err(bad("a parameter reference names another record")),
@@ -672,23 +684,26 @@ impl<'a> Reader<'a> {
         let multiplicities: Option<Vec<i64>> = knots
             .first()
             .and_then(Value::as_list)
-            .map(|list| list.iter().filter_map(Value::as_int).collect());
+            .and_then(|list| list.iter().map(Value::as_int).collect());
         let values: Option<Vec<f64>> = knots
             .get(1)
             .and_then(Value::as_list)
-            .map(|list| list.iter().filter_map(Value::as_real).collect());
+            .and_then(|list| list.iter().map(Value::as_real).collect());
         let single_span = multiplicities.as_deref() == Some(&[3, 3][..])
-            && values
-                .as_deref()
-                .is_some_and(|values| values.len() == 2 && values[0] < values[1]);
+            && values.as_deref().is_some_and(|values| {
+                values.len() == 2
+                    && values[0].is_finite()
+                    && values[1].is_finite()
+                    && values[0] < values[1]
+            });
         if !single_span {
-            return Err("it has more than one span".to_owned());
+            return Err("its knots do not state one finite increasing quadratic span".to_owned());
         }
         let weights: Vec<f64> = weights
             .first()
             .and_then(Value::as_list)
-            .map(|list| list.iter().filter_map(Value::as_real).collect())
-            .unwrap_or_default();
+            .and_then(|list| list.iter().map(Value::as_real).collect())
+            .ok_or_else(|| "its weights list holds a non-numeric value".to_owned())?;
         let &[first, shoulder, last] = weights.as_slice() else {
             return Err("it does not hold three weights".to_owned());
         };
@@ -1830,6 +1845,64 @@ mod tests {
             "3,3",
         )
         .is_ok());
+    }
+
+    #[test]
+    fn malformed_arc_knots_or_weights_are_refused() {
+        let parse_arc = |mults: &str, knots: &str, weights: &str| {
+            let text = format!(
+                "DATA;#1=CARTESIAN_POINT($,(3.,0.));#2=CARTESIAN_POINT($,(4.,0.));#3=CARTESIAN_POINT($,(4.,1.));\
+                 #9=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#1,#2,#3),.CIRCULAR_ARC.,.F.,.F.) \
+                 B_SPLINE_CURVE_WITH_KNOTS(({mults}),({knots}),.PIECEWISE_BEZIER_KNOTS.) \
+                 RATIONAL_B_SPLINE_CURVE(({weights})) REPRESENTATION_ITEM($));ENDSEC;"
+            );
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+            let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+            let reader = Reader {
+                part: &part,
+                parameter_at: BTreeMap::new(),
+                sketch_at: BTreeMap::new(),
+                plane_at: BTreeMap::new(),
+                axis_at: BTreeMap::new(),
+                history: History::default(),
+            };
+            reader.arc(part.get(9).unwrap())
+        };
+        assert!(parse_arc("3,3", "0.,1.", QUARTER).is_ok());
+        assert!(parse_arc("3,$,3", "0.,1.", QUARTER).is_err());
+        assert!(parse_arc("3,3", "0.,$,1.", QUARTER).is_err());
+        assert!(parse_arc("3,3", "0.,1.", "1.,$,0.707106781186548,1.").is_err());
+    }
+
+    #[test]
+    fn overflowing_or_non_finite_parameter_values_are_refused() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let mut part = crate::part21::parse(
+            &ctx,
+            b"DATA;\
+              #1=DOUBLEPARAMETER('D1','',$,0,0,0,'',0,0,0,0,1.0E308);\
+              #2=DOUBLEPARAMETER('D2','',$,0,0,0,'',0,0,0,0,1.0);\
+              #3=ANGLEUV(0.5);\
+              #4=ANGLEPARAMETER('A1','',$,0,0,1,'',0,0,0,0,#3);\
+              ENDSEC;",
+        )
+        .unwrap();
+        let mut losses = Vec::new();
+        assert!(read_parameter(&part, 1, &mut losses).is_err());
+        assert!(read_parameter(&part, 2, &mut losses).is_ok());
+        assert!(read_parameter(&part, 4, &mut losses).is_ok());
+        if let Some(instance) = part.instances.get_mut(&2) {
+            instance.args[11] = Value::Real(f64::NAN);
+        }
+        assert!(read_parameter(&part, 2, &mut losses).is_err());
+        if let Some(instance) = part.instances.get_mut(&3) {
+            instance.args[0] = Value::Real(f64::INFINITY);
+        }
+        assert!(read_parameter(&part, 4, &mut losses).is_err());
     }
 
     fn read_states(states: &[(&str, i64)], broken: Option<usize>) -> History {

@@ -3928,7 +3928,7 @@ fn project_inline_meshes(
     if !unread.is_empty() {
         report.losses.push(F3dLossCode::MeshInlineUndecoded.note_records(
             &unread,
-            "record(s) of a mesh in a Design stream have a type version that the decoder does not read; the mesh stays native.",
+            "record(s) of a mesh in a Design stream have a type version or layout that the decoder does not read; the mesh stays native.",
         ));
     }
     let meshes = match decoded {
@@ -4026,17 +4026,7 @@ fn project_mesh_bodies(
     report.losses.extend(decoded.losses);
     report
         .losses
-        .extend(crate::design::decode::mesh::mesh_guid_byte_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_component_flag_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_operation_record_losses(
+        .extend(crate::design::decode::mesh::mesh_feature_losses(
             &native.design_mesh_features,
         ));
     report
@@ -4047,26 +4037,6 @@ fn project_mesh_bodies(
     report
         .losses
         .extend(crate::design::decode::mesh::mesh_word_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_wrapper_tail_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_owner_frame_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_body_frame_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_scope_prefix_losses(
             &native.design_mesh_features,
         ));
     let mut texture_assets = Vec::new();

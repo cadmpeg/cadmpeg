@@ -32931,6 +32931,22 @@
           "description": "Temperature in kelvins.",
           "$ref": "#/$defs/PositiveReal"
         },
+        "temperature_range": {
+          "description": "Least and greatest temperature in kelvins over which the property\napplies. Absent when both bounds are `None`.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PositiveReal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
         "moisture": {
           "description": "Mass of water divided by the dry mass.",
           "$ref": "#/$defs/NonNegativeReal"

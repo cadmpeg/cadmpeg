@@ -79,7 +79,9 @@ fn attachment_edges<'a>(
     let mut sources = HashSet::new();
     let mut owners = HashSet::new();
     for collection in operands::attachment_list(property(selection)?, &property)? {
-        for (item, source) in historical::selection_sources(collection, &property)? {
+        for (item, source) in
+            historical::sources(collection, &property, historical::EmptyItems::Reject)?
+        {
             let owner = resolve(item, source)?;
             if source == 0 || owner < 0 || !sources.insert((item, source)) || !owners.insert(owner)
             {

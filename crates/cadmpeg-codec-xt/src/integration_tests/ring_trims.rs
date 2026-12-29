@@ -8,8 +8,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_parasolid::records::fields::NULL_REAL as MISSING_TOLERANCE;
 use cadmpeg_parasolid::test_support::{transmit::transmit_prefix, xt_nodes::XtNodes};
-use cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE;
 
 use crate::loss::XtLossCode;
 

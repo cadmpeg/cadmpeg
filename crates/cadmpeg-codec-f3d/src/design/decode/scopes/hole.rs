@@ -63,7 +63,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
         let Some((type_guid, version)) = stream_types.get(u64::from(*record_index)) else {
             continue;
         };
-        if type_guid != POINT_DIRECTION_TYPE_GUID {
+        if !type_guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) {
             continue;
         }
         for (start, paired_at) in records.frames(*record_index) {

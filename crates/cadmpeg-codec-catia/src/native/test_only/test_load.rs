@@ -93,7 +93,10 @@ impl CatiaNative {
                 .expect("restate the legacy runs"),
             &sources,
             &runs,
-            &crate::families::consolidated::records::EdgeBlockCache::default(),
+            (
+                &crate::families::consolidated::records::EdgeBlockCache::default(),
+                None,
+            ),
             &mut crate::nurbs::LaneRefusals::new(),
         )
         .expect("decode the records")

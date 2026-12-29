@@ -131,21 +131,14 @@ pub(super) fn read(
     }
     let diameter = required!(positive(ctx, properties, "Diameter")?);
     let legacy_cut_types = program_version
-        .and_then(freecad_program_version)
+        .and_then(crate::native::freecad_program_version)
         .is_some_and(|version| version < (0, 21));
-    let cut = match required!(enumeration_selector(properties, "HoleCutType", 0)) {
-        0 => ReadCut::Plain,
-        1 => required!(counterbore(ctx, properties)?),
-        2 => required!(countersink(ctx, properties)?),
-        3 if !legacy_cut_types => ReadCut::Counterdrill {
-            diameter: required!(positive(ctx, properties, "HoleCutDiameter")?),
-            depth: required!(positive(ctx, properties, "HoleCutDepth")?),
-            angle: required!(angle(ctx, properties, "HoleCutCountersinkAngle")?),
-        },
-        3 | 5 if legacy_cut_types => required!(counterbore(ctx, properties)?),
-        4 if legacy_cut_types => required!(countersink(ctx, properties)?),
-        _ => return Ok(None),
-    };
+    let cut = required!(read_cut(
+        ctx,
+        properties,
+        required!(enumeration_selector(properties, "HoleCutType", 0)),
+        legacy_cut_types,
+    )?);
     let depth = match required!(enumeration_selector(properties, "DepthType", 0)) {
         0 => Some(required!(positive(ctx, properties, "Depth")?)),
         1 => None,
@@ -268,37 +261,47 @@ fn angle(
         .and_then(|value| InteriorAngle::new(value.to_radians())))
 }
 
-fn counterbore(
+fn read_cut(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
+    cut_type: u64,
+    legacy: bool,
 ) -> Result<Option<ReadCut>, CodecError> {
-    Ok(Some(ReadCut::Counterbore {
-        diameter: required!(positive(ctx, properties, "HoleCutDiameter")?),
-        depth: required!(positive(ctx, properties, "HoleCutDepth")?),
+    enum Kind {
+        Plain,
+        Counterbore,
+        Countersink,
+        Counterdrill,
+    }
+    let kind = match (cut_type, legacy) {
+        (0, _) => Kind::Plain,
+        (1, _) | (3 | 5, true) => Kind::Counterbore,
+        (2, _) | (4, true) => Kind::Countersink,
+        (3, false) => Kind::Counterdrill,
+        _ => return Ok(None),
+    };
+    if matches!(kind, Kind::Plain) {
+        return Ok(Some(ReadCut::Plain));
+    }
+    let diameter = required!(positive(ctx, properties, "HoleCutDiameter")?);
+    let depth = || positive(ctx, properties, "HoleCutDepth");
+    let sink_angle = || angle(ctx, properties, "HoleCutCountersinkAngle");
+    Ok(Some(match kind {
+        Kind::Plain => ReadCut::Plain,
+        Kind::Counterbore => ReadCut::Counterbore {
+            diameter,
+            depth: required!(depth()?),
+        },
+        Kind::Countersink => ReadCut::Countersink {
+            diameter,
+            angle: required!(sink_angle()?),
+        },
+        Kind::Counterdrill => ReadCut::Counterdrill {
+            diameter,
+            depth: required!(depth()?),
+            angle: required!(sink_angle()?),
+        },
     }))
-}
-
-fn countersink(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ReadCut>, CodecError> {
-    Ok(Some(ReadCut::Countersink {
-        diameter: required!(positive(ctx, properties, "HoleCutDiameter")?),
-        angle: required!(angle(ctx, properties, "HoleCutCountersinkAngle")?),
-    }))
-}
-
-pub(crate) fn freecad_program_version(value: &str) -> Option<(u64, u64)> {
-    value
-        .split(|character: char| !character.is_ascii_digit() && character != '.')
-        .filter(|part| part.contains('.'))
-        .find_map(|part| {
-            let mut components = part.split('.');
-            Some((
-                components.next()?.parse().ok()?,
-                components.next()?.parse().ok()?,
-            ))
-        })
 }
 
 fn thread_standard(value: u64) -> Option<&'static str> {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{
-    find_dimension_locus_groups, find_dimension_null_locus_pair, parse_dimension_locus_group,
-    parse_dimension_null_locus_pair,
+    find_dimension_locus_groups, find_dimension_locus_pair, parse_dimension_locus_group,
+    parse_dimension_locus_pair, LocusPairLayout,
 };
 use super::{TEST_LINEAR_TOLERANCE, UNREGISTERED};
 use crate::design::dimensions::{
@@ -34,9 +34,15 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
     bytes.extend_from_slice(b"273");
     bytes.extend_from_slice(&1394u32.to_le_bytes());
 
-    let pair =
-        parse_dimension_null_locus_pair(&bytes, 0, 1290, &HashSet::from([1109]), UNREGISTERED)
-            .expect("null-locus dimension frame");
+    let pair = parse_dimension_locus_pair(
+        &bytes,
+        0,
+        1290,
+        &HashSet::from([1109]),
+        UNREGISTERED,
+        LocusPairLayout::LeadingNull,
+    )
+    .expect("null-locus dimension frame");
     assert_eq!(pair.companion_record_index, 1290);
     assert_eq!(pair.governing_companion_record_index, 1290);
     assert_eq!(pair.record_index, 1394);
@@ -46,10 +52,15 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
     assert_eq!(pair.loci()[1].role, 7);
     assert_eq!(pair.paired_class_tag.as_str(), "273");
 
-    assert!(
-        parse_dimension_null_locus_pair(&bytes, 0, 1290, &HashSet::from([1110]), UNREGISTERED)
-            .is_none()
-    );
+    assert!(parse_dimension_locus_pair(
+        &bytes,
+        0,
+        1290,
+        &HashSet::from([1110]),
+        UNREGISTERED,
+        LocusPairLayout::LeadingNull,
+    )
+    .is_none());
 
     let mut nested = Vec::new();
     nested.extend_from_slice(&3u32.to_le_bytes());
@@ -57,13 +68,14 @@ fn dimension_null_locus_pair_preserves_null_and_typed_roles() {
     nested.extend_from_slice(&229u32.to_le_bytes());
     nested.extend_from_slice(&bytes);
     let nested_end = nested.len();
-    let nested = find_dimension_null_locus_pair(
+    let nested = find_dimension_locus_pair(
         &nested,
         0,
         nested_end,
         1290,
         &HashSet::from([1109]),
         UNREGISTERED,
+        LocusPairLayout::LeadingNull,
     )
     .expect("null-locus frame following another indexed frame");
     assert_eq!(nested.byte_offset(), 11);
