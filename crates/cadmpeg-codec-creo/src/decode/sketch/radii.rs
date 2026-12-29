@@ -134,7 +134,10 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             let Some(_) = section_radius_relation_arc(definition, relation) else {
                 continue;
             };
-            let Some(dimension) = section_relation_length_dimension(definition, relation) else {
+            let Some((radius_id, dimension)) = relation
+                .dimension_id
+                .zip(section_relation_length_dimension(definition, relation))
+            else {
                 continue;
             };
             let Some(value) = dimension
@@ -148,7 +151,7 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             let Some(radius) = PositiveLength::new(radius) else {
                 continue;
             };
-            append_radius_candidate(&mut candidates, relation.dimension_id, radius.get());
+            append_radius_candidate(&mut candidates, radius_id, radius.get());
         }
     }
     for ((_, radius_id), value) in section_relation_radius_scalar_values(definition) {
@@ -348,7 +351,7 @@ pub(super) fn section_relation_length_dimension<'a>(
         .as_ref()
         .filter(|table| feature_dimension_table_complete(table))?
         .rows
-        .get(usize::try_from(relation.dimension_id).ok()?)?;
+        .get(relation.dimension_ordinal()?)?;
     matches!(dimension.dimension_type, 1..=5).then_some(dimension)
 }
 
@@ -370,7 +373,7 @@ fn section_type5_radius_arc<'a>(
     }
     unique_section_radius_arc(
         definition,
-        relation.dimension_id,
+        relation.dimension_id?,
         first_point,
         second_point,
         center,
@@ -395,7 +398,7 @@ fn section_type6_radius_arc<'a>(
     }
     unique_section_radius_arc(
         definition,
-        relation.dimension_id,
+        relation.dimension_id?,
         first_point,
         second_point,
         center,

@@ -879,6 +879,72 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
     use cadmpeg_ir::scalar::FiniteVector;
     use cadmpeg_ir::SourceMeta;
 
+    struct TestHooks {
+        solves: ReplaySolves,
+        admitted: u64,
+    }
+
+    impl XtHostHooks for TestHooks {
+        fn source_meta(
+            &mut self,
+            _parsed: &super::super::graph::ParsedStreams<'_>,
+        ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
+            Err(cadmpeg_core::CodecError::malformed(
+                "the test hooks have no source metadata",
+            ))
+        }
+
+        fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
+            (&mut self.admitted, "test entities")
+        }
+
+        fn extract_native(
+            &mut self,
+            _ctx: &DecodeContext<'_>,
+            _parsed: &mut super::super::graph::ParsedStreams<'_>,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn apply_body_selection(
+            &mut self,
+            _ir: &mut CadIr,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn attach_native(
+            &mut self,
+            _ctx: &DecodeContext<'_>,
+            _ir: &mut CadIr,
+            _annotations: &mut AnnotationBuilder,
+            _unknowns: &mut Vec<cadmpeg_ir::native::unknown::UnknownRecord>,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn retain_stream_data(
+            &mut self,
+            _ctx: &DecodeContext<'_>,
+            _stream_index: usize,
+            _stream: &XtStream<'_>,
+            _unknown: &mut cadmpeg_ir::native::unknown::UnknownRecord,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            Ok(())
+        }
+
+        fn fit_workers(
+            &self,
+            requested: usize,
+        ) -> Option<cadmpeg_core::parallelism::WorkerLease<'_>> {
+            Some(self.solves.fit_workers(requested))
+        }
+
+        fn replay_solves(&self) -> Option<&ReplaySolves> {
+            Some(&self.solves)
+        }
+    }
+
     use super::super::carrier::geometry_work::GeometryWorkBudget;
     use super::super::carrier::intersection::{CurveScan, IntersectionCurve, SupportUvLane};
     use super::super::carrier::support_uv::{
@@ -942,70 +1008,6 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
         };
         (composite, curve)
     };
-
-    struct TestHooks {
-        solves: ReplaySolves,
-        admitted: u64,
-    }
-
-    impl XtHostHooks for TestHooks {
-        fn source_meta(
-            &mut self,
-            _parsed: &super::super::graph::ParsedStreams<'_>,
-        ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
-            unreachable!()
-        }
-
-        fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
-            (&mut self.admitted, "test entities")
-        }
-
-        fn extract_native(
-            &mut self,
-            _ctx: &DecodeContext<'_>,
-            _parsed: &mut super::super::graph::ParsedStreams<'_>,
-        ) -> Result<(), cadmpeg_core::CodecError> {
-            Ok(())
-        }
-
-        fn apply_body_selection(
-            &mut self,
-            _ir: &mut CadIr,
-        ) -> Result<(), cadmpeg_core::CodecError> {
-            Ok(())
-        }
-
-        fn attach_native(
-            &mut self,
-            _ctx: &DecodeContext<'_>,
-            _ir: &mut CadIr,
-            _annotations: &mut AnnotationBuilder,
-            _unknowns: &mut Vec<cadmpeg_ir::native::unknown::UnknownRecord>,
-        ) -> Result<(), cadmpeg_core::CodecError> {
-            Ok(())
-        }
-
-        fn retain_stream_data(
-            &mut self,
-            _ctx: &DecodeContext<'_>,
-            _stream_index: usize,
-            _stream: &XtStream<'_>,
-            _unknown: &mut cadmpeg_ir::native::unknown::UnknownRecord,
-        ) -> Result<(), cadmpeg_core::CodecError> {
-            Ok(())
-        }
-
-        fn fit_workers(
-            &self,
-            requested: usize,
-        ) -> Option<cadmpeg_core::parallelism::WorkerLease<'_>> {
-            Some(self.solves.fit_workers(requested))
-        }
-
-        fn replay_solves(&self) -> Option<&ReplaySolves> {
-            Some(&self.solves)
-        }
-    }
 
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -1120,7 +1122,7 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
             source_constructions: composites.clone(),
             curves: curves.clone(),
             constructions: composites,
-            rejected: Default::default(),
+            rejected: crate::xt::carrier::intersection::RejectionCounts::default(),
             uncharted: Vec::new(),
             duplicates: Vec::new(),
             unread: Vec::new(),
@@ -1160,7 +1162,7 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
         support_uv_lane_geometry_exhausted: false,
         chart_edges: BTreeMap::new(),
         bounded_trims: Vec::new(),
-        completed_rail_orders: Default::default(),
+        completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
         blend_boundaries: BlendBoundaries::default(),
         record_provenance: false,
     };
