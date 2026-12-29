@@ -618,6 +618,12 @@ struct RawRegionEntry {
 }
 
 fn read_region_entry(view: &mut View<'_>, member_len: usize) -> Option<RawRegionEntry> {
+    const _: () = assert!(
+        region_member::CURVE_PRIMARY_ID == 4
+            && region_member::ZERO_WORD_AFTER_PRIMARY == 8
+            && region_member::CURVE_SECONDARY_ID == 12
+            && region_member::ZERO_WORD_AFTER_SECONDARY == 16
+    );
     let offset = view.position();
     let kind = view.u32_le()?;
     let primary_id = view.u64_le()?;
