@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Count-bounded neutral attribute rows.
 
-use crate::psb::{expect, framing};
+use crate::psb::{array_header, expect, framing, skip_class_ref, ArrayHeader, ArrayHeaderError};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -81,24 +81,19 @@ pub(super) fn attributes<'a>(
             .and_then(|()| integer(&mut section)?.value().map(|_| ())),
         _ => Some(()),
     };
-    if closes.is_none() || expect(&mut section, b"\xf8").is_none() {
+    if closes.is_none() {
         return Ok(Err(header));
     }
-    let Some(count) = integer(&mut section).and_then(Integer::value) else {
-        return Ok(Err(header));
+    let count = match array_header(&mut section, stated) {
+        Ok(ArrayHeader { count, .. }) => count,
+        Err(ArrayHeaderError::Framing) => return Ok(Err(header)),
+        Err(ArrayHeaderError::CountExceedsBytes) => {
+            return Ok(Err(TableUnread {
+                cause: Cause::Unreadable,
+                why: "the attributes array declares more rows than its section holds bytes",
+            }));
+        }
     };
-    let Some(count) = section.counted(u64::from(count), 1) else {
-        return Ok(Err(TableUnread {
-            cause: Cause::Unreadable,
-            why: "the attributes array declares more rows than its section holds bytes",
-        }));
-    };
-    if expect(&mut section, b"\xf7").is_none()
-        || integer(&mut section).and_then(Integer::value).is_none()
-        || expect(&mut section, b"\xfb").is_none()
-    {
-        return Ok(Err(header));
-    }
     let mut rows = ctx.alloc_filled_bounded(count, None, "Creo neutral attribute rows")?;
     if rows.is_empty() {
         return Ok(Ok(rows));
@@ -124,7 +119,7 @@ fn prototype<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
     expect(view, b"\xe3\xe0\x0aname\0")?;
     let name = text(view)?;
     expect(view, b"\xe0\x00value\0\xe2\xe0\x01type\0")?;
-    let kind = integer(view)?.value()?;
+    let kind = stated(view)?;
     let value = typed_value(view, kind, true)?;
     expect(view, b"\xe0\x01ref_id\0")?;
     framing(view)?;
@@ -138,7 +133,7 @@ fn prototype<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
     expect(view, b"\xe0\x01designated\0")?;
     integer(view)?;
     expect(view, b"\xf1\xf7")?;
-    integer(view)?.value()?;
+    stated(view)?;
     Some(Attribute {
         name,
         value,
@@ -153,16 +148,16 @@ fn prototype<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
 fn positional<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
     let offset = view.position();
     expect(view, b"\xe3")?;
-    class_ref(view)?;
+    skip_class_ref(view, stated)?;
     let name = text(view)?;
     expect(view, b"\xe2")?;
-    let kind = integer(view)?.value()?;
-    class_ref(view)?;
+    let kind = stated(view)?;
+    skip_class_ref(view, stated)?;
     let labeled = view.unread().first() == Some(&0xe0);
     let value = typed_value(view, kind, labeled)?;
     if labeled {
         expect(view, b"\xf1\xf7")?;
-        integer(view)?.value()?;
+        stated(view)?;
     }
     let owner = integer(view)?.value();
     let owner_type = integer(view)?.value();
@@ -263,6 +258,11 @@ fn constant(head: u8) -> Option<f64> {
     }
 }
 
+/// Read an integer that is not null.
+pub(super) fn stated(view: &mut View<'_>) -> Option<u32> {
+    integer(view)?.value()
+}
+
 pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {
     while view.unread().first() == Some(&0xf5) {
         view.skip(1)?;
@@ -281,14 +281,6 @@ pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {
     let (value, end) = crate::psb::packed_compact_int(view.unread(), 0)?;
     view.skip(end)?;
     Some(Integer::Value(value))
-}
-
-fn class_ref(view: &mut View<'_>) -> Option<()> {
-    if view.unread().first() == Some(&0xf7) {
-        view.skip(1)?;
-        integer(view)?.value()?;
-    }
-    Some(())
 }
 
 fn text<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {

@@ -328,6 +328,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-c3d"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "zip",
+]
+
+[[package]]
 name = "cadmpeg-codec-catia"
 version = "0.7.18"
 dependencies = [
@@ -358,6 +371,17 @@ dependencies = [
 name = "cadmpeg-codec-cgr"
 version = "0.7.18"
 dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-ckd"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-test-features",
@@ -619,6 +643,19 @@ dependencies = [
  "flate2",
  "lzma-rs",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-kompas"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
 ]
 
 [[package]]
@@ -948,6 +985,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-topsolid"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-u3d"
 version = "0.7.18"
 dependencies = [
@@ -1216,9 +1265,11 @@ dependencies = [
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-brep",
  "cadmpeg-codec-brlcad",
+ "cadmpeg-codec-c3d",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-catiav4",
  "cadmpeg-codec-cgr",
+ "cadmpeg-codec-ckd",
  "cadmpeg-codec-cocreate",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
@@ -1236,6 +1287,7 @@ dependencies = [
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-jt",
+ "cadmpeg-codec-kompas",
  "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
@@ -1257,6 +1309,7 @@ dependencies = [
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
  "cadmpeg-codec-svg",
+ "cadmpeg-codec-topsolid",
  "cadmpeg-codec-u3d",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vda",

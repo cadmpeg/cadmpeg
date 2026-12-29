@@ -1454,10 +1454,7 @@ fn project_assembly_joint(
                 limits,
             },
         ) => (
-            carriers
-                .operands
-                .frames(solved_frame)
-                .map_err(cadmpeg_core::CodecError::NotImplemented)?,
+            carriers.operands.frames(solved_frame),
             {
                 let [first, second] = carriers.operands.selections().map(|selection| {
                     Operand::root(
@@ -2895,7 +2892,7 @@ mod tests {
         assert_eq!(projection.joints.len(), 3);
         assert!(matches!(projection.losses.as_slice(), [loss] if loss.code == unstated));
 
-        assert!(path(11, false).is_err());
+        assert!(!path(11, false).unwrap().admitted_by_type());
     }
 
     #[test]

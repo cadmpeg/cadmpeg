@@ -13,8 +13,6 @@ pub mod historical_context;
 pub mod sketch_profile;
 
 use crate::records::frame_chain::RecordFrameChain;
-use fillet::HistoricalBinding;
-use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RecipeOperandFrame {
@@ -64,22 +62,4 @@ impl RecipeOperandFrame {
     pub(super) fn next_byte_offset(&self) -> u64 {
         self.next_byte_offset
     }
-}
-
-#[derive(Serialize)]
-pub(crate) struct LocalIdentityWireRef<'a> {
-    pub(crate) id: &'a str,
-    pub(crate) group_record_index: u32,
-    pub(crate) group_member_ordinal: u32,
-    pub(crate) record_index: u32,
-    pub(crate) byte_offset: u64,
-    pub(crate) class_tag: &'a str,
-    pub(crate) local_id: u64,
-    pub(crate) local_id_offset: u64,
-    pub(crate) asset_id: &'a str,
-    pub(crate) asset_id_offset: u64,
-    pub(crate) context_id: &'a str,
-    pub(crate) context_id_offset: u64,
-    #[serde(flatten, skip_serializing_if = "Option::is_none")]
-    pub(crate) historical: Option<&'a HistoricalBinding>,
 }
