@@ -15,7 +15,7 @@ use super::{
     model_native_revolution_jet, model_native_revolution_point, model_ruled_surface_jet,
     model_sum_surface_jet, offset, placed_jet, placed_reach, refusal_of,
     revision_surface_tail_has_current_cache, rolling_ball_jet_point, surface_first_order_solved,
-    surface_jet_solved, sweep_has_current_cache, unit_cross_direction, unit_vector_with_derivative,
+    surface_jet_solved, sweep_has_current_cache, unit_cross_direction, unit_vector_derivative_with,
     variable_blend_has_current_cache, vector_sum, EvaluationFailure, ModelEvaluationDepthGuard,
     ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet, UNREACHED_POINT,
 };
@@ -550,26 +550,24 @@ pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
     let cross = du.cross(dv);
     let magnitude = cross.norm();
     let formed = magnitude.is_finite() && magnitude > 0.0;
-    let normal = if formed {
-        Vector3::new(
-            cross.x / magnitude,
-            cross.y / magnitude,
-            cross.z / magnitude,
-        )
-    } else {
-        unit_cross_direction(finite_du, finite_dv).map_err(unreached)?
+    let unit_frame = formed
+        .then(|| admit_derivative(cross).ok())
+        .flatten()
+        .and_then(|finite_cross| {
+            let (normal, cubed_length) = finite_cross.unit_with_cubed_length()?;
+            Some((finite_cross, normal, cubed_length))
+        });
+    let normal = match unit_frame {
+        Some((_, normal, _)) => normal,
+        None => unit_cross_direction(finite_du, finite_dv).map_err(unreached)?,
     };
     let point = admit_point(offset(base.point.get(), &[(distance, normal)]))?;
     let first = base.second.and_then(|second| {
-        if !formed {
-            return Err(EvaluationFailure::NonFinite(()));
-        }
-        let finite_cross = admit_derivative(cross)?;
+        let (finite_cross, _, cubed_length) = unit_frame.ok_or(EvaluationFailure::NonFinite(()))?;
         let [duu, duv, dvv] = FiniteVector3::raw_array(second);
         let unit_normal_derivative = |derivative: Vector3| {
-            unit_vector_with_derivative(finite_cross, admit_derivative(derivative))
+            unit_vector_derivative_with(finite_cross, cubed_length, admit_derivative(derivative))
                 .ok_or(EvaluationFailure::NonFinite(()))?
-                .1
         };
         let normal_u =
             unit_normal_derivative(vector_sum(&[(1.0, duu.cross(dv)), (1.0, du.cross(duv))]))?;

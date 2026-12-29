@@ -1533,10 +1533,10 @@ fn pcurve_point_and_differential_fast_matches_exact_within_1e12() {
             let geometry = PcurveGeometry::Nurbs {
                 nurbs: nurbs.clone(),
             };
-            let Some(pt_fast) = super::pcurve_fast(&nurbs, t, true, true) else {
+            let Some(pt_fast) = super::pcurve_lanes::<0, 1>(&nurbs, t, true) else {
                 continue;
             };
-            let Some(diff_fast) = super::pcurve_fast(&nurbs, t, true, false) else {
+            let Some(diff_fast) = super::pcurve_lanes::<2, 3>(&nurbs, t, true) else {
                 continue;
             };
             let pt_fast = pt_fast.point;

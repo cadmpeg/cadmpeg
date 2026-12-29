@@ -6429,11 +6429,11 @@ fn sweep_tail_interval_contains(interval: [Option<FiniteReal>; 2], parameter: Fi
         && interval[1].is_none_or(|upper| parameter <= upper)
 }
 
-fn unit_vector_with_derivative(
+fn unit_vector_derivative_with(
     vector: FiniteVector3,
+    cubed_length: [crate::scalar::NonZeroReal; 4],
     derivative: Result<FiniteVector3, EvaluationFailure<()>>,
-) -> Option<(Vector3, Result<Vector3, EvaluationFailure<()>>)> {
-    let (unit, cubed_length) = vector.unit_with_cubed_length()?;
+) -> Option<Result<Vector3, EvaluationFailure<()>>> {
     let vector = vector.get();
     let components = [vector.x, vector.y, vector.z];
     let denominator = crate::scalar::sum::ScaledValue::product_of_nonzero(cubed_length)?;
@@ -6468,6 +6468,15 @@ fn unit_vector_with_derivative(
         };
         Ok(Vector3::new(component(0)?, component(1)?, component(2)?))
     });
+    Some(unit_derivative)
+}
+
+fn unit_vector_with_derivative(
+    vector: FiniteVector3,
+    derivative: Result<FiniteVector3, EvaluationFailure<()>>,
+) -> Option<(Vector3, Result<Vector3, EvaluationFailure<()>>)> {
+    let (unit, cubed_length) = vector.unit_with_cubed_length()?;
+    let unit_derivative = unit_vector_derivative_with(vector, cubed_length, derivative)?;
     Some((unit, unit_derivative))
 }
 
@@ -8647,26 +8656,32 @@ fn pcurve_uv_unsettled(
             )?;
             if fast_nurbs::enabled() {
                 let charged = scratch.admission.counted_work().is_some();
-                if let Some(fast) =
-                    fast_nurbs::pcurve_fast(nurbs, parameter.get(), charged, point_only)
+                if point_only {
+                    if let Some(fast) =
+                        fast_nurbs::pcurve_lanes::<0, 1>(nurbs, parameter.get(), charged)
+                    {
+                        if pay_at_once(scratch, fast.work).is_some() {
+                            let [u, v] = fast.point;
+                            return Some(PcurveEvaluation::from(PcurveDifferential {
+                                point: FinitePoint2::from_coordinates(u, v),
+                                tangent: Err(EvaluationFailure::NoValue),
+                                acceleration: None,
+                            }));
+                        }
+                    }
+                } else if let Some(fast) =
+                    fast_nurbs::pcurve_lanes::<2, 3>(nurbs, parameter.get(), charged)
                 {
-                    if pay_at_once(scratch, fast.work).is_some() {
+                    if let (Some([du, dv]), Some(())) =
+                        (fast.tangent, pay_at_once(scratch, fast.work))
+                    {
                         let [u, v] = fast.point;
-                        let tangent = if point_only {
-                            Err(EvaluationFailure::NoValue)
-                        } else {
-                            let [du, dv] = fast.tangent?;
-                            Ok(FinitePoint2::from_coordinates(du, dv))
-                        };
                         return Some(PcurveEvaluation::from(PcurveDifferential {
                             point: FinitePoint2::from_coordinates(u, v),
-                            tangent,
-                            acceleration: if point_only {
-                                None
-                            } else {
-                                fast.accel
-                                    .map(|[au, av]| FinitePoint2::from_coordinates(au, av))
-                            },
+                            tangent: Ok(FinitePoint2::from_coordinates(du, dv)),
+                            acceleration: fast
+                                .accel
+                                .map(|[au, av]| FinitePoint2::from_coordinates(au, av)),
                         }));
                     }
                 }

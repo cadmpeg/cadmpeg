@@ -515,18 +515,48 @@ pub fn differentiate_window_const<const DEGREE: usize>(
 #[inline]
 pub(super) fn differentiate_window(degree: usize, window: &[f64], level: &mut [f64]) -> Option<()> {
     const DEGREE_F64: [f64; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+    const INF_BITS: u64 = f64::INFINITY.to_bits();
     let degree_real = if degree < DEGREE_F64.len() {
         DEGREE_F64[degree]
     } else {
         f64_from_index(degree)?
     };
-    if !(window[degree] - window[0]).is_finite()
-        || !(window[2 * degree + 1] - window[degree + 1]).is_finite()
-    {
+    let mut ok = ((window[degree] - window[0]).to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS
+        && ((window[2 * degree + 1] - window[degree + 1]).to_bits() & 0x7fff_ffff_ffff_ffff)
+            < INF_BITS;
+    if degree <= decode::INLINE_SUPPORT {
+        let mut denoms = [0.0_f64; decode::INLINE_SUPPORT];
+        for (local, slot) in denoms.iter_mut().enumerate().take(degree) {
+            let d = window[degree + 1 + local] - window[local + 1];
+            *slot = d;
+            ok &= (d.to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS;
+        }
+        if !ok {
+            return None;
+        }
+        let mut rights = [0.0_f64; decode::INLINE_SUPPORT];
+        for ((right, &d), &lv) in rights
+            .iter_mut()
+            .zip(&denoms)
+            .zip(level.iter())
+            .take(degree)
+        {
+            *right = if d == 0.0 { 0.0 } else { degree_real * lv / d };
+        }
+        let mut left = 0.0;
+        for (lv, &right) in level.iter_mut().zip(&rights).take(degree) {
+            *lv = left - right;
+            left = right;
+        }
+        level[degree] = left;
+        return Some(());
+    }
+    if !ok {
         return None;
     }
     for local in 0..degree {
-        if !(window[degree + 1 + local] - window[local + 1]).is_finite() {
+        let d = window[degree + 1 + local] - window[local + 1];
+        if (d.to_bits() & 0x7fff_ffff_ffff_ffff) >= INF_BITS {
             return None;
         }
     }
