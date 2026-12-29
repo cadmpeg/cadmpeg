@@ -902,7 +902,10 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
     };
     let refused = plan(1);
     let Err(CodecError::ResourceLimit(limit)) = &refused else {
-        panic!("a restated evaluation chain past the ceiling refuses the write: {refused:?}");
+        panic!(
+            "a restated evaluation chain past the ceiling refuses the write: {:?}",
+            refused.err()
+        );
     };
     assert_eq!(limit.scope, LimitScope::Session);
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
