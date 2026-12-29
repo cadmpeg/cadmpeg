@@ -571,7 +571,10 @@ impl FeatureOperation {
         )
     }
 
-    pub(crate) fn family(&self) -> Option<OperationFamily> {
+    /// The operation's family discriminant, or `None` for `Stored` and
+    /// `Native`.
+    #[must_use]
+    pub fn family(&self) -> Option<OperationFamily> {
         Some(match self {
             Self::Sketch(_) => OperationFamily::Sketch,
             Self::SpatialSketch(_) => OperationFamily::SpatialSketch,
