@@ -8078,7 +8078,7 @@
             "namespace": "edrawings"
           }
         },
-        "message": "1 cameras have no neutral IR type and were not transferred",
+        "message": "1 cameras could not be projected to a neutral view and were not transferred",
         "severity": "warning"
       },
       {

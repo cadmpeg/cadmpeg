@@ -1285,7 +1285,7 @@ fn counted_group(
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
-            evaluated_value: value,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(value).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 20,
             owned_ordinal: 0,

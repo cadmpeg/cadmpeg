@@ -278,6 +278,14 @@ impl Encoding for Tokens<'_> {
         self.unsigned()
     }
 
+    fn transmit_flag(&mut self) -> Result<u8, TransmitStopReason> {
+        match self.character()? {
+            TRUE_TOKEN => Ok(1),
+            FALSE_TOKEN => Ok(0),
+            _ => Err(TransmitStopReason::InvalidToken),
+        }
+    }
+
     fn short(&mut self) -> Result<u16, TransmitStopReason> {
         self.unsigned()
     }
@@ -300,6 +308,10 @@ impl Encoding for Tokens<'_> {
             self.element(data_type, out)?;
         }
         Ok(())
+    }
+
+    fn allows_user_fields(&self) -> bool {
+        true
     }
 }
 

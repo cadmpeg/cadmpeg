@@ -107,7 +107,7 @@ pub(crate) fn datum_tags(
             populated_slots: None,
         });
     };
-    let Some(populated_slots) = header.count.checked_sub(leading_nulls) else {
+    let Some(populated_slots) = header.count.get().checked_sub(leading_nulls) else {
         return Ok(DatumTagOutcome::Unresolved {
             populated_slots: None,
         });
@@ -242,7 +242,7 @@ enum PositionalDefinitionId {
 
 fn first_datum_slot(section: View<'_>, field: usize, bound: usize) -> Option<u32> {
     let (array, header, leading_nulls) = array_at(section, field, GTOL_DATUM_ARRAY, bound)?;
-    (leading_nulls < header.count).then_some(())?;
+    (leading_nulls < header.count.get()).then_some(())?;
     let row_end = first_row_end(array, array.position(), header.class)?;
     let mut row = array.child(array.position(), row_end)?;
     expect(&mut row, &[0xe3])?;
@@ -344,7 +344,7 @@ fn leader_attachment(
 ) -> Option<DatumAttachment> {
     let (array, header, leading_nulls) =
         array_at(section, datum_array, GTOL_DATUM_ARRAY, tag_array)?;
-    (leading_nulls < header.count).then_some(())?;
+    (leading_nulls < header.count.get()).then_some(())?;
     let row_end = first_row_end(array, array.position(), header.class)?;
     let mut row = array.child(array.position(), row_end)?;
     expect(&mut row, &[0xe3])?;
@@ -398,7 +398,11 @@ fn later_definition_attachments(
 ) -> Option<Vec<(u32, Option<DatumAttachment>)>> {
     let (array, header, leading_nulls) =
         array_at(section, datum_array, GTOL_DATUM_ARRAY, tag_array)?;
-    let later_slots = header.count.checked_sub(leading_nulls)?.checked_sub(1)?;
+    let later_slots = header
+        .count
+        .get()
+        .checked_sub(leading_nulls)?
+        .checked_sub(1)?;
     let row_start = first_row_end(array, array.position(), header.class)?;
     let lane = array.child(row_start, tag_array)?;
     let mut rows = Vec::new();

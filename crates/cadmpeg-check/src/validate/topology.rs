@@ -1218,6 +1218,25 @@ pub(super) fn check_references_with<'ir>(
                         cadmpeg_ir::geometry::blends::VertexBlendBoundaryGeometry::Degenerate {
                             ..
                         } => {}
+                        cadmpeg_ir::geometry::blends::VertexBlendBoundaryGeometry::Exact {
+                            curve,
+                            offset_curve,
+                            ..
+                        } => {
+                            for target in [curve, offset_curve] {
+                                if ids
+                                    .curves(target.as_str(), cadmpeg_ir::index::StandardIndex)
+                                    .is_none()
+                                {
+                                    ref_error(
+                                        findings,
+                                        procedural.id.as_str(),
+                                        "curve",
+                                        target.as_str(),
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
             }

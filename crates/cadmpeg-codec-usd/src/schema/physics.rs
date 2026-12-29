@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::schema::physx::Freedom;
-use crate::schema::{boolean, real, token, vector, Issues};
+use crate::schema::{boolean, choice, real, token, vector, Issues};
 use crate::stage::Prim;
 
 /// The joint prim types (spec §16.4).
@@ -176,22 +176,6 @@ fn nonnegative<const N: usize>(values: &[f64; N]) -> bool {
 
 fn magnitude(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
     checked(prim, name, issues, nonnegative).map(|[value]| value)
-}
-
-/// Reads a token that must be one of `choices`, and names one that is not.
-fn choice<T: Copy>(
-    prim: &Prim<'_>,
-    name: &str,
-    choices: &[(&str, T)],
-    issues: &mut Issues,
-    unread: &mut Vec<String>,
-) -> Option<T> {
-    let stated = token(prim, name, issues)?;
-    let found = choices.iter().find(|(token, _)| *token == stated);
-    if found.is_none() {
-        unread.push(format!("{name} ({stated})"));
-    }
-    found.map(|(_, value)| *value)
 }
 
 fn tuple<const N: usize>(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<[f64; N]> {

@@ -27,12 +27,11 @@ pub(super) fn operand_brep_history_state_pair<'a>(
     }
     for require_direct in [true, false] {
         let mut pairs = histories.iter().filter_map(|history| {
-            let pair = cadmpeg_f3d_native::history_records::states::state_pair_by(
+            let pair = cadmpeg_f3d_native::history_records::states::history_state_pair(
                 history,
                 state_id,
                 previous_state_id,
                 require_direct,
-                cadmpeg_f3d_native::history_records::states::PredecessorRule::TransitionOrHeader,
             )?;
             let source = historical_brep_source(&pair.2.id)?;
             faces_match_source(&faces, source, FaceMatch::All, primary_brep).then_some(pair)

@@ -2902,6 +2902,33 @@ fn emit_vertex_blend_surface(
                     curve_endpoints,
                 }
             }
+            EmbeddedVertexBlendBoundaryGeometry::Exact {
+                curve,
+                curve_endpoints,
+                offset_curve,
+                offset_curve_endpoints,
+            } => {
+                let id = brep_id!(
+                    format,
+                    CurveId,
+                    "procedural_surface",
+                    prefix.clone().then(cadmpeg_ir::identity_key!(":curve"))
+                );
+                out.curves.push(Curve::new(id.clone(), curve));
+                let offset_id = brep_id!(
+                    format,
+                    CurveId,
+                    "procedural_surface",
+                    prefix.then(cadmpeg_ir::identity_key!(":offset_curve"))
+                );
+                out.curves.push(Curve::new(offset_id.clone(), offset_curve));
+                VertexBlendBoundaryGeometry::Exact {
+                    curve: id,
+                    curve_endpoints,
+                    offset_curve: offset_id,
+                    offset_curve_endpoints,
+                }
+            }
         };
         boundaries.push(VertexBlendBoundary {
             boundary_type: boundary.boundary_type,

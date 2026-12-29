@@ -11,7 +11,9 @@ use super::{
     B5PcurveParameterization, B5Record,
 };
 use crate::families::b5::parameter_map::{self, SampledParameterMap};
-use crate::families::parameter_map::{interpolated_image, site_image, AffineMap};
+use crate::families::parameter_map::{
+    constant_shift, interpolated_image, is_identity_map, site_image, AffineMap,
+};
 use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::read_f64_array;
 use crate::wire::tokens::counted_refs;
@@ -105,10 +107,21 @@ impl SecondParameter {
         let (value, interpolated) = match &self.map {
             ParameterMap::Affine(map) => (map.preimage(parameter), false),
             ParameterMap::Sampled(pairs) => {
-                let pairs = || pairs.iter().copied();
-                match site_image(pairs(), parameter) {
-                    Some(image) => (image, false),
-                    None => (interpolated_image(pairs(), parameter)?, true),
+                let pairs_iter = || pairs.iter().copied();
+                if let Some(image) = site_image(pairs_iter(), parameter) {
+                    (image, false)
+                } else {
+                    let (first, last) = (pairs.first()?, pairs.last()?);
+                    if !(first[0]..=last[0]).contains(&parameter) {
+                        return None;
+                    }
+                    if is_identity_map(pairs_iter()) {
+                        (parameter, false)
+                    } else if let Some(shift) = constant_shift(pairs_iter(), self.tolerance) {
+                        (parameter + shift, false)
+                    } else {
+                        (interpolated_image(pairs_iter(), parameter)?, true)
+                    }
                 }
             }
         };
@@ -345,5 +358,132 @@ mod tests {
             crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred.kind()
         );
         assert!(notes[0].message.contains("object 50"));
+    }
+
+    fn sampled_with_refs(
+        reference: &[f64],
+        co: &[f64],
+        active: [f64; 2],
+        fit_tolerance: f64,
+    ) -> Vec<u8> {
+        assert_eq!(reference.len(), co.len());
+        let mut scalars = vec![0x82, 0x81, 0x82, 0x81, 0x15];
+        for value in [
+            reference[0],
+            reference[reference.len() - 1],
+            fit_tolerance,
+            co[0].min(co[co.len() - 1]),
+            co[0].max(co[co.len() - 1]),
+        ] {
+            scalars.extend(value.to_le_bytes());
+        }
+        scalars.push(0x80 + u8::try_from(reference.len()).expect("small count"));
+        for value in reference
+            .iter()
+            .chain(co)
+            .chain(&active)
+            .chain(std::iter::once(&fit_tolerance))
+        {
+            scalars.extend(value.to_le_bytes());
+        }
+        scalars.push(0x01);
+        scalars
+    }
+
+    #[test]
+    fn identity_and_constant_shift_sampled_maps_report_no_interpolation_loss() {
+        let number = |value| FiniteReal::new(value).expect("finite");
+        let run = |reference: &[f64], co: &[f64], fit: f64, station: f64| {
+            let wrapper = B5Record {
+                offset: 0,
+                family: 0xb5,
+                class: 0x25,
+                object_id: 40,
+                payload: sampled_with_refs(
+                    reference,
+                    co,
+                    [reference[0], reference[reference.len() - 1]],
+                    fit,
+                ),
+            };
+            let edge = B5Edge {
+                object_id: 30,
+                support: 40,
+                vertices: [60, 61],
+                parameter_incidences: [50, 51],
+                terminal_control: B5EdgeTerminalControl::Control01,
+            };
+            let mut incidences: BTreeMap<_, _> =
+                [(50, station), (51, reference[reference.len() - 1])]
+                    .map(|(object_id, parameter)| {
+                        (
+                            object_id,
+                            B5ParameterIncidence {
+                                object_id,
+                                lanes: vec![B5IncidenceLane {
+                                    curve: 40,
+                                    parameter: number(parameter),
+                                    control: 1,
+                                }],
+                            },
+                        )
+                    })
+                    .into();
+            let edges = BTreeMap::from([(30, edge)]);
+            let by_id = HashMap::from([(40, &wrapper)]);
+            let mut refusal = LaneRefusals::new();
+            complete_incidences(
+                &edges,
+                &by_id,
+                &BTreeMap::new(),
+                &mut incidences,
+                &mut refusal,
+            );
+            let mapped = incidences[&50]
+                .lanes
+                .iter()
+                .find(|lane| lane.curve == 2)
+                .map(|lane| lane.parameter.get());
+            (mapped, refusal.take_notes().len())
+        };
+
+        // Two-sample exact identity settles without loss (matching consolidated stations).
+        assert_eq!(run(&[2.0, 10.0], &[2.0, 10.0], 1.0e-3, 6.0), (Some(6.0), 0));
+        // Three-sample machine-precision constant shift settles without loss.
+        assert_eq!(
+            run(&[0.0, 5.0, 10.0], &[-3.5, 1.5, 6.5], 1.0e-15, 2.25),
+            (Some(-1.25), 0)
+        );
+        // Two-sample shift still reports interpolation loss.
+        assert_eq!(
+            run(&[0.0, 10.0], &[-3.5, 6.5], 1.0e-15, 2.25),
+            (Some(-1.25), 1)
+        );
+        // Three-sample shift with loose fit tolerance still reports interpolation loss.
+        assert_eq!(
+            run(&[0.0, 5.0, 10.0], &[-3.5, 1.5, 6.5], 1.0e-3, 2.25),
+            (Some(-1.25), 1)
+        );
+        // Non-constant three-sample map still reports interpolation loss.
+        assert_eq!(
+            run(&[0.0, 5.0, 10.0], &[0.0, 6.0, 10.0], 1.0e-15, 2.5),
+            (Some(3.0), 1)
+        );
+    }
+
+    #[test]
+    fn identity_map_does_not_extrapolate_outside_stored_sites() {
+        let wrapper = CurveWrapper::parse(&B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x25,
+            object_id: 1,
+            payload: sampled_with_refs(&[2.0, 10.0], &[2.0, 10.0], [2.0, 10.0], 1.0e-3),
+        })
+        .expect("valid wrapper");
+        let (_, map) = wrapper.second.expect("second parameter");
+        assert_eq!(map.at(6.0), Some((6.0, false)));
+        assert_eq!(map.at(1.5), None);
+        assert_eq!(map.at(10.5), None);
     }
 }

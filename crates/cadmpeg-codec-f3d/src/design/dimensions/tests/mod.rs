@@ -141,6 +141,7 @@ fn millimetre_parameter(
 mod numerical_ranges;
 
 mod container_companions;
+mod frames_outside_payloads;
 mod typed_frames;
 
 pub(super) fn sketch_entity(

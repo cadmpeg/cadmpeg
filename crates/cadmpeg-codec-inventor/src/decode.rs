@@ -51,9 +51,9 @@ use crate::native::protein::{
 };
 use crate::native::ufrx::{
     EmbeddedReferenceRecord, EmbeddedReferenceRecordWire, ExternalReferenceRecord,
-    ExternalReferenceRecordWire, UfrxModelStateParameterRecord, UfrxModelStateRecord,
-    UfrxModelStateRecordWire, UfrxOccurrenceRecord, UfrxOccurrenceRecordWire, UfrxParsedPrefix,
-    UfrxRecord, UfrxRepresentationRecord, UfrxRepresentationRecordWire,
+    ExternalReferenceRecordWire, OccurrencePatternAgreement, UfrxModelStateParameterRecord,
+    UfrxModelStateRecord, UfrxModelStateRecordWire, UfrxOccurrenceRecord, UfrxOccurrenceRecordWire,
+    UfrxParsedPrefix, UfrxRecord, UfrxRepresentationRecord, UfrxRepresentationRecordWire,
 };
 use crate::native::{
     ActiveCarrierRecord, AssemblyConstraintRecord, AssemblyGroundingRecord,
@@ -590,6 +590,8 @@ fn decode_container<'a>(
                 visibility_off: &design_view_visibility,
                 groundings: &assembly_groundings,
                 record_ordinals: Some(&record_ordinals),
+                every_record_read: assembly_inventory.every_occurrence_record_read
+                    && assembly_placements.len() == assembly_inventory.placements.len(),
             },
         )?
     };
@@ -2050,6 +2052,17 @@ fn decode_container<'a>(
             if let UfrxState::Parsed(document) = &container.ufrx {
                 losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
                 losses.extend(InventorLossCode::AssemblyLodTableUnattributed.counted(document.extended_lod_table_entries, |count| format!("Read {count} extended level-of-detail table entries without neutral state semantics.")));
+                losses.extend(occurrence_pattern_losses(
+                    OccurrencePatternAgreement::new(
+                        ufrx_model_states,
+                        ufrx_occurrences,
+                        external_references,
+                    ),
+                    document.section_versions[2],
+                ));
+                losses.extend(InventorLossCode::AssemblyOccurrencePatternCountAssumed.counted(document.pattern_counts_without_table, |states| format!(
+                        "{states} UFRxDoc model state(s) store an occurrence-pattern count that is not zero, but with a pattern table the stream does not read, gives fewer occurrences or external references, or has only patterns that name no occurrence; it is read without one."
+                    )));
                 let name_blocks = document
                     .occurrences
                     .iter()
@@ -2750,8 +2763,13 @@ fn project_design(
     let sketch = sketches.sketch;
     let spatial = sketches.spatial;
     let mut admitted_entities = 0_u64;
-    let scopes =
+    let mut scopes =
         crate::design::parameter_scopes(design, &designs.assembly.roots, &designs.assembly.tables)?;
+    crate::design::scope::resolve_annotation_layout_scopes(
+        rse,
+        &design.parameter_tables,
+        &mut scopes,
+    );
     let parameters = crate::design::project_parameters(
         ctx,
         design,
@@ -3350,6 +3368,50 @@ pub(crate) fn occurrence_without_block_loss(unblocked: usize) -> Option<LossNote
         ))
 }
 
+/// Section-version entry 2 of the known streams that store occurrence patterns.
+const OCCURRENCE_PATTERN_VERSION: u16 = 17;
+
+fn occurrence_pattern_losses(
+    agreement: OccurrencePatternAgreement,
+    section_version: u16,
+) -> impl Iterator<Item = LossNote> {
+    use InventorLossCode as Code;
+    let OccurrencePatternAgreement {
+        patterns,
+        unlinked_ids,
+        unmatched_grids,
+        unlike_prototypes,
+        other_states,
+    } = agreement;
+    let assumed = if section_version == OCCURRENCE_PATTERN_VERSION {
+        0
+    } else {
+        patterns
+    };
+    [
+        Code::AssemblyOccurrencePatternNative.counted(patterns, |count| format!(
+            "Retained {count} occurrence pattern(s) of the UFRxDoc model states in native records; no component pattern states which occurrences they repeat."
+        )),
+        Code::AssemblyOccurrencePatternVersionAssumed.counted(assumed, |count| format!(
+            "Read {count} occurrence pattern(s) in the layout of section-version entry 2 of {OCCURRENCE_PATTERN_VERSION}; the entry is {section_version}."
+        )),
+        Code::AssemblyOccurrencePatternIdUnlinked.counted(unlinked_ids, |count| format!(
+            "Retained {count} occurrence id(s) of occurrence patterns that the read UFRxDoc occurrence table does not have exactly once; the occurrence that each names is not known."
+        )),
+        Code::AssemblyOccurrencePatternGridUnmatched.counted(unmatched_grids, |count| format!(
+            "Retained {count} occurrence pattern(s) as stored that do not fill the grid of their extents once, or that name an occurrence more than once."
+        )),
+        Code::AssemblyOccurrencePatternPrototypeMismatch.counted(unlike_prototypes, |count| format!(
+            "Retained {count} occurrence pattern(s) as stored in which a source and its copies instantiate more than one external reference."
+        )),
+        Code::AssemblyOccurrencePatternStateUnattributed.counted(other_states, |count| format!(
+            "Retained {count} copy record(s) of occurrence patterns as stored whose state word is not 1; the meaning of the word is unknown."
+        )),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 fn occurrence_stop_loss(stop: &crate::external_reference::UfrxOccurrenceStop) -> LossNote {
     InventorLossCode::AssemblyOccurrenceRecordUnread.note(format!(
         "Occurrence record {} of {} at offset {} does not match the known layout; the table read ends there and {} occurrence(s) before it are kept: {}",
@@ -3510,6 +3572,7 @@ fn project_ufrx_model_state(
         state: state.state,
         prefix_count: state.prefix_count,
         parameters,
+        occurrence_patterns: state.occurrence_patterns.clone(),
         suffix_len: cadmpeg_core::decode::u64_from_index(state.suffix.window().len()),
         suffix_sha256: String::from(cadmpeg_ir::hash::digest::Sha256Digest::digest(
             state.suffix.window(),
