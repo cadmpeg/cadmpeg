@@ -4,7 +4,7 @@
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
 
 use crate::loss::F3dLossCode;
-use crate::test_support::design_facts::{picks, rows, sole_operation, wire};
+use crate::test_support::design_facts::{picks, sole_operation, wire};
 use crate::test_support::native_fixture::f3d_native;
 
 const NO_FLIP: &[u8] = include_bytes!("../../../../corpus/f3d/extrude_one_of_two_texts.f3d");
@@ -46,10 +46,8 @@ fn an_extrude_of_one_of_two_texts_picks_that_text() {
         panic!("expected a sketch entity: {target:?}");
     };
     let ir = wire(super::corpus_decode(NO_FLIP).ir());
-    let entity = rows(&ir["design"]["sketch_entities"])
-        .iter()
-        .find(|entity| entity["id"] == picked.as_str())
-        .expect("the picked entity");
+    let entity =
+        cadmpeg_test_support::wire::row(&ir["design"]["sketch_entities"], "id", picked.as_str());
     let text = texts
         .iter()
         .find(|text| entity["native_ref"] == text.id.as_str())

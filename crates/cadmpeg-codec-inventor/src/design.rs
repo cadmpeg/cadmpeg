@@ -51,11 +51,12 @@ pub(crate) const UNIT_TYPE: [u8; 16] = expression_id(0xf8a7_79fd);
 /// The remaining 12 identifier bytes are `d2118f09c0005a9a2378d04f`, where
 /// [`inventor_id`] builds `d011f8d10008cabc0663dc09`.
 const fn expression_id(time_low: u32) -> [u8; 16] {
-    let first = time_low.to_le_bytes();
-    [
-        first[0], first[1], first[2], first[3], 0xd2, 0x11, 0x8f, 0x09, 0xc0, 0x00, 0x5a, 0x9a,
-        0x23, 0x78, 0xd0, 0x4f,
-    ]
+    crate::pmdc::guid_with_tail(
+        time_low,
+        [
+            0xd2, 0x11, 0x8f, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
+        ],
+    )
 }
 
 pub(crate) const PARAMETER_FULL_TYPE: [u8; 16] = inventor_id(0x9087_4d26);
