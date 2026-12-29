@@ -34,6 +34,7 @@ use crate::loss::StepLossCode;
 use crate::reader::product::{document_definition_id, MAX_OCCURRENCES};
 
 mod pmi;
+mod schema;
 mod write;
 mod xml;
 
@@ -141,6 +142,8 @@ pub(crate) fn inspect(
     let matched = classify_stpx(bytes);
     let doc = parse_document(bytes, ctx)?;
     let root_el = doc.root_element();
+    let fallback_root_ns = matched.declared().get("xml_root_namespace").cloned();
+    let root_ns = xml::root_ap242_namespace(root_el).or(fallback_root_ns.as_deref());
 
     let mut entries = Vec::new();
     let mut losses = Vec::new();
@@ -161,7 +164,16 @@ pub(crate) fn inspect(
     let mut unknown_counts: BTreeMap<&str, usize> = BTreeMap::new();
     for container in xml::children(root_el, "DataContainer") {
         container_count += 1;
-        let container_type = xml::xsi_type_local(container);
+        let container_type = match xml::resolve_ap242_xsi_type(container, root_ns) {
+            Ok(t) => t,
+            Err(foreign) => {
+                losses.push(StepLossCode::OpaqueRecordPreserved.note(format!(
+                    "AP242 XML DataContainer has foreign or unbound xsi:type '{}' (namespace {:?}); not decoded",
+                    foreign.raw, foreign.namespace
+                )));
+                continue;
+            }
+        };
         if container_type.is_some_and(|t| t != "AP242DataContainer") {
             let label = container_type.unwrap_or("unspecified");
             losses.push(StepLossCode::OpaqueRecordPreserved.note(format!(
@@ -308,15 +320,30 @@ pub(crate) fn decode(
 
     let doc = parse_document(bytes, ctx)?;
     let root_el = doc.root_element();
+    let fallback_root_ns = matched.declared().get("xml_root_namespace").cloned();
+    let root_ns = xml::root_ap242_namespace(root_el).or(fallback_root_ns.as_deref());
     extract_header_attributes(root_el, &mut source_attributes, &mut body.losses);
 
-    let mut index = XmlIndex::default();
+    let mut index = XmlIndex {
+        root_ns,
+        ..XmlIndex::default()
+    };
     let mut pmi_collector = pmi::PmiCollector::default();
+    pmi_collector.set_root_namespace(root_ns);
     let mut parts: Vec<Node<'_, '_>> = Vec::new();
     let mut unsupported_counts: BTreeMap<&str, usize> = BTreeMap::new();
 
     for container in xml::children(root_el, "DataContainer") {
-        let container_type = xml::xsi_type_local(container);
+        let container_type = match xml::resolve_ap242_xsi_type(container, root_ns) {
+            Ok(t) => t,
+            Err(foreign) => {
+                body.losses.push(StepLossCode::OpaqueRecordPreserved.note(format!(
+                    "AP242 XML DataContainer has foreign or unbound xsi:type '{}' (namespace {:?}); refusing to decode as AP242DataContainer",
+                    foreign.raw, foreign.namespace
+                )));
+                continue;
+            }
+        };
         if container_type.is_some_and(|t| t != "AP242DataContainer") {
             let label = container_type.unwrap_or("unspecified");
             body.losses
@@ -382,7 +409,19 @@ pub(crate) fn decode(
                     let v_uid = xml::uid(view);
                     let v_id = xml::read_id(view).map(str::to_owned);
                     let v_desc = xml::child(view, "Description").and_then(xml::read_text_select);
-                    let is_assembly_type = xml::xsi_type_local(view) == Some("AssemblyDefinition");
+                    let is_assembly_type = match xml::resolve_ap242_xsi_type(view, root_ns) {
+                        Ok(Some("AssemblyDefinition")) => true,
+                        Ok(_) => false,
+                        Err(foreign) => {
+                            body.losses.push(StepLossCode::OpaqueRecordPreserved.note(format!(
+                                "AP242 XML PartView '{}' has foreign or unbound xsi:type '{}' (namespace {:?})",
+                                v_uid.unwrap_or("<unnamed>"),
+                                foreign.raw,
+                                foreign.namespace
+                            )));
+                            false
+                        }
+                    };
                     let def_id = allocate_def_id(v_uid, view_counter, &mut used_def_ids);
                     view_counter += 1;
                     if let Some(u) = v_uid {
@@ -471,7 +510,18 @@ pub(crate) fn decode(
     for (parent_idx, view) in views.iter().enumerate() {
         for rel in &view.usages {
             let rel_uid = xml::uid(*rel);
-            let rel_type = xml::xsi_type_local(*rel);
+            let rel_type = match xml::resolve_ap242_xsi_type(*rel, root_ns) {
+                Ok(t) => t,
+                Err(foreign) => {
+                    body.losses.push(StepLossCode::OpaqueRecordPreserved.note(format!(
+                        "AP242 XML ViewOccurrenceRelationship '{}' has foreign or unbound xsi:type '{}' (namespace {:?}); not decoded",
+                        rel_uid.unwrap_or("<unnamed>"),
+                        foreign.raw,
+                        foreign.namespace
+                    )));
+                    continue;
+                }
+            };
             let rel_kind_str = xml::child(*rel, "RelationType").and_then(xml::read_class_select);
             let is_supported = match rel_type {
                 Some("NextAssemblyOccurrenceUsage" | "PromissoryUsage") => true,
@@ -819,6 +869,7 @@ struct DocAssignment<'a> {
 
 #[derive(Default)]
 struct XmlIndex<'a> {
+    root_ns: Option<&'a str>,
     seen_uids: HashMap<&'a str, roxmltree::NodeId>,
     duplicate_uids: BTreeSet<&'a str>,
     units: HashMap<&'a str, xml::ParsedUnit>,
@@ -1065,13 +1116,13 @@ impl<'a> XmlIndex<'a> {
                 if !self.record_uid(u, item) {
                     continue;
                 }
-                match xml::xsi_type_local(item) {
-                    Some("CartesianTransformation") => {
+                match xml::resolve_ap242_xsi_type(item, self.root_ns) {
+                    Ok(Some("CartesianTransformation")) => {
                         if let Some(ct) = xml::parse_cartesian_transformation(item) {
                             self.cartesians.insert(u, ct);
                         }
                     }
-                    Some("AxisPlacement") => {
+                    Ok(Some("AxisPlacement")) => {
                         self.axis_placements
                             .insert(u, xml::parse_axis_placement(item));
                     }
@@ -1082,7 +1133,10 @@ impl<'a> XmlIndex<'a> {
         if let Some(reps) = xml::child(el, "Representations") {
             for rep in xml::children(reps, "Representation") {
                 if let Some(u) = xml::uid(rep) {
-                    let xtype = xml::xsi_type_local(rep).unwrap_or("");
+                    let xtype = xml::resolve_ap242_xsi_type(rep, self.root_ns)
+                        .ok()
+                        .flatten()
+                        .unwrap_or("");
                     if xtype.starts_with("External") && self.record_uid(u, rep) {
                         let external_file_uid =
                             xml::child(rep, "ExternalFile").and_then(xml::uid_ref);
@@ -1105,8 +1159,10 @@ impl<'a> XmlIndex<'a> {
                     if !self.record_uid(u, rr) {
                         continue;
                     }
-                    match xml::xsi_type_local(rr) {
-                        Some("GeometricRepresentationRelationshipWithCartesianTransformation") => {
+                    match xml::resolve_ap242_xsi_type(rr, self.root_ns) {
+                        Ok(Some(
+                            "GeometricRepresentationRelationshipWithCartesianTransformation",
+                        )) => {
                             if let Some(t_el) = xml::child(rr, "Transformation") {
                                 if let Some(t_ref) = xml::uid_ref(t_el) {
                                     self.rep_rels.insert(u, RepRelInfo::CartesianRef(t_ref));
@@ -1120,7 +1176,9 @@ impl<'a> XmlIndex<'a> {
                                 }
                             }
                         }
-                        Some("GeometricRepresentationRelationshipWithPlacementTransformation") => {
+                        Ok(Some(
+                            "GeometricRepresentationRelationshipWithPlacementTransformation",
+                        )) => {
                             if let (Some(origin), Some(target)) = (
                                 xml::child(rr, "Origin").and_then(xml::uid_ref),
                                 xml::child(rr, "Target").and_then(xml::uid_ref),
@@ -1848,6 +1906,8 @@ fn resolve_external_part21_members(
 
 #[cfg(test)]
 mod pmi_tests;
+#[cfg(test)]
+mod schema_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

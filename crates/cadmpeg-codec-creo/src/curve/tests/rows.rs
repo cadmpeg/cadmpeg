@@ -49,7 +49,7 @@ fn parameter_record(curve_id: u32) -> CurveParameterRecord {
         scalar_tokens: Vec::new(),
         references: Vec::new(),
         opaque_spans: Vec::new(),
-        reference_geometry: [0, 0],
+        reference_geometry: [Some(0); 2],
         offset: usize::try_from(curve_id).expect("fixture index fits usize"),
         body_offset: usize::try_from(curve_id).expect("fixture index fits usize"),
         suffix_offset: usize::try_from(curve_id).expect("fixture index fits usize"),
@@ -246,6 +246,23 @@ fn a_parameter_row_reads_a_packed_curve_id_as_its_topology_row_does() {
             .collect::<Vec<_>>(),
         [(21, 0, &[0xff][..]), (16_384, 0, &[0xff][..])]
     );
+}
+
+#[test]
+fn a_row_can_state_a_null_reference_geometry() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        21, 5, 4, 0xf6, 1, 0xff, 1, 2, 0, 0, 0, 0xf6, 0xe3, 0xe1, 0xe3,
+    ]);
+    let face_ids = BTreeSet::from([1, 2]);
+    let rows = topology_rows_with_face_ids(&payload, Some(&face_ids));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].faces, [1, 2].map(NonZeroU32::new));
+    let records = crate::decode::with_service_context(|ctx| {
+        parameter_records_with_face_ids(ctx, &payload, Some(&face_ids))
+    })
+    .expect("parameter records");
+    assert_eq!(records[0].reference_geometry, [Some(0), None]);
 }
 
 #[test]
@@ -478,6 +495,75 @@ fn counted_angular_frame_reads_pi_half_with_ec_and_ee_scalars() {
     let mut bad_ee = body.clone();
     bad_ee[15] = 0x00;
     assert!(crate::curve::two_chart_sample_count(&bad_ee, 2, 2, &cache).is_none());
+}
+
+#[test]
+fn counted_two_chart_frame_reads_tenth_constant_and_four_byte_prefix() {
+    let cache = crate::scalar::ScalarCache::default();
+    let legacy = [
+        0xfc, 0x02, 0xeb, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x0c, 0x9a, 0x18, 0xe4, 0x0f, 0x00, 0x0c,
+        0x9a, 0x18, 0xe4,
+    ];
+    assert!(matches!(
+        crate::curve::two_chart_sample_count(&legacy, 2, 2, &cache),
+        Some((2, 8, crate::curve::TwoChartScalarMode::Legacy))
+    ));
+    let mut angular = vec![0xfc, 0x02, 0xeb, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x0c, 0x9a];
+    angular.extend_from_slice(&[0x15, 0x18, 0x0f, 0x00, 0x0c, 0x9a, 0x18, 0xe4]);
+    assert!(matches!(
+        crate::curve::two_chart_sample_count(&angular, 2, 2, &cache),
+        Some((2, 8, crate::curve::TwoChartScalarMode::Angular))
+    ));
+    let mut truncated = legacy.to_vec();
+    truncated.pop();
+    assert!(crate::curve::two_chart_sample_count(&truncated, 2, 2, &cache).is_none());
+}
+
+#[test]
+fn named_non_angular_four_column_array_uses_legacy_scalar_mode() {
+    let cache = crate::scalar::ScalarCache::default();
+    let mut payload = b"crv_array\0\xe0\x01crv_id\0\x07\xe0\x01type\0\x02\
+        \xe0\x02crv_pnt_arr\0\xf9\x03\x04"
+        .to_vec();
+    payload.extend_from_slice(&[
+        0x00, 0x0c, 0x9a, 0x18, 0x0f, 0x18, 0x0e, 0x18, 0x0f, 0x18, 0x0f, 0x18, 0x0f, 0x18,
+    ]);
+    payload.extend_from_slice(
+        b"\xe0\x01crv_hdr_geom_ptr[0]\0\x0a\xe0\x01crv_hdr_geom_ptr[1]\0\x0b\
+          \xe0\x01next_crv_hdr_ptr[0]\0\x00\xe0\x01next_crv_hdr_ptr[1]\0\x00",
+    );
+    payload.extend_from_slice(b"topol_ref_data\0");
+    let section = crate::curve::CurveSection::new(&payload, &cache, None);
+    let mut losses = Vec::new();
+    let (samples, angular, legacy_compat) = crate::decode::with_service_context(|ctx| {
+        crate::curve::two_chart_pcurve_samples_from_section(ctx, &section, &mut losses)
+    })
+    .expect("named legacy array");
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].samples.len(), 3);
+    assert_eq!(samples[0].samples[0], [[0.1, 0.0], [1.0, 0.0]]);
+    assert!(angular.is_empty());
+    assert!(legacy_compat.is_empty());
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.kind()));
+
+    let mut bad = payload;
+    let at = bad
+        .windows(b"\xe0\x01crv_hdr_geom_ptr[0]\0".len())
+        .position(|w| w == b"\xe0\x01crv_hdr_geom_ptr[0]\0")
+        .expect("end marker");
+    bad.remove(at - 1);
+    let bad_section = crate::curve::CurveSection::new(&bad, &cache, None);
+    let mut bad_losses = Vec::new();
+    let (bad_samples, _, _) = crate::decode::with_service_context(|ctx| {
+        crate::curve::two_chart_pcurve_samples_from_section(ctx, &bad_section, &mut bad_losses)
+    })
+    .expect("truncated named legacy array");
+    assert!(bad_samples.is_empty());
+    assert!(bad_losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.kind()));
 }
 
 #[test]

@@ -52,6 +52,7 @@ pub(super) const SUPPORTED_PMI_ROOTS: &[&str] = &[
     "ExternalElementReference",
     "ExternalReference",
     "GdtElements",
+    "GeometricDimension",
     "GeometricTolerance",
     "GeometricTolerances",
     "PositionTolerance",
@@ -369,6 +370,7 @@ fn describe_uid_node(node: Node<'_, '_>) -> String {
 /// Collected semantic PMI XML elements from an `AP242DataContainer`.
 #[derive(Default)]
 pub(super) struct PmiCollector<'a, 'input> {
+    root_ns: Option<&'a str>,
     all_uids: UidNodes<'a, 'input>,
     shape_elements: UidNodes<'a, 'input>,
     external_refs: UidNodes<'a, 'input>,
@@ -379,9 +381,14 @@ pub(super) struct PmiCollector<'a, 'input> {
     diameter_sizes: Vec<Node<'a, 'input>>,
     position_tolerances: Vec<Node<'a, 'input>>,
     unsupported: BTreeMap<String, usize>,
+    foreign_types: Vec<String>,
 }
 
 impl<'a, 'input> PmiCollector<'a, 'input> {
+    pub(super) fn set_root_namespace(&mut self, root_ns: Option<&'a str>) {
+        self.root_ns = root_ns;
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.datums.is_empty()
             && self.datum_features.is_empty()
@@ -389,6 +396,7 @@ impl<'a, 'input> PmiCollector<'a, 'input> {
             && self.diameter_sizes.is_empty()
             && self.position_tolerances.is_empty()
             && self.unsupported.is_empty()
+            && self.foreign_types.is_empty()
             && self.all_uids.duplicates.is_empty()
     }
 
@@ -398,11 +406,21 @@ impl<'a, 'input> PmiCollector<'a, 'input> {
 
     fn visit_node(&mut self, el: Node<'a, 'input>) {
         let name = el.tag_name().name();
-        let xtype = xml::xsi_type_local(el);
-        let effective = match name {
-            "Dimension" | "DimensionalSize" | "GeometricTolerance" | "ShapeElement" => {
-                xtype.unwrap_or(name)
+        let xtype = match xml::resolve_ap242_xsi_type(el, self.root_ns) {
+            Ok(t) => t,
+            Err(foreign) => {
+                self.foreign_types.push(format!(
+                    "AP242 XML element <{name}> '{}' has foreign or unbound xsi:type '{}' (namespace {:?}); refusing to decode as AP242 PMI",
+                    xml::uid(el).unwrap_or("<unnamed>"),
+                    foreign.raw,
+                    foreign.namespace
+                ));
+                return;
             }
+        };
+        let effective = match name {
+            "Dimension" | "DimensionalSize" | "GeometricDimension" | "GeometricTolerance"
+            | "ShapeElement" => xtype.unwrap_or(name),
             _ => name,
         };
 
@@ -455,6 +473,7 @@ impl<'a, 'input> PmiCollector<'a, 'input> {
                             | "PositionTolerance"
                             | "Dimension"
                             | "DimensionalSize"
+                            | "GeometricDimension"
                             | "GeometricTolerance"
                     ) {
                         self.visit_node(child);
@@ -466,7 +485,11 @@ impl<'a, 'input> PmiCollector<'a, 'input> {
             | "ExternalElementReference"
             | "ExternalReference"
             | "DatumReference" => {}
-            _ if matches!(name, "Dimension" | "DimensionalSize" | "GeometricTolerance") => {
+            _ if matches!(
+                name,
+                "Dimension" | "DimensionalSize" | "GeometricDimension" | "GeometricTolerance"
+            ) =>
+            {
                 *self.unsupported.entry(effective.to_owned()).or_default() += 1;
             }
             _ => {}
@@ -566,6 +589,10 @@ pub(super) fn decode_pmi(
 ) {
     if pctx.collector.is_empty() {
         return;
+    }
+
+    for msg in &pctx.collector.foreign_types {
+        losses.push(StepLossCode::OpaqueRecordPreserved.note(msg.clone()));
     }
 
     for (&dup_uid, nodes) in &pctx.collector.all_uids.duplicates {
