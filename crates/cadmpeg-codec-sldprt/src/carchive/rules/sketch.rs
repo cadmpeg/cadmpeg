@@ -259,8 +259,9 @@ use super::feature::dimension::tail_displays;
 use std::sync::Arc;
 
 use super::super::reader::{
-    bad, ClassTable, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat,
-    WalkedCharacter, WalkedText, V,
+    applied, bad, ClassTable, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat,
+    WalkedCharacter, WalkedEntry, WalkedForm, WalkedGroup, WalkedMember, WalkedOffset,
+    WalkedRecordKind, WalkedRow, WalkedSketch, WalkedText, V,
 };
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
 use super::feature::ref_plane::context_component_at;
@@ -290,6 +291,7 @@ use crate::layout::relation_handle_cell_narrow as handle_cell;
 use crate::layout::sketch_block_map_entry as block_map;
 use crate::layout::sketch_block_object_head as block_head;
 use crate::layout::sketch_dimension_tail_before_8000 as dim_tail_8000;
+use crate::layout::sketch_group_member as group_member;
 use crate::layout::sketch_pattern_member_relation as pattern_member;
 use crate::layout::sketch_relation_head_10000 as relation_head_10000;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
@@ -1390,8 +1392,9 @@ pub(crate) fn list_trailer(reader: &Reader<'_>, lines: &[V]) -> Res<usize> {
     Err(bad(format!("sketch list trailer at +{}", reader.p)))
 }
 
-/// The three dimension groups of a sketch, each a u16 count and its dimensions; returns the number of dimensions.
-fn dimension_groups(reader: &mut Reader<'_>) -> Res<usize> {
+/// The three dimension groups of the sketch `walked`, each a u16 count and its dimensions; returns
+/// the number of dimensions.
+fn dimension_groups(reader: &mut Reader<'_>, walked: &mut WalkedSketch) -> Res<usize> {
     let mut ndims = 0_usize;
     for gi in 0..3 {
         let found_ = reader.u16()?;
@@ -1402,7 +1405,7 @@ fn dimension_groups(reader: &mut Reader<'_>) -> Res<usize> {
                 .is_some_and(|index| !reader.known.contains_key(&index));
             if !unknown && !isdim(reader, reader.p)? {
                 if reader.zeros(reader.p, 8) && reader.ffs(reader.p + 8, 4) {
-                    core(reader, gi)?;
+                    walked.rows.push(core(reader, gi)?);
                     ndims += 1;
                     continue;
                 }
@@ -1412,9 +1415,14 @@ fn dimension_groups(reader: &mut Reader<'_>) -> Res<usize> {
                 )));
             }
             reader.st.sk.set_dimlast(i + 1 == found_);
+            let start = reader.p;
             let res = reader.ptr(None);
             reader.st.sk.set_dimlast(false);
-            res?;
+            let dimension = res?;
+            walked.offsets.extend(offset_dimension(&dimension));
+            walked
+                .dimensions
+                .extend(reader.dimension(start, &dimension));
             ndims += 1;
         }
     }
@@ -1440,17 +1448,20 @@ fn ishandle(r: &Reader<'_>) -> Res<bool> {
     Ok(class_name_at(r, r.p)?.is_some_and(|class| class.ends_with("Handle")))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Rel {
-    Core,
     Obj,
-    Polygon,
-    Pattern,
+    Core,
+    /// A polygon or a pattern.
+    Group(WalkedEntry),
 }
 
 const RELATION_EXTRA_ZEROS: usize = 8;
 
-fn core(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
+/// Where the flag of a relation stands after the start of its type.
+const ROW_FLAG: usize = relation_head_10000::ROW_FLAG - relation_head_10000::RELATION_TYPE;
+
+fn core(r: &mut Reader<'_>, gi: usize) -> Res<WalkedRow> {
     r.expect_zeros(8, &format!("relation zeros (group {gi})"))?;
     let extra = r.zero_run(r.p, RELATION_EXTRA_ZEROS);
     if extra != 0 && r.ffs(r.p + extra, 4) {
@@ -1460,14 +1471,16 @@ fn core(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
         return Err(bad("relation -1"));
     }
     let ver = ver_or(r, 0);
+    let (at, index);
     if before_named_string(r) {
         // Before 10000 the zero run is 14 bytes, no flag word leads the type, and the u16 before
         // the last word is a u32.
         r.expect_zeros(relation_head::ZEROS_VALUE.len(), "relation 14 zero")?;
+        at = r.p;
         r.u32()?;
         r.u32()?;
         r.u32()?;
-        r.u32()?;
+        index = r.u32()?;
     } else {
         let l = if ver >= 18000 { 17 } else { 16 };
         let flagged = l == 17 && r.zeros(r.p, l - 3) && r.byte(r.p + l - 3)? == 1;
@@ -1477,16 +1490,22 @@ fn core(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
             return Err(bad("relation 16 zero"));
         }
         r.skip(l);
+        at = r.p;
         r.u32()?;
         r.u32()?;
         r.u16()?;
-        r.u32()?;
+        index = r.u32()?;
     }
-    let mut ops = 0;
+    // The word after the type is the operand count and the flag of the row.
+    let applied = r.pu16(at + ROW_FLAG)? == 0;
+    let cells = r.p;
+    let mut operands = Vec::new();
     while ishandle(r)? {
-        r.ptr(None)?;
-        ops += 1;
+        let handle = r.ptr(None)?;
+        let class = handle.class().unwrap_or_default().to_owned();
+        operands.push((class, handle_slot(&handle)));
     }
+    let ops = operands.len();
     let small = |at: usize| r.pu16(at).is_ok_and(|w| w <= HELPER_WORD_MAX);
     let helper_lead = [0, 2].into_iter().find(|&lead| {
         r.zeros(r.p, lead)
@@ -1525,7 +1544,14 @@ fn core(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     } else if ops == 3 {
         r.expect_zeros(6, "relation 3-operand 6 zero")?;
     }
-    Ok((gi, Rel::Core))
+    Ok(WalkedRow {
+        at,
+        cells,
+        place: None,
+        applied,
+        index,
+        operands,
+    })
 }
 
 const HELPER_WORD_MAX: u16 = 16;
@@ -1551,21 +1577,35 @@ fn polygon_h(r: &mut Reader<'_>) -> Res<Ptr> {
     Ok(x)
 }
 
+/// The slot of the record that the handle `handle` names; `None` for a placeholder.
+fn handle_slot(handle: &Ptr) -> Option<u16> {
+    let slot = handle.value().and_then(V::as_int)?;
+    u16::try_from(slot).ok().filter(|_| !is_placeholder(handle))
+}
+
+/// The identifier of a group entry; `None` for the i32 `-1` of a placeholder.
+fn entry_id(r: &mut Reader<'_>) -> Res<Option<u32>> {
+    let id = r.u32()?;
+    Ok((id != u32::MAX).then_some(id))
+}
+
 pub(crate) fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
+    let id = entry_id(r)?;
     r.u32()?;
-    r.u32()?;
-    r.skip(10);
+    r.skip(6);
+    let ordinal = r.u16()?;
+    r.skip(2);
+    let instances = r.u16()?;
     r.u16()?;
-    r.u16()?;
-    for _ in 0..3 {
-        r.f64()?;
-    }
+    let at = [r.f64()?, r.f64()?];
+    r.f64()?;
     polygon_h(r)?;
     polygon_h(r)?;
     r.u16()?;
-    polygon_h(r)?;
+    let circle = polygon_h(r)?;
     r.u32()?;
     let last = polygon_h(r)?;
+    let (circle, center) = (handle_slot(&circle), handle_slot(&last));
     if is_placeholder(&last) && r.eq(r.p, &[0, 0]) {
         r.skip(2);
     } else {
@@ -1574,14 +1614,28 @@ pub(crate) fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     r.expect_zeros(4, "polygon u32 0")?;
     let w = r.pu16(r.p)?;
     if tagword(w) {
+        let start = r.p;
         let d = r.ptr(None)?;
         if !d.obj_class().is_some_and(|c| c.ends_with("PattCntDim")) {
             return Err(bad("pattern: not a count dimension"));
         }
-        return Ok((gi, Rel::Pattern));
+        let form = WalkedForm::Circular {
+            ordinal,
+            instances,
+            center,
+            at,
+        };
+        let count = r.parameter_name(start, "moIntegerParameter_c");
+        return Ok((gi, Rel::Group(WalkedEntry { id, count, form })));
     }
     r.expect_bytes(&[0, 0], "polygon u16 0")?;
-    Ok((gi, Rel::Polygon))
+    let form = WalkedForm::Polygon {
+        ordinal,
+        circle,
+        center,
+    };
+    let count = None;
+    Ok((gi, Rel::Group(WalkedEntry { id, count, form })))
 }
 
 /// The bytes before a linear pattern's directions at the reader's position: u32 `1` (or u16
@@ -1595,16 +1649,21 @@ fn pattern_directions_lead(r: &Reader<'_>) -> Option<usize> {
 
 /// `linpatt` (inside `sketch`).
 fn linpatt(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
+    let id = entry_id(r)?;
     r.u32()?;
-    r.u32()?;
-    r.skip(18);
-    for _ in 0..3 {
-        r.f64()?;
-    }
+    r.skip(6);
+    let instances = [r.u16()?, r.u16()?];
+    r.skip(4);
+    let ordinals = [r.u16()?, r.u16()?];
+    let direction = [r.f64()?, r.f64()?];
+    r.f64()?;
+    let mut line = None;
     for _ in 0..2 {
         let h = r.ptr(None)?;
         if is_placeholder(&h) {
             r.expect_zeros(4, "linear pattern u32 0")?;
+        } else if h.class() == Some("sgLineHandle") {
+            line = line.or_else(|| handle_slot(&h));
         }
     }
     r.u16()?;
@@ -1674,15 +1733,24 @@ fn linpatt(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     } else {
         r.expect_zeros(8, "linear pattern 8 zero")?;
     }
+    let start = r.p;
     let x = r.ptr(None)?;
     if !(x.is_null() || x.obj_class().is_some_and(|c| c.ends_with("PattCntDim"))) {
         return Err(bad("linear pattern: not a count dimension"));
     }
-    r.f64()?;
+    let count = r.parameter_name(start, "moIntegerParameter_c");
+    let pitch = r.f64()?;
     if !pattern_relations_follow(r) && r.u16()? > 1 {
         return Err(bad("linear pattern flag"));
     }
-    Ok((gi, Rel::Pattern))
+    let form = WalkedForm::Linear {
+        ordinals,
+        instances,
+        direction,
+        line,
+        pitch,
+    };
+    Ok((gi, Rel::Group(WalkedEntry { id, count, form })))
 }
 
 fn islinpatt(reader: &Reader<'_>, at: usize) -> Res<bool> {
@@ -1789,11 +1857,59 @@ pub(crate) fn sketch_head(reader: &mut Reader<'_>) -> Res<(u32, u32)> {
     Ok((big_n, big_k))
 }
 
+/// The offset dimension that `dimension` is.
+fn offset_dimension(dimension: &Ptr) -> Option<WalkedOffset> {
+    let sketch = match dimension.obj_class()? {
+        "sgOffsetDim" => false,
+        "sgSkOffsetDim" => true,
+        _ => return None,
+    };
+    let Some(V::Ptr(parameter)) = dimension.value() else {
+        return None;
+    };
+    let parameter = parameter.value()?;
+    let V::Str(name) = parameter.get("name") else {
+        return None;
+    };
+    let operand = parameter.get("ops").as_list().and_then(<[V]>::first);
+    let operand = operand.and_then(V::as_int);
+    Some(WalkedOffset {
+        name: name.clone(),
+        sketch,
+        applied: applied(parameter),
+        operand: operand.and_then(|operand| u16::try_from(operand).ok()),
+    })
+}
+
+/// What the curve record `read` states.
+fn curve_kind(read: &V) -> WalkedRecordKind {
+    let holds = |key: &str| !matches!(read.get(key), V::None);
+    if holds("arc") {
+        WalkedRecordKind::Arc
+    } else if holds("ell") {
+        WalkedRecordKind::Ellipse
+    } else if holds("spline") || holds("fit") || holds("style") {
+        WalkedRecordKind::Spline
+    } else if holds("parabola") {
+        WalkedRecordKind::Parabola
+    } else if read.get("b") == &V::Int(0) {
+        WalkedRecordKind::Line
+    } else {
+        WalkedRecordKind::Other
+    }
+}
+
 pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     reader.st.sk.set_pgmdone(false);
     let worded = worded_sketch_head(reader);
     let (big_n, big_k) = sketch_head(reader)?;
+    let mut walked = WalkedSketch {
+        origin: reader.stands_in("moOriginProfileFeature_c"),
+        at: reader.object_start(),
+        ..WalkedSketch::default()
+    };
     for counted in 0..big_n {
+        walked.records.push((reader.p, WalkedRecordKind::Point));
         record(reader)?;
         if counted + 1 < big_n {
             skip_record_gap(reader)?;
@@ -1805,11 +1921,17 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     let mut lines: Vec<V> = Vec::new();
     loop {
         if isattr(reader, reader.p) {
-            if listed_point_follows(reader)? {
+            let at = reader.p;
+            let kind = if listed_point_follows(reader)? {
                 record(reader)?;
+                WalkedRecordKind::Point
             } else {
-                lines.push(line(reader)?);
-            }
+                let read = line(reader)?;
+                let kind = curve_kind(&read);
+                lines.push(read);
+                kind
+            };
+            walked.records.push((at, kind));
             continue;
         }
         if reader.eq(reader.p, &[0, 0])
@@ -1887,14 +2009,14 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     let zeros_ = list_trailer(reader, &lines)?;
     reader.skip(zeros_);
     let mut rels: Vec<(usize, Rel)> = Vec::new();
-    let ndims = dimension_groups(reader)?;
+    let ndims = dimension_groups(reader, &mut walked)?;
     for gi in 0..RELATION_GROUPS {
         let word = reader.pu16(reader.p)?;
         if gi >= 1 && tagword(word) {
             break;
         }
         let found_ = reader.u16()?;
-        for _ in 0..found_ {
+        for position in 0..usize::from(found_) {
             let w0 = reader.pu16(reader.p)?;
             if reader.ffs(reader.p, 4) && ispoly(reader, reader.p)? {
                 rels.push(polygon(reader, gi)?);
@@ -1905,7 +2027,10 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
                 continue;
             }
             if tagword(w0) {
-                reader.ptr(None)?;
+                let start = reader.p;
+                let object = reader.ptr(None)?;
+                walked.offsets.extend(offset_dimension(&object));
+                walked.dimensions.extend(reader.dimension(start, &object));
                 rels.push((gi, Rel::Obj));
                 continue;
             }
@@ -1917,20 +2042,37 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
                 rels.push(linpatt(reader, gi)?);
                 continue;
             }
-            rels.push(core(reader, gi)?);
+            walked.rows.push(WalkedRow {
+                place: Some((gi, position)),
+                ..core(reader, gi)?
+            });
+            rels.push((gi, Rel::Core));
         }
-        if rels
-            .iter()
-            .any(|x_value| x_value.0 == gi && matches!(x_value.1, Rel::Polygon | Rel::Pattern))
-        {
+        let entries = rels.iter().filter_map(|(group, relation)| match relation {
+            Rel::Group(entry) if *group == gi => Some(entry.clone()),
+            _ => None,
+        });
+        let entries = entries.collect::<Vec<_>>();
+        if !entries.is_empty() {
             let mask = reader.u16()?;
             if mask > 4096 {
                 return Err(bad("polygon relation count"));
             }
+            let mut members = Vec::new();
             for _ in 0..mask {
-                rels.push(core(reader, gi)?);
+                let row = core(reader, gi)?;
+                rels.push((gi, Rel::Core));
+                members.push(WalkedMember {
+                    row,
+                    entry: reader.pu16(reader.p + group_member::ENTRY)?,
+                    steps: [
+                        reader.pu16(reader.p + group_member::FIRST_STEPS)?,
+                        reader.pu16(reader.p + group_member::SECOND_STEPS)?,
+                    ],
+                });
                 reader.skip(20);
             }
+            walked.groups.push(WalkedGroup { entries, members });
         }
     }
     while reader.eq(reader.p, &[0, 0]) {
@@ -2084,6 +2226,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
         reader.expect_zeros(24, "settings 24 zero")?;
     }
     let kind = region_tail(reader)?;
+    reader.sketches.push(walked);
     Ok(V::map([
         ("N", V::from(big_n)),
         ("K", V::from(big_k)),

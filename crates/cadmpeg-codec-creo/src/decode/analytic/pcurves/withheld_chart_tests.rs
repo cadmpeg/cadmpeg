@@ -70,7 +70,7 @@ fn count_framed_curve_transfer_reports_its_unverified_placement() {
                     scalar_tokens: Vec::new(),
                     references: Vec::new(),
                     opaque_spans: Vec::new(),
-                    reference_geometry: [0, 0],
+                    reference_geometry: [Some(0); 2],
                     offset: 20,
                     body_offset: 20,
                     suffix_offset: 20,

@@ -145,16 +145,32 @@ pub(super) fn linked_direction_losses(
     scope: &str,
     directions: &[patterns::DesignRectangularPatternDirection],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use crate::layout::circular_pattern_typed_linked_axis_record as typed_linked;
     use crate::layout::rectangular_pattern_direction_record as frame;
     use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_extent;
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     directions.iter().filter_map(|direction| {
-        let (start, _) = records.frames(direction.record_index).find(|(start, end)| {
-            matches!(end.checked_sub(*start), Some(length) if length == linked::LEN || length == linked_extent::LEN)
-                && u64::try_from(start + frame::ORIGIN).ok() == Some(direction.origin_offset)
+        let (start, end) = records.frames(direction.record_index).find(|(start, _)| {
+            u64::try_from(start + frame::ORIGIN).ok() == Some(direction.origin_offset)
         })?;
-        let one = marked_record_reference(bytes, start + linked::SELECTION_LINK_ONE)?;
-        let two = marked_record_reference(bytes, start + linked::SELECTION_LINK_TWO)?;
+        let (links, typed) = match end.checked_sub(start)? {
+            linked::LEN | linked_extent::LEN => (
+                [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO],
+                false,
+            ),
+            typed_linked::LEN => (
+                [
+                    typed_linked::SELECTION_LINK_ONE,
+                    typed_linked::SELECTION_LINK_TWO,
+                ],
+                true,
+            ),
+            _ => return None,
+        };
+        let [one, two] = links.map(|link| {
+            cadmpeg_f3d_native::bytes::local_reference_target(bytes, start + link, typed)
+        });
+        let (one, two) = (one?, two?);
         Some(crate::loss::F3dLossCode::FeatureRectangularPatternDirectionLinksNative.note(format!(
             "scope {scope} retains auxiliary selection links {one} and {two} of direction record {} in its native bytes.", direction.record_index
         )))
@@ -389,7 +405,7 @@ fn exact_pattern_direction_frame(
 
     let entity_kind = View::u32_le_at(bytes, start + frame::ENTITY_KIND)?;
     let length = paired_at.checked_sub(start)?;
-    let typed_links = circular_axis && length == typed_linked::LEN;
+    let typed_links = length == typed_linked::LEN;
     let typed = typed_links || length == typed_compact::LEN;
     let length = if typed_links {
         linked_extent::LEN
@@ -410,14 +426,10 @@ fn exact_pattern_direction_frame(
         (circular::LEN, circular::CONTROL_VALUE) if circular_axis => 0,
         (linked_circular::LEN, circular::CONTROL_VALUE) if circular_axis && unflagged() => 1,
         (compact::LEN | linked_extent::LEN, 1..) if circular_axis => 0,
-        (frame::LEN | linked_extent::LEN, 8)
-        | (compact::LEN, 7 | 8)
-        | (compact_extent::LEN, 8 | 10)
-        | (linked::LEN, 7)
-            if !circular_axis =>
-        {
-            0
-        }
+        (
+            frame::LEN | compact::LEN | compact_extent::LEN | linked::LEN | linked_extent::LEN,
+            7 | 8 | 10,
+        ) if !circular_axis => 0,
         _ => return None,
     };
     let circular_links = circular_axis && length == linked_circular::LEN;

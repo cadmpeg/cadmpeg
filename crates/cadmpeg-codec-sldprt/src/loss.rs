@@ -526,6 +526,11 @@ pub(crate) enum SldprtLossCode {
     DesignSplitPiecesAssumed,
     /// The angles of a body move do not make its stored transform.
     DesignBodyMoveAnglesDiffer,
+    /// The closing words and the boxes of a surface feature are read by their agreement with the
+    /// features that follow.
+    DesignSurfaceWordsAssumed,
+    /// The side of a surface offset rests on the reversal flag of its object.
+    DesignOffsetSideAssumed,
     DesignFilletRadiusFromRemaining,
     /// Hole starts that no stored result confirms as the start face: the datum
     /// plane that the placement sketch names, and a face reference of that
@@ -561,6 +566,8 @@ pub(crate) enum SldprtLossCode {
     DesignDraftPullSenseAssumed,
     /// The start of a helix without a curve in the solid is taken from the x axis of its sketch.
     DesignHelixFrameAssumed,
+    /// The side and the merge of a thicken are read by the plates of a stored solid.
+    DesignThickenWordsAssumed,
     DesignScaleCenterAssumed,
     /// A sketch-driven pattern keeps two words of its object as native options.
     DesignSketchPatternWordNative,
@@ -578,6 +585,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationNotApplied,
     /// A relation to an entity outside its sketch that the design does not name.
     DesignSketchReferenceUnnamed,
+    /// A dimension of a sketch object that no relation of the design states.
+    DesignSketchDimensionUnstated,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -1062,6 +1071,8 @@ impl SldprtLossCode {
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
+            Self::DesignSurfaceWordsAssumed => "design.surface-words-assumed",
+            Self::DesignOffsetSideAssumed => "design.offset-side-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -1083,6 +1094,7 @@ impl SldprtLossCode {
             Self::DesignDraftSideNative => "design.draft-side-native",
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
+            Self::DesignThickenWordsAssumed => "design.thicken-words-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignSketchPatternWordNative => "design.sketch-pattern-word-native",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1105,6 +1117,7 @@ impl SldprtLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
             Self::DesignSketchReferenceUnnamed => "design.sketch-reference-unnamed",
+            Self::DesignSketchDimensionUnstated => "design.sketch-dimension-unstated",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1479,6 +1492,8 @@ impl SldprtLossCode {
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
+            | Self::DesignSurfaceWordsAssumed
+            | Self::DesignOffsetSideAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1500,6 +1515,7 @@ impl SldprtLossCode {
             | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
+            | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
             | Self::DesignFeatureUnresolved
@@ -1512,6 +1528,7 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchReferenceUnnamed
+            | Self::DesignSketchDimensionUnstated
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1754,6 +1771,8 @@ impl SldprtLossCode {
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
+            | Self::DesignSurfaceWordsAssumed
+            | Self::DesignOffsetSideAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1775,6 +1794,7 @@ impl SldprtLossCode {
             | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
+            | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
             | Self::DesignExtrudeSketchEmpty
@@ -1785,6 +1805,7 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchReferenceUnnamed
+            | Self::DesignSketchDimensionUnstated
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -2472,6 +2493,8 @@ mod tests {
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
                 "design.body-move-angles-differ",
+                "design.surface-words-assumed",
+                "design.offset-side-assumed",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
@@ -2493,6 +2516,7 @@ mod tests {
                 "design.draft-side-native",
                 "design.draft-pull-sense-assumed",
                 "design.helix-frame-assumed",
+                "design.thicken-words-assumed",
                 "design.scale-center-assumed",
                 "design.sketch-pattern-word-native",
                 "design.extrude-sketch-empty",
@@ -2503,6 +2527,7 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
                 "design.sketch-reference-unnamed",
+                "design.sketch-dimension-unstated",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",

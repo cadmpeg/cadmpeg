@@ -31,6 +31,7 @@ pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
 pub(crate) mod start_blocks;
+pub(crate) mod surface_words;
 
 use layered_map::LayeredMap;
 
@@ -88,6 +89,10 @@ pub(crate) struct Walk {
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     /// What each sketch record projected from outside its sketch names, in stream order.
     pub(crate) projections: Vec<reader::WalkedProjection>,
+    pub(crate) sketches: Vec<reader::WalkedSketch>,
+    /// The profile features whose sketch object an earlier stream holds, by name, each with the
+    /// index of that object in the object map.
+    pub(crate) shared_sketches: Vec<(String, u32)>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
     pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
@@ -107,6 +112,8 @@ pub(crate) struct Walk {
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) flexes: Vec<flex::WalkedFlex>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
+    /// What the walk read of the surface features.
+    pub(crate) surfaces: surface_words::WalkedSurfaces,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
@@ -442,11 +449,18 @@ fn finish(
     let made_bodies = made_bodies
         .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
         .collect();
+    let surfaces = surface_words::surfaces(&r);
     let known_tags = r
         .known
         .iter()
         .filter_map(|(&index, name)| u16::try_from(index).ok().map(|tag| (tag, name.to_string())))
         .collect();
+    let mut sketches = std::mem::take(&mut r.sketches);
+    let indices = r.positions.iter().map(|(&index, &at)| (at, index));
+    let indices = indices.collect::<HashMap<_, _>>();
+    for sketch in &mut sketches {
+        sketch.index = indices.get(&sketch.at).copied();
+    }
     let long_tags = r
         .known
         .iter()
@@ -485,6 +499,8 @@ fn finish(
         edge_refs: r.edge_refs.into_iter().collect(),
         entities: r.entity_reads,
         projections: r.projections,
+        sketches,
+        shared_sketches: r.shared_sketches,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
         edge_radii: r.edge_radii,
@@ -493,6 +509,7 @@ fn finish(
         lines: r.lines,
         thread_values: r.thread_values,
         reference_lists,
+        surfaces,
         thin_walls: r.thin_walls,
         body_moves: r.body_moves,
         turn_ends: r.turn_ends,

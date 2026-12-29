@@ -77,6 +77,10 @@ impl Encoding for LittleEndian<'_> {
         self.view.u8().ok_or(Stop::Truncated)
     }
 
+    fn transmit_flag(&mut self) -> Result<u8, Stop> {
+        self.byte()
+    }
+
     fn short(&mut self) -> Result<u16, Stop> {
         self.view.u16_le().ok_or(Stop::Truncated)
     }

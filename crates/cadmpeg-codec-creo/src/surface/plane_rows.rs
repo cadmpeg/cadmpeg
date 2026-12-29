@@ -39,8 +39,7 @@ pub(super) fn read_row<'a>(
 pub(super) fn read_body(body: &[u8]) -> Option<PlaneRow<'_>> {
     let (envelope, tokens, scalar_end) = slots::<10>(body, 0)?;
     let envelope_end = if body.get(scalar_end) == Some(&psb::token::ENTITY_REF) {
-        let (id, end) = psb::reference_id(body, scalar_end.checked_add(1)?).ok()?;
-        (id != 0).then_some(())?;
+        let (_, end) = psb::entity_ref(body, scalar_end).filter(|&(id, _)| id != 0)?;
         end
     } else {
         scalar_end
@@ -136,11 +135,11 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
     }
     let value = match head {
         0x19..=0x4a => lattice(head, view)?,
-        0xe4..=0xe6 => return Some((previous?, usize::from(head.checked_sub(0xe3)?))),
-        0xe7 => {
-            let (count, end) = psb::reference_id(body, view.position()).ok()?;
+        0xe4..=0xe7 => {
+            let at = view.position().checked_sub(1)?;
+            let (count, end) = psb::repeat_run(body, at, psb::reference_repeat_count)?;
             view.seek(end)?;
-            return Some((previous?, usize::try_from(count).ok()?));
+            return Some((previous?, count));
         }
         _ => leading_bytes(&scalar::dict_head(head)?.to_be_bytes(), view.take(6)?)?,
     };

@@ -7,7 +7,9 @@ use super::super::frame::frame;
 use super::super::sketch::three_sentinel_head_at;
 use super::{feature, objat, PATTERN_INSTANCE_LIMIT, UCS};
 use crate::brep::feature_source::FeatureSourceId;
-use crate::carchive::reader::{bad, Ptr, Reader, Res, TablePatternData, TablePatternSkipped, V};
+use crate::carchive::reader::{
+    bad, Ptr, Reader, Res, TablePatternData, TablePatternSkipped, TableReference, WalkedEntity, V,
+};
 use crate::layout::three_sentinel_box_block as sentinel_box;
 
 /// Leading zero bytes of a numerical `moCoordSys_c` body before its first `u32 1`.
@@ -204,8 +206,28 @@ pub(super) fn table_pattern_fields(
 ) -> Res<V> {
     let csys = reader.ptr(Some(&["moCoordSysRef_w"]))?;
     let coordinate_system = coord_sys_feature_id(&csys);
-    let ref_point_ref = reader.ptr(None)?;
-    let has_selected_reference_point = !ref_point_ref.is_null();
+    let start = reader.p;
+    let objects = reader.trace.len();
+    let pointer = reader.ptr(None)?;
+    let end = reader.p;
+    let reference = if pointer.is_null() {
+        TableReference::Centroid
+    } else if pointer.obj_class() == Some("moPointRef_w")
+        && !reader.trace[objects..]
+            .iter()
+            .any(|object| &*object.class == "moContextChainComponent_c")
+    {
+        match reader.entity_in(start..end) {
+            Some(WalkedEntity::SketchPoint {
+                sketch,
+                slot: Some(slot),
+                ..
+            }) => TableReference::SketchPoint { sketch, slot },
+            _ => TableReference::Unread,
+        }
+    } else {
+        TableReference::Unread
+    };
     reader.expect_bytes(&1_u32.to_le_bytes(), "table pattern flag u32 1")?;
     let row_count = reader.u16()?;
     if u32::from(row_count) > PATTERN_INSTANCE_LIMIT {
@@ -232,11 +254,19 @@ pub(super) fn table_pattern_fields(
     }
     let reference_point = finite_triple(reader, "table pattern reference point")?;
     reader.expect_zeros(4, "table pattern tail u32 0")?;
+    let reference = match reference {
+        TableReference::SketchPoint { .. }
+            if super::super::endspec::held_point(reader, start..end) != Some(reference_point) =>
+        {
+            TableReference::Unread
+        }
+        other => other,
+    };
     reader.note_table_pattern(TablePatternData {
         points,
         coordinate_system,
         reference_point,
-        has_selected_reference_point,
+        reference,
         skipped_instances,
     });
     Ok(count)

@@ -302,7 +302,13 @@ fn pre11004_direct_schemas_map_to_their_field_lists_and_reject_unknown_ones() {
     use super::AssumedFieldLists;
 
     for (schema, expected) in [
-        (7007_u32, AssumedFieldLists::V7007),
+        (1012_u32, AssumedFieldLists::V1012),
+        (3000, AssumedFieldLists::V3000),
+        (4035, AssumedFieldLists::V4039),
+        (4039, AssumedFieldLists::V4039),
+        (5054, AssumedFieldLists::V5059),
+        (5059, AssumedFieldLists::V5059),
+        (7007, AssumedFieldLists::V7007),
         (9003, AssumedFieldLists::V9003),
         (9008, AssumedFieldLists::V9008),
         (10004, AssumedFieldLists::V10004),
@@ -312,9 +318,19 @@ fn pre11004_direct_schemas_map_to_their_field_lists_and_reject_unknown_ones() {
         assert_eq!(super::base::assumed_maximum(expected), 183);
         assert!(super::base::assumes_any(expected, [17_u16].into_iter()));
         assert!(super::base::assumes_any(expected, [80_u16].into_iter()));
-        assert!(!super::base::assumes_any(expected, [14_u16].into_iter()));
+        let assumes_face = matches!(
+            expected,
+            AssumedFieldLists::V1012
+                | AssumedFieldLists::V3000
+                | AssumedFieldLists::V4039
+                | AssumedFieldLists::V5059
+        );
+        assert_eq!(
+            super::base::assumes_any(expected, [14_u16].into_iter()),
+            assumes_face
+        );
     }
-    for unknown in [1012_u32, 3000, 4035, 4039, 5054, 5059, 9999, 18007, 19008] {
+    for unknown in [500_u32, 2000, 6000, 9999, 18007, 19008] {
         assert_eq!(AssumedFieldLists::for_schema(unknown), None);
     }
 
@@ -325,6 +341,32 @@ fn pre11004_direct_schemas_map_to_their_field_lists_and_reject_unknown_ones() {
             .map(|field| (field.name, field.n_elements))
             .collect::<Vec<_>>()
     };
+
+    assert_eq!(names(AssumedFieldLists::V1012, 12).len(), 15);
+    assert_eq!(names(AssumedFieldLists::V1012, 17).len(), 6);
+    assert_eq!(names(AssumedFieldLists::V1012, 38).len(), 10);
+    assert!(names(AssumedFieldLists::V1012, 80).contains(&("legal_owners", 12)));
+    assert_eq!(names(AssumedFieldLists::V3000, 38).len(), 11);
+    assert_eq!(names(AssumedFieldLists::V4039, 12).len(), 18);
+    assert_eq!(names(AssumedFieldLists::V4039, 17).len(), 7);
+    assert!(names(AssumedFieldLists::V4039, 30)
+        .iter()
+        .any(|(name, _)| *name == "tolerance"));
+    assert_eq!(names(AssumedFieldLists::V5059, 13).len(), 7);
+    assert_eq!(names(AssumedFieldLists::V5059, 14).len(), 11);
+    assert_eq!(names(AssumedFieldLists::V5059, 16).len(), 9);
+    assert_eq!(names(AssumedFieldLists::V5059, 18).len(), 7);
+    assert!(names(AssumedFieldLists::V5059, 12)
+        .iter()
+        .any(|(name, _)| *name == "boundary_point"));
+    let body_5059_types =
+        super::base::assumed_fields(AssumedFieldLists::V5059, 12).expect("BODY field list present");
+    assert!(body_5059_types
+        .iter()
+        .any(|field| field.name == "state" && field.data_type == DataType::Integer));
+    assert!(body_5059_types
+        .iter()
+        .any(|field| field.name == "body_type" && field.data_type == DataType::Integer));
 
     let fin_10004 = names(AssumedFieldLists::V10004, 17);
     assert_eq!(fin_10004.len(), 9);

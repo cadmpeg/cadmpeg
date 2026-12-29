@@ -182,7 +182,17 @@ pub(crate) fn project(
     ir: &mut CadIr,
     spare: &mut Spare,
 ) -> Result<(), CodecError> {
-    container::spare_stream(ctx, snapshot, PREVIEW, spare, |stream| {
+    project_for(ctx, snapshot, container::DocumentKind::Scene, ir, spare)
+}
+
+pub(crate) fn project_for(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+    kind: container::DocumentKind,
+    ir: &mut CadIr,
+    spare: &mut Spare,
+) -> Result<(), CodecError> {
+    container::spare_stream_for(ctx, snapshot, PREVIEW, kind, spare, |stream| {
         if let Err(refusal) = check(stream) {
             return Ok(Err(refusal.check().to_owned()));
         }

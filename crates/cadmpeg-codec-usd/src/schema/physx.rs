@@ -343,6 +343,8 @@ pub(crate) fn read(
             let targets = prim.relationship_targets(&name);
             if !targets.is_empty() {
                 out.push((name, Read::Targets(targets)));
+            } else if !prim.authored_relationship_targets(&name).is_empty() {
+                out.push((name, Read::Targets(Vec::new())));
             }
             continue;
         }
