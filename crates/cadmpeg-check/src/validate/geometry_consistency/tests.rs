@@ -1222,5 +1222,53 @@ fn a_coedge_pcurve_whose_mapped_points_overflow_misses_the_vertices_by_nan() {
     ));
 }
 
+#[test]
+fn unranged_nurbs_pcurve_on_unranged_edge_off_vertices_is_reported() {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id.as_str() == "synthetic:cube:edge#0")
+        .expect("edge #0");
+    edge.set_param_range(None);
+    ir.geometry
+        .pcurves
+        .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+            id: cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#off").unwrap(),
+            geometry: PcurveGeometry::Nurbs {
+                nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    vec![Point2::new(10.0, 10.0), Point2::new(20.0, 10.0)],
+                    None,
+                    false,
+                )
+                .unwrap(),
+            },
+            metadata: PcurveMetadata::default(),
+        });
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| {
+            coedge.id.as_str().contains("bottom") && coedge.edge.as_str() == "synthetic:cube:edge#0"
+        })
+        .expect("bottom face uses edge #0");
+    coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(
+        cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#off").unwrap(),
+    )];
+    let report = validate_neutral(&ir).expect("validate the neutral model");
+    assert!(
+        report.findings.iter().any(|f| {
+            f.check == Check::GeometricConsistency
+                && f.entity.as_deref() == Some(coedge.id.as_str())
+        }),
+        "unranged off-vertex NURBS pcurve must be flagged, got: {:?}",
+        report.findings
+    );
+}
+
 mod support_contract;
 mod use_direction;
