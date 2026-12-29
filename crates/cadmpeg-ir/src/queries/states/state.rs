@@ -8,7 +8,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 
 use super::{records, reserve_arenas, Arena, Located};
