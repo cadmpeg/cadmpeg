@@ -1909,8 +1909,6 @@ fn apply_window_parallel(
     topology: &mut AsmHistoricalTopology,
     workers: usize,
 ) -> bool {
-    use std::sync::Mutex;
-
     enum TableTask {
         Slot {
             id: u8,
@@ -2796,21 +2794,31 @@ impl AsmHistory {
                     if !valid {
                         break;
                     }
-                    let applied =
-                        if total_topology_slots(&materialized).is_some_and(|n| n >= 16_384) {
-                            apply_window_parallel(&self.states, window, &mut materialized, workers)
-                        } else {
-                            replay_slice(
-                                &self.states,
-                                window,
-                                Some(validity),
-                                &mut materialized,
-                                false,
-                                true,
-                                |_, _, _| {},
-                            )
-                            .is_some()
-                        };
+                    let avail_workers = cadmpeg_core::parallelism::available_helpers()
+                        .checked_add(1)
+                        .unwrap_or(1)
+                        .min(workers);
+                    let applied = if avail_workers > 1
+                        && total_topology_slots(&materialized).is_some_and(|n| n >= 16_384)
+                    {
+                        apply_window_parallel(
+                            &self.states,
+                            window,
+                            &mut materialized,
+                            avail_workers,
+                        )
+                    } else {
+                        replay_slice(
+                            &self.states,
+                            window,
+                            Some(validity),
+                            &mut materialized,
+                            false,
+                            true,
+                            |_, _, _| {},
+                        )
+                        .is_some()
+                    };
                     if !applied {
                         break;
                     }
