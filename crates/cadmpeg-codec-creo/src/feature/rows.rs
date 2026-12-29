@@ -1585,10 +1585,28 @@ struct ParsedLoopHistoryEntry {
     pub(super) end_offset: usize,
 }
 
-fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(f64, usize)> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum RevolutionAngle {
+    OneSided(f64),
+    Symmetric(f64),
+}
+
+impl RevolutionAngle {
+    pub(crate) fn degrees(self) -> f64 {
+        match self {
+            Self::OneSided(degrees) | Self::Symmetric(degrees) => degrees,
+        }
+    }
+}
+
+fn to_angle_degrees(
+    row: &FeatureRow,
+    dimensions: &[ModelDimension],
+) -> Option<(RevolutionAngle, usize)> {
     const PARAMETER_CHOICE_PREFIX: &[u8] = &[0x83, 0xdf, 0xf6, 0xe3];
     const INACTIVE_BLEND_AND_DEPTH: &[u8] = &[0x00, 0x00];
     const TO_ANGLE_MODE: &[u8] = &[0xea, 0x44, 0x00, 0x00];
+    const SYMMETRIC_MODE: &[u8] = &[0xeb, 0x20, 0x04, 0x00, 0x00];
     if !matches!(
         row.root_schema_class,
         Some(SchemaClass::Cut | SchemaClass::Protrusion)
@@ -1605,19 +1623,34 @@ fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(
     )?
     .checked_add(PARAMETER_CHOICE_PREFIX.len())?;
     let angle_start = choice_start.checked_add(INACTIVE_BLEND_AND_DEPTH.len())?;
-    let angle_end = angle_start.checked_add(TO_ANGLE_MODE.len())?;
-    if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH)
-        || row.body.get(angle_start..angle_end) != Some(TO_ANGLE_MODE)
-    {
+    if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH) {
         return None;
     }
+    let symmetric =
+        if row.body.get(angle_start..angle_start + TO_ANGLE_MODE.len()) == Some(TO_ANGLE_MODE) {
+            false
+        } else if row
+            .body
+            .get(angle_start..angle_start + SYMMETRIC_MODE.len())
+            == Some(SYMMETRIC_MODE)
+        {
+            true
+        } else {
+            return None;
+        };
     let mut angles = dimensions.iter().filter(|dimension| {
         dimension.feature_id == Some(row.feature_id) && dimension.dim_type == ANGULAR_DIMENSION_TYPE
     });
     let (Some(angle), None) = (angles.next(), angles.next()) else {
         return None;
     };
-    Some((angle.value?, row.body_offset.checked_add(angle_start)?))
+    let value = angle.value?;
+    let angle = if symmetric {
+        RevolutionAngle::Symmetric(value)
+    } else {
+        RevolutionAngle::OneSided(value)
+    };
+    Some((angle, row.body_offset.checked_add(angle_start)?))
 }
 
 const FULL_TURN_DEGREES: f64 = 360.0;
@@ -1628,10 +1661,10 @@ pub(crate) fn revolution_extents(
 ) -> Vec<FeatureRevolutionExtent> {
     let mut result = Vec::new();
     for row in rows {
-        let Some((degrees, offset)) = to_angle_degrees(row, dimensions) else {
+        let Some((angle, offset)) = to_angle_degrees(row, dimensions) else {
             continue;
         };
-        if degrees != FULL_TURN_DEGREES {
+        if angle.degrees() != FULL_TURN_DEGREES {
             continue;
         }
         result.push(FeatureRevolutionExtent {
@@ -1643,18 +1676,27 @@ pub(crate) fn revolution_extents(
     result
 }
 
+pub(crate) fn partial_revolution_angle(
+    rows: &[FeatureRow],
+    dimensions: &[ModelDimension],
+    feature_id: u32,
+) -> Option<RevolutionAngle> {
+    let angles = rows
+        .iter()
+        .filter(|row| row.feature_id == feature_id)
+        .map(|row| to_angle_degrees(row, dimensions).map(|(angle, _)| angle));
+    crate::uniqueness::all_equal(angles)
+        .flatten()
+        .filter(|angle| angle.degrees() > 0.0 && angle.degrees() < FULL_TURN_DEGREES)
+}
+
+#[cfg(test)]
 pub(crate) fn partial_revolution_degrees(
     rows: &[FeatureRow],
     dimensions: &[ModelDimension],
     feature_id: u32,
 ) -> Option<f64> {
-    let angles = rows
-        .iter()
-        .filter(|row| row.feature_id == feature_id)
-        .map(|row| to_angle_degrees(row, dimensions).map(|(degrees, _)| degrees));
-    crate::uniqueness::all_equal(angles)
-        .flatten()
-        .filter(|angle| *angle > 0.0 && *angle < FULL_TURN_DEGREES)
+    partial_revolution_angle(rows, dimensions, feature_id).map(RevolutionAngle::degrees)
 }
 
 #[cfg(test)]

@@ -1258,20 +1258,21 @@ fn decode_variable_scalar(
         return (ScalarLane::Value(f64::from_be_bytes(raw)), offset + 7);
     }
     let variable_dict = match prefix {
-        0x51 | 0x53..=0xa3 => scalar::positive_dict_head(prefix).map(u16::to_be_bytes),
         0xad => Some([0x3f, 0xd9]),
-        0xa7..=0xac | 0xae => Some((0xbf2c_u16 + u16::from(prefix)).to_be_bytes()),
-        0xb3 => Some([0xbf, 0xe0]),
-        0xbd => Some([0xbf, 0xea]),
-        0xc3 => Some([0xbf, 0xf0]),
-        0xc6..=0xce => Some((0xbf2d_u16 + u16::from(prefix)).to_be_bytes()),
-        0xd0 => Some([0xbf, 0xfe]),
-        0xd2 => Some([0xc0, 0x00]),
-        0xd4 => Some([0xc0, 0x02]),
-        0xd6 => Some([0xc0, 0x04]),
-        0xd8 => Some([0xc0, 0x06]),
-        0xda => Some([0xc0, 0x08]),
-        0xdd => Some([0xc0, 0x0c]),
+        0x51
+        | 0x53..=0xa3
+        | 0xa7..=0xae
+        | 0xb3
+        | 0xbd
+        | 0xc3
+        | 0xc6..=0xce
+        | 0xd0
+        | 0xd2
+        | 0xd4
+        | 0xd6
+        | 0xd8
+        | 0xda
+        | 0xdd => scalar::dict_head(prefix).map(u16::to_be_bytes),
         _ => None,
     };
     if let (Some(head), Some(tail), true) = (
@@ -1637,18 +1638,12 @@ fn positional_variable_table(
 }
 
 fn segment_int(payload: &[u8], offset: usize) -> (Option<u32>, usize) {
-    let Some(&head) = payload.get(offset) else {
+    if offset >= payload.len() {
         return (None, offset);
-    };
-    match head {
-        0..=0x7f => (Some(u32::from(head)), offset + 1),
-        0x80..=0xbf => payload.get(offset + 1).map_or((None, offset + 1), |&tail| {
-            (
-                Some((u32::from(head - 0x80) << 8) | u32::from(tail)),
-                offset + 2,
-            )
-        }),
-        _ => (None, offset + 1),
+    }
+    match psb::compact_int(payload, offset) {
+        Some((value, next)) => (Some(value), next),
+        None => (None, offset + 1),
     }
 }
 
@@ -1660,12 +1655,6 @@ fn next_segment_int(payload: &[u8], offset: &mut usize) -> Option<u32> {
 
 fn next_solver_int(payload: &[u8], offset: &mut usize) -> Option<u32> {
     let &head = payload.get(*offset)?;
-    if (0xc0..=0xdf).contains(&head) {
-        let high = *payload.get(*offset + 1)?;
-        let low = *payload.get(*offset + 2)?;
-        *offset += 3;
-        return Some((u32::from(head - 0xc0) << 16) | (u32::from(high) << 8) | u32::from(low));
-    }
     if head == 0xea {
         let low = *payload.get(*offset + 1)?;
         let middle = *payload.get(*offset + 2)?;
@@ -1673,7 +1662,20 @@ fn next_solver_int(payload: &[u8], offset: &mut usize) -> Option<u32> {
         *offset += 4;
         return Some(u32::from(low) | (u32::from(middle) << 8) | (u32::from(high) << 16));
     }
+    if (0xc0..=0xdf).contains(&head) {
+        let (value, next) = psb::packed_compact_int(payload, *offset)?;
+        *offset = next;
+        return Some(value);
+    }
     next_segment_int(payload, offset)
+}
+
+fn next_nullable_solver_int(payload: &[u8], offset: &mut usize) -> Result<Option<u32>, ()> {
+    if payload.get(*offset) == Some(&0xf6) {
+        *offset += 1;
+        return Ok(None);
+    }
+    next_solver_int(payload, offset).map(Some).ok_or(())
 }
 
 fn next_nullable_segment_int(payload: &[u8], offset: &mut usize) -> Result<Option<u32>, ()> {
@@ -1689,11 +1691,15 @@ fn segment_slots(payload: &[u8], offset: &mut usize, count: usize) -> Option<[Op
     let mut values = [None; 7];
     let mut filled = 0;
     while filled < count {
-        if let Some(expanded) = expand_compact_slot_code(*payload.get(*offset)?) {
+        let &byte = payload.get(*offset)?;
+        if let Some(expanded) = expand_compact_slot_code(byte) {
             let width = expanded.len();
             (filled + width <= count).then_some(())?;
             values[filled..filled + width].copy_from_slice(expanded);
             filled += width;
+            *offset += 1;
+        } else if byte >= 0xc0 {
+            filled += 1;
             *offset += 1;
         } else {
             values[filled] = Some(next_segment_int(payload, offset)?);
@@ -1800,7 +1806,9 @@ pub(crate) fn equation_table(
             break;
         };
         let explicit_argument_count = if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            let (count, next) = psb::compact_int(payload, cursor + 1)?;
+            let Some((count, next)) = psb::compact_int(payload, cursor + 1) else {
+                break;
+            };
             cursor = next;
             Some(count)
         } else {
@@ -1809,7 +1817,9 @@ pub(crate) fn equation_table(
         let arguments_start = cursor;
         let explicit_argument_count_usize = match explicit_argument_count {
             Some(count) => {
-                let count = usize::try_from(count).ok()?;
+                let Ok(count) = usize::try_from(count) else {
+                    break;
+                };
                 Some(count)
             }
             None => None,
@@ -1886,11 +1896,19 @@ fn placement_instruction_rows(
         }
         let mut cursor = after_class + 1;
         let kind = next_solver_int(payload, &mut cursor)?;
-        let zero_offset = payload.get(cursor) == Some(&0x18);
-        if !zero_offset {
-            return None;
-        }
-        cursor += 1;
+        let (zero_offset, after_offset) = if payload.get(cursor) == Some(&0x18) {
+            (true, cursor + 1)
+        } else {
+            let (value, next) = decode_variable_scalar(
+                payload,
+                cursor,
+                payload.len(),
+                &scalar::ScalarCache::default(),
+            );
+            let next = if next > cursor { next } else { cursor + 1 };
+            (value.value() == Some(0.0), next)
+        };
+        cursor = after_offset;
         let Ok(dimension_id) = next_nullable_segment_int(payload, &mut cursor) else {
             return None;
         };
@@ -2315,7 +2333,18 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
     };
     let starts = (first_row..region_end)
         .filter(|&offset| offset == first_row || preceding_byte(payload, offset) == Some(0xe3));
-    let (rows, solved_external_ids) = trim_entity_rows(payload, starts);
+    let (mut rows, mut solved_external_ids) = trim_entity_rows(payload, starts);
+    if let Some(header) = header {
+        if named_trim_entity_prototype_complete(payload, table, first_row, header.classes) {
+            if let Some(row) = named_trim_entity_row(payload, prototype, first_row) {
+                if !solved_external_ids.contains(&row.external_id) {
+                    solved_external_ids.push(row.external_id);
+                    solved_external_ids.sort_unstable();
+                }
+                rows.insert(0, row);
+            }
+        }
+    }
     Some(FeatureTrimEntityTable {
         declared_count: header.map(|header| header.declared_count),
         entity_ref: header.map(|header| header.classes.table),
@@ -2630,12 +2659,35 @@ fn trim_vertex_entry(payload: &[u8], offset: usize, end: usize) -> Option<(Vec<u
     Some((entities, vertex_id, next))
 }
 
+fn named_trim_entity_row(payload: &[u8], start: usize, end: usize) -> Option<FeatureTrimEntity> {
+    let field = |label: &[u8]| {
+        let mut cursor = find_bytes(payload, label, start, end)? + label.len();
+        let value = next_segment_int(payload, &mut cursor);
+        (cursor <= end).then_some(value)
+    };
+    let external_id = field(b"xid\0")??;
+    (external_id != 0).then_some(())?;
+    let mode = field(b"ent_mode\0")?;
+    let start_vertex = field(b"start_vtx\0")??;
+    let end_vertex = field(b"end_vtx\0")??;
+    let center_vertex = field(b"center_vtx\0")?;
+    Some(FeatureTrimEntity {
+        external_id,
+        mode,
+        vertices: [start_vertex, end_vertex],
+        kind: center_vertex.map_or(TrimEntityKind::Line, |center_vertex| TrimEntityKind::Arc {
+            center_vertex,
+        }),
+        offset: start,
+    })
+}
+
 fn trim_entry_field(payload: &[u8], offset: usize, end: usize) -> Option<usize> {
     let &head = payload.get(offset)?;
-    let next = match head {
-        0..=0x7f | 0xf6 => offset + 1,
-        0x80..=0xbf if offset + 1 < end => offset + 2,
-        _ => return None,
+    let next = if head >= 0xc0 {
+        offset + 1
+    } else {
+        psb::compact_int(payload, offset)?.1
     };
     (next <= end).then_some(next)
 }
@@ -3533,7 +3585,7 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     };
 
     let mut dimension_ids = Vec::new();
-    if let Some(table) = find_bytes(payload, b"dim_id_tab\0", section, end) {
+    if let Some(table) = find_bytes(payload, b"dim_id_tab\0", section, record_end) {
         let mut cursor = table + b"dim_id_tab\0".len();
         while payload
             .get(cursor)
@@ -3836,6 +3888,25 @@ fn dimension_reference_table(
     })
 }
 
+fn dimension_value_scalar(
+    payload: &[u8],
+    cursor: usize,
+    end: usize,
+    dimension_type: u32,
+    cache: &scalar::ScalarCache,
+) -> (ScalarLane, usize) {
+    match payload.get(cursor) {
+        Some(0x00) if cursor + 3 <= end => (ScalarLane::Undefined, cursor + 3),
+        Some(0x01) if cursor + 4 <= end => (ScalarLane::Undefined, cursor + 4),
+        Some(0x0e) => (ScalarLane::Value(-0.5), cursor + 1),
+        Some(0x12) if dimension_type == 0x0a => {
+            (ScalarLane::Value(std::f64::consts::FRAC_PI_2), cursor + 1)
+        }
+        Some(0x18) => (ScalarLane::Value(0.0), cursor + 1),
+        _ => decode_variable_scalar(payload, cursor, end, cache),
+    }
+}
+
 fn labeled_dimension(
     payload: &[u8],
     start: usize,
@@ -3847,7 +3918,8 @@ fn labeled_dimension(
     let dimension_type = dimension_type?;
     let value_label = find_bytes(payload, b"value\0", after_type, end)?;
     let value_start = value_label + b"value\0".len();
-    let (value, after_value) = decode_variable_scalar(payload, value_start, end, cache);
+    let (value, after_value) =
+        dimension_value_scalar(payload, value_start, end, dimension_type, cache);
     let value_bytes = payload.get(value_start..after_value)?;
     let value_body = value_bytes.to_vec();
     let value = DimensionValue::decoded(value.value(), &value_body);
@@ -3885,16 +3957,7 @@ fn positional_dimension(
     let (dimension_type, cursor) = segment_int(payload, start);
     let dimension_type = dimension_type?;
     let value_start = cursor;
-    let (value, cursor) = match payload.get(cursor) {
-        Some(0x00) if cursor + 3 <= end => (ScalarLane::Undefined, cursor + 3),
-        Some(0x01) if cursor + 4 <= end => (ScalarLane::Undefined, cursor + 4),
-        Some(0x0e) => (ScalarLane::Value(-0.5), cursor + 1),
-        Some(0x12) if dimension_type == 0x0a => {
-            (ScalarLane::Value(std::f64::consts::FRAC_PI_2), cursor + 1)
-        }
-        Some(0x18) => (ScalarLane::Value(0.0), cursor + 1),
-        _ => decode_variable_scalar(payload, cursor, end, cache),
-    };
+    let (value, cursor) = dimension_value_scalar(payload, cursor, end, dimension_type, cache);
     let value_bytes = payload.get(value_start..cursor)?;
     let value_body = value_bytes.to_vec();
     let value = DimensionValue::decoded(value.value(), &value_body);
@@ -4829,18 +4892,21 @@ fn positional_relation_rows(
             break;
         };
         let row = &payload[..row_end];
-        let Some((relation_id, after_id)) = psb::compact_int(row, cursor) else {
+        let mut id_cursor = cursor;
+        let Some(relation_id) = next_solver_int(row, &mut id_cursor) else {
             break;
         };
-        let Some((used, after_used)) = psb::compact_int(row, after_id) else {
+        let Some(used) = next_solver_int(row, &mut id_cursor) else {
             break;
         };
+        let after_used = id_cursor;
         let mut suffixes = (after_used..row_end).filter_map(|start| {
-            let (sign, next) = psb::nullable_compact_int(row, start)?;
-            let (dimension_id, next) = psb::nullable_compact_int(row, next)?;
-            let (relation_type, next) = psb::compact_int(row, next)?;
+            let mut at = start;
+            let sign = next_nullable_solver_int(row, &mut at).ok()?;
+            let dimension_id = next_nullable_solver_int(row, &mut at).ok()?;
+            let relation_type = next_solver_int(row, &mut at)?;
             let sign = sign.map_or(-1, i64::from);
-            (next == row_end).then_some((start, sign, dimension_id, relation_type))
+            (at == row_end).then_some((start, sign, dimension_id, relation_type))
         });
         let (Some((suffix_start, sign, dimension_id, relation_type)), None) =
             (suffixes.next(), suffixes.next())
@@ -6614,6 +6680,8 @@ pub(crate) fn depdb_definitions(payload: &[u8]) -> Result<Vec<FeatureDefinition>
     let mut starts = definition_starts(payload);
     let depdb_starts = depdb_gsec2d_starts(payload);
     starts.extend(depdb_starts);
+    starts.sort_unstable_by_key(|left| left.offset);
+    starts.dedup_by_key(|entry| entry.offset);
     let replay_markers = s2d_replay_starts(payload);
     let claimed_markers = claimed_s2d_replay_markers(payload, &starts, &replay_markers);
     for offset in replay_markers {

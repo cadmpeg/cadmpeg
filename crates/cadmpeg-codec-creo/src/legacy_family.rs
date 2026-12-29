@@ -156,11 +156,8 @@ struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    fn build(persistence: &'a Persistence) -> Option<Self> {
+    fn build(persistence: &'a Persistence) -> Self {
         let objects = legacy::ObjectTree::new(&persistence.objects);
-        if objects.has_shared_offset() {
-            return None;
-        }
 
         let integers = &persistence.integer_values.rows;
         let reals = &persistence.real_values.rows;
@@ -190,13 +187,13 @@ impl<'a> Index<'a> {
             type_9_values,
             type_11_values
         );
-        Some(Self {
+        Self {
             objects,
             integers_by_parent_name,
             reals_by_parent_name,
             strings_by_parent_name,
             typed_field_names,
-        })
+        }
     }
 }
 
@@ -309,7 +306,7 @@ pub(crate) fn parse(persistence: &Persistence) -> Result<Option<FamilyTable>, &'
     if !persistence.objects.iter().filter(stored).any(is_arrow) {
         return Ok(None);
     }
-    let index = &Index::build(persistence).ok_or("two objects share one offset")?;
+    let index = &Index::build(persistence);
     let mut roots = persistence
         .objects
         .iter()

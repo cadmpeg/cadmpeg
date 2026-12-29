@@ -787,6 +787,7 @@ pub(crate) struct PositionalCylinderFrame {
     frame: PositionalFrame,
     radius: PositiveLength,
     length: Option<PositiveLength>,
+    origin_at_midpoint: bool,
 }
 
 impl PositionalCylinderFrame {
@@ -824,7 +825,15 @@ impl PositionalCylinderFrame {
             frame: PositionalFrame::new(origin, axis, ref_direction)?,
             radius,
             length,
+            origin_at_midpoint: false,
         })
+    }
+    pub(crate) fn with_midpoint_origin(mut self) -> Self {
+        self.origin_at_midpoint = true;
+        self
+    }
+    pub(crate) fn origin_at_midpoint(&self) -> bool {
+        self.origin_at_midpoint
     }
     pub(crate) fn frame(&self) -> &PositionalFrame {
         &self.frame
@@ -859,6 +868,19 @@ impl PositionalCylinderFrame {
             ]
         })
     }
+}
+
+/// How far a stored axis interval extends outside a computed interval.
+/// Returns `None` when either end lies outside by more than `outside_tolerance`.
+pub(super) fn box_interval_excess(
+    stored: [f64; 2],
+    computed: [f64; 2],
+    outside_tolerance: f64,
+) -> Option<[f64; 2]> {
+    let low_excess = stored[0] - computed[0];
+    let high_excess = computed[1] - stored[1];
+    (low_excess >= -outside_tolerance && high_excess >= -outside_tolerance)
+        .then_some([low_excess, high_excess])
 }
 
 fn arc_extreme_angles(u: f64, v: f64, bounds: [f64; 2]) -> impl Iterator<Item = f64> {
@@ -2371,9 +2393,9 @@ impl PlaneEnvelopeRecord {
         }
     }
 
-    /// The plane at the one coordinate that [`sole_held_axis`] proves.
-    pub(crate) fn held_plane(&self) -> Option<OutlinePlane> {
-        let axis = sole_held_axis(self.corner_coordinate_equal)?;
+    /// The plane on model axis `axis` when both stored corners agree on it.
+    pub(crate) fn plane_on(&self, axis: usize) -> Option<OutlinePlane> {
+        (axis < 3 && self.corner_coordinate_equal[axis] == Some(true)).then_some(())?;
         let coordinate = self.corners_3d()[0][axis]?;
         Some(OutlinePlane::held(
             self.surface_id,
@@ -2381,6 +2403,11 @@ impl PlaneEnvelopeRecord {
             coordinate,
             self.offset,
         ))
+    }
+
+    /// The plane at the one coordinate that [`sole_held_axis`] proves.
+    pub(crate) fn held_plane(&self) -> Option<OutlinePlane> {
+        self.plane_on(sole_held_axis(self.corner_coordinate_equal)?)
     }
 }
 
@@ -2448,11 +2475,15 @@ pub(crate) fn positional_frame_planes(
     parameters: &[SurfaceParameterRecord],
     rows: &[SurfaceRow],
 ) -> Vec<OutlinePlane> {
+    let unique_parameters =
+        crate::uniqueness::UniqueById::new(parameters, |record| record.surface_id);
+    let unique_rows = crate::uniqueness::UniqueById::new(rows, |row| row.id);
     let mut result = Vec::new();
     for record in parameters {
         if record.boundary != SurfaceBodyBoundary::CompoundClose
-            || unique_surface_parameter(parameters, record.surface_id) != Some(record)
-            || unique_surface_row(rows, record.surface_id)
+            || unique_parameters.get(record.surface_id) != Some(record)
+            || unique_rows
+                .get(record.surface_id)
                 .is_none_or(|row| row.kind != SurfaceKind::Plane)
         {
             continue;
@@ -2581,10 +2612,29 @@ pub(crate) fn positional_frame_planes(
     result
 }
 
+fn frames_by_surface_id(frames: &[PlaneLocalSystem]) -> HashMap<u32, Vec<&PlaneLocalSystem>> {
+    let mut index: HashMap<u32, Vec<&PlaneLocalSystem>> = HashMap::new();
+    for frame in frames {
+        index.entry(frame.surface_id).or_default().push(frame);
+    }
+    index
+}
+
 #[must_use]
 pub(crate) fn frame_bound_outline_plane(
     record: &PlaneEnvelopeRecord,
     frames: &[PlaneLocalSystem],
+) -> Option<OutlinePlane> {
+    let matching: Vec<&PlaneLocalSystem> = frames
+        .iter()
+        .filter(|frame| frame.surface_id == record.surface_id)
+        .collect();
+    frame_bound_outline_plane_in(record, &matching)
+}
+
+fn frame_bound_outline_plane_in(
+    record: &PlaneEnvelopeRecord,
+    frames: &[&PlaneLocalSystem],
 ) -> Option<OutlinePlane> {
     let vectors_agree = |first: UnitVector3, second: UnitVector3| {
         let first: [f64; 3] = Vector3::from(first).into();
@@ -2593,13 +2643,10 @@ pub(crate) fn frame_bound_outline_plane(
             (first - second).abs() <= EPS_FRAME_AGREEMENT * first.abs().max(second.abs()).max(1.0)
         })
     };
-    let mut support_frames = frames
-        .iter()
-        .filter(|frame| frame.surface_id == record.surface_id)
-        .filter_map(|frame| {
-            let frame = frame.frame();
-            Some((frame.normal?, frame.u_axis?))
-        });
+    let mut support_frames = frames.iter().filter_map(|frame| {
+        let frame = frame.frame();
+        Some((frame.normal?, frame.u_axis?))
+    });
     let (normal, u_axis) = support_frames.next()?;
     if support_frames.any(|(candidate_normal, candidate_u_axis)| {
         !vectors_agree(normal, candidate_normal) || !vectors_agree(u_axis, candidate_u_axis)
@@ -2678,14 +2725,11 @@ fn envelope_bounds_match_frame(record: &PlaneEnvelopeRecord, frame: &PlaneFrame)
 /// `None` when no frame can be compared with it.
 fn envelope_agrees_with_frames(
     record: &PlaneEnvelopeRecord,
-    frames: &[PlaneLocalSystem],
+    frames: &[&PlaneLocalSystem],
 ) -> Option<bool> {
     let corners = record.corners_3d();
     let mut found = false;
-    for frame in frames
-        .iter()
-        .filter(|frame| frame.surface_id == record.surface_id)
-    {
+    for frame in frames {
         let frame = frame.frame();
         let (Some(origin), Some(normal)) = (frame.origin, frame.normal()) else {
             continue;
@@ -2733,19 +2777,23 @@ pub(crate) fn reconcile_plane_envelope_literals(
     cache: &scalar::ScalarCache,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    let frame_index = frames_by_surface_id(frames);
     for record in envelopes {
-        if frames.iter().any(|frame| {
-            frame.surface_id == record.surface_id
-                && frame.classification == LocalSystemClassification::StoredRow
-        }) {
+        let surface_frames = frame_index
+            .get(&record.surface_id)
+            .map_or(&[][..], Vec::as_slice);
+        if surface_frames
+            .iter()
+            .any(|frame| frame.classification == LocalSystemClassification::StoredRow)
+        {
             continue;
         }
-        let has_frame = frames
+        let has_frame = surface_frames
             .iter()
-            .any(|frame| frame.surface_id == record.surface_id && frame.has_complete_frame());
+            .any(|frame| frame.has_complete_frame());
         let agrees = |candidate: &PlaneEnvelopeRecord| {
             if has_frame {
-                envelope_agrees_with_frames(candidate, frames)
+                envelope_agrees_with_frames(candidate, surface_frames)
             } else {
                 Some(candidate.held_plane().is_some())
             }
@@ -2785,9 +2833,13 @@ pub(crate) fn placed_outline_planes(
     envelopes: &[PlaneEnvelopeRecord],
     frames: &[PlaneLocalSystem],
 ) -> Vec<OutlinePlane> {
+    let frame_index = frames_by_surface_id(frames);
     let mut frame_bound = Vec::new();
     for record in envelopes {
-        if let Some(plane) = frame_bound_outline_plane(record, frames) {
+        let surface_frames = frame_index
+            .get(&record.surface_id)
+            .map_or(&[][..], Vec::as_slice);
+        if let Some(plane) = frame_bound_outline_plane_in(record, surface_frames) {
             frame_bound.push(plane);
         }
     }
@@ -2993,27 +3045,40 @@ pub(crate) enum KeptRowReading {
     Compact,
     /// Two or more rows that can each start a row have one identifier.
     Neither,
+    /// The frame holds more candidate rows than it declares; all its rows are withheld.
+    Overfull {
+        declared: usize,
+    },
 }
 
 fn rows_with_boundaries(payload: &[u8], boundary_types: &[BoundaryType]) -> Vec<SurfaceRow> {
     rows_and_packed_readings(payload, boundary_types).0
 }
 
-fn framed_rows(candidates: Vec<SurfaceRow>, frames: &[SurfaceArrayFrame]) -> Vec<SurfaceRow> {
+fn framed_rows(
+    candidates: Vec<SurfaceRow>,
+    frames: &[SurfaceArrayFrame],
+) -> (Vec<SurfaceRow>, Vec<PackedRowReading>) {
+    if frames.is_empty() {
+        return (candidates, Vec::new());
+    }
     let mut framed = Vec::new();
-    let mut saw_framed_candidate = false;
+    let mut overfull = Vec::new();
     for frame in frames {
         let inside = rows_within(&candidates, &frame.span);
-        saw_framed_candidate |= !inside.is_empty();
         if inside.len() <= frame.count {
             framed.extend_from_slice(inside);
+        } else {
+            overfull.push(PackedRowReading {
+                frame_start: Some(frame.span.start),
+                kept: KeptRowReading::Overfull {
+                    declared: frame.count,
+                },
+                replaced: inside.len(),
+            });
         }
     }
-    if saw_framed_candidate {
-        framed
-    } else {
-        candidates
-    }
+    (framed, overfull)
 }
 
 const READING_CHOICE_BOUNDARY_FILTERS: [&[BoundaryType]; 2] = [
@@ -3048,7 +3113,11 @@ impl RowReadings {
             .map(|frame| frame.span.start)
     }
 
-    fn kept(&self, candidates: &[SurfaceRow], boundary_types: &[BoundaryType]) -> Vec<SurfaceRow> {
+    fn kept(
+        &self,
+        candidates: &[SurfaceRow],
+        boundary_types: &[BoundaryType],
+    ) -> (Vec<SurfaceRow>, Vec<PackedRowReading>) {
         framed_rows(
             candidates
                 .iter()
@@ -3063,8 +3132,8 @@ impl RowReadings {
         READING_CHOICE_BOUNDARY_FILTERS
             .iter()
             .all(|boundary_types| {
-                let packed = self.kept(&self.packed.rows, boundary_types);
-                let compact = self.kept(&self.compact.rows, boundary_types);
+                let (packed, _) = self.kept(&self.packed.rows, boundary_types);
+                let (compact, _) = self.kept(&self.compact.rows, boundary_types);
                 let mut available = BTreeMap::new();
                 for row in &packed {
                     *available.entry(self.frame_of(row)).or_insert(0usize) += 1;
@@ -3092,14 +3161,26 @@ fn rows_and_packed_readings(
     boundary_types: &[BoundaryType],
 ) -> (Vec<SurfaceRow>, Vec<PackedRowReading>) {
     let readings = RowReadings::new(payload);
-    let compact_rows = readings.kept(&readings.compact.rows, boundary_types);
-    let packed_rows = readings.kept(&readings.packed.rows, boundary_types);
-    let (kept, kept_rows, other_rows, repeated) = if readings.packed_chosen() {
+    let (compact_rows, compact_overfull) = readings.kept(&readings.compact.rows, boundary_types);
+    let (packed_rows, packed_overfull) = readings.kept(&readings.packed.rows, boundary_types);
+    let (kept, kept_rows, other_rows, repeated, overfull) = if readings.packed_chosen() {
         let repeated = &readings.packed.repeated;
-        (KeptRowReading::Packed, packed_rows, compact_rows, repeated)
+        (
+            KeptRowReading::Packed,
+            packed_rows,
+            compact_rows,
+            repeated,
+            packed_overfull,
+        )
     } else {
         let repeated = &readings.compact.repeated;
-        (KeptRowReading::Compact, compact_rows, packed_rows, repeated)
+        (
+            KeptRowReading::Compact,
+            compact_rows,
+            packed_rows,
+            repeated,
+            compact_overfull,
+        )
     };
     let per_frame = |rows: Vec<&SurfaceRow>, kept| {
         let mut replaced = BTreeMap::<Option<usize>, usize>::new();
@@ -3124,6 +3205,7 @@ fn rows_and_packed_readings(
         .collect();
     let readings = per_frame(replaced, kept)
         .chain(per_frame(repeated, KeptRowReading::Neither))
+        .chain(overfull)
         .collect();
     (kept_rows, readings)
 }
@@ -3295,6 +3377,9 @@ fn row_candidates(
     result.dedup_by_key(|candidate| candidate.row.offset);
     result.retain(|candidate| {
         frame_containing(&fields.parameters, candidate.row.offset, |span| span).is_none()
+            && (fields.frames.is_empty()
+                || frame_containing(&fields.frames, candidate.row.offset, |frame| &frame.span)
+                    .is_some())
     });
     let mut owned_to = 0;
     result.retain(|candidate| {
@@ -5888,7 +5973,8 @@ pub(crate) fn contour_records_for_rows_cached(
         let Some(contour_start) = contour_start else {
             continue;
         };
-        let Some(chain) = parse_surface_contour_chain(payload, contour_start, row_end, row, cache)?
+        let Some(chain) =
+            parse_surface_contour_chain(payload, contour_start, row_end, row, cache, losses)?
         else {
             continue;
         };
@@ -5904,24 +5990,39 @@ fn parse_surface_contour_chain(
     end: usize,
     row: &SurfaceRow,
     cache: &scalar::ScalarCache,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<Vec<SurfaceContourRecord>>, CodecError> {
     let mut cursor = start;
     let mut chain = Vec::new();
+    let truncate = |chain: Vec<SurfaceContourRecord>,
+                    at: usize,
+                    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>| {
+        if chain.is_empty() {
+            return Ok(None);
+        }
+        losses.push(crate::loss::CreoLossCode::SurfaceContourTruncated.note(format!(
+            "Surface {} contour chain stopped at byte {} after {} contour(s); prior contours are retained",
+            row.id,
+            at,
+            chain.len()
+        )));
+        Ok(Some(chain))
+    };
     loop {
         let contour_start = cursor;
         if cursor.checked_add(2).is_none_or(|next| next > end) {
-            return Ok(None);
+            return truncate(chain, contour_start, losses);
         }
         let Some((curve_header_id, after_head)) =
             compact_int(payload, cursor).filter(|&(id, after)| after == cursor + 2 && id != 0)
         else {
-            return Ok(None);
+            return truncate(chain, contour_start, losses);
         };
         let Some(&trv) = payload.get(after_head) else {
-            return Ok(None);
+            return truncate(chain, contour_start, losses);
         };
         if !matches!(trv, 0x00..=0x03 | 0xf6) {
-            return Ok(None);
+            return truncate(chain, contour_start, losses);
         }
         let envelope_offset = after_head + 1;
         let mut parameter_envelope = [None; 4];
@@ -5930,19 +6031,19 @@ fn parse_surface_contour_chain(
             let Some((decoded, next)) =
                 decode_surface_contour_envelope_scalar(payload, cursor, cache)
             else {
-                return Ok(None);
+                return truncate(chain, contour_start, losses);
             };
             if next > end || decoded.is_some_and(|value| !value.is_finite()) {
-                return Ok(None);
+                return truncate(chain, contour_start, losses);
             }
             *value = decoded;
             cursor = next;
         }
         let Some(&close) = payload.get(cursor) else {
-            return Ok(None);
+            return truncate(chain, contour_start, losses);
         };
         if !matches!(close, psb::token::COMPOUND_CLOSE | 0xe1) {
-            return Ok(None);
+            return truncate(chain, contour_start, losses);
         }
         cursor += 1;
         let contour_end = cursor;
@@ -5950,10 +6051,10 @@ fn parse_surface_contour_chain(
         let separator_reference =
             if !terminal && payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
                 let Ok((reference, next)) = psb::reference_id(payload, cursor + 1) else {
-                    return Ok(None);
+                    return truncate(chain, contour_start, losses);
                 };
                 if next > end {
-                    return Ok(None);
+                    return truncate(chain, contour_start, losses);
                 }
                 cursor = next;
                 Some(reference)
@@ -5977,7 +6078,7 @@ fn parse_surface_contour_chain(
             return Ok(Some(chain));
         }
         if cursor >= end {
-            return Ok(None);
+            return truncate(chain, contour_start, losses);
         }
     }
 }

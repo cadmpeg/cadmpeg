@@ -922,6 +922,7 @@ fn decode_symmetric_revolution_cylinder_frame(
         radius,
         Some((first_opposite - first_axial).abs()),
     )
+    .map(PositionalCylinderFrame::with_midpoint_origin)
 }
 
 fn decode_compact_y_axis_cylinder_frame(

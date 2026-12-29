@@ -161,8 +161,7 @@ fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bo
         let tolerance = EPS_INLINE_WITNESS * scale;
         let extent_tolerance = ENVELOPE_EXTENT_TOLERANCE * scale;
         let axial_coordinate = axis[coordinate].abs() >= 1.0 - super::EPS_INLINE_FRAME;
-        if stored[0] < computed[0] - extent_tolerance
-            || stored[1] > computed[1] + extent_tolerance
+        if super::box_interval_excess(stored, computed, extent_tolerance).is_none()
             || ((exact || axial_coordinate)
                 && computed
                     .into_iter()

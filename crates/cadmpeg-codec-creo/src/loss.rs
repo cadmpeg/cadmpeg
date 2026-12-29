@@ -25,6 +25,14 @@ pub(crate) enum CreoLossCode {
     CompressedSectionUnexpanded => ("container.compressed-section-unexpanded", Warning, RecordNotTyped),
     PhysicalGeometryOwnerUnresolved => ("container.physical-geometry-owner-unresolved", Warning, RecordNotTyped),
     SurfaceRowRepeated => ("container.surface-row-repeated", Warning, RecordNotTyped),
+    /// A counted `srf_array` frame holds more rows than it declares, so its rows are withheld.
+    SurfaceArrayOverfull => ("container.surface-array-overfull", Warning, RecordNotTyped),
+    /// A counted `lo_array` frame holds more rows than it declares, so its rows are withheld.
+    LoopArrayOverfull => ("container.loop-array-overfull", Warning, RecordNotTyped),
+    /// A surface contour chain failed mid-chain; prior contours are retained.
+    SurfaceContourTruncated => ("geometry.surface-contour-truncated", Warning, GeometryNotTransferred),
+    /// A `dim_array` table could not be read completely, so its rows are withheld.
+    DimensionTableUnread => ("feature.dimension-table-unread", Warning, FeatureHistoryRetained),
     ConstructionPlaneUnread => ("geometry.construction-plane-unread", Warning, RecordNotTyped),
     ConstructionPlaneEnvelopeAssumed => ("geometry.construction-plane-envelope-assumed", Warning, DecodeDiagnostic),
     ReferenceConicPrefixUnresolved => ("reference.conic-prefix-unresolved", Warning, RecordNotTyped),

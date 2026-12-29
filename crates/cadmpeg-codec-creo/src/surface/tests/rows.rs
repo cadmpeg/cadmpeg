@@ -133,6 +133,46 @@ fn curve_table_collision_does_not_drop_real_surface_row() {
 }
 
 #[test]
+fn overfull_surface_array_reports_overfull_reading() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&[8, 0x24, 5, 0x01, 0, 0]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x00");
+
+    let (found, readings) = crate::surface::rows_with_packed_readings(&payload);
+    assert!(found.is_empty());
+    assert!(readings.iter().any(|reading| {
+        reading.kept == crate::surface::KeptRowReading::Overfull { declared: 1 }
+            && reading.replaced == 2
+    }));
+}
+
+#[test]
+fn contour_chain_keeps_prior_contours_and_reports_truncation() {
+    // First contour: curve_header_id 0x80 0x07 (7), trv 0x01, 4 scalar slots (0x18 each), close e3.
+    // Second contour: truncated (0xff invalid header).
+    let payload = [0x80, 0x07, 0x01, 0x18, 0x18, 0x18, 0x18, 0xe3, 0xff];
+    let row = surface_row(7, SurfaceKind::Plane, 4, 0);
+    let cache = crate::scalar::ScalarCache::default();
+    let mut losses = Vec::new();
+    let chain = crate::surface::parse_surface_contour_chain(
+        &payload,
+        0,
+        payload.len(),
+        &row,
+        &cache,
+        &mut losses,
+    )
+    .expect("contour chain parse")
+    .expect("first contour kept");
+    assert_eq!(chain.len(), 1);
+    assert_eq!(chain[0].curve_header_id, 7);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::SurfaceContourTruncated.kind()));
+}
+
+#[test]
 fn tabulated_cylinder_frame_rejects_nonfinite_coordinates() {
     let prefixes = [0x18; 6];
     for index in 0..6 {
