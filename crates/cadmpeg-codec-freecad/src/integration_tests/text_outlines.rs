@@ -757,11 +757,13 @@ fn close_concentric_circles_with_shifted_starts_pick_the_outer_circle() {
 fn a_hole_inside_a_non_cardinal_large_radius_arc_picks_the_outer_loop() {
     let first = 0.5_f64.to_radians();
     let last = 89.5_f64.to_radians();
+    let mid = 22.75_f64.to_radians();
+    let [cx, cy] = [48.0 * mid.cos(), 48.0 * mid.sin()];
     let hole = [
-        ([33.5, 33.5], TestEdge::Line),
-        ([34.5, 33.5], TestEdge::Line),
-        ([34.5, 34.5], TestEdge::Line),
-        ([33.5, 34.5], TestEdge::Line),
+        ([cx - 0.25, cy - 0.25], TestEdge::Line),
+        ([cx + 0.25, cy - 0.25], TestEdge::Line),
+        ([cx + 0.25, cy + 0.25], TestEdge::Line),
+        ([cx - 0.25, cy + 0.25], TestEdge::Line),
     ];
     let outer = [
         ([0.0, 0.0], TestEdge::Line),

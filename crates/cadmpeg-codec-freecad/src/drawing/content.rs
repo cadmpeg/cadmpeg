@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral sheet and persisted view geometry transfer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::drawings::{
-    CurveSource, CurveVisibility, Drawing, DrawingCurve, DrawingCurveGeometry, DrawingDefinition,
-    Placed, ProjectionGroup, TitleBlockField,
+    CurveSource, CurveVisibility, DrawingCurve, DrawingCurveGeometry, DrawingDefinition,
+    TitleBlockField,
 };
-use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteVector, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteVector, PositiveLength};
 
 use crate::drawing_formats::child;
 use crate::loss::FreecadLossCode;
@@ -26,7 +25,12 @@ pub(crate) fn enrich(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let by_owner = crate::native::properties_by_owner(properties);
-    let scales = scales_in_force(&model.drawings);
+    let frames = crate::drawing_roles::Frames::new(&model.drawings);
+    let scales = model
+        .drawings
+        .iter()
+        .filter_map(|drawing| Some((drawing.id.clone(), frames.scale(&drawing.id)?.get())))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for drawing in &mut model.drawings {
         let Some(owner) = drawing
             .native_ref
@@ -111,65 +115,6 @@ pub(crate) fn enrich(
         }
     }
     Ok(())
-}
-
-fn scales_in_force(drawings: &[Drawing]) -> BTreeMap<DrawingId, f64> {
-    let by_id: BTreeMap<&DrawingId, &DrawingDefinition> = drawings
-        .iter()
-        .map(|drawing| (&drawing.id, &drawing.definition))
-        .collect();
-    let mut place = BTreeMap::new();
-    for drawing in drawings {
-        if let DrawingDefinition::Sheet(sheet) = &drawing.definition {
-            list_places(&sheet.items, sheet.scale, None, &by_id, &mut place);
-        }
-    }
-    let mut scales = BTreeMap::new();
-    for drawing in drawings {
-        let DrawingDefinition::View(view) = &drawing.definition else {
-            continue;
-        };
-        let (group_id, sheet) = place.get(&drawing.id).copied().unwrap_or((None, None));
-        let group = group_of(group_id, &by_id);
-        if let Some(scale) = view.scale_in_force(group, sheet) {
-            scales.insert(drawing.id.clone(), scale.get());
-        }
-    }
-    scales
-}
-
-fn group_of<'a>(
-    id: Option<&DrawingId>,
-    by_id: &BTreeMap<&DrawingId, &'a DrawingDefinition>,
-) -> Option<&'a ProjectionGroup> {
-    match by_id.get(id?).copied()? {
-        DrawingDefinition::ProjectionGroup(group) => Some(group),
-        _ => None,
-    }
-}
-
-fn list_places<'a>(
-    items: &'a [Placed],
-    sheet: Option<PositiveReal>,
-    group: Option<&'a DrawingId>,
-    by_id: &BTreeMap<&DrawingId, &'a DrawingDefinition>,
-    place: &mut BTreeMap<&'a DrawingId, (Option<&'a DrawingId>, Option<PositiveReal>)>,
-) {
-    for item in items {
-        if place.contains_key(&item.drawing) {
-            continue;
-        }
-        place.insert(&item.drawing, (group, sheet));
-        match by_id.get(&item.drawing).copied() {
-            Some(DrawingDefinition::Clip(clip)) => {
-                list_places(&clip.items, sheet, None, by_id, place);
-            }
-            Some(DrawingDefinition::ProjectionGroup(listed)) => {
-                list_places(&listed.items, sheet, Some(&item.drawing), by_id, place);
-            }
-            _ => {}
-        }
-    }
 }
 
 fn curve_list(property: &PropertyRecord) -> Option<(&'static str, CurveSource, FreecadLossCode)> {

@@ -22,17 +22,12 @@ pub(super) fn vertex_position(records: &TopologyRecords<'_>, id: &str) -> Option
     Some(point.position().get())
 }
 
-/// The origin and outward unit normal of planar `face` in its body's coordinates.
+/// The origin and outward unit normal of a planar `face` given its solved `surface`.
 pub(super) fn outward_plane(
-    records: &TopologyRecords<'_>,
     face: &Face,
+    surface: &SolvedSurfaceGeometry,
 ) -> Option<(Point3, UnitVector3)> {
-    let surface = records.surfaces(face.surface.as_str())?;
-    let shown = surface
-        .geometry
-        .solved()
-        .and_then(SolvedSurfaceGeometry::flattened)?;
-    let SolvedSurfaceGeometry::Plane(plane) = shown.as_ref() else {
+    let SolvedSurfaceGeometry::Plane(plane) = surface else {
         return None;
     };
     let normal = match face.sense {

@@ -216,7 +216,7 @@ pub(super) fn length_mm(text: Option<&str>) -> Option<f64> {
     None
 }
 
-/// A unit product and the same length written in the view box can differ by one rounding ulp.
+/// A view box within `1e-9` mm of the converted width and height is that viewport (`docs/formats/freecad_fcstd.md`).
 const VIEW_BOX_ABS_MM: f64 = 1e-9;
 
 fn matches_length(length: Option<f64>, expected: f64) -> bool {

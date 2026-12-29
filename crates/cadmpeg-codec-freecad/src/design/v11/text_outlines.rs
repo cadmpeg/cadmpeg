@@ -7,7 +7,7 @@
 //! and one loop region per face. The font file of a text is not read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -21,6 +21,7 @@ use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -28,7 +29,8 @@ use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, VertexId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::planar::{encloses, point_segment_distance, polygon_area_twice};
+use cadmpeg_ir::numeric::planar::segment::on_circle;
+use cadmpeg_ir::numeric::planar::{boxes_overlap, merged_bounds};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
@@ -287,7 +289,8 @@ struct Shape {
 struct Ring {
     uses: Vec<Use>,
     corners: Vec<Point2>,
-    samples: Vec<Point2>,
+    spans: Vec<(PlanarSpans, bool)>,
+    bounds: [Point2; 2],
     area: f64,
     tolerance: f64,
 }
@@ -298,38 +301,62 @@ struct Use {
 }
 
 impl Ring {
+    fn passes(&self, point: Point2, tolerance: f64) -> bool {
+        self.spans
+            .iter()
+            .any(|(span, _)| span.passes(span.domain(), point, tolerance))
+    }
+
+    fn turned(&self, point: Point2) -> f64 {
+        self.spans
+            .iter()
+            .map(|(span, reversed)| {
+                let [lo, hi] = span.domain();
+                if *reversed {
+                    span.turned(hi, lo, point)
+                } else {
+                    span.turned(lo, hi, point)
+                }
+            })
+            .sum::<f64>()
+            .abs()
+    }
+
     fn contains(&self, other: &Self) -> bool {
         if self.area <= other.area {
             return false;
         }
-        let segments = || self.samples.iter().zip(self.samples.iter().cycle().skip(1));
+        let tolerance = self.tolerance.max(other.tolerance);
+        if !boxes_overlap(self.bounds, other.bounds, tolerance) {
+            return false;
+        }
         let mut any_strictly_inside = false;
-        let mut on_or_inside = |point: Point2| {
-            let on_edge = FinitePoint2::new(point).is_some_and(|p| {
-                segments().any(|(&start, &end)| {
-                    matches!(
-                        [start, end].map(FinitePoint2::new),
-                        [Some(a), Some(b)] if point_segment_distance(p, a, b) <= self.tolerance
-                    )
-                })
-            });
-            if on_edge {
-                return true;
+        for (span, _) in &other.spans {
+            let mut nodes = Vec::new();
+            for (outer_span, _) in &self.spans {
+                if !boxes_overlap(span.bounds(), outer_span.bounds(), tolerance) {
+                    continue;
+                }
+                let mut work = MAX_PAIR_EVALS;
+                let Some(found) = span.crossings(None, outer_span, None, tolerance, &mut work)
+                else {
+                    return false;
+                };
+                nodes.extend(found);
             }
-            if encloses(self.samples.iter().copied(), point) {
-                any_strictly_inside = true;
-                return true;
-            }
-            false
-        };
-        for (&a, &b) in other
-            .samples
-            .iter()
-            .zip(other.samples.iter().cycle().skip(1))
-        {
-            let mid = Point2::new(a.u.midpoint(b.u), a.v.midpoint(b.v));
-            if !on_or_inside(a) || !on_or_inside(mid) {
+            let Some(params) = span.split_parameters(span.domain(), &nodes, tolerance) else {
                 return false;
+            };
+            for pair in params.windows(2) {
+                let mid = span.point_at(pair[0].midpoint(pair[1]));
+                if self.passes(mid, tolerance) {
+                    continue;
+                }
+                let winding = self.turned(mid);
+                if !winding.is_finite() || winding <= PI {
+                    return false;
+                }
+                any_strictly_inside = true;
             }
         }
         any_strictly_inside
@@ -453,7 +480,8 @@ fn ring<'a>(
     let mut ring = Ring {
         uses: Vec::new(),
         corners: Vec::new(),
-        samples: Vec::new(),
+        spans: Vec::new(),
+        bounds: [Point2::new(0.0, 0.0); 2],
         area: 0.0,
         tolerance: 0.0,
     };
@@ -482,20 +510,11 @@ fn ring<'a>(
             FinitePoint2::new(Point2::new(point.x, point.y)).ok_or(OUT_OF_PLANE)
         };
         let corners = [flat(from.0)?, flat(to.0)?];
-        let Drawing {
-            curve,
-            mut hull,
-            against,
-        } = curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
+        let Drawing { curve, against } =
+            curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
         let reversed = coedge.sense == Sense::Reversed;
-        if reversed {
-            hull.reverse();
-        }
-        for point in hull.into_iter().map(FinitePoint2::get) {
-            if ring.samples.last() != Some(&point) {
-                ring.samples.push(point);
-            }
-        }
+        let span = curve_spans(&curve).ok_or("a curve of its stored shape has no certain span")?;
+        ring.spans.push((span, reversed != against));
         ring.tolerance = ring.tolerance.max(tolerance);
         let (enters, leaves) = if reversed { (to, from) } else { (from, to) };
         if joint.is_some_and(|before| !joined(records, before, enters)) {
@@ -509,10 +528,25 @@ fn ring<'a>(
             reversed: reversed != against,
         });
     }
-    if ring.samples.len() > 1 && ring.samples.last() == ring.samples.first() {
-        ring.samples.pop();
-    }
-    ring.area = polygon_area_twice(&ring.samples).map_or(0.0, |area| area.get().abs());
+    ring.bounds = merged_bounds(ring.spans.iter().map(|(span, _)| span.bounds())).ok_or(OPEN)?;
+    let about = ring
+        .corners
+        .first()
+        .copied()
+        .unwrap_or(Point2::new(0.0, 0.0));
+    ring.area = ring
+        .spans
+        .iter()
+        .map(|(span, reversed)| {
+            let [lo, hi] = span.domain();
+            if *reversed {
+                span.doubled_area(hi, lo, about)
+            } else {
+                span.doubled_area(lo, hi, about)
+            }
+        })
+        .sum::<f64>()
+        .abs();
     match (joint, start) {
         (Some(end), Some(start)) if joined(records, end, start) => Ok(ring),
         _ => Err(OPEN),
@@ -527,7 +561,6 @@ fn joined(records: &Records<'_>, a: End, b: End) -> bool {
 
 struct Drawing {
     curve: PlanarCurve,
-    hull: Vec<FinitePoint2>,
     against: bool,
 }
 
@@ -573,7 +606,6 @@ fn curve(
             let [start, end] = corners;
             Ok(Drawing {
                 curve: PlanarCurve::Line { start, end },
-                hull: corners.to_vec(),
                 against: false,
             })
         }
@@ -616,20 +648,7 @@ fn curve(
                     end: Angle::new(end).ok_or(OUT_OF_PLANE)?,
                 }
             };
-            let hull = arc_samples(
-                center,
-                radius,
-                x,
-                y,
-                range,
-                matches!(curve, PlanarCurve::Circle { .. }),
-                against,
-            )?;
-            Ok(Drawing {
-                curve,
-                hull,
-                against,
-            })
+            Ok(Drawing { curve, against })
         }
         Some(SolvedCurveGeometry::Nurbs(spline)) => {
             let poles = spline.control_points();
@@ -645,47 +664,27 @@ fn curve(
     }
 }
 
-fn arc_samples(
-    center: FinitePoint2,
-    radius: PositiveLength,
-    x: Vector3,
-    y: Vector3,
-    [first, last]: [f64; 2],
-    whole: bool,
-    against: bool,
-) -> Result<Vec<FinitePoint2>, Reason> {
-    let zero = x.y.portable_atan2(x.x);
-    let turn = last - first;
-    let mut params = vec![first];
-    if whole {
-        for step in 1..16 {
-            params.push(first + TAU * f64::from(step) / 16.0);
+fn curve_spans(curve: &PlanarCurve) -> Option<PlanarSpans> {
+    match curve {
+        PlanarCurve::Line { start, end } => PlanarSpans::of_line(start.get(), end.get()),
+        PlanarCurve::Circle { center, radius } => {
+            let (center, radius) = (center.get(), radius.get());
+            PlanarSpans::of_ellipse(center, [0.0, TAU], |angle| on_circle(center, radius, angle))
         }
-    } else {
-        params.push(first.midpoint(last));
-        params.push(last);
-    }
-    for cardinal in 0..4 {
-        let angle = f64::from(cardinal) * FRAC_PI_2;
-        let raw = if against { zero - angle } else { angle - zero };
-        let offset = (raw - first).rem_euclid(TAU);
-        if offset > 0.0 && offset < turn {
-            params.push(first + offset);
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => {
+            let (center, radius) = (center.get(), radius.get());
+            PlanarSpans::of_ellipse(center, [start.get(), end.get()], |angle| {
+                on_circle(center, radius, angle)
+            })
         }
+        PlanarCurve::Nurbs(curve) => PlanarSpans::build(curve),
+        _ => None,
     }
-    params.sort_by(f64::total_cmp);
-    params.dedup();
-    params
-        .into_iter()
-        .map(|parameter| {
-            let (sin, cos) = parameter.portable_sin_cos();
-            let point = Point2::new(
-                center.u + radius.get() * (cos * x.x + sin * y.x),
-                center.v + radius.get() * (cos * x.y + sin * y.y),
-            );
-            FinitePoint2::new(point).ok_or(OUT_OF_PLANE)
-        })
-        .collect()
 }
 
 fn is_whole(spline: &NurbsCurve, range: [f64; 2]) -> bool {
@@ -742,7 +741,6 @@ fn planar_spline(
         .map_err(|_| UNSTATED)?;
     Ok(Drawing {
         curve: PlanarCurve::Nurbs(curve),
-        hull,
         against: false,
     })
 }

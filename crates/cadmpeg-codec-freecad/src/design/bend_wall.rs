@@ -962,7 +962,8 @@ impl<'a> StoredShapes<'a> {
 
     fn outward_normal(&self, id: &str) -> Option<Vector3> {
         let face = self.records.faces(id)?;
-        outward_plane(&self.records, face).map(|(_, normal)| Vector3::from(normal))
+        let surface = self.surface(id)?;
+        outward_plane(face, surface.as_ref()).map(|(_, normal)| Vector3::from(normal))
     }
 }
 

@@ -115,23 +115,23 @@ impl Sheet {
                     Some(placed)
                 })
                 .collect::<Option<Vec<_>>>()?;
+            let surface = records.surfaces(face.surface.as_str())?;
+            let Some(shown) = surface
+                .geometry
+                .solved()
+                .and_then(SolvedSurfaceGeometry::flattened)
+            else {
+                continue;
+            };
             if let Some((origin, normal)) =
-                crate::design::stored_shape::outward_plane(records, face)
+                crate::design::stored_shape::outward_plane(face, shown.as_ref())
             {
                 sheet.flats.push(Flat {
                     origin: point(origin)?,
                     normal: direction(normal)?,
                     vertices,
                 });
-                continue;
-            }
-            let surface = records.surfaces(face.surface.as_str())?;
-            if let Some(SolvedSurfaceGeometry::Cylinder(cylinder)) = surface
-                .geometry
-                .solved()
-                .and_then(SolvedSurfaceGeometry::flattened)
-                .as_deref()
-            {
+            } else if let SolvedSurfaceGeometry::Cylinder(cylinder) = shown.as_ref() {
                 sheet.cylinders.push(Cylinder {
                     origin: point(cylinder.origin().get())?,
                     axis: direction(*cylinder.frame().axis())?,

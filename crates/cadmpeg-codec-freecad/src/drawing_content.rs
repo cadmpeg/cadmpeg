@@ -71,7 +71,22 @@ fn template(
             return Ok(());
         };
         let stored = stated.size;
-        let (id, xml) = open_template_svg(ctx, owner, properties, entries)?;
+        let (id, xml) = match open_template_svg(ctx, owner, properties, entries) {
+            Ok(opened) => opened,
+            Err(error) => {
+                if stored.is_none() {
+                    if let Some(property) = property(properties, owner, "PageResult")
+                        .or(property(properties, owner, "Template"))
+                        .filter(|property| property.type_name == "App::PropertyFileIncluded")
+                    {
+                        losses.push(
+                            FreecadLossCode::DrawingSheetNotTransferred.note(property.id.clone()),
+                        );
+                    }
+                }
+                return Err(error);
+            }
+        };
         let parsed = svg::sheet_size(xml.root_element());
         if parsed.is_none() && stored.is_none() {
             losses.push(FreecadLossCode::DrawingSheetNotTransferred.note(id));

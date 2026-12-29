@@ -1266,3 +1266,28 @@ fn an_svg_without_the_svg_namespace_has_no_sheet_size() {
         ""
     ));
 }
+
+#[test]
+fn an_unreadable_file_included_template_svg_charges_sheet_not_transferred() {
+    let result = decode_entries(&[
+        (
+            "Document.xml",
+            template_page("App::PropertyFileIncluded").as_bytes(),
+        ),
+        ("sheet.svg", b"<svg"),
+    ])
+    .expect("malformed template svg");
+    let template = template_of(&result);
+    assert!(template.size.is_none());
+    assert!(template.geometry.is_none());
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::DrawingSheetNotTransferred,
+        ""
+    ));
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::TemplateNotTransferred,
+        ""
+    ));
+}
