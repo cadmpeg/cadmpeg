@@ -693,7 +693,7 @@ fn equal<S: SketchSpace>(entities: &[&S::Entity], places: &impl SketchPlaces<S>)
             .iter()
             .all(|entity| places.class(entity).is_none_or(|class| class == wanted))
     };
-    (all(|class| class == EntityClass::Line) || all(EntityClass::suits_circle)).then_some(())
+    (all(EntityClass::Line) || all(EntityClass::Circle)).then_some(())
 }
 
 fn coincident<S: SketchSpace + Clone>(
