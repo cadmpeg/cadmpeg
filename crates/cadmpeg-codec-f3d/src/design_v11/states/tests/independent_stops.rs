@@ -214,12 +214,11 @@ fn independent_states_are_emitted_after_another_history_step_fails() {
 fn run_two_history_sibling_failure(
     touch_failed_history: bool,
     deferred: bool,
-) -> (Vec<Stop>, Vec<Evaluation>) {
-    use super::super::memo::{
-        DeferredScopeProjection, MemoryLedger, StoredWalk, StoredWalkSteps, WalkArena,
-    };
+) -> (Vec<super::super::Stop>, Vec<Evaluation>) {
+    use super::super::memo::{DeferredScopeProjection, StoredWalk, StoredWalkSteps, WalkArena};
     use super::super::steps::{Change, Target};
     use super::super::FastSet;
+    use cadmpeg_asm::history::MemoryLedger;
     use std::sync::Arc;
 
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
@@ -400,7 +399,7 @@ fn run_two_history_sibling_failure(
         let mut marks = Marks::new();
         let mut carried = Vec::new();
         if deferred {
-            let ledger = MemoryLedger::new(u64::MAX);
+            let ledger = MemoryLedger::unlimited();
             let mut arena = WalkArena::new();
             let walk_ids = walks
                 .into_iter()
