@@ -436,6 +436,48 @@ fn b2_3d_rigid_copy_moves_nurbs_surface_and_reports_assumed() {
 }
 
 #[test]
+fn b2_3d_copy_of_a_copy_moves_twice_and_reports_assumed() {
+    let copy_with_dz = |dz: f64| {
+        let mut copy_payload = vec![0x05];
+        for v in [0.0_f64, 0.0, 1.0, 1.0] {
+            copy_payload.extend_from_slice(&v.to_le_bytes());
+        }
+        for ord in [1_u32, 1, 1, 1] {
+            copy_payload.extend_from_slice(&ord.to_le_bytes());
+        }
+        for v in [
+            1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, dz,
+        ] {
+            copy_payload.extend_from_slice(&v.to_le_bytes());
+        }
+        b2_frame(0x3d, 0x05, &copy_payload)
+    };
+    let stream = face_stream(
+        &[
+            b2_frame(0x16, 0x05, &line_curve_payload()),
+            b2_frame(
+                0x2d,
+                0x05,
+                &quarter_revolution_payload([0.0, 1.0], &[0x05, 0x05]),
+            ),
+            copy_with_dz(5.0),
+            copy_with_dz(3.0),
+        ],
+        &[0x05],
+    );
+    let bound = bind_face(&stream, 5);
+    assert_eq!(bound.count, 1);
+    let [start, _] = nurbs_corners(&bound);
+    assert!(
+        near(start, [0.0, 0.0, 8.0]),
+        "expected base corner moved by (0, 0, 8), got {start:?}"
+    );
+    assert!(bound.notes.iter().any(|note| {
+        note.code == crate::loss::CatiaLossCode::GeometrySurfaceCopyAssumed.kind()
+    }));
+}
+
+#[test]
 fn revolution_of_sloped_pcurve_on_cylinder_reports_directrix_curve_fitted() {
     // 0x52 layout cylinder centered at origin, axis X, reference Y, radius 10.
     let mut cylinder = Vec::new();

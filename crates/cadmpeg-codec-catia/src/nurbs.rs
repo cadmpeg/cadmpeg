@@ -759,6 +759,14 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_axial_line_sign_assumed(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.note(format!(
+                "The axial parameter line at byte {source_offset} omits its direction sign and carrier bounds admit both readings; the positive direction was assumed."
+            )),
+        );
+    }
+
     pub(crate) fn push_planar_circle_vertex_refined(
         &mut self,
         vertices: usize,

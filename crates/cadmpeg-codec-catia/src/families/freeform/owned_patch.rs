@@ -190,26 +190,28 @@ fn bridge_radius(bytes: &[u8], sheet: bool) -> Option<(AllocationReference, f64)
         }
         return Some((carrier, radius));
     }
-    if tail.take(2)? != [0x11, 0x05] {
+    if bytes.get(at)? != &0x11 {
         return None;
     }
-    let radius = tail.f64_le()?;
-    let controls = tail.take(2)?;
-    let zero = tail.take(8)?;
-    let terminal = tail.take(2)?;
-    let valid_terminal =
-        terminal == [0x01, 0x05] || sheet && controls == [0x01, 0x03] && terminal == [0x01, 0x09];
-    if (!sheet && controls != [0x03, 0x05])
-        || (sheet && !matches!(controls, [0x01 | 0x03 | 0x05, 0x03 | 0x05]))
-        || zero != [0; 8]
-        || !valid_terminal
-        || tail.remaining() != 0
-        || !radius.is_finite()
-        || radius <= 0.0
+    at += 1;
+    let (radius, controls, terminal) =
+        crate::families::b2::records::read_count5_owner_chart_tail(bytes, &mut at)?;
+    let standard_controls = controls.into_iter().all(|b| {
+        crate::families::b2::records::CatiaOwnerChartMiddleControl::from_byte(b).is_some()
+    });
+    let standard_terminal =
+        crate::families::b2::records::CatiaOwnerChartTerminalControl::from_byte(terminal[0])
+            .is_some()
+            && terminal[1] == 0x05;
+    let sheet_controls = sheet && matches!(controls, [0x01, 0x03 | 0x05]);
+    let sheet_terminal = sheet && controls == [0x01, 0x03] && terminal == [0x01, 0x09];
+    if at != bytes.len()
+        || !(standard_controls || sheet_controls)
+        || !(standard_terminal || sheet_terminal)
     {
         return None;
     }
-    Some((carrier, radius))
+    Some((carrier, radius.get()))
 }
 
 fn boundary(
@@ -316,14 +318,12 @@ fn boundary(
             radius,
         });
     }
-    if tail.len() != 62 || tail[..5] != [0x84, 0x41, 0xbb, 0x05, 0x0d] || tail[37] != 1 {
+    if tail.len() != 62 || tail[..5] != [0x84, 0x41, 0xbb, 0x05, 0x0d] {
         return None;
     }
-    let mut limits = View::over_retained(tail.get(5..37)?);
-    let u_min = limits.f64_le()?;
-    let v_min = limits.f64_le()?;
-    let u_max = limits.f64_le()?;
-    let v_max = limits.f64_le()?;
+    let parsed = crate::families::b2::counted_owner_tail::read_owner_numeric_bounds(tail, 5)?;
+    let [u_min, v_min] = parsed.lower;
+    let [u_max, v_max] = parsed.upper;
     if !u_min.is_finite()
         || !u_max.is_finite()
         || u_min >= u_max

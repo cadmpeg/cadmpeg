@@ -574,7 +574,7 @@ fn source_fit_tolerance_is_recorded_on_pcurve_metadata() {
         ir.geometry.pcurves[0]
             .metadata
             .fit_tolerance()
-            .map(cadmpeg_ir::geometry::pcurve::FitTolerance::get),
+            .map(|t| t.get()),
         Some(0.001)
     );
 }

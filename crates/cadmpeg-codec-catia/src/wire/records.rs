@@ -712,6 +712,11 @@ impl ConsolidatedRecord {
     pub(crate) fn source_index(&self) -> usize {
         self.source_index
     }
+    pub(crate) fn is_body_group(&self) -> bool {
+        self.family == ConsolidatedFamily::B
+            && self.class == 0x5b
+            && self.flag == ConsolidatedFrameFlag::Flag13
+    }
     pub(crate) fn payload_bytes<'a>(
         &self,
         data: &'a [u8],

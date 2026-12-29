@@ -9,7 +9,7 @@ use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::end_order::EndOrder;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbsPoles};
-use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
@@ -19,7 +19,10 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::weighted_edges::FileEdgeTables;
 use crate::admission::FamilyEntityAdmission;
-use crate::families::b2::records::{b2_sphere_geometry, b2_spheres_from_records};
+use crate::families::b2::records::{
+    b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records, b2_sphere_geometry,
+    b2_spheres_from_records, b2_torus_charts, b2_torus_geometry,
+};
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::edge_identity::{endpoint_address, source_tag};
 use crate::families::consolidated::owner_closure::OwnerClosureIndex;
@@ -415,12 +418,36 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 let Some(carrier) = journal.record(occurrence.carrier_index) else {
                     continue;
                 };
-                if carrier.family() != ConsolidatedFamily::B || carrier.class() != 0x2a {
+                if carrier.family() != ConsolidatedFamily::B
+                    || !matches!(carrier.class(), 0x28..=0x2b)
+                {
                     continue;
                 }
-                let Some(sphere) =
-                    b2_spheres_from_records(data, std::slice::from_ref(carrier)).next()
-                else {
+                let is_sphere = carrier.class() == 0x2a;
+                if !is_sphere && !replaceable(coedge, annotations.annotations()) {
+                    continue;
+                }
+                let one = std::slice::from_ref(carrier);
+                let Some((expected_geometry, chart)) = (match carrier.class() {
+                    0x28 => b2_cylinders_from_records(data, one).next().map(|cylinder| {
+                        (
+                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                                cylinder.carrier.surface,
+                            )),
+                            cylinder.carrier.chart,
+                        )
+                    }),
+                    0x29 => b2_cones_from_records(data, one)
+                        .next()
+                        .map(|cone| (b2_cone_geometry(&cone), cone.chart())),
+                    0x2a => b2_spheres_from_records(data, one)
+                        .next()
+                        .map(|sphere| (b2_sphere_geometry(&sphere), sphere.chart())),
+                    0x2b => b2_torus_charts(data, one)
+                        .next()
+                        .map(|torus| (b2_torus_geometry(&torus), torus.chart())),
+                    _ => None,
+                }) else {
                     result.unresolved_source_uses += 1;
                     continue;
                 };
@@ -430,7 +457,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     second_surface
                 };
 
-                if surface.geometry != b2_sphere_geometry(&sphere) {
+                if surface.geometry != expected_geometry {
                     result.unresolved_source_uses += 1;
                     continue;
                 }
@@ -446,7 +473,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 };
                 let Some(geometry) = super::consolidated_jet_pcurve(
                     &jet,
-                    &super::ConsolidatedCarrierChart::Scaled(sphere.chart()),
+                    &super::ConsolidatedCarrierChart::Scaled(chart),
                     refusal,
                 ) else {
                     result.unresolved_source_uses += 1;
@@ -467,8 +494,8 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     result.unresolved_source_uses += 1;
                     continue;
                 };
-                let endpoints =
-                    [first_point, second_point].map(|(point, tolerance)| (point, tolerance + fit));
+                let endpoints = [first_point, second_point]
+                    .map(|(point, tolerance)| (point, tolerance + fit.get()));
                 if endpoints
                     .iter()
                     .any(|(_, tolerance)| !tolerance.is_finite())
@@ -503,7 +530,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     metadata: PcurveMetadata::general(
                         None,
                         cadmpeg_ir::scalar::FiniteVector::new(range),
-                        None,
+                        Some(fit),
                     ),
                 };
                 if matches!(coedge.pcurves.as_slice(), [usage]

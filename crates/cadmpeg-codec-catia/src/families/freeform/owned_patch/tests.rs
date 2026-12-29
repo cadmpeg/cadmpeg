@@ -70,3 +70,33 @@ fn resolved_visible_body_roster_keeps_pool_surfaces_as_scoped_supports() {
         }
     }
 }
+
+#[test]
+fn bridge_radius_accepts_owner_chart_middle_and_terminal_controls() {
+    for (middle, terminal) in [
+        ([0x03, 0x05], [0x01, 0x05]),
+        ([0x05, 0x05], [0x01, 0x05]),
+        ([0x03, 0x05], [0x05, 0x05]),
+    ] {
+        let mut payload = vec![0x85, 0x15, 0x11, 0x0d, 0x09, 0x05, 0x11, 0x05];
+        payload.extend_from_slice(&2.5_f64.to_le_bytes());
+        payload.extend_from_slice(&middle);
+        payload.extend_from_slice(&0.0_f64.to_le_bytes());
+        payload.extend_from_slice(&terminal);
+        assert_eq!(
+            super::bridge_radius(&payload, false).map(|(_, radius)| radius),
+            Some(2.5),
+            "middle={middle:x?}, terminal={terminal:x?}"
+        );
+    }
+    let mut sheet_payload = vec![0x85, 0x15, 0x11, 0x0d, 0x09, 0x05, 0x11, 0x05];
+    sheet_payload.extend_from_slice(&2.5_f64.to_le_bytes());
+    sheet_payload.extend_from_slice(&[0x01, 0x03]);
+    sheet_payload.extend_from_slice(&0.0_f64.to_le_bytes());
+    sheet_payload.extend_from_slice(&[0x01, 0x09]);
+    assert_eq!(
+        super::bridge_radius(&sheet_payload, true).map(|(_, radius)| radius),
+        Some(2.5)
+    );
+    assert!(super::bridge_radius(&sheet_payload, false).is_none());
+}

@@ -476,7 +476,10 @@ fn moved_preserves_fitted_extrusion_and_revolution_markers() {
         },
     ] {
         let moved = carrier.moved(&identity).expect("moved carrier");
-        assert_eq!(moved.surface_fit(), Some(SheetSurfaceFit::Extrusion));
+        assert!(matches!(
+            moved.surface_fit(),
+            Some(super::super::super::SheetSurfaceFit::Extrusion)
+        ));
         assert!(moved.roster_sense_inferred());
     }
 }

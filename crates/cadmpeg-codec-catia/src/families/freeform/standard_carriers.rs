@@ -1161,7 +1161,7 @@ impl<'a> CarrierResolver<'a> {
         let Some(base_record) = self.journal.resolve_reference(carrier_index, base_ref) else {
             return Ok(None);
         };
-        if base_record.byte_offset() == carrier.byte_offset() || base_record.class() == 0x3d {
+        if base_record.byte_offset() == carrier.byte_offset() {
             return Ok(None);
         }
         let Some((base_geom, base_chart)) =

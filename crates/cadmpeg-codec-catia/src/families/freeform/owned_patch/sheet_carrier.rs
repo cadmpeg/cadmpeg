@@ -181,24 +181,29 @@ impl Carrier<'_> {
 
     /// This carrier with every point moved by `transform`.
     pub(super) fn moved(self, transform: &Transform) -> Option<Self> {
-        let (mut surface, turn) = match self {
-            Self::Tensor(surface) | Self::CachedTensor(surface) => (surface.clone(), None),
-            Self::OwnedTensor(surface) | Self::Extrusion(surface) => (*surface, None),
-            Self::Revolution { surface, turn, .. } => (*surface, Some(turn)),
-            _ => return None,
+        let mut transform_surface = |mut surface: NurbsSurface| {
+            surface
+                .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
+                .ok()?;
+            Some(Box::new(surface))
         };
-        surface
-            .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
-            .ok()?;
-        let surface = Box::new(surface);
-        Some(match turn {
-            Some(turn) => Self::Revolution {
+        match self {
+            Self::Tensor(surface) | Self::CachedTensor(surface) => {
+                Some(Self::OwnedTensor(transform_surface(surface.clone())?))
+            }
+            Self::OwnedTensor(surface) => Some(Self::OwnedTensor(transform_surface(*surface)?)),
+            Self::Extrusion(surface) => Some(Self::Extrusion(transform_surface(*surface)?)),
+            Self::Revolution {
                 surface,
                 turn,
-                fitted: false,
-            },
-            None => Self::OwnedTensor(surface),
-        })
+                fitted,
+            } => Some(Self::Revolution {
+                surface: transform_surface(*surface)?,
+                turn,
+                fitted,
+            }),
+            _ => None,
+        }
     }
 
     pub(super) fn untransferred_plane_bounds(&self) -> Option<[[f64; 2]; 2]> {
