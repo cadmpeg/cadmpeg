@@ -227,7 +227,22 @@ fn entity_of_scope(scope: u32, entities: &[u32]) -> Option<u32> {
         })
 }
 
-fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
+enum ScopeReference {
+    Scope(u32),
+    Null,
+}
+
+enum PlaneBody {
+    Scope {
+        scope_record_index: u32,
+        display_name: Option<String>,
+    },
+    NullScope {
+        display_name: Option<String>,
+    },
+}
+
+fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<ScopeReference> {
     cadmpeg_core::decode::View::u32_le_at(bytes, *cursor)?;
     let zeros = cursor.checked_add(4)?;
     *cursor = zeros.checked_add(5)?;
@@ -236,17 +251,14 @@ fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
     }
     match cadmpeg_f3d_native::bytes::take_reference(bytes, cursor)? {
         cadmpeg_f3d_native::bytes::Reference::Local { target, .. } if target != 0 => {
-            u32::try_from(target).ok()
+            Some(ScopeReference::Scope(u32::try_from(target).ok()?))
         }
+        cadmpeg_f3d_native::bytes::Reference::Null => Some(ScopeReference::Null),
         _ => None,
     }
 }
 
-fn constructed_plane_scope(
-    framed_bytes: &[u8],
-    entity_id: u64,
-    version: u32,
-) -> Option<(u32, Option<String>)> {
+fn constructed_plane_scope(framed_bytes: &[u8], entity_id: u64, version: u32) -> Option<PlaneBody> {
     use crate::layout::constructed_plane_entity_prefix as prefix;
     use crate::layout::constructed_plane_entity_without_id as body;
     match version {
@@ -256,7 +268,13 @@ fn constructed_plane_scope(
                 return None;
             }
             let mut cursor = body_start.checked_add(body::ORDINAL)?;
-            Some((take_scope_reference(framed_bytes, &mut cursor)?, None))
+            match take_scope_reference(framed_bytes, &mut cursor)? {
+                ScopeReference::Scope(scope_record_index) => Some(PlaneBody::Scope {
+                    scope_record_index,
+                    display_name: None,
+                }),
+                ScopeReference::Null => Some(PlaneBody::NullScope { display_name: None }),
+            }
         }
         WORK_PLANE_FEATURE_NAME_VERSION => {
             parse_constructed_plane_display_name(framed_bytes, entity_id)
@@ -265,10 +283,7 @@ fn constructed_plane_scope(
     }
 }
 
-fn parse_constructed_plane_display_name(
-    framed_bytes: &[u8],
-    entity_id: u64,
-) -> Option<(u32, Option<String>)> {
+fn parse_constructed_plane_display_name(framed_bytes: &[u8], entity_id: u64) -> Option<PlaneBody> {
     use crate::layout::constructed_plane_entity_body as body;
     use crate::layout::constructed_plane_entity_prefix as prefix;
 
@@ -287,7 +302,7 @@ fn parse_constructed_plane_display_name(
         cadmpeg_f3d_native::bytes::Reference::Local { target, .. } if target != 0 => {}
         _ => return None,
     }
-    let feature_record_index = take_scope_reference(framed_bytes, &mut cursor)?;
+    let scope_ref = take_scope_reference(framed_bytes, &mut cursor)?;
     if framed_bytes.get(cursor..cursor + 2) != Some(&[0x00, 0x01]) {
         return None;
     }
@@ -295,7 +310,13 @@ fn parse_constructed_plane_display_name(
     let (raw_name, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(framed_bytes, cursor, 0..=256)?;
     let display_name = (!raw_name.trim().is_empty() && !raw_name.chars().any(char::is_control))
         .then_some(raw_name);
-    Some((feature_record_index, display_name))
+    Some(match scope_ref {
+        ScopeReference::Scope(scope_record_index) => PlaneBody::Scope {
+            scope_record_index,
+            display_name,
+        },
+        ScopeReference::Null => PlaneBody::NullScope { display_name },
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,48 +334,54 @@ struct ConstructedPlaneEntity {
 }
 
 #[derive(Default)]
-struct UnreadPlanes {
-    type_not_origin: NamedRecords,
-    type_unknown: NamedRecords,
-    body_not_origin: NamedRecords,
-    body_unknown: NamedRecords,
+struct OriginSplit {
+    not_origin: NamedRecords,
+    unknown: NamedRecords,
 }
 
-impl UnreadPlanes {
-    fn push(
-        class: crate::design::decode::meta::OriginClassification,
-        not_origin: &mut NamedRecords,
-        unknown: &mut NamedRecords,
-        record: &str,
-    ) {
+impl OriginSplit {
+    fn push(&mut self, class: crate::design::decode::meta::OriginClassification, record: &str) {
         use crate::design::decode::meta::{OriginClassification, OriginEntity};
         match class {
             OriginClassification::Origin(OriginEntity::Plane(_)) => {}
-            OriginClassification::NotOrigin => not_origin.push(record),
+            OriginClassification::NotOrigin => self.not_origin.push(record),
             OriginClassification::Unknown | OriginClassification::Origin(OriginEntity::Axis(_)) => {
-                unknown.push(record);
+                self.unknown.push(record);
             }
         }
     }
+}
 
+#[derive(Default)]
+struct UnreadPlanes {
+    refused_type: OriginSplit,
+    unreadable_body: OriginSplit,
+    unscoped_named: NamedRecords,
+}
+
+impl UnreadPlanes {
     fn into_losses(self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         let mut losses = Vec::new();
         for (records, message) in [
             (
-                self.type_not_origin,
+                self.refused_type.not_origin,
                 "constructed plane(s) have a type registration that the decoder does not read; the display names of their work planes are not known.",
             ),
             (
-                self.type_unknown,
+                self.refused_type.unknown,
                 "plane record(s) (origin status unknown) have a type registration that the decoder does not read; their display names are not known.",
             ),
             (
-                self.body_not_origin,
+                self.unreadable_body.not_origin,
                 "constructed plane(s) have a known type registration but their body does not read; the display names of their work planes are not known.",
             ),
             (
-                self.body_unknown,
+                self.unreadable_body.unknown,
                 "plane record(s) (origin status unknown) have a known type registration but their body does not read; their display names are not known.",
+            ),
+            (
+                self.unscoped_named,
+                "plane record(s) name no WorkPlane feature scope; their stored display name(s) are not bound.",
             ),
         ] {
             if !records.is_empty() {
@@ -397,11 +424,8 @@ fn decode_constructed_plane_entities(
             "work-plane",
         )?;
         for (entity, _) in typed.refused {
-            let class = classify_origin_entity(types, &scope, entity);
-            UnreadPlanes::push(
-                class,
-                &mut unread.type_not_origin,
-                &mut unread.type_unknown,
+            unread.refused_type.push(
+                classify_origin_entity(types, &scope, entity),
                 &format!("record {entity} of {}", entry.name),
             );
         }
@@ -419,10 +443,8 @@ fn decode_constructed_plane_entities(
                     PLANE_ENTITY_VERSION_WITHOUT_ID | WORK_PLANE_FEATURE_NAME_VERSION
                 )
             {
-                UnreadPlanes::push(
+                unread.refused_type.push(
                     class,
-                    &mut unread.type_not_origin,
-                    &mut unread.type_unknown,
                     &format!("record {} of {}", frame.entity_id, entry.name),
                 );
                 continue;
@@ -432,25 +454,34 @@ fn decode_constructed_plane_entities(
                 continue;
             };
             let version = frame.design_type.version;
-            let Some((scope_record_index, display_name)) =
-                constructed_plane_scope(framed_bytes, frame.entity_id, version)
-            else {
-                UnreadPlanes::push(
-                    class,
-                    &mut unread.body_not_origin,
-                    &mut unread.body_unknown,
-                    &format!("record {} of {}", frame.entity_id, entry.name),
-                );
-                continue;
-            };
-
-            out.push(ConstructedPlaneEntity {
-                entry_name: entry.name.clone(),
-                entity_id: frame.entity_id,
-                version,
-                scope_record_index,
-                display_name,
-            });
+            match constructed_plane_scope(framed_bytes, frame.entity_id, version) {
+                Some(PlaneBody::Scope {
+                    scope_record_index,
+                    display_name,
+                }) => {
+                    out.push(ConstructedPlaneEntity {
+                        entry_name: entry.name.clone(),
+                        entity_id: frame.entity_id,
+                        version,
+                        scope_record_index,
+                        display_name,
+                    });
+                }
+                Some(PlaneBody::NullScope {
+                    display_name: Some(_),
+                }) => {
+                    unread
+                        .unscoped_named
+                        .push(&format!("record {} of {}", frame.entity_id, entry.name));
+                }
+                Some(PlaneBody::NullScope { display_name: None }) => {}
+                None => {
+                    unread.unreadable_body.push(
+                        class,
+                        &format!("record {} of {}", frame.entity_id, entry.name),
+                    );
+                }
+            }
         }
     }
 
