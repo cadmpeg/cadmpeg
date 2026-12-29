@@ -304,37 +304,39 @@ fn across(
 /// cadir-v11.md §5.8: a pick resolves in the component of its feature unless its
 /// context names another one.
 #[test]
-fn a_direction_compares_an_entity_of_another_component_in_its_own_frame() {
+fn a_direction_states_the_component_that_holds_its_entity() {
     let in_part = PickContext::Occurrence(placed_at("part"));
     let from_part = PickContext::InContext {
         assembly: whole(crate::tree::file_root_id()),
         own: Some(placed_at("part")),
         target: None,
     };
-    let minus_z = [0.0, 0.0, -1.0];
-    for (inside, entity, target, along, across_it) in [
-        (false, names_entity(62, None), z_axis(), X, Z),
-        (true, names_entity(12, None), z_axis(), X, Z),
-        (false, WORK_AXIS, work_axis_target(), X, Z),
-        (true, WORK_AXIS, work_axis_target(), X, Z),
-        (false, CURVE, sketch_entity(), minus_z, X),
-        (true, CURVE, sketch_entity(), Z, X),
+    for (inside, entity, target) in [
+        (false, names_entity(62, None), z_axis()),
+        (true, names_entity(12, None), z_axis()),
+        (false, WORK_AXIS, work_axis_target()),
+        (true, WORK_AXIS, work_axis_target()),
+        (false, CURVE, sketch_entity()),
+        (true, CURVE, sketch_entity()),
     ] {
         let context = if inside { &from_part } else { &in_part };
-        // From the part, the axes of the root turn the other way.
-        let stated = across(pattern(16, along, entity), inside, turned(), &["part"]);
-        let pick = first_pick(&stated);
-        assert_eq!(pick.target, target, "{inside}");
-        assert_eq!(pick.context.as_ref(), Some(context), "{inside}");
-        assert!(!stated.noted(DISAGREES), "{inside} {target:?}");
-
-        let stated = across(pattern(16, across_it, entity), inside, turned(), &["part"]);
+        // The turn takes X and Z into each other. The entity runs along one of
+        // them in the frame of its component and along the other where the part
+        // now stands.
+        for along in [X, Z] {
+            let stated = across(pattern(16, along, entity), inside, turned(), &["part"]);
+            let pick = first_pick(&stated);
+            assert_eq!(pick.target, target, "{inside}");
+            assert_eq!(pick.context.as_ref(), Some(context), "{inside}");
+            assert!(!stated.noted(DISAGREES), "{inside} {target:?}");
+        }
+        let stated = across(pattern(16, Y, entity), inside, turned(), &["part"]);
         assert!(is_native(&first_pick(&stated)));
         assert!(stated.noted(DISAGREES));
     }
 
     let twice = across(
-        pattern(16, Y, WORK_AXIS),
+        pattern(16, Z, WORK_AXIS),
         false,
         turned(),
         &["part", "second"],
@@ -380,7 +382,8 @@ fn a_circular_axis_states_the_component_that_holds_it() {
     ]);
     for (entity, target, place, reversed) in [
         (names_entity(62, None), z_axis(), None, Some(false)),
-        (names_entity(62, None), z_axis(), upside_down, Some(true)),
+        (names_entity(62, None), z_axis(), upside_down, None),
+        (names_entity(62, None), z_axis(), turned(), Some(false)),
         (WORK_AXIS, work_axis_target(), at_the_axis, Some(false)),
         (WORK_AXIS, work_axis_target(), None, None),
     ] {
@@ -394,7 +397,6 @@ fn a_circular_axis_states_the_component_that_holds_it() {
         assert_eq!(sense, reversed, "{target:?}");
         assert_eq!(stated.noted(ASSUMED), reversed.is_none(), "{target:?}");
     }
-    // A line that is not placed is compared in the frame of its own component.
     let scope = circular(WORK_AXIS, 1.0);
     let (pick, sense) = axis_pick(&across(scope, false, None, &["part", "second"]));
     assert_eq!(pick.target, work_axis_target());

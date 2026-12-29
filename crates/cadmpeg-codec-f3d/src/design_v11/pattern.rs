@@ -409,7 +409,8 @@ fn named_direction(
         source.feature,
     )?;
     let along = named.straight != Some(false)
-        && named.line.as_ref().is_none_or(|line| {
+        && (named.lines().next().is_none()
+            || named.lines().any(|line| {
             direction.is_some_and(|direction| {
                 crate::design::face_resolve::parallel_vectors(
                     direction.into(),
@@ -418,7 +419,7 @@ fn named_direction(
                 )
                 .is_some()
             })
-        });
+        }));
     if !along {
         source.assume(
             F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,

@@ -2286,9 +2286,12 @@ impl<'a> Read<'a> {
         }
         if let Some((OriginEntity::Axis(axis), home)) = self.origin_home(scope, identity) {
             return Some(NamedAxis {
-                line: self.moved_line(origin_line(axis), home, component),
+                placed_line: self.moved_line(origin_line(axis), home, component),
                 context: Some(self.component_context(home, component)?),
-                ..NamedAxis::new(principal(OriginEntity::Axis(axis)), None)
+                ..NamedAxis::new(
+                    principal(OriginEntity::Axis(axis)),
+                    Some(origin_line(axis)),
+                )
             });
         }
         let axis = self.work_axis_for_identity(scope, identity)?;
@@ -2339,11 +2342,10 @@ impl<'a> Read<'a> {
         };
         NamedAxis {
             context: Some(context),
-            line: axis
+            placed_line: axis
                 .line
                 .clone()
                 .and_then(|line| self.moved_line(line, home, component)),
-            unplaced_line: axis.line,
             ..axis
         }
     }
@@ -3749,11 +3751,11 @@ pub(super) struct NamedAxis {
     context: Option<PickContext>,
     /// The feature that makes the entity.
     feature: Option<FeatureId>,
-    /// The line of the entity in the frame of the component of the pattern.
-    pub(super) line: Option<AxisValue>,
-    /// The line of a work axis or a sketch curve of another component, in the
-    /// frame of that component.
-    pub(super) unplaced_line: Option<AxisValue>,
+    /// The line of the entity in the frame of the component that holds it.
+    line: Option<AxisValue>,
+    /// The line of an entity of another component where that component now
+    /// stands, in the frame of the component of the pattern.
+    placed_line: Option<AxisValue>,
     /// Whether a sketch curve is a line, where the curve reads.
     pub(super) straight: Option<bool>,
 }
@@ -3765,9 +3767,15 @@ impl NamedAxis {
             context: None,
             feature: None,
             line,
-            unplaced_line: None,
+            placed_line: None,
             straight: None,
         }
+    }
+
+    /// The lines that the entity can have had in the frame of the pattern when
+    /// the pattern was made: a component can move after that.
+    pub(super) fn lines(&self) -> impl Iterator<Item = &AxisValue> {
+        self.placed_line.iter().chain(&self.line)
     }
 
     /// Whether the entity is an axis of the origin of the pattern's component.

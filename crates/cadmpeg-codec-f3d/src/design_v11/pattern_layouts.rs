@@ -563,14 +563,22 @@ fn axis_input(
     source: &mut Source<'_>,
 ) -> ConstructionInput {
     let record = stored.selection_record_index;
+    let linear = source.read.tolerances.linear.get();
+    let agree = |own: &AxisValue, line: &AxisValue| {
+        same_axis_line_within(
+            (own.origin.get(), own.direction),
+            (line.origin.get(), line.direction),
+            linear,
+        )
+    };
     let named = stored.axis_entity.as_ref().and_then(|entity| {
         source
             .read
             .axis_entity(source.scope, entity, source.component)
     });
     let (pick, own, by_identity) = match named {
-        Some(mut named) => {
-            let own = named.line.take().or_else(|| named.unplaced_line.take());
+        Some(named) => {
+            let own = named.lines().cloned().collect();
             let by_identity = !named.is_own_origin();
             (named.pick(record), own, by_identity)
         }
@@ -585,19 +593,20 @@ fn axis_input(
                     direction: axis.direction,
                 })
                 .or_else(|| face_axis(pick.witness.as_ref()?.surface.as_ref()?));
-            (pick, own, false)
+            (pick, Vec::from_iter(own), false)
         }
     };
-    let linear = source.read.tolerances.linear.get();
-    let along = |axis: &AxisValue| (axis.origin.get(), axis.direction);
-    let lines = own
-        .as_ref()
-        .zip(line)
-        .map(|(own, line)| (along(own), along(line)));
-    let agrees = lines.map(|(own, line)| same_axis_line_within(own, line, linear));
-    let reversed = lines
-        .filter(|_| agrees == Some(true) && relation.is_some())
-        .map(|(own, line)| own.1.as_raw().dot(*line.1.as_raw()) < 0.0);
+    let agrees = line
+        .filter(|_| !own.is_empty())
+        .map(|line| own.iter().any(|own| agree(own, line)));
+    let reversed = line.filter(|_| relation.is_some()).and_then(|line| {
+        let mut senses = own
+            .iter()
+            .filter(|own| agree(own, line))
+            .map(|own| own.direction.as_raw().dot(*line.direction.as_raw()) < 0.0);
+        let first = senses.next()?;
+        senses.all(|other| other == first).then_some(first)
+    });
     let picks = if agrees == Some(false) && !by_identity {
         Vec::new()
     } else {
