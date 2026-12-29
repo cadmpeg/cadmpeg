@@ -114,7 +114,7 @@ fn tilted_great_circle_on_sphere_is_not_a_straight_pcurve() {
 
     let radius = 100.0_f64;
     let tilt = std::f64::consts::FRAC_PI_4;
-    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+    let sphere = SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(
         SphereSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),

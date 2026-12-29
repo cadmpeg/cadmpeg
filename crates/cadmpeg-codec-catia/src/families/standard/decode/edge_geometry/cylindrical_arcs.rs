@@ -2672,16 +2672,19 @@ mod tests {
             tag: u32::try_from(pos + 1).expect("small tag"),
             faces,
             geometry: StandardCurveGeometry::Circle {
-                center: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite"),
+                center: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    .expect("finite"),
                 radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive"),
             },
         };
         let supports = [make_support(0, [0, 1]), make_support(1, [0, 2])];
         let neg_box = StandardFaceBounds {
-            aabb_center: [0.0, -1.0, 0.0].map(|v| FiniteReal::new(v).expect("finite")),
+            aabb_center: [0.0, -1.0, 0.0]
+                .map(|v| cadmpeg_ir::scalar::FiniteReal::new(v).expect("finite")),
             aabb_half_extents: [1.0, 0.5, 1.0]
                 .map(|v| cadmpeg_ir::scalar::NonNegativeLength::new(v).expect("nonneg")),
-            sphere_center: [0.0, 0.0, 0.0].map(|v| FiniteReal::new(v).expect("finite")),
+            sphere_center: [0.0, 0.0, 0.0]
+                .map(|v| cadmpeg_ir::scalar::FiniteReal::new(v).expect("finite")),
             sphere_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.0).expect("nonneg"),
         };
         let face_bounds = [None, None, Some(neg_box)];

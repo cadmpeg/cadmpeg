@@ -275,28 +275,28 @@ fn implicit_interior_knots_follow_the_degree_in_both_widths() {
             usize::try_from(poles).unwrap()
         );
     }
+}
 
-    #[test]
-    fn degree_four_compact_spline_with_implied_multiplicities_reads() {
-        let mut payload = vec![0x01, 0x04, 0x0c, 0x01, 0x03];
-        for knot in [0.0_f64, 1.0, 2.0] {
-            payload.extend(knot.to_le_bytes());
-        }
-        payload.push(0x00);
-        // degree 4, 3 knots (1 interior with implied multiplicity 2, ends 5+5): 12 - 5 = 7 poles
-        for i in 0..7 {
-            for c in [f64::from(i), 0.0_f64, 0.0] {
-                payload.extend(c.to_le_bytes());
-            }
-        }
-        payload.extend([0x01, 0x02]);
-        for scalar in [0.0_f64, 2.0, 1.0, 0.0] {
-            payload.extend(scalar.to_le_bytes());
-        }
-        payload.extend([0x00, 0x07]);
-        assert!(
-            space_spline(&payload).is_some(),
-            "inferred degree-4 class-16 spline must decode"
-        );
+#[test]
+fn degree_four_compact_spline_with_implied_multiplicities_reads() {
+    let mut payload = vec![0x01, 0x04, 0x0c, 0x01, 0x03];
+    for knot in [0.0_f64, 1.0, 2.0] {
+        payload.extend(knot.to_le_bytes());
     }
+    payload.push(0x00);
+    // degree 4, 3 knots (1 interior with implied multiplicity 2, ends 5+5): 12 - 5 = 7 poles
+    for i in 0..7 {
+        for c in [f64::from(i), 0.0_f64, 0.0] {
+            payload.extend(c.to_le_bytes());
+        }
+    }
+    payload.extend([0x01, 0x02]);
+    for scalar in [0.0_f64, 2.0, 1.0, 0.0] {
+        payload.extend(scalar.to_le_bytes());
+    }
+    payload.extend([0x00, 0x07]);
+    assert!(
+        space_spline(&payload).is_some(),
+        "inferred degree-4 class-16 spline must decode"
+    );
 }
