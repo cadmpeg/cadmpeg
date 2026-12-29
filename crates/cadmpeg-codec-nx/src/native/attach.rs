@@ -1713,7 +1713,7 @@ fn attach_feature_operations(
             .map(|frame| frame.operation_record.as_str()),
     );
     let offset_columns = crate::native::segments::offset_store_columns(data_blocks);
-    for label in chronological_labels {
+    for label in chronological_labels.iter().copied() {
         let source_id = feature_ids_by_operation
             .get(label.id.as_str())
             .filter(|_| projects_neutral_feature(&label.value))
@@ -2475,7 +2475,7 @@ fn attach_feature_operations(
     }
     if !hole_packages.internal_operations.is_empty() {
         let mut internal_member_sets = Vec::new();
-        for label in chronological_labels {
+        for label in chronological_labels.iter().copied() {
             if !hole_packages.internal_operations.contains(&label.id) {
                 continue;
             }
@@ -2553,9 +2553,27 @@ fn report_unclaimed_internal_hole_members(
     let mut claimed_edges = BTreeSet::new();
     let mut claimed_vertices = BTreeSet::new();
     for result in results {
-        claimed_faces.extend(result.members.faces.iter().map(NonBlankString::as_str));
-        claimed_edges.extend(result.members.edges.iter().map(NonBlankString::as_str));
-        claimed_vertices.extend(result.members.vertices.iter().map(NonBlankString::as_str));
+        claimed_faces.extend(
+            result
+                .members
+                .faces
+                .iter()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+        );
+        claimed_edges.extend(
+            result
+                .members
+                .edges
+                .iter()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+        );
+        claimed_vertices.extend(
+            result
+                .members
+                .vertices
+                .iter()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+        );
     }
     for (operation_id, members) in internal_members {
         let dropped_faces = members

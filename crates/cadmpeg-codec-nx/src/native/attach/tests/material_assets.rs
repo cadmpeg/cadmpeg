@@ -238,11 +238,17 @@ fn material_texture_mismatch_reports_loss_retains_bytes_and_continues() {
         1,
         "valid texture after mismatch must still attach"
     );
-    assert_eq!(ir.model.assets[0].name.as_deref(), Some("Second"));
+    assert_eq!(
+        ir.model.assets[0]
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("Second")
+    );
     assert!(
         unknowns.iter().any(|unknown| {
             unknown
-                .id
+                .id()
                 .as_str()
                 .starts_with("nx:container:mismatched-material-texture#")
         }),

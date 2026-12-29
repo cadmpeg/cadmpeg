@@ -357,26 +357,26 @@ fn simple_hole_construction_groups_follow_chain_order_over_offset() {
     let reference = |operation: &str| FeatureSimpleHoleRepeatedScalarLaneBlockReferences {
         id: format!("reference-{operation}"),
         operation_label: operation.into(),
-        first: SimpleHoleReferencePair {
+        first: super::SimpleHoleReferencePair {
             references: [
-                SimpleHoleBlockReference {
+                super::SimpleHoleBlockReference {
                     data_block: "block-1".into(),
                     source_offset: 3,
                 },
-                SimpleHoleBlockReference {
+                super::SimpleHoleBlockReference {
                     data_block: "block-2".into(),
                     source_offset: 4,
                 },
             ],
             wrapped: false,
         },
-        second: SimpleHoleReferencePair {
+        second: super::SimpleHoleReferencePair {
             references: [
-                SimpleHoleBlockReference {
+                super::SimpleHoleBlockReference {
                     data_block: "block-3".into(),
                     source_offset: 5,
                 },
-                SimpleHoleBlockReference {
+                super::SimpleHoleBlockReference {
                     data_block: "block-4".into(),
                     source_offset: 6,
                 },
