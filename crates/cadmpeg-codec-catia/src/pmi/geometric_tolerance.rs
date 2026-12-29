@@ -512,7 +512,7 @@ impl<'a> Graph<'a, '_> {
                 0xe8 => (0.0, Exactness::Derived),
                 _ => return None,
             };
-            if !matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9b | 0xdb]) {
+            if !matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9a | 0x9b | 0xdb]) {
                 return None;
             }
             let magnitude = PmiMagnitude::new(PmiValue::new(value, PmiQuantity::Length)?)?;
@@ -556,7 +556,7 @@ impl<'a> Graph<'a, '_> {
             }
             _ => return None,
         }
-        matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9b | 0xdb]).then_some(())
+        matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9a | 0x9b | 0xdb]).then_some(())
     }
 
     fn parameter_key(&self, id: u32, expected: Option<u32>) -> Option<()> {
@@ -631,8 +631,9 @@ impl<'a> Graph<'a, '_> {
             return None;
         }
         let label = entry(self.catalog, read_catalog_entry(&mut suffix)?)?;
-        (!label.trim().is_empty() && matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9b | 0xdb]))
-            .then_some(label)
+        (!label.trim().is_empty()
+            && matches!(suffix.unread(), [0x81, 0x92 | 0x93 | 0x9a | 0x9b | 0xdb]))
+        .then_some(label)
     }
 }
 

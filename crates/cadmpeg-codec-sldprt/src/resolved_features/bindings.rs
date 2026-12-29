@@ -317,9 +317,91 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
         .filter(|lane| is_supplemental_config_lane(lane))
     {
         bind_detached_legacy_sketch_objects(ctx, histories, &represented, lane)?;
-        notes.extend(finalize_lane_bindings(histories, lane, linear)?);
+        notes.extend(rebind_lane(histories, lane, linear)?);
     }
     Ok(notes)
+}
+
+/// Give the records of each sketch object of a `Config-N` lane of `configs` to the feature whose
+/// profile, in the lane of `lanes` of the same configuration, names the object. The order of the
+/// source identifiers pairs the objects with the features first, and copies of a sketch can stand
+/// in another order.
+pub(crate) fn bind_shared_sketch_objects(
+    histories: &[crate::records::FeatureHistory],
+    configs: &mut [FeatureInputLane],
+    lanes: &[FeatureInputLane],
+    exact: &super::profiles::ExactProfiles,
+    linear: PositiveLength,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for config in configs {
+        let mut beside = lanes.iter();
+        let beside = beside.find(|lane| lane.configuration == config.configuration);
+        let Some(lane) = beside else {
+            continue;
+        };
+        let owners = exact.shared_sketch_owners(&lane.id, &config.id);
+        if exchange_owners(histories, config, &owners) {
+            rebind_lane(histories, config, linear)?;
+        }
+    }
+    Ok(())
+}
+
+/// Bind the records of `lane` again after their features changed. The records start from those
+/// that the payload holds, because the first binding classified some of them by their features.
+pub(crate) fn rebind_lane(
+    histories: &[crate::records::FeatureHistory],
+    lane: &mut FeatureInputLane,
+    linear: PositiveLength,
+) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
+    let mut entities = super::markers::admit_sketch_input_entities(&lane.native_payload, &lane.id)?;
+    if entities.len() == lane.sketch_entities.len() {
+        for (entity, held) in entities.iter_mut().zip(&lane.sketch_entities) {
+            entity.feature_ref.clone_from(&held.feature_ref);
+        }
+        lane.sketch_entities = entities;
+    }
+    finalize_lane_bindings(histories, lane, linear)
+}
+
+/// Whether the records of `lane` changed their features. `owners` holds a record of each object
+/// and the name of its feature.
+fn exchange_owners(
+    histories: &[crate::records::FeatureHistory],
+    lane: &mut FeatureInputLane,
+    owners: &[(usize, &str)],
+) -> bool {
+    let features = || histories.iter().flat_map(|history| &history.features);
+    let mut named = HashMap::new();
+    for &(record, name) in owners {
+        let mut markers = lane.sketch_entities.iter();
+        let marker = markers.find(|marker| marker.offset() == u64_from_index(record));
+        let held = marker.and_then(|marker| marker.feature_ref.clone());
+        let mut same = features().filter(|feature| feature.name == name);
+        let (Some(held), Some(feature), None) = (held, same.next(), same.next()) else {
+            continue;
+        };
+        if named.insert(held, feature.id.clone()).is_some() {
+            return false;
+        }
+    }
+    named.retain(|held, stated| held != stated);
+    let stated = named.values().collect::<HashSet<_>>();
+    if named.is_empty() || stated != named.keys().collect() {
+        return false;
+    }
+    let entities = lane.sketch_entities.iter_mut();
+    let entities = entities.map(|entity| &mut entity.feature_ref);
+    let references = lane.references.iter_mut();
+    let references = references.map(|reference| &mut reference.feature_ref);
+    let scalars = lane.scalars.iter_mut();
+    let scalars = scalars.map(|scalar| &mut scalar.feature_ref);
+    for owner in entities.chain(references).chain(scalars) {
+        if let Some(stated) = owner.as_ref().and_then(|held| named.get(held)) {
+            *owner = Some(stated.clone());
+        }
+    }
+    true
 }
 
 fn repeats_a_sketch(

@@ -15,7 +15,10 @@ use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{parse_userdata, require_long, require_short_zero, UserdataDescriptor};
 use crate::container::{NativeInstall, Scan};
 use crate::records::{OpaqueRecord, Record};
-use crate::settings::{scaled_coordinate, utf16_retained, MillimeterScale, UnitBinding};
+use crate::settings::{
+    scaled_coordinate, utf16_retained, EarthAnchor, IoSettings, MeshParameters, MillimeterScale,
+    PluginDeveloper, PluginSdk, UnitBinding, UnitSystem, UnitsAndTolerances,
+};
 use crate::wire::{flag_i32, Uuid};
 
 const SETTINGS_TABLE: u32 = 0x1000_0015;
@@ -80,6 +83,148 @@ struct DocumentSettingsRecord {
     current_wire_density: Option<i64>,
     current_font_index: Option<i64>,
     current_dimension_style_index: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+struct MeshParametersRecord {
+    id: String,
+    source_offset: u64,
+    #[serde(flatten)]
+    parameters: MeshParameters,
+}
+
+#[derive(Debug, Serialize)]
+struct PluginReferenceRecord {
+    id: String,
+    source_offset: u64,
+    version: (i32, i32),
+    uuid: String,
+    plugin_type: i32,
+    name: String,
+    plugin_version: String,
+    filename: String,
+    developer: Option<PluginDeveloper>,
+    sdk: Option<PluginSdk>,
+}
+
+#[derive(Debug, Serialize)]
+struct PageUnitsRecord {
+    unit_value: i32,
+    unit_system: String,
+    custom_unit_name: Option<String>,
+    custom_meters_per_unit: Option<f64>,
+    millimeters_per_unit: Option<f64>,
+    absolute_tolerance: Option<f64>,
+    absolute_tolerance_millimeters: Option<f64>,
+    angular_tolerance: Option<f64>,
+    relative_tolerance: Option<f64>,
+    distance_display_mode: Option<i32>,
+    distance_display_precision: Option<i32>,
+}
+
+impl From<&UnitsAndTolerances> for PageUnitsRecord {
+    fn from(units: &UnitsAndTolerances) -> Self {
+        let (unit_system, custom_unit_name, custom_meters_per_unit) = match &units.unit {
+            UnitSystem::None => ("none".to_owned(), None, None),
+            UnitSystem::Unset => ("unset".to_owned(), None, None),
+            UnitSystem::Standard(value) => (format!("standard:{}", value.value()), None, None),
+            UnitSystem::Custom(custom) => (
+                format!("custom:{}", custom.name()),
+                Some(custom.name().to_owned()),
+                Some(custom.meters_per_unit().get()),
+            ),
+        };
+        Self {
+            unit_value: units.unit.value(),
+            unit_system,
+            custom_unit_name,
+            custom_meters_per_unit,
+            millimeters_per_unit: units.millimeters_per_unit(),
+            absolute_tolerance: units
+                .absolute_tolerance
+                .map(cadmpeg_ir::scalar::PositiveReal::get),
+            absolute_tolerance_millimeters: units
+                .absolute_tolerance_millimeters()
+                .map(cadmpeg_ir::scalar::PositiveLength::get),
+            angular_tolerance: units
+                .angular_tolerance
+                .map(cadmpeg_ir::scalar::PositiveAngle::get),
+            relative_tolerance: units
+                .relative_tolerance
+                .map(cadmpeg_ir::scalar::PositiveReal::get),
+            distance_display_mode: units.distance_display.map(|display| display.mode),
+            distance_display_precision: units.distance_display.map(|display| display.precision),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct EarthAnchorRecord {
+    version: (i32, i32),
+    latitude: f64,
+    longitude: f64,
+    elevation: f64,
+    model_point: [f64; 3],
+    model_north: [f64; 3],
+    model_east: [f64; 3],
+    legacy_elevation_reference: Option<i32>,
+    anchor_uuid: Option<String>,
+    name: Option<String>,
+    description: Option<String>,
+    url: Option<String>,
+    url_tag: Option<String>,
+    earth_coordinate_system: Option<i32>,
+}
+
+impl From<&EarthAnchor> for EarthAnchorRecord {
+    fn from(anchor: &EarthAnchor) -> Self {
+        Self {
+            version: anchor.version,
+            latitude: anchor.latitude,
+            longitude: anchor.longitude,
+            elevation: anchor.elevation,
+            model_point: anchor.model_point,
+            model_north: anchor.model_north,
+            model_east: anchor.model_east,
+            legacy_elevation_reference: anchor.legacy_elevation_reference,
+            anchor_uuid: anchor.anchor_uuid.map(|id| format!("{id}")),
+            name: anchor.name.clone(),
+            description: anchor.description.clone(),
+            url: anchor.url.clone(),
+            url_tag: anchor.url_tag.clone(),
+            earth_coordinate_system: anchor.earth_coordinate_system,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct SettingsCurrentUuidsRecord {
+    layer: Option<String>,
+    render_material: Option<String>,
+    line_pattern: Option<String>,
+    text_style: Option<String>,
+    dimension_style: Option<String>,
+    hatch_pattern: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct SettingsAttributesRecord {
+    id: String,
+    source_offset: u64,
+    version: (u8, u8),
+    linetype_display_scale: FiniteReal,
+    current_plot_color: NativeBytes<[u8; 4]>,
+    current_plot_color_source: i32,
+    current_linetype_index: i32,
+    current_linetype_source: i32,
+    page_units: Option<PageUnitsRecord>,
+    active_view_uuid: Option<String>,
+    model_basepoint: Option<[f64; 3]>,
+    earth_anchor: Option<EarthAnchorRecord>,
+    save_texture_bitmaps: Option<bool>,
+    io_settings: Option<IoSettings>,
+    custom_render_mesh: Option<MeshParameters>,
+    current_uuids: Option<SettingsCurrentUuidsRecord>,
 }
 
 #[derive(Debug, Serialize)]
@@ -759,6 +904,70 @@ pub(crate) fn install(
             }
         }
     }
+    let render_mesh_settings: Vec<MeshParametersRecord> = settings
+        .render_mesh
+        .iter()
+        .map(|(source, parameters)| MeshParametersRecord {
+            id: "rhino:document:render_mesh_settings#current".to_owned(),
+            source_offset: cadmpeg_core::decode::u64_from_index(source.range.start),
+            parameters: parameters.clone(),
+        })
+        .collect();
+    let analysis_mesh_settings: Vec<MeshParametersRecord> = settings
+        .analysis_mesh
+        .iter()
+        .map(|(source, parameters)| MeshParametersRecord {
+            id: "rhino:document:analysis_mesh_settings#current".to_owned(),
+            source_offset: cadmpeg_core::decode::u64_from_index(source.range.start),
+            parameters: parameters.clone(),
+        })
+        .collect();
+    let plugin_references: Vec<PluginReferenceRecord> = settings
+        .plugins
+        .iter()
+        .enumerate()
+        .map(|(index, plugin)| PluginReferenceRecord {
+            id: numbered_id("rhino:document:plugin_reference#", index),
+            source_offset: cadmpeg_core::decode::u64_from_index(plugin.source.range.start),
+            version: plugin.version,
+            uuid: format!("{}", plugin.uuid),
+            plugin_type: plugin.plugin_type,
+            name: plugin.name.clone(),
+            plugin_version: plugin.plugin_version.clone(),
+            filename: plugin.filename.clone(),
+            developer: plugin.developer.clone(),
+            sdk: plugin.sdk,
+        })
+        .collect();
+    let settings_attributes: Vec<SettingsAttributesRecord> = settings
+        .attributes
+        .iter()
+        .map(|attrs| SettingsAttributesRecord {
+            id: "rhino:document:settings_attributes#current".to_owned(),
+            source_offset: cadmpeg_core::decode::u64_from_index(attrs.source.range.start),
+            version: attrs.version,
+            linetype_display_scale: attrs.linetype_display_scale,
+            current_plot_color: attrs.current_plot_color.into(),
+            current_plot_color_source: attrs.current_plot_color_source,
+            current_linetype_index: attrs.current_linetype_index,
+            current_linetype_source: attrs.current_linetype_source,
+            page_units: attrs.page_units.as_ref().map(PageUnitsRecord::from),
+            active_view_uuid: attrs.active_view_uuid.map(|id| format!("{id}")),
+            model_basepoint: attrs.model_basepoint,
+            earth_anchor: attrs.earth_anchor.as_ref().map(EarthAnchorRecord::from),
+            save_texture_bitmaps: attrs.save_texture_bitmaps,
+            io_settings: attrs.io_settings,
+            custom_render_mesh: attrs.custom_render_mesh.clone(),
+            current_uuids: attrs.current_uuids.map(|uuids| SettingsCurrentUuidsRecord {
+                layer: uuids.layer.map(|id| format!("{id}")),
+                render_material: uuids.render_material.map(|id| format!("{id}")),
+                line_pattern: uuids.line_pattern.map(|id| format!("{id}")),
+                text_style: uuids.text_style.map(|id| format!("{id}")),
+                dimension_style: uuids.dimension_style.map(|id| format!("{id}")),
+                hatch_pattern: uuids.hatch_pattern.map(|id| format!("{id}")),
+            }),
+        })
+        .collect();
     let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, "revisions", &revisions)?;
     namespace.set_arena(ctx, "document_notes", &notes)?;
@@ -769,6 +978,18 @@ pub(crate) fn install(
     namespace.set_arena(ctx, "annotation_settings", &annotations)?;
     namespace.set_arena(ctx, "grid_defaults", &grids)?;
     namespace.set_arena(ctx, "render_settings", &renders)?;
+    if !render_mesh_settings.is_empty() {
+        namespace.set_arena(ctx, "render_mesh_settings", &render_mesh_settings)?;
+    }
+    if !analysis_mesh_settings.is_empty() {
+        namespace.set_arena(ctx, "analysis_mesh_settings", &analysis_mesh_settings)?;
+    }
+    if !plugin_references.is_empty() {
+        namespace.set_arena(ctx, "plugin_references", &plugin_references)?;
+    }
+    if !settings_attributes.is_empty() {
+        namespace.set_arena(ctx, "settings_attributes", &settings_attributes)?;
+    }
     Ok(NativeInstall {
         losses,
         opaque_records,
