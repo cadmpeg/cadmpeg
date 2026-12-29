@@ -1357,13 +1357,10 @@ pub(in crate::native) fn feature_block_construction_payloads(
         ("block-construction", "block-construction-payload"),
         |c| &c.id,
         |c| {
-            Some(
-                c.members
-                    .iter()
-                    .map(|member| member.data_block.clone())
-                    .chain(std::iter::once(c.terminal_data_block.clone()))
-                    .collect::<Vec<_>>(),
-            )
+            Some(FeatureConstructionMember::owned_block_ids(
+                &c.members,
+                &c.terminal_data_block,
+            ))
         },
         |c, id, content| FeatureConstructionPayload {
             id,

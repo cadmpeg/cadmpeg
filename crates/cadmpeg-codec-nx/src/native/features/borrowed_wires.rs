@@ -407,19 +407,31 @@ impl Serialize for FeaturePayloadScalar {
     }
 }
 
+fn serialize_construction_members<M: SerializeMap>(
+    wire: &mut M,
+    members: &[super::FeatureConstructionMember],
+    terminal_reference: &str,
+    terminal_data_block: &str,
+) -> Result<(), M::Error> {
+    serialize_column(wire, "member_references", members, |m| m.reference.as_str())?;
+    serialize_column(wire, "member_data_blocks", members, |m| {
+        m.data_block.as_str()
+    })?;
+    wire.serialize_entry("terminal_reference", terminal_reference)?;
+    wire.serialize_entry("terminal_data_block", terminal_data_block)
+}
+
 impl Serialize for FeatureSketchConstructionInputs {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
         serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("sketch_record", &self.sketch_record)?;
-        serialize_column(&mut wire, "member_references", &self.members, |m| {
-            m.reference.as_str()
-        })?;
-        serialize_column(&mut wire, "member_data_blocks", &self.members, |m| {
-            m.data_block.as_str()
-        })?;
-        wire.serialize_entry("terminal_reference", &self.terminal_reference)?;
-        wire.serialize_entry("terminal_data_block", &self.terminal_data_block)?;
+        serialize_construction_members(
+            &mut wire,
+            &self.members,
+            &self.terminal_reference,
+            &self.terminal_data_block,
+        )?;
         wire.end()
     }
 }
@@ -588,14 +600,12 @@ impl Serialize for FeatureBlockConstruction {
         let mut wire = serializer.serialize_map(None)?;
         serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("control", &self.control)?;
-        serialize_column(&mut wire, "member_references", &self.members, |m| {
-            m.reference.as_str()
-        })?;
-        serialize_column(&mut wire, "member_data_blocks", &self.members, |m| {
-            m.data_block.as_str()
-        })?;
-        wire.serialize_entry("terminal_reference", &self.terminal_reference)?;
-        wire.serialize_entry("terminal_data_block", &self.terminal_data_block)?;
+        serialize_construction_members(
+            &mut wire,
+            &self.members,
+            &self.terminal_reference,
+            &self.terminal_data_block,
+        )?;
         wire.end()
     }
 }

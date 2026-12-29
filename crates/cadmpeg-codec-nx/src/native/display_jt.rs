@@ -1132,7 +1132,7 @@ impl DisplayJtCompressedElement {
 }
 
 /// Complete element sequence and post-marker tail of one compressed JT segment.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "DisplayJtCompressedElementSequenceWire")]
 pub(super) struct DisplayJtCompressedElementSequence {
     /// Globally unique sequence identity.
@@ -1160,34 +1160,6 @@ impl DisplayJtCompressedElementSequence {
 
     fn framed_byte_len(&self) -> u32 {
         self.framed_byte_len
-    }
-}
-
-#[derive(Serialize)]
-struct DisplayJtCompressedElementSequenceRef<'a> {
-    id: &'a str,
-    segment: &'a str,
-    segment_type: u32,
-    elements: &'a [String],
-    framed_byte_len: u32,
-    tail: NativeBytes<&'a [u8]>,
-    tail_sha256: &'a Sha256Digest,
-    source_offset: u64,
-}
-
-impl Serialize for DisplayJtCompressedElementSequence {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DisplayJtCompressedElementSequenceRef {
-            id: &self.id,
-            segment: &self.segment,
-            segment_type: self.segment_type,
-            elements: &self.elements,
-            framed_byte_len: self.framed_byte_len,
-            tail: (&self.tail).into(),
-            tail_sha256: &self.tail_sha256,
-            source_offset: self.source_offset,
-        }
-        .serialize(serializer)
     }
 }
 

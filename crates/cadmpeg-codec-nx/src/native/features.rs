@@ -1918,6 +1918,14 @@ impl FeatureConstructionMember {
             .unzip()
     }
 
+    fn owned_block_ids(members: &[Self], terminal: &str) -> Vec<String> {
+        members
+            .iter()
+            .map(|member| member.data_block.clone())
+            .chain(std::iter::once(terminal.to_owned()))
+            .collect()
+    }
+
     fn zip_wire(references: Vec<String>, data_blocks: Vec<String>) -> Result<Vec<Self>, String> {
         if references.len() != data_blocks.len() {
             return Err(
@@ -6693,13 +6701,10 @@ pub(super) fn feature_sketch_construction_payloads(
         ("sketch-construction-inputs", "sketch-construction-payload"),
         |c| &c.id,
         |c| {
-            Some(
-                c.members
-                    .iter()
-                    .map(|member| member.data_block.clone())
-                    .chain(std::iter::once(c.terminal_data_block.clone()))
-                    .collect::<Vec<_>>(),
-            )
+            Some(FeatureConstructionMember::owned_block_ids(
+                &c.members,
+                &c.terminal_data_block,
+            ))
         },
         |c, id, content| FeatureConstructionPayload {
             id,
