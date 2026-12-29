@@ -23768,3 +23768,95 @@ offset = 5
 type = "u32"
 source = "spec"
 anchor = "which ends with the u32 identifier"
+
+[[record]]
+name = "face_move_lead"
+kind = "byte"
+section = "2.3"
+anchor = "a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces"
+size = 16
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/face_moves.rs"
+note = "The words of a face move before its first face."
+
+[[record.field]]
+name = "motion"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces"
+
+[[record.field]]
+name = "zero"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces"
+value = 0
+
+[[record.field]]
+name = "reversed"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces"
+
+[[record.field]]
+name = "one"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces"
+value = 1
+
+[[record.field]]
+name = "face_count"
+offset = 14
+type = "u16"
+source = "spec"
+anchor = "a little-endian u32 motion word, u16 `0`, a little-endian u32 reversal flag, u32 `1`, a u16 count and that many faces"
+
+[[record]]
+name = "face_move_frame_tail"
+kind = "byte"
+section = "2.3"
+anchor = "`03 02` and twelve zero bytes stand 186 bytes after the start of the rotation"
+size = 200
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/face_moves.rs"
+note = "The frame of a face move from its rotation to the bytes that close it."
+
+[[record.field]]
+name = "rotation"
+offset = 0
+type = "f64[9]"
+source = "spec"
+anchor = "a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres"
+
+[[record.field]]
+name = "zero"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres"
+value = 0
+
+[[record.field]]
+name = "translation"
+offset = 76
+type = "f64[3]"
+source = "spec"
+anchor = "a rotation (nine f64) and, after u32 `0`, a translation (three f64), all in metres"
+
+[[record.field]]
+name = "end"
+offset = 186
+type = "bytes[14]"
+source = "spec"
+anchor = "`03 02` and twelve zero bytes stand 186 bytes after the start of the rotation"
+value = [0x03, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+
+[[record.gap]]
+offset = 100
+size = 86
+note = "Undecoded bytes between the translation and the closing bytes."

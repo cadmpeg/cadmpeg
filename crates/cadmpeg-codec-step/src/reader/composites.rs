@@ -11,7 +11,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::product::{
     LAMINATE_TABLE_TYPES, PRODUCT_DEFINITION_FORMATION_TYPES, PRODUCT_DEFINITION_TYPES,
 };
-use super::{for_each_reference, representation, string_text, RecordExt, ValueExt};
+use super::{representation, string_text, RecordExt, ValueExt};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, PartialRecord, RawRecord};
 
@@ -466,7 +466,7 @@ fn references(
         .iter()
         .flat_map(|partial| &partial.parameters)
     {
-        for_each_reference(value, ctx, "step_composite_reference_walk", &mut visit)?;
+        super::reference::each_entity(value, ctx, "step_composite_reference_walk", &mut visit)?;
     }
     Ok(())
 }
