@@ -174,6 +174,8 @@ fn tolerance(value: f64) -> Option<PositiveLength> {
     PositiveLength::new(value)
 }
 
+type UseKey = (usize, usize, usize);
+
 pub(super) fn emit(
     ctx: &DecodeContext<'_>,
     brep: &Brep,
@@ -225,7 +227,6 @@ pub(super) fn emit(
     }
     sink.tally.add(SolidcraftLossCode::FaceShared, shared);
 
-    type UseKey = (usize, usize, usize);
     let mut stated_rings: Vec<(EdgeId, Vec<UseKey>)> = Vec::new();
     for (edge, record) in brep.edges.iter().enumerate() {
         let mut uses: Vec<UseKey> = Vec::with_capacity(record.uses.len());
