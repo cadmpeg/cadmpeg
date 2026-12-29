@@ -63,11 +63,11 @@ pub(super) fn serialize_feature_header<M: SerializeMap>(
     wire.serialize_entry("operation_label", operation_label)
 }
 
-pub(super) fn serialize_column<M, T, V>(
+pub(super) fn serialize_column<'a, M, T, V>(
     wire: &mut M,
     key: &str,
-    items: &[T],
-    map: impl Fn(&T) -> V + Clone,
+    items: &'a [T],
+    map: impl Fn(&'a T) -> V + Clone,
 ) -> Result<(), M::Error>
 where
     M: SerializeMap,

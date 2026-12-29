@@ -6696,7 +6696,8 @@ pub(super) fn feature_sketch_construction_payloads(
                 c.members
                     .iter()
                     .map(|member| member.data_block.clone())
-                    .chain(std::iter::once(c.terminal_data_block.clone())),
+                    .chain(std::iter::once(c.terminal_data_block.clone()))
+                    .collect::<Vec<_>>(),
             )
         },
         |c, id, content| FeatureConstructionPayload {

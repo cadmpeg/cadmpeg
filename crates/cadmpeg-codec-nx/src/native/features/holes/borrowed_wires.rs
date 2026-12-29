@@ -29,24 +29,18 @@ impl Serialize for FeatureSimpleHoleRepeatedScalarLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
         serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
-        serialize_column(&mut wire, "values", self.values.as_slice(), |t| {
+        serialize_column(&mut wire, "values", &*self.values, |t| {
             t.scalar.value().get()
         })?;
-        serialize_column(&mut wire, "raw_values", self.values.as_slice(), |t| {
+        serialize_column(&mut wire, "raw_values", &*self.values, |t| {
             cadmpeg_ir::native::bytes::NativeBytes::from(t.scalar.raw())
         })?;
-        serialize_column(
-            &mut wire,
-            "first_witness_offsets",
-            self.values.as_slice(),
-            |t| t.witness_offsets[0],
-        )?;
-        serialize_column(
-            &mut wire,
-            "second_witness_offsets",
-            self.values.as_slice(),
-            |t| t.witness_offsets[1],
-        )?;
+        serialize_column(&mut wire, "first_witness_offsets", &*self.values, |t| {
+            t.witness_offsets[0]
+        })?;
+        serialize_column(&mut wire, "second_witness_offsets", &*self.values, |t| {
+            t.witness_offsets[1]
+        })?;
         wire.end()
     }
 }

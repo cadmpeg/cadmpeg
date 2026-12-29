@@ -257,25 +257,27 @@ fn collect_operation_payload_headers<P, R>(
     container: &Container,
     id_kind: &'static str,
     offset_err: &'static str,
-    read: impl Fn(crate::om::operation_record::OperationPayload<'_>) -> Option<(P, usize)>,
-    mut build: impl FnMut(&[(usize, crate::om::IndexedSection<'_>)], String, String, P, u64) -> R,
+    read: impl Fn(crate::om::operation_record::OperationPayload<'_>) -> Option<(P, usize, Option<u32>)>,
+    mut build: impl FnMut(String, String, P, Option<String>, u64) -> R,
 ) -> Result<Vec<R>, CodecError> {
     let indexed = container.indexed_om_sections();
     collect_operation_records(
         container,
         id_kind,
         |_section, record, entry_offset, id, operation_label| {
-            let Some((header, offset)) = read(record.payload_view()) else {
+            let Some((header, offset, block_index)) = read(record.payload_view()) else {
                 return Ok(None);
             };
             let source_offset = entry_offset
                 .checked_add(cadmpeg_core::decode::u64_from_index(offset))
                 .ok_or_else(|| CodecError::malformed(offset_err))?;
+            let data_block =
+                block_index.and_then(|index| unique_offset_data_block_id(&indexed, index));
             Ok(Some(build(
-                &indexed,
                 id,
                 operation_label,
                 header,
+                data_block,
                 source_offset,
             )))
         },
@@ -291,13 +293,17 @@ pub(in crate::native) fn feature_point_construction_headers(
         "NX point construction header source offset overflows",
         |payload| {
             let header = crate::om::point_feature_payload_header(payload)?;
-            Some((header, header.reference.offset))
+            Some((
+                header,
+                header.reference.offset,
+                Some(header.reference.token.value()),
+            ))
         },
-        |indexed, id, operation_label, header, source_offset| FeaturePointConstructionHeader {
+        |id, operation_label, header, data_block, source_offset| FeaturePointConstructionHeader {
             id,
             operation_label,
             token: header.reference.token,
-            data_block: unique_offset_data_block_id(indexed, header.reference.token.value()),
+            data_block,
             mode: header.mode,
             source_offset,
         },
@@ -778,9 +784,9 @@ pub(in crate::native) fn feature_extrude_payload_headers(
         "NX extrude header source offset overflows",
         |payload| {
             let header = crate::om::extrude_payload_header(payload)?;
-            Some((header, header.offset))
+            Some((header, header.offset, None))
         },
-        |_indexed, id, operation_label, header, source_offset| FeatureExtrudePayloadHeader {
+        |id, operation_label, header, _data_block, source_offset| FeatureExtrudePayloadHeader {
             id,
             operation_label,
             scalars: header.scalars,
@@ -1350,7 +1356,8 @@ pub(in crate::native) fn feature_block_construction_payloads(
                 c.members
                     .iter()
                     .map(|member| member.data_block.clone())
-                    .chain(std::iter::once(c.terminal_data_block.clone())),
+                    .chain(std::iter::once(c.terminal_data_block.clone()))
+                    .collect::<Vec<_>>(),
             )
         },
         |c, id, content| FeatureConstructionPayload {
