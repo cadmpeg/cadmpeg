@@ -26,11 +26,13 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::design::selection::{
+    Anchor, OrderedSelection, PickTarget, Picked, PrincipalEntity,
+};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::UnitVector2;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle};
+use cadmpeg_ir::scalar::{UnitVector2, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 
 use super::super::parameters::OwnerPlace;
@@ -1024,6 +1026,76 @@ fn the_length_of_a_spatial_line_is_the_distance_of_the_points_at_its_ends() {
     assert!(matches!(
         out.spatial_constraints[0].relation,
         SketchRelation::Length { .. }
+    ));
+}
+
+#[test]
+fn a_spatial_line_along_a_model_axis_is_parallel_to_that_axis() {
+    let (mut model, incidence) = spatial_length(None);
+    let line = SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#20:line").unwrap();
+    let length = model.spatial_constraints.pop().unwrap();
+    let slope = std::f64::consts::FRAC_1_SQRT_2;
+    model.spatial_constraints = [
+        ("x", [1.0, 0.0, 0.0]),
+        ("y", [0.0, -1.0, 0.0]),
+        ("z", [0.0, 0.0, 1.0]),
+        ("x-back", [-1.0, 0.0, 0.0]),
+        ("y-back", [0.0, 1.0, 0.0]),
+        ("z-back", [0.0, 0.0, -1.0]),
+        ("slope", [0.0, slope, slope]),
+    ]
+    .into_iter()
+    .map(|(key, [x, y, z])| SpatialSketchConstraint {
+        id: SketchConstraintId::mint(constraint(key)).unwrap(),
+        definition: SpatialSketchConstraintDefinition::ParallelToDirection {
+            entity: line.clone(),
+            direction: UnitVector3::new(Vector3::new(x, y, z)).unwrap(),
+        },
+        ..length.clone()
+    })
+    .collect();
+    let (out, losses) = restated(&model, &incidence);
+    let along = |entity| SketchRelation::Parallel {
+        a: Operand::Entity(line.clone()),
+        b: Operand::Model(Box::new(OrderedSelection::one(
+            Anchor::Input,
+            Picked::new(PickTarget::Principal {
+                entity,
+                container: None,
+            }),
+        ))),
+    };
+    let relations = out
+        .spatial_constraints
+        .iter()
+        .map(|constraint| &constraint.relation)
+        .collect::<Vec<_>>();
+    let [axes @ .., native] = relations.as_slice() else {
+        panic!("no relations");
+    };
+    let expected = [
+        PrincipalEntity::XAxis,
+        PrincipalEntity::YAxis,
+        PrincipalEntity::ZAxis,
+        PrincipalEntity::XAxis,
+        PrincipalEntity::YAxis,
+        PrincipalEntity::ZAxis,
+    ]
+    .map(along);
+    assert_eq!(axes, expected.iter().collect::<Vec<_>>());
+    assert!(matches!(native, SketchRelation::Native { .. }));
+    let of = |code: F3dLossCode| {
+        losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of(F3dLossCode::SketchSpatialAxisAssumed).len(), 1);
+    assert_eq!(of(F3dLossCode::DesignSketchRelationNative).len(), 1);
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("slope")
     ));
 }
 
