@@ -508,6 +508,34 @@ channel and scalar offsets through `ior` (offset `140`). The decoder projects
 deduplicated `IronCAD SmartPaint` appearances and binds each legacy part's
 decoded bodies under the remaining optional budget.
 
+In version `0x14` legacy scenes, the item `kind = 10` immediately preceding
+each part object's `kind = 12` item in `Shape Contents` (§6.1) locates a
+display facet mesh in `Shape Data`, spanning from the `kind = 10` offset up to
+the `kind = 12` offset:
+
+- a 36-byte header `(i32 -3, u32 7, u32 10, u32 0, u32 0, u32 1, u32 1, u32
+  face_count, u32 max_face_id)` followed by `face_count` little-endian `u32`
+  face identifiers;
+- `(u32 skipped_faces, u32 last_face_index)` where `skipped_faces <=
+  face_count` and `last_face_index + 1 == face_count`, followed by the 16-byte
+  facet mesh class GUID `{00028F47-0000-0000-C000-000000000046}`;
+- `face_count - skipped_faces` consecutive face records filling the rest of
+  the item span exactly: either a 4-byte `u32 0` empty slot, or a 32-byte
+  header `(u32 1, u32 0x0500, u32 prim, u32 n_vertices, u32 n_polys, u32
+  n_poly_words, u32 first_poly_arity, u32 0)`;
+- `n_vertices` records of six little-endian `f32` values `(px, py, pz, nx, ny,
+  nz)` with positions in metres and unit shading normals;
+- `n_poly_words` little-endian `u16` polygon words (`0xC000 | arity` followed
+  by vertex indices masked by `0x3FFF`), `n_poly_words` flag bytes, `(n_polys +
+  1)` six-byte offset triples `(u16 word_start, u16 flag_start, u16 0)` (with
+  the single trailing triple ignored when `n_polys == 0`), a `u32 n_edges`
+  count, and `n_edges × 28` bytes of legacy edge topology records.
+
+The decoder scales vertex positions from metres to millimetres, triangulates
+each polygon with the same ear-clipping routine used for modern display facet
+meshes, and emits a shaded triangle-list tessellation targeting each
+single-body legacy part under the remaining optional budget.
+
 ## 4. Units
 
 The `Document Data` stream stores the scene path, then four unit entries in
@@ -774,6 +802,7 @@ The item kinds of a shape, a profile, and a part are:
 | 4 | All | A `u32`, then table 6: placement. |
 | 5 | All | A `u32`, then table 5: anchor. |
 | 7 | Part | In a legacy scene, a 185-byte `SmartPaint` material record (§3.4). |
+| 10 | Part | In a version `0x14` legacy scene, a display facet mesh (§3.4). |
 | 12 | Part | In a legacy scene, the `u32` words `1` and `1` and the `u32` offset of the part result in `Brep Data`. |
 | 13 | Edge treatment | Table 17: edge treatment. |
 | 14 | Sweep | A topology block, table 13: sweep definition, and the sweep ends. |
@@ -1010,3 +1039,65 @@ stops the decode.
 `ironcad/container.noncanonical` carries strict floor Warning (CADIR §3.2)
 for other compound deviations. The stream give-up charges a broken chain.
 Other IronCAD diagnostics use their default severity without a strict floor.
+
+## 8. 2D drawing files (`.icd`)
+
+An IronCAD `.icd` 2D drawing uses Microsoft Compound File Binary (OLE2 CFBF),
+dispatched alongside `.ics` scenes under dialect `ironcad:icd` (DR-5860).
+
+### 8.1 Drawing container identity
+
+A compound file that does not match the `.ics` scene identity (§1.1) is
+classified as an IronCAD 2D drawing (`ironcad:icd`) when any of the following
+hold (entry names compare without regard to ASCII case):
+
+- The root directory contains an `ICDrawing` storage or stream (or any entry
+  under `ICDrawing/`).
+- The root directory contains `DrawingDocument` (or an entry under
+  `DrawingDocument/`) together with at least one drawing companion entry
+  (`Contents`, `Document Data`, `Preview`, `Shared Objects`, `Sheets`, `Views`,
+  `\x05SummaryInformation`, or `\x05DocumentSummaryInformation`).
+- The root storage CLSID is `0002c52c-0000-0000-c000-000000000046` together
+  with `Drawing Data`, `DrawingDocument`, or a drawing companion entry.
+- The root storage CLSID is `0002c52b-0000-0000-c000-000000000046` without the
+  `.ics` B-rep/shape identity, paired with `Drawing Data`, `DrawingDocument`,
+  or both `Contents` and `Document Data`.
+
+This identity is disjoint from SolidWorks, Autodesk Inventor, Alibre Design,
+Solid Edge, Revit, MicroStation DGN v8, legacy NX, and generic OLE2 Office
+documents.
+
+### 8.2 Extracted metadata and explicit losses
+
+At container depth, `.icd` inspection and decode report the compound directory
+entries, any container deviations (`ironcad/container.noncanonical`), and any
+damaged stream give-ups without reading drawing payloads.
+
+At full decode depth, the decoder:
+
+- Reads `\x05SummaryInformation` (`title`, `subject`, `author`, `keywords`,
+  `comments`, `template`, `last_author`, `revision_number`, `created_filetime`,
+  `last_saved_filetime`, `application`), `\x05DocumentSummaryInformation`
+  (`category`, `manager`, `company`), and user-defined IronCAD properties
+  (§1.4 plus `DrawingVersion`, `AppVersion` / `ApplicationVersion`,
+  `SheetCount`, and `ReferencedScene` / `LinkedScene` / `SceneFile`), accepting
+  both UTF-16LE (`VT_LPWSTR`) and section code-page (`VT_LPSTR`) strings.
+- Extracts a valid `Preview` bitmap (§1.3) as a `document preview` `image/bmp`
+  model asset, presentation layers from `Shared Objects` (§1.7) when present,
+  and document units from `Document Data` (§4) when present.
+- Inspects drawing directory structure (`Sheets/...`, `Views/...`) and bounded
+  drawing metadata streams (unframing §2 payloads where framed) to collect
+  declared sheet names, view names, and referenced `.ics` scene paths.
+- Emits structured CADIR source attributes (`document_kind = "drawing"`, sheet,
+  view, and referenced-scene metadata), `Drawing` records (`Sheet` with
+  `Unstated::Members` and `Set`) when sheets are declared, external
+  `ProductDefinition` entries for referenced `.ics` scenes, and a root
+  `ProductDefinition` carrying units, title, description, and file name.
+- Emits explicit typed losses for unmodeled 2D drawing content:
+  `ironcad/drawing.sheets-not-transferred`,
+  `ironcad/drawing.views-not-transferred`,
+  `ironcad/drawing.dimensions-not-transferred`,
+  `ironcad/drawing.annotations-not-transferred`,
+  `ironcad/drawing.referenced-scenes-external` (when `.ics` references exist),
+  and `ironcad/drawing.decode-pending` for unread or partially-scanned drawing
+  streams.

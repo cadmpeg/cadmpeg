@@ -39,7 +39,9 @@ pub(in super::super) fn resolved_revolution_axis(
         return Ok(None);
     };
     let points = resolved_section_points(ctx, definition)?;
-    let mut candidates = segments
+    // Each line on the axis of the section is on the same model line. The one
+    // nearest to the axis states it, the others are rounded.
+    let lines = segments
         .rows
         .ordinary()
         .filter(|segment| {
@@ -57,27 +59,32 @@ pub(in super::super) fn resolved_revolution_axis(
                 .copied()
                 .map(f64::abs)
                 .fold(1.0, f64::max);
-            if start[0].abs() > EPS_FULL_TURN * scale
-                || end[0].abs() > EPS_FULL_TURN * scale
-                || start == end
-            {
+            let offset = start[0].abs().max(end[0].abs());
+            if offset > EPS_FULL_TURN * scale || start == end {
                 return None;
             }
             let start = section_point_in_model(transform, *start);
             let end = section_point_in_model(transform, *end);
             let direction = normalize(std::array::from_fn(|axis| end[axis] - start[axis]))?;
-            Some(RevolutionAxis {
-                origin: FinitePoint3::new(Point3::from(start))?,
-                direction: NonzeroVector3::new(Vector3::from(direction))?,
-            })
-        });
-    let Some(axis) = candidates.next() else {
+            Some((
+                offset,
+                RevolutionAxis {
+                    origin: FinitePoint3::new(Point3::from(start))?,
+                    direction: NonzeroVector3::new(Vector3::from(direction))?,
+                },
+            ))
+        })
+        .collect::<Vec<_>>();
+    let Some(nearest) = lines.iter().map(|(offset, _)| *offset).reduce(f64::min) else {
         return Ok(None);
     };
-    if candidates.next().is_some() {
-        return Ok(None);
-    }
-    Ok(Some(axis))
+    let mut nearest = lines
+        .into_iter()
+        .filter(|(offset, _)| *offset <= nearest)
+        .map(|(_, axis)| axis);
+    let axis = nearest.next();
+    Ok(axis
+        .filter(|axis| nearest.all(|other| other.direction.get().dot(axis.direction.get()) > 0.0)))
 }
 
 pub(in super::super) fn full_turn_revolution_carrier_axis(
@@ -354,7 +361,7 @@ pub(in super::super) fn model_feature_order(
 
 #[cfg(test)]
 mod tests {
-    use super::resolved_revolution_axis;
+    use super::{resolved_revolution_axis, Point3, RevolutionAxis, Vector3};
     use crate::feature::definitions::{
         FeatureSectionPoint, FeatureSegment, FeatureSegmentKind, FeatureSegmentTable,
         FeatureVariableTable,
@@ -363,9 +370,19 @@ mod tests {
     use crate::placement::FeatureSectionTransform;
     use crate::test_support::blank_definition;
 
-    #[test]
-    fn resolved_revolution_axis_accepts_solver_rounding_near_zero_u() {
+    /// The axis that a section states whose lines go through `lines` of `[u, v]`.
+    fn axis_of(lines: &[[[f64; 2]; 2]]) -> Option<RevolutionAxis> {
         let mut definition = blank_definition(40, None);
+        let points = lines
+            .iter()
+            .flatten()
+            .zip(1..)
+            .map(|([u, v], point_id)| FeatureSectionPoint {
+                point_id,
+                u: Some(*u),
+                v: Some(*v),
+            })
+            .collect();
         definition.variables = Some(crate::feature::definitions::test_support::with_points(
             FeatureVariableTable {
                 rows_end: 0,
@@ -374,37 +391,30 @@ mod tests {
                 rows: Vec::new(),
                 offset: 0,
             },
-            vec![
-                FeatureSectionPoint {
-                    point_id: 1,
-                    u: Some(1.0e-17),
-                    v: Some(0.0),
-                },
-                FeatureSectionPoint {
-                    point_id: 2,
-                    u: Some(1.0e-17),
-                    v: Some(10.0),
-                },
-            ],
+            points,
         ));
         definition.segments = Some(FeatureSegmentTable {
-            declared_count: 1,
+            declared_count: u32::try_from(lines.len()).expect("a short table"),
             has_elided_prototype: false,
             entity_ref: None,
-            rows: vec![SegmentRow::Ordinary(FeatureSegment {
-                kind: FeatureSegmentKind::Line([1, 2]),
-                directions: [None; 3],
-                center_id: None,
-                arc_orientation: None,
-                vertical_horizontal: None,
-                radius_ref: None,
-                radius2_ref: None,
-                external_id: 0,
-                body: Vec::new(),
-                offset: 0,
-            })]
-            .into_iter()
-            .collect(),
+            rows: (1..)
+                .step_by(2)
+                .take(lines.len())
+                .map(|point| {
+                    SegmentRow::Ordinary(FeatureSegment {
+                        kind: FeatureSegmentKind::Line([point, point + 1]),
+                        directions: [None; 3],
+                        center_id: None,
+                        arc_orientation: None,
+                        vertical_horizontal: None,
+                        radius_ref: None,
+                        radius2_ref: None,
+                        external_id: point,
+                        body: Vec::new(),
+                        offset: 0,
+                    })
+                })
+                .collect(),
             offset: 0,
         });
         let transform = FeatureSectionTransform::new(
@@ -416,10 +426,30 @@ mod tests {
             0,
         )
         .expect("section frame");
-        let axis = crate::decode::with_service_context(|ctx| {
+        crate::decode::with_service_context(|ctx| {
             resolved_revolution_axis(ctx, &definition, &transform)
         })
-        .expect("axis resolve");
-        assert!(axis.is_some());
+        .expect("axis resolve")
+    }
+
+    #[test]
+    fn resolved_revolution_axis_accepts_solver_rounding_near_zero_u() {
+        assert!(axis_of(&[[[1.0e-17, 0.0], [1.0e-17, 10.0]]]).is_some());
+    }
+
+    #[test]
+    fn a_profile_line_on_the_axis_does_not_hide_the_axis() {
+        let stated = [[0.0, -5.0], [0.0, 20.0]];
+        let rounded = [[1.0e-17, 10.0], [1.0e-17, 0.0]];
+        let axis = axis_of(&[rounded, stated]).expect("one axis");
+        assert_eq!(axis.origin.get(), Point3::new(0.0, -5.0, 0.0));
+        assert_eq!(axis.direction.get(), Vector3::new(0.0, 1.0, 0.0));
+        assert!(axis_of(&[stated, [[0.0, 0.0], [0.0, 10.0]]]).is_some());
+    }
+
+    #[test]
+    fn two_opposed_lines_on_the_axis_leave_its_direction_open() {
+        let line = [[0.0, 0.0], [0.0, 10.0]];
+        assert_eq!(axis_of(&[line, [line[1], line[0]]]), None);
     }
 }
