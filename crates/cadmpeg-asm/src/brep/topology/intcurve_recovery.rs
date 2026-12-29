@@ -1219,7 +1219,7 @@ fn axis_restart_samples(knots: &[f64], degree: u32) -> Vec<f64> {
         .windows(2)
         .filter(|pair| pair[1] > pair[0])
         .count();
-    let count = spans.saturating_mul(2).saturating_add(1).clamp(5, 33);
+    let count = (spans.min(16) * 2 + 1).max(5);
     let denom = f64::from(u32::try_from(count - 1).unwrap_or(1));
     (0..count)
         .map(|i| lo + (hi - lo) * (f64::from(u32::try_from(i).unwrap_or(0)) / denom))
