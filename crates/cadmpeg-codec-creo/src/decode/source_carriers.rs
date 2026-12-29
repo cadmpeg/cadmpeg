@@ -897,13 +897,10 @@ impl SourceUnitCarriers {
             .as_ref()
             .is_none_or(|(len, _)| *len != ir.geometry.curves.len())
         {
-            let index = ir
-                .geometry
-                .curves
-                .iter()
-                .enumerate()
-                .map(|(i, curve)| (curve.id.clone(), i))
-                .collect();
+            let mut index = BTreeMap::new();
+            for (i, curve) in ir.geometry.curves.iter().enumerate() {
+                index.entry(curve.id.clone()).or_insert(i);
+            }
             *cache = Some((ir.geometry.curves.len(), index));
         }
         let position = cache.as_ref()?.1.get(curve_id).copied()?;

@@ -601,44 +601,39 @@ pub(in super::super) fn section_equation_radius_dimension_constraints(
 pub(in super::super) fn section_equation_equal_distance_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
+) -> Vec<(SectionRelation, usize)> {
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
-    collect_constraint_candidates(
+    collect_equation_constraints(
+        sketch,
         super::super::sketch::equations_coordinate::section_equation_equal_length_constraint_rows(
             definition,
             &ambiguous_point_ids,
-        )
-        .into_iter()
-        .map(|equation| {
-            let Some((first_start, first_end)) =
-                section_point_locus_pair(definition, sketch, equation.first[0], equation.first[1])
-            else {
-                return Ok(None);
-            };
-            let Some((second_start, second_end)) = section_point_locus_pair(
+        ),
+        |equation| {
+            let (first_start, first_end) =
+                section_point_locus_pair(definition, sketch, equation.first[0], equation.first[1])?;
+            let (second_start, second_end) = section_point_locus_pair(
                 definition,
                 sketch,
                 equation.second[0],
                 equation.second[1],
-            ) else {
-                return Ok(None);
-            };
-            let first = LocusPair {
-                first: first_start,
-                second: first_end,
-            };
-            let second = LocusPair {
-                first: second_start,
-                second: second_end,
-            };
-            Ok(equation_constraint(
-                sketch,
+            )?;
+            Some((
                 equation.equation_id,
-                SectionRelationKind::EqualDistance { first, second },
+                SectionRelationKind::EqualDistance {
+                    first: LocusPair {
+                        first: first_start,
+                        second: first_end,
+                    },
+                    second: LocusPair {
+                        first: second_start,
+                        second: second_end,
+                    },
+                },
                 equation.active,
                 equation.offset,
             ))
-        }),
+        },
     )
 }
 
@@ -915,103 +910,88 @@ pub(in super::super) fn section_equation_native_constraints(
 pub(in super::super) fn section_equation_same_coordinate_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
+) -> Vec<(SectionRelation, usize)> {
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     let rows = super::super::sketch::equations_scalar::section_equation_coordinate_equality_rows(
         definition,
         &ambiguous_point_ids,
     );
-    collect_constraint_candidates(
+    collect_equation_constraints(
+        sketch,
         rows.into_iter()
-            .filter(|equation| matches!(equation.function_id, 2 | 10 | 13))
-            .map(|equation| {
-                let Some((first, second)) =
-                    section_point_locus_pair(definition, sketch, equation.first, equation.second)
-                else {
-                    return Ok(None);
-                };
-                let Ok(relation) = SameCoordinate::try_new(first, second, equation.axis) else {
-                    return Ok(None);
-                };
-                Ok(equation_constraint(
-                    sketch,
-                    equation.equation_id,
-                    SectionRelationKind::SameCoordinate { relation },
-                    equation.active,
-                    equation.offset,
-                ))
-            }),
+            .filter(|equation| matches!(equation.function_id, 2 | 10 | 13)),
+        |equation| {
+            let (first, second) =
+                section_point_locus_pair(definition, sketch, equation.first, equation.second)?;
+            let relation = SameCoordinate::try_new(first, second, equation.axis).ok()?;
+            Some((
+                equation.equation_id,
+                SectionRelationKind::SameCoordinate { relation },
+                equation.active,
+                equation.offset,
+            ))
+        },
     )
 }
 
 pub(in super::super) fn section_equation_point_on_line_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
+) -> Vec<(SectionRelation, usize)> {
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     let unique_segment_ids = unique_section_segment_external_ids(definition);
     let segments = section_segment_rows(definition);
-    collect_constraint_candidates(
-        section_equation_point_on_line_constraint_rows(definition, &ambiguous_point_ids)
-            .into_iter()
-            .map(|equation| {
-                let Some(point) = section_point_locus(definition, sketch, equation.target) else {
-                    return Ok(None);
-                };
-                let Some(line_external_id) = crate::uniqueness::exactly_one(
-                    segments
-                        .iter()
-                        .filter(|segment| {
-                            matches!(
-                                segment.kind,
-                                crate::feature::definitions::FeatureSegmentKind::Line(_)
-                            ) && unique_segment_ids.contains(&segment.external_id)
-                                && (segment.point_ids() == [equation.first, equation.second]
-                                    || segment.point_ids() == [equation.second, equation.first])
-                        })
-                        .map(|segment| segment.external_id)
-                        .chain(
-                            definition
-                                .segments
-                                .iter()
-                                .flat_map(|table| table.rows.reference_lines())
-                                .filter(|segment| {
-                                    unique_segment_ids.contains(&segment.external_id)
-                                        && (segment.point_ids
-                                            == [Some(equation.first), Some(equation.second)]
-                                            || segment.point_ids
-                                                == [Some(equation.second), Some(equation.first)])
-                                })
-                                .map(|segment| segment.external_id),
-                        )
-                        .chain(
-                            definition
-                                .segments
-                                .iter()
-                                .flat_map(|table| table.rows.centered_lines())
-                                .filter(|segment| {
-                                    unique_segment_ids.contains(&segment.external_id)
-                                        && matches!(
-                                            [equation.first, equation.second],
-                                            [0, 1] | [1, 0]
-                                        )
-                                })
-                                .map(|segment| segment.external_id),
-                        ),
-                ) else {
-                    return Ok(None);
-                };
-                let Some(entity) = sketch_entity_id(sketch, line_external_id) else {
-                    return Ok(None);
-                };
-                Ok(equation_constraint(
-                    sketch,
-                    equation.equation_id,
-                    SectionRelationKind::PointOnObject { point, entity },
-                    equation.active,
-                    equation.offset,
-                ))
-            }),
+    collect_equation_constraints(
+        sketch,
+        section_equation_point_on_line_constraint_rows(definition, &ambiguous_point_ids),
+        |equation| {
+            let point = section_point_locus(definition, sketch, equation.target)?;
+            let line_external_id = crate::uniqueness::exactly_one(
+                segments
+                    .iter()
+                    .filter(|segment| {
+                        matches!(
+                            segment.kind,
+                            crate::feature::definitions::FeatureSegmentKind::Line(_)
+                        ) && unique_segment_ids.contains(&segment.external_id)
+                            && (segment.point_ids() == [equation.first, equation.second]
+                                || segment.point_ids() == [equation.second, equation.first])
+                    })
+                    .map(|segment| segment.external_id)
+                    .chain(
+                        definition
+                            .segments
+                            .iter()
+                            .flat_map(|table| table.rows.reference_lines())
+                            .filter(|segment| {
+                                unique_segment_ids.contains(&segment.external_id)
+                                    && (segment.point_ids
+                                        == [Some(equation.first), Some(equation.second)]
+                                        || segment.point_ids
+                                            == [Some(equation.second), Some(equation.first)])
+                            })
+                            .map(|segment| segment.external_id),
+                    )
+                    .chain(
+                        definition
+                            .segments
+                            .iter()
+                            .flat_map(|table| table.rows.centered_lines())
+                            .filter(|segment| {
+                                unique_segment_ids.contains(&segment.external_id)
+                                    && matches!([equation.first, equation.second], [0, 1] | [1, 0])
+                            })
+                            .map(|segment| segment.external_id),
+                    ),
+            )?;
+            let entity = sketch_entity_id(sketch, line_external_id)?;
+            Some((
+                equation.equation_id,
+                SectionRelationKind::PointOnObject { point, entity },
+                equation.active,
+                equation.offset,
+            ))
+        },
     )
 }
 

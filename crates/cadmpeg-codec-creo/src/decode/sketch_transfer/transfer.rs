@@ -784,10 +784,10 @@ pub(in super::super) fn transfer_sketches(
         )?)
         .chain(section_equation_point_on_line_constraints(
             definition, &sketch_id,
-        )?)
+        ))
         .chain(section_equation_same_coordinate_constraints(
             definition, &sketch_id,
-        )?)
+        ))
         .chain(
             section_equation_function_thirty_one_point_coordinate_constraints_resolved(
                 variable_points,
@@ -823,7 +823,7 @@ pub(in super::super) fn transfer_sketches(
         )?)
         .chain(section_equation_equal_distance_constraints(
             definition, &sketch_id,
-        )?)
+        ))
         .collect::<Vec<_>>();
         let equation_offsets =
             collect_numeric_set(equation_constraints.iter().map(|(_, offset)| *offset));

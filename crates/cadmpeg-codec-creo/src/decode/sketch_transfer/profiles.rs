@@ -370,9 +370,9 @@ fn section_incidence_curve_family_evidence_with_solver_roles(
     if section_entity_has_conic_owner(definition, entity_id) {
         return evidence;
     }
-    let entity_is_target = unique_opaque_section_entity(definition, entity_id)
-        || solver_only_section_entity_offset(definition, entity_id).is_some();
     let entity_is_solver_only = solver_only_section_entity_offset(definition, entity_id).is_some();
+    let entity_is_target =
+        entity_is_solver_only || unique_opaque_section_entity(definition, entity_id);
     let extended_target = matches!(solver_roles, SolverRoles::Extended) && entity_is_target;
     let type_zero_target = matches!(
         solver_roles,
