@@ -132,7 +132,7 @@ fn class_declaration_queries_reject_invalid_schema_words() {
 }
 
 #[test]
-fn detailcabinet_rewind_records_a_layout_assumption() {
+fn detailcabinet_short_tail_keeps_stream_version_and_records_assumption() {
     use super::detailcabinet;
     use crate::test_support::carchive::{
         named_feature_object, read_with_classes, AFTER_NAMED_OBJECT,
@@ -141,8 +141,8 @@ fn detailcabinet_rewind_records_a_layout_assumption() {
 
     let mut bytes = named_feature_object(false, true);
     bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
-    // End of the feature block for swVersion >= 10000 is 4 bytes after BLOCK_END_BEFORE_NAMED_STRING;
-    // put k=1, items=[0] starting at q - 4, then two finite f64s and 10 zero bytes.
+    // block() probes [preferred, 60, 64, 68] with cabinettail, so a cabinet tail at +64
+    // selects that length directly without triggering detailcabinet's q - 4 rewind.
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&0_u16.to_le_bytes());
     bytes.extend_from_slice(&0.5_f64.to_le_bytes());
@@ -150,8 +150,8 @@ fn detailcabinet_rewind_records_a_layout_assumption() {
     bytes.extend_from_slice(&[0; 10]);
     let classes = HashMap::from([(1, "moNodeName_c".into())]);
     read_with_classes(&bytes, classes, 2, Some(17_000), |reader| {
-        detailcabinet(reader).expect("detailcabinet rewind succeeds");
-        assert_eq!(reader.ver, Some(10_000));
+        detailcabinet(reader).expect("detailcabinet succeeds");
+        assert_eq!(reader.ver, Some(17_000));
         assert!(!reader.layout_assumptions.is_empty());
     });
 }

@@ -62,7 +62,7 @@ fn a_chamfer_without_full_first_edge_lists_records_the_omission() {
     bytes.extend_from_slice(&[0; 20]);
     bytes.extend_from_slice(&17_000_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 3]); // compedge u8 + null edge ref ptr
-    bytes.extend_from_slice(&[0; 4]); // CHAMFER_END_ZEROS
+    bytes.extend_from_slice(&[0; 66]); // CHAMFER_END_ZEROS
     bytes.extend_from_slice(&1_u32.to_le_bytes()); // word
     bytes.extend_from_slice(&[6, 0, 0, 0, 0, 0]); // CHAMFER_END_HEAD
     bytes.extend_from_slice(&[0; 34]); // end block zeros to stream end
