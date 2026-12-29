@@ -1183,7 +1183,7 @@ mod tests {
                     origin: at(unit, 0.0, 0.0),
                     direction: along_z(),
                 }),
-                angle: Some(turn),
+                angle: Some(crate::decode::operation::RevolveAngle::OneSided(turn)),
                 effect: Effect::Cut,
                 solid: None,
             }),

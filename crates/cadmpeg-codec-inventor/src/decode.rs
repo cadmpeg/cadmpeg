@@ -1219,9 +1219,7 @@ fn decode_container<'a>(
         }
     }
     ir.set_native_unknowns(ctx, "inventor", &[])?;
-    let mut geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let mut geometry_transferred = ir.has_transferred_geometry();
     let body_ids = ir
         .geometry
         .bodies
@@ -1240,7 +1238,7 @@ fn decode_container<'a>(
         geometry_failure = Some(if empty_kernel_stream {
             "the part has no bodies: its active kernel carrier holds no model records".to_owned()
         } else {
-            "the active kernel carrier decoded no surfaces, points, or faces".to_owned()
+            "the active kernel carrier decoded no geometry carriers".to_owned()
         });
     }
     let presentation_projection = crate::presentation::project_bindings(
