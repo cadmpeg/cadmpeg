@@ -24,6 +24,7 @@ mod body_ownership;
 mod chamfer_sets;
 mod class_383_operand_paths;
 mod combine_forms;
+mod combine_tool_entities;
 mod compaction;
 mod component_occurrences;
 mod configurations;
