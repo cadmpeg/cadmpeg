@@ -823,6 +823,7 @@ mod tests {
             FeatureDefinition::new(FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("fcstd:PartDesign::Pad"),
                 marker: None,
+                geometry: None,
                 native_options: BTreeMap::default(),
                 source_settings: BTreeMap::default(),
             }),
@@ -842,6 +843,7 @@ mod tests {
             FeatureDefinition::new(FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("fcstd:PartDesign::Pocket"),
                 marker: None,
+                geometry: None,
                 native_options: BTreeMap::from([(
                     cadmpeg_ir::codec_name!("fcstd:Support"),
                     NativeOption::Selection(sel),

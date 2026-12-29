@@ -598,6 +598,18 @@
           "code": {
             "kind": "namespaced",
             "value": {
+              "code": "container.offset-store-control-untyped",
+              "kind": "record_not_typed",
+              "namespace": "nx"
+            }
+          },
+          "message": "1 offset-store control class reference(s) rest on a class list that is not proved complete.",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
               "code": "feature.suppression-unresolved",
               "kind": "feature_history_retained",
               "namespace": "nx"

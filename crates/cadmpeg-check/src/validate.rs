@@ -81,10 +81,10 @@ fn check_native_ref(
     check: Check,
     rule: &cadmpeg_ir::report::check::RuleName,
     owner: &str,
-    target: &cadmpeg_ir::ids::Identity,
+    target: &str,
     findings: &mut Vec<Finding>,
 ) {
-    if !ids.native_record_owns(target.as_str()) {
+    if !ids.native_record_owns(target) {
         record_finding(
             findings,
             check,

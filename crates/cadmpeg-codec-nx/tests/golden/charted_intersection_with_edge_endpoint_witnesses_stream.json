@@ -26,7 +26,7 @@
         "bodies": [
           {
             "id": "nx:s0:body#2",
-            "kind": "solid"
+            "kind": "sheet"
           }
         ],
         "coedges": [

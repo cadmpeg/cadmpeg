@@ -3052,6 +3052,7 @@ fn native_vertex_blend_boundary(
         VertexBlendBoundaryGeometry::Degenerate { .. } => "deg",
         VertexBlendBoundaryGeometry::Pcurve { .. } => "pcurve",
         VertexBlendBoundaryGeometry::Plane { .. } => "plane",
+        VertexBlendBoundaryGeometry::Exact { .. } => "exact",
     };
     if revision {
         native_ident(bytes, kind)?;
@@ -3090,7 +3091,7 @@ fn native_vertex_blend_boundary(
             }
             native_enum(bytes, twists.form());
             for twist in twists.entries() {
-                if revision {
+                if revision && twists.form() == 3 {
                     native_vector(
                         bytes,
                         [
@@ -3144,6 +3145,25 @@ fn native_vertex_blend_boundary(
             if revision {
                 for endpoint in curve_endpoints {
                     native_optional_f64(bytes, *endpoint);
+                }
+            }
+        }
+        VertexBlendBoundaryGeometry::Exact {
+            curve,
+            curve_endpoints,
+            offset_curve,
+            offset_curve_endpoints,
+        } => {
+            for (target, endpoints) in [
+                (curve, curve_endpoints),
+                (offset_curve, offset_curve_endpoints),
+            ] {
+                let range = if revision { None } else { Some([0.0, 1.0]) };
+                native_carrier_curve(bytes, model, target, range)?;
+                if revision {
+                    for endpoint in endpoints {
+                        native_optional_f64(bytes, *endpoint);
+                    }
                 }
             }
         }
