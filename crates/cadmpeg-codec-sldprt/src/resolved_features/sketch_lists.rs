@@ -779,7 +779,7 @@ fn opaque_point_record(payload: &[u8], offset: usize) -> bool {
         && !curve_record(payload, offset)
 }
 
-fn curve_record(payload: &[u8], offset: usize) -> bool {
+pub(super) fn curve_record(payload: &[u8], offset: usize) -> bool {
     curve_fields(payload, offset).is_some()
 }
 

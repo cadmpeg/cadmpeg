@@ -3041,3 +3041,42 @@ reason = """
 bits, or header framing is unsupported; detection returns `Confidence::No`
 and decode refuses with `UnsupportedDialect`.
 """
+
+
+
+# --------------------------------------------------------------------------
+# topsolid
+# --------------------------------------------------------------------------
+
+[format.topsolid]
+level = 0
+scored = ["topsolid:v7-part", "topsolid:v7-asm", "topsolid:v6"]
+
+[[support]]
+dialect = "topsolid:v7-part"
+read = "detected"
+write = "none"
+reason = "Content detection, strict ZIP/stream disambiguation, archive/stream inventory, XML/header/PDM metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for feature trees, B-rep/Parasolid body lowering, and PDM properties."
+
+[[support]]
+dialect = "topsolid:v7-asm"
+read = "detected"
+write = "none"
+reason = "Content detection, strict ZIP/stream disambiguation, archive/stream inventory, XML/header/PDM metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for assembly constraints, feature trees, B-rep/Parasolid body lowering, and PDM properties."
+
+[[support]]
+dialect = "topsolid:v6"
+read = "detected"
+write = "none"
+reason = "Content detection, strict OLE2 CFBF and legacy binary stream disambiguation, CFB stream and OLE2 SummaryInformation metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for opaque feature trees and B-rep/Parasolid bodies."
+
+[[support]]
+dialect = "topsolid:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`topsolid:unknown` means no TopSolid 7 ZIP/binary stream or legacy TopSolid 6
+OLE2 CFB/binary stream container matched. Detection returns Confidence::No on
+whole inputs and the decoder refuses the input with WrongFormat.
+"""

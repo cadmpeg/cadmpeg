@@ -105,6 +105,8 @@ use cadmpeg_codec_solidcraft::SolidcraftCodec;
 use cadmpeg_codec_solidedge::SolidEdgeCodec;
 #[cfg(feature = "step")]
 use cadmpeg_codec_step::StepCodec;
+#[cfg(feature = "topsolid")]
+use cadmpeg_codec_topsolid::TopSolidCodec;
 #[cfg(feature = "u3d")]
 use cadmpeg_codec_u3d::U3dCodec;
 
@@ -258,6 +260,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(CoCreateCodec),
         #[cfg(feature = "kompas")]
         Box::new(KompasCodec),
+        #[cfg(feature = "topsolid")]
+        Box::new(TopSolidCodec),
         #[cfg(feature = "cgr")]
         Box::new(CgrCodec),
         #[cfg(feature = "brep")]

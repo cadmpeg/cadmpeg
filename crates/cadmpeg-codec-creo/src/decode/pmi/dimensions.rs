@@ -275,10 +275,13 @@ pub(super) fn transfer(
         let target = element
             .annotation
             .and_then(|slot| index.dimension_targets.get(&(section, slot)));
-        match target {
-            Some(target) if target.from_edges => edge_targets.push(record.clone()),
-            Some(_) => surface_targets.push(record.clone()),
-            None => {}
+        if let Some(target) = target {
+            if target.from_edges {
+                edge_targets.push(record.clone());
+            }
+            if target.inferred_surface_faces {
+                surface_targets.push(record.clone());
+            }
         }
         let targets = target
             .map(|target| target.faces.clone())
@@ -1192,6 +1195,7 @@ mod tests {
                 super::super::targets::DimensionTarget {
                     faces: Vec::new(),
                     from_edges,
+                    inferred_surface_faces: !from_edges,
                 },
             );
         }

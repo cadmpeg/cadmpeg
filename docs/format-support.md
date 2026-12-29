@@ -112,6 +112,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Kubotek KeyCreator / CADKEY `.ckd`                            | L0    |
 | ASCON KOMPAS-3D `.m3d`, `.a3d`, and `.cdw`                    | L0    |
 | C3D Labs Geometric Kernel `.c3d`                              | L0    |
+| TopSolid (`.TopPrt`, `.TopAsm`, and `.top`)                   | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1869,6 +1870,31 @@ Content detection distinguishing C3D Labs binary, ASCII, and ZIP-wrapped `.c3d` 
 - **Write:** None.
 
 See [`formats/c3d.md`](formats/c3d.md) and [`formats/c3d-open-items.md`](formats/c3d-open-items.md).
+
+## TopSolid (`.TopPrt`, `.TopAsm`, and `.top`)
+
+<!-- generated: dialects topsolid -->
+
+**Ladder: L0.**
+
+| Dialect            | Read     | Write |
+| ------------------ | -------- | ----- |
+| `topsolid:v7-part` | detected | none  |
+| `topsolid:v7-asm`  | detected | none  |
+| `topsolid:v6`      | detected | none  |
+| `topsolid:unknown` | refused  | none  |
+
+<!-- /generated: dialects topsolid -->
+
+Content detection distinguishing TopSolid 7 ZIP packages and binary streams (`.TopPrt`, `.TopAsm`) and legacy Missler TopSolid 6 OLE2 CFBF/binary containers (`.top`) from DWF, 3DXML, F3D, FCStd, SCDOC, Shapr3D, PVZ, SolidWorks, Inventor, Alibre, IronCAD, Solid Edge, Revit, Navisworks, OOXML, and generic ZIP/OLE2 containers, container member/stream inventory, header/XML/OLE2 metadata extraction, bounded embedded Parasolid transmit boundary scanning under `WorkBudget`, and explicit typed `topsolid/*` losses establish L0. Opaque TopSolid feature trees, B-rep/Parasolid body lowering, assembly constraints, and PDM vault properties block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects TopSolid 7 ZIP packages (`is_package`, `is_package_member`, `detect`, `detect_whole`) and native binary streams across `topsolid:v7-part` and `topsolid:v7-asm`, plus legacy TopSolid 6 OLE2 CFBF and binary stream containers under `topsolid:v6`. Refuses unrecognized inputs (`topsolid:unknown`) with `WrongFormat`.
+- **Metadata and Parasolid boundary scanning:** Extracts version, application, author, title, subject, company, units, and PDM summary attributes from TopSolid XML manifests/properties, UTF-8/UTF-16LE records, and OLE2 `\x05SummaryInformation`/`\x05DocumentSummaryInformation`; locates embedded Parasolid text (`**ABCDEFGHIJKLMNOPQRSTUVWXYZ**`), binary (`PS\0\0` + `TRANSMIT FILE`), and `SCH_` schema boundaries under `WorkBudget`; and emits explicit typed losses (`topsolid/feature-tree.decode-pending`, `topsolid/brep.decode-pending`, `topsolid/parasolid.decode-pending`, `topsolid/assembly-constraints.decode-pending`, `topsolid/pdm-properties.decode-pending`, `topsolid/preview.decode-pending`).
+- **Write:** None.
+
+See [`formats/topsolid.md`](formats/topsolid.md) and [`formats/topsolid-open-items.md`](formats/topsolid-open-items.md).
 
 ## Maintaining these profiles
 
