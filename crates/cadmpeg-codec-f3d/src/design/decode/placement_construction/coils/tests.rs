@@ -453,8 +453,18 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
             true,
             Some(inferred_code),
         ),
-        (used.clone(), vec![flipped], false, Some(refused_code)),
-        (used, vec![unknown_version], false, Some(refused_code)),
+        (
+            used.clone(),
+            vec![flipped],
+            false,
+            Some(refused_code.clone()),
+        ),
+        (
+            used,
+            vec![unknown_version],
+            false,
+            Some(refused_code.clone()),
+        ),
         (
             both,
             vec![inferred(1, 0), second],

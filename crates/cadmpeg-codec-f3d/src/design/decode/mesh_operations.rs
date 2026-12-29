@@ -778,7 +778,20 @@ struct Cursor<'a> {
     deviations: Vec<(&'static str, u32)>,
 }
 
-impl Cursor<'_> {
+impl<'a> Cursor<'a> {
+    fn at(
+        bytes: &'a [u8],
+        offset: usize,
+        field: &'static str,
+    ) -> Result<Self, MeshOperationFraming> {
+        let mut view = View::over_retained(bytes);
+        view.seek(offset).ok_or(MeshOperationFraming(field))?;
+        Ok(Self {
+            view,
+            deviations: Vec::new(),
+        })
+    }
+
     fn u8(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
         self.view.u8().ok_or(MeshOperationFraming(field))
     }
@@ -849,13 +862,7 @@ pub(crate) fn read_scope(
     if !zeros_in(scope, prefix::ZERO_RUN_9..prefix::FLAG) {
         return Err(MeshOperationFraming("scope zero run"));
     }
-    let mut view = View::over_retained(scope);
-    view.seek(prefix::FLAG)
-        .ok_or(MeshOperationFraming("scope flag"))?;
-    let mut cursor = Cursor {
-        view,
-        deviations: Vec::new(),
-    };
+    let mut cursor = Cursor::at(scope, prefix::FLAG, "scope flag")?;
     let prefix_word = match cursor.u8("scope flag")? {
         0 => None,
         1 => Some(cursor.u32("scope prefix word")?),
@@ -1109,14 +1116,11 @@ impl<'a> MeshOperationRecords<'a> {
                     Ok(record) => record,
                     Err(error) => return Ok(Err(error)),
                 };
-            let mut view = View::over_retained(record);
-            let mut cursor = match view.seek(group::MEMBER_COUNT) {
-                Some(()) => Cursor {
-                    view,
-                    deviations: Vec::new(),
-                },
-                None => return Ok(Err(MeshOperationFraming("source group member count"))),
-            };
+            let mut cursor =
+                match Cursor::at(record, group::MEMBER_COUNT, "source group member count") {
+                    Ok(cursor) => cursor,
+                    Err(error) => return Ok(Err(error)),
+                };
             let declared = match cursor.u32("source group member count") {
                 Ok(declared) => declared,
                 Err(error) => return Ok(Err(error)),
@@ -1159,13 +1163,11 @@ impl<'a> MeshOperationRecords<'a> {
                         "source member record",
                         SourceRecord::Member,
                     )?;
-                    let mut view = View::over_retained(record);
-                    view.seek(member::BODY_REFERENCE)
-                        .ok_or(MeshOperationFraming("source member body reference"))?;
-                    let mut cursor = Cursor {
-                        view,
-                        deviations: Vec::new(),
-                    };
+                    let mut cursor = Cursor::at(
+                        record,
+                        member::BODY_REFERENCE,
+                        "source member body reference",
+                    )?;
                     let body = cursor.reference("source member body reference")?;
                     Ok((body, selection_words(&mut cursor)))
                 })();
