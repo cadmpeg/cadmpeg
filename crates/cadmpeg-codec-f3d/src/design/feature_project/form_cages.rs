@@ -1616,23 +1616,29 @@ impl FormFacts {
             }
         }
         let mut merged_into = vec![None::<usize>; self.observations.len()];
-        let mut dirty_paths = FastSet::default();
-        let mut new_resources = Vec::new();
-        for index in 0..self.observations.len() {
-            let (resource, availability) = match &self.observations[index].binding {
-                FormCageBinding::Undecoded {
-                    resource,
-                    availability,
-                } if *availability != FormResourceAvailability::Ambiguous => {
-                    (resource.clone(), *availability)
-                }
-                _ => continue,
+        let mut merges = Vec::new();
+        for (index, observation) in self.observations.iter().enumerate() {
+            let FormCageBinding::Undecoded {
+                resource,
+                availability,
+            } = &observation.binding
+            else {
+                continue;
             };
+            if *availability == FormResourceAvailability::Ambiguous {
+                continue;
+            }
             let Some(Some((decoded, existing))) = by_entry.get(resource.entry.as_str()).cloned()
             else {
                 continue;
             };
             merged_into[index] = Some(decoded);
+            merges.push((index, decoded, resource.clone(), existing, *availability));
+        }
+        drop(by_entry);
+        let mut dirty_paths = FastSet::default();
+        let mut new_resources = Vec::new();
+        for (index, decoded, resource, existing, availability) in merges {
             if matches!(
                 availability,
                 FormResourceAvailability::ActiveUndecoded | FormResourceAvailability::Inactive
