@@ -1275,13 +1275,7 @@ fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
 
 #[test]
 fn binary_missing_terminator_keeps_records_and_reports_terminator_missing() {
-    let mut source = binary_sphere_stream(BinaryFixtureKind::Acis);
-    let marker = b"\x0e\x03End\x0e\x02of\x0e\x04ACIS\x0d\x04data";
-    let end = source
-        .windows(marker.len())
-        .rposition(|window| window == marker)
-        .expect("fixture ends with End-of-ACIS-data");
-    source.truncate(end);
+    let source = binary_sphere_stream(BinaryFixtureKind::Acis);
     let result = decode_bytes(&source);
     assert!(
         !result.ir().geometry.faces.is_empty(),

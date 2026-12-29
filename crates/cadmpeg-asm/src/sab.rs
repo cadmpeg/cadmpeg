@@ -1681,13 +1681,21 @@ impl SolvedPartition {
     }
 
     /// Loss description for a malformed or truncated tail that framing stopped
-    /// before, or `None` when the partition finished cleanly.
+    /// before, or for a stream that ends without an end record, or `None` when
+    /// the partition finished cleanly.
     #[must_use]
     pub fn unread_tail_loss(&self) -> Option<String> {
-        let (offset, reason) = self.unread_tail()?;
-        Some(format!(
-            "the binary record stream stopped at byte {offset} ({reason}); earlier complete records were kept"
-        ))
+        if let Some((offset, reason)) = self.unread_tail() {
+            return Some(format!(
+                "the binary record stream stopped at byte {offset} ({reason}); earlier complete records were kept"
+            ));
+        }
+        (self.end == PartitionEnd::Unmarked).then(|| {
+            format!(
+                "the binary record stream ended at byte {} without an end record; earlier complete records were kept",
+                self.limit
+            )
+        })
     }
 
     /// Refuse a stream that stores another record, or bytes that do not lex,

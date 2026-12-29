@@ -96,11 +96,13 @@ fn decode_binary(
     };
     let mut extensions = None;
     let mut unread_tail = None;
+    let mut unmarked_end = false;
     let payload = if ctx.container_only() {
         None
     } else {
         let solved = frame_binary(ctx, bytes, stream, header)?;
         extensions = solved.removed.loss_text();
+        unmarked_end = solved.end == sab::PartitionEnd::Unmarked;
         unread_tail = solved.unread_tail_loss();
         Some(decode_with_header(
             ctx,
@@ -130,7 +132,7 @@ fn decode_binary(
     let whole = if extensions.is_some() {
         Some(RECORD_EXTENSIONS)
     } else {
-        unread_tail.is_some().then_some(UNREAD_PART)
+        (unread_tail.is_some() && !unmarked_end).then_some(UNREAD_PART)
     };
     if let Some(text) = extensions {
         result.body.losses.push(
@@ -139,9 +141,15 @@ fn decode_binary(
         );
     }
     if let Some(text) = unread_tail {
-        result.body.losses.push(
-            SatLossCode::FramingRecordsUnread.note(format!("{text}; complete stream retained")),
-        );
+        let code = if unmarked_end {
+            SatLossCode::FramingTerminatorMissing
+        } else {
+            SatLossCode::FramingRecordsUnread
+        };
+        result
+            .body
+            .losses
+            .push(code.note(format!("{text}; complete stream retained")));
     }
     let header_span = header
         .metadata
