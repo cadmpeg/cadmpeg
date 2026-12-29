@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "c3d"
+name = "C3D Labs Geometric Kernel"
+scopes = ["c3d"]
+codec = "C3dCodec"
+extensions = ["c3d"]

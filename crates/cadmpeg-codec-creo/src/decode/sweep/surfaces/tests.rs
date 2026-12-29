@@ -1056,3 +1056,155 @@ fn hole_cone_circle_interval_admits_matching_same_feature_circle_and_refuses_mis
     })
     .expect("hole cone circle range evaluation");
 }
+
+#[test]
+fn duplicate_and_ambiguous_saved_entities_do_not_emit_extrusion_surface_conflicts() {
+    use crate::feature::definitions::{
+        FeatureOrderRow, FeatureSavedEntity, FeatureSavedLine, FeatureSavedSection,
+    };
+    use crate::surface::SurfaceKind;
+
+    let make_scan = |entity_ids: [u32; 2], duplicate_segment_ext: bool| {
+        let mut scan = crate::test_support::empty_container_scan();
+        let mut definition = saved_spline_definition();
+        definition.order_table = Some(crate::test_support::order_table(vec![FeatureOrderRow {
+            external_id: 7,
+            internal_id: 1,
+            bitmask: 0,
+            offset: 0,
+        }]));
+        definition.saved_section = Some(FeatureSavedSection {
+            entities: vec![
+                FeatureSavedEntity::Line(FeatureSavedLine {
+                    entity_id: entity_ids[0],
+                    references: Vec::new(),
+                    attributes: Vec::new(),
+                    endpoints: [
+                        [Some(0.0), Some(0.0), Some(0.0)],
+                        [Some(4.0), Some(0.0), Some(0.0)],
+                    ],
+                    body: Vec::new(),
+                    offset: 10,
+                }),
+                FeatureSavedEntity::Line(FeatureSavedLine {
+                    entity_id: entity_ids[1],
+                    references: Vec::new(),
+                    attributes: Vec::new(),
+                    endpoints: [
+                        [Some(0.0), Some(0.0), Some(0.0)],
+                        [Some(2.0), Some(3.0), Some(0.0)],
+                    ],
+                    body: Vec::new(),
+                    offset: 20,
+                }),
+            ],
+            offset: 0,
+        });
+        if duplicate_segment_ext {
+            definition.segments = Some(crate::test_support::segment_table(vec![
+                crate::feature::definitions::FeatureSegment {
+                    kind: crate::feature::definitions::FeatureSegmentKind::Line([10, 11]),
+                    directions: [None; 3],
+                    center_id: None,
+                    arc_orientation: None,
+                    vertical_horizontal: None,
+                    radius_ref: None,
+                    radius2_ref: None,
+                    external_id: 7,
+                    body: Vec::new(),
+                    offset: 1,
+                },
+                crate::feature::definitions::FeatureSegment {
+                    kind: crate::feature::definitions::FeatureSegmentKind::Line([12, 13]),
+                    directions: [None; 3],
+                    center_id: None,
+                    arc_orientation: None,
+                    vertical_horizontal: None,
+                    radius_ref: None,
+                    radius2_ref: None,
+                    external_id: 7,
+                    body: Vec::new(),
+                    offset: 2,
+                },
+            ]));
+        }
+        scan.features.definitions.push(definition);
+        scan.features.section_transforms.push(
+            crate::placement::FeatureSectionTransform::new(
+                40,
+                Some(40),
+                [0.0; 3],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                0,
+            )
+            .expect("section transform"),
+        );
+        scan.features.rows.push(crate::feature::rows::FeatureRow {
+            feature_id: 40,
+            root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
+            stream_offset: 0,
+            body: vec![0; 2].try_into().expect("row body"),
+            body_offset: 0,
+            offset: 0,
+        });
+        scan.surfaces
+            .rows
+            .push(surface_row(20, SurfaceKind::Plane, 40, 0));
+        scan.features.entity_tables.push(
+            feature_entity_table(40, 29, vec![table_entry(20, 200, Some(7))])
+                .with_surface_ids([20]),
+        );
+        for (id, z) in [(21, -1.0), (22, 1.0)] {
+            scan.surfaces
+                .rows
+                .push(surface_row(id, SurfaceKind::Plane, 40, 0));
+            scan.planes.outlines.push(crate::surface::OutlinePlane {
+                surface_id: id,
+                origin: [0.0, 0.0, z],
+                normal: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+                    0.0, 0.0, 1.0,
+                ))
+                .expect("normal"),
+                u_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+                    1.0, 0.0, 0.0,
+                ))
+                .expect("axis"),
+                offset: 0,
+            });
+        }
+        scan
+    };
+
+    let run = |scan: &crate::container::ContainerScan<'_>| {
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        let count = crate::decode::with_service_context(|ctx| {
+            super::transfer_feature_extrusion_surfaces(
+                ctx,
+                scan,
+                &mut ir,
+                &mut AnnotationBuilder::new(),
+                &mut losses,
+                &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+            )
+        })
+        .expect("extrusion surface transfer");
+        (count, losses)
+    };
+
+    // Unique saved internal_id maps cleanly to the generated plane surface.
+    let (unique_count, unique_losses) = run(&make_scan([1, 2], false));
+    assert_eq!(unique_count, 1);
+    assert!(unique_losses.is_empty());
+
+    // Duplicate saved internal_id must not map either row onto the generated surface.
+    let (dup_count, dup_losses) = run(&make_scan([1, 1], false));
+    assert_eq!(dup_count, 0);
+    assert!(dup_losses.is_empty());
+
+    // Ambiguous segment external_id must also refuse the saved-section join.
+    let (amb_count, amb_losses) = run(&make_scan([1, 2], true));
+    assert_eq!(amb_count, 0);
+    assert!(amb_losses.is_empty());
+}

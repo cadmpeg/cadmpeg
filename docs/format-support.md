@@ -109,6 +109,10 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | FBX `.fbx`                                                    | L0    |
 | PTC Creo Elements/Direct `.pkg`, `.bdl`, `.sdpc`, and `.sdac` | L0    |
 | BRL-CAD (`.g`)                                                | L0    |
+| Kubotek KeyCreator / CADKEY `.ckd`                            | L0    |
+| ASCON KOMPAS-3D `.m3d`, `.a3d`, and `.cdw`                    | L0    |
+| C3D Labs Geometric Kernel `.c3d`                              | L0    |
+| TopSolid (`.TopPrt`, `.TopAsm`, and `.top`)                   | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1785,6 +1789,112 @@ Content detection across BRL-CAD v5 and v4, bounded object and granule walking, 
 - **Write:** None.
 
 See [`formats/brlcad.md`](formats/brlcad.md) and [`formats/brlcad-open-items.md`](formats/brlcad-open-items.md).
+
+## Kubotek KeyCreator / CADKEY `.ckd`
+
+**Container and kernel:** Kubotek KeyCreator / CADKEY proprietary `.ckd` documents using OLE2 Compound File Binary Format (`ckd:cfb`) or explicit CADKEY / KeyCreator native binary framing (`ckd:binary`), pairing native entity/level/layout/note tables with embedded Spatial ACIS solid/sheet B-rep segments.
+
+<!-- generated: dialects ckd -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `ckd:cfb`     | detected | none  |
+| `ckd:binary`  | detected | none  |
+| `ckd:unknown` | refused  | none  |
+
+<!-- /generated: dialects ckd -->
+
+Content detection separating KeyCreator / CADKEY OLE2 and binary `.ckd` containers from SolidWorks, Inventor, Alibre, IronCAD, Solid Edge, Revit, Navisworks, MicroStation DGN v8, generic Office OLE2, ZIP archives, and bare ACIS streams, container/stream inventory, OLE2 `SummaryInformation` and binary header metadata extraction, bounded embedded ACIS SAT/SAB segment probing under `WorkBudget`, and explicit typed losses establish L0. Opaque KeyCreator entity tables, embedded ACIS B-rep body lowering, levels/layers, 2D layouts/drawings, and notes block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects OLE2 CFBF containers carrying KeyCreator / CADKEY storages or corroborated companion CAD streams (`ckd:cfb`) and explicit CADKEY / KeyCreator / Kubotek binary `.ckd` headers (`ckd:binary`) while rejecting unrelated CAD CFB formats, generic Office OLE2, ZIP archives, bare ACIS streams, and prose (`ckd:unknown` is refused with `WrongFormat`).
+- **Metadata, ACIS probing, and losses:** Extracts OLE2 `\x05SummaryInformation` / `\x05DocumentSummaryInformation` and header/stream metadata (`title`, `subject`, `author`, `last_author`, `keywords`, `comments`, `revision`, `application`, `application_version`, `company`, `units`); probes embedded ACIS SAT/SAB (`ACIS BinaryFile`, `ASM BinaryFile`, and text SAT) segments under `WorkBudget`, reporting stream/offset/size/kind/version in `ContainerSummary` and `SourceMeta`; and emits explicit typed losses (`ckd/entity-tables.decode-pending`, `ckd/acis-brep.decode-pending`, `ckd/layers.decode-pending`, `ckd/layouts.decode-pending`, `ckd/notes.decode-pending`, plus container/metadata/scan faults).
+- **Write:** None.
+
+See [`formats/ckd.md`](formats/ckd.md) and [`formats/ckd-open-items.md`](formats/ckd-open-items.md).
+
+## ASCON KOMPAS-3D `.m3d`, `.a3d`, and `.cdw`
+
+**Container and kernel:** ASCON KOMPAS-3D native part (`.m3d`), assembly (`.a3d`), and 2D drawing (`.cdw`) files backed by the C3D geometric kernel, spanning two container generations: modern v17+ ZIP packages carrying `MetaInfo`/`MetaProductInfo` XML manifests alongside `Model`/`C3D`/`Graphic` binary streams (`kompas:m3d-zip`, `kompas:a3d-zip`, `kompas:cdw-zip`) and legacy pre-v17 Microsoft Compound File Binary (OLE2) containers (`kompas:ole2`).
+
+<!-- generated: dialects kompas -->
+
+**Ladder: L0.**
+
+| Dialect          | Read     | Write |
+| ---------------- | -------- | ----- |
+| `kompas:m3d-zip` | detected | none  |
+| `kompas:a3d-zip` | detected | none  |
+| `kompas:cdw-zip` | detected | none  |
+| `kompas:ole2`    | detected | none  |
+| `kompas:unknown` | refused  | none  |
+
+<!-- /generated: dialects kompas -->
+
+Content detection and strict ZIP/OLE2 cross-CAD disambiguation, `MetaInfo`/`MetaProductInfo` XML and OLE2 property-set/header metadata extraction, external assembly/drawing reference projection into CADIR v11, embedded C3D/model/sheet/preview stream classification, and explicit typed `kompas/*` losses establish L0. Opaque C3D B-rep geometry, parametric feature trees, sketches, and 2D drawing views and annotations block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects modern KOMPAS-3D v17+ ZIP archives via `MetaProductInfo` / `MetaInfo` manifests (`is_package`, `is_package_member`, `detect`, `detect_whole`) while strictly rejecting DWF/DWFx, 3DXML, F3D, FCStd, SCDOC, Shapr3D, PVZ, OOXML, 3MF, STEPZ, IFCZip, and generic ZIPs; detects legacy KOMPAS-3D OLE2 CFBF containers via `FileHeader`/`MetaInfo`/`MetaProductInfo`/`Kompas*` markers while rejecting SolidWorks, Inventor, Alibre, IronCAD, Solid Edge, Revit, Navisworks, DGN v8, Microsoft Office, and generic OLE2 containers. Refuses unmatched inputs (`kompas:unknown`) with `WrongFormat`.
+- **Metadata, references, and losses:** Extracts UTF-8/UTF-16 XML `MetaInfo`/`MetaProductInfo` and OLE2 `\x05SummaryInformation`/`\x05DocumentSummaryInformation`/`FileHeader` metadata (title, designation, author, organization, material, mass, density, KOMPAS version, sheets, and external `.m3d`/`.a3d`/`.cdw` references) into validated CADIR v11 `SourceMeta`, external `ProductDefinition` records, and drawing sheet stubs, and reports explicit pending losses (`kompas/c3d-geometry.decode-pending`, `kompas/feature-tree.decode-pending`, `kompas/sketches.decode-pending`, `kompas/drawing-views.decode-pending`, `kompas/drawing-annotations.decode-pending`, `kompas/references.external-unresolved`, `kompas/preview.decode-pending`).
+- **Write:** None.
+
+See [`formats/kompas.md`](formats/kompas.md) and [`formats/kompas-open-items.md`](formats/kompas-open-items.md).
+
+## C3D Labs Geometric Kernel `.c3d`
+
+**Container and kernel:** C3D Labs geometric modeling kernel standalone `.c3d` model streams (`MbModel`) in binary (`c3d:binary`), ASCII (`c3d:ascii`), and ZIP-wrapped (`c3d:zip`) forms, refusing unsupported or noncanonical framing under `c3d:unknown`.
+
+<!-- generated: dialects c3d -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `c3d:binary`  | detected | none  |
+| `c3d:ascii`   | detected | none  |
+| `c3d:zip`     | detected | none  |
+| `c3d:unknown` | refused  | none  |
+
+<!-- /generated: dialects c3d -->
+
+Content detection distinguishing C3D Labs binary, ASCII, and ZIP-wrapped `.c3d` model streams from unrelated biomechanics `.c3d`, generic/foreign CAD ZIP, OLE2/CFB, STEP, Parasolid, ACIS, and OpenCASCADE files, header/version/endianness/flag parsing, bounded section and RFC 1950 zlib stream inspection under `WorkBudget`, model metadata extraction, and explicit typed `c3d/*` losses establish L0. Opaque C3D internal B-rep topology (`MbSolid`/`MbFace`/`MbSurface`), curves, meshes, assemblies (`MbAssembly`/`MbInstance`), and attributes block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects versioned binary (`C3D\0` / `C3DB`), labeled binary/ASCII (`c3d:*`, `#C3D-V*`, `C3D V*`, `MbModel C3D`), and ZIP-wrapped `.c3d` model containers while strictly rejecting biomechanics `.c3d` (`0x50` header key), OLE2/CFB, STEP, Parasolid, ACIS, OCCT, generic/foreign ZIPs, and prose text. Refuses unsupported C3D framing variants under `c3d:unknown` (`UnsupportedDialect`).
+- **Metadata, sections, and losses:** Scans framed `C3DS`/ASCII sections, embedded RFC 1950 zlib streams, and C3D kernel class markers under `WorkBudget` and `DecodeContext` decompression caps; surfaces header/version/endianness/inventory and model metadata (`model_name`, `author`, `application`, `units`, `schema`, `created`, `comments`, `source_file`) on CADIR `SourceMeta`; and emits explicit typed losses (`c3d/brep.decode-pending`, `c3d/curves.decode-pending`, `c3d/mesh.decode-pending`, `c3d/assembly.decode-pending`, `c3d/attributes.decode-pending`).
+- **Write:** None.
+
+See [`formats/c3d.md`](formats/c3d.md) and [`formats/c3d-open-items.md`](formats/c3d-open-items.md).
+
+## TopSolid (`.TopPrt`, `.TopAsm`, and `.top`)
+
+<!-- generated: dialects topsolid -->
+
+**Ladder: L0.**
+
+| Dialect            | Read     | Write |
+| ------------------ | -------- | ----- |
+| `topsolid:v7-part` | detected | none  |
+| `topsolid:v7-asm`  | detected | none  |
+| `topsolid:v6`      | detected | none  |
+| `topsolid:unknown` | refused  | none  |
+
+<!-- /generated: dialects topsolid -->
+
+Content detection distinguishing TopSolid 7 ZIP packages and binary streams (`.TopPrt`, `.TopAsm`) and legacy Missler TopSolid 6 OLE2 CFBF/binary containers (`.top`) from DWF, 3DXML, F3D, FCStd, SCDOC, Shapr3D, PVZ, SolidWorks, Inventor, Alibre, IronCAD, Solid Edge, Revit, Navisworks, OOXML, and generic ZIP/OLE2 containers, container member/stream inventory, header/XML/OLE2 metadata extraction, bounded embedded Parasolid transmit boundary scanning under `WorkBudget`, and explicit typed `topsolid/*` losses establish L0. Opaque TopSolid feature trees, B-rep/Parasolid body lowering, assembly constraints, and PDM vault properties block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects TopSolid 7 ZIP packages (`is_package`, `is_package_member`, `detect`, `detect_whole`) and native binary streams across `topsolid:v7-part` and `topsolid:v7-asm`, plus legacy TopSolid 6 OLE2 CFBF and binary stream containers under `topsolid:v6`. Refuses unrecognized inputs (`topsolid:unknown`) with `WrongFormat`.
+- **Metadata and Parasolid boundary scanning:** Extracts version, application, author, title, subject, company, units, and PDM summary attributes from TopSolid XML manifests/properties, UTF-8/UTF-16LE records, and OLE2 `\x05SummaryInformation`/`\x05DocumentSummaryInformation`; locates embedded Parasolid text (`**ABCDEFGHIJKLMNOPQRSTUVWXYZ**`), binary (`PS\0\0` + `TRANSMIT FILE`), and `SCH_` schema boundaries under `WorkBudget`; and emits explicit typed losses (`topsolid/feature-tree.decode-pending`, `topsolid/brep.decode-pending`, `topsolid/parasolid.decode-pending`, `topsolid/assembly-constraints.decode-pending`, `topsolid/pdm-properties.decode-pending`, `topsolid/preview.decode-pending`).
+- **Write:** None.
+
+See [`formats/topsolid.md`](formats/topsolid.md) and [`formats/topsolid-open-items.md`](formats/topsolid-open-items.md).
 
 ## Maintaining these profiles
 

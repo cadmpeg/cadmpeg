@@ -21,12 +21,12 @@ const ENTRY_END: &[u8] = b"\xe3\x00\x00\xe2\x00\x18\xe5\xe2\x18\x18\x18";
 
 fn first_entry(data: &[u8], at: usize) -> Option<(usize, u32, usize)> {
     (data.get(at..at + 3) == Some(&[0xf4, 0x06, 0xf8])).then_some(())?;
-    let (_, after_count) = psb::complete_compact_int(data, at + 3)?;
+    let (_, after_count) = psb::compact_int(data, at + 3)?;
     (data.get(after_count) == Some(&0xf7)).then_some(())?;
     let (_, after_class) = psb::reference_id(data, after_count + 1).ok()?;
     (data.get(after_class..after_class + 4) == Some(&[0xfb, 0xe3, 0xf7, 0x03])).then_some(())?;
     let key_at = after_class + 4;
-    let (key, end) = psb::complete_compact_int(data, key_at)?;
+    let (key, end) = psb::compact_int(data, key_at)?;
     (data.get(end..end + 2) == Some(&[0xf6, 0x02])).then_some((key_at, key, end + 2))
 }
 
@@ -42,7 +42,7 @@ fn entry_range(data: &[u8], key: u32, entry_limit: usize) -> Option<Range<usize>
         if data.get(at) != Some(&0xe3) {
             continue;
         }
-        let Some((candidate, after)) = psb::complete_compact_int(data, at + 1) else {
+        let Some((candidate, after)) = psb::compact_int(data, at + 1) else {
             continue;
         };
         if data.get(after..after + 2) != Some(&[0xf6, 0x02]) {
