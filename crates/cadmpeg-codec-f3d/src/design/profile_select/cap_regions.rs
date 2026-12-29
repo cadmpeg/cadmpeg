@@ -29,10 +29,12 @@ pub(super) mod compact;
 pub(super) mod joined;
 pub(super) mod material;
 pub(super) mod new_body;
+pub(crate) mod outline;
 pub(super) mod overlap;
 pub(super) mod placed;
 pub(super) mod section_face;
 pub(super) mod spatial;
+pub(super) mod turned;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -1497,7 +1499,7 @@ impl<'a> CoedgesByEdge<'a> {
     }
 }
 
-pub(super) struct HistoricalTopologyIndex<'a> {
+pub(crate) struct HistoricalTopologyIndex<'a> {
     topology: &'a AsmHistoricalTopology,
     face_surfaces: KeyedRows<'a, AsmHistoricalCarrierBinding>,
     surface_planes: KeyedRows<'a, AsmHistoricalPlane>,
@@ -1511,7 +1513,7 @@ pub(super) struct HistoricalTopologyIndex<'a> {
 }
 
 impl<'a> HistoricalTopologyIndex<'a> {
-    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+    pub(crate) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
             topology,
             face_surfaces: KeyedRows::new(&topology.face_surfaces),

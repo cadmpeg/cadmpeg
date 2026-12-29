@@ -52,6 +52,7 @@ fn count(result: &DecodeResult, code: StepLossCode) -> usize {
 #[test]
 fn a_saved_view_is_named_by_its_record_then_its_camera_then_its_model() {
     for (view, camera, model_name, expected) in [
+        ("", "", "unnamed view 1", Some("unnamed view 1")),
         ("View", "Camera", "Model", Some("View")),
         ("", "Camera", "Model", Some("Camera")),
         (" ", "Camera", "Model", Some("Camera")),

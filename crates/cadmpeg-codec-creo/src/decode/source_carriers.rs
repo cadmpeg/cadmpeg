@@ -107,14 +107,7 @@ fn surface_geometries_agree(first: &SurfaceGeometry, second: &SurfaceGeometry) -
             if dot.abs() < 1.0 - EPS_CARRIER_AGREEMENT {
                 return false;
             }
-            let b_angle = if dot < 0.0 {
-                -b.half_angle().get()
-            } else {
-                b.half_angle().get()
-            };
-            if !close_len(a.half_angle().get(), b_angle)
-                || !close_len(a.ratio().get(), b.ratio().get())
-            {
+            if !close_len(a.ratio().get(), b.ratio().get()) {
                 return false;
             }
             let (along, radial) = axial_offset_and_radial_distance(
@@ -123,11 +116,14 @@ fn surface_geometries_agree(first: &SurfaceGeometry, second: &SurfaceGeometry) -
                 b.origin().get(),
             );
             let scale = point_scale(a.origin().get(), b.origin().get());
+            let angle = b.half_angle().get() * dot.signum();
+            let radius = a.radius().get() + along * a.half_angle().get().tan();
+            // The two nappes are one surface, so the axis can point into either.
             radial <= EPS_CARRIER_AGREEMENT * scale
-                && close_len(
-                    a.radius().get() + along * a.half_angle().get().tan(),
-                    b.radius().get(),
-                )
+                && [1.0, -1.0].into_iter().any(|nappe| {
+                    close_len(a.half_angle().get(), nappe * angle)
+                        && close_len(radius, nappe * b.radius().get())
+                })
         }
         (
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(a)),
@@ -1281,11 +1277,11 @@ mod tests {
             &cylinder(0.0, 3.0),
             &cylinder(0.0, 4.0)
         ));
-        let cone = |z: f64, radius: f64, half_angle: f64| {
+        let cone_along = |axis: f64, z: f64, radius: f64, half_angle: f64| {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                 cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
                     cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
-                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, axis),
                     cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
                     radius,
                     1.0,
@@ -1294,6 +1290,7 @@ mod tests {
                 .expect("cone"),
             ))
         };
+        let cone = |z, radius, half_angle| cone_along(1.0, z, radius, half_angle);
         assert!(super::surface_geometries_agree(
             &cone(0.0, 2.0, 0.5),
             &cone(0.0, 2.0 + 1.0e-15, 0.5 + 1.0e-15)
@@ -1305,6 +1302,14 @@ mod tests {
         assert!(!super::surface_geometries_agree(
             &cone(0.0, 2.0, 0.5),
             &cone(0.0, 3.0, 0.5)
+        ));
+        assert!(super::surface_geometries_agree(
+            &cone(3.0, 0.0, 0.5),
+            &cone_along(-1.0, 3.0, 0.0, 0.5)
+        ));
+        assert!(!super::surface_geometries_agree(
+            &cone(0.0, 2.0, 0.5),
+            &cone_along(-1.0, 0.0, 2.0, 0.5)
         ));
     }
 

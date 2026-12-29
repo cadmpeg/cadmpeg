@@ -223,7 +223,7 @@ impl<'a> ExtrudeFastIndex<'a> {
 }
 
 pub(crate) mod absent_curves;
-mod cap_regions;
+pub(crate) mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
@@ -239,6 +239,7 @@ mod stored_loop_cap;
 mod stored_rings;
 mod text_picks;
 mod transition_check;
+mod turned_profile;
 use transition_check::{Checked, ShownBy};
 
 #[derive(Clone, Copy)]
@@ -1185,7 +1186,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     }
                     let sketch_selected = typed_group.is_some_and(|group| {
                         selects_sketch_curves(group, curve_resolution.paths.profile_curves)
-                    });
+                    }) || names_absent_sketch(scope);
                     let faces = if sketch_selected {
                         None
                     } else {
@@ -2741,6 +2742,14 @@ fn selects_sketch_curves(
     profile_curves
         .iter()
         .any(|selection| selection_in_group(selection, group))
+}
+
+/// Whether a profile operand of `scope` selects curves of a Sketch that the
+/// design does not hold.
+fn names_absent_sketch(scope: &DesignParameterScope) -> bool {
+    scope
+        .extrude_native_profiles()
+        .is_some_and(|profiles| profiles.iter().any(|profile| profile.sketch_absent))
 }
 
 fn historical_face_profile_selection(
@@ -7720,6 +7729,13 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     }
                     losses.extend(assumed);
                 }
+            }
+            if let Some((shown, loss)) =
+                turned_profile::read(revolution, profile, resolution, scoped)?
+            {
+                *profile = ProfileRef::Planar(shown);
+                inferred.insert(revolution.group.clone());
+                losses.push(loss);
             }
             if let Some(reason) =
                 unresolved_revolve_reason(revolution.scope, profile, operand.as_ref(), resolution)
