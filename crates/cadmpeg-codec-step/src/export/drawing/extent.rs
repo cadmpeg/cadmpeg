@@ -130,6 +130,10 @@ impl<'a> Extents<'a> {
         self.definitions.get(id).copied()
     }
 
+    pub(super) fn occurrence(&self, id: &str) -> Option<&'a Occurrence> {
+        self.occurrences.get(id).copied()
+    }
+
     pub(super) fn of_bodies(
         &mut self,
         b: &Builder<'_>,

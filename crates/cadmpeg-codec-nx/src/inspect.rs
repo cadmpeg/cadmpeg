@@ -192,6 +192,12 @@ pub(super) fn summarize(scan: &Scan) -> Result<ContainerSummary, CodecError> {
     let container_kind = classification.container_kind();
     let (dialects, mut losses) = classification.into_report_parts();
     losses.extend(scan.container.deviation_losses());
+    for entry in scan.container.bounded_indexed_om_entries() {
+        losses.push(
+            crate::loss::NxLossCode::SourceScanBounded
+                .note(container::indexed_om_search_bound_reason(&entry.name)),
+        );
+    }
     Ok(ContainerSummary::new(
         dialects,
         container_kind,
@@ -259,5 +265,44 @@ mod tests {
             assert!(!attributes.contains_key("records.body"));
             assert!(!attributes.contains_key("records.live.body"));
         });
+    }
+
+    #[test]
+    fn a_bounded_indexed_section_search_is_reported_when_inspecting() {
+        let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
+            "/Root/UG_PART/UG_PART",
+            crate::test_support::test_om::indexed_om_section(),
+        )]);
+        let container = crate::container::scan_bytes(file.as_slice()).unwrap();
+        let entry_name = container.entries[0].name.clone();
+        container
+            .indexed_section_layouts
+            .set(crate::container::IndexedSectionCache::Borrowed {
+                sections: Vec::new(),
+                blocks: std::collections::BTreeMap::new(),
+                bounded_entries: vec![0],
+            })
+            .expect("the cache is empty");
+        let scan = crate::scan::Scan {
+            container,
+            streams: Vec::new(),
+            losses: Vec::new(),
+        };
+        let summary = super::summarize(&scan).expect("inspection summary");
+        let bounded = summary
+            .losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind())
+            .collect::<Vec<_>>();
+        assert_eq!(bounded.len(), 1, "{:#?}", summary.losses);
+        let expected = format!(
+            "The indexed object-model section search in {entry_name} reached its work bound of {}",
+            crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK,
+        );
+        assert!(
+            bounded[0].message.contains(&expected),
+            "{}",
+            bounded[0].message
+        );
     }
 }
