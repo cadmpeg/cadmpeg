@@ -111,10 +111,16 @@ fn parameter_on(points: &[Point3], parameters: &[f64], end: ArcEnd, fit: f64) ->
         .map(|(_, parameter)| parameter)
 }
 
-pub(crate) fn move_seam(
-    curve: &IntersectionCurve,
-    arcs: &[[ArcEnd; 2]],
-) -> Option<IntersectionCurve> {
+struct ClosedChart {
+    points: Vec<Point3>,
+    parameters: Vec<f64>,
+    fit: f64,
+    low: f64,
+    high: f64,
+    period: f64,
+}
+
+fn closed_chart(curve: &IntersectionCurve) -> Option<ClosedChart> {
     if !is_closed(curve) {
         return None;
     }
@@ -123,9 +129,28 @@ pub(crate) fn move_seam(
     let fit = curve.fit_tolerance.map_or(0.0, FitTolerance::get);
     let [low, high] = curve.samples.parameter_range();
     let period = high - low;
-    if period <= 0.0 {
-        return None;
-    }
+    (period > 0.0).then_some(ClosedChart {
+        points,
+        parameters,
+        fit,
+        low,
+        high,
+        period,
+    })
+}
+
+pub(crate) fn move_seam(
+    curve: &IntersectionCurve,
+    arcs: &[[ArcEnd; 2]],
+) -> Option<IntersectionCurve> {
+    let ClosedChart {
+        points,
+        parameters,
+        fit,
+        low,
+        high,
+        ..
+    } = closed_chart(curve)?;
     let arcs = arcs
         .iter()
         .map(|arc| {
@@ -189,17 +214,14 @@ pub(crate) fn move_seam_to_trims(
     limits: &[TrimLimit],
     arcs: &[[ArcEnd; 2]],
 ) -> Option<IntersectionCurve> {
-    if !is_closed(curve) {
-        return None;
-    }
-    let points = curve.samples.points();
-    let parameters = curve.samples.parameters();
-    let fit = curve.fit_tolerance.map_or(0.0, FitTolerance::get);
-    let [low, high] = curve.samples.parameter_range();
-    let period = high - low;
-    if period <= 0.0 {
-        return None;
-    }
+    let ClosedChart {
+        points,
+        parameters,
+        fit,
+        low,
+        high,
+        period,
+    } = closed_chart(curve)?;
     let [start, _] = curve.samples.endpoints();
     if arcs
         .iter()

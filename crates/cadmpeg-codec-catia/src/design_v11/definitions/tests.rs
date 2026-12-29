@@ -338,6 +338,44 @@ fn a_point_on_a_plane_has_two_coordinates() {
 }
 
 #[test]
+fn a_plane_frame_is_perpendicular_for_the_near_parallel_pair() {
+    let s = 1.0 / 3.0_f64.sqrt();
+    let (plane_ratios, mut records) = coordinates(20, "Real", &[1.0, 1.0, 1.0]);
+    let (direction_ratios, direction_records) = coordinates(40, "Real", &[s + 1.0e-12, s, s]);
+    let (values, value_records) = coordinates(10, "LENGTH", &[1.0, 0.0]);
+    records.extend(direction_records);
+    records.extend(value_records);
+    records.extend([
+        scalar(30, "LENGTH", 0.0),
+        NamedEntity::new(7, "GSMPlane").one("TypeObject", 8),
+        NamedEntity::new(8, "GSMPlaneEquation")
+            .list("Ratio", &plane_ratios)
+            .one("Length", 30),
+        NamedEntity::new(9, "GSMDirection")
+            .one("RatioX", direction_ratios[0])
+            .one("RatioY", direction_ratios[1])
+            .one("RatioZ", direction_ratios[2]),
+        element("GSMPoint"),
+        NamedEntity::new(DEFINITION, "GSMPointOnPlane")
+            .one("Support", 7)
+            .one("Direction", 9)
+            .list("Values", &values)
+            .property("Position", Property::Reals(vec![1.0, -1.0, 0.0])),
+    ]);
+    let result = decode(
+        outer_container_catpart(&named_part(&[ELEMENT], records)).0,
+        &DecodeOptions::default(),
+    );
+    let (stated, _) = plane(&result, ELEMENT);
+    let resolved = &stated[0]["resolved"];
+    assert!(!resolved.is_null(), "the point was not placed");
+    let at = vector(resolved);
+    let along = at[0] * s + at[1] * s + at[2] * s;
+    assert!(along.abs() <= 1.0e-15, "|dot| = {along}, point = {at:?}");
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+}
+
+#[test]
 fn a_cycle_of_definitions_has_no_position() {
     let mut records = offset(0, xy_plane());
     records[1] = NamedEntity::new(DEFINITION, "GSMPlaneOffset")

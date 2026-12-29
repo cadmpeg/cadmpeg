@@ -15,7 +15,7 @@ use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
 
 use super::primary::{header, Header, HeaderRead, Sequence};
-use super::{base, base_plan, node_type, own_definition, read_edit_program, DataType, SchemaPlan};
+use super::{base, base_plan, node_type, read_edit_program, DataType, SchemaPlan};
 use crate::stream::{read as read_transmit_header, TransmitForm};
 
 pub(crate) mod little_endian;
@@ -379,12 +379,11 @@ impl<'s, S: Encoding> Walk<'s, S> {
             read_edit_program(&mut view, header.version, kind, count)?
                 .map(|program| program.plan().clone())
         } else {
-            match header.assumed {
-                Some(assumed) => base::assumed_fields(assumed.lists, kind)
-                    .map(|fields| own_definition(kind, fields))
-                    .transpose()?,
-                None => base_plan(header.version, kind)?,
-            }
+            base_plan(
+                header.version,
+                header.assumed.map(|assumed| assumed.lists),
+                kind,
+            )?
         };
         plan.ok_or_else(|| TransmitStopReason::InvalidDefinition.into())
     }
