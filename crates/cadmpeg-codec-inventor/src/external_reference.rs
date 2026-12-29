@@ -2357,6 +2357,10 @@ pub(crate) mod tests {
     }
 
     fn push_external_reference(bytes: &mut Vec<u8>, id: u32) {
+        push_external_reference_with(bytes, id, 1, 4);
+    }
+
+    fn push_external_reference_with(bytes: &mut Vec<u8>, id: u32, occurrences: u32, flags: u32) {
         push_utf16(bytes, "relative/component.ipt");
         bytes.extend_from_slice(&(-1_i32).to_le_bytes());
         push_utf16(bytes, "library");
@@ -2364,7 +2368,9 @@ pub(crate) mod tests {
         push_utf16(bytes, "component");
         push_fields(bytes, "u32:0 u16:1 u16:2 31*16 32*16");
         push_u32(bytes, id);
-        push_fields(bytes, "u32:1 u32:12 u32:4");
+        push_u32(bytes, occurrences);
+        push_u32(bytes, 12);
+        push_u32(bytes, flags);
     }
 
     fn fixture_with_header_version(
@@ -3288,15 +3294,62 @@ pub(crate) mod tests {
     }
 
     /// An assembly stream at section-version entries 28 and 17, saved with
-    /// 2024: the pattern table `patterns`, the occurrences 11 and 13, and the
-    /// record 12 for the factory of the family.
-    pub(crate) fn stream_of_a_family_member(patterns: &[u8]) -> Vec<u8> {
+    /// 2024, up to the pattern table `patterns`.
+    fn head_saved_with_2024(patterns: &[u8]) -> Vec<u8> {
         const OCCURRENCE_VERSION_OFFSET: usize = 4 + 3 * 2;
         const SAVE_MAJOR_OFFSET: usize = 4 + 27 * 2 + 2;
         let suffix = [&[0x5a; 10], patterns, &[0x5a; 67]].concat();
         let mut bytes = model_state_head(17, 0, &suffix);
         bytes[OCCURRENCE_VERSION_OFFSET] = 28;
         bytes[SAVE_MAJOR_OFFSET] = 28;
+        bytes
+    }
+
+    /// An external reference of [`stream_with_a_placed_family_member`].
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct StoredReference {
+        pub(crate) id: u32,
+        pub(crate) occurrences: u32,
+        pub(crate) flags: u32,
+        /// The value after the family-table row, which flag `0x20` calls for.
+        pub(crate) member_value: Option<u32>,
+    }
+
+    /// An assembly stream with `references` and the occurrence 11 of the
+    /// reference 1 and 13 of the reference 5.
+    pub(crate) fn stream_with_a_placed_family_member(references: &[StoredReference]) -> Vec<u8> {
+        let mut bytes = head_saved_with_2024(&[0; 4]);
+        push_u32(
+            &mut bytes,
+            u32::try_from(references.len()).expect("a reference count"),
+        );
+        push_utf16(&mut bytes, "References");
+        push_u32(&mut bytes, 0);
+        for reference in references {
+            push_external_reference_with(
+                &mut bytes,
+                reference.id,
+                reference.occurrences,
+                reference.flags,
+            );
+            if let Some(value) = reference.member_value {
+                push_utf16(&mut bytes, "bracket-02");
+                push_u32(&mut bytes, value);
+            }
+        }
+        push_fields(&mut bytes, "u32:0 u32:2");
+        for record in [[0, 1, 11, 31], [0, 5, 13, 33]] {
+            push_record(&mut bytes, 28, 2024, record, "title", true);
+        }
+        bytes.extend_from_slice(b"tail");
+        bytes
+    }
+
+    /// An assembly stream at section-version entries 28 and 17, saved with
+    /// 2024: the pattern table `patterns`, the occurrences 11 and 13, and the
+    /// record 12 for the factory of the family.
+    pub(crate) fn stream_of_a_family_member(patterns: &[u8]) -> Vec<u8> {
+        let mut bytes = head_saved_with_2024(patterns);
         push_u32(&mut bytes, 2);
         push_utf16(&mut bytes, "References");
         push_u32(&mut bytes, 0);

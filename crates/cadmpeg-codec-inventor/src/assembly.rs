@@ -207,7 +207,7 @@ pub(crate) enum DropCause {
     Placement,
     /// Every occurrence and placement record was read. None places the
     /// occurrence or links it to a state, and its external reference sets
-    /// state bit `0x2000`.
+    /// state bit `0x2000` or is the factory of a family member.
     NoStoredPlacement,
 }
 
@@ -430,6 +430,7 @@ pub(crate) fn project_occurrences(
     let mut kind_conflicts = 0;
 
     let resolve = crate::native::ufrx::occurrence_resolver(external_references);
+    let members = crate::native::ufrx::FamilyMembers::of(external_references);
     for source in ufrx_occurrences {
         let recorded = occurrence_records.contains_key(&source.occurrence_id);
         kind_conflicts += usize::from(recorded && source.stands_for_a_document());
@@ -447,7 +448,7 @@ pub(crate) fn project_occurrences(
         };
         let identity = occurrence_records.get(&occurrence_id);
         if states.every_record_read
-            && reference.sets_state_2000()
+            && members.allow_no_record(reference)
             && !placements.contains_key(&occurrence_id)
             && identity.is_none_or(|record| {
                 record.is_some_and(|record| record.related_references.is_empty())
@@ -1701,6 +1702,27 @@ mod tests {
                 BTreeMap::from([(expected.unresolved(), NonZeroUsize::MIN)])
             );
         }
+        // The factory of a member that the document lists, without the state bit.
+        let mut member = external_reference(6, "part-02.ipt", [0, 0]);
+        member.set_member(5);
+        let projection = project_under_service_full(
+            &[ufrx_occurrence(5, 8, 0), ufrx_occurrence(6, 7, 1)],
+            &[external_reference(5, "part.ipt", [0, 0]), member],
+            &[assembly_occurrence(7)],
+            &[assembly_placement(7)],
+            super::OccurrenceStates {
+                every_record_read: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(projection.occurrences.len(), 1);
+        assert_eq!(
+            projection.unbuilt_placements,
+            [(
+                "inventor:assembly:instance#8".into(),
+                DropCause::NoStoredPlacement
+            )]
+        );
         // Two placements of one id are ambiguous, not absent.
         let twice = [assembly_placement(8), assembly_placement(8)];
         let projection = project_under_service_full(

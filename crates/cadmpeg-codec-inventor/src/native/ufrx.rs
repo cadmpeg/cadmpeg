@@ -15,7 +15,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 use serde::{ser::SerializeStruct, Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 
 /// The highest entry count of an occurrence table that the reader accepts.
@@ -829,9 +829,20 @@ impl ExternalReferenceRecord {
 
     /// State bit `0x2000`, whose role is unknown. The document can list an
     /// occurrence of a reference that sets it without an `AmDc` record and
-    /// without a placement, and can declare more occurrences than it lists.
-    pub(crate) fn sets_state_2000(&self) -> bool {
+    /// without a placement.
+    fn sets_state_2000(&self) -> bool {
         self.state[0] & 0x2000 != 0
+    }
+
+    /// Flag bit `0x10`, which a reference sets when member references name it.
+    fn has_factory_flag(&self) -> bool {
+        self.flags & 0x10 != 0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_member(&mut self, factory: u32) {
+        self.member_row = Some("part-02".into());
+        self.member_value = Some(factory);
     }
 
     fn document_id(&self) -> Option<&str> {
@@ -1001,6 +1012,65 @@ fn resolve_occurrence_reference<'r>(
     references: &'r [ExternalReferenceRecord],
 ) -> Option<&'r ExternalReferenceRecord> {
     occurrence_resolver(references)(occurrence)
+}
+
+/// The family links between the external references of one document. A member reference stores
+/// the `reference_id` of its factory after its family-table row.
+pub(crate) struct FamilyMembers {
+    /// The number of member references of each factory, by `reference_id`.
+    members: HashMap<u32, u64>,
+    unlinked: usize,
+}
+
+impl FamilyMembers {
+    pub(crate) fn of(references: &[ExternalReferenceRecord]) -> Self {
+        // Whether exactly one reference has the id and that reference is no member.
+        let mut candidates = HashMap::<u32, bool>::new();
+        for reference in references {
+            candidates
+                .entry(reference.reference_id)
+                .and_modify(|alone| *alone = false)
+                .or_insert(reference.member_value.is_none());
+        }
+        let is_factory = |id: u32| candidates.get(&id) == Some(&true);
+        let mut members = HashMap::<u32, u64>::new();
+        for factory in references
+            .iter()
+            .filter_map(|reference| reference.member_value)
+            .filter(|id| is_factory(*id))
+        {
+            *members.entry(factory).or_default() += 1;
+        }
+        let unlinked = references
+            .iter()
+            .filter(|reference| {
+                reference.member_value.is_some_and(|id| !is_factory(id))
+                    || reference.has_factory_flag() != members.contains_key(&reference.reference_id)
+            })
+            .count();
+        Self { members, unlinked }
+    }
+
+    /// The part of the occurrence count of `reference` that its member references make up.
+    pub(crate) fn count(&self, reference: &ExternalReferenceRecord) -> u64 {
+        self.members
+            .get(&reference.reference_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The references whose family link does not close: a member whose value names no single
+    /// reference that is not a member itself, and a reference whose factory flag does not agree
+    /// with the members that name it.
+    pub(crate) fn unlinked(&self) -> usize {
+        self.unlinked
+    }
+
+    /// Whether an occurrence of `reference` can lack an `AmDc` record and a placement: the
+    /// reference is the factory of a member, or it sets state bit `0x2000`.
+    pub(crate) fn allow_no_record(&self, reference: &ExternalReferenceRecord) -> bool {
+        self.count(reference) != 0 || reference.sets_state_2000()
+    }
 }
 
 pub(crate) fn occurrence_resolver<'r>(

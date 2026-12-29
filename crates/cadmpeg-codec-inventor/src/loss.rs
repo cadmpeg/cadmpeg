@@ -305,6 +305,9 @@ pub(crate) enum InventorLossCode {
     AssemblyOccurrenceKindConflict,
     /// A `UFRxDoc` occurrence names no external reference.
     AssemblyOccurrenceWithoutReference,
+    /// A family-member reference names no factory, or the factory flag of a
+    /// reference does not agree with the members that name it.
+    AssemblyFamilyMemberUnlinked,
     AssemblyLodTableUnattributed,
     /// The occurrence patterns of a `UFRxDoc` model state stay in the native
     /// records without a component pattern (AS-03).
@@ -774,6 +777,7 @@ impl InventorLossCode {
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::AssemblyOccurrenceKindConflict => "assembly.occurrence-kind-conflict",
             Self::AssemblyOccurrenceWithoutReference => "assembly.occurrence-without-reference",
+            Self::AssemblyFamilyMemberUnlinked => "assembly.family-member-unlinked",
             Self::AssemblySuppressionAssumed => "assembly.suppression-assumed",
             Self::AssemblyOccurrenceWithoutBlock => "assembly.occurrence-without-block",
             Self::AssemblyConstraintKindNative => "assembly.constraint-kind-native",
@@ -1152,6 +1156,7 @@ impl InventorLossCode {
             | Self::AssemblyLodTableFormAssumed
             | Self::AssemblyOccurrencePatternCountAssumed
             | Self::AssemblyOccurrencePatternIdUnlinked
+            | Self::AssemblyFamilyMemberUnlinked
             | Self::AssemblyOccurrencePatternPrototypeMismatch
             | Self::AssemblyOccurrencePatternVersionAssumed
             | Self::AssemblyOccurrencePatternGridUnmatched => LossTaxonomy::DecodeDiagnostic,
@@ -1465,6 +1470,7 @@ mod tests {
                 "assembly.occurrence-record-unread",
                 "assembly.occurrence-kind-conflict",
                 "assembly.occurrence-without-reference",
+                "assembly.family-member-unlinked",
                 "assembly.lod-table-unattributed",
                 "assembly.occurrence-pattern-native",
                 "assembly.occurrence-pattern-count-assumed",
