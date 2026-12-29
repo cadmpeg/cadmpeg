@@ -107,6 +107,7 @@ mod report;
 mod repro;
 mod scan;
 mod scene;
+mod small_list;
 mod tree;
 mod tsm;
 mod validate;

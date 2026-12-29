@@ -1425,6 +1425,32 @@ fn complex_datum_reads_identification_from_its_named_partial() {
 }
 
 #[test]
+fn a_typed_datum_base_still_names_its_datum() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let result = decode_inline(
+        "#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#7=DATUM('',$,#5,.F.,'A');
+#8=DATUM_SYSTEM('system','',#5,.F.,(#20));
+#20=DATUM_REFERENCE_COMPARTMENT('',$,#5,.F.,IDENTIFIED_DATUM(#7),());
+#99=UNRESOLVED_PRODUCT();",
+    );
+    let system = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|annotation| annotation.id.as_str() == "step:presentation:pmi#8")
+        .expect("datum system");
+    assert!(matches!(
+        &system.definition,
+        PmiDefinition::DatumSystem { references }
+            if references.as_slice().len() == 1
+                && references.as_slice()[0].datum.as_str() == "step:presentation:pmi#7"
+    ));
+}
+
+#[test]
 fn simple_datum_reads_identification_from_its_fifth_attribute() {
     use cadmpeg_ir::pmi::PmiDefinition;
 

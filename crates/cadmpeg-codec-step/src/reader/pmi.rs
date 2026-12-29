@@ -1537,18 +1537,18 @@ fn datum_references_for_compartment(
     }
     let mut unread = None;
     if let Some(base) = base {
-        visit_datum_ids(base, ctx, &mut |datum| {
+        for datum in super::reference::entities(base, ctx, "step_pmi_datum_id_walk") {
+            let datum = datum?;
             if annotations.get(datum).is_none() {
                 unread.get_or_insert(datum);
-                return Ok(());
+                continue;
             }
             typed.insert(datum);
             output.push(DatumReference {
                 modifiers: compartment_modifiers.clone(),
                 ..DatumReference::new(pmi_id(datum), precedence)
             });
-            Ok(())
-        })?;
+        }
     }
     Ok(match (unread, output.len()) {
         (Some(datum), _) => Err(format!(
@@ -1578,25 +1578,6 @@ fn datum_modifiers(record: &RawRecord) -> Option<&Value> {
 
 fn is_common_datum_list(value: Option<&Value>) -> bool {
     matches!(value, Some(Value::Typed(kind, _)) if kind == "COMMON_DATUM_LIST")
-}
-
-fn visit_datum_ids(
-    value: &Value,
-    ctx: &DecodeContext<'_>,
-    visitor: &mut impl FnMut(u64) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_pmi_datum_id_walk")?;
-    match value {
-        Value::Reference(id) => visitor(*id)?,
-        Value::Typed(_, inner) => visit_datum_ids(inner, ctx, visitor)?,
-        Value::List(values) => {
-            for value in values {
-                visit_datum_ids(value, ctx, visitor)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 fn datum_modifier(
