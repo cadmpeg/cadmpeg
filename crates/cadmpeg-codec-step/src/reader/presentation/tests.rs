@@ -1733,7 +1733,7 @@ fn curve_bounded_and_linear_extrusion_surfaces_use_surface_style_domain() {
             )
             .expect("domain")
         });
-        assert_eq!(got, expected, "{entity}");
+        assert!(got == expected, "{entity}");
     }
     for (entity, (r, g, b)) in [
         ("SURFACE_OF_LINEAR_EXTRUSION", (1.0, 0.0, 0.0)),
