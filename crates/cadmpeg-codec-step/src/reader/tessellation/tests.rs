@@ -959,14 +959,14 @@ fn valid_outer_with_broken_inner_repositioning_keeps_source_coordinates() {
 fn overflowing_repositioned_mesh_keeps_the_rest_of_the_file_and_reports_a_loss() {
     let decoded = decode_tessellation(
         &[],
-        "#70=COORDINATES_LIST('far coordinates',3,((1.E308,0.,0.),(10.,0.,0.),(0.,10.,0.)));\n\
-         #71=TRIANGULATED_FACE('far face',#70,3,((0.,0.,1.)),$,(),((1,2,3)));\n\
-         #80=CARTESIAN_POINT('',(1.E308,0.,0.));\n\
-         #81=DIRECTION('',(0.,0.,1.));\n\
-         #82=DIRECTION('',(1.,0.,0.));\n\
-         #83=AXIS2_PLACEMENT_3D('far',#80,#81,#82);\n\
-         #84=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('moved') TESSELLATED_GEOMETRIC_SET((#71)) TESSELLATED_ITEM());\n\
-         #85=TESSELLATED_SHAPE_REPRESENTATION('unowned',(#84),#2);",
+        "#170=COORDINATES_LIST('far coordinates',3,((1.E308,0.,0.),(10.,0.,0.),(0.,10.,0.)));\n\
+         #171=TRIANGULATED_FACE('far face',#170,3,((0.,0.,1.)),$,(),((1,2,3)));\n\
+         #180=CARTESIAN_POINT('',(1.E308,0.,0.));\n\
+         #181=DIRECTION('',(0.,0.,1.));\n\
+         #182=DIRECTION('',(1.,0.,0.));\n\
+         #183=AXIS2_PLACEMENT_3D('far',#180,#181,#182);\n\
+         #184=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#183) REPRESENTATION_ITEM('moved') TESSELLATED_GEOMETRIC_SET((#171)) TESSELLATED_ITEM());\n\
+         #185=TESSELLATED_SHAPE_REPRESENTATION('unowned',(#184),#2);",
     );
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(decoded
@@ -974,11 +974,11 @@ fn overflowing_repositioned_mesh_keeps_the_rest_of_the_file_and_reports_a_loss()
         .model
         .tessellations
         .iter()
-        .all(|mesh| mesh.id.as_str() != "step:tessellation:mesh#71"));
+        .all(|mesh| mesh.id.as_str() != "step:tessellation:mesh#171"));
     assert!(has_loss(
         &decoded.report().losses,
         cadmpeg_ir::unknown::part::Cause::Unreadable.kind(),
-        &["#71", "non-finite"],
+        &["#171", "non-finite"],
     ));
 }
 

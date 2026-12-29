@@ -39,6 +39,7 @@
           },
           "source_object": {
             "format": "step",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "#6"
           }
@@ -239,13 +240,13 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "geometry.document-angle-unit-unresolved",
-            "kind": "geometry_not_transferred",
+            "code": "geometry.document-angle-unit-assumed",
+            "kind": "decode_diagnostic",
             "namespace": "step"
           }
         },
-        "message": "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
-        "severity": "error"
+        "message": "no document plane-angle unit is assigned; angles are assumed to be radians",
+        "severity": "warning"
       }
     ],
     "notes": [
