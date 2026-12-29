@@ -221,9 +221,9 @@ fn base_feature_without_result_body_binding_keeps_its_reference() {
             &[35],
         ));
         records.push((35, u64::try_from(bulk.len()).unwrap()));
-        crate::test_support::lp_ascii(&mut bulk, &timeline_class);
+        cadmpeg_test_support::bytes::push_lp(&mut bulk, &timeline_class);
         bulk.extend_from_slice(&35_u64.to_le_bytes());
-        crate::test_support::lp_ascii(&mut bulk, "Timeline");
+        cadmpeg_test_support::bytes::push_lp(&mut bulk, "Timeline");
         bulk.extend_from_slice(&[0, 0]);
         crate::test_support::push_reference_u64(&mut bulk, 1400);
         bulk.extend_from_slice(&1_u32.to_le_bytes());

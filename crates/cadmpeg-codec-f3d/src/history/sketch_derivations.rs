@@ -2450,7 +2450,8 @@ mod tests {
     const COPY_SCOPE: u32 = 1450;
 
     fn projected_edge_archive(flag: u8) -> Vec<u8> {
-        use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+        use crate::test_support::{lp_utf16, push_reference_u64};
+        use cadmpeg_test_support::bytes::push_lp;
         const COMPANION: (&str, u32) = ("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1);
         let words = |out: &mut Vec<u8>, words: &[u32]| {
             for word in words {
@@ -2485,10 +2486,10 @@ mod tests {
         let mut recipe = vec![0; 10];
         words(&mut recipe, &[1, 3, 1]);
         words(&mut recipe, &[1]);
-        lp_ascii(&mut recipe, "7");
+        push_lp(&mut recipe, "7");
         words(&mut recipe, &[7, 1, 700, 0]);
         words(&mut recipe, &[0]);
-        lp_ascii(&mut recipe, "edge_recipe_data");
+        push_lp(&mut recipe, "edge_recipe_data");
         words(&mut recipe, &[u32::MAX; 2]);
         records.append_unpaired(COMPANION, SELECTION + 3, &recipe);
         records.append_unpaired(COMPANION, SELECTION + 4, &[0; 10]);

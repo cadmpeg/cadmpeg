@@ -555,17 +555,15 @@ fn patch_asm_geometry(
         } else if record.head() == "point" {
             if let Some(position) = positions.get(&id) {
                 let offset = asm_edits.required_payload_field(bytes, record, 3, 0x13)?;
-                for (component, value) in [
-                    position.x / LEN_TO_MM,
-                    position.y / LEN_TO_MM,
-                    position.z / LEN_TO_MM,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let at = offset + 1 + component * 8;
-                    AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                }
+                AsmEditSet::patch_vector_payload(
+                    bytes,
+                    offset + 1,
+                    [
+                        position.x / LEN_TO_MM,
+                        position.y / LEN_TO_MM,
+                        position.z / LEN_TO_MM,
+                    ],
+                )?;
             }
         } else if record.head() == "straight" {
             if let Some((origin, direction)) = lines.get(&id) {
@@ -598,10 +596,7 @@ fn patch_asm_geometry(
                         direction.z * scale,
                     ],
                 ]) {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                    AsmEditSet::patch_vector_payload(bytes, offset + 1, values)?;
                 }
             }
         } else if record.head() == "degenerate_curve" {
@@ -617,17 +612,15 @@ fn patch_asm_geometry(
                     }
                 };
                 let offset = asm_edits.required_payload_field(bytes, record, field_index, 0x13)?;
-                for (component, value) in [
-                    point.x / LEN_TO_MM,
-                    point.y / LEN_TO_MM,
-                    point.z / LEN_TO_MM,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let at = offset + 1 + component * 8;
-                    AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                }
+                AsmEditSet::patch_vector_payload(
+                    bytes,
+                    offset + 1,
+                    [
+                        point.x / LEN_TO_MM,
+                        point.y / LEN_TO_MM,
+                        point.z / LEN_TO_MM,
+                    ],
+                )?;
             }
         } else if record.head() == "ellipse" {
             if let Some((center, axis, direction, major_radius, minor_radius)) = conics.get(&id) {
@@ -668,10 +661,7 @@ fn patch_asm_geometry(
                         direction.z * major,
                     ],
                 ]) {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                    AsmEditSet::patch_vector_payload(bytes, offset + 1, values)?;
                 }
                 let ratio = turn * minor_radius / major_radius;
                 AsmEditSet::patch_f64_payload(bytes, ratio_offset + 1, ratio)?;
@@ -703,10 +693,7 @@ fn patch_asm_geometry(
                     scale,
                 );
                 for (offset, values) in fields.into_iter().zip([origin_v, normal_v, u_axis_v]) {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                    AsmEditSet::patch_vector_payload(bytes, offset + 1, values)?;
                 }
             }
         } else if record.head() == "sphere" {
@@ -738,10 +725,7 @@ fn patch_asm_geometry(
                     .into_iter()
                     .zip([center_v, ref_v, axis_v])
                 {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                    AsmEditSet::patch_vector_payload(bytes, offset + 1, values)?;
                 }
                 AsmEditSet::patch_f64_payload(bytes, fields[1] + 1, scaled_radius)?;
             }
@@ -776,10 +760,7 @@ fn patch_asm_geometry(
                     .into_iter()
                     .zip([center_v, axis_v, ref_v])
                 {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                    AsmEditSet::patch_vector_payload(bytes, offset + 1, values)?;
                 }
                 for (offset, value) in [fields[2], fields[3]].into_iter().zip([major, minor]) {
                     AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
@@ -823,10 +804,7 @@ fn patch_asm_geometry(
                         [sine_sign, cosine_sign],
                     );
                 for (offset, values) in fields.iter().zip([origin_v, axis_v, ref_v]) {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                    AsmEditSet::patch_vector_payload(bytes, offset + 1, values)?;
                 }
                 for (offset, value) in [
                     (ratio_offset, ratio),

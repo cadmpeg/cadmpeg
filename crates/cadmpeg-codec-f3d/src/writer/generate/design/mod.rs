@@ -1517,6 +1517,14 @@ fn restated<'a>(
         }
         written.get(evaluation.of.state()?.feature()?)
     };
+    let definitions = &target.model.product_definitions;
+    let mut body_owners = HashMap::new();
+    for definition in definitions {
+        for body in &definition.bodies {
+            body_owners.entry(body).or_insert(&definition.id);
+        }
+    }
+    let placements = cadmpeg_ir::products::Placements::new(definitions, &[]);
     let mut restated = BTreeMap::new();
     let mut limit_error = None;
     let mut read = |index: usize, state: Result<ResolvedState, StateResolutionError>| {
@@ -1569,12 +1577,8 @@ fn restated<'a>(
             "the insertion history cannot stamp their names",
             unwritten_names.map(|(entity, _)| format!("{} in evaluation {id}", entity.id())),
         ));
-        let definitions = &target.model.product_definitions;
         let different_owners = state.owners().iter().filter(|(body, owner)| {
-            let current = definitions
-                .iter()
-                .find(|definition| definition.bodies.contains(body))
-                .map_or(&scope.definition, |definition| &definition.id);
+            let current = body_owners.get(body).copied().unwrap_or(&scope.definition);
             *owner != current
         });
         losses.extend(named_loss(
@@ -1585,7 +1589,8 @@ fn restated<'a>(
                 .map(|(body, owner)| format!("{body} owned by {owner} in evaluation {id}")),
         ));
         let different_members = state.members().iter().filter(|(occurrence, owner)| {
-            let current = cadmpeg_ir::products::owner(definitions, occurrence)
+            let current = placements
+                .owner(occurrence)
                 .map_or(&scope.definition, |definition| &definition.id);
             *owner != current
         });

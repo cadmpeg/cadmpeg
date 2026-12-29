@@ -2625,21 +2625,13 @@ pub(super) fn validate_procedural_surface_fit_edits(
     baseline: &CadIr,
     target: &CadIr,
 ) -> Result<BTreeMap<String, f64>, CodecError> {
-    let baseline = baseline
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface))
-        .collect::<BTreeMap<_, _>>();
-    let target = target
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface))
-        .collect::<BTreeMap<_, _>>();
     let mut edits = BTreeMap::new();
-    for (id, before) in baseline {
-        let after = target[id];
+    for (id, before, after) in paired_by_id(
+        &baseline.geometry.procedural_surfaces,
+        &target.geometry.procedural_surfaces,
+        |surface| (surface.id.as_str(), surface),
+        "F3D procedural-surface fit-tolerance edits require the unchanged construction-id set",
+    )? {
         if after.cache_fit_tolerance() == before.cache_fit_tolerance() {
             continue;
         }

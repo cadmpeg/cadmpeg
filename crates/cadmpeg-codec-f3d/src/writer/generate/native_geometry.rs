@@ -36,7 +36,7 @@ use super::native_bytes::{
     native_subident, native_surface_base, native_u16_string, native_vector,
 };
 use super::pcurve_domains::PcurveDomain;
-use crate::writer::primitives::{native_bool, unique_knot_count};
+use crate::writer::primitives::native_bool;
 use cadmpeg_asm::nurbs::support_chart::NativeChart;
 use cadmpeg_asm::units::LEN_TO_MM;
 
@@ -3672,7 +3672,7 @@ fn native_nurbs_1d<const D: usize>(
     native_enum(bytes, if periodic { 2 } else { 0 });
     native_count(
         bytes,
-        unique_knot_count(knots),
+        knots.chunk_by(|a, b| a == b).count(),
         "F3D unique-knot count exceeds i64",
     )?;
     native_nurbs_knots(bytes, knots)?;
@@ -5636,7 +5636,7 @@ fn native_nurbs_knot_counts(bytes: &mut Vec<u8>, knots: [&[f64]; 2]) -> Result<(
     for knots in knots {
         native_count(
             bytes,
-            unique_knot_count(knots),
+            knots.chunk_by(|a, b| a == b).count(),
             "F3D unique-knot count exceeds i64",
         )?;
     }
@@ -5644,26 +5644,20 @@ fn native_nurbs_knot_counts(bytes: &mut Vec<u8>, knots: [&[f64]; 2]) -> Result<(
 }
 
 fn native_nurbs_knots(bytes: &mut Vec<u8>, knots: &[f64]) -> Result<(), CodecError> {
-    let mut runs = Vec::<(f64, usize)>::new();
-    for knot in knots {
-        if let Some((value, count)) = runs.last_mut() {
-            if *value == *knot {
-                *count += 1;
-                continue;
-            }
-        }
-        runs.push((*knot, 1));
-    }
-    let run_count = runs.len();
-    for (index, (value, expanded)) in runs.into_iter().enumerate() {
-        let endpoint_extra = usize::from(index == 0 || index + 1 == run_count);
-        let stored = expanded
+    let mut runs = knots.chunk_by(|a, b| a == b).peekable();
+    let mut first = true;
+    while let Some(run) = runs.next() {
+        let last = runs.peek().is_none();
+        let endpoint_extra = usize::from(first || last);
+        first = false;
+        let stored = run
+            .len()
             .checked_sub(endpoint_extra)
             .filter(|value| *value > 0)
             .ok_or_else(|| {
                 CodecError::Malformed("F3D NURBS endpoint multiplicity is invalid".into())
             })?;
-        native_f64(bytes, value);
+        native_f64(bytes, run[0]);
         native_count(bytes, stored, "F3D knot multiplicity exceeds i64")?;
     }
     Ok(())
