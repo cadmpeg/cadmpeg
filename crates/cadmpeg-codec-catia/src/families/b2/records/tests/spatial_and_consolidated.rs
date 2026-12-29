@@ -31,6 +31,7 @@ fn b2_spatial_circle_parser_rejects_nonorthonormal_invalid_charts_and_nonfinite_
 
 #[test]
 fn offset_support_binding_scales_each_nurbs_parameter_domain() {
+    use crate::families::b2::records::OffsetSupportBinding;
     let tiny = 1e-200_f64;
     let mut carriers = crate::test_support::with_service_context(|ctx| {
         crate::families::a5a8::records::a5_surfaces(
@@ -106,7 +107,6 @@ fn offset_support_binding_scales_each_nurbs_parameter_domain() {
         u_range: interval([0.0, tiny]),
         v_range: interval([0.0, tiny]),
     };
-    use crate::families::b2::records::OffsetSupportBinding;
     assert_eq!(
         crate::families::b2::records::offset_support_carriers(
             std::slice::from_ref(&exact),

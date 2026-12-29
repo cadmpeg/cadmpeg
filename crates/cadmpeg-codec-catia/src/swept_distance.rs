@@ -360,7 +360,7 @@ fn normal_distance(
         SweepMotion::Line(direction) => {
             let arm = target.vector_from(from);
             let scale = direction.dot(direction);
-            if !(scale > 0.0) {
+            if !scale.is_finite() || scale <= 0.0 {
                 return None;
             }
             let residual = arm - direction.scale(arm.dot(direction) / scale);

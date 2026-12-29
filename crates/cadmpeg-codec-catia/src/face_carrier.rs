@@ -201,7 +201,7 @@ fn carrier_below<'a>(
 
 /// An analytic surface moved by `distance` along its normal. A zero distance
 /// keeps the stored surface. A collapsed offset has no carrier.
-fn analytic_shape<'a>(solved: &'a SolvedSurfaceGeometry, distance: f64) -> Shape<'a> {
+fn analytic_shape(solved: &SolvedSurfaceGeometry, distance: f64) -> Shape<'_> {
     if distance == 0.0 {
         return Shape::Analytic(Cow::Borrowed(solved));
     }

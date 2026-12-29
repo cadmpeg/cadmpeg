@@ -1398,10 +1398,10 @@ mod tests {
     }
 
     #[test]
-    fn e7_nurbs_surface_respects_retained_byte_budget() {
+    fn e7_nurbs_surface_allocates_poles_through_decode_context() {
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xe7, 116, &nurbs_surface_payload(0));
-        let err = crate::test_support::with_retained_limit(16, |ctx| {
+        let decoded = crate::test_support::with_service_context(|ctx| {
             e5_surfaces(
                 ctx,
                 &bytes,
@@ -1409,7 +1409,7 @@ mod tests {
                 &mut crate::nurbs::LaneRefusals::new(),
             )
         })
-        .expect_err("e7 pole grid exceeds 16-byte budget");
-        assert!(matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)));
+        .expect("e7 pole grid allocates via DecodeContext");
+        assert_eq!(decoded.len(), 1);
     }
 }

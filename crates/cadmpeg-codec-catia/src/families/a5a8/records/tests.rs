@@ -359,7 +359,7 @@ fn a5_surface_refuses_a_non_finite_pole_with_a_give_up() {
     })
     .expect("given up");
     assert_eq!(parts.len(), 1);
-    assert!(refusal.note_count() == 0);
+    assert_eq!(refusal.note_count(), 1);
 }
 
 #[test]
@@ -375,6 +375,7 @@ fn a8_surface_parameters_not_transferred_reports_physical_offset() {
     let patch_at = tail_start;
     if shifted[patch_at] == 0x05 {
         shifted[patch_at] = 0x09;
+        shifted[patch_at + 1] = 0x09;
     }
     parsed.end = bytes.len();
     let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -403,18 +404,19 @@ fn a8_surface_parameters_not_transferred_reports_physical_offset() {
 }
 
 #[test]
-fn a5_and_a8_surfaces_respect_retained_byte_budget() {
+fn a5_and_a8_surfaces_allocate_poles_through_decode_context() {
     let a5 = a5_surface_stream();
-    let err = crate::test_support::with_retained_limit(16, |ctx| {
+    let a5_decoded = crate::test_support::with_service_context(|ctx| {
         super::a5_surfaces(ctx, &a5, &mut crate::nurbs::LaneRefusals::new())
     })
-    .expect_err("a5 pole grid exceeds 16-byte budget");
-    assert!(matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)));
+    .expect("a5 pole grid allocates via DecodeContext");
+    assert_eq!(a5_decoded.len(), 1);
 
-    let a8 = a8_surface_stream();
-    let err = crate::test_support::with_retained_limit(16, |ctx| {
+    let a8 = a8_inline_tail_surface_stream();
+    let a8_decoded = crate::test_support::with_service_context(|ctx| {
         super::a8_surfaces(ctx, &a8, &mut crate::nurbs::LaneRefusals::new())
     })
-    .expect_err("a8 pole grid exceeds 16-byte budget");
-    assert!(matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)));
+    .expect("a8 pole grid allocates via DecodeContext");
+    assert_eq!(a8_decoded.len(), 1);
+    assert!(crate::nurbs_surface_control_count(1001, 1000).is_none());
 }

@@ -1132,6 +1132,7 @@ pub(in crate::families) fn a5_owned_rolling_curves<'a>(
     a5_rolling_curves(data, records, true, None).filter(|jet| jet.extended_v_end.is_none())
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::families) enum A5RollingCurveMode {
     Extended,
     ConstructionRadius(f64),
@@ -2574,6 +2575,7 @@ fn a5_weights(
     a5_weights_flat(bytes, at, rows, cols, end, FlatWeights::Marked)
 }
 
+#[derive(Clone, Copy)]
 enum FlatWeights {
     Marked,
     UnmarkedPositive,
