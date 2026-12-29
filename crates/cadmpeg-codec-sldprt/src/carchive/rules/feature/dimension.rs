@@ -309,8 +309,20 @@ fn dimhandle_tail(r: &mut Reader<'_>) -> Res<()> {
     } else {
         14
     });
+    let value = r.p + DIM_HANDLE_VALUE_ZEROS;
+    let after = value + size_of::<f64>();
+    if r.zeros(r.p, DIM_HANDLE_VALUE_ZEROS)
+        && r.eq(value, &1.0_f64.to_le_bytes())
+        && r.zeros(after, DIM_HANDLE_VALUE_ZEROS)
+    {
+        r.p = after + DIM_HANDLE_VALUE_ZEROS;
+    }
     dimhandle_sentinel(r)
 }
+
+/// The zero bytes on each side of the f64 `1` that a dimension handle can write before its i32
+/// `-1`.
+const DIM_HANDLE_VALUE_ZEROS: usize = 13;
 
 /// The zero byte, i32 `-1` and zero bytes that end a dimension handle.
 fn dimhandle_sentinel(r: &mut Reader<'_>) -> Res<()> {
@@ -754,7 +766,7 @@ pub(crate) fn displays(r: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::placement_with;
+    use super::{dimhandle_tail, placement_with};
     use crate::framed_string::MARKER as STRING_MARKER;
     use crate::test_support::carchive::read_with;
 
@@ -784,5 +796,24 @@ mod tests {
             r.p
         });
         assert_eq!(end_dimension, body_start + 266 + 44);
+    }
+
+    #[test]
+    fn a_dimension_handle_can_write_the_f64_1_before_its_end() {
+        let tail = |value: &[u8]| {
+            let bytes = [&[0; 14][..], value, &[0, 0xff, 0xff, 0xff, 0xff], &[0; 6]].concat();
+            crate::test_support::carchive::read_with_classes(
+                &bytes,
+                std::collections::HashMap::new(),
+                1,
+                Some(17_000),
+                |reader| dimhandle_tail(reader).map(|()| reader.p == bytes.len()),
+            )
+        };
+        assert_eq!(tail(&[]), Ok(true));
+        let value = [&[0; 13][..], &1.0_f64.to_le_bytes(), &[0; 13]].concat();
+        assert_eq!(tail(&value), Ok(true));
+        let other = [&[0; 13][..], &2.0_f64.to_le_bytes(), &[0; 13]].concat();
+        assert!(tail(&other).is_err());
     }
 }

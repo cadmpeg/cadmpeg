@@ -7,23 +7,22 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 fn group(face_role: &str) -> DesignConstructionOperandGroup {
-    cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:construction-group#20", "scope_record_index": 10,
-        "scope_reference_ordinal": 2, "record_index": 20, "byte_offset": 0, "class_tag": "338",
-        "members": [21], "member_offsets": [0],
-        "frame": {
-            "member_count_offset": 0, "auxiliary_record_indices": [],
-            "auxiliary_record_offsets": [], "auxiliary_paths": [],
-            "trailing_record_indices": [], "trailing_record_offsets": [],
-            "trailing_transforms": [], "trailing_dual_transforms": [], "trailing_flags": [],
-            "opaque_index": 1, "opaque_index_offset": 18, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22, "variant": false
-        },
-        "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
-        "extrude_role": "faces", "extrude_face_role": face_role, "role_offset": 0,
-        "paired_class_tag": "261", "paired_byte_offset": 0
-    }))
-    .unwrap()
+    let mut wire = crate::test_support::history::operand_group_wire(
+        "f3d:test:construction-group#20",
+        10,
+        &[21],
+    );
+    wire["scope_reference_ordinal"] = cadmpeg_core::json!(2);
+    wire["record_index"] = cadmpeg_core::json!(20);
+    wire["class_tag"] = cadmpeg_core::json!("338");
+    wire["role"] = cadmpeg_core::json!(
+        cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw()
+    );
+    wire["extrude_role"] = cadmpeg_core::json!("faces");
+    wire["extrude_face_role"] = cadmpeg_core::json!(face_role);
+    wire["paired_class_tag"] = cadmpeg_core::json!("261");
+    wire["paired_byte_offset"] = cadmpeg_core::json!(0);
+    cadmpeg_core::serde_erase::json::from_value(wire).unwrap()
 }
 
 fn operand() -> DesignFaceOperand {

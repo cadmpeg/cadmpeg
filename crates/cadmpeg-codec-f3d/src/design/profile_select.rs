@@ -1038,8 +1038,16 @@ fn parallel_to_sketch_plane(
             .ok()
             .and_then(|index| sketch.profiles.get(index))
             .is_some_and(|profile| {
-                let across = cadmpeg_ir::math::Vector3::from(profile.normal).dot(*normal.as_raw());
-                (across.abs() - 1.0).abs() <= cap_regions::PARALLEL_CAP
+                cadmpeg_ir::scalar::UnitVector3::normalized(profile.normal.into()).is_some_and(
+                    |other| {
+                        cadmpeg_ir::topology::parallel::directions(
+                            other,
+                            normal,
+                            cap_regions::PARALLEL_CAP_SINE,
+                        )
+                        .is_some()
+                    },
+                )
             })
     })
 }

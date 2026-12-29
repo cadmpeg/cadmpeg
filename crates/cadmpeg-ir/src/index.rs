@@ -257,6 +257,17 @@ macro_rules! define_model_index {
                 procedural_curves: ProceduralCurve, geometry;
                 tessellations: Tessellation, model;
                 appearances: Appearance, model;
+                product_definitions: $crate::products::ProductDefinition, model;
+                occurrences: $crate::products::Occurrence, model;
+                drawings: $crate::drawings::Drawing, model;
+                assets: $crate::assets::Asset, model;
+                pmi: $crate::pmi::PmiAnnotation, model;
+                presentation_layers: $crate::presentation::PresentationLayer, model;
+                physical_materials: $crate::physics::PhysicalMaterial, model;
+                colliders: $crate::physics::Collider, model;
+                articulations: $crate::physics::Articulation, model;
+                physics_scenes: $crate::physics::PhysicsScene, model;
+                point_clouds: $crate::point_cloud::PointCloud, model;
             ]
         }
     };
