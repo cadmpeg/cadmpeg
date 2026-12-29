@@ -95,13 +95,10 @@ fn promote_leading_new_body_promotes_join_on_solid_rib_and_boundary_fill() {
 
     let mut fill = FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
         boolean: join(),
-        ..BoundaryFill::new(
-            SetSelection::one(
-                Anchor::Input,
-                Picked::new(PickTarget::Native { within: None }),
-            ),
-            vec![],
-        )
+        ..BoundaryFill::new(SetSelection::one(
+            Anchor::Input,
+            Picked::new(PickTarget::Native { within: None }),
+        ))
     }));
     assert_eq!(
         fill.promote_leading_new_body(),
