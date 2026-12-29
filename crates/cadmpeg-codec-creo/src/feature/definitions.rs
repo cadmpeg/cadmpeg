@@ -1933,7 +1933,9 @@ fn placement_instruction_rows(
     payload: &[u8],
     definition_offset: usize,
 ) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
-    let table_class = named_array_class(payload, b"place_instruction_ptrs\0", 0, payload.len());
+    const NAME: &[u8] = b"place_instruction_ptrs\0";
+    let table_class = named_array_class(payload, NAME, 0, payload.len());
+    let table_start = find_bytes(payload, NAME, 0, payload.len());
     let cache = scalar::ScalarCache::default();
     (0..payload.len()).filter_map(move |marker| {
         let table_class = table_class?;
@@ -1948,7 +1950,25 @@ fn placement_instruction_rows(
         }
         let mut cursor = after_class + 1;
         let kind = next_solver_int(payload, &mut cursor)?;
-        let (offset_value, after_offset) = placement_instruction_offset(payload, cursor, &cache)?;
+        let Some((offset_value, after_offset)) =
+            placement_instruction_offset(payload, cursor, &cache)
+        else {
+            // The columns behind an offset of unknown width have no known place.
+            // Bytes in front of the table only look like such a row.
+            return table_start.is_some_and(|start| marker > start).then(|| {
+                FeaturePlacementInstruction {
+                    kind,
+                    offset_value: PlacementInstructionOffset::Unread,
+                    dimension_id: None,
+                    reference_id: None,
+                    geometry1_id: None,
+                    geometry2_id: None,
+                    member1: 0,
+                    member2: 0,
+                    offset: definition_offset + marker,
+                }
+            });
+        };
         cursor = after_offset;
         let dimension_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
         let reference_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
