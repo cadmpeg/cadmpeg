@@ -614,7 +614,7 @@ impl<'de> Deserialize<'de> for NonBlankString {
     where
         D: serde::Deserializer<'de>,
     {
-        crate::absent_key::deserialize_validated(
+        crate::absent_key::deserialize_validated::<_, String, _>(
             deserializer,
             Self::new,
             "source identity must not be blank",
