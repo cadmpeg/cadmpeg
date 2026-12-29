@@ -286,6 +286,73 @@ fn multiple_unresolved_contour_chains_collapse_to_one_counted_loss() {
 }
 
 #[test]
+fn damaged_first_contour_reports_a_loss_while_absent_tails_do_not() {
+    let kind = crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind();
+    let decode = |tail: &[u8]| {
+        let mut payload = b"srf_array\0\xf8\x01".to_vec();
+        payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+        payload.extend_from_slice(tail);
+        let parsed_rows = rows(&payload);
+        assert_eq!(parsed_rows.len(), 1);
+        let mut losses = Vec::new();
+        let mut contours = Vec::new();
+        super::with_decode_ctx(&payload, |ctx| {
+            crate::surface::parameter_records_for_rows_cached(
+                ctx,
+                &crate::scalar::ScalarCache::from_section(&payload),
+                &payload,
+                &parsed_rows,
+                &[],
+                Some(&mut contours),
+                &mut losses,
+            )
+        });
+        (contours, losses)
+    };
+    for (name, tail) in [
+        (
+            "invalid trv byte",
+            &[0x18, 0xe3, 0x18, 0xe3, 0x80, 0x01, 0x99][..],
+        ),
+        (
+            "truncated 2-byte header",
+            &[0x18, 0xe3, 0x18, 0xe3, 0x80][..],
+        ),
+        (
+            "zero 2-byte header id",
+            &[
+                0x18, 0xe3, 0x18, 0xe3, 0x80, 0x00, 0x01, 0x18, 0x18, 0x18, 0x18, 0xe1,
+            ][..],
+        ),
+    ] {
+        let (contours, losses) = decode(tail);
+        assert!(contours.is_empty(), "{name}: expected no contours");
+        assert!(
+            losses.iter().any(|loss| loss.code == kind),
+            "{name}: expected SurfaceContourChainUnresolved, got {losses:?}"
+        );
+    }
+    for (name, tail) in [
+        (
+            "row tail e1",
+            &[0x18, 0xe3, 0x18, 0xe3, 0xe1, 0x01, 0x02][..],
+        ),
+        ("null contour pointer", &[0x18, 0xe3, 0x18, 0xe3, 0xf1][..]),
+        (
+            "e1-closed local_sys followed by id-e1-e3",
+            &[0x18, 0xe3, 0x18, 0xe1, 0xe3, 0x84, 0x32, 0xe1, 0xe3][..],
+        ),
+    ] {
+        let (contours, losses) = decode(tail);
+        assert!(contours.is_empty(), "{name}: expected no contours");
+        assert!(
+            !losses.iter().any(|loss| loss.code == kind),
+            "{name}: expected no SurfaceContourChainUnresolved, got {losses:?}"
+        );
+    }
+}
+
+#[test]
 fn tabulated_cylinder_curve_replay_reports_a_loss_when_damaged() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 0, 0x18, 0xe3]);
