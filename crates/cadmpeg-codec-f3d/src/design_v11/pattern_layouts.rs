@@ -578,7 +578,23 @@ fn axis_input(
     });
     let (pick, own, by_identity) = match named {
         Some(named) => {
-            let own = named.lines().cloned().collect();
+            let agrees = |own: &&AxisValue| line.is_some_and(|line| agree(own, line));
+            let present = named.present_line();
+            let moved =
+                present.filter(agrees).is_none() && named.line.as_ref().filter(agrees).is_some();
+            let own = if moved {
+                named.line.as_ref()
+            } else {
+                present.or(named.line.as_ref())
+            }
+            .cloned();
+            let assumed = match named.holder {
+                read::AxisHolder::Unread => Some("the component of the pattern is assumed to hold the selected entity of the axis (DR-338)"),
+                _ => moved.then_some("the component that holds the selected entity of the axis is assumed to have stood in the component of the pattern without a displacement when the pattern was made (DR-338)"),
+            };
+            if let Some(assumed) = assumed {
+                source.assume(F3dLossCode::FeaturePatternAxisComponentAssumed, assumed);
+            }
             let by_identity = !named.is_own_origin();
             (named.pick(record), own, by_identity)
         }
@@ -593,20 +609,14 @@ fn axis_input(
                     direction: axis.direction,
                 })
                 .or_else(|| face_axis(pick.witness.as_ref()?.surface.as_ref()?));
-            (pick, Vec::from_iter(own), false)
+            (pick, own, false)
         }
     };
-    let agrees = line
-        .filter(|_| !own.is_empty())
-        .map(|line| own.iter().any(|own| agree(own, line)));
-    let reversed = line.filter(|_| relation.is_some()).and_then(|line| {
-        let mut senses = own
-            .iter()
-            .filter(|own| agree(own, line))
-            .map(|own| own.direction.as_raw().dot(*line.direction.as_raw()) < 0.0);
-        let first = senses.next()?;
-        senses.all(|other| other == first).then_some(first)
-    });
+    let lines = own.as_ref().zip(line);
+    let agrees = lines.map(|(own, line)| agree(own, line));
+    let reversed = lines
+        .filter(|_| agrees == Some(true) && relation.is_some())
+        .map(|(own, line)| own.direction.as_raw().dot(*line.direction.as_raw()) < 0.0);
     let picks = if agrees == Some(false) && !by_identity {
         Vec::new()
     } else {

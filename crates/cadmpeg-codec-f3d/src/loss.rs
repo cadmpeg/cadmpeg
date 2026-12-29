@@ -398,6 +398,7 @@ pub(crate) enum F3dLossCode {
     /// pattern, and the sense of travel about an axis that no 220-byte or
     /// 221-byte record stores.
     FeatureCircularPatternControlsAssumed,
+    FeaturePatternAxisComponentAssumed,
     FeaturePatternPayloadSeedUnconfirmed,
     FeatureRectangularPatternDistanceFormAssumed,
     FeaturePatternOptimizedComputeAssumed,
@@ -1457,6 +1458,7 @@ impl F3dLossCode {
             Self::FeatureCircularPatternControlsAssumed => {
                 "feature.circular-pattern-controls-assumed"
             }
+            Self::FeaturePatternAxisComponentAssumed => "feature.pattern-axis-component-assumed",
             Self::FeaturePatternPayloadSeedUnconfirmed => {
                 "feature.pattern-payload-seed-unconfirmed"
             }
@@ -2663,6 +2665,7 @@ impl F3dLossCode {
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureRevolveAxisTransitionAssumed
             | Self::FeatureCircularPatternControlsAssumed
+            | Self::FeaturePatternAxisComponentAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeatureRectangularPatternDirectionTwoRecordAssumed
@@ -3456,6 +3459,7 @@ impl F3dLossCode {
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureRevolveAxisTransitionAssumed
             | Self::FeatureCircularPatternControlsAssumed
+            | Self::FeaturePatternAxisComponentAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeaturePatternOptimizedComputeAssumed
@@ -4494,6 +4498,7 @@ mod tests {
                 "feature.mirror-plane-result-assumed",
                 "feature.mirror-plane-unresolved",
                 "feature.circular-pattern-controls-assumed",
+                "feature.pattern-axis-component-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",
                 "feature.pattern-optimized-compute-assumed",

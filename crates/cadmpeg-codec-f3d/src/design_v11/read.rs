@@ -2285,13 +2285,10 @@ impl<'a> Read<'a> {
             ));
         }
         if let Some((OriginEntity::Axis(axis), home)) = self.origin_home(scope, identity) {
+            let line = origin_line(axis);
             return Some(NamedAxis {
-                placed_line: self.moved_line(origin_line(axis), home, component),
-                context: Some(self.component_context(home, component)?),
-                ..NamedAxis::new(
-                    principal(OriginEntity::Axis(axis)),
-                    Some(origin_line(axis)),
-                )
+                holder: self.holder(home, component, Some(&line)),
+                ..NamedAxis::new(principal(OriginEntity::Axis(axis)), Some(line))
             });
         }
         let axis = self.work_axis_for_identity(scope, identity)?;
@@ -2301,8 +2298,8 @@ impl<'a> Read<'a> {
     }
 
     /// The axis or sketch curve that the direction of the pattern `holder`
-    /// names. The type table lists a work axis as an axis, and the feature that
-    /// makes the entity precedes the pattern.
+    /// names. The type table lists a work axis as an axis, the feature that makes
+    /// the entity precedes the pattern, and the component of the entity reads.
     pub(super) fn direction_entity(
         &self,
         scope: &'a DesignParameterScope,
@@ -2317,43 +2314,57 @@ impl<'a> Read<'a> {
             .feature
             .as_ref()
             .is_none_or(|feature| self.precedes_if_ordered(feature, holder));
-        (listed && ordered).then_some(axis)
+        let held = !matches!(axis.holder, AxisHolder::Unread);
+        (listed && ordered && held).then_some(axis)
     }
 
-    /// The entity `target` with the line `line` that the feature `holder` makes,
+    /// The entity `target` with the line `line` that the feature `maker` makes,
     /// for a pattern of `component`.
     fn held_axis(
         &self,
         scope: &DesignParameterScope,
         (target, line): (PickTarget, Option<AxisValue>),
-        holder: Option<&DesignParameterScope>,
+        maker: Option<&DesignParameterScope>,
         component: Option<&ProductDefinitionId>,
     ) -> NamedAxis {
-        let axis = NamedAxis {
-            feature: holder.map(crate::record_ids::neutral_feature_id),
-            ..NamedAxis::new(target, line)
-        };
-        let elsewhere = holder
-            .filter(|holder| holder.product_owner != scope.product_owner)
-            .and_then(|holder| self.datum_home(holder))
-            .and_then(|home| Some((home, self.component_context(home, component)?)));
-        let Some((home, context)) = elsewhere else {
-            return axis;
+        let holder = match maker {
+            Some(maker) if maker.product_owner == scope.product_owner => AxisHolder::Own,
+            Some(maker) => self.datum_home(maker).map_or(AxisHolder::Unread, |home| {
+                self.holder(home, component, line.as_ref())
+            }),
+            None => AxisHolder::Unread,
         };
         NamedAxis {
-            context: Some(context),
-            placed_line: axis
-                .line
-                .clone()
-                .and_then(|line| self.moved_line(line, home, component)),
-            ..axis
+            holder,
+            feature: maker.map(crate::record_ids::neutral_feature_id),
+            ..NamedAxis::new(target, line)
+        }
+    }
+
+    /// The component `home`, which holds an entity with the line `line`, as a
+    /// pattern of `component` sees it.
+    fn holder(
+        &self,
+        home: &ProductDefinitionId,
+        component: Option<&ProductDefinitionId>,
+        line: Option<&AxisValue>,
+    ) -> AxisHolder {
+        if home == component.unwrap_or(self.scope.definition) {
+            return AxisHolder::Own;
+        }
+        let Some(context) = self.component_context(home, component) else {
+            return AxisHolder::Unread;
+        };
+        AxisHolder::Other {
+            context,
+            line: line.and_then(|line| self.moved_line(line, home, component)),
         }
     }
 
     /// `line` of the component `home`, in the frame of `component`.
     fn moved_line(
         &self,
-        line: AxisValue,
+        line: &AxisValue,
         home: &ProductDefinitionId,
         component: Option<&ProductDefinitionId>,
     ) -> Option<AxisValue> {
@@ -3747,45 +3758,59 @@ fn definition_component_uuid(id: &ProductDefinitionId) -> Option<String> {
 /// The entity that the axis or direction selection of a pattern names.
 pub(super) struct NamedAxis {
     target: PickTarget,
-    /// Where another component than that of the pattern holds the entity.
-    context: Option<PickContext>,
+    pub(super) holder: AxisHolder,
     /// The feature that makes the entity.
     feature: Option<FeatureId>,
     /// The line of the entity in the frame of the component that holds it.
-    line: Option<AxisValue>,
-    /// The line of an entity of another component where that component now
-    /// stands, in the frame of the component of the pattern.
-    placed_line: Option<AxisValue>,
+    pub(super) line: Option<AxisValue>,
     /// Whether a sketch curve is a line, where the curve reads.
     pub(super) straight: Option<bool>,
+}
+
+/// The component that holds the entity of a pattern axis or direction.
+pub(super) enum AxisHolder {
+    /// The component of the pattern.
+    Own,
+    /// Another component. `line` is the line of the entity where that component
+    /// now stands, in the frame of the component of the pattern.
+    Other {
+        context: PickContext,
+        line: Option<AxisValue>,
+    },
+    Unread,
 }
 
 impl NamedAxis {
     fn new(target: PickTarget, line: Option<AxisValue>) -> Self {
         Self {
             target,
-            context: None,
+            holder: AxisHolder::Own,
             feature: None,
             line,
-            placed_line: None,
             straight: None,
         }
     }
 
-    /// The lines that the entity can have had in the frame of the pattern when
-    /// the pattern was made: a component can move after that.
-    pub(super) fn lines(&self) -> impl Iterator<Item = &AxisValue> {
-        self.placed_line.iter().chain(&self.line)
+    /// The line of the entity in the frame of the component of the pattern.
+    pub(super) fn present_line(&self) -> Option<&AxisValue> {
+        match &self.holder {
+            AxisHolder::Own | AxisHolder::Unread => self.line.as_ref(),
+            AxisHolder::Other { line, .. } => line.as_ref(),
+        }
     }
 
     /// Whether the entity is an axis of the origin of the pattern's component.
     pub(super) fn is_own_origin(&self) -> bool {
-        self.context.is_none() && matches!(self.target, PickTarget::Principal { .. })
+        matches!(self.holder, AxisHolder::Own)
+            && matches!(self.target, PickTarget::Principal { .. })
     }
 
     pub(super) fn pick(self, record: u32) -> Picked {
         Picked {
-            context: self.context,
+            context: match self.holder {
+                AxisHolder::Other { context, .. } => Some(context),
+                AxisHolder::Own | AxisHolder::Unread => None,
+            },
             ..named(self.target, record)
         }
     }

@@ -22,6 +22,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use super::body::{input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
 use super::pattern_layouts::{apply_suppressed, check_suppressed_in_run, PatternOptions};
+use super::read::AxisHolder;
 use crate::design::feature_project::pattern_seeds::{
     payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
 };
@@ -396,7 +397,8 @@ fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) 
 }
 
 /// The pick of the axis or sketch curve that the selection of `record` names,
-/// unless the entity is known and does not lie along `direction`.
+/// unless the pattern's own component holds the entity and its line does not lie
+/// along `direction`.
 fn named_direction(
     record: &DesignRectangularPatternDirection,
     direction: Option<UnitVector3>,
@@ -408,19 +410,19 @@ fn named_direction(
         source.component,
         source.feature,
     )?;
-    let along = named.straight != Some(false)
-        && (named.lines().next().is_none()
-            || named.lines().any(|line| {
-            direction.is_some_and(|direction| {
-                crate::design::face_resolve::parallel_vectors(
-                    direction.into(),
-                    line.direction.into(),
-                    EPS_DIRECTION_AGREEMENT,
-                )
-                .is_some()
-            })
-        }));
-    if !along {
+    let along = |line: &AxisValue| {
+        direction.is_some_and(|direction| {
+            crate::design::face_resolve::parallel_vectors(
+                direction.into(),
+                line.direction.into(),
+                EPS_DIRECTION_AGREEMENT,
+            )
+            .is_some()
+        })
+    };
+    let elsewhere = matches!(named.holder, AxisHolder::Other { .. });
+    let stands = named.line.is_none() || named.present_line().is_some_and(along);
+    if named.straight == Some(false) || !(stands || elsewhere) {
         source.assume(
             F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
             format_args!(
@@ -429,6 +431,12 @@ fn named_direction(
             ),
         );
         return None;
+    }
+    if !stands {
+        source.assume(
+            F3dLossCode::FeaturePatternAxisComponentAssumed,
+            "the component that holds the entity of the direction is assumed to have stood along the direction when the pattern was made (DR-95)",
+        );
     }
     Some(named.pick(record.selection_record_index))
 }

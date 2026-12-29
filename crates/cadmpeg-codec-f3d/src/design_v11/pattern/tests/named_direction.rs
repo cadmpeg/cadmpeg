@@ -32,6 +32,7 @@ use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, PositiveLength};
 use cadmpeg_ir::transform::Transform;
 
 const DISAGREES: F3dLossCode = F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees;
+const MOVED: F3dLossCode = F3dLossCode::FeaturePatternAxisComponentAssumed;
 const META: &str = "f3d:Design/MetaStream.dat";
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
@@ -279,12 +280,12 @@ fn turned() -> Option<Transform> {
 
 /// `scope` in the root component or in the part, beside the axes of the other
 /// component.
-fn across(
+fn across_document(
     mut scope: DesignParameterScope,
     inside: bool,
     place: Option<Transform>,
     places: &[&str],
-) -> Stated {
+) -> Document {
     let home = |inside| Some(owner(if inside { PART_UUID } else { ROOT_UUID }));
     scope.product_owner = home(inside);
     let mut document = beside_axes(scope, line_to([5.0, 0.0]));
@@ -298,7 +299,16 @@ fn across(
     for occurrence in &mut document.occurrences {
         occurrence.transform = place;
     }
-    document.stated()
+    document
+}
+
+fn across(
+    scope: DesignParameterScope,
+    inside: bool,
+    place: Option<Transform>,
+    places: &[&str],
+) -> Stated {
+    across_document(scope, inside, place, places).stated()
 }
 
 /// cadir-v11.md §5.8: a pick resolves in the component of its feature unless its
@@ -311,28 +321,25 @@ fn a_direction_states_the_component_that_holds_its_entity() {
         own: Some(placed_at("part")),
         target: None,
     };
-    for (inside, entity, target) in [
-        (false, names_entity(62, None), z_axis()),
-        (true, names_entity(12, None), z_axis()),
-        (false, WORK_AXIS, work_axis_target()),
-        (true, WORK_AXIS, work_axis_target()),
-        (false, CURVE, sketch_entity()),
-        (true, CURVE, sketch_entity()),
+    for (inside, entity, target, now) in [
+        (false, names_entity(62, None), z_axis(), X),
+        (true, names_entity(12, None), z_axis(), X),
+        (false, WORK_AXIS, work_axis_target(), X),
+        (true, WORK_AXIS, work_axis_target(), X),
+        (false, CURVE, sketch_entity(), Z),
+        (true, CURVE, sketch_entity(), Z),
     ] {
         let context = if inside { &from_part } else { &in_part };
-        // The turn takes X and Z into each other. The entity runs along one of
-        // them in the frame of its component and along the other where the part
-        // now stands.
-        for along in [X, Z] {
+        // The entity runs along `now` where the part now stands. The part can
+        // have stood in any other way when the pattern was made.
+        for along in [X, Y, Z] {
             let stated = across(pattern(16, along, entity), inside, turned(), &["part"]);
             let pick = first_pick(&stated);
             assert_eq!(pick.target, target, "{inside}");
             assert_eq!(pick.context.as_ref(), Some(context), "{inside}");
+            assert_eq!(stated.noted(MOVED), along != now, "{inside} {target:?}");
             assert!(!stated.noted(DISAGREES), "{inside} {target:?}");
         }
-        let stated = across(pattern(16, Y, entity), inside, turned(), &["part"]);
-        assert!(is_native(&first_pick(&stated)));
-        assert!(stated.noted(DISAGREES));
     }
 
     let twice = across(
@@ -345,6 +352,58 @@ fn a_direction_states_the_component_that_holds_its_entity() {
     assert_eq!(pick.target, work_axis_target());
     assert!(matches!(pick.context, Some(PickContext::Definition(_))));
     assert!(!twice.noted(DISAGREES));
+    assert!(twice.noted(MOVED));
+}
+
+#[test]
+fn a_direction_names_no_curve_that_is_no_line_in_another_component() {
+    let mut document = across_document(pattern(16, Z, CURVE), false, None, &["part"]);
+    document.sketches.entities[0].definition = EntityDefinition::Free(PlanarCurve::Circle {
+        center: planar([0.0; 2]),
+        radius: PositiveLength::new(6.0).unwrap(),
+    });
+    let stated = document.stated();
+    assert!(is_native(&first_pick(&stated)));
+    assert!(stated.noted(DISAGREES));
+}
+
+/// The placement of Sketch 494 names no scope, so its component does not read.
+fn without_sketch_scope(scope: DesignParameterScope) -> Stated {
+    let mut document = beside_axes(scope, line_to([5.0, 0.0]));
+    document.records.design_sketch_placements[0].scope_record_index = None;
+    document.stated()
+}
+
+#[test]
+fn an_entity_whose_component_does_not_read_is_no_direction_and_an_assumed_axis() {
+    let stated = without_sketch_scope(pattern(16, X, CURVE));
+    assert!(is_native(&first_pick(&stated)));
+    assert!(!stated.noted(MOVED) && !stated.noted(DISAGREES));
+
+    let stated = without_sketch_scope(circular(CURVE, 0.0));
+    let (pick, _) = axis_pick(&stated);
+    assert_eq!(pick.target, sketch_entity());
+    assert_eq!(pick.context, None);
+    assert!(stated.noted(MOVED));
+}
+
+#[test]
+fn a_pattern_without_a_component_names_the_origin_axis_of_the_root() {
+    let mut document = across_document(
+        pattern(16, Z, names_entity(12, None)),
+        false,
+        None,
+        &["part"],
+    );
+    for scope in &mut document.records.design_parameter_scopes {
+        if scope.kind() == DesignFeatureKind::RectangularPattern {
+            scope.product_owner = None;
+        }
+    }
+    let stated = document.stated();
+    let pick = first_pick(&stated);
+    assert_eq!((pick.target, pick.context), (z_axis(), None));
+    assert!(!stated.noted(MOVED));
 }
 
 #[test]
@@ -380,14 +439,58 @@ fn a_circular_axis_states_the_component_that_holds_it() {
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
     ]);
-    for (entity, target, place, reversed) in [
-        (names_entity(62, None), z_axis(), None, Some(false)),
-        (names_entity(62, None), z_axis(), upside_down, None),
-        (names_entity(62, None), z_axis(), turned(), Some(false)),
-        (WORK_AXIS, work_axis_target(), at_the_axis, Some(false)),
-        (WORK_AXIS, work_axis_target(), None, None),
+    for (entity, x, target, place, reversed, moved) in [
+        (
+            names_entity(62, None),
+            0.0,
+            z_axis(),
+            None,
+            Some(false),
+            false,
+        ),
+        (
+            names_entity(62, None),
+            0.0,
+            z_axis(),
+            upside_down,
+            Some(true),
+            false,
+        ),
+        (
+            names_entity(62, None),
+            0.0,
+            z_axis(),
+            turned(),
+            Some(false),
+            true,
+        ),
+        (
+            WORK_AXIS,
+            0.0,
+            work_axis_target(),
+            at_the_axis,
+            Some(false),
+            false,
+        ),
+        (
+            WORK_AXIS,
+            1.0,
+            work_axis_target(),
+            upside_down,
+            Some(true),
+            false,
+        ),
+        (
+            WORK_AXIS,
+            1.0,
+            work_axis_target(),
+            at_the_axis,
+            Some(false),
+            true,
+        ),
+        (WORK_AXIS, 0.0, work_axis_target(), None, None, false),
     ] {
-        let stated = across(circular(entity, 0.0), false, place, &["part"]);
+        let stated = across(circular(entity, x), false, place, &["part"]);
         let (pick, sense) = axis_pick(&stated);
         assert_eq!(pick.target, target);
         assert_eq!(
@@ -396,9 +499,12 @@ fn a_circular_axis_states_the_component_that_holds_it() {
         );
         assert_eq!(sense, reversed, "{target:?}");
         assert_eq!(stated.noted(ASSUMED), reversed.is_none(), "{target:?}");
+        assert_eq!(stated.noted(MOVED), moved, "{target:?}");
     }
     let scope = circular(WORK_AXIS, 1.0);
-    let (pick, sense) = axis_pick(&across(scope, false, None, &["part", "second"]));
+    let stated = across(scope, false, None, &["part", "second"]);
+    let (pick, sense) = axis_pick(&stated);
     assert_eq!(pick.target, work_axis_target());
     assert_eq!(sense, Some(false));
+    assert!(stated.noted(MOVED));
 }
