@@ -69,26 +69,41 @@ pub(in crate::decode) fn counterbore_dimensions(
     }) {
         generated_radii.push(radius);
     }
+    let tables = scan
+        .features
+        .definitions
+        .iter()
+        .filter(|definition| definition.identity.id() == 911)
+        .filter_map(|definition| Some((definition.offset, definition.dimensions.as_ref()?)))
+        .collect::<Vec<_>>();
     let has_feat_defs = scan
         .framing
         .sections
         .iter()
         .any(|section| section.name() == "FeatDefs");
-    let owner_range = has_feat_defs
-        .then(|| super::drilled::current_definitions::current_entry_range(scan, feature_id));
-    let dimension_tables = || {
-        scan.features
-            .definitions
-            .iter()
-            .filter(|definition| definition.identity.id() == 911)
-            .filter(|definition| match &owner_range {
-                Some(Some(range)) => range.contains(&definition.offset),
-                Some(None) => false,
-                None => true,
-            })
-            .filter_map(|definition| definition.dimensions.as_ref())
+    let own_entry = super::drilled::current_definitions::current_entry_range(scan, feature_id);
+    let own = tables
+        .iter()
+        .filter(|(offset, _)| {
+            own_entry
+                .as_ref()
+                .is_some_and(|entry| entry.contains(offset))
+        })
+        .map(|(_, table)| *table)
+        .collect::<Vec<_>>();
+    // A FeatDefs section that names no range for this hole contributes no table.
+    // An entry that holds no 911 table, and a file with no FeatDefs section, are
+    // proved from every 911 table.
+    let proving = if has_feat_defs && own_entry.is_none() {
+        Vec::new()
+    } else if own.is_empty() {
+        tables.into_iter().map(|(_, table)| table).collect()
+    } else {
+        own.clone()
     };
-    if let Some(dimensions) = counterbore_dimension_values(dimension_tables(), &generated_radii) {
+    if let Some(dimensions) =
+        counterbore_dimension_values(proving.iter().copied(), &generated_radii)
+    {
         return Some(dimensions);
     }
     let sources = counterbore_cylinder_sources(scan, feature_id)?;
@@ -107,9 +122,9 @@ pub(in crate::decode) fn counterbore_dimensions(
     };
     let source_spans = [source_span(first_source), source_span(second_source)];
     if source_spans.iter().any(Option::is_some) {
-        counterbore_envelope_dimension_values(dimension_tables(), &source_spans)
+        counterbore_envelope_dimension_values(proving.into_iter(), &source_spans)
     } else {
-        counterbore_unenveloped_dimension_values(dimension_tables())
+        counterbore_unenveloped_dimension_values(own.into_iter())
     }
 }
 
