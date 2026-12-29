@@ -15,6 +15,7 @@ use crate::parameter::{pointers::CurveUses, ParameterRecord};
 use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, Identity, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
@@ -503,16 +504,17 @@ fn resolve_pcurve_uses<'a>(
     let Some((start, end)) = chain_ends(&mapped, tolerance) else {
         return Ok(None);
     };
-    if start.distance(expected_start) <= tolerance && end.distance(expected_end) <= tolerance {
-        return Ok(Some((resolved, Sense::Forward, outside_support)));
-    }
-    if allow_reversed
-        && start.distance(expected_end) <= tolerance
-        && end.distance(expected_start) <= tolerance
-    {
-        return Ok(Some((resolved, Sense::Reversed, outside_support)));
-    }
-    Ok(None)
+    let order = EndMisses::new(
+        [start, end].map(FinitePoint3::get),
+        [expected_start, expected_end],
+    )
+    .within(tolerance);
+    let sense = match order {
+        Some(EndOrder::Along | EndOrder::Either) => Sense::Forward,
+        Some(EndOrder::Against) if allow_reversed => Sense::Reversed,
+        _ => return Ok(None),
+    };
+    Ok(Some((resolved, sense, outside_support)))
 }
 
 struct BrepSharedContext<'a, 'entry> {
