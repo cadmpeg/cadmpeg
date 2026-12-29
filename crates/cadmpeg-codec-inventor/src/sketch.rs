@@ -2585,32 +2585,45 @@ fn read_entities_by_key<'a>(
         .collect()
 }
 
-/// The number of read sketches whose transform a face-placement record names.
-pub(crate) fn face_placed_count(
+/// The join of the face-placement records to the sketches of their segment.
+pub(crate) struct FacePlaced {
+    /// Read sketches whose transform a record names.
+    pub(crate) sketches: usize,
+    /// Records that name no transform of a sketch record.
+    pub(crate) unresolved: usize,
+}
+
+pub(crate) fn face_placed(
     reads: &read::SketchReads,
     inventory: &SketchInventory,
     face_placements: &[FacePlacement],
-) -> usize {
+) -> FacePlaced {
+    let sketch_transforms = inventory
+        .sketches
+        .iter()
+        .filter_map(|sketch| transform_key(&sketch.identity, sketch.transform))
+        .collect::<HashSet<_>>();
     let face_transforms = face_placements
         .iter()
-        .filter_map(|placement| {
-            Some((
-                placement.identity.segment_token.as_str(),
-                placement.transform.record_ordinal()?,
-            ))
-        })
+        .filter_map(|placement| transform_key(&placement.identity, placement.transform))
         .collect::<HashSet<_>>();
+    let unresolved = face_placements
+        .iter()
+        .filter(|placement| {
+            !transform_key(&placement.identity, placement.transform)
+                .is_some_and(|key| sketch_transforms.contains(&key))
+        })
+        .count();
     let face_records = inventory
         .sketches
         .iter()
         .filter(|sketch| {
-            sketch.transform.record_ordinal().is_some_and(|transform| {
-                face_transforms.contains(&(sketch.identity.segment_token.as_str(), transform))
-            })
+            transform_key(&sketch.identity, sketch.transform)
+                .is_some_and(|key| face_transforms.contains(&key))
         })
         .map(Located::id)
         .collect::<HashSet<_>>();
-    reads
+    let sketches = reads
         .sketches
         .iter()
         .chain(&reads.partial_sketches)
@@ -2620,7 +2633,18 @@ pub(crate) fn face_placed_count(
                 .as_deref()
                 .is_some_and(|native| face_records.contains(native))
         })
-        .count()
+        .count();
+    FacePlaced {
+        sketches,
+        unresolved,
+    }
+}
+
+fn transform_key(
+    identity: &crate::record_identity::RecordIdentity,
+    transform: PmDcReference,
+) -> Option<(&str, u32)> {
+    Some((identity.segment_token.as_str(), transform.record_ordinal()?))
 }
 
 fn project_paired_points(

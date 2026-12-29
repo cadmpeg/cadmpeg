@@ -365,6 +365,9 @@ pub(crate) enum InventorLossCode {
     /// stay in the native records, because the join to them is not
     /// established (AS-05).
     AssemblySketchFaceNative,
+    /// The transform reference of a face-placement record names no transform of
+    /// a sketch record of its segment (AS-05).
+    AssemblySketchFaceUnresolved,
     AssemblyChangedSolidNative,
     /// The cosmetic welds of a weldment stay in the native records: their
     /// body descriptor states kind 4 and names no solid, so the wire geometry
@@ -794,6 +797,7 @@ impl InventorLossCode {
             Self::AssemblyFeatureNative => "assembly.feature-native",
             Self::AssemblyFeatureOperandsNative => "assembly.feature-operands-native",
             Self::AssemblySketchFaceNative => "assembly.sketch-face-native",
+            Self::AssemblySketchFaceUnresolved => "assembly.sketch-face-unresolved",
             Self::AssemblyChangedSolidNative => "assembly.changed-solid-native",
             Self::AssemblyCosmeticWeldNative => "assembly.cosmetic-weld-native",
             Self::SourceDialectUnverified => "source.dialect-unverified",
@@ -1154,7 +1158,8 @@ impl InventorLossCode {
             | Self::AssemblyFeatureNative
             | Self::AssemblyOccurrencePatternNative
             | Self::AssemblyFeatureOperandsNative
-            | Self::AssemblySketchFaceNative => LossTaxonomy::FeatureHistoryRetained,
+            | Self::AssemblySketchFaceNative
+            | Self::AssemblySketchFaceUnresolved => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyConstraintGeometryNative => LossTaxonomy::RecordNotTyped,
             Self::AssemblyConstraintNotSatisfied => LossTaxonomy::DecodeDiagnostic,
             Self::AssemblySuppressionAssumed
@@ -1498,6 +1503,7 @@ mod tests {
                 "assembly.feature-native",
                 "assembly.feature-operands-native",
                 "assembly.sketch-face-native",
+                "assembly.sketch-face-unresolved",
                 "assembly.changed-solid-native",
                 "assembly.cosmetic-weld-native",
                 "source.dialect-unverified",

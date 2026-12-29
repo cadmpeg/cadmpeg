@@ -9,7 +9,7 @@ use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityKind};
 use crate::test_support::test_fixtures::{
-    acis_sphere_kernel_stream, content, primary_envelope_fixture_with_design, push_u16, push_u32,
+    acis_sphere_kernel_stream, content_at, primary_envelope_fixture_with_design, push_u16, push_u32,
 };
 use crate::InventorCodec;
 
@@ -23,17 +23,13 @@ fn references(bytes: &mut Vec<u8>, marker: u16, indices: &[u32]) {
     push_list(bytes, marker, metadata, &packed);
 }
 
-/// A content header with the `stamps` that its segment version stores.
-fn stamped(ordinal: u32, stamps: usize) -> Vec<u8> {
-    let mut bytes = content(ordinal);
-    for _ in 0..stamps {
-        push_u32(&mut bytes, u32::MAX);
-    }
-    bytes
+/// A content header of a segment `version` that stores `stamps`.
+fn stamped(ordinal: u32, version: u8, stamps: usize) -> Vec<u8> {
+    content_at(ordinal, version, &vec![-1; stamps])
 }
 
-fn entity_prefix(ordinal: u32, stamps: usize) -> Vec<u8> {
-    let mut bytes = stamped(ordinal, stamps);
+fn entity_prefix(ordinal: u32, version: u8, stamps: usize) -> Vec<u8> {
+    let mut bytes = stamped(ordinal, version, stamps);
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, 0x8000_0003);
     bytes
@@ -42,21 +38,26 @@ fn entity_prefix(ordinal: u32, stamps: usize) -> Vec<u8> {
 fn arc_envelope(listed: bool, radius: f64) -> Vec<u8> {
     primary_envelope_fixture_with_design(
         &acis_sphere_kernel_stream(21_800),
-        &arc_records(listed, radius, 0),
+        &arc_records(listed, radius, 15, 0),
     )
 }
 
 /// A sketch of one arc: its transform is record 0 and its direction record 1.
-pub(super) fn arc_records(listed: bool, radius: f64, stamps: usize) -> Vec<([u8; 16], Vec<u8>)> {
-    let mut transform = stamped(0, stamps);
+pub(super) fn arc_records(
+    listed: bool,
+    radius: f64,
+    version: u8,
+    stamps: usize,
+) -> Vec<([u8; 16], Vec<u8>)> {
+    let mut transform = stamped(0, version, stamps);
     push_u16(&mut transform, 0x8421);
     push_u16(&mut transform, 0x7bde);
-    let mut direction = stamped(1, stamps);
+    let mut direction = stamped(1, version, stamps);
     push_u32(&mut direction, 0);
     for value in [0.0_f64, 0.0, 0.0, 1.0] {
         direction.extend_from_slice(&value.to_le_bytes());
     }
-    let mut sketch = content(2);
+    let mut sketch = stamped(2, version, 0);
     push_u32(&mut sketch, 0);
     push_u32(&mut sketch, 0);
     references(
@@ -76,7 +77,11 @@ pub(super) fn arc_records(listed: bool, radius: f64, stamps: usize) -> Vec<([u8;
         .into_iter()
         .enumerate()
     {
-        let mut point = entity_prefix(u32::try_from(index).expect("point ordinal") + 3, stamps);
+        let mut point = entity_prefix(
+            u32::try_from(index).expect("point ordinal") + 3,
+            version,
+            stamps,
+        );
         for value in position {
             point.extend_from_slice(&value.to_le_bytes());
         }
@@ -84,7 +89,7 @@ pub(super) fn arc_records(listed: bool, radius: f64, stamps: usize) -> Vec<([u8;
         references(&mut point, 2, &[]);
         records.push((planar_type(0xce52_df35), point));
     }
-    let mut arc = entity_prefix(6, stamps);
+    let mut arc = entity_prefix(6, version, stamps);
     references(&mut arc, 2, &[5, 6]);
     references(&mut arc, 2, &[]);
     push_u32(&mut arc, 0x8000_0004);
