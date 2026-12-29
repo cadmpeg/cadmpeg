@@ -11023,3 +11023,95 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "| 8 | `u32` name byte count, with its zero byte |"
+
+[[record]]
+name = "external_vertex_record"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents/external_vertex.rs"
+section = "6.2"
+anchor = "Offset in external point record"
+size = 32
+note = "Offsets start after the geometry class identifier."
+
+[[record.field]]
+name = "point"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "| 0 | three `f64` point components in metres |"
+
+[[record.gap]]
+offset = 24
+size = 8
+note = "The eight bytes after the point."
+
+[[record]]
+name = "external_text"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents/external_vertex.rs"
+section = "6.2"
+anchor = "Offset in external text entry"
+size = 8
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "The word before the code-unit count."
+
+[[record.field]]
+name = "units"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | `u32` count of UTF-16LE code units |"
+
+[[record]]
+name = "construction_object"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "12.1"
+anchor = "Offset in construction object"
+size = 140
+
+[[record.gap]]
+offset = 0
+size = 12
+note = "The object frame and the word before the state."
+
+[[record.field]]
+name = "state"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` state word |"
+
+[[record.gap]]
+offset = 16
+size = 120
+note = "The prefix between the state and the function block count."
+
+[[record.field]]
+name = "block_count"
+offset = 136
+type = "u32"
+source = "spec"
+anchor = "| 136 | `u32` byte count `L`; `L` bytes, a `u32` byte count and the function name follow |"
+
+[[record]]
+name = "external_vertex_link"
+kind = "byte"
+section = "6.2"
+anchor = "at offset 16 names a `CLSID_JReverseSite` object"
+size = 20
+
+[[record.gap]]
+offset = 0
+size = 16
+note = "The object frame and fields before the reverse-site reference."
+
+[[record.field]]
+name = "reverse_site"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "at offset 16 names a `CLSID_JReverseSite` object"
