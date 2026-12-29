@@ -512,17 +512,13 @@ pub(super) fn decode(
     if !deferred_invisibility.is_empty() {
         let mut styles_by_ancestor: HashMap<u64, Vec<u64>> =
             HashMap::with_capacity(bindings_by_style.len());
-        let mut active = Vec::new();
         for &binding_style_id in bindings_by_style.keys() {
-            active.clear();
-            collect_style_ancestors(
-                binding_style_id,
-                binding_style_id,
-                exchange,
-                &mut active,
-                &mut styles_by_ancestor,
-                ctx,
-            )?;
+            for current in override_chain(binding_style_id, exchange) {
+                styles_by_ancestor
+                    .entry(current)
+                    .or_default()
+                    .push(binding_style_id);
+            }
         }
         let layer_indices: HashMap<String, usize> = ir
             .model
@@ -1555,72 +1551,34 @@ fn propagate_suppression(
     if origin_targets.is_empty() {
         return Ok(());
     }
-    let mut visited = BTreeSet::new();
-    visited.insert(origin);
-    if let Some(ancestor) = exchange.records().get(origin).and_then(overridden_style) {
-        propagate_suppression_at(
-            ancestor,
-            origin_targets,
-            path,
-            exchange,
-            &mut visited,
-            suppressed,
-            ctx,
-        )?;
-    }
-    Ok(())
-}
-
-fn propagate_suppression_at(
-    current: u64,
-    origin_targets: &BTreeSet<u64>,
-    path: Option<&OccurrencePath>,
-    exchange: &Exchange,
-    visited: &mut BTreeSet<u64>,
-    suppressed: &mut HashMap<u64, SuppressedScopes>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    if !visited.insert(current) {
-        return Ok(());
-    }
-    let _nested = ctx.enter_nested("step_presentation_style_override_walk")?;
-    let current_targets = exchange
-        .records()
-        .get(current)
-        .and_then(styled_item_parts)
-        .and_then(|parts| parts.target.reference())
-        .map(|target| {
-            let mut set_claims = HashSet::new();
-            expand_style_targets(target, exchange, &mut set_claims, &mut BTreeSet::new(), ctx)
-        })
-        .transpose()?
-        .unwrap_or_default();
-    if !current_targets.is_empty()
-        && current_targets
-            .iter()
-            .all(|target| origin_targets.contains(target))
-    {
-        suppressed.entry(current).or_default().insert_all(path);
-    } else {
-        for target in current_targets {
-            if origin_targets.contains(&target) {
-                suppressed
-                    .entry(current)
-                    .or_default()
-                    .insert_target(target, path);
+    for current in override_chain(origin, exchange).skip(1) {
+        let current_targets = exchange
+            .records()
+            .get(current)
+            .and_then(styled_item_parts)
+            .and_then(|parts| parts.target.reference())
+            .map(|target| {
+                let mut set_claims = HashSet::new();
+                expand_style_targets(target, exchange, &mut set_claims, &mut BTreeSet::new(), ctx)
+            })
+            .transpose()?
+            .unwrap_or_default();
+        if !current_targets.is_empty()
+            && current_targets
+                .iter()
+                .all(|target| origin_targets.contains(target))
+        {
+            suppressed.entry(current).or_default().insert_all(path);
+        } else {
+            for target in current_targets {
+                if origin_targets.contains(&target) {
+                    suppressed
+                        .entry(current)
+                        .or_default()
+                        .insert_target(target, path);
+                }
             }
         }
-    }
-    if let Some(ancestor) = exchange.records().get(current).and_then(overridden_style) {
-        propagate_suppression_at(
-            ancestor,
-            origin_targets,
-            path,
-            exchange,
-            visited,
-            suppressed,
-            ctx,
-        )?;
     }
     Ok(())
 }
@@ -1953,6 +1911,41 @@ fn overridden_style(style: &RawRecord) -> Option<u64> {
         .and_then(ValueExt::reference)
 }
 
+struct OverrideChain<'a> {
+    exchange: &'a Exchange,
+    next: Option<u64>,
+    visited: BTreeSet<u64>,
+    cut_by_cycle: bool,
+}
+
+fn override_chain(start: u64, exchange: &Exchange) -> OverrideChain<'_> {
+    OverrideChain {
+        exchange,
+        next: Some(start),
+        visited: BTreeSet::new(),
+        cut_by_cycle: false,
+    }
+}
+
+impl Iterator for OverrideChain<'_> {
+    type Item = u64;
+
+    fn next(&mut self) -> Option<u64> {
+        let current = self.next?;
+        if !self.visited.insert(current) {
+            self.next = None;
+            self.cut_by_cycle = true;
+            return None;
+        }
+        self.next = self
+            .exchange
+            .records()
+            .get(current)
+            .and_then(overridden_style);
+        Some(current)
+    }
+}
+
 struct StyledItemParts<'a> {
     styles: &'a Value,
     target: &'a Value,
@@ -2099,34 +2092,22 @@ pub(super) fn styled_item_target(record: &RawRecord) -> Option<u64> {
 fn style_application_order(
     id: u64,
     exchange: &Exchange,
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
 ) -> Result<(bool, Option<u32>), CodecError> {
-    let depth = style_depth(id, exchange, &mut BTreeSet::new(), ctx)?;
-    Ok((depth.is_none(), depth))
-}
-
-fn style_depth(
-    id: u64,
-    exchange: &Exchange,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<u32>, CodecError> {
-    if active.contains(&id) {
-        return Ok(None);
-    }
-    let _nested = ctx.enter_nested("step_presentation_style_depth_walk")?;
-    active.insert(id);
-    let result = if let Some(style) = exchange.records().get(id) {
-        if let Some(base) = overridden_style(style) {
-            style_depth(base, exchange, active, ctx)?.and_then(|depth| depth.checked_add(1))
-        } else {
-            Some(0)
+    let mut chain = override_chain(id, exchange);
+    let mut count = 0u32;
+    let mut last = None;
+    let depth = (|| {
+        for current in chain.by_ref() {
+            last = Some(current);
+            count = count.checked_add(1)?;
         }
-    } else {
-        None
-    };
-    active.remove(&id);
-    Ok(result)
+        if chain.cut_by_cycle || !exchange.records().contains_key(&last?) {
+            return None;
+        }
+        count.checked_sub(1)
+    })();
+    Ok((depth.is_none(), depth))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2746,28 +2727,6 @@ fn record_style_domain(
     } else {
         StyleDomain::Any
     })
-}
-
-fn collect_style_ancestors(
-    origin: u64,
-    current: u64,
-    exchange: &Exchange,
-    active: &mut Vec<u64>,
-    styles_by_ancestor: &mut HashMap<u64, Vec<u64>>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    if active.contains(&current) {
-        return Ok(());
-    }
-    styles_by_ancestor.entry(current).or_default().push(origin);
-    let Some(base) = exchange.records().get(current).and_then(overridden_style) else {
-        return Ok(());
-    };
-    let _nested = ctx.enter_nested("step_presentation_style_inheritance_walk")?;
-    active.push(current);
-    collect_style_ancestors(origin, base, exchange, active, styles_by_ancestor, ctx)?;
-    active.pop();
-    Ok(())
 }
 
 fn contains_null_style(

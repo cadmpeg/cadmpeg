@@ -554,3 +554,23 @@ fn a_usage_outside_the_layup_that_no_root_reaches_is_unreadable() {
         cycle.map(|_| cadmpeg_ir::unknown::part::Cause::Unreadable.kind())
     );
 }
+
+#[test]
+fn complex_styled_item_of_a_ply_is_withheld_with_its_shape() {
+    let mut records = Records::new();
+    let (composite, [ply, _]) = records.composite_part("PART");
+    let solid = records.solid(10.0);
+    let shape = records.brep(&[solid]);
+    records.shape(composite.definition, shape);
+    let ply_solid = records.solid(1.0);
+    let ply_shape = records.brep(&[ply_solid]);
+    records.shape(ply.definition, ply_shape);
+    let style = records.add("PRESENTATION_STYLE_ASSIGNMENT(())");
+    let styled = records.add(&format!(
+        "(REPRESENTATION_ITEM('') STYLED_ITEM((#{style}),#{ply_solid}))"
+    ));
+    let decoded = records.decode();
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(!retains_record_number(decoded.ir(), styled));
+}

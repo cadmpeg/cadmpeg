@@ -526,3 +526,56 @@ fn infer_edge_parameter_ranges_reports_nothing_for_ordinary_precision() {
         losses.iter().map(|l| &l.message).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn infer_edge_parameter_ranges_reports_reversed_nonperiodic_edge() {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, PointEntity, Vertex};
+
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let p_start = PointId::mint("step:data:point#1").unwrap();
+    let p_end = PointId::mint("step:data:point#2").unwrap();
+    let v_start = VertexId::mint("step:data:vertex#3").unwrap();
+    let v_end = VertexId::mint("step:data:vertex#4").unwrap();
+    let curve_id = CurveId::mint("step:data:curve#5").unwrap();
+    let edge_id = EdgeId::mint("step:data:edge#6").unwrap();
+    ir.geometry.points.push(PointEntity::new(
+        p_start.clone(),
+        FinitePoint3::new(Point3::new(10.0, 0.0, 0.0)).unwrap(),
+    ));
+    ir.geometry.points.push(PointEntity::new(
+        p_end.clone(),
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+    ));
+    ir.geometry
+        .vertices
+        .push(Vertex::new(v_start.clone(), p_start));
+    ir.geometry.vertices.push(Vertex::new(v_end.clone(), p_end));
+    let line = LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), UnitVector3::X_AXIS).unwrap();
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+    ));
+    ir.geometry.edges.push(Edge {
+        ends: Some(EdgeEnds {
+            start: v_start,
+            end: v_end,
+        }),
+        ..Edge::new(edge_id, EdgeCarrier::unbounded(Some(curve_id)))
+    });
+
+    let mut losses = Vec::new();
+    crate::test_support::with_service_context(b"", |_, ctx| {
+        infer_edge_parameter_ranges(&mut ir, ctx, &mut losses).expect("inference");
+    });
+    assert!(ir.geometry.edges[0].param_range().is_none());
+    assert!(crate::test_support::has_loss(
+        &losses,
+        crate::loss::StepLossCode::DecodeWarning.kind(),
+        &["non-periodic curve"],
+    ));
+}

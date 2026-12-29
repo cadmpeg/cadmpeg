@@ -98,7 +98,9 @@ impl Statements {
     ) {
         let mut directions = self.directions.values();
         if let Some(direction) = directions.next() {
-            if directions.all(|other| other == direction) {
+            if directions
+                .all(|other| super::frames::vectors_agree(*other.as_raw(), *direction.as_raw()))
+            {
                 dimension.along = Some(MeasuredAlong::Direction(*direction));
             } else {
                 losses.push(StepLossCode::PmiOrientationAmbiguous.note(format!(
@@ -448,4 +450,26 @@ pub(super) fn named_size(category: &str) -> Option<PmiDimensionKind> {
         "curve length" => PmiDimensionKind::CurveLength { path: Vec::new() },
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dimension_directions_agree_within_frame_tolerance() {
+        let mut statements = Statements::default();
+        statements
+            .directions
+            .insert(1, NonzeroVector::new([0.6, 0.8, 0.0]).expect("unit"));
+        statements.directions.insert(
+            2,
+            NonzeroVector::new([0.6000000000000001, 0.8, 0.0]).expect("unit"),
+        );
+        let mut dimension = PmiDimension::default();
+        let mut losses = Vec::new();
+        statements.apply_direction(10, &mut dimension, &mut losses);
+        assert!(dimension.along.is_some());
+        assert!(losses.is_empty(), "{losses:?}");
+    }
 }

@@ -954,3 +954,53 @@ fn valid_outer_with_broken_inner_repositioning_keeps_source_coordinates() {
         &["repositioned tessellated item #84"],
     ));
 }
+
+#[test]
+fn overflowing_repositioned_mesh_keeps_the_rest_of_the_file_and_reports_a_loss() {
+    let decoded = decode_tessellation(
+        &[(
+            "#3=COORDINATES_LIST('triangle coordinates',3,((0.,0.,0.),(10.,0.,0.),(0.,10.,0.)));",
+            "#3=COORDINATES_LIST('triangle coordinates',3,((1.E308,0.,0.),(10.,0.,0.),(0.,10.,0.)));",
+        )],
+        "#80=CARTESIAN_POINT('',(1.E308,0.,0.));\n\
+         #81=DIRECTION('',(0.,0.,1.));\n\
+         #82=DIRECTION('',(1.,0.,0.));\n\
+         #83=AXIS2_PLACEMENT_3D('far',#80,#81,#82);\n\
+         #84=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('moved') TESSELLATED_GEOMETRIC_SET((#4)) TESSELLATED_ITEM());",
+    );
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(decoded
+        .ir()
+        .model
+        .tessellations
+        .iter()
+        .all(|mesh| mesh.id.as_str() != "step:tessellation:mesh#4"));
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::DecodeWarning.kind(),
+        &["#4", "non-finite"],
+    ));
+}
+
+#[test]
+fn overflowing_repositioned_curve_set_omits_the_strip_and_reports_a_loss() {
+    let decoded = crate::test_support::exchange::decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+         #2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+         #3=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('model','3D'));\n\
+         #4=COORDINATES_LIST('pts',2,((0.,0.,0.),(1.E308,0.,0.)));\n\
+         #5=TESSELLATED_CURVE_SET('wire',#4,((1,2)));\n\
+         #6=CARTESIAN_POINT('',(1.E308,100.,0.));\n\
+         #7=DIRECTION('',(0.,0.,1.));\n\
+         #8=DIRECTION('',(1.,0.,0.));\n\
+         #9=AXIS2_PLACEMENT_3D('far',#6,#7,#8);\n\
+         #10=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#9) REPRESENTATION_ITEM('moved') TESSELLATED_GEOMETRIC_SET((#5)) TESSELLATED_ITEM());\n\
+         #11=TESSELLATED_SHAPE_REPRESENTATION('tsr',(#10),#3);",
+    );
+    assert!(decoded.ir().geometry.curves.is_empty());
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::DecodeWarning.kind(),
+        &["#5", "non-finite"],
+    ));
+}
