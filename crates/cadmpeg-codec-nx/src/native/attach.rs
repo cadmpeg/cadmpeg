@@ -91,7 +91,7 @@ use super::toggle::has_complete_saved_toggle_stream;
 use super::TypedNative;
 use cadmpeg_ir::native::catalogue::NotePhase;
 
-pub(super) fn attach_container_layer(
+pub(crate) fn attach_container_layer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     scan: &Scan,
@@ -151,17 +151,13 @@ fn attach_indexed_om_unknowns(
 ) -> Result<(), CodecError> {
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     let object_sections = scan.container.indexed_om_sections();
+    let control_forms = scan.container.offset_store_control_forms();
     for (section_index, (entry, section)) in object_sections.iter().enumerate() {
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let unclassified_control = section
-            .as_offset_only()
-            .is_some_and(|(control, _, records)| {
-                crate::om::offset_store_control_form(
-                    control.bytes,
-                    records.first().map(|record| record.bytes),
-                )
-                .is_none()
-            });
+        let unclassified_control = section.as_offset_only().is_some()
+            && control_forms
+                .get(section_index)
+                .is_some_and(Option::is_none);
         let retained = |id, offset, bytes: &[u8], is_control: bool| {
             let data = ctx.retained_copy(bytes, "retain NX indexed object-model record")?;
             let record = UnknownRecord::retained(id, offset, data, Vec::new());
@@ -452,6 +448,24 @@ fn attach_records(
     assembly_occurrences::attach(ctx, ir, model, losses)?;
     for section in &model.om.object_record_identity_bounded_sections {
         losses.push(section.loss());
+    }
+    if model.om.data_block_control_unproved_class_references > 0 {
+        losses.push(NxLossCode::OffsetStoreControlUntyped.note(format!(
+            "{} offset-store control class reference(s) rest on a class list that is not proved complete.",
+            model.om.data_block_control_unproved_class_references
+        )));
+    }
+    if model.om.data_block_control_bounded_class_references > 0 {
+        losses.push(NxLossCode::SourceScanBounded.note(format!(
+            "{} offset-store control class reference(s) belong to a container entry that reached the indexed section scan bound; positional class names may be incomplete.",
+            model.om.data_block_control_bounded_class_references
+        )));
+    }
+    if model.features.feature_surface_conflicting_labels > 0 {
+        losses.push(NxLossCode::FeatureConstructionIncomplete.note(format!(
+            "{} surface operation label id(s) carried conflicting values; the first label was kept.",
+            model.features.feature_surface_conflicting_labels
+        )));
     }
     if model.display_jt.arithmetic_lane_work_bounded {
         losses.push(NxLossCode::DisplayJtArithmeticLaneBounded.note(format!(
@@ -1403,14 +1417,14 @@ fn attach_feature_operations(
                 continue;
             };
             let (prefix, prefix_len) = stream_prefix(matched.stream, true)?;
-            let mut bodies = ir.geometry.bodies.iter().filter(|b| {
+            let bodies = ir.geometry.bodies.iter().filter(|b| {
                 let id = b.id.as_str().as_bytes();
                 id.strip_prefix(&prefix[..prefix_len])
                     .and_then(|s| std::str::from_utf8(s).ok())
                     .and_then(|s| s.parse::<u32>().ok())
                     == Some(matched.body_xmt)
             });
-            if let Some(body) = bodies.next().filter(|_| bodies.next().is_none()) {
+            if let Some(body) = crate::om::unique_candidate(bodies) {
                 let owned = body.id.clone();
                 body_id_candidates.insert(write.id.as_str(), owned);
             }
@@ -2878,10 +2892,11 @@ fn operation_record<'a>(
     operation_label: &str,
     records: &'a [crate::native::features::operation_record::FeatureOperationRecord],
 ) -> Option<&'a crate::native::features::operation_record::FeatureOperationRecord> {
-    let mut matching = records
-        .iter()
-        .filter(|record| record.operation_label == operation_label);
-    matching.next().filter(|_| matching.next().is_none())
+    crate::om::unique_candidate(
+        records
+            .iter()
+            .filter(|record| record.operation_label == operation_label),
+    )
 }
 
 fn linked_face_tables(
@@ -3415,18 +3430,14 @@ fn operation_body_group_partition_outputs_by_write<'a>(
         };
         let (prefix, prefix_len) = stream_prefix(partition, true)?;
 
-        let mut matches = bodies.iter().filter(|body| {
+        let Some(body) = crate::om::unique_candidate(bodies.iter().filter(|body| {
             body.id
                 .as_str()
                 .as_bytes()
                 .starts_with(&prefix[..prefix_len])
-        });
-        let Some(body) = matches.next() else {
+        })) else {
             continue;
         };
-        if matches.next().is_some() {
-            continue;
-        }
 
         unique_bodies.insert(identity, body.id.clone());
     }

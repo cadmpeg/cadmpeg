@@ -222,40 +222,18 @@ fn form_reference_direction(
     }
 }
 
-enum ReferenceDirectionError {
-    Parallel,
-    NotUnit,
-}
-
-fn reference_direction(
-    axis: UnitVector3,
-    candidate: Option<UnitVector3>,
-) -> Result<UnitVector3, ReferenceDirectionError> {
-    match candidate {
-        Some(candidate) => {
-            let axis_raw = *axis.as_raw();
-            let candidate_raw = *candidate.as_raw();
-            let v = candidate_raw - axis_raw.scale(axis_raw.dot(candidate_raw));
-            let n = v.norm();
-            if !n.is_finite() || n <= 0.0 {
-                return Err(ReferenceDirectionError::Parallel);
-            }
-            UnitVector3::normalized_by_reciprocal(v).ok_or(ReferenceDirectionError::NotUnit)
-        }
-        None => Ok(axis.derived_reference()),
-    }
-}
-
 fn reference_frame(
     axis: UnitVector3,
     candidate: Option<UnitVector3>,
     parallel_message: &'static str,
     frame_message: &'static str,
 ) -> Result<OrthonormalFrame3, &'static str> {
-    let reference = reference_direction(axis, candidate).map_err(|error| match error {
-        ReferenceDirectionError::Parallel => parallel_message,
-        ReferenceDirectionError::NotUnit => frame_message,
-    })?;
+    let reference = match candidate {
+        Some(candidate) => axis
+            .perpendicular_direction(*candidate.as_raw())
+            .ok_or(parallel_message)?,
+        None => axis.derived_reference(),
+    };
     OrthonormalFrame3::from_units(axis, reference).ok_or(frame_message)
 }
 

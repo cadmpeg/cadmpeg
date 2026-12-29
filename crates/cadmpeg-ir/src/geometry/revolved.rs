@@ -223,6 +223,36 @@ impl RevolvedForm {
         }
     }
 
+    /// The most that a point with a second parameter in `v` moves per unit of
+    /// each parameter.
+    #[must_use]
+    pub fn speeds(&self, v: [f64; 2]) -> [f64; 2] {
+        match self.profile {
+            RevolvedProfile::Ruled { slope, ratio, .. } => {
+                let [low, high] = v.map(|v| self.radius_at(v).abs());
+                let ratio = ratio.max(1.0);
+                [low.max(high) * ratio, (slope * ratio).portable_hypot(1.0)]
+            }
+            RevolvedProfile::Circular { offset, radius } => {
+                [offset.abs() + radius.abs(), radius.abs()]
+            }
+        }
+    }
+
+    /// Whether two points of the parameters that are `gap` apart at the second
+    /// parameter `v` are one point within the distance `tolerance`. A radius
+    /// below one counts as one: a step of the angle at a pole or at an apex
+    /// moves no point, and joins nothing.
+    #[must_use]
+    pub fn meets(&self, gap: [f64; 2], v: f64, tolerance: f64) -> bool {
+        let climb = match self.profile {
+            RevolvedProfile::Ruled { .. } => 1.0,
+            RevolvedProfile::Circular { radius, .. } => radius.abs().max(1.0),
+        };
+        gap[0].abs() * self.radius_at(v).abs().max(1.0) <= tolerance
+            && gap[1].abs() * climb <= tolerance
+    }
+
     /// Whether the section at the second parameter `v` is a point on the axis:
     /// a pole of a sphere or a torus, or the apex of a cone. The angle has no
     /// value there.
@@ -359,6 +389,20 @@ mod tests {
         assert!(!RevolvedForm::from(&ring).is_pole(PI));
         let horn = TorusSurface::try_new(origin, axis, reference, 2.0, 2.0).expect("torus");
         assert!(RevolvedForm::from(&horn).is_pole(PI));
+    }
+
+    #[test]
+    fn a_step_of_the_angle_counts_as_its_length_on_the_section() {
+        let cylinder = |radius| {
+            let origin = Point3::new(0.0, 0.0, 0.0);
+            let (axis, reference) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+            let cylinder = CylinderSurface::try_new(origin, axis, reference, radius);
+            RevolvedForm::from(&cylinder.expect("cylinder"))
+        };
+        let meets = |radius, gap| cylinder(radius).meets(gap, 0.0, 1.0e-3);
+        assert!(meets(1.0e4, [5.0e-8, 0.0]) && !meets(1.0e4, [5.0e-7, 0.0]));
+        assert!(meets(1.0e-2, [5.0e-4, 0.0]) && !meets(1.0e-2, [5.0e-3, 0.0]));
+        assert!(meets(1.0e4, [0.0, 5.0e-4]) && !meets(1.0e4, [0.0, 5.0e-3]));
     }
 
     #[test]

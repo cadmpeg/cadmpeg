@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::restricted_pcurve_spans;
+use super::{decode, reported_count, IgesLossCode};
+use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
@@ -75,4 +77,148 @@ fn a_pcurve_with_a_weight_that_is_not_positive_has_no_spans() {
     )
     .unwrap();
     assert!(restricted_pcurve_spans(&nurbs, [0.0, 0.25]).is_none());
+}
+
+fn build_swapped_normalized_revolution_file(interior_offset: f64) -> Vec<u8> {
+    let sweep = std::f64::consts::FRAC_PI_2;
+    let radius = 10.0_f64;
+    let height = 20.0_f64;
+    let global = b"1H,,1H;,1H ,1H ,1H ,1H ,32,38,6,308,15,1H ,1.0,2,2HMM,1,1.0,15H20260101.000000,1.0E-4,100.0,1H ,1H ,11,0,15H20260101.000000;";
+    // Model-space point on revolution of line (r=10, z=0) -> (r=10, z=20) about Z axis.
+    let rev_point = |s: f64, theta: f64| -> [f64; 3] {
+        [radius * theta.cos(), radius * theta.sin(), height * s]
+    };
+    let line_pd = |a: [f64; 3], b: [f64; 3]| -> String {
+        format!(
+            "110,{:.15},{:.15},{:.15},{:.15},{:.15},{:.15};",
+            a[0], a[1], a[2], b[0], b[1], b[2]
+        )
+    };
+    let rational_arc_pd = |p0: [f64; 3], pm: [f64; 3], p2: [f64; 3], w: f64| -> String {
+        format!(
+            "126,2,2,0,0,0,0,0,0,0,1,1,1,1,{w:.15},1,{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},0,1,0,0,0;",
+            p0[0], p0[1], p0[2], pm[0], pm[1], pm[2], p2[0], p2[1], p2[2]
+        )
+    };
+    let arc_pd = |s: f64, ta: f64, tb: f64| -> String {
+        let tm = 0.5 * (ta + tb);
+        let w = (0.5 * (tb - ta)).abs().cos();
+        let pm = [radius * tm.cos() / w, radius * tm.sin() / w, height * s];
+        rational_arc_pd(rev_point(s, ta), pm, rev_point(s, tb), w)
+    };
+    // Swapped normalized pcurve: u in [0, 2] maps to [0, sweep], v in [0, 1] maps to [0, 1].
+    let pcurve_seg = |ua: f64, va: f64, ub: f64, vb: f64| -> String {
+        format!("110,{ua:.15},{va:.15},0.0,{ub:.15},{vb:.15},0.0;")
+    };
+    let pcurve_bow = |ua: f64, va: f64, ub: f64, vb: f64, bow: f64| -> String {
+        let um = 0.5 * (ua + ub);
+        let vm = 0.5 * (va + vb) + bow;
+        format!(
+            "126,2,2,1,0,1,0,0,0,0,1,1,1,1,1,1,{ua:.15},{va:.15},0,{um:.15},{vm:.15},0,{ub:.15},{vb:.15},0,0,1,0,0,1;"
+        )
+    };
+    let (p0_type, p0) = if interior_offset == 0.0 {
+        (110, pcurve_seg(0.0, 0.0, 2.0, 0.0))
+    } else {
+        (126, pcurve_bow(0.0, 0.0, 2.0, 0.0, interior_offset))
+    };
+    owned_test_file_with_global(
+        &[
+            // D1: Revolution axis along Z
+            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,10;"),
+            // D3: Line generatrix at x = radius from z = 0 to z = height
+            OwnedTestEntity::new(
+                110,
+                0,
+                "GEN",
+                "00010000",
+                line_pd([radius, 0.0, 0.0], [radius, 0.0, height]),
+            ),
+            // D5: Type 120 revolution surface, angle in [0, pi/2]
+            OwnedTestEntity::new(
+                120,
+                0,
+                "REV",
+                "00010000",
+                format!("120,1,3,0.0,{sweep:.15};"),
+            ),
+            // D7, D9, D11, D13: Swapped normalized parameter-space rectangle [0,2] x [0,1]
+            OwnedTestEntity::new(p0_type, 0, "P0", "00010500", p0),
+            OwnedTestEntity::new(110, 0, "P1", "00010500", pcurve_seg(2.0, 0.0, 2.0, 1.0)),
+            OwnedTestEntity::new(110, 0, "P2", "00010500", pcurve_seg(2.0, 1.0, 0.0, 1.0)),
+            OwnedTestEntity::new(110, 0, "P3", "00010500", pcurve_seg(0.0, 1.0, 0.0, 0.0)),
+            // D15: Composite parameter curve
+            OwnedTestEntity::new(102, 0, "PC", "00010500", "102,4,7,9,11,13;"),
+            // D17, D19, D21, D23: Exact model-space boundary curves
+            OwnedTestEntity::new(126, 0, "M0", "00010000", arc_pd(0.0, 0.0, sweep)),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "M1",
+                "00010000",
+                line_pd(rev_point(0.0, sweep), rev_point(1.0, sweep)),
+            ),
+            OwnedTestEntity::new(126, 0, "M2", "00010000", arc_pd(1.0, sweep, 0.0)),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "M3",
+                "00010000",
+                line_pd(rev_point(1.0, 0.0), rev_point(0.0, 0.0)),
+            ),
+            // D25: Composite model curve
+            OwnedTestEntity::new(102, 0, "MC", "00010000", "102,4,17,19,21,23;"),
+            // D27: Type 142 curve on surface (PREF=0 either)
+            OwnedTestEntity::new(142, 0, "ONS", "00010500", "142,0,5,15,25,0;"),
+            // D29: Type 144 trimmed surface
+            OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,5,1,0,27;"),
+        ],
+        global,
+    )
+}
+
+#[test]
+fn decode_recovers_swapped_normalized_angle_pcurve_on_revolution() {
+    let result = decode(build_swapped_normalized_revolution_file(0.0));
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert!(
+        !result.ir().geometry.pcurves.is_empty(),
+        "expected remapped parameter curves to be retained"
+    );
+    assert_eq!(
+        reported_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
+        0,
+        "{:#?}",
+        result.report().losses
+    );
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[test]
+fn decode_rejects_swapped_normalized_angle_pcurve_when_interior_disagrees() {
+    let result = decode(build_swapped_normalized_revolution_file(0.25));
+    assert!(
+        reported_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0,
+        "{:#?}",
+        result.report().losses
+    );
 }
