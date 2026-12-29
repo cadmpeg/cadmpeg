@@ -110,12 +110,9 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
         })
         .then(|| context::Context::new(ir));
     for annotation in &ir.model.pmi {
-        for key in annotation
-            .native_options
-            .keys()
-            .filter(|key| annotation.source_settings.contains_key(*key))
+        for key in
+            super::shared_option_keys(&annotation.native_options, &annotation.source_settings)
         {
-            let key = key.as_str();
             error(
                 findings,
                 annotation.id.as_str(),
@@ -530,10 +527,9 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                             annotation.id.as_str(),
                             cadmpeg_ir::rule!(
                                 "pmi.unresolved-curve",
-                                "presentation curve names no curve"
+                                "presentation curve {curve} names no curve"
                             ),
                         );
-                        break;
                     }
                 }
                 for asset in &presentation.assets {
@@ -543,10 +539,9 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                             annotation.id.as_str(),
                             cadmpeg_ir::rule!(
                                 "pmi.unresolved-asset",
-                                "presentation asset names no asset"
+                                "presentation asset {asset} names no asset"
                             ),
                         );
-                        break;
                     }
                 }
                 check_placement(

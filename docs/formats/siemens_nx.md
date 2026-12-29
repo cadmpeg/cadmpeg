@@ -311,7 +311,9 @@ and absolute source offset.
 header `31 00 00 01 00 14 2f a4 7a e1 47 ae 14 7b 03 00 00 e0 7f ff ff ff 01 01`,
 then a target list and a tool list separated and terminated by `00`. Each list
 is encoded as `01 count:u8 refs`, contains `count - 1` object indices using the
-operation-header index encoding, and contains no null indices. Every reference
+operation-header index encoding, and contains no null indices. The bytes from `e0` on are
+the start of the component of §7.1 "**Combined bodies.**", which states the body that each
+reference names. Every reference
 retains its exact object-index token and offset. The target list contains exactly
 one reference. The tool list contains at least one reference and preserves tool
 order.
@@ -511,6 +513,17 @@ uuid[uuid_count]
 01 occurrence_count_plus_one:u8
 uuid_index:u8[occurrence_count]
 ```
+
+A second `/Root/FastLoad/Structure` entry, a missing payload, an envelope
+other than that twelve-byte frame, or a recognized component roster that breaks
+its own counts or ends leaves the component roster unread and reports
+`record.unreadable`. A framed stream whose `MODEL` metadata list is followed by
+five zero bytes (empty state, occurrence, reference, prototype, and UUID lanes)
+and either a sixth zero byte or a tagged string list is a valid single-part
+stream with an empty roster and no such loss. A framed stream with neither a
+recognized roster anchor nor that empty single-part form reports
+`record.undecoded`. A part with no such entry has no component roster and no
+such loss. The rest of the part is kept.
 
 Each `metadata` and `prototype` is `04 record_len:u8`, followed by
 `record_len - 2` non-control UTF-8 bytes and a zero terminator; `record_len`
@@ -1148,11 +1161,92 @@ CHAMFER, older   class 00 00 01 00  tolerance:8  scalar[15]  payload_ref[3]  ff
 ```
 
 The decoder states each picked edge by the two faces: the feature that made the face, and
-the label as the index of the face in it. `number` is the index of the edge. The role of
+the label as the index of the face in it. A face that an `EXTRUDE` makes from a sketch curve
+is a side with this curve as its generator. `number` is the index of the edge. The role of
 the `(00|01)` fields is not known. Where a list or a name does not read, or names a
 feature that is not earlier in the history, the edges of the operation are unread. The
 name records state no geometry; the decoder does not join them to the edges of a stored
 body.
+
+**Extrude labels.** The payload of an `EXTRUDE` holds one table of the labels of its faces:
+
+```text
+01 00 00 class  rows[4]  01  length  loop[length]
+rows            00 | 01  length  row[length]
+row             class 01 02  label  (ff | payload_ref)
+loop            class 01  length  payload_ref[length]  01  length  label[length]  00
+```
+
+The class of the table is `UGS::EXTRUDE` and the class of a row is `UGS::LABEL_tag_labels`.
+`length` and `label` have the forms of **Picked edges** and **Edge names**. A row joins the
+label of a face to the curve of the profile that makes it, and has `ff` for a face that no
+curve makes. A loop lists its curves in order, and then the labels of the caps that it
+bounds. The reference of a curve resolves through the external-object link table to the
+curve that a row of the section chain puts into the profile, and that row gives the sketch
+curve.
+
+**Owned features.** An operation payload lists the features that the operation owns:
+
+```text
+ff[9]  objects  objects  inputs  results
+objects         00 | 01  length  (record_ref | ff)[length]
+inputs          00 | 01  length  { class record_ref ff 80 00 00 number state[15] }[length]
+results         00 | 01  length  { class record_ref number state[15] }[length]
+```
+
+The `inputs` are the features that the operation is made from, such as the sketch of a hole
+or the coordinate system of that sketch, and the `results` those that it makes. `number` has
+the form of a `label`, and each byte of `state` is at most `0f`. Null references can stand
+before the `ff[9]`, so the lists are at the one place of the payload where all four read.
+
+**Combined bodies.** A body of the section has a name record, an object that ends with
+
+```text
+payload_ref number 01 93 8e 01
+```
+
+An operation that joins, cuts or intersects bodies lists them at the start of its
+`UGS::ModlUtils::BooleanComponent`:
+
+```text
+e0 7f ff ff ff 01 (00|01)  targets  00  tools
+targets, tools  00 | 01  length  record_ref[length]
+```
+
+Each `record_ref` names the record of a body. An `EXTRUDE` has one target and no tools. An
+operation that makes a new body has no targets. The body image of a body-write frame is
+the same reference: `00..7f` is relative to the object of the operation. The operation
+writes its target again, so the target is the result of the last operation before it that
+writes this body. The decoder states a target by that feature, where the section has one
+chain and the operation writes one body. The role of `(00|01)` is not known.
+
+The first of the `inputs` of a `SKETCH` is the `DATUM_CSYS` on which it lies: the plane of
+the sketch is the frame of this coordinate system. The decoder states it as the input of
+the plane where the coordinate system is earlier in the history and has the same frame.
+A `SKETCH` can also have the projected and intersected curves in it as `inputs`. The
+decoder reads no constraint and no dimension of a sketch, and charges
+`sketch.constraints-unread`.
+
+**Pattern members.** A `Pattern Feature` payload begins with
+`class 00 00 01 00 00 01  length  record_ref[length]`, its seeds. Its `results` are the
+`Instance Feature` operations of its instances, and the `results` of these are the copies of
+the seeds. The group of a seed, and of a copy, is the operation with all that it owns.
+
+An `Instance Feature` payload states the number of its instance:
+
+```text
+class 00 00 01 00  (record_ref | ff)[5]  (00 | u8 (record_ref | ff)[2])
+01  length  { class record_ref objects[3] 00 00 }[length]  number  u8[2]  ff[9]
+```
+
+The transform row whose `key` is this number less one gives the place of the instance in the
+grid of the pattern. The transform lane below states the row and its end.
+
+Where the group of each instance repeats the operations of the seeds, and the groups follow
+the pattern in the operation chain, the pattern states the group of the seeds as its seeds and
+the group of each instance as a member at its place. An `Instance Feature` then creates no
+neutral feature. Otherwise the pattern states the seeds of its list, and its instances stay
+implicit.
 
 The feature-history state block follows the operation records. Its object-index
 token is one byte for `00..7f`, `80..8f` plus one low byte for
@@ -1250,7 +1344,7 @@ Inside `model`-section objects:
 - **`UGS::DIRR`** carries `80 d9 01 03 01 c0, b1:u8, 00 00, b2:u8, (01|02) 00, (01|03)` followed by three unit-length OM scalars `(dx, dy, dz)`.
 - **`UGS::AXIS`** carries `80 f1 01 03 01 c0, b1:u8, 00 00, b2:u8, 01 00, (01|03)` followed by six OM scalars `(ox, oy, oz, dx, dy, dz)` with unit-length `(dx, dy, dz)`.
 - **Model sketch objects.** A `SKETCH` operation's terminal reference resolves through the external-object link table to a `UGS::SKETCH_tol_csys` object carrying an optional compact ASCII name (`03, len:u8, text[len-2], 00`) and a reference `cc 01 0a 01, model_ref` to `UGS::SKETCH_new_sketch`. The `UGS::SKETCH_new_sketch` object stores its plane basis at `e0 40 01 00 61, model_ref` (`UGS::MATRIX`), its 3D origin at `2d fb 7c df d9 d7 bd bb` followed by three OM scalars, its excluded reference-entity list at `cc 01 15 e1 01, count:compact_u15, model_ref[count-1]`, and its geometry-entity list at `e0 1c 01 16 a1 01, count:compact_u15, model_ref[count-1]`. Non-reference geometry entities carry an embedded `<tag> (01|03|04) <attr:compact_u15> 01 c0 ... <color:compact_u15> <layer:compact_u15>` body (`attr` in `{03, 04, 07}` or two-byte `>= 0x80` for included curves): `tag = 03` (`POINT`, flags `00 (01|03)`, three 3D scalars), `tag = 04` (`Line`, flags `00 (01|03) 00`, six 3D endpoint scalars), and `tag = 06` (`ARC`, flags `00 (01|03) 00`, six scalars `(cx, cy, cz, radius, start_angle, end_angle)` plus a trailing `UGS::MATRIX` reference whose local frame transforms `(cx, cy, cz)` and `(start_angle, end_angle)` into 3D). Elliptic sketch curves carry `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) and `cc 04 00 20 01 0e` followed by 13 OM scalars `(start_angle, end_angle, cz, sx, sy, ex, ey, cx, cy, semi_major, semi_minor, sin_rot, cos_rot)` verified against the start and end points `(sx, sy)` and `(ex, ey)`. Polynomial B-spline sketch curves carry `a3 35 60 01 04, (num_poles + 1):u8, (order + 1):u8, (05|08)` (open form `05` or closed/periodic form `08`), knots at `cc 04 35 80 01, count:compact_u15`, and homogeneous unit-weight poles at `cc 10 35 c0 01, count:compact_u15` (with counts stored as `n + 1`, or exact `n` for two-byte counts `>= 0x100`). Entities are projected onto the sketch plane as `Free` planar curves (`SketchOrigin::Stored`) only when they lie on the sketch plane within tolerance, have positive length or radius, and (for arcs and ellipses) have a normal parallel to the sketch normal; arcs and ellipses whose local normal opposes the sketch normal reverse their projected angles so the neutral curve remains counterclockwise, full `2π` circular sweeps emit `Circle`, and full `2π` elliptic sweeps omit `range`. When `SKETCH_GEOM_ENTITIES_MARKER` is decoded cleanly and every non-reference entity projects (including a genuinely empty sketch whose geometry list contains only reference entities), no `nx/sketch.design-unprojected` loss is charged.
-- **Model section and sketch-profile links.** A `UGS::SECTION_section` object (`00 72 01 c0 20 02 01 c0 <attr:u8> 04 00 80 86 02` within the first six bytes, four tolerance OM scalars, `01 01`, `count:compact_u15`, `chain_ref[count-1]`) references chain objects with the same 14-byte header, `01, row_count:compact_u15`, and five `model_ref` entries per row followed by `03 00`: rows with null slots 2 and 3 carry an optional `<start:om_scalar> <end:om_scalar> 00` parameter interval and name the source sketch curve in slot 1, while other rows carry `<start:om_scalar> <end:om_scalar> 00` and name source sketch curves in slots 2 and 3. A smart collector object may also carry a direct owner link `01 00 01 af ff df 01 01, model_ref` to `UGS::SKETCH_tol_csys`. When every resolved sketch curve and owner link belongs to a single earlier `SKETCH` feature in the timeline, `EXTRUDE` and revolved `SWP104` operations bind `profile` to `PickTarget::Sketch`.
+- **Model section and sketch-profile links.** A `UGS::SECTION_section` object (`00 72 01 c0 20 02 01 c0 <attr:u8> 04 00 80 86 02` within the first six bytes, four tolerance OM scalars, `01 01`, `count:compact_u15`, `chain_ref[count-1]`) references chain objects with the same 14-byte header, `01, row_count:compact_u15`, and five `model_ref` entries per row followed by `03 00`. Slot 4 names the curve that the row puts into the profile. Rows with null slots 2 and 3 carry an optional `<start:om_scalar> <end:om_scalar> 00` parameter interval and name the source sketch curve in slot 1. The interval is absent where the five entries and the `03 00` of the next row follow. Other rows carry `<start:om_scalar> <end:om_scalar> 00` and name in slots 2 and 3 the source sketch curves of the next and the previous curve of the loop, which trim this one; so the source of the curve itself is slot 2 of the previous row and slot 3 of the next. A smart collector object may also carry a direct owner link `01 00 01 af ff df 01 01, model_ref` to `UGS::SKETCH_tol_csys`. When every resolved sketch curve and owner link belongs to a single earlier `SKETCH` feature in the timeline, `EXTRUDE` and revolved `SWP104` operations bind `profile` to `PickTarget::Sketch`. An `EXTRUDE` whose label table (**Extrude labels**) names fewer curves than the sketch has binds `profile` to these curves.
 - **Model datum geometry.** Resolved datum geometry is projected onto neutral `Datum` constructions while keeping construction inputs `Unread`:
   - `DATUM_CSYS` checks slots 0 and 1 for a `UGS::CSYS` object first, and otherwise resolves slots 2, 3, and 4 to three `DatumAxis` objects (`cc 04 00 20 01 07`, six OM scalars `(start, end)`, `80 c4`, with `origin = start` and `direction = normalize(end - start)`) verified to share an origin and form a right-handed orthonormal `FrameValue`.
   - `DATUM_PLANE` (reference immediately preceding `<byte> c0 1f ff (ff|fd) 01 00 00` or between `a1 ff fd 00 00` and `<byte> a1 ff fd 01 00 00`) and `EXTRACT_DATUM_PLANE` (reference at payload offset 27 after the 26-byte prefix with `01` at offset 12, or at payload offset 25 with `00` at offset 12 and `00 00` at offset 23..25, before `01 00 00 ff ff ff ff ff`) resolve to a `DatumPlane` object (`cc 04 00 20 01 (13|07)`, six OM scalars `(origin, normal)`, not followed by `80 c4`) plus its stored `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) providing an orthonormal in-plane `x_axis` (`PlaneValue`).
@@ -1422,7 +1516,7 @@ A complete block construction requires nineteen contiguous reference ordinals, o
 
 A direct body-reference field is `01 02 10, object_index, ff`. `object_index` uses the feature object-index form: `00..7f` is direct, `80..8f` contributes the high index byte and is followed by one low byte, `90` is followed by a big-endian `u16`, and `ff` is null. Every complete non-null direct field in a bounded operation record is retained in byte order. Exactly one direct field identifies an unambiguous primary-body selection; records containing zero or multiple direct fields do not establish that selection.
 
-A nested operation body-write frame is `01 02, body_identity:u8, group_node:relation_object, 97 75 01 02, endpoint_class_index:u8, body_image:relation_object, ff`. `endpoint_class_index` is a nonzero one-based ordinal in the owning section's contiguous class registry. The selected class is `UGS::CM_BREF_DATA`. A zero index, an index outside that registry, or another class rejects the body-write relation. Both object indices are non-null and use the canonical operation relation-index form: direct `00..7f`, compact `80..8f` plus one low byte, `90` plus big-endian `u16`, `a0..af` plus big-endian `u16`, or `f1` plus big-endian `u16`. Body identities are allocated from `0b` and remain persistent across all operations and record areas that write the same body. `group_node` is the partition-local Parasolid GROUP node that owns the entities created by the feature. `body_image` is the offset-store object containing the body's serialized image at this write state. Every frame is one output-body write. One operation may contain multiple frames and writes every body named by those frames; all frames of one operation use the same group node. The newest record area's frame identifies the current image of its body. Frames in older record areas retain historical write-state images. Each frame retains its body identity, group node, endpoint class index, body-image object, exact serialized index tokens, byte length, and absolute offsets. The body image resolves through the data-block, object-frame, and segment-alias chain. A plain cached-body stream alias equal to the body identity is an explicit body-binding witness. Partition-stream aliases use a separate identity namespace.
+A nested operation body-write frame is `01 02, body_identity:u8, group_node:relation_object, 97 75 01 02, endpoint_class_index:u8, body_image:relation_object, ff`. `endpoint_class_index` is a nonzero one-based ordinal in the owning section's contiguous class registry. The selected class is `UGS::CM_BREF_DATA`. A zero index, an index outside that registry, or another class rejects the body-write relation. Both object indices are non-null and use the canonical operation relation-index form: direct `00..7f`, compact `80..8f` plus one low byte, `90` plus big-endian `u16`, `a0..af` plus big-endian `u16`, or `f1` plus big-endian `u16`. Body identities are allocated from `0b` and remain persistent across all operations and record areas that write the same body. `group_node` is the partition-local Parasolid GROUP node that owns the entities created by the feature. `body_image` is the offset-store object containing the body's serialized image at this write state. In a section with an object table, it names the name record of the body, and a one-byte value is relative to the object of the operation (**Combined bodies.** in this section), so that two operations can state one body by two values. The frame retains the value of the token as it stands. Every frame is one output-body write. One operation may contain multiple frames and writes every body named by those frames; all frames of one operation use the same group node. The newest record area's frame identifies the current image of its body. Frames in older record areas retain historical write-state images. Each frame retains its body identity, group node, endpoint class index, body-image object, exact serialized index tokens, byte length, and absolute offsets. The body image resolves through the data-block, object-frame, and segment-alias chain. A plain cached-body stream alias equal to the body identity is an explicit body-binding witness. Partition-stream aliases use a separate identity namespace.
 
 The body-image object selects a data block only when exactly one offset-only
 indexed section contains that nonzero block ordinal. Zero matching sections or
@@ -1730,11 +1824,11 @@ The logical pattern construction payload also uses the shifted-IEEE binary64 lan
 
 `Pattern Feature` payloads contain at most one counted reference lane. Its exact framing is `01, declared_count:u8, reference[declared_count-1], 00 00 00 37 ff ff 01 00 00 00 38 ff 01 ff ff ff ff 01 ff`, with `declared_count >= 2`. Each reference is a non-null canonical object-index encoding and uses the unique-store resolution rule. The lane retains its declared count, ordered references, exact reference tokens, and absolute reference offsets. The fixed trailer terminates this lane. The framing does not assign seed, transform, or output roles to the references.
 
-`Pattern Feature` and `Pattern Geometry` payloads contain at most one transform lane. The scalar-row form is `01, count, row[count-1], row-schema-index-1, 00 00 01`, where `count >= 2` and every row uses one common nonzero `row-schema-index`. A `Pattern Feature` row is `row-schema-index, 01 00 00, shifted-scalar, 00 01 00 00 00 00 01 00 00 00 00 01 01 03, selector, 01, ordinal, 00 00 ff 00 00`. A `Pattern Geometry` row is `row-schema-index, 01 00 00 00 00 01 00, shifted-scalar, 00 00 01 00 00 00 00 01 01 03, selector, 01, ordinal, 00 00 ff 00 00`. Each shifted scalar is one self-delimiting pattern atom. A first byte in `40..5f` or `c0..df` opens a four-byte atom, and a first byte in `20..3f` or `a0..bf` opens an eight-byte atom; another first byte opens no pattern atom. A four-byte atom `b0 b1 b2 b3` expands to binary64 bytes `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`. An eight-byte atom is a shifted binary64. Every pattern atom states four times its value, so the decoded value is the binary64 scaled by `1/4`. Each selector is a non-null compact index and row ordinals are exactly `1..count-1`. The lane retains its row schema index, count, ordered scalar encodings, in which `binary32` names a four-byte atom and `binary64` an eight-byte atom, exact scalar bytes and offsets, decoded values, selectors, exact selector tokens and offsets, and source offset. A zero or changed row schema index, mismatched terminal schema index, malformed count, a first byte that opens no pattern atom, null selector, incorrect ordinal, incomplete row or terminator, or multiple complete lanes rejects the lane atomically. Scalar and selector roles are not assigned by this framing.
+`Pattern Feature` and `Pattern Geometry` payloads contain at most one transform lane. The scalar-row form is `01, count, row[count-1], row-schema-index-1, 00 00 01`, where `count >= 2` and every row uses one common nonzero `row-schema-index`. A `Pattern Feature` row is `row-schema-index, 01 00 00, shifted-scalar, 00 01 00 00 00 00 01 00 00 00 00 01 01 03, place[2], key, 00 00 ff 00 00`. A `Pattern Geometry` row is `row-schema-index, 01 00 00 00 00 01 00, shifted-scalar, 00 00 01 00 00 00 00 01 01 03, place[2], key, 00 00 ff 00 00`. Each shifted scalar is one self-delimiting pattern atom. A first byte in `40..5f` or `c0..df` opens a four-byte atom, and a first byte in `20..3f` or `a0..bf` opens an eight-byte atom; another first byte opens no pattern atom. A four-byte atom `b0 b1 b2 b3` expands to binary64 bytes `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`. An eight-byte atom is a shifted binary64. Every pattern atom states four times its value, so the decoded value is the binary64 scaled by `1/4`. Each `place` and each `key` has the form of a `label`. `place` is the place of the instance in the grid of the pattern, from 0 in each of its two directions; the seed is at `0, 0`. The keys of a lane are distinct, and they can have gaps. The lane retains its row schema index, count, ordered scalar encodings, in which `binary32` names a four-byte atom and `binary64` an eight-byte atom, exact scalar bytes and offsets, decoded values, places, keys, their exact tokens and the offset of the first one, and source offset. A zero or changed row schema index, mismatched terminal schema index, malformed count, a first byte that opens no pattern atom, a place or a key that does not read, a repeated key, incomplete row or terminator, or multiple complete lanes rejects the lane atomically. Scalar roles are not assigned by this framing.
 
-The pattern row schema index addresses the owning OM section class declaration at ordinal `row-schema-index - 1`. The instance class is `UGS::ModlUtils::PatternInstance`, whose base chain is `UGS::ModlUtils::PatternInstanceBase`, `UGS::OM::SubObject`, and `UGS::OM::MethodicObject`. Class identity does not assign physical roles or units to the row scalars. The compact row key is an unsigned value in the owning operation lane, including zero. Its numeric value is separate from the explicit row ordinal and does not establish an offset-store or feature-operation reference.
+The pattern row schema index addresses the owning OM section class declaration at ordinal `row-schema-index - 1`. The instance class is `UGS::ModlUtils::PatternInstance`, whose base chain is `UGS::ModlUtils::PatternInstanceBase`, `UGS::OM::SubObject`, and `UGS::OM::MethodicObject`. Class identity does not assign physical roles or units to the row scalars. In a `Pattern Feature`, the key of a row is the number less one of an instance of the pattern. A key is no offset-store reference and no operation reference.
 
-`Pattern Feature` also admits the wide-row form `01, count, row[count-1], row-schema-index-1, 00 00 02`, with the same count, common nonzero row schema index, selector, ordinal, and row-tail invariants. Each row is `row-schema-index, pattern-atom8, pattern-atom8, 00 00, pattern-atom8, pattern-atom8, 00 00 00 00, terminal-scalar, 00 00 00 00 01 01 03, selector, 01, ordinal, 00 00 ff 00 00`. Each `pattern-atom8` is an eight-byte pattern atom. The terminal scalar is either the exact-one byte `01`, the value 1, or one four-byte pattern atom. The lane retains its wide-row layout, row schema index, count, five values per row in row-major order, ordered encodings (`binary64` for a leading atom, `binary32` for a four-byte terminal atom, and `exact_one` for the terminal byte `01`) and exact bytes and offsets, selectors, exact selector tokens and offsets, and source offset. A leading value that is not an eight-byte pattern atom, an unsupported terminal scalar, changed row schema index, mismatched terminal schema index, malformed count, null selector, incorrect ordinal, incomplete row or terminator, or multiple complete transform lanes rejects the lane atomically. The framing does not assign semantic roles to the five values or selector.
+`Pattern Feature` also admits the wide-row form `01, count, row[count-1], row-schema-index-1, 00 00 02`, with the same count, common nonzero row schema index, places, keys, and row end. Each row is `row-schema-index, pattern-atom8, pattern-atom8, 00 00, pattern-atom8, pattern-atom8, 00 00 00 00, terminal-scalar, 00 00 00 00 01 01 03, place[2], key, 00 00 ff 00 00`. Each `pattern-atom8` is an eight-byte pattern atom. The terminal scalar is either the exact-one byte `01`, the value 1, or one four-byte pattern atom. The lane retains its wide-row layout, row schema index, count, five values per row in row-major order, ordered encodings (`binary64` for a leading atom, `binary32` for a four-byte terminal atom, and `exact_one` for the terminal byte `01`) and exact bytes and offsets, places, keys, their exact tokens and offsets, and source offset. A leading value that is not an eight-byte pattern atom, an unsupported terminal scalar, changed row schema index, mismatched terminal schema index, malformed count, a place or a key that does not read, a repeated key, incomplete row or terminator, or multiple complete transform lanes rejects the lane atomically. The framing does not assign semantic roles to the five values.
 
 `Multi Instance Output` payloads contain at most one counted output lane `3a 00 00 01 00 00 00 00 25 01, count, row[count-1], 00 3b, reference[instance-count-1], 01, instance-count`, where `count >= 2` and `instance-count >= 2`. Each row is `26 27 01 02 65 01 02, selector, 28, ordinal, row-index`. Selectors are non-null compact indices. Row indices are exactly `2..count` in serialized order. For every distinct selector, its rows carry the complete ordered ordinal interval `2..instance-count`; the maximum row ordinal defines `instance-count`. Trailing references are non-null canonical object indices. The lane retains both counts, row order, row indices, decoded selectors and references, exact selector and reference tokens, and token offsets. A count mismatch, incorrect row index, incomplete selector group, null or noncanonical token, incorrect suffix, or multiple complete lanes rejects the lane atomically.
 
@@ -2747,7 +2841,7 @@ A topology record that depends on a given-up record is dropped alongside it and 
 
 ### Container and object-model parts
 
-When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message.
+When the section search for an indexed object-model entry hits its work limit, the decoder gives up the entry as an `om-entry` part in stream `nx:container` at its file offset, named by its entry path. The part retains the entry bytes when they fit within the session's `max_retained_bytes` limit; otherwise it retains only the length and digest and reports the ceiling in its loss message. Inspection reports `source.scan-bounded` for that entry, naming the entry path and the same work bound.
 
 When the arrangement table breaks a rule of its grammar, the decoder gives up each `/Root/part/arrangements` entry as an `arrangements` part in stream `nx:container` at its file offset, named by its entry path. The document then states no arrangement.
 

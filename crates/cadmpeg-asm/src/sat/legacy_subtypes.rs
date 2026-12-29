@@ -397,3 +397,43 @@ pub(super) fn pipesur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> O
     cur.opt_bound(out)?;
     surface_approx_tail(cur, out)
 }
+
+/// Unstamped ACIS 5.0 `rbblnsur` rolling-ball blend payload after the subtype
+/// name: two `blendsupsur` supports (with nullable curve, nullable 2D B-spline
+/// pcurve, and position), spine curve, signed radius offsets, `no_radius`, four
+/// optional bounds, integer, two lengths, integer, and a `full`/`summary`/`none`
+/// surface approximation tail.
+pub(super) fn rbblnsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
+    for _ in 0..2 {
+        let kind = legacy_counted_string(cur, out)?;
+        if !matches!(kind.as_str(), "blendsupsur" | "blend_support_surface") {
+            return None;
+        }
+        let surface = nullable_surface_flex(cur, out, true)?;
+        match cur.peek()? {
+            Prim::Word(word) if word == "null_curve" => {
+                cur.bump();
+                cur.push_token(out, Token::Ident("null_curve".into()));
+            }
+            _ => embedded_curve(cur, out)?,
+        }
+        nullable_bs2(cur, surface, out)?;
+        take_slot(cur, Slot::P, out)?;
+    }
+    embedded_curve(cur, out)?;
+    take_slot(cur, Slot::DLen, out)?;
+    take_slot(cur, Slot::DLen, out)?;
+    let radius_kind = cur.word()?;
+    if radius_kind != "no_radius" {
+        return None;
+    }
+    cur.push_text_token(out, radius_kind, false);
+    for _ in 0..4 {
+        cur.opt_bound(out)?;
+    }
+    take_slot(cur, Slot::L, out)?;
+    take_slot(cur, Slot::DLen, out)?;
+    take_slot(cur, Slot::DLen, out)?;
+    take_slot(cur, Slot::L, out)?;
+    surface_approx_tail(cur, out)
+}

@@ -1,8 +1,8 @@
 use super::{
-    annotation_settings, install, render_settings, render_userdata, ANONYMOUS, CLASS_END,
-    CLASS_USERDATA, SETTINGS_TABLE,
+    annotation_settings, install, render_settings, render_userdata, ANONYMOUS, CLASS_USERDATA,
+    SETTINGS_TABLE,
 };
-use crate::chunks::ArchiveVersion;
+use crate::chunks::{ArchiveVersion, TCODE_CLASS_END as CLASS_END};
 use crate::class_wrapper::{ClassUserdata, UserdataDescriptor};
 use crate::test_support::test_dump::{
     anonymous_chunk, crc_chunk, long_chunk, metadata_record, push_f64, push_i32, short_chunk,

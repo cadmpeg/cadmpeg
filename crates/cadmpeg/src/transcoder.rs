@@ -435,21 +435,6 @@ pub(crate) struct OpenedConversion {
     assets: loader::companions::Directory,
 }
 
-fn format_uses_file_spool(format: Format) -> bool {
-    if format == Format::Cadir {
-        return true;
-    }
-    #[cfg(feature = "step")]
-    if format == Format::Step {
-        return true;
-    }
-    #[cfg(feature = "usd")]
-    if format == Format::Usd {
-        return true;
-    }
-    false
-}
-
 pub(crate) fn open_conversion(
     inputs: &InputCatalog,
     source: &SourceRequest<'_>,
@@ -464,7 +449,9 @@ pub(crate) fn open_conversion(
         .map_err(ApplicationError::from)?;
 
     let spool = match &destination {
-        ResolvedDestination::File(path) if format_uses_file_spool(format) && !policy.dry_run => {
+        ResolvedDestination::File(path)
+            if target.encoder.uses_spool(target.selection.request()) && !policy.dry_run =>
+        {
             PayloadSpool::beside(path)
         }
         ResolvedDestination::File(_) | ResolvedDestination::Stdout => None,

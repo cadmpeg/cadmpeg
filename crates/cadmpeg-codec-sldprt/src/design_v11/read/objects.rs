@@ -76,7 +76,7 @@ impl<'a> Objects<'a> {
         lanes: &'a [FeatureInputLane],
         (form_padding, part_version): (Option<usize>, Option<u32>),
         witnessed: Witnessed<'a>,
-        votes: &StreamVotes,
+        votes: &mut StreamVotes,
     ) -> Result<Self, CodecError> {
         let lane_names = named_lanes(lanes);
         let positions = HolePositionSketches::new(histories, lanes);
@@ -207,7 +207,7 @@ impl<'a> Objects<'a> {
             hole_profiles,
             plane_frames,
             helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes)?,
-            patterns: pattern_operands(nodes, histories, lanes, part_version)?,
+            patterns: pattern_operands(nodes, histories, lanes, part_version, votes)?,
             end_specs: extrusion_end_specs(
                 histories,
                 lanes,

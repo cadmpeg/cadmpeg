@@ -220,33 +220,21 @@ impl TermUseForm {
         }
     }
 
-    fn from_discriminator(count: u32, bytes: &[u8], term_use: bool) -> Option<Self> {
-        let form = if term_use {
-            match bytes.get(..2)? {
-                b"L?" => Self::LQuestion,
-                b"H?" => Self::HQuestion,
-                b"B?" => Self::BQuestion,
-                b"TF" => Self::Tf,
-                b"TS" => Self::Ts,
-                _ => return None,
-            }
-        } else {
-            match bytes.first()? {
-                b'L' => Self::L,
-                b'H' => Self::H,
-                b'B' => Self::B,
-                b'T' => Self::T,
-                _ => return None,
-            }
+    fn from_discriminator(count: u32, bytes: &[u8], term_use: bool) -> Option<(Self, usize)> {
+        let len = if term_use { 2 } else { 1 };
+        let form = match bytes.get(..len)? {
+            b"L?" => Self::LQuestion,
+            b"H?" => Self::HQuestion,
+            b"B?" => Self::BQuestion,
+            b"TF" => Self::Tf,
+            b"TS" => Self::Ts,
+            b"L" => Self::L,
+            b"H" => Self::H,
+            b"B" => Self::B,
+            b"T" => Self::T,
+            _ => return None,
         };
-        (form.count() == count).then_some(form)
-    }
-
-    fn discriminator_len(self) -> usize {
-        match self {
-            Self::LQuestion | Self::HQuestion | Self::BQuestion | Self::Tf | Self::Ts => 2,
-            Self::L | Self::H | Self::B | Self::T => 1,
-        }
+        (form.count() == count).then_some((form, len))
     }
 }
 
@@ -1092,6 +1080,24 @@ fn chart_source_records_from(
     out
 }
 
+fn probe_escape<T>(
+    stream: &[u8],
+    tag: usize,
+    expected_tag: [u8; 2],
+    mut decode: impl FnMut(usize, bool) -> Option<T>,
+) -> Option<T> {
+    (stream.get(tag..tag + 2) == Some(&expected_tag)).then_some(())?;
+    for escaped in [false, true] {
+        if escaped && stream.get(tag + 2) != Some(&0xff) {
+            continue;
+        }
+        if let Some(value) = decode(tag + 2 + usize::from(escaped), escaped) {
+            return Some(value);
+        }
+    }
+    None
+}
+
 /// Decode the complete `CHART_s` source record at `tag`, with its end offset.
 ///
 /// `layout` supplies the chart preamble length; `point_layout` selects the
@@ -1102,31 +1108,15 @@ pub fn chart_source_record_at(
     tag: usize,
     point_layout: ChartPointLayout,
 ) -> Option<(ChartSourceRecord, usize)> {
-    if stream.get(tag..tag + 2) != Some(&[0, 40]) {
-        return None;
-    }
-    for escape in [0usize, 1] {
-        if escape == 1 && stream.get(tag + 2) != Some(&0xff) {
-            continue;
-        }
-        let base = tag + 2 + escape;
-        let Some(count) = View::over_retained(stream)
+    probe_escape(stream, tag, [0, 40], |base, escaped| {
+        let count = View::over_retained(stream)
             .child(base, stream.len())
             .and_then(|mut view| view.u32_be())
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            continue;
-        };
-        let Some((xmt, xmt_len)) = read_xmt(stream, base + 4) else {
-            continue;
-        };
-        let Ok(xmt) = NonNullXmt::try_from(xmt) else {
-            continue;
-        };
+            .and_then(|value| usize::try_from(value).ok())?;
+        let (xmt, xmt_len) = read_xmt(stream, base + 4)?;
+        let xmt = NonNullXmt::try_from(xmt).ok()?;
         let preamble = base + 4 + xmt_len;
-        let Some(mut head) = View::over_retained(stream).child(preamble, stream.len()) else {
-            continue;
-        };
+        let mut head = View::over_retained(stream).child(preamble, stream.len())?;
         #[rustfmt::skip]
         let (
             Some(base_parameter), Some(base_scale), Some(chart_count), Some(chordal_error),
@@ -1134,47 +1124,36 @@ pub fn chart_source_record_at(
         ) = (
             head.f64_be(), head.f64_be(), head.u32_be(), head.f64_be(), head.f64_be(),
             head.f64_be(), head.f64_be(),
-        ) else { continue; };
+        ) else { return None; };
         let chart_rows = cadmpeg_core::decode::index_from_u32(chart_count);
-        let Some(rows_after_chart) = count.checked_sub(chart_rows) else {
-            continue;
-        };
+        let rows_after_chart = count.checked_sub(chart_rows)?;
         if [e0, e1] != [MISSING_PARAMETER, MISSING_PARAMETER] {
-            continue;
+            return None;
         }
-        let Ok(preamble_values) =
-            ChartPreamble::new(base_parameter, base_scale, chordal_error, angular_error)
-        else {
-            continue;
-        };
+        let preamble_values =
+            ChartPreamble::new(base_parameter, base_scale, chordal_error, angular_error).ok()?;
         let block = preamble + layout.chart().preamble_len;
-        let Some((data, chart_end)) = chart_points(stream, block, chart_rows, point_layout) else {
-            continue;
-        };
-        let Some(end) = rows_after_chart
+        let (data, chart_end) = chart_points(stream, block, chart_rows, point_layout)?;
+        let end = rows_after_chart
             .checked_mul(point_layout.row_width())
             .and_then(|bytes| chart_end.checked_add(bytes))
-            .filter(|end| *end <= stream.len())
-        else {
-            continue;
-        };
-        return Some((
+            .filter(|end| *end <= stream.len())?;
+        Some((
             ChartSourceRecord {
                 xmt,
                 preamble: preamble_values,
                 data,
-                framing: if escape == 0 {
-                    ChartFraming::Direct
-                } else {
+                framing: if escaped {
                     ChartFraming::Escaped
+                } else {
+                    ChartFraming::Direct
                 },
                 pos: tag,
                 rows_after_chart,
             },
             end,
-        ));
-    }
-    None
+        ))
+    })
 }
 
 fn chart_points(
@@ -1308,22 +1287,14 @@ pub fn term_use_at(
     layout: ChartPointLayout,
     term_use: bool,
 ) -> Option<(TermUse, usize)> {
-    (stream.get(tag..tag + 2) == Some(&[0, 41])).then_some(())?;
-    for escape in [0usize, 1] {
-        if escape == 1 && stream.get(tag + 2) != Some(&0xff) {
-            continue;
-        }
-        let base = tag + 2 + escape;
-        let framing = if escape == 0 {
-            TermUseFraming::Direct
-        } else {
+    probe_escape(stream, tag, [0, 41], |base, escaped| {
+        let framing = if escaped {
             TermUseFraming::Escaped
+        } else {
+            TermUseFraming::Direct
         };
-        if let Some(term) = term_at(stream, base, framing, tag, layout, term_use) {
-            return Some(term);
-        }
-    }
-    None
+        term_at(stream, base, framing, tag, layout, term_use)
+    })
 }
 
 fn term_at(
@@ -1340,13 +1311,9 @@ fn term_at(
     let (xmt, xmt_len) = read_xmt(stream, base + 4)?;
     let xmt = NonNullXmt::try_from(xmt).ok()?;
     let payload = base + 4 + xmt_len;
-    let form = TermUseForm::from_discriminator(count, stream.get(payload..)?, term_use)?;
-    let (data, end) = limit_state::LimitState::read(
-        stream,
-        payload.checked_add(form.discriminator_len())?,
-        form,
-        layout,
-    )?;
+    let (form, len) = TermUseForm::from_discriminator(count, stream.get(payload..)?, term_use)?;
+    let (data, end) =
+        limit_state::LimitState::read(stream, payload.checked_add(len)?, form, layout)?;
     Some((
         TermUse {
             xmt,
@@ -1432,24 +1399,14 @@ fn append_inline_support_uv(stream: &[u8], found: &mut Vec<SupportUvRecord>) {
 
 /// Decode the complete support-UV array at `tag`, with its end offset.
 pub fn support_uv_record_at(stream: &[u8], tag: usize) -> Option<(SupportUvRecord, usize)> {
-    if stream.get(tag..tag + 2) != Some(&[0, 204]) {
-        return None;
-    }
-    for escape in [0usize, 1] {
-        if escape == 1 && stream.get(tag + 2) != Some(&0xff) {
-            continue;
-        }
-        let base = tag + 2 + escape;
-        let framing = if escape == 0 {
-            SupportUvFraming::Direct
-        } else {
+    probe_escape(stream, tag, [0, 204], |base, escaped| {
+        let framing = if escaped {
             SupportUvFraming::Escaped
+        } else {
+            SupportUvFraming::Direct
         };
-        if let Some(record) = uv_at(stream, base, framing, tag) {
-            return Some(record);
-        }
-    }
-    None
+        uv_at(stream, base, framing, tag)
+    })
 }
 
 fn uv_at(
