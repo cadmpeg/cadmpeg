@@ -1426,13 +1426,13 @@ fn endpoint_points(
     Ok(points)
 }
 
-fn reading(
+fn reading<'a>(
     index: usize,
     entities: &[&sketches::SketchEntity],
     earlier: &[Option<Reading>],
     record: &sketches::Sketch,
-    geometry: &cadmpeg_ir::brep::Topology,
-    topology: &std::cell::OnceCell<cadmpeg_ir::index::records::TopologyRecords<'_>>,
+    geometry: &'a cadmpeg_ir::brep::Topology,
+    topology: &std::cell::OnceCell<cadmpeg_ir::index::records::TopologyRecords<'a>>,
 ) -> Result<Option<Reading>, ResourceLimit> {
     let Some(circle) = dimension_circle(match entities.get(index) {
         Some(entity) => entity,

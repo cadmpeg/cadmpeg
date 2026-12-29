@@ -526,8 +526,8 @@ pub(super) fn bare_references(
             Err(why) => kept.push(why, parameters[target].id.as_str()),
         }
     }
-    kept.by_reason
-        .iter()
+    kept.groups()
+        .into_iter()
         .map(|(why, named)| {
             SldprtLossCode::DesignParameterReferenceAsText.note(format!(
                 "{} parameters whose text is one reference to a parameter whose kind differs or \
@@ -1042,14 +1042,19 @@ impl<W: Copy + PartialEq> Losses<W> {
     fn push(&mut self, why: W, name: &str) {
         self.entries.push((why, name.to_owned()));
     }
+
+    fn groups(&self) -> Vec<(W, NamedCount)> {
+        super::ops::by_group(self.entries.iter().map(|(w, n)| (*w, n.clone())))
+            .into_iter()
+            .map(|(why, names)| (why, NamedCount::of(names)))
+            .collect()
+    }
 }
 
 impl Losses<Unread> {
     fn notes(&self, kept: &Losses<(Kept, bool)>) -> Vec<LossNote> {
         let mut notes = Vec::new();
-        for (why, names) in super::ops::by_group(self.entries.iter().map(|(w, n)| (*w, n.clone())))
-        {
-            let named = NamedCount::of(names);
+        for (why, named) in self.groups() {
             notes.push(SldprtLossCode::DesignEquationUnread.note(format!(
                 "{} equation-manager lines are not read into parameter expressions, because {}: \
                  {named}",
@@ -1057,10 +1062,7 @@ impl Losses<Unread> {
                 why.reason()
             )));
         }
-        for ((why, valued), names) in
-            super::ops::by_group(kept.entries.iter().map(|(w, n)| (*w, n.clone())))
-        {
-            let named = NamedCount::of(names);
+        for ((why, valued), named) in kept.groups() {
             let value = if valued {
                 "a writer of another format writes their cached value"
             } else {
