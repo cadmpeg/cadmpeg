@@ -2324,10 +2324,21 @@ fn validate_assembly(
     }
     if is_assembly_document(ir) && !data.ufrx.external_references().is_empty() {
         let joined = joined_occurrences(ir, data);
+        // An occurrence that names no external reference is declared by none.
+        let recorded = recorded_occurrences(data);
+        let unreferenced = data
+            .ufrx
+            .occurrences()
+            .iter()
+            .filter(|occurrence| {
+                occurrence.is_document_entry() && recorded.contains(&occurrence.occurrence_id)
+            })
+            .count();
         let references = data.ufrx.external_references();
         let declared = references
             .iter()
             .map(|reference| joined_to(reference, &joined).declared_records(reference))
+            .chain([cadmpeg_core::decode::u64_from_index(unreferenced)])
             .sum::<u64>();
         let recorded = cadmpeg_core::decode::u64_from_index(data.assembly_occurrences.len());
         let unread = data.ufrx.unread_occurrence_count();
@@ -2385,6 +2396,7 @@ fn validate_assembly(
                     record_ordinals: Some(&record_ordinals),
                     // Decides only the cause of an occurrence that is left out.
                     every_record_read: false,
+                    unread_entries: data.ufrx.unread_occurrence_count(),
                 },
             )?
         };
