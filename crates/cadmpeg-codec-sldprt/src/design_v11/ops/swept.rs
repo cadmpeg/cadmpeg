@@ -33,6 +33,7 @@ use crate::records;
 use crate::records::{classify, makes_curve};
 use crate::resolved_features::lofts::LoftOperands;
 use crate::resolved_features::lofts::MIN_SECTIONS;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 
@@ -171,10 +172,7 @@ impl Reader<'_> {
 
     fn swept(&mut self, joins: bool) -> SolidOutput {
         let class = self.record.input_class.as_deref().unwrap_or_default();
-        let sheet = class.contains("RefSurface")
-            || super::boundary_surface(self.record)
-            || matches_alnum_ascii(&self.record.kind, b"surfacesweep")
-            || matches_alnum_ascii(&self.record.kind, b"surfaceloft");
+        let sheet = super::is_sheet_record(self.record);
         let op = if class.contains("Cut") {
             Some(BooleanOp::Cut)
         } else {
@@ -184,7 +182,11 @@ impl Reader<'_> {
     }
 
     fn lofted(&mut self) -> SolidOutput {
-        match self.context.read.loft_merge(self.record) {
+        match self
+            .context
+            .read
+            .named(self.record, ExactProfiles::loft_merge)
+        {
             Some(0) => SolidOutput {
                 body: self.form(false),
                 boolean: Some(Boolean::NewBody),
@@ -749,7 +751,7 @@ fn walked_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
         }
     }
     let items = read
-        .reference_lists(reader.record)
+        .listed(reader.record, ExactProfiles::reference_lists)
         .first()?
         .items
         .as_deref()?;

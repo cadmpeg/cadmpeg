@@ -272,17 +272,15 @@ fn a_side_face_whose_curve_is_not_joined_leaves_the_side_curves_incomplete() {
 fn curve_through_respects_arc_sweep_and_supports_ellipse_and_nurbs() {
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::{
-        Angle, FinitePoint2, FiniteVector2, IncreasingParameterInterval, PositiveLength,
-    };
+    use cadmpeg_ir::scalar::{Angle, FinitePoint2, PositiveLength, UnitVector2};
     use cadmpeg_test_support::ids::mint;
 
     let arc_id = mint::<SketchEntityId>("synthetic:test:entity#arc");
     let lower_arc = PlanarCurve::Arc {
         center: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
         radius: PositiveLength::new(10.0).unwrap(),
-        start: Angle::from(std::f64::consts::PI),
-        end: Angle::from(std::f64::consts::TAU),
+        start: Angle::new(std::f64::consts::PI).unwrap(),
+        end: Angle::new(std::f64::consts::TAU).unwrap(),
     };
     let curves = HashMap::from([(&arc_id, &lower_arc)]);
     let upper = [
@@ -297,12 +295,15 @@ fn curve_through_respects_arc_sweep_and_supports_ellipse_and_nurbs() {
     let ellipse_id = mint::<SketchEntityId>("synthetic:test:entity#ellipse");
     let ellipse = PlanarCurve::Ellipse {
         center: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
-        major: FiniteVector2::new(cadmpeg_ir::math::Vector2::new(1.0, 0.0)).unwrap(),
+        major: UnitVector2::normalized(1.0, 0.0).unwrap(),
         radii: [
             PositiveLength::new(10.0).unwrap(),
             PositiveLength::new(5.0).unwrap(),
         ],
-        range: Some([Angle::from(0.0), Angle::from(std::f64::consts::FRAC_PI_2)]),
+        range: Some([
+            Angle::new(0.0).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        ]),
     };
     let ellipse_curves = HashMap::from([(&ellipse_id, &ellipse)]);
     let on_ellipse = [0.0, 0.5, 1.0, std::f64::consts::FRAC_PI_2]
@@ -317,12 +318,11 @@ fn curve_through_respects_arc_sweep_and_supports_ellipse_and_nurbs() {
     let nurbs = PcurveNurbs::from_lanes(
         1,
         vec![0.0, 0.0, 1.0, 1.0],
-        vec![[0.0, 0.0], [10.0, 10.0]],
+        vec![Point2::new(0.0, 0.0), Point2::new(10.0, 10.0)],
         None,
         false,
     )
     .unwrap();
-    let _ = IncreasingParameterInterval::new([0.0, 1.0]).unwrap();
     let spline = PlanarCurve::Nurbs(nurbs);
     let spline_curves = HashMap::from([(&spline_id, &spline)]);
     let on_spline = [0.0, 0.5, 1.0]

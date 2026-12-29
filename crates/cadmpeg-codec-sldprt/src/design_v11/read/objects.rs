@@ -231,6 +231,17 @@ impl<'a> Objects<'a> {
     }
 
     pub(in crate::design_v11) fn inherit(&mut self, base: &Self) {
+        for (record, base) in &base.body_moves {
+            self.body_moves.entry(record.clone()).or_insert(*base);
+        }
+        for (record, base) in &base.face_moves {
+            self.face_moves.entry(record.clone()).or_insert(*base);
+        }
+        for (record, base) in &base.drafts {
+            self.drafts
+                .entry(record.clone())
+                .or_insert_with(|| base.clone());
+        }
         for (record, base) in &base.end_specs {
             match self.end_specs.get_mut(record) {
                 Some(own) => {
@@ -272,6 +283,9 @@ impl<'a> Objects<'a> {
     }
 
     pub(in crate::design_v11) fn restate(&mut self, other: &Self) {
+        self.body_moves.clone_from(&other.body_moves);
+        self.face_moves.clone_from(&other.face_moves);
+        self.drafts.clone_from(&other.drafts);
         self.end_specs.clone_from(&other.end_specs);
         self.operations.clone_from(&other.operations);
         self.form_11_cuts.clone_from(&other.form_11_cuts);
@@ -365,7 +379,12 @@ mod tests {
             .insert("face-1".to_owned(), cadmpeg_ir::scalar::UnitVector3::Z_AXIS);
         active.drafts.insert(
             "draft-1".to_owned(),
-            crate::resolved_features::drafts::DraftOperands::default(),
+            crate::resolved_features::drafts::DraftOperands {
+                anchor: None,
+                faces: Vec::new(),
+                pull_direction: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+                roles_assumed: false,
+            },
         );
         base.restate(&active);
         assert_eq!(base.body_moves.get("move-1"), Some(&one_mm));

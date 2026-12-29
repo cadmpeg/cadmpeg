@@ -672,14 +672,5 @@ pub(super) fn child_list_note(flanges: &[EdgeFlange], features: &[Feature]) -> O
     )))
 }
 
-pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
-    counted_note(
-        SldprtLossCode::DesignSheetFlangeUnread,
-        unprojected,
-        format_args!("sheet-metal edge flanges stay native"),
-        |(feature, why)| format!("{} ({why})", feature.as_str()),
-    )
-}
-
 #[cfg(test)]
 mod tests;

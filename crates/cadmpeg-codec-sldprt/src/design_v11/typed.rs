@@ -138,7 +138,7 @@ pub(super) fn project<'a>(
             scope: scope.definition,
             supports: &supports,
             outside_profile: scope.outside_profile,
-            surfaces: &scope.geometry.surfaces,
+            geometry: scope.geometry,
             linear: scope.linear,
         },
     )?;
@@ -286,10 +286,12 @@ pub(super) fn project<'a>(
             }
         }
     };
-    let mut lanes = scope.configured.iter();
-    if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
+    let mut configure = |context: &mut swept::Context<'_>,
+                         id: &ConfigurationId,
+                         read: &'a Read<'a>,
+                         compare_keywords: bool| {
         context.read = read;
-        context.compare_keywords = true;
+        context.compare_keywords = compare_keywords;
         context.sweep_paths = stated
             .configuration_sweep_paths
             .get(id)
@@ -297,6 +299,10 @@ pub(super) fn project<'a>(
         let nodes = stated.configuration_nodes.get(id).unwrap_or(&stated.nodes);
         context.stated_profiles = stated_profiles(nodes);
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
+    };
+    let mut lanes = scope.configured.iter();
+    if let Some((id, read)) = lanes.find(|(id, _)| Some(id) == scope.active) {
+        configure(&mut context, id, read, true);
         active.clone_from(&untyped);
         let projected = ops::project(&mut active, &context);
         push_unread(projected.table_pattern_unread_operands());
@@ -308,18 +314,12 @@ pub(super) fn project<'a>(
     let mut turns: HashSet<ParameterId> = operations.turns.iter().cloned().collect();
     let mut external = operations.foreign.definitions.clone();
     for (configuration, read) in scope.configured {
-        context.read = read;
-        context.compare_keywords = scope.active == Some(configuration);
-        context.sweep_paths = stated
-            .configuration_sweep_paths
-            .get(configuration)
-            .unwrap_or(&stated.sweep_paths);
-        let nodes = stated
-            .configuration_nodes
-            .get(configuration)
-            .unwrap_or(&stated.nodes);
-        context.stated_profiles = stated_profiles(nodes);
-        context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
+        configure(
+            &mut context,
+            configuration,
+            read,
+            scope.active == Some(configuration),
+        );
         let mut features = untyped.clone();
         let projected = ops::project(&mut features, &context);
         if scope.active != Some(configuration) {
@@ -401,40 +401,36 @@ pub(super) fn project<'a>(
         )));
     }
     let mut sketch_notes = sketch_notes(&sketches);
-    let mut unlinked = Vec::new();
-    for sketch in &sketches.records {
-        let Some(configuration) = sketches
+    let planar_lanes = sketches.records.iter().map(|sketch| {
+        let configuration = sketches
             .stored
             .get(&sketch.id)
-            .and_then(|stored| stored.configuration.as_deref())
-        else {
-            continue;
-        };
-        let native = sketch
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str);
-        if !read.lanes.iter().any(|lane| {
-            Some(lane.id.as_str()) == native && lane.configuration.as_deref() == Some(configuration)
-        }) {
-            unlinked.push(format!("{} in {}", sketch.id, configuration));
-        }
-    }
-    for spatial in &sketches.spatial {
-        let Some(configuration) = spatial.configuration.as_deref() else {
-            continue;
-        };
-        let native = spatial
-            .sketch
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str);
-        if !read.lanes.iter().any(|lane| {
-            Some(lane.id.as_str()) == native && lane.configuration.as_deref() == Some(configuration)
-        }) {
-            unlinked.push(format!("{} in {}", spatial.sketch.id, configuration));
-        }
-    }
+            .and_then(|stored| stored.configuration.as_deref());
+        (
+            sketch.id.as_str(),
+            sketch.native_ref.as_ref(),
+            configuration,
+        )
+    });
+    let spatial_lanes = sketches.spatial.iter().map(|spatial| {
+        (
+            spatial.sketch.id.as_str(),
+            spatial.sketch.native_ref.as_ref(),
+            spatial.configuration.as_deref(),
+        )
+    });
+    let unlinked = planar_lanes
+        .chain(spatial_lanes)
+        .filter_map(|(id, native_ref, configuration)| {
+            let configuration = configuration?;
+            let native = native_ref.map(cadmpeg_ir::ids::Identity::as_str);
+            let linked = read.lanes.iter().any(|lane| {
+                Some(lane.id.as_str()) == native
+                    && lane.configuration.as_deref() == Some(configuration)
+            });
+            (!linked).then(|| format!("{id} in {configuration}"))
+        })
+        .collect::<Vec<_>>();
     if !unlinked.is_empty() {
         sketch_notes
             .rest
@@ -537,11 +533,14 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
             ))
         })
         .chain(sketches.spatial.iter().flat_map(|restated| {
-            restated.native_entities.iter().map(|entity| {
-                (
-                    entity.as_str().to_owned(),
-                    "line: stored endpoints have no finite nonzero spatial direction".to_owned(),
-                )
+            restated.native_entities.iter().map(|(entity, shape)| {
+                let reason = match *shape {
+                    "line" => "line: stored endpoints have no finite nonzero spatial direction",
+                    "arc" => "arc: stored arc has no valid circle geometry",
+                    "spline" => "spline: stored spline has no resolved spatial curve",
+                    other => other,
+                };
+                (entity.as_str().to_owned(), reason.to_owned())
             })
         }))
         .collect::<Vec<_>>();
@@ -629,17 +628,15 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         )));
     }
     if !sketches.unstyled_texts.is_empty() {
-        let mut causes = Vec::<(&str, Vec<String>)>::new();
-        for (text, cause) in &sketches.unstyled_texts {
-            match causes.iter_mut().find(|(known, _)| known == cause) {
-                Some((_, texts)) => texts.push(text.as_str().to_owned()),
-                None => causes.push((*cause, vec![text.as_str().to_owned()])),
-            }
-        }
-        let causes = causes
-            .into_iter()
-            .map(|(cause, texts)| format!("{cause} ({}: {})", texts.len(), NamedCount::of(texts)))
-            .collect::<Vec<_>>();
+        let causes = ops::by_group(
+            sketches
+                .unstyled_texts
+                .iter()
+                .map(|(text, cause)| (*cause, text.as_str().to_owned())),
+        )
+        .into_iter()
+        .map(|(cause, texts)| format!("{cause} ({}: {})", texts.len(), NamedCount::of(texts)))
+        .collect::<Vec<_>>();
         let texts = sketches
             .unstyled_texts
             .iter()
@@ -707,7 +704,15 @@ impl SketchNotes {
         let ambiguous = self
             .ambiguous
             .into_iter()
-            .filter(|point| !point.names.iter().any(|id| gone.contains(id.as_str())))
+            .filter(|point| {
+                !gone.contains(point.curve.as_str())
+                    && point
+                        .candidates
+                        .iter()
+                        .filter(|id| !gone.contains(id.as_str()))
+                        .count()
+                        >= 2
+            })
             .map(|point| point.text)
             .collect::<Vec<_>>();
         let mut notes = Vec::new();
@@ -860,29 +865,41 @@ fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
     )))
 }
 
+fn profile_note<T, R: std::borrow::Borrow<(FeatureId, Option<String>, T)>>(
+    code: SldprtLossCode,
+    kind: &str,
+    clause: &str,
+    features: &[R],
+    detail: impl Fn(&T) -> String,
+) -> Option<LossNote> {
+    counted_note(
+        code,
+        features,
+        format_args!("{kind} pick their whole sketch, whose closed regions {clause}"),
+        |entry| {
+            let (feature, name, value) = entry.borrow();
+            format!("{} ({})", named(feature, name.as_deref()), detail(value))
+        },
+    )
+}
+
 pub(super) fn profile_differs(
     code: SldprtLossCode,
     kind: &str,
     features: &[(FeatureId, Option<String>, Vec<Difference>)],
 ) -> Option<LossNote> {
-    counted_note(
+    profile_note(
         code,
+        kind,
+        "differ from the profile the decoder read from the stored records",
         features,
-        format_args!(
-            "{kind} pick their whole sketch, whose closed regions differ from the profile \
-             the decoder read from the stored records"
-        ),
-        |(feature, name, differences)| {
-            format!(
-                "{} ({})",
-                named(feature, name.as_deref()),
-                differences
-                    .iter()
-                    .copied()
-                    .map(Difference::text)
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            )
+        |differences| {
+            differences
+                .iter()
+                .copied()
+                .map(Difference::text)
+                .collect::<Vec<_>>()
+                .join("; ")
         },
     )
 }
@@ -946,14 +963,12 @@ pub(super) fn profile_unchecked(
     kind: &str,
     features: &[&(FeatureId, Option<String>, Unchecked)],
 ) -> Option<LossNote> {
-    counted_note(
+    profile_note(
         code,
+        kind,
+        "the decoder did not compare with the stored profile",
         features,
-        format_args!(
-            "{kind} pick their whole sketch, whose closed regions the decoder did not compare \
-             with the stored profile"
-        ),
-        |(feature, name, why)| format!("{} ({})", named(feature, name.as_deref()), why.text()),
+        |why| why.text(),
     )
 }
 
@@ -1017,13 +1032,7 @@ fn loss(sketches: &[(FeatureId, &'static str)]) -> Option<LossNote> {
     if sketches.is_empty() {
         return None;
     }
-    let mut reasons = Vec::<(&str, Vec<&FeatureId>)>::new();
-    for (feature, reason) in sketches {
-        match reasons.iter_mut().find(|(known, _)| known == reason) {
-            Some((_, features)) => features.push(feature),
-            None => reasons.push((reason, vec![feature])),
-        }
-    }
+    let reasons = ops::by_group(sketches.iter().map(|(feature, reason)| (*reason, feature)));
     Some(SldprtLossCode::DesignFeatureUnresolved.note(format!(
         "{} sketch features state their family without operands: {}",
         sketches.len(),
@@ -1137,12 +1146,8 @@ mod tests {
             unnamed_references: Vec::new(),
             unstated_dimensions: Vec::new(),
             ambiguous: vec![super::AmbiguousText {
-                names: vec![
-                    "C".to_owned(),
-                    "p1".to_owned(),
-                    "p2".to_owned(),
-                    "p3".to_owned(),
-                ],
+                curve: "C".to_owned(),
+                candidates: vec!["p1".to_owned(), "p2".to_owned(), "p3".to_owned()],
                 text: "the center of C (p1, p2, p3)".to_owned(),
             }],
             rest: Vec::new(),
@@ -1181,7 +1186,7 @@ mod tests {
                 configuration: None,
                 entities: Vec::new(),
                 constraints: Vec::new(),
-                native_entities: vec![entity],
+                native_entities: vec![(entity, "spline")],
                 native_relations: Vec::new(),
                 unbound: Vec::new(),
                 helper_points: std::collections::HashMap::new(),

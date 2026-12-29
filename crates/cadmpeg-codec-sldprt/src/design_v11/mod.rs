@@ -89,7 +89,7 @@ pub(crate) use configurations::values::state_samples;
 pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
 pub(crate) use names::{faces_of, Persistent};
 pub(crate) use parameters::{displayed_length, DisplayedLength};
-pub(crate) use units::{length_places, length_unit};
+pub(crate) use units::{length_places, length_settings, length_unit};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Witnessed<'a> {
@@ -668,7 +668,12 @@ pub(crate) fn project(
     let names = typed.names;
     let fixed = |feature: &Feature| {
         let record = operands.record(feature)?;
-        operands.flat_face(record).cloned()
+        operands
+            .named(
+                record,
+                resolved_features::profiles::ExactProfiles::flat_face,
+            )
+            .cloned()
     };
     losses.extend(sheet_metal::fix_faces(&mut timeline, fixed, &names));
     let mut inferred = typed.inferred;
@@ -735,7 +740,11 @@ pub(crate) fn project(
             stated: read,
         },
     );
-    losses.extend(edge_flange::note(&flanges.unprojected));
+    losses.extend(sheet_metal::note(
+        SldprtLossCode::DesignSheetFlangeUnread,
+        "edge flanges stay native",
+        &flanges.unprojected,
+    ));
     losses.extend(edge_flange::child_list_note(
         &edge_flanges,
         &timeline.features,
@@ -1195,7 +1204,7 @@ pub(crate) fn project(
         .filter(|entity| sketches.helpers.selector_zero.contains(&entity.id))
         .map(|entity| (entity.id.clone(), entity.sketch.clone()))
         .collect::<HashMap<SketchEntityId, SketchId>>();
-    let left_out = sketch::leave_out(&mut design, &sketches.helpers);
+    let left_out = sketch::leave_out(ctx, &mut design, &sketches.helpers);
     let lost_sketches = left_out
         .records
         .iter()
@@ -1352,7 +1361,7 @@ pub(crate) fn state_current_model(
     has_sketch: bool,
     mut bodies: Vec<BodyId>,
 ) -> Result<CurrentModel, CodecError> {
-    let length = length_unit(scan);
+    let (length, places) = length_settings(scan);
     let histories = &native.feature_histories;
     let listed = tree::has_members(histories);
     let mut timeline = tree::Timeline::default();
@@ -1408,7 +1417,7 @@ pub(crate) fn state_current_model(
                     &ConfigurationMaps::new(),
                 ),
                 length,
-                length_places(scan),
+                places,
                 std::collections::HashMap::new(),
             );
             let (globals, notes, bare) = entries.parameters(&definition, &readings);

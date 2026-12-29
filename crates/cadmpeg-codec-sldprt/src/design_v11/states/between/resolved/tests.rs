@@ -1480,7 +1480,7 @@ fn single_end_face_disambiguates_multiple_edges_between_two_faces() {
         names.insert(
             EntityRef::Face(face.id.clone()),
             NameEntry {
-                native: Some(native(list(u32::try_from(index + 1).unwrap()))),
+                native: Some(native(&list(u32::try_from(index + 1).unwrap()))),
                 ..NameEntry::new()
             },
         );
@@ -1571,7 +1571,29 @@ fn single_end_face_disambiguates_multiple_edges_between_two_faces() {
         .clone();
     dup_edge.id = dup_edge_id.clone();
     let ends = dup_edge.ends.as_mut().unwrap();
-    ends.start = ends.end.clone();
+    let on_right = |v: &cadmpeg_ir::ids::VertexId| {
+        state.records.coedges.iter().any(|c| {
+            state
+                .records
+                .loops
+                .iter()
+                .any(|l| l.id == c.owner_loop && l.face == right)
+                && state
+                    .records
+                    .edges
+                    .iter()
+                    .find(|e| e.id == c.edge)
+                    .and_then(|e| e.ends.as_ref())
+                    .is_some_and(|e| &e.start == v || &e.end == v)
+        })
+    };
+    let away = if on_right(&ends.start) {
+        ends.end.clone()
+    } else {
+        ends.start.clone()
+    };
+    ends.start = away.clone();
+    ends.end = away;
     state.records.edges.push(dup_edge);
     let top_loop = state
         .records
@@ -1590,13 +1612,16 @@ fn single_end_face_disambiguates_multiple_edges_between_two_faces() {
         .id
         .clone();
     for (suffix, owner_loop) in [("top", top_loop), ("front", front_loop)] {
+        let coedge_id =
+            mint::<cadmpeg_ir::ids::CoedgeId>(&format!("synthetic:test:coedge#dup-{suffix}"));
         state
             .records
             .coedges
             .push(cadmpeg_ir::topology::Coedge::new(
-                mint(&format!("synthetic:test:coedge#dup-{suffix}")),
+                coedge_id.clone(),
                 owner_loop,
                 dup_edge_id.clone(),
+                coedge_id,
                 cadmpeg_ir::topology::Sense::Forward,
             ));
     }
