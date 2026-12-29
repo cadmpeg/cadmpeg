@@ -7,9 +7,10 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{Tessellation, TessellationId};
+use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::transform::Transform;
 
 use crate::loss::FreecadLossCode;
@@ -321,10 +322,16 @@ impl Scene<'_, '_> {
         let Some(record) = self.records.get(object) else {
             return Ok(());
         };
+        let link_array = matches!(record.node, ProductNode::Occurrence(_))
+            && self
+                .own_occurrences
+                .get(object)
+                .is_some_and(|parent| self.children.contains_key(parent.id.as_str()));
         if !matches!(
             record.node,
             ProductNode::Part(_) | ProductNode::LinkGroup { .. } | ProductNode::Array(_)
-        ) {
+        ) && !link_array
+        {
             sink.loss(self.ctx, object)?;
             return Ok(());
         }

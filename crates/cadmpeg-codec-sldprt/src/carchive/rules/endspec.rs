@@ -450,7 +450,7 @@ fn target_of(
 
 /// The three f64 that a point reference in `span` stores after the handle block of its sketch
 /// entity: three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the values.
-fn held_point(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<[f64; 3]> {
+pub(super) fn held_point(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<[f64; 3]> {
     let run = r.find(&M12345, span.start, span.end)?;
     let values = handle_run_end(r, run)?;
     if !r.ffs(values - 4, 4) || values + POINT_BYTES > span.end {

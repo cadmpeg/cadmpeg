@@ -438,6 +438,14 @@ pub(crate) fn registers_several_components(types: &[SegmentType], stream: &str) 
         .is_some_and(|first| registers_other_component(types, stream, first))
 }
 
+/// Whether the type table registers exactly one component in `stream`.
+pub(crate) fn registers_one_component(types: &[SegmentType], stream: &str) -> bool {
+    let mut components = registered_components(types, stream);
+    components
+        .next()
+        .is_some_and(|first| components.all(|entity| entity == first))
+}
+
 fn registered_components<'a>(
     types: &'a [SegmentType],
     stream: &str,

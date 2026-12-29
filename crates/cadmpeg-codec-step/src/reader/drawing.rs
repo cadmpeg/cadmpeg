@@ -12,9 +12,10 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, EdgeClass, Placed, SetSheet, Sheet,
-    SheetSize, View, ViewDerivation,
+    Drawing, DrawingDefinition, DrawingSet, EdgeClass, Placed, SetSheet, Sheet, SheetSize, View,
+    ViewDerivation,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};

@@ -1807,6 +1807,7 @@ struct F3dDecodeSession<'a> {
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
     prefetched_act: Option<crate::act::DecodedAct>,
+    decode_digest: Option<cadmpeg_ir::hash::digest::Sha256Digest>,
     native_compact: NativeCompact,
 }
 
@@ -1948,6 +1949,7 @@ impl<'a> F3dDecodeSession<'a> {
                 tail_nodes: None,
                 joints: Vec::new(),
                 prefetched_act,
+                decode_digest: None,
                 native_compact,
             },
             SessionPath::Geometry(Box::new(GeometrySessionPath {
@@ -2026,6 +2028,7 @@ impl<'a> F3dDecodeSession<'a> {
                 tail_nodes: None,
                 joints: Vec::new(),
                 prefetched_act: None,
+                decode_digest: None,
                 native_compact,
             },
             SessionPath::Bodyless {
@@ -2059,6 +2062,7 @@ impl<'a> F3dDecodeSession<'a> {
         let BesidePrereqs {
             mut prereqs,
             material_assets,
+            decode_digest: _,
         } = self.decode_product_prereqs(&path, pending)?;
         self.report
             .losses
@@ -2305,6 +2309,7 @@ impl<'a> F3dDecodeSession<'a> {
         let BesidePrereqs {
             mut prereqs,
             material_assets,
+            decode_digest,
         } = match pending {
             Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Trace(beside, trace)) if self.ctx.accept_trace(&trace) => beside,
@@ -2312,10 +2317,12 @@ impl<'a> F3dDecodeSession<'a> {
         };
         prereqs.history_retained_allowance = allowance;
         prereqs.design_body_bindings = design_body_bindings;
+        self.decode_digest = decode_digest;
         self.given_up.append(&mut prereqs.given_up);
         Ok(BesidePrereqs {
             prereqs,
             material_assets,
+            decode_digest: None,
         })
     }
 
@@ -2662,7 +2669,7 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.model.product_definitions,
             &self.ir.model.occurrences,
         );
-        let native_visibility = crate::design::decode::hidden_occurrences::apply_hidden_occurrences(
+        let hidden = crate::design::decode::hidden_occurrences::apply_hidden_occurrences(
             &mut self.ir.model.occurrences,
             &parents,
             &prereqs.design_component_occurrences,
@@ -2672,9 +2679,7 @@ impl<'a> F3dDecodeSession<'a> {
             &prereqs.design_hidden_occurrences,
             &local_components,
         );
-        self.report.losses.extend(
-            crate::design::decode::hidden_occurrences::native_visibility_loss(&native_visibility),
-        );
+        self.report.losses.extend(hidden.losses());
         let unstated = materials::occurrences::bind(
             &mut self.ir,
             &parents,
@@ -3095,6 +3100,7 @@ impl<'a> F3dDecodeSession<'a> {
                     records
                 },
                 native_compact: self.native_compact,
+                decode_digest: self.decode_digest,
             },
             &mut admitted_entities,
         )
@@ -3266,6 +3272,10 @@ fn standalone(
         &decoded.records.component_paths,
         &mut decoded.body.losses,
     )?;
+    if ctx.wants(Product::StoredStates) {
+        decoded.records.pose_histories =
+            crate::xref::operation_pose::histories(ctx, token, scan, &decoded.ir)?;
+    }
     decoded.records.component_paths = Vec::new();
     let frame_transforms = decoded.insertion_frames.transforms(&decoded.ir.model);
     let operations = crate::xref_compose::operation_pose::project_protected(
@@ -3432,6 +3442,15 @@ fn project_document(
         projected.marks,
         &projected.chosen_names,
     )?;
+    if let Some((scope, gap)) = &projected.pose_gap {
+        crate::design_v11::state_poses::state(
+            ctx,
+            &mut decoded.ir,
+            &decoded.records,
+            (scope, gap),
+            &mut decoded.body.losses,
+        );
+    }
     release_projection_inputs(ctx, token, &mut decoded.ir);
     decoded.ir.finalize();
     Ok(decoded)
@@ -3559,6 +3578,7 @@ fn decode_scanned_document<'a>(
                 joints: Vec::new(),
                 records: crate::design_v11::records::Records::default(),
                 native_compact,
+                decode_digest: None,
             },
             &mut admitted_entities,
         );
@@ -3905,7 +3925,7 @@ fn project_inline_meshes(
             CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
         })?;
         let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
-            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
+            cadmpeg_ir::ids::TessellationId::mint(record.tessellation_id.clone())
                 .map_err(|error| CodecError::Malformed(error.to_string()))?,
             mesh,
             Vec::new(),
@@ -4661,6 +4681,7 @@ struct RetainedArtifacts {
     records: crate::design_v11::records::Records,
     joints: Vec<ScopeJoint>,
     native_compact: NativeCompact,
+    decode_digest: Option<cadmpeg_ir::hash::digest::Sha256Digest>,
 }
 
 fn decode_result(
@@ -4695,7 +4716,9 @@ fn decode_result(
         || ctx.wants(Product::ModelingHistory)
         || ctx.wants(Product::StoredStates)
     {
-        cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image)
+        retained
+            .decode_digest
+            .unwrap_or_else(|| cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image))
     } else {
         cadmpeg_ir::hash::digest::Sha256Digest::from_bytes([0; 32])
     };
@@ -5592,10 +5615,8 @@ pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, ref
             if !F3dNative::is_source_backed_arena(name.as_str()) {
                 return true;
             }
-            if matches!(
-                name.as_str(),
-                "asm_bulletin_boards" | "asm_entity_changes" | "asm_history_records"
-            ) && supplied_arenas.contains(name.as_str())
+            if cadmpeg_f3d_native::native::HISTORY_CHILD_ARENAS.contains(&name.as_str())
+                && supplied_arenas.contains(name.as_str())
             {
                 return !records.is_empty();
             }
@@ -5711,6 +5732,7 @@ pub(crate) fn source_has_history_records(scan: &ContainerScan<'_>) -> bool {
 struct BesidePrereqs {
     prereqs: prereqs::ProductPrereqs,
     material_assets: materials::DecodedMaterialAssets,
+    decode_digest: Option<cadmpeg_ir::hash::digest::Sha256Digest>,
 }
 
 enum PendingBeside {
@@ -5726,9 +5748,14 @@ fn decode_beside<'a>(
     let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
     let material_assets = materials::decode_assets(ctx, scan)?;
     prereqs.design_material_assignments = material_assets.design_assignments();
+    let decode_digest = (ctx.wants_native("f3d")
+        || ctx.wants(Product::ModelingHistory)
+        || ctx.wants(Product::StoredStates))
+    .then(|| cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image));
     Ok(BesidePrereqs {
         prereqs,
         material_assets,
+        decode_digest,
     })
 }
 

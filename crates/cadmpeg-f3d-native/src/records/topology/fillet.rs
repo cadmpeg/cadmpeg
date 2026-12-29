@@ -213,53 +213,6 @@ impl TryFrom<DesignFilletRadiusLawWire> for DesignFilletRadiusLaw {
     }
 }
 
-#[cfg(test)]
-impl From<DesignFilletRadiusLaw> for DesignFilletRadiusLawWire {
-    fn from(law: DesignFilletRadiusLaw) -> Self {
-        match law {
-            DesignFilletRadiusLaw::Constant {
-                radius_parameter_record_index,
-            } => Self::Constant {
-                radius_parameter_record_index,
-            },
-            DesignFilletRadiusLaw::Chordal {
-                chord_length_parameter_record_index,
-            } => Self::Chordal {
-                chord_length_parameter_record_index,
-            },
-            DesignFilletRadiusLaw::Asymmetric {
-                offset_one_parameter_record_index,
-                offset_two_parameter_record_index,
-            } => Self::Asymmetric {
-                offset_one_parameter_record_index,
-                offset_two_parameter_record_index,
-            },
-            DesignFilletRadiusLaw::Variable {
-                start_radius_parameter_record_index,
-                end_radius_parameter_record_index,
-                middle,
-            } => {
-                let (middle_radius_parameter_record_indices, middle_parameter_record_indices) =
-                    middle
-                        .into_iter()
-                        .map(|row| {
-                            (
-                                row.radius_parameter_record_index,
-                                row.parameter_record_index,
-                            )
-                        })
-                        .unzip();
-                Self::Variable {
-                    start_radius_parameter_record_index,
-                    end_radius_parameter_record_index,
-                    middle_radius_parameter_record_indices,
-                    middle_parameter_record_indices,
-                }
-            }
-        }
-    }
-}
-
 /// ASM history family, entity slot, and states for one selected identity.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HistoricalBinding {
