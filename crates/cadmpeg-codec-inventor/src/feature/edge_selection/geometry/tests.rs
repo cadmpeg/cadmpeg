@@ -2,6 +2,7 @@
 use super::super::tests::line_edge_records;
 use super::*;
 use cadmpeg_asm::test_support::sab::record;
+use cadmpeg_ir::math::Point3;
 
 fn sample(records: &[Record]) -> Option<EdgeGeometry> {
     let by_index = records

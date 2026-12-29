@@ -204,7 +204,7 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
         wrong_marker.extend_from_slice(&value.to_le_bytes());
     }
     parse(&wrong_marker, |ctx, source| {
-        assert!(parser(ctx, source, 16).is_err());
+        assert!(parser.parse(ctx, source, 16).is_err());
     });
 }
 

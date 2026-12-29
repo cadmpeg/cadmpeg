@@ -107,16 +107,18 @@ pub(crate) fn project(
     )
 }
 
-pub(super) struct FinishIndex<'a> {
-    pub(super) sources: HashMap<String, Option<&'a crate::feature::PmDcFeature>>,
-    pub(super) patterns: HashMap<String, Option<&'a crate::feature::PmDcPatternFeature>>,
-    pub(super) properties: HashMap<(&'a str, u32), Option<&'a crate::feature::PmDcFeatureProperty>>,
-    pub(super) parameters: crate::design::ParameterIndex<'a>,
-    pub(super) sketches: operations::selections::SketchData<'a>,
+pub(in crate::design_v11) struct FinishIndex<'a> {
+    pub(in crate::design_v11) sources: HashMap<String, Option<&'a crate::feature::PmDcFeature>>,
+    pub(in crate::design_v11) patterns:
+        HashMap<String, Option<&'a crate::feature::PmDcPatternFeature>>,
+    pub(in crate::design_v11) properties:
+        HashMap<(&'a str, u32), Option<&'a crate::feature::PmDcFeatureProperty>>,
+    pub(in crate::design_v11) parameters: crate::design::ParameterIndex<'a>,
+    pub(in crate::design_v11) sketches: operations::selections::SketchData<'a>,
 }
 
 impl<'a> FinishIndex<'a> {
-    pub(super) fn new(
+    pub(in crate::design_v11) fn new(
         features: &'a crate::feature::FeatureInventory,
         parameters: &'a [crate::design::PmDcParameter],
         read_parameters: &'a [crate::design::ReadParameter],
