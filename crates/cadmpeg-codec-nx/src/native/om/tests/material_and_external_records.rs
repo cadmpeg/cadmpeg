@@ -91,15 +91,20 @@ fn decode_rejects_duplicate_nx_configuration_stream_paths_atomically() {
 
 #[test]
 fn native_external_references_keep_empty_strings_at_their_ordinals() {
-    let file = prt_with_named_payloads(&[(
-        "/Root/ExternalReferences",
-        crate::test_support::test_streams::external_reference_stream_with_strings(&[
-            "child.prt",
-            "",
-            "dirB",
-            "",
-        ]),
-    )]);
+    let own = crate::test_support::test_streams::external_reference_stream_with_strings(&[
+        "own.prt",
+        "",
+        "dirB",
+        "",
+        "child.prt",
+    ]);
+    let mut child = own.clone();
+    // Slot zero of record 6 follows its count and marker.
+    child[58] = 4;
+    let file = prt_with_named_payloads(&[
+        ("/Root/ExternalReferences", child),
+        ("/Root/UG_PART/ExternalReferences", own),
+    ]);
     let container = crate::container::scan_bytes(file.as_slice())
         .expect("indexed external-reference container");
     let references = super::super::external_references(&container).expect("external references");
@@ -108,7 +113,14 @@ fn native_external_references_keep_empty_strings_at_their_ordinals() {
             .iter()
             .map(|reference| (reference.ordinal, reference.path.as_str()))
             .collect::<Vec<_>>(),
-        [(0, "child.prt"), (1, ""), (2, "dirB"), (3, "")]
+        [
+            (0, "own.prt"),
+            (1, ""),
+            (2, "dirB"),
+            (3, ""),
+            (4, "child.prt")
+        ]
+        .repeat(2)
     );
     let records =
         super::super::external_reference_records(&container).expect("external-reference records");
@@ -118,10 +130,12 @@ fn native_external_references_keep_empty_strings_at_their_ordinals() {
         uses.iter()
             .map(|use_| use_.string_index)
             .collect::<Vec<_>>(),
-        [0, 1, 2, 3]
+        [4, 1, 2, 3, 0, 1, 2, 3]
     );
     let children = super::super::external_reference_record_children(&records, &references, &uses);
+    // The record whose slot zero names the part itself states no child.
     assert_eq!(children.len(), 1);
+    assert_eq!(children[0].external_record, records[0].id);
 }
 
 #[test]
@@ -411,7 +425,7 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
         record_id: 7,
         entry_ordinal: 0,
         declared_count: 2,
-        id_slots: [0, 3, 1, 2],
+        id_slots: [3, 0, 1, 2],
         handles: crate::container::extref_handles::ExtrefHandles::new(vec![10, 20, 20]).unwrap(),
         tail_byte_len: 5,
         source_entry: "stream".into(),
@@ -434,12 +448,12 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
         uses.iter()
             .map(|use_| use_.string_index)
             .collect::<Vec<_>>(),
-        [0, 3, 1, 2]
+        [3, 0, 1, 2]
     );
-    assert_eq!(uses[1].external_reference, "reference#3");
+    assert_eq!(uses[1].external_reference, "reference#0");
     assert_eq!(uses[1].source_offset, 31);
     let mut child_references = references.clone();
-    child_references[0].path = "child.prt".into();
+    child_references[3].path = "child.prt".into();
     let child_uses =
         external_reference_record_string_uses(std::slice::from_ref(&record), &child_references)
             .expect("complete child string use lane");
@@ -450,7 +464,7 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
     );
     assert_eq!(children.len(), 1);
     assert_eq!(children[0].external_record, record.id);
-    assert_eq!(children[0].name_reference, "reference#0");
+    assert_eq!(children[0].name_reference, "reference#3");
     assert_eq!(children[0].directory_reference, "reference#1");
     assert!(
         external_reference_record_children(std::slice::from_ref(&record), &references, &uses)
@@ -487,4 +501,56 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
     assert!(external_reference_record_string_uses(&[record], &duplicate)
         .expect("duplicate slot")
         .is_empty());
+}
+
+#[test]
+fn duplicate_external_reference_directory_entries_have_distinct_ids() {
+    let stream = crate::test_support::test_streams::external_reference_stream();
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/ExternalReferences", stream.clone()),
+        ("/Root/UG_PART/ExternalReferences", stream),
+    ]);
+    let container = container::scan_bytes(file.as_slice()).expect("duplicate extref container");
+    let records = super::super::external_reference_records(&container).expect("extref records");
+    assert_eq!(records.len(), 2);
+    let record_ids = records
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(record_ids.len(), records.len());
+    let indexed = super::super::external_reference_indexed_records(&container, &records);
+    assert_eq!(indexed.len(), 4);
+    let indexed_ids = indexed
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(indexed_ids.len(), indexed.len());
+    let linked = indexed
+        .iter()
+        .filter_map(|record| record.handle_set_record.as_deref())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        linked, record_ids,
+        "every duplicate-named external reference record must link its own indexed record: {indexed:#?}"
+    );
+    for rec in &records {
+        let matching = indexed
+            .iter()
+            .filter(|idx| idx.handle_set_record.as_deref() == Some(rec.id.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            matching.len(),
+            1,
+            "expected one indexed record linked to {}",
+            rec.id
+        );
+        assert_eq!(matching[0].record_id, rec.record_id);
+        assert_eq!(
+            matching[0]
+                .id
+                .strip_prefix("nx:external-reference-indexed-record:"),
+            rec.id.strip_prefix("nx:external-reference-record:"),
+            "indexed record and decoded record must share the same disambiguated key"
+        );
+    }
 }

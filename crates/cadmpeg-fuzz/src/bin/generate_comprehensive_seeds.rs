@@ -765,7 +765,7 @@ mod nx {
                     .iter()
                     .map(|record| text(record, "path"))
                     .collect::<Vec<_>>(),
-                ["child.prt", "dirA", "dirB", "extra"].map(|path| Some(path.to_owned()))
+                ["own.prt", "dirA", "dirB", "extra", "child.prt"].map(|path| Some(path.to_owned()))
             );
             assert!(references
                 .iter()

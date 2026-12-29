@@ -461,6 +461,7 @@ pub(super) fn decode(
         placements,
         ambiguous: ambiguous_placements,
         competing: competing_placements,
+        unclaimed: unclaimed_placements,
     } = occurrence_placements(
         exchange,
         geometry,
@@ -526,21 +527,19 @@ pub(super) fn decode(
             walk.next_edge(|definition| children(definition).len())
         {
             let usage_id = children(parent_definition)[next];
-            if ambiguous_placements.contains_key(&usage_id) {
-                processed_usages.insert(usage_id);
-                continue;
-            }
             let usage = &usages[&usage_id];
             let Some(prototype) = definition_prototypes.get(&usage.child_definition).cloned()
             else {
                 processed_usages.insert(usage_id);
-                exchange.lost().give_up_for(
-                    usage_id,
-                    Cause::Undecoded,
-                    &StepLossCode::DecodeWarning.note(format!(
-                        "NAUO #{usage_id} references an unresolved child definition"
-                    )),
-                );
+                if !ambiguous_placements.contains_key(&usage_id) {
+                    exchange.lost().give_up_for(
+                        usage_id,
+                        Cause::Undecoded,
+                        &StepLossCode::DecodeWarning.note(format!(
+                            "NAUO #{usage_id} references an unresolved child definition"
+                        )),
+                    );
+                }
                 continue;
             };
             let Some(owner) = definition_prototypes.get(&parent_definition).cloned() else {
@@ -551,20 +550,28 @@ pub(super) fn decode(
                 Ok(()) => {}
                 Err(Refusal::Depth) => {
                     processed_usages.insert(usage_id);
-                    depth_truncated.push(usage_id);
+                    if !ambiguous_placements.contains_key(&usage_id) {
+                        depth_truncated.push(usage_id);
+                    }
                     continue;
                 }
                 Err(Refusal::Cycle) => {
                     processed_usages.insert(usage_id);
-                    exchange.lost().give_up_for(
-                        usage_id,
-                        Cause::Unreadable,
-                        &StepLossCode::DecodeWarning.note(format!(
-                            "NAUO #{usage_id} closes an assembly definition cycle"
-                        )),
-                    );
+                    if !ambiguous_placements.contains_key(&usage_id) {
+                        exchange.lost().give_up_for(
+                            usage_id,
+                            Cause::Unreadable,
+                            &StepLossCode::DecodeWarning.note(format!(
+                                "NAUO #{usage_id} closes an assembly definition cycle"
+                            )),
+                        );
+                    }
                     continue;
                 }
+            }
+            if ambiguous_placements.contains_key(&usage_id) {
+                processed_usages.insert(usage_id);
+                continue;
             }
             let id = OccurrenceId::from(ids::product(
                 kind!("occurrence"),
@@ -654,7 +661,7 @@ pub(super) fn decode(
             StepLossCode::DecodeWarning.note("assembly occurrence graph has no resolvable root"),
         );
     }
-    apply_body_placements(
+    let unclaimed_body_mapped_items = apply_body_placements(
         exchange,
         BodyPlacementSources {
             geometry,
@@ -711,6 +718,12 @@ pub(super) fn decode(
             typed.remove(&source_id);
         }
     }
+    for source_id in unclaimed_placements
+        .into_iter()
+        .chain(unclaimed_body_mapped_items)
+    {
+        typed.remove(&source_id);
+    }
     Ok(StageOutcome {
         value: ProductData {
             product_definition_ids_by_source,
@@ -738,7 +751,7 @@ fn apply_body_placements(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<u64>, CodecError> {
     let BodyPlacementSources {
         geometry,
         topology,
@@ -761,6 +774,7 @@ fn apply_body_placements(
     }
     let mut represented = super::topology::representation_bodies::RepresentationBodies::default();
     let mut placements_by_body = BTreeMap::<BodyId, Vec<(u64, Transform)>>::new();
+    let mut unclaimed = BTreeSet::new();
     let drawing_owned_items = drawing_owned_items(exchange, ctx)?;
     for (id, item) in exchange.entities("MAPPED_ITEM") {
         if item.partial("MAPPED_ITEM").is_none() {
@@ -783,6 +797,7 @@ fn apply_body_placements(
             continue;
         }
         let Ok(Some(transform)) = mapped_item_transform(origin, target, geometry) else {
+            unclaimed.insert(id);
             losses.push(
                 StepLossCode::DecodeWarning
                     .note(format!("MAPPED_ITEM #{id} has no resolved body placement")),
@@ -811,13 +826,16 @@ fn apply_body_placements(
             }
             [] => {}
             _ => {
+                for &(id, _) in &unique {
+                    unclaimed.insert(id);
+                }
                 let mapped_items = join_product_references(unique.iter().map(|(id, _)| *id));
 
                 losses.push(StepLossCode::BodyConflictingMappedPlacements.note(format!("body {body} has conflicting standalone MAPPED_ITEM placements ({mapped_items}); no body placement was selected")));
             }
         }
     }
-    Ok(())
+    Ok(unclaimed)
 }
 
 fn drawing_owned_items(
@@ -836,7 +854,7 @@ fn drawing_owned_items(
                 .iter()
                 .flat_map(|partial| partial.parameters.iter())
             {
-                super::for_each_reference(value, ctx, "step_drawing_reference_walk", &mut |id| {
+                super::reference::each_entity(value, ctx, "step_drawing_reference_walk", |id| {
                     pending.push(id);
                 })?;
             }
@@ -874,7 +892,7 @@ fn drawing_owned_items(
                 continue;
             };
             for value in values {
-                super::for_each_reference(value, ctx, "step_drawing_reference_walk", &mut |id| {
+                super::reference::each_entity(value, ctx, "step_drawing_reference_walk", |id| {
                     pending.push(id);
                 })?;
             }
@@ -994,6 +1012,44 @@ struct OccurrencePlacements {
     placements: BTreeMap<u64, Transform>,
     ambiguous: BTreeMap<u64, Vec<u64>>,
     competing: BTreeMap<u64, Vec<u64>>,
+    unclaimed: BTreeSet<u64>,
+}
+
+fn for_each_mapped_item_placement(
+    representation: u64,
+    exchange: &Exchange,
+    geometry: &GeometryData,
+    losses: &mut Vec<LossNote>,
+    unclaimed: &mut BTreeSet<u64>,
+    mut visit: impl FnMut(u64, Transform),
+) {
+    let Some(record) = exchange.records().get(representation) else {
+        return;
+    };
+    let Some(items) = super::representation::items(record) else {
+        return;
+    };
+    for item_id in items {
+        let Some(item) = exchange.records().get(item_id) else {
+            continue;
+        };
+        if item.partial("MAPPED_ITEM").is_none() {
+            continue;
+        }
+        let (mapped_representation, transform) =
+            match mapped_item_placement(item, exchange, geometry) {
+                Ok(Some(placement)) => placement,
+                Ok(None) => continue,
+                Err(error) => {
+                    unclaimed.insert(item_id);
+                    losses.push(StepLossCode::DecodeWarning.note(format!(
+                        "MAPPED_ITEM #{item_id} has an invalid placement: {error}"
+                    )));
+                    continue;
+                }
+            };
+        visit(mapped_representation, transform);
+    }
 }
 
 fn occurrence_placements(
@@ -1006,6 +1062,7 @@ fn occurrence_placements(
 ) -> OccurrencePlacements {
     let mut ambiguous = BTreeMap::new();
     let mut competing = BTreeMap::new();
+    let mut unclaimed = BTreeSet::new();
     let mut definitions_by_representation = BTreeMap::<u64, BTreeSet<u64>>::new();
     for (&definition, representations) in definition_representations {
         for &representation in representations {
@@ -1086,34 +1143,18 @@ fn occurrence_placements(
         };
         let mut candidates = Vec::new();
         for &(source_id, representation) in representations {
-            let Some(record) = exchange.records().get(representation) else {
-                continue;
-            };
-            let Some(items) = super::representation::items(record) else {
-                continue;
-            };
-            for item_id in items {
-                let Some(item) = exchange.records().get(item_id) else {
-                    continue;
-                };
-                if item.partial("MAPPED_ITEM").is_none() {
-                    continue;
-                }
-                let (mapped_representation, transform) =
-                    match mapped_item_placement(item, exchange, geometry) {
-                        Ok(Some(placement)) => placement,
-                        Ok(None) => continue,
-                        Err(error) => {
-                            losses.push(StepLossCode::DecodeWarning.note(format!(
-                                "MAPPED_ITEM #{item_id} has an invalid placement: {error}"
-                            )));
-                            continue;
-                        }
-                    };
-                if child_representations.contains(&mapped_representation) {
-                    candidates.push((source_id, transform));
-                }
-            }
+            for_each_mapped_item_placement(
+                representation,
+                exchange,
+                geometry,
+                losses,
+                &mut unclaimed,
+                |mapped_representation, transform| {
+                    if child_representations.contains(&mapped_representation) {
+                        candidates.push((source_id, transform));
+                    }
+                },
+            );
         }
         if result.contains_key(&usage_id)
             && context_candidates
@@ -1175,44 +1216,28 @@ fn occurrence_placements(
         if let std::collections::btree_map::Entry::Vacant(slot) = entry {
             let mut by_child = BTreeMap::new();
             for &parent_representation in parent_representations {
-                let Some(record) = exchange.records().get(parent_representation) else {
-                    continue;
-                };
-                let Some(items) = super::representation::items(record) else {
-                    continue;
-                };
-                for item_id in items {
-                    let Some(item) = exchange.records().get(item_id) else {
-                        continue;
-                    };
-                    if item.partial("MAPPED_ITEM").is_none() {
-                        continue;
-                    }
-                    let (mapped_representation, transform) =
-                        match mapped_item_placement(item, exchange, geometry) {
-                            Ok(Some(placement)) => placement,
-                            Ok(None) => continue,
-                            Err(error) => {
-                                losses.push(StepLossCode::DecodeWarning.note(format!(
-                                    "MAPPED_ITEM #{item_id} has an invalid placement: {error}"
-                                )));
-                                continue;
-                            }
+                for_each_mapped_item_placement(
+                    parent_representation,
+                    exchange,
+                    geometry,
+                    losses,
+                    &mut unclaimed,
+                    |mapped_representation, transform| {
+                        let Some(mapped_definitions) =
+                            definitions_by_representation.get(&mapped_representation)
+                        else {
+                            return;
                         };
-                    let Some(mapped_definitions) =
-                        definitions_by_representation.get(&mapped_representation)
-                    else {
-                        continue;
-                    };
-                    if mapped_definitions.len() == 1 {
-                        for &child in mapped_definitions {
-                            let placements = by_child.entry(child).or_insert_with(Vec::new);
-                            if placements.len() < 2 && !placements.contains(&transform) {
-                                placements.push(transform);
+                        if mapped_definitions.len() == 1 {
+                            for &child in mapped_definitions {
+                                let placements = by_child.entry(child).or_insert_with(Vec::new);
+                                if placements.len() < 2 && !placements.contains(&transform) {
+                                    placements.push(transform);
+                                }
                             }
                         }
-                    }
-                }
+                    },
+                );
             }
             slot.insert(by_child);
         }
@@ -1247,6 +1272,7 @@ fn occurrence_placements(
         placements: result,
         ambiguous,
         competing,
+        unclaimed,
     }
 }
 

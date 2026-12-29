@@ -148,6 +148,7 @@ pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
     Some(FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
         marker: Some(TimelineMarker::ReferenceImage),
+        geometry: None,
         native_options: options,
         source_settings: NativeOptions::new(),
     })

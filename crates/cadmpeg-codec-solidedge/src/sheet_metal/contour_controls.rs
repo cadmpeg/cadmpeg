@@ -78,6 +78,7 @@ impl Reader<'_, '_> {
         })
     }
 
+    /// Whether the bend method and its value follow the document (§15.5).
     pub(super) fn method(
         &mut self,
         attached: bool,
@@ -107,7 +108,7 @@ impl Reader<'_, '_> {
             }
         };
         if !stored && variables[super::BEND_METHOD].is_none() {
-            return false;
+            return true;
         }
         let method = self.code(method_at, "bend_method");
         let (after, variable, name) = match method {

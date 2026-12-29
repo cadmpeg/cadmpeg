@@ -3,30 +3,39 @@
 //! cache.
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface};
+use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
+use cadmpeg_ir::geometry::legacy_cache::{CacheContract, LegacyCache};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
 use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, Length};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse,
     Point, Sense, Vertex,
 };
 
-use super::{key, with_decode_context, DerivedPassPolicy};
-use crate::xt::emitted::project::site::{transfer_charted_blend_pcurves, DroppedBlendPcurves};
+use super::stored_spine_fit::add_face_over;
+use super::{key, plane, with_decode_context, DerivedPassPolicy};
+use crate::xt::emitted::project::site::{
+    complete_blend_surface_caches, transfer_charted_blend_pcurves,
+    turn_parametric_edges_onto_caches, DroppedBlendPcurves, StoredSpineCharts,
+};
 use crate::xt::emitted::project::{
     derive_nurbs_isoparametric_pcurves_with_lookup, BrepArenas, BrepLookup, ProjectedBrep,
 };
@@ -384,4 +393,307 @@ fn a_coedge_pcurve_whose_edge_curve_leaves_the_cache_is_counted_and_removed() {
     );
     assert!(brep.coedges[0].pcurves.is_empty());
     assert!(brep.pcurves.is_empty());
+}
+
+/// A blend whose spine is a circle, with a cache over one unit of its second
+/// turn, and an edge whose curve is the line at spine parameter `at` across it.
+/// The edge ends at the images of the line at cache parameter `edge_at`.
+fn parametric_edge_on_ring_blend(at: f64, edge_at: f64) -> ProjectedBrep {
+    use std::f64::consts::TAU;
+    let cache = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![TAU, TAU, TAU + 1.0, TAU + 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial {
+            rows: vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0)],
+                vec![Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0)],
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    let construction = ProceduralSurfaceId::mint(key("ring-construction")).unwrap();
+    let blend = Surface::new(
+        SurfaceId::mint(key("ring")).unwrap(),
+        SurfaceGeometry::Procedural {
+            construction: construction.clone(),
+            cache: Some(SolvedSurfaceGeometry::Nurbs(cache)),
+        },
+    );
+    let spine = Curve::new(
+        CurveId::mint(key("ring-spine")).unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        )),
+    );
+    let definition = ProceduralSurfaceDefinition::Blend(
+        BlendSurfacePayload::try_new(
+            [None, None],
+            Some(spine.id.clone()),
+            BlendRadiusLaw::Constant {
+                signed_radius: Length::new(1.0).unwrap(),
+            },
+            BlendCrossSection::Circular,
+            CacheContract::from_form(None),
+        )
+        .unwrap(),
+    );
+    let line = PcurveNurbs::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        PcurveNurbsPoles::Polynomial {
+            points: vec![Point2::new(at, 1.0), Point2::new(at, 0.0)],
+        },
+        false,
+    )
+    .unwrap();
+    let context = IntcurveSupportContext::without_discontinuities(
+        [
+            IntcurveSupportSide {
+                surface: Some(blend.id.clone()),
+                pcurve: Some(SupportPcurve::from(PcurveGeometry::Nurbs { nurbs: line })),
+                ..IntcurveSupportSide::new()
+            },
+            IntcurveSupportSide::new(),
+        ],
+        [0.0, 1.0],
+    )
+    .unwrap();
+    let across = ProceduralCurveId::mint(key("across")).unwrap();
+    let curve = Curve::new(
+        CurveId::mint(key("across-curve")).unwrap(),
+        CurveGeometry::Procedural {
+            construction: across.clone(),
+            cache: None,
+        },
+    );
+    let mut brep = ProjectedBrep {
+        surfaces: vec![blend],
+        ..ProjectedBrep::default()
+    };
+    brep.procedural_surfaces
+        .push(ProceduralSurface::new(construction, definition, None));
+    brep.procedural_curves.push(ProceduralCurve::new(
+        across,
+        ProceduralCurveDefinition::SurfaceCurve {
+            family: SurfaceCurveFamily::Parametric {
+                context,
+                tail: None,
+            },
+            fit_tolerance: None,
+        },
+    ));
+    let [start, end] = [10.0, 0.0].map(|y| {
+        let point = PointId::mint(key(&format!("across-point-{y}"))).unwrap();
+        let place = Point3::new(10.0 * (edge_at - TAU), y, 0.0);
+        brep.points.push(Point::new(
+            point.clone(),
+            FinitePoint3::new(place).unwrap(),
+            None,
+        ));
+        let vertex = VertexId::mint(key(&format!("across-vertex-{y}"))).unwrap();
+        brep.vertices.push(Vertex::new(vertex.clone(), point));
+        vertex
+    });
+    brep.edges.push(Edge {
+        ends: Some(EdgeEnds::new(start, end)),
+        ..Edge::new(
+            EdgeId::mint(key("across-edge")).unwrap(),
+            EdgeCarrier::new(Some(curve.id.clone()), None).unwrap(),
+        )
+    });
+    brep.curves.extend([spine, curve]);
+    brep
+}
+
+#[test]
+fn a_parametric_edge_curve_moves_to_the_turn_of_the_spine_that_the_cache_covers() {
+    use std::f64::consts::TAU;
+    let half = TAU + 0.5;
+    for (at, edge_at, expected) in [
+        // One turn short, two turns short, and one turn past the cache.
+        (0.5, half, half),
+        (0.5 - TAU, half, half),
+        (0.5 + 2.0 * TAU, half, half),
+        // In the turn of the cache already.
+        (half, half, half),
+        // No whole turn reaches the cache.
+        (2.0, half, 2.0),
+        // The cache holds the line, but not where the edge ends.
+        (0.5, TAU + 0.75, 0.5),
+    ] {
+        let mut brep = parametric_edge_on_ring_blend(at, edge_at);
+        let cached = brep
+            .surfaces
+            .iter()
+            .map(|surface| surface.id.clone())
+            .collect();
+        with_decode_context(|ctx| {
+            turn_parametric_edges_onto_caches(ctx, &mut brep, &cached).unwrap();
+        });
+        let poles = parametric_poles(&brep);
+        for (pole, v) in poles.iter().zip([1.0, 0.0]) {
+            assert!((pole.u - expected).abs() <= EPS_PARAMETER, "{at}: {pole:?}");
+            assert_eq!(pole.v, v);
+        }
+        assert_eq!(poles[0].u, poles[1].u, "the line keeps one spine parameter");
+    }
+}
+
+/// The poles of the first support pcurve of the parametric curve of `brep`.
+fn parametric_poles(brep: &ProjectedBrep) -> Vec<Point2> {
+    let ProceduralCurveDefinition::SurfaceCurve {
+        family: SurfaceCurveFamily::Parametric { context, .. },
+        ..
+    } = brep.procedural_curves[0].definition()
+    else {
+        panic!("a parametric curve");
+    };
+    let Some(PcurveGeometry::Nurbs { nurbs }) = context.sides()[0]
+        .pcurve
+        .as_ref()
+        .map(|used| &used.geometry)
+    else {
+        panic!("the pcurve stays");
+    };
+    nurbs.pole_rows().raw_points()
+}
+
+/// A fillet of radius 1 between a floor and a pipe of radius 5 that stands on
+/// it, with a face from `low` to `high` around the pipe. The curve of the edge
+/// at `high` is the line at spine parameter `at` across the fillet. No
+/// intersection curve runs on the fillet.
+fn pipe_foot_with_parametric_edge([low, high]: [f64; 2], at: f64) -> ProjectedBrep {
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let toward = Vector3::new(1.0, 0.0, 0.0);
+    let floor = plane("floor", axis);
+    let pipe = Surface::new(
+        SurfaceId::mint(key("pipe")).unwrap(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), axis, toward, 5.0).unwrap(),
+        )),
+    );
+    let spine = Curve::new(
+        CurveId::mint(key("foot-spine")).unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(Point3::new(0.0, 0.0, 1.0), axis, toward, 6.0).unwrap(),
+        )),
+    );
+    let construction = ProceduralSurfaceId::mint(key("foot-construction")).unwrap();
+    let definition = ProceduralSurfaceDefinition::Blend(
+        BlendSurfacePayload::try_new(
+            [&floor.id, &pipe.id].map(|support| {
+                Some(BlendSupport {
+                    surface: support.clone(),
+                    reversed: false,
+                })
+            }),
+            Some(spine.id.clone()),
+            BlendRadiusLaw::Constant {
+                signed_radius: Length::new(1.0).unwrap(),
+            },
+            BlendCrossSection::Circular,
+            CacheContract::from_form(None),
+        )
+        .unwrap(),
+    );
+    let foot = Surface::new(
+        SurfaceId::mint(key("foot")).unwrap(),
+        SurfaceGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+    );
+    let line = PcurveNurbs::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        PcurveNurbsPoles::Polynomial {
+            points: vec![Point2::new(at, 0.0), Point2::new(at, 1.0)],
+        },
+        false,
+    )
+    .unwrap();
+    let context = IntcurveSupportContext::without_discontinuities(
+        [
+            IntcurveSupportSide {
+                surface: Some(foot.id.clone()),
+                pcurve: Some(SupportPcurve::from(PcurveGeometry::Nurbs { nurbs: line })),
+                ..IntcurveSupportSide::new()
+            },
+            IntcurveSupportSide::new(),
+        ],
+        [0.0, 1.0],
+    )
+    .unwrap();
+    let mut brep = ProjectedBrep {
+        surfaces: vec![floor, pipe, foot],
+        curves: vec![spine],
+        ..ProjectedBrep::default()
+    };
+    brep.procedural_surfaces
+        .push(ProceduralSurface::new(construction, definition, None));
+    let on_floor = |angle: f64| Point3::new(6.0 * angle.cos(), 6.0 * angle.sin(), 0.0);
+    let on_pipe = |angle: f64| Point3::new(5.0 * angle.cos(), 5.0 * angle.sin(), 1.0);
+    add_face_over(
+        &mut brep,
+        "foot",
+        [on_floor(low), on_floor(high), on_pipe(high), on_pipe(low)],
+    );
+    let across = ProceduralCurveId::mint(key("foot-across")).unwrap();
+    let edge_curve = brep.edges[1].curve().unwrap().clone();
+    let curve = brep
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == edge_curve)
+        .unwrap();
+    curve.geometry = CurveGeometry::Procedural {
+        construction: across.clone(),
+        cache: None,
+    };
+    brep.procedural_curves.push(ProceduralCurve::new(
+        across,
+        ProceduralCurveDefinition::SurfaceCurve {
+            family: SurfaceCurveFamily::Parametric {
+                context,
+                tail: None,
+            },
+            fit_tolerance: None,
+        },
+    ));
+    brep
+}
+
+#[test]
+fn a_parametric_edge_curve_moves_on_a_blend_without_an_intersection_chart() {
+    use std::f64::consts::TAU;
+    let high = 0.5;
+    for at in [high - TAU, high, high + TAU, high + 2.0 * TAU] {
+        let mut brep = pipe_foot_with_parametric_edge([0.3, high], at);
+        with_decode_context(|ctx| {
+            complete_blend_surface_caches(ctx, None, &mut brep, &StoredSpineCharts::new()).unwrap();
+        });
+        let SurfaceGeometry::Procedural {
+            cache: Some(SolvedSurfaceGeometry::Nurbs(cache)),
+            ..
+        } = &brep.surfaces[2].geometry
+        else {
+            panic!("the fillet receives a cache");
+        };
+        let knots = cache.u_knots().as_slice();
+        let (first, last) = (knots[0], knots[knots.len() - 1]);
+        for pole in parametric_poles(&brep) {
+            assert!(
+                first - EPS_PARAMETER <= pole.u && pole.u <= last + EPS_PARAMETER,
+                "{at}: {pole:?} outside {first}..{last}"
+            );
+            let turns = (pole.u - high) / TAU;
+            assert!((turns - turns.round()).abs() <= EPS_PARAMETER, "{at}");
+        }
+    }
 }

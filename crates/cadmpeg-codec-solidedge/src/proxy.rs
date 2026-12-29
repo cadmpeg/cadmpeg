@@ -132,14 +132,17 @@ pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
     View::u32_le_at(bytes, topology_proxy::BODY_KEY)
 }
 
+/// The offset of the geometry record of an object that holds only one.
+pub(crate) fn lone_geometry_at(bytes: &[u8]) -> Option<usize> {
+    let mut records = geometry_records(bytes);
+    let first = records.next()?;
+    records.next().is_none().then_some(first)
+}
+
 /// The offset of the sole geometry record of a proxy that states one record
 /// and holds no other.
 fn sole_geometry_at(bytes: &[u8]) -> Option<usize> {
-    let mut records = geometry_records(bytes);
-    let first = records.next()?;
-    if records.next().is_some() {
-        return None;
-    }
+    let first = lone_geometry_at(bytes)?;
     let count_at = first
         .checked_sub(GEOMETRY_CLASS_BYTES)?
         .checked_sub(RECORD_COUNT_BEFORE_CLASS)?;
@@ -433,7 +436,7 @@ fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
     })
 }
 
-/// The `0x01 93 42 02` face moniker bytes of a single-face proxy, when the
+/// The `0x01 vv 42 02` face moniker bytes of a single-face proxy, when the
 /// header frames sequentially and states one record.
 pub(crate) fn single_face_moniker(bytes: &[u8]) -> Option<&[u8]> {
     let first_class_at = geometry_at(bytes)?.checked_sub(GEOMETRY_CLASS_BYTES)?;
@@ -457,7 +460,7 @@ fn framed_monikers<'a>(
 
 /// The faces a proxy selects, one pick for each geometry record, and whether
 /// each of them states its surface and their number is the stored one. Two
-/// faces can share one surface, so each pick carries its `0x01 93 42 02`
+/// faces can share one surface, so each pick carries its `0x01 vv 42 02`
 /// moniker when the header frames cleanly, or its object and record index. A
 /// record of another geometry class stays a witnessless named pick and marks
 /// the selection incomplete.
@@ -500,7 +503,7 @@ fn record_name(proxy: &Object<'_>, index: i64) -> NativeName {
 
 /// The edge selection of a round or chamfer proxy. When every record reads
 /// without a 1-to-1 edge moniker and the header frames cleanly as
-/// `SEGetSmoothEdgeSeq` wrappers over `0x02 93 42 02` start-edge monikers,
+/// `SEGetSmoothEdgeSeq` wrappers over `0x02 vv 42 02` start-edge monikers,
 /// returns a G1 tangent-connected rule selection retaining all geometry
 /// witnesses in `resolved`.
 pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
@@ -637,7 +640,7 @@ pub(crate) fn curve_path(
 
 /// The distinct edges of the records that read, one named pick for each
 /// other record, and whether the proxy states the same number of records as
-/// were parsed. When the header frames sequentially as `0x02 93 42 02` edge
+/// were parsed. When the header frames sequentially as `0x02 vv 42 02` edge
 /// monikers matching the stated geometry record count, each readable pick
 /// preserves that moniker verbatim in `native`.
 fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>, bool) {

@@ -269,10 +269,10 @@ fn data_block_control_index_value_resolves_in_range_target() {
     let container =
         crate::container::scan_bytes(file.as_slice()).expect("in-range control target fixture");
     container.indexed_om_sections();
-    let values = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_index_values(ctx, &container)
-    })
-    .expect("in-range control projection");
+    let values =
+        crate::test_support::with_decode_context(|ctx| super::data_block_controls(ctx, &container))
+            .expect("in-range control projection")
+            .index_values;
     assert_eq!(
         values[0].target_data_block.as_deref(),
         Some("nx:om-data-blocks-0:block#1")
@@ -289,9 +289,10 @@ fn offset_store_class_identities_span_ordered_registries() {
     let classes = cadmpeg_core::decode::test_support::with_decode_context_over(
         &[0],
         |_| {},
-        |ctx| super::data_block_control_class_references(ctx, &container),
+        |ctx| super::data_block_controls(ctx, &container),
     )
-    .expect("test OM class ordinals");
+    .expect("test OM class ordinals")
+    .class_references;
     assert_eq!(classes.len(), 1);
     assert_eq!(classes[0].class_ordinal, 1);
     assert_eq!(
@@ -299,6 +300,102 @@ fn offset_store_class_identities_span_ordered_registries() {
         Some("UGS::FEATURE_RECORD")
     );
     assert!(classes[0].class.is_some());
+}
+
+#[test]
+fn offset_store_class_identities_on_legacy_registry_report_loss() {
+    let mut store =
+        offset_only_indexed_om_section_with_control(&[0, 1, 0, 0, 0, 10, 0, 0, 0, 5, 0, 0]);
+    store.extend_from_slice(&size_framed_om_section());
+    let result = decode_prt(crate::test_support::test_prt::ug_part_prt(store));
+    let classes = crate::test_support::nx_arena::<super::DataBlockControlClassReference>(
+        result.ir(),
+        "data_block_control_class_references",
+    );
+    assert_eq!(classes.len(), 1);
+    assert_eq!(classes[0].class_ordinal, 1);
+    assert_eq!(
+        classes[0].class.as_ref().map(|class| class.name.as_str()),
+        Some("UGS::FEATURE_RECORD")
+    );
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::NxLossCode::OffsetStoreControlUntyped.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        losses.len(),
+        1,
+        "legacy class list must charge one OffsetStoreControlUntyped loss: {losses:?}"
+    );
+    assert!(
+        losses[0].message.starts_with("1 "),
+        "loss must state count: {}",
+        losses[0].message
+    );
+}
+
+#[test]
+fn offset_store_class_identities_bounded_entry_keeps_prefix_and_spares_same_name_sibling() {
+    let mut store =
+        offset_only_indexed_om_section_with_control(&[0, 1, 0, 0, 0, 10, 0, 0, 0, 5, 0, 0]);
+    store.extend_from_slice(&size_framed_om_section());
+    let file = crate::test_support::test_prt::prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", store.clone()),
+        ("/Root/UG_PART/UG_PART", store),
+    ]);
+    let bounded = crate::container::scan_bytes(file.as_slice()).expect("bounded om container");
+    let mut sections = Vec::new();
+    let mut control_forms = Vec::new();
+    for (entry_index, entry) in bounded.entries.iter().enumerate() {
+        let Some((_, payload)) = entry.payload_in(file.as_slice()) else {
+            continue;
+        };
+        let budget =
+            cadmpeg_core::decode::WorkBudget::new(crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK);
+        for section in crate::om::indexed_sections(payload, &budget) {
+            let form = section.as_offset_only().and_then(|(control, _, records)| {
+                crate::om::offset_store_control_form(
+                    control.bytes,
+                    records.first().map(|record| record.bytes),
+                )
+            });
+            sections.push((entry_index, section));
+            control_forms.push(form);
+        }
+    }
+    assert_eq!(sections.len(), 2);
+    let first_entry_index = sections[0].0;
+    let second_entry_index = sections[1].0;
+    assert_ne!(first_entry_index, second_entry_index);
+    assert_eq!(
+        bounded.entries[first_entry_index].name,
+        bounded.entries[second_entry_index].name
+    );
+    bounded
+        .indexed_section_layouts
+        .set(crate::container::IndexedSectionCache::Borrowed {
+            sections,
+            blocks: std::collections::BTreeMap::new(),
+            control_forms,
+            bounded_entries: vec![first_entry_index],
+        })
+        .expect("cache is empty");
+    let controls =
+        crate::test_support::with_decode_context(|ctx| super::data_block_controls(ctx, &bounded))
+            .expect("data block controls");
+    assert_eq!(controls.class_references.len(), 2);
+    for reference in &controls.class_references {
+        assert_eq!(
+            reference.class.as_ref().map(|class| class.name.as_str()),
+            Some("UGS::FEATURE_RECORD")
+        );
+    }
+    assert_eq!(
+        controls.bounded_class_references, 1,
+        "only the bounded entry index ({first_entry_index}) should be counted, not its same-name sibling ({second_entry_index})"
+    );
 }
 
 #[test]
@@ -376,15 +473,17 @@ fn class_registry_metadata_requires_a_complete_tail() {
     };
 
     let legacy = super::ClassDefinitionWire::from(super::ClassDefinition {
-        id: String::new(),
-        name: legacy_definition.name.into(),
-        ordinal: 0,
-        trailing_code: legacy_definition.registry_tail[0],
-        registry_suffix: legacy_definition.registry_tail[1..].to_vec().into(),
+        definition: super::RegistryDefinition {
+            id: String::new(),
+            name: legacy_definition.name.into(),
+            ordinal: 0,
+            trailing_code: legacy_definition.registry_tail[0],
+            registry_suffix: legacy_definition.registry_tail[1..].to_vec().into(),
+            section_offset: 0,
+            source_entry: String::new(),
+            source_offset: 0,
+        },
         registry_reference_declaration: None,
-        section_offset: 0,
-        source_entry: String::new(),
-        source_offset: 0,
     });
     assert_eq!(legacy.registry_storage_code, None);
     assert_eq!(legacy.registry_base_class, None);
@@ -408,15 +507,17 @@ fn class_registry_metadata_requires_a_complete_tail() {
         ],
     };
     let complete = super::ClassDefinitionWire::from(super::ClassDefinition {
-        id: String::new(),
-        name: complete_definition.name.into(),
-        ordinal: 0,
-        trailing_code: complete_definition.registry_tail[0],
-        registry_suffix: complete_definition.registry_tail[1..].to_vec().into(),
+        definition: super::RegistryDefinition {
+            id: String::new(),
+            name: complete_definition.name.into(),
+            ordinal: 0,
+            trailing_code: complete_definition.registry_tail[0],
+            registry_suffix: complete_definition.registry_tail[1..].to_vec().into(),
+            section_offset: 0,
+            source_entry: String::new(),
+            source_offset: 0,
+        },
         registry_reference_declaration: None,
-        section_offset: 0,
-        source_entry: String::new(),
-        source_offset: 0,
     });
     assert_eq!(complete.registry_storage_code, Some(0x38));
     assert_eq!(complete.registry_base_class, Some(0x05));

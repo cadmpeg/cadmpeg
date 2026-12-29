@@ -87,7 +87,7 @@ use super::work_geometry::{
 };
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
-use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
+use crate::design::decode::body_consumers::{removals_of_moved_bodies, EXTRUDE_TYPE_GUID};
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::item_tail::{self, ClosingForm as ItemClosingForm};
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -100,6 +100,7 @@ use crate::layout::marked_reciprocal_hole_tail_end as marked_tail_end;
 use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::reciprocal_hole_tail as hole_tail;
 use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -108,6 +109,7 @@ use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::ids;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::scope_layout::{
     common_scope_tail_length, fixed_tail_previous_history_offset, sole,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
@@ -523,15 +525,37 @@ fn read_streams(
             identity_joint_origins,
             &mut losses,
         );
+        super::geometric_relationship::bind_numbered_paths(
+            stream_view,
+            &records,
+            &stream_types,
+            scan,
+            &mut out[stream_scope_start..],
+        )?;
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            losses.extend(records_without_scope(
+            let moves_to_components = body_owners.values().flatten().any(|owner| !owner.pastes());
+            let removals = moves_to_components
+                .then(|| {
+                    crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)
+                        .ok()
+                        .flatten()
+                })
+                .flatten()
+                .and_then(|metadata| removals_of_moved_bodies(stream_view, &metadata).ok())
+                .unwrap_or_default();
+            let unread = records_without_scope(
                 bytes,
                 &records,
                 &stream_types,
                 &out[stream_scope_start..],
-                &entry.name,
-            ));
+                &removals,
+            );
+            losses.extend(
+                unread.iter().filter_map(|(family, records)| {
+                    unread_records_loss(family, records, &entry.name)
+                }),
+            );
         }
     }
     Ok(DecodedParameterScopes {
@@ -542,20 +566,37 @@ fn read_streams(
     })
 }
 
-/// One loss for each feature type with records that have no admitted scope. The
-/// type table of the stream gives the type, because tables inside other records
-/// store class tags in the form of a record header. A rigid-group frame that is
-/// kept as undecoded is reported there.
+/// The records of each feature type that have no admitted scope. The type table
+/// of the stream gives the type, because tables inside other records store
+/// class tags in the form of a record header. A rigid-group frame that is kept
+/// as undecoded is reported there. A paste object whose owned scope is read is
+/// read with that scope. So is each scope of `removals`, which gives the
+/// body-to-component object that names it.
 fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &crate::design::decode::meta::StreamTypes<'_>,
     scopes: &[DesignParameterScope],
-    stream: &str,
-) -> Vec<LossNote> {
+    removals: &HashMap<u64, u64>,
+) -> BTreeMap<String, BTreeSet<u32>> {
+    let objects = scopes
+        .iter()
+        .filter_map(|scope| {
+            scope
+                .base_feature_construction()
+                .and_then(DesignBaseFeatureConstruction::timeline_owner)
+        })
+        .collect::<HashSet<_>>();
+    let is_read = |object: u64| u32::try_from(object).is_ok_and(|object| objects.contains(&object));
+    let removed = removals
+        .iter()
+        .filter(|(_, object)| is_read(**object))
+        .filter_map(|(removal, _)| u32::try_from(*removal).ok());
     let admitted = scopes
         .iter()
         .map(|scope| scope.record_index)
+        .chain(objects.iter().copied())
+        .chain(removed)
         .collect::<HashSet<_>>();
     let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
     for (entity, (guid, _)) in types {
@@ -579,20 +620,25 @@ fn records_without_scope(
         }
     }
     unread
-        .into_iter()
-        .filter_map(|(family, unread)| {
-            let code = if family == "Position" {
-                crate::loss::F3dLossCode::PositionEnvelopeUnparsed
-            } else {
-                crate::loss::F3dLossCode::FeatureScopeEnvelopeUnparsed
-            };
-            Some(code.note(format!(
-                "{} {family} record(s) of {stream}, the first of them record {}, have no admitted scope frame; their features are not read.",
-                unread.len(),
-                unread.first()?
-            )))
-        })
-        .collect()
+}
+
+/// The loss for the `records` of one feature type that have no admitted scope.
+fn unread_records_loss(family: &str, records: &BTreeSet<u32>, stream: &str) -> Option<LossNote> {
+    let mut named = NamedRecords::default();
+    for record in records {
+        named.push(&record.to_string());
+    }
+    let code = if family == "Position" {
+        crate::loss::F3dLossCode::PositionEnvelopeUnparsed
+    } else {
+        crate::loss::F3dLossCode::FeatureScopeEnvelopeUnparsed
+    };
+    (!named.is_empty()).then(|| {
+        code.note(format!(
+            "{} {family} record(s) of {stream} have no admitted scope frame; their features are not read. Records: {named}.",
+            named.count()
+        ))
+    })
 }
 
 fn decode_header_chunk(
@@ -1169,11 +1215,24 @@ fn decode_header_chunk(
         {
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
-            let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
+            let sets = fillet_set_list(
+                bytes,
+                records,
+                &scope,
+                parameters,
+                parameter_owners,
+                stream_types,
+            )
                 .map(|(sets, notes)| {
                     if notes.run_flag_clear {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletRunFlagUnread.note(format!(
-                            "Fillet {} stores zero in the flag of its current flag run; the meaning of the flag is open (DR-390).",
+                            "Fillet {} stores zero in the flag of its flag run; the meaning of the flag is open (DR-390).",
+                            scope.id
+                        )));
+                    }
+                    if notes.earlier_form_assumed {
+                        losses.push(crate::loss::F3dLossCode::FeatureFilletSetVersionAssumed.note(format!(
+                            "Fillet {} stores a set or a flag run whose reading is assumed: a set in another form than the current one or of another type or type version than 10, a compact flag run, the current flag run in a scope of another type or type version than 3, a reference with an inline type, sets that state no order, or a set that names no tangency weight. In a list with a constant set, other than a short one, that names no tangency weight, the sizes and weights are read as without a set list, and no tangent chain or curvature continuity is stated (DR-390).",
                             scope.id
                         )));
                     }
@@ -1185,7 +1244,7 @@ fn decode_header_chunk(
                     }
                     sets
                 });
-            let full_rounds = full_round_list(bytes, records, &scope);
+            let full_rounds = full_round_list(bytes, records, &scope, stream_types);
             if full_rounds.is_some() {
                 losses.push(crate::loss::F3dLossCode::FeatureFilletFullRoundFieldsOpen.note(format!(
                     "Fillet {} is a full round; the native record keeps the identity references, the tail reference, the word, and the scalar of its selections, and its stored side faces are read as the automatic sides (DR-4212).",
@@ -1601,6 +1660,13 @@ fn decode_header_chunk(
                 super::geometric_relationship::read(stream_view, records, &scope, stream_types);
             if let Some(relationship) = &relationship {
                 losses.extend(super::geometric_relationship::assumption_losses(
+                    relationship,
+                ));
+                losses.extend(super::geometric_relationship::pose_losses(
+                    stream_view,
+                    records,
+                    &scope,
+                    stream_types,
                     relationship,
                 ));
             }
@@ -2058,14 +2124,21 @@ fn compare_scope_variant_payloads(
     left: &DesignParameterScope,
     right: &DesignParameterScope,
 ) -> Result<EnvelopeComparison, CodecError> {
+    let scales = [left, right].map(DesignParameterScope::scale_operation);
     let (Ok(mut left), Ok(mut right)) = (
         cadmpeg_core::serde_erase::to_json_value(left),
         cadmpeg_core::serde_erase::to_json_value(right),
     ) else {
         return Ok(EnvelopeComparison::Different);
     };
-    strip_scope_variant_provenance(ctx, &mut left, true)?;
-    strip_scope_variant_provenance(ctx, &mut right, true)?;
+    for (value, scale) in [&mut left, &mut right].into_iter().zip(scales) {
+        strip_scope_variant_provenance(ctx, value, true)?;
+        let stored = value.get_mut("scale_operation");
+        if let (Some(scale), Some(serde_json::Value::Object(stored))) = (scale, stored) {
+            let assumed = scale.assumed_beside_plain_group.into();
+            stored.insert("assumed_layout".to_owned(), assumed);
+        }
+    }
     if left == right {
         return Ok(EnvelopeComparison::Equivalent);
     }
@@ -3487,7 +3560,7 @@ fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {
         && typed_canvas_reference(
             tail,
             typed_canvas_tail::FIRST_COMPANION,
-            "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA",
+            crate::design::registrations::TRACKED_RESULTS_TABLE.guid,
         )
         .is_some_and(|index| index != 0)
         && View::u32_le_at(tail, typed_canvas_tail::HISTORY_STATE) == Some(u32::MAX)

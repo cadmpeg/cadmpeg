@@ -2,7 +2,6 @@
 //! Resolve face-selection operands and extrude start planes.
 
 use crate::design::dimensions::sketch_normal_sign;
-use crate::design::parameters::design_angle_unit;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::scope_members::{OperandPlaces, Operands, ScopeGroups};
 use cadmpeg_core::decode::DecodeContext;
@@ -14,7 +13,6 @@ use cadmpeg_f3d_native::records::{
         scope::DesignParameterScope,
         scope_layout::sole,
     },
-    parameters::DesignParameter,
     sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity},
     sketch_placement::DesignSketchPlacement,
     topology::{
@@ -1809,16 +1807,6 @@ fn face_coincident_with_sketch(
         .is_some_and(|(_, distance)| distance.abs() <= linear_tolerance)
 }
 
-pub(super) fn design_angle(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Angle> {
-    (parameter
-        .unit()
-        .map(|field| field.value.as_str())
-        .is_some_and(design_angle_unit))
-    .then_some(cadmpeg_ir::scalar::Angle::new(
-        parameter.evaluated_value().get(),
-    )?)
-}
-
 pub(crate) fn parallel_vectors(
     first: Vector3,
     second: Vector3,
@@ -1859,7 +1847,6 @@ pub(crate) fn placement_origin_kind(
     placement: &DesignSketchPlacement,
     foot_origin: bool,
 ) -> Option<cadmpeg_ir::design::ops::sketch::SketchOrigin> {
-    use cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm;
     use cadmpeg_ir::design::ops::sketch::SketchOrigin;
     const EPS_ORIGIN_AT_FOOT_MM: f64 = 1.0e-6;
     if foot_origin {
@@ -1871,15 +1858,7 @@ pub(crate) fn placement_origin_kind(
         .hypot(stored.y - foot.y)
         .hypot(stored.z - foot.z)
         <= EPS_ORIGIN_AT_FOOT_MM;
-    let member = matches!(
-        placement.frame.form(),
-        DesignSketchFrameForm::MemberCompact { .. }
-            | DesignSketchFrameForm::MemberTypedCompact { .. }
-            | DesignSketchFrameForm::MemberNullCompact { .. }
-            | DesignSketchFrameForm::MemberNullExplicit { .. }
-            | DesignSketchFrameForm::MemberExplicit { .. }
-    );
-    (member || at_foot).then_some(SketchOrigin::Stored)
+    (placement.member_run_head() || at_foot).then_some(SketchOrigin::Stored)
 }
 
 pub(crate) fn placement_point(

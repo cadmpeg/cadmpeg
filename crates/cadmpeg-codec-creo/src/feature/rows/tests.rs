@@ -12,10 +12,6 @@ fn geometry_tables(rows: &[FeatureRow]) -> Vec<super::FeatureGeometryTable> {
     super::geometry_tables(rows).expect("geometry tables are admitted")
 }
 
-fn replay_affected_ids(rows: &[FeatureRow]) -> Vec<super::FeatureReplayAffectedIds> {
-    super::replay_affected_ids(rows).expect("replay affected ids are admitted")
-}
-
 fn loop_history_entries(
     rows: &[FeatureRow],
     tables: &[super::FeatureGeometryTable],
@@ -30,6 +26,98 @@ fn loop_history_roster(
 ) -> Option<Vec<super::ParsedLoopHistoryEntry>> {
     { super::loop_history_roster(body, cursor, count).transpose() }
         .expect("loop history roster is admitted")
+}
+
+#[test]
+fn a_row_ends_at_the_row_head_of_an_unlisted_feature() {
+    let after_first = |next: &[u8]| {
+        let mut payload = vec![7, 0x90, 0x01, 0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xaa, 0xe3];
+        payload.extend_from_slice(next);
+        payload
+    };
+    let listed = BTreeSet::from([7, 9]);
+
+    // Sketch feature 8 is not listed. Cut 9 is.
+    let payload = after_first(&[
+        8, 0x88, 0x01, 0x00, 0xe6, 0xe3, 0xf6, 0x83, 0xb5, 0xe1, 0xbb, 0xe3, 9, 0x90, 0x01, 0xe3,
+        0xf6, 0x83, 0x94, 0xe1, 0xcc,
+    ]);
+    let decoded = rows(&payload, &listed, 0);
+    let ids: Vec<_> = decoded.iter().map(|row| row.feature_id).collect();
+    assert_eq!(ids, [7, 9]);
+    assert_eq!(*decoded[0].body, payload[1..10]);
+    assert_eq!(*decoded[1].body, payload[23..]);
+    let unlisted = super::unlisted_rows(&payload, &listed, 0);
+    let [sketch] = unlisted.as_slice() else {
+        panic!("one unlisted row: {unlisted:?}");
+    };
+    assert_eq!((sketch.feature_id, sketch.offset), (8, 10));
+    assert_eq!(*sketch.body, payload[11..22]);
+
+    // Feature 17000 has an identifier of three bytes.
+    let payload = after_first(&[
+        0xc0, 0x42, 0x68, 0x90, 0x01, 0xe3, 0xf6, 0x83, 0x94, 0xe1, 0xcc,
+    ]);
+    assert_eq!(*rows(&payload, &listed, 0)[0].body, payload[1..10]);
+    let unlisted = super::unlisted_rows(&payload, &listed, 0);
+    assert_eq!(unlisted.len(), 1);
+    assert_eq!(unlisted[0].feature_id, 17_000);
+    assert_eq!(*unlisted[0].body, payload[13..]);
+
+    // Fifteen attribute bytes are the most that a head can have.
+    let long_head = |attributes: usize| {
+        let mut next = vec![8, 0x90, 0x01];
+        next.resize(1 + attributes, 0x00);
+        next.extend_from_slice(&[0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xcc]);
+        after_first(&next)
+    };
+    let unlisted = super::unlisted_rows(&long_head(15), &listed, 0);
+    assert_eq!(unlisted.len(), 1);
+    assert_eq!(
+        unlisted[0].root_schema_class,
+        Some(crate::feature::schema::SchemaClass::Protrusion)
+    );
+    assert!(super::unlisted_rows(&long_head(16), &listed, 0).is_empty());
+
+    for no_head in [
+        // Feature 0, a class that no row uses, another close before the schema
+        // marker, one attribute byte, and no end of the class.
+        &[0, 0x90, 0x01, 0xe3, 0xf6, 0x83, 0x94, 0xe1, 0xcc][..],
+        &[8, 0x90, 0x01, 0xe3, 0xf6, 0x83, 0x8e, 0xe1, 0xcc],
+        &[
+            8, 0x90, 0x01, 0xe3, 0x05, 0xe3, 0xf6, 0x83, 0x94, 0xe1, 0xcc,
+        ],
+        &[8, 0x01, 0xe3, 0xf6, 0x83, 0x94, 0xe1, 0xcc],
+        &[8, 0x90, 0x01, 0xe3, 0xf6, 0x83, 0x94, 0xcc],
+    ] {
+        let payload = after_first(no_head);
+        let decoded = rows(&payload, &listed, 0);
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(*decoded[0].body, payload[1..], "{no_head:02x?}");
+    }
+}
+
+#[test]
+fn the_class_of_a_listed_row_can_end_after_the_attribute_window() {
+    let head = [
+        0xe3, 7, 0x90, 0x01, 0x80, 0x80, 0x98, 0x00, 0xeb, 0x10, 0x00, 0x00, 0x00, 0x00, 0xe3,
+        0xf6, 0x83, 0x95, 0xe1, 0x01,
+    ];
+    let listed = BTreeSet::from([7]);
+    let decoded = rows(&head, &listed, 0);
+    let [row] = decoded.as_slice() else {
+        panic!("one row: {decoded:?}");
+    };
+    assert_eq!(row.feature_id, 7);
+    assert_eq!(
+        row.root_schema_class,
+        Some(crate::feature::schema::SchemaClass::Protrusion)
+    );
+
+    // Another compound close stands before the schema marker.
+    let mut closed = head;
+    closed[7] = 0xe3;
+    assert!(rows(&closed, &listed, 0).is_empty());
 }
 
 #[test]
@@ -254,7 +342,7 @@ fn positional_round_replay_inherits_each_array_extent() {
     body[3] = 0xc8;
     rows[0].body = body.try_into().expect("row body");
 
-    let decoded = replay_affected_ids(&rows);
+    let decoded = super::replay_affected_ids(&rows);
 
     assert_eq!(decoded.len(), 3);
     assert_eq!(decoded[0].geometry_ids, vec![10, 11]);
@@ -351,6 +439,30 @@ fn row_spans_stops_retained_row_at_dropped_duplicate_row() {
 }
 
 #[test]
+fn listed_row_with_a_packed_identifier_starts_and_ends_rows() {
+    let row = |id: &[u8]| {
+        let mut bytes = id.to_vec();
+        bytes.extend_from_slice(&[0xeb, 0x04, 0, 0, 0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xaa, 0xe3]);
+        bytes
+    };
+    let mut payload = row(&[10]);
+    let packed = payload.len();
+    payload.extend_from_slice(&row(&[0xc0, 0x46, 0x2f]));
+    let last = payload.len();
+    payload.extend_from_slice(&row(&[20]));
+
+    let spans = super::row_spans(&payload, &BTreeSet::from([10, 20, 0x462f]));
+    assert_eq!(
+        spans,
+        vec![
+            (0, packed, 10),
+            (packed, last, 0x462f),
+            (last, payload.len(), 20),
+        ]
+    );
+}
+
+#[test]
 fn surface_merge_replay_resets_inherited_extents_after_skipped_row() {
     let merge_row = |feature_id: u32, payload: &[u8]| FeatureRow {
         feature_id,
@@ -375,7 +487,14 @@ fn surface_merge_replay_resets_inherited_extents_after_skipped_row() {
         merge_row(2, &broken),
         merge_row(3, &inherited),
     ];
-    let decoded = super::surface_merge_replay_affected_ids(&rows, &[]).expect("surface merge");
+    let decoded = super::surface_merge_replay_affected_ids(&rows, &[]);
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].feature_id, 1);
+}
+
+#[test]
+fn a_round_replay_steps_over_a_high_cache_index() {
+    let body = [0x18, 0xe5, 0x18, 0x80, 0x07, 0x0f];
+    assert_eq!(super::round_replay_token_end(&body, 0, body.len()), Some(2));
+    assert_eq!(super::round_replay_token_end(&body, 2, body.len()), Some(5));
 }

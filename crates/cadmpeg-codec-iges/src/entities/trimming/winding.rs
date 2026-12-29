@@ -20,8 +20,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;
 
-use super::super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use super::{knot_domains, BoundaryItem, BOUNDARY_GAP_FRACTION};
+use cadmpeg_ir::geometry::nurbs::bezier::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 
 const BOUNDARY_WINDING_SAMPLES: u32 = 64;
 

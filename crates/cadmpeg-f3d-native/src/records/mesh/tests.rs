@@ -44,9 +44,12 @@ fn mesh_texture_table_checks_permutations_and_preserves_wire_row_order() {
             .collect::<Vec<_>>(),
         [GUID_A, GUID_B]
     );
-    let (identity, flags_count, filename_count, encoded) = table.into_wire();
-    assert_eq!(identity, record(219));
-    assert_eq!((flags_count, filename_count), (21, 113));
+    assert_eq!(table.record, record(219));
+    assert_eq!(
+        (table.flags_count_offset(), table.filename_count_offset()),
+        (21, 113)
+    );
+    let encoded = super::serialize::TextureRows(Some(&table));
     assert_eq!(json::to_value(encoded).unwrap(), rows);
     let mut duplicate = rows.clone();
     duplicate[0]["ordinal"] = 0.into();

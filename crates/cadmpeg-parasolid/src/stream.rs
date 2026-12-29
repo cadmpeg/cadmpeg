@@ -70,7 +70,7 @@ pub fn read(stream: &[u8], form: TransmitForm) -> Option<TransmitHeader<'_>> {
     }
 }
 
-fn read_transmit(stream: &[u8]) -> Option<TransmitHeader<'_>> {
+pub(crate) fn read_transmit_schema(stream: &[u8]) -> Option<(&[u8], SchemaToken<'_>, usize, bool)> {
     stream.starts_with(b"PS").then_some(())?;
     let description_length = usize::try_from(View::u32_be_at(stream, 2)?).ok()?;
     let description_start = 6usize;
@@ -87,6 +87,11 @@ fn read_transmit(stream: &[u8]) -> Option<TransmitHeader<'_>> {
         4 => true,
         _ => return None,
     };
+    Some((description, token, schema_end, embedded))
+}
+
+fn read_transmit(stream: &[u8]) -> Option<TransmitHeader<'_>> {
+    let (description, token, schema_end, embedded) = read_transmit_schema(stream)?;
     let mut at = schema_end;
     let mut maximum = None;
     if embedded {

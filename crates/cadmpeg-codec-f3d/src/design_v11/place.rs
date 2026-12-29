@@ -275,6 +275,15 @@ pub(super) fn creations(
     moves
 }
 
+/// Whether `place` is a cut-and-paste, which gives its occurrence another
+/// owner.
+pub(super) fn is_cut_paste(place: &Place) -> bool {
+    matches!(
+        place.source_settings.get(&cadmpeg_ir::codec_name!("f3d:item_kind")),
+        Some(NativeOption::Text(Dimension::Literal(kind))) if kind.as_str() == "CutPaste"
+    )
+}
+
 fn component_name(definition: &ProductDefinition) -> Option<&str> {
     let stored = definition.source_name.as_deref();
     let document = match &definition.storage {
@@ -464,6 +473,7 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
         return Some(FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:CutPaste"),
             marker: None,
+            geometry: None,
             native_options: options,
             source_settings: NativeOptions::new(),
         });

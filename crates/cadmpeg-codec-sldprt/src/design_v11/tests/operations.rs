@@ -42,6 +42,7 @@ mod patches;
 mod projected_curves;
 mod sized_edges;
 mod split_lines;
+mod surfaces;
 mod sweep_paths;
 mod thin_cuts;
 mod thread_ends;
@@ -975,6 +976,7 @@ fn sketched(
         sections: Ok(vec![Ok(sketch.to_owned()); sections]),
         guides,
         short_form,
+        guide_short_form: false,
     }
 }
 
@@ -1046,6 +1048,7 @@ fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
                     sections: Ok(vec![Ok(sketch.to_owned()), record]),
                     guides: Ok(vec![None]),
                     short_form: false,
+                    guide_short_form: false,
                 }
             },
             |loft, feature, typed| {

@@ -135,9 +135,23 @@ impl EncoderBackend for UsdCodec {
         .with_native(NativeDemand::None);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
+    const USES_SPOOL: bool = true;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = cadmpeg_ir::write_catalog!(TARGETS, Some(0));
+
+    fn uses_spool(target: cadmpeg_ir::codec::write::target::TargetRequest<'_>) -> bool {
+        let cadmpeg_ir::codec::write::target::TargetRequest::Explicit(name) = target else {
+            return true;
+        };
+        !TARGETS
+            .iter()
+            .filter(|entry| {
+                entry.id == dialect::registry_ids::USD_USDZ
+                    || entry.id == dialect::registry_ids::USD_USDC_0_8_0
+            })
+            .any(|entry| entry.accepted_tokens().any(|token| token == name))
+    }
 
     fn plan_resolved(
         &self,

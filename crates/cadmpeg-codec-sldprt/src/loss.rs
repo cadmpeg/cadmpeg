@@ -126,6 +126,7 @@ pub(crate) enum SldprtLossCode {
     SketchBitmapOwnershipAssumed,
     SketchSplineRecordUnread,
     SketchSplineListClassAssumed,
+    SketchSplineValueAssumed,
     /// A curve record of an `sgSketch` object that no sketch marker stands on
     /// and that writes no object and is no helper gives no sketch curve: its
     /// selector has bit 0 set (open item EV-27), its form does not read, or a
@@ -321,6 +322,8 @@ pub(crate) enum SldprtLossCode {
     GeometryParasolidNotTransferred,
     GeometryMeshBodyNotTransferred,
     GeometryImportedBodiesNotTransferred,
+    /// Stored face-bearing BODY identities have no transferred body.
+    GeometryBodiesNotTransferred,
     /// A body's stored `res_linear` states no linear precision
     /// (`parasolid.md` §4).
     BodyResolutionInvalid,
@@ -489,6 +492,8 @@ pub(crate) enum SldprtLossCode {
     /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread,
     DesignBodySelectionAssumed,
+    /// Unread targets taken to be the one solid before the feature.
+    DesignBodyTargetAssumed,
     DesignHoleBodyIdentifiersNative,
     DesignSweepLawAssumed,
     DesignHoleBodyChainAssumed,
@@ -526,6 +531,11 @@ pub(crate) enum SldprtLossCode {
     DesignSplitPiecesAssumed,
     /// The angles of a body move do not make its stored transform.
     DesignBodyMoveAnglesDiffer,
+    /// The closing words and the boxes of a surface feature are read by their agreement with the
+    /// features that follow.
+    DesignSurfaceWordsAssumed,
+    /// The side of a surface offset rests on the reversal flag of its object.
+    DesignOffsetSideAssumed,
     DesignFilletRadiusFromRemaining,
     /// Hole starts that no stored result confirms as the start face: the datum
     /// plane that the placement sketch names, and a face reference of that
@@ -561,6 +571,8 @@ pub(crate) enum SldprtLossCode {
     DesignDraftPullSenseAssumed,
     /// The start of a helix without a curve in the solid is taken from the x axis of its sketch.
     DesignHelixFrameAssumed,
+    /// The side and the merge of a thicken are read by the plates of a stored solid.
+    DesignThickenWordsAssumed,
     DesignScaleCenterAssumed,
     /// A sketch-driven pattern keeps two words of its object as native options.
     DesignSketchPatternWordNative,
@@ -578,6 +590,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationNotApplied,
     /// A relation to an entity outside its sketch that the design does not name.
     DesignSketchReferenceUnnamed,
+    /// A dimension of a sketch object that no relation of the design states.
+    DesignSketchDimensionUnstated,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -699,6 +713,7 @@ impl SldprtLossCode {
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
             Self::SketchSplineListClassAssumed => "sketch.spline-list-class-assumed",
+            Self::SketchSplineValueAssumed => "sketch.spline-value-assumed",
             Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
             Self::SketchRecordsUnread => "sketch.records-unread",
             Self::SketchRecordHeadUnread => "sketch.record-head-unread",
@@ -874,6 +889,7 @@ impl SldprtLossCode {
             Self::GeometryImportedBodiesNotTransferred => {
                 "geometry.imported-bodies-not-transferred"
             }
+            Self::GeometryBodiesNotTransferred => "geometry.bodies-not-transferred",
             Self::BodyResolutionInvalid => "body.resolution-invalid",
             Self::BodyResolutionUnread => "body.resolution-unread",
             Self::TopologyGraphNotTransferred => "topology.graph-not-transferred",
@@ -1033,6 +1049,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
+            Self::DesignBodyTargetAssumed => "design.body-target-assumed",
             Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
             Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
             Self::DesignHoleBodyChainAssumed => "design.hole-body-chain-assumed",
@@ -1062,6 +1079,8 @@ impl SldprtLossCode {
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
+            Self::DesignSurfaceWordsAssumed => "design.surface-words-assumed",
+            Self::DesignOffsetSideAssumed => "design.offset-side-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -1083,6 +1102,7 @@ impl SldprtLossCode {
             Self::DesignDraftSideNative => "design.draft-side-native",
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
+            Self::DesignThickenWordsAssumed => "design.thicken-words-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignSketchPatternWordNative => "design.sketch-pattern-word-native",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1105,6 +1125,7 @@ impl SldprtLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
             Self::DesignSketchReferenceUnnamed => "design.sketch-reference-unnamed",
+            Self::DesignSketchDimensionUnstated => "design.sketch-dimension-unstated",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1185,7 +1206,8 @@ impl SldprtLossCode {
             Self::ContainerNoParasolidStream
             | Self::TopologyFacesNotEmitted
             | Self::GeometryMeshBodyNotTransferred
-            | Self::GeometryImportedBodiesNotTransferred => Severity::Error,
+            | Self::GeometryImportedBodiesNotTransferred
+            | Self::GeometryBodiesNotTransferred => Severity::Error,
             Self::HistoryConstructionOrderAssumed
             | Self::HistoryApplicationNotTransferred
             | Self::HistoryApplicationNestingCut => Severity::Warning,
@@ -1247,6 +1269,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchSplineRecordUnread
             | Self::SketchSplineListClassAssumed
+            | Self::SketchSplineValueAssumed
             | Self::SketchCurveRecordUnread
             | Self::SketchRecordsUnread
             | Self::SketchRecordHeadUnread
@@ -1451,6 +1474,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignBodyTargetAssumed
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
@@ -1479,6 +1503,8 @@ impl SldprtLossCode {
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
+            | Self::DesignSurfaceWordsAssumed
+            | Self::DesignOffsetSideAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1500,6 +1526,7 @@ impl SldprtLossCode {
             | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
+            | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
             | Self::DesignFeatureUnresolved
@@ -1512,6 +1539,7 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchReferenceUnnamed
+            | Self::DesignSketchDimensionUnstated
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1726,6 +1754,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignBodyTargetAssumed
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
@@ -1754,6 +1783,8 @@ impl SldprtLossCode {
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
+            | Self::DesignSurfaceWordsAssumed
+            | Self::DesignOffsetSideAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1775,6 +1806,7 @@ impl SldprtLossCode {
             | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
+            | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
             | Self::DesignExtrudeSketchEmpty
@@ -1785,6 +1817,7 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchReferenceUnnamed
+            | Self::DesignSketchDimensionUnstated
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1852,6 +1885,7 @@ impl SldprtLossCode {
             | Self::TopologyPcurveIntervalDropped
             | Self::GeometryParasolidNotTransferred
             | Self::GeometryMeshBodyNotTransferred
+            | Self::GeometryBodiesNotTransferred
             | Self::GeometryImportedBodiesNotTransferred
             | Self::ContainerParasolidProbeCapped => LossTaxonomy::GeometryNotTransferred,
             Self::GeometryPcurveAmbiguous | Self::GeometrySurfaceSolverWorkCapped => {
@@ -1938,6 +1972,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchSplineRecordUnread
             | Self::SketchSplineListClassAssumed
+            | Self::SketchSplineValueAssumed
             | Self::SketchCurveRecordUnread
             | Self::SketchRecordsUnread
             | Self::SketchRecordHeadUnread
@@ -2172,6 +2207,7 @@ mod tests {
                 "sketch.bitmap-ownership-assumed",
                 "sketch.spline-record-unread",
                 "sketch.spline-list-class-assumed",
+                "sketch.spline-value-assumed",
                 "sketch.curve-record-unread",
                 "sketch.records-unread",
                 "sketch.record-head-unread",
@@ -2318,6 +2354,7 @@ mod tests {
                 "geometry.parasolid-not-transferred",
                 "geometry.mesh-body-not-transferred",
                 "geometry.imported-bodies-not-transferred",
+                "geometry.bodies-not-transferred",
                 "body.resolution-invalid",
                 "body.resolution-unread",
                 "topology.graph-not-transferred",
@@ -2444,6 +2481,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.body-selection-assumed",
+                "design.body-target-assumed",
                 "design.hole-body-identifiers-native",
                 "design.sweep-law-assumed",
                 "design.hole-body-chain-assumed",
@@ -2472,6 +2510,8 @@ mod tests {
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
                 "design.body-move-angles-differ",
+                "design.surface-words-assumed",
+                "design.offset-side-assumed",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
@@ -2493,6 +2533,7 @@ mod tests {
                 "design.draft-side-native",
                 "design.draft-pull-sense-assumed",
                 "design.helix-frame-assumed",
+                "design.thicken-words-assumed",
                 "design.scale-center-assumed",
                 "design.sketch-pattern-word-native",
                 "design.extrude-sketch-empty",
@@ -2503,6 +2544,7 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
                 "design.sketch-reference-unnamed",
+                "design.sketch-dimension-unstated",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",

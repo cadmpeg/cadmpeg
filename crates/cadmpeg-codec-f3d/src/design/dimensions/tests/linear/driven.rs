@@ -17,7 +17,7 @@ fn styled(style: u8) -> Vec<u8> {
     measured(style, 0.0)
 }
 
-pub(super) fn measured(style: u8, cm: f64) -> Vec<u8> {
+pub(in super::super) fn measured(style: u8, cm: f64) -> Vec<u8> {
     let mut bytes = vec![0; 129];
     bytes[97..105].copy_from_slice(&cm.to_le_bytes());
     bytes.push(style);

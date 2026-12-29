@@ -8,6 +8,7 @@ use super::{
     native_stream, profile_curve_selection_candidates, selection_in_group, DesignOperandRole,
     DesignParameterScope, ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
     boundary_use_carrier, boundary_use_samples, detached_curves, entities_share_carrier,
     profile_nesting, sketch_geometry_parameter_range,
@@ -34,6 +35,9 @@ const CHORDS_PER_USE: u32 = 32;
 pub(super) enum Checked {
     Agrees,
     Assumed(PlanarProfileRef),
+    /// As `Assumed`, where curves that no stored ring names join curves of one
+    /// ring that no longer meet.
+    Rejoined(PlanarProfileRef),
     Stored(PlanarProfileRef),
     Refused,
     Unread,
@@ -62,6 +66,12 @@ struct Stored {
     assumed: Vec<SketchProfileRegion>,
     complete: bool,
     absent: bool,
+    /// The regions of `assumed` whose rings close with an edge of several
+    /// curves and with the stored traversal flags.
+    coincident: Vec<SketchProfileRegion>,
+    /// Whether a ring closes in no reading, also with the assumptions of
+    /// `assumed`.
+    open: bool,
 }
 
 struct StoredRing<Id> {
@@ -113,6 +123,25 @@ struct StoredRegion<Id> {
 }
 
 impl Stored {
+    /// Take the regions that close only when the flags of coincident curves
+    /// are assumed into the comparison, when another ring closes in neither
+    /// reading. When every ring closes in one of the readings, the rings state
+    /// the profile by themselves after the comparison, and the comparison
+    /// takes no assumption. The regions that are taken.
+    fn take_coincident(&mut self) -> Vec<SketchProfileRegion> {
+        if !self.open {
+            return Vec::new();
+        }
+        let taken = std::mem::take(&mut self.coincident);
+        self.assumed.retain(|region| !taken.contains(region));
+        for region in &taken {
+            if !self.closed.contains(region) {
+                self.closed.push(region.clone());
+            }
+        }
+        taken
+    }
+
     /// Takes one stored loop: the name of each entry, its current curves and
     /// the direction that it states. `region` is absent for a loop of a
     /// further region.
@@ -163,12 +192,28 @@ impl Stored {
             }
             return Ok(true);
         }
-        self.assumed.extend(own_rings::region(
+        let work = resolution.profile_work;
+        let ((region, assumed), _) = work.reading(|| {
+            let region = own_rings::region(rings, sketch, resolution, Coincident::Assumed);
+            (region, work.assumed())
+        });
+        if let Some(region) = region? {
+            // The reading also closes rings without an edge of several curves.
+            if assumed.holds(ProfileNotes::COINCIDENT) && !self.coincident.contains(&region) {
+                self.coincident.push(region.clone());
+            }
+            self.assumed.push(region);
+            return Ok(false);
+        }
+        match own_rings::region(
             rings,
             sketch,
             resolution,
             Coincident::AssumedWithLinesAgainstFlags,
-        )?);
+        )? {
+            Some(region) => self.assumed.push(region),
+            None => self.open = true,
+        }
         Ok(false)
     }
 
@@ -225,13 +270,30 @@ pub(super) fn of_extrude(
     match stored {
         Some(stored) if stored.complete => compare(shown, stored, sketch, resolution),
         _ if work.skipped() => Ok(Checked::Unread),
-        Some(stored) => compare(shown, stored, sketch, resolution),
+        Some(mut stored) => {
+            let coincident = stored.take_coincident();
+            let checked = compare(shown, stored, sketch, resolution)?;
+            // A taken region that a shown region covers changes nothing.
+            let shown_regions = match shown {
+                PlanarProfileRef::SketchRegions { regions, .. } => regions.as_slice(),
+                _ => &[],
+            };
+            if let Checked::Assumed(PlanarProfileRef::SketchRegions { regions, .. }) = &checked {
+                if regions
+                    .iter()
+                    .any(|region| coincident.contains(region) && !shown_regions.contains(region))
+                {
+                    resolution.profile_work.note(ProfileNotes::COINCIDENT);
+                }
+            }
+            Ok(checked)
+        }
         None if operand.is_none() && !names_curves(scope, selection) => Ok(Checked::Agrees),
         None => Ok(Checked::Assumed(shown.clone())),
     }
 }
 
-fn profile_groups<'a>(
+pub(super) fn profile_groups<'a>(
     scope: &'a DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'a>,
 ) -> impl Iterator<Item = &'a DesignConstructionOperandGroup> {
@@ -273,6 +335,7 @@ fn of_operand(
     let mut stored = Stored {
         complete: whole,
         absent: !whole,
+        open: !whole,
         ..Stored::default()
     };
     let mut selected_rings = Vec::new();
@@ -330,11 +393,16 @@ fn of_operand(
             );
             let closes = match rings {
                 Some(rings) => stored.take_region(&rings, sketch, resolution)?,
-                None => false,
+                None => {
+                    stored.open = true;
+                    false
+                }
             };
             stored.complete &= closes;
         }
-        stored.complete &= selected.resolution().is_some();
+        let resolved = selected.resolution().is_some();
+        stored.complete &= resolved;
+        stored.open |= !resolved;
     }
     stored.take_holes(&selected_rings);
     Ok(Some(stored))
@@ -469,7 +537,11 @@ fn of_open_group(
                     selected_rings.push(rings);
                 }
                 let composed = first && !group.further.is_empty();
-                if composed || !held || exterior.len() != 1 {
+                if composed {
+                    continue;
+                }
+                if !held || exterior.len() != 1 {
+                    stored.open = true;
                     continue;
                 }
                 exterior.append(&mut holes);
@@ -526,14 +598,20 @@ fn compare(
             return Ok(Checked::Refused);
         }
     }
+    let named = stored.absent || adds_no_outline(&regions, &stored, sketch, resolution);
     if !holds_outline(&regions, &stored, sketch, resolution)
-        || !(stored.absent || adds_no_outline(&regions, &stored, sketch, resolution))
+        || !(named || rejoins_rings(&regions, &stored, sketch, resolution))
         || lies_on_other_sides(&regions, &stored, sketch, resolution)?
     {
         return Ok(Checked::Refused);
     }
+    let checked = if named {
+        Checked::Assumed
+    } else {
+        Checked::Rejoined
+    };
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
-        .map_or(Checked::Refused, Checked::Assumed))
+        .map_or(Checked::Refused, checked))
 }
 
 fn agrees(
@@ -846,6 +924,20 @@ fn runs_inside(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<bool>, CodecError> {
+    let segment = boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work));
+    match segment {
+        Some(segment) => is_inside(segment.middle(), region, sketch, resolution),
+        None => Ok(None),
+    }
+}
+
+/// Whether `point` lies inside `region` and not on its boundary.
+pub(super) fn is_inside(
+    point: Point2,
+    region: &SketchProfileRegion,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<bool>, CodecError> {
     let carrier = |use_: &SketchProfileBoundaryUse| {
         boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work))
     };
@@ -856,17 +948,16 @@ fn runs_inside(
             .map(carrier)
             .collect::<Option<Vec<_>>>()
     });
-    let (Some(segment), Some(around)) = (carrier(use_), around) else {
+    let Some(around) = around else {
         return Ok(None);
     };
-    let middle = segment.middle();
     if around
         .iter()
-        .any(|segment| segment.distance(middle) <= resolution.linear_tolerance)
+        .any(|segment| segment.distance(point) <= resolution.linear_tolerance)
     {
         return Ok(Some(false));
     }
-    contains(region, middle, sketch, resolution)
+    contains(region, point, sketch, resolution)
 }
 
 fn holds_outline(
@@ -899,6 +990,74 @@ fn adds_no_outline(
             .into_iter()
             .all(|curve| lies_on(curve, stored.named.iter(), resolution))
     })
+}
+
+/// Whether each outline curve that no stored ring names lies in a run of such
+/// curves between two curves that one stored exterior ring names and that no
+/// longer meet. The ring was closed there when it was stored.
+fn rejoins_rings(
+    regions: &[SketchProfileRegion],
+    stored: &Stored,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> bool {
+    let Some(outline) = outline_curves(regions, sketch) else {
+        return false;
+    };
+    let mut open = outline
+        .into_iter()
+        .filter(|curve| !lies_on(curve, stored.named.iter(), resolution))
+        .collect::<FastSet<_>>();
+    let unnamed = open.clone();
+    for region in regions {
+        let Some(rings) = boundary_rings(region, sketch, resolution) else {
+            return false;
+        };
+        for ring in &rings {
+            let curves = ring.iter().map(|use_| &use_.entity).collect::<Vec<_>>();
+            let Some(first) = curves.iter().position(|curve| !unnamed.contains(curve)) else {
+                return false;
+            };
+            let mut before = curves[first];
+            let mut joins = false;
+            let after_first = curves[first + 1..].iter().chain(&curves[..=first]);
+            for &curve in after_first {
+                if unnamed.contains(curve) {
+                    open.remove(curve);
+                    joins = true;
+                    continue;
+                }
+                if joins && !were_joined(before, curve, stored, resolution) {
+                    return false;
+                }
+                before = curve;
+                joins = false;
+            }
+        }
+    }
+    open.is_empty()
+}
+
+/// Whether one stored exterior ring names both curves, and they do not meet.
+fn were_joined(
+    left: &SketchEntityId,
+    right: &SketchEntityId,
+    stored: &Stored,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> bool {
+    let find = |id: &SketchEntityId| resolution.profile_work.find_entity(resolution.entities, id);
+    let (Some(left_curve), Some(right_curve)) = (find(left), find(right)) else {
+        return false;
+    };
+    let curves = [left_curve, right_curve];
+    let tolerance = resolution.linear_tolerance;
+    stored
+        .exteriors
+        .iter()
+        .any(|ring| ring.contains(left) && ring.contains(right))
+        && !entities_share_carrier(&curves, tolerance)
+        && detached_curves(&curves, tolerance, resolution.profile_work)
+            .is_some_and(|detached| detached == [true, true])
 }
 
 fn lies_on_other_sides(
@@ -987,7 +1146,7 @@ fn outline_curves<'a>(
     )
 }
 
-fn lies_on<'a>(
+pub(super) fn lies_on<'a>(
     curve: &SketchEntityId,
     others: impl Iterator<Item = &'a SketchEntityId> + Clone,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -1030,6 +1189,35 @@ fn contains(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<bool>, CodecError> {
+    if let Some(rings) = boundary_rings(region, sketch, resolution) {
+        let carriers: Option<Vec<Vec<PlanarSegment>>> = rings
+            .iter()
+            .map(|ring| {
+                ring.iter()
+                    .map(|use_| {
+                        boundary_use_carrier(
+                            use_,
+                            resolution.entities,
+                            Some(resolution.profile_work),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        if let Some(carriers) = carriers {
+            let tolerance = resolution.linear_tolerance;
+            return Ok(Some(
+                carriers
+                    .iter()
+                    .filter(|ring| {
+                        super::cap_regions::carrier_pieces_contain(ring, point, tolerance)
+                    })
+                    .count()
+                    % 2
+                    == 1,
+            ));
+        }
+    }
     Ok(polygons(region, sketch, resolution)?.map(|rings| in_rings(point, &rings)))
 }
 
@@ -1150,15 +1338,7 @@ fn area_and_length(
                 boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work))?;
             let swept = segment.doubled_area(*about.get_or_insert(segment.ends().0));
             doubled += if use_.reversed { -swept } else { swept };
-            length += match segment {
-                PlanarSegment::Line { start, end } => (end.u - start.u).hypot(end.v - start.v),
-                PlanarSegment::Arc {
-                    radius,
-                    start_angle,
-                    end_angle,
-                    ..
-                } => radius.get() * (end_angle - start_angle).abs(),
-            };
+            length += segment.length();
         }
         let enclosed = 0.5 * doubled.abs();
         area += if position == 0 { enclosed } else { -enclosed };

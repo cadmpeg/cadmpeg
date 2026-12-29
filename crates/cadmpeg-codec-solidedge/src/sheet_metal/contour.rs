@@ -259,7 +259,6 @@ pub(crate) fn project(
                 true
             } else {
                 controls.method(false, variables, governing_rule(ir).is_some())
-                    || (method_absent && variables[super::BEND_METHOD].is_none())
             };
             if has_controls {
                 controls.miter(false);

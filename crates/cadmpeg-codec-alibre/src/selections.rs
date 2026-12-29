@@ -25,6 +25,9 @@ use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use cadmpeg_core::text::NonBlankString;
 
@@ -38,7 +41,8 @@ use crate::stored_body::{faces_with_surfaces, plane_value};
 const AUTOGRAPH_ATTRIBUTE: &str = "Autograph-Alibre-attrib";
 const STATE_ATTRIBUTE: &str = "StateID-Alibre-attrib";
 const PLANE_TOLERANCE: f64 = 1.0e-6;
-const NORMAL_TOLERANCE: f64 = 1.0e-9;
+// sin(acos(1 - 1e-9)) = sqrt(1e-9 * (2 - 1e-9)).
+const NORMAL_SINE: f64 = 4.472_135_953_881_545_5e-5;
 
 struct Named {
     face: FaceId,
@@ -87,12 +91,18 @@ pub(crate) struct Selections {
 }
 
 fn plane_matches(plane: ([f64; 3], [f64; 3]), frame: &Frame) -> bool {
-    let (origin, normal) = plane;
-    let distance: f64 = (0..3)
-        .map(|axis| (frame.origin[axis] - origin[axis]) * normal[axis])
-        .sum();
-    let along: f64 = (0..3).map(|axis| frame.z[axis] * normal[axis]).sum();
-    distance.abs() <= PLANE_TOLERANCE && 1.0 - along.abs() <= NORMAL_TOLERANCE
+    let (Some(normal), Some(axis)) = (
+        UnitVector3::normalized(Vector3::from(plane.1)),
+        UnitVector3::normalized(Vector3::from(frame.z)),
+    ) else {
+        return false;
+    };
+    parallel::planes(
+        (Point3::from(plane.0), normal),
+        (Point3::from(frame.origin), axis),
+        NORMAL_SINE,
+    )
+    .is_some_and(|(_, distance)| distance.abs() <= PLANE_TOLERANCE)
 }
 
 fn records_of(text: &str) -> Option<Vec<u32>> {

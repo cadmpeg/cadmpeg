@@ -60,23 +60,32 @@ fn decode_members(
     rule: bool,
     bound: &[(usize, u32)],
 ) -> DecodeResult {
-    let streams = if rule {
-        vec![(
-            "CustomPropertyVariableInfo",
-            variable_table(
-                6,
-                &[
-                    (4, 0.002),
-                    (6, 0.006),
-                    (7, 0.007),
-                    (8, 0.44),
-                    (13, 0.0),
-                    (5, 0.001),
-                ],
-            ),
-        )]
+    let table: &[(u32, f64)] = if rule {
+        &[
+            (4, 0.002),
+            (6, 0.006),
+            (7, 0.007),
+            (8, 0.44),
+            (13, 0.0),
+            (5, 0.001),
+        ]
     } else {
+        &[]
+    };
+    decode_with_variables(members, slots, edge, table, bound)
+}
+fn decode_with_variables(
+    members: &[Member2d],
+    slots: &[(usize, Slot)],
+    edge: Option<EdgeSpec>,
+    table: &[(u32, f64)],
+    bound: &[(usize, u32)],
+) -> DecodeResult {
+    let streams = if table.is_empty() {
         Vec::new()
+    } else {
+        let count = u32::try_from(table.len()).unwrap();
+        vec![("CustomPropertyVariableInfo", variable_table(count, table))]
     };
     crate::test_support::decode(kind_document_bound(
         "JMContourFlangeFunction",
@@ -204,6 +213,46 @@ fn attached_contour_explicit_method_selects_only_its_value_and_keeps_the_overrid
             other => panic!("expected the bend allowance of method {code}: {other:?}"),
         }
     }
+}
+#[test]
+fn attached_contour_without_a_method_follows_a_rule_that_states_only_the_neutral_factor() {
+    let members = [
+        Member2d::Line([0.0, 0.0, 0.05, 0.0]),
+        Member2d::Line([0.05, 0.0, 0.05, 0.03]),
+    ];
+    let mut slots = slots();
+    set(&mut slots, 348, Slot::Double(53.0));
+    set(&mut slots, 912, Slot::Empty);
+    let table = [(4, 0.002), (6, 0.006), (7, 0.007), (8, 0.44), (5, 0.001)];
+    let result = decode_with_variables(&members, &slots, Some(edge()), &table, &[]);
+    let SheetMetalKind::ContourFlange { rule, .. } = &sheet(&result).kind else {
+        panic!("expected contour flange");
+    };
+    assert!(rule.is_some());
+    assert!(sheet(&result).allowance.is_none());
+    assert!(option(&result, "bend_method").is_none());
+    assert!(!loss(&result, "sheet-metal.contour-flange-unread"));
+
+    let result = decode(&slots, Some(edge()), false, &[]);
+    let SheetMetalKind::ContourFlange { rule, .. } = &sheet(&result).kind else {
+        panic!("expected contour flange");
+    };
+    assert!(rule.is_none());
+}
+#[test]
+fn attached_contour_zero_radius_is_a_sharp_bend() {
+    let mut slots = slots();
+    set(&mut slots, 264, Slot::Double(0.0));
+    let result = decode(&slots, Some(edge()), false, &[]);
+    let SheetMetalKind::ContourFlange { bend, .. } = &sheet(&result).kind else {
+        panic!("expected contour flange");
+    };
+    let Some(Dimension::Literal(radius)) = bend.radius else {
+        panic!("expected radius");
+    };
+    assert!(radius.get().abs() <= EPS);
+    assert_eq!(result.ir().design.features[0].unstated, None);
+    assert!(!loss(&result, "sheet-metal.contour-flange-unread"));
 }
 #[test]
 fn attached_contour_document_values_require_the_exact_relation_target() {

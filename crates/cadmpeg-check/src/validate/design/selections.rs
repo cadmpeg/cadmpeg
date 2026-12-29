@@ -234,10 +234,7 @@ pub(super) fn resolving_definition<'a>(
     pick: &'a Picked,
 ) -> Option<&'a str> {
     let last = |path: &'a OccurrencePath| -> Option<&'a str> {
-        match &path.0.last()?.occurrence {
-            StepRef::Occurrence(occurrence) => index.records.prototype(occurrence.as_str()),
-            StepRef::Native(_) => None,
-        }
+        crate::validate::products::definitions::last_prototype(&index.records, path)
     };
     match &pick.context {
         None => owner.map(ProductDefinitionId::as_str),
@@ -645,7 +642,7 @@ pub(in crate::validate) fn check_process_picks<'a>(
                     continue;
                 }
                 for id in matcher.picked(pick.pick).unwrap_or_default() {
-                    if of_workpiece(topology, &bodies, id) == Some(false) {
+                    if of_workpiece(&topology, &bodies, id) == Some(false) {
                         super::error(
                             findings,
                             pick.record,

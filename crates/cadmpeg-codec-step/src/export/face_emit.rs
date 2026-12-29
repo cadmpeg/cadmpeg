@@ -46,6 +46,7 @@ use super::edge_split;
 use super::implicit_outer::OuterBound;
 use super::natural_bound;
 use super::pcurves;
+use super::sphere_frame::RevolvedSphere;
 use super::{
     is_neutral_extrusion, single_vertex, will_emit_procedural_curve, will_emit_procedural_surface,
     Chart, FastMap, FastSet, PcurveEnds, PcurveUse, SeamRing, Side, WrittenAnalyticSurface,
@@ -158,6 +159,8 @@ pub(crate) struct ModelTables<'a> {
     pub(super) implicit_outer_bounds: FastMap<&'a str, OuterBound>,
     pub(super) seam_rings: FastMap<&'a str, SeamRing<'a>>,
     pub(super) turned_spheres: FastMap<&'a str, SphereSurface>,
+    /// By face: the sphere of a revolved ball, or why it has none.
+    pub(super) revolved_spheres: FastMap<&'a str, Result<RevolvedSphere<'a>, &'static str>>,
     pub(super) collapsed_curveless_coedges: BTreeSet<&'a str>,
     pub(super) zero_area_faces: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
@@ -809,10 +812,7 @@ impl<'a> ModelTables<'a> {
         let (Some(start), Some(end)) = (at(start)?, at(end)?) else {
             return Ok(None);
         };
-        Ok(Some(match coedge.sense {
-            Sense::Forward => (start, end),
-            Sense::Reversed => (end, start),
-        }))
+        Ok(Some(coedge.sense.along([start, end]).into()))
     }
 
     fn has_single_vertex_edge(&self, lp: &Loop) -> bool {
@@ -1453,8 +1453,7 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     let same_sense = matches!(face.sense, Sense::Forward) != reversed;
     let bound_flag = if reversed { ".F." } else { ".T." };
 
-    let sphere = super::sphere_frame::revolved_sphere(s.tables(), face);
-    let sphere = match sphere {
+    let sphere = match s.tables().revolved_spheres.get(face_id).copied() {
         Some(Ok(sphere)) => Some(sphere),
         Some(Err(reason)) => {
             // The face is written in full, so its shell stays closed.
@@ -1498,6 +1497,15 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         }
         s.note_consumed_curve(sphere.profile);
         s.record_written_procedural_surface(sphere.construction);
+        if sphere.pcurves > 0 {
+            s.loss(
+                StepLossCode::PcurveOnRevolvedSphere,
+                format!(
+                    "face {face_id} was written as a sphere without its {} pcurve(s), which use the chart of its surface of revolution",
+                    sphere.pcurves
+                ),
+            );
+        }
         reference
     } else if let Some(spindle) = &spindle_bound {
         emit_spindle_surface_with(s, surface_id, spindle)
@@ -2021,6 +2029,10 @@ fn emit_edge_curve_with<'a, S: EmitStore<'a>>(
     let mut pcurve_refs = Vec::new();
     let mut further = Vec::new();
     for &use_ in associated {
+        // The face reports the pcurves that its sphere leaves out.
+        if let Some(Ok(_)) = s.tables().revolved_spheres.get(use_.face) {
+            continue;
+        }
         let pcurve_id = use_.use_.pcurve.as_str();
         if pcurve_refs.len() == 2 {
             further.push(pcurve_id);
@@ -2205,15 +2217,7 @@ pub(super) fn emit_pcurve_with<'a, S: EmitStore<'a>>(
         None => geometry::pcurve(s.emitter(), &aligned)?,
     };
     let curve = if let Some([start, end]) = active_trim {
-        s.emitter().emit_entity("TRIMMED_CURVE", |out| {
-            out.push_str("'',");
-            push_ref(out, curve);
-            out.push_str(",(PARAMETER_VALUE(");
-            Emitter::push_real(out, start);
-            out.push_str(")),(PARAMETER_VALUE(");
-            Emitter::push_real(out, end);
-            out.push_str(")),.T.,.PARAMETER.");
-        })
+        geometry::trimmed_parameter_curve(s.emitter(), curve, start, end, true)
     } else {
         curve
     };
@@ -2475,15 +2479,8 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
             let range = s.tables().curves.get(directrix_id)?.parameter_range;
             if let Some(range) = range {
                 let [start, end] = range.endpoints();
-                directrix = s.emitter().emit_entity("TRIMMED_CURVE", |out| {
-                    out.push_str("'',");
-                    push_ref(out, directrix);
-                    out.push_str(",(PARAMETER_VALUE(");
-                    Emitter::push_real(out, start);
-                    out.push_str(")),(PARAMETER_VALUE(");
-                    Emitter::push_real(out, end);
-                    out.push_str(")),.T.,.PARAMETER.");
-                });
+                directrix =
+                    geometry::trimmed_parameter_curve(s.emitter(), directrix, start, end, true);
             }
             let origin = geometry::point(s.emitter(), definition_payload.axis_origin().get());
             let direction =
@@ -2788,18 +2785,13 @@ fn emit_procedural_curve_with<'a, S: EmitStore<'a>>(
             let sense = *definition_payload.sense();
             let source = emit_curve_with(s, source.as_str())?;
             let (start, end) = if sense { (start, end) } else { (end, start) };
-            let sense_str = if sense { ".T." } else { ".F." };
-            Some(s.emitter().emit_entity("TRIMMED_CURVE", |out| {
-                out.push_str("'',");
-                push_ref(out, source);
-                out.push_str(",(PARAMETER_VALUE(");
-                Emitter::push_real(out, start);
-                out.push_str(")),(PARAMETER_VALUE(");
-                Emitter::push_real(out, end);
-                out.push_str(")),");
-                out.push_str(sense_str);
-                out.push_str(",.PARAMETER.");
-            }))
+            Some(geometry::trimmed_parameter_curve(
+                s.emitter(),
+                source,
+                start,
+                end,
+                sense,
+            ))
         }
         ProceduralCurveDefinition::Replica { source, transform } => {
             let source = emit_curve_with(s, source.as_str())?;

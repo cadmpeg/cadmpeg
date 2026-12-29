@@ -2315,7 +2315,8 @@ impl VertexBlendSurfacePayload {
                             normal.norm() > f64::EPSILON
                         }
                         VertexBlendBoundaryGeometry::Circle { .. }
-                        | VertexBlendBoundaryGeometry::Pcurve { .. } => true,
+                        | VertexBlendBoundaryGeometry::Pcurve { .. }
+                        | VertexBlendBoundaryGeometry::Exact { .. } => true,
                     })
             })
             .ok_or(ProceduralGeometryError::Payload(
