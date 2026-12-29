@@ -2411,8 +2411,10 @@ mod tests {
         assert_eq!(record["pts"], json!([0, 1, 2, 0]));
     }
 
+    type PolygonPoint<'a> = (&'a str, [f64; 2], &'a [(&'a str, DefiningRole)]);
+
     /// A spline of four poles and the first two lines of its control polygon.
-    fn control_polygon(points: &[(&str, [f64; 2], &[(&str, DefiningRole)])]) -> CadIr {
+    fn control_polygon(points: &[PolygonPoint<'_>]) -> CadIr {
         use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
         use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
@@ -2482,8 +2484,8 @@ mod tests {
 
     #[test]
     fn a_pole_beside_the_end_point_of_the_spline_is_coincident_with_it() {
-        let end: (&str, [f64; 2], &[_]) = ("end", [0.0, 0.0], &[("Sketch-0", DefiningRole::Start)]);
-        let pole: (&str, [f64; 2], &[_]) = (
+        let end: PolygonPoint<'_> = ("end", [0.0, 0.0], &[("Sketch-0", DefiningRole::Start)]);
+        let pole: PolygonPoint<'_> = (
             "pole",
             [0.0, 0.0],
             &[
@@ -2491,7 +2493,7 @@ mod tests {
                 ("Sketch-1", DefiningRole::Start),
             ],
         );
-        let joint: (&str, [f64; 2], &[_]) = (
+        let joint: PolygonPoint<'_> = (
             "joint",
             [1.0, 2.0],
             &[
