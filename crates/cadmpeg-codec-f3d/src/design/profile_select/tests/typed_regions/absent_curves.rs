@@ -9,7 +9,7 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
     SketchCurveSelectionResolution,
 };
-use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse};
 use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::json;
@@ -907,6 +907,111 @@ fn two_held_curves_along_a_cut_lie_on_one_another() {
         ] {
             bind_cut(form, &[cut, apart], &both).assert_native();
         }
+    }
+}
+
+const HOLE: [u64; 4] = [141, 144, 147, 153];
+
+/// The left of two parts has a square hole. The ring of this part lists its
+/// outline, the hole and `line` as one exterior ring.
+fn bind_line_beside_a_hole(form: Form, line: Segment, pieces: &[Stored]) -> Bound {
+    let corners = [(4.0, 4.0), (6.0, 4.0), (6.0, 6.0), (4.0, 6.0)];
+    let sides = (0..4).map(|side| (HOLE[side], corners[side], corners[(side + 1) % 4]));
+    let divider: Segment = (DIVIDER, (10.0, 0.0), (10.0, 10.0));
+    let segments = RECTANGLE
+        .into_iter()
+        .chain([divider, line])
+        .chain(sides)
+        .collect::<Vec<_>>();
+    let ring = |id| (id, true, [1, 1]);
+    let left = pieces
+        .iter()
+        .copied()
+        .chain([(DIVIDER, false, [1, 1]), (LEFT, false, [1, 1])])
+        .chain(HOLE[1..].iter().copied().map(ring))
+        .collect::<Vec<_>>();
+    let right = right_part((DIVIDER, true, [1, 1]));
+    bind(Case {
+        form,
+        segments: &segments,
+        loops: &[(true, &OUTLINE), (false, &HOLE.map(ring))],
+        parts: &[&left, &right],
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    })
+}
+
+/// The line runs from the inside of the hole to the bottom of the outline. The
+/// ring of the part lists its piece between the two once.
+#[test]
+fn a_line_from_a_hole_to_the_outline_of_its_part_bounds_no_area() {
+    let line: Segment = (CUT, (5.0, 5.0), (5.0, 0.0));
+    let pieces = |bridge: [u32; 2]| {
+        [
+            (BOTTOM, false, [1, 3]),
+            (BOTTOM, false, [2, 3]),
+            (TOP, false, [2, 2]),
+            (HOLE[0], true, [1, 2]),
+            (HOLE[0], true, [2, 2]),
+            (CUT, false, bridge),
+        ]
+    };
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind_line_beside_a_hole(form, line, &pieces([2, 2]));
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile
+        else {
+            panic!("no regions: {:?}", bound.losses);
+        };
+        let [SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        }] = regions.as_slice()
+        else {
+            panic!("not one trimmed region");
+        };
+        let names = |uses: &[SketchProfileBoundaryUse]| {
+            uses.iter()
+                .map(|use_| use_.entity.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        let curves = |ids: &[u64]| {
+            ids.iter()
+                .map(|id| neutral_sketch_curve_id(&bound.sketch, *id, secondary(*id)))
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(
+            names(outer_boundary.as_slice()),
+            curves(&[BOTTOM, RIGHT, TOP, LEFT])
+        );
+        let [hole] = hole_boundaries.as_slice() else {
+            panic!("not one hole");
+        };
+        assert_eq!(names(hole.as_slice()), curves(&HOLE));
+        assert!(bound.inferred);
+        let assumed = F3dLossCode::FeatureProfilePartsOutlineAssumed.kind();
+        assert!(bound.losses.iter().any(|loss| loss.code == assumed));
+
+        // The piece inside the hole joins nothing.
+        bind_line_beside_a_hole(form, line, &pieces([1, 2])).assert_native();
+    }
+}
+
+/// A line that the ring lists once and that does not end at the hole can divide
+/// the part.
+#[test]
+fn a_line_beside_a_hole_keeps_the_native_profile() {
+    let pieces = [
+        (BOTTOM, false, [1, 3]),
+        (BOTTOM, false, [2, 3]),
+        (TOP, false, [2, 3]),
+        (TOP, false, [3, 3]),
+        (HOLE[0], true, [1, 1]),
+        (CUT, false, [1, 1]),
+    ];
+    let line: Segment = (CUT, (2.0, 10.0), (2.0, 0.0));
+    for form in [Form::Nested, Form::CurveSelection] {
+        bind_line_beside_a_hole(form, line, &pieces).assert_native();
     }
 }
 

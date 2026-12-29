@@ -10,7 +10,9 @@ use super::{
 use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
-use crate::design::geometry::counted_incidence::named_pieces::members_of_whole_curves;
+use crate::design::geometry::counted_incidence::named_pieces::{
+    members_of_whole_curves, points_of_named_piece,
+};
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
     arrangement_regions_matching_member_rings, entities_share_carrier, ProfileGeometryWork,
@@ -26,6 +28,7 @@ use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -83,6 +86,107 @@ fn are_whole(pieces: &[[u32; 2]]) -> bool {
             .copied()
             .eq((1..=*count).map(|ordinal| [ordinal, *count]))
     })
+}
+
+fn lies_on_a_curve<'a>(
+    point: Point2,
+    mut entries: impl Iterator<Item = &'a Entry>,
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> bool {
+    entries.any(|entry| {
+        held.entity(entry)
+            .and_then(|id| {
+                let work = resolution.profile_work;
+                work.find_entity(resolution.entities, &id)
+            })
+            .and_then(|curve| curve.geometry.whole_segment())
+            .is_some_and(|curve| curve.distance(point) <= resolution.linear_tolerance)
+    })
+}
+
+/// The middle of the piece that `entry` names in the ring `ring` of the further
+/// regions, with the position of the hole ring of the first region that it joins
+/// to the rest of its ring. The ring lists the outline of a part and a hole in
+/// it as one exterior ring then, and it lists the piece between them once.
+fn bridge_to_a_hole(
+    region: &StoredRegion,
+    (ring, entry): (usize, &Entry),
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Option<(usize, Point2)> {
+    let stored = region.further.iter().flatten().nth(ring)?;
+    let curves = rings(std::slice::from_ref(stored), |entry| held.entity(entry))?.pop()?;
+    let (ends, middle) = points_of_named_piece(
+        &curves,
+        &held.entity(entry)?,
+        resolution.entities,
+        resolution.linear_tolerance,
+        resolution.profile_work,
+    )?;
+    let listed = stored
+        .entries
+        .iter()
+        .map(Entry::identity)
+        .collect::<HashSet<_>>();
+    let joins = |hole: &Loop| {
+        let names = hole
+            .entries
+            .iter()
+            .map(Entry::identity)
+            .collect::<HashSet<_>>();
+        let on_hole = |point| lies_on_a_curve(point, hole.entries.iter(), held, resolution);
+        let on_rest = |point| {
+            let rest = stored.entries.iter().filter(|other| {
+                other.identity() != entry.identity() && !names.contains(&other.identity())
+            });
+            lies_on_a_curve(point, rest, held, resolution)
+        };
+        let [from, to] = ends;
+        names.is_subset(&listed)
+            && ((on_hole(from) && on_rest(to)) || (on_hole(to) && on_rest(from)))
+    };
+    let mut holes = region
+        .first
+        .iter()
+        .enumerate()
+        .filter(|(_, stored)| !stored.outer)
+        .filter(|(_, hole)| joins(hole));
+    let (Some((hole, _)), None) = (holes.next(), holes.next()) else {
+        return None;
+    };
+    Some((hole, middle))
+}
+
+/// The curves that join a hole to the outline of its part alone, each by the
+/// middle of its piece, and the other ones of `one_sided`. Two curves of one
+/// ring to the same hole can divide the area between them, so neither counts.
+fn apart_from_bridges<'a>(
+    region: &StoredRegion,
+    one_sided: Vec<(usize, &'a Entry)>,
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> (Vec<Point2>, Vec<(usize, &'a Entry)>) {
+    let found = one_sided
+        .iter()
+        .map(|(ring, entry)| {
+            let (hole, middle) = bridge_to_a_hole(region, (*ring, entry), held, resolution)?;
+            Some(((*ring, hole), middle))
+        })
+        .collect::<Vec<_>>();
+    let mut bridges = Vec::new();
+    let mut others = Vec::new();
+    for (one, bridge) in one_sided.into_iter().zip(&found) {
+        let sole = bridge.filter(|(joined, _)| {
+            let same = found.iter().flatten().filter(|(other, _)| other == joined);
+            same.count() == 1
+        });
+        match sole {
+            Some((_, middle)) => bridges.push(middle),
+            None => others.push(one),
+        }
+    }
+    (bridges, others)
 }
 
 /// Whether the curves can lie in pairs along cuts into the parts: a ring that
@@ -714,6 +818,7 @@ pub(super) fn from_outlines(
             resolution.profile_work.set_assumed(assumed);
             outlined |= !region.further.is_empty();
             let one_sided = one_sided_curves(region, &held);
+            let (bridges, one_sided) = apart_from_bridges(region, one_sided, &held, resolution);
             let outline = if line_cuts(region, &one_sided) {
                 area(&region.first)?
             } else {
@@ -724,6 +829,13 @@ pub(super) fn from_outlines(
             };
             if !lie_inside(&one_sided, &outline, &held, resolution)? {
                 return Ok(None);
+            }
+            for middle in bridges {
+                let is_inside =
+                    transition_check::is_inside(middle, &outline, held.sketch, resolution)?;
+                if is_inside != Some(true) {
+                    return Ok(None);
+                }
             }
             parts.push(outline);
         }
