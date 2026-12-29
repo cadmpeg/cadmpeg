@@ -229,7 +229,7 @@ fn compound(streams: Vec<(&str, Vec<u8>)>) -> Vec<u8> {
     file
 }
 
-pub(crate) fn documents() -> Vec<(&'static str, Vec<u8>)> {
+pub fn documents() -> Vec<(&'static str, Vec<u8>)> {
     [
         ("predecessor-chain", [0, 1], false),
         ("reverse-objects", [0, 1], true),

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writes minimal structural inputs for focused parser fuzz targets.
 
-#[path = "../seeds/solidedge.rs"]
-mod solidedge;
-
 use std::fs;
 use std::io::Write as _;
 
 use cadmpeg_fuzz::seed_paths::seed_dir;
+use cadmpeg_fuzz::seeds::solidedge;
 use cadmpeg_ir::codec::write::Encoder;
 
 const EPS_SEED_GEOMETRY_COARSE_GEOMETRY: f64 = 1.0e-6;

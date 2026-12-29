@@ -7,3 +7,4 @@ pub mod creo;
 pub mod f3d;
 pub mod nx;
 pub mod sldprt;
+pub mod solidedge;
