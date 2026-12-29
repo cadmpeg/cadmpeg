@@ -2219,8 +2219,8 @@ fn decode_compact_plane_support(
     direct_only: bool,
 ) -> Option<([f64; 12], usize)> {
     let (prefix_len, lane, matrix) = if direct_only {
-        match body.get(..7)? {
-            &[a, 0x18, 0xe6, b, 0x18, c, 0x18] => {
+        match *body.get(..7)? {
+            [a, 0x18, 0xe6, b, 0x18, c, 0x18] => {
                 let parameter = signed_unit_token(a)?;
                 let normal = signed_unit_token(b)?;
                 (normal == -parameter * signed_unit_token(c)?).then_some(())?;
@@ -2230,7 +2230,7 @@ fn decode_compact_plane_support(
                     [parameter, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, normal, 0.0],
                 )
             }
-            &[a, 0x18, 0xe5, b, 0x18, 0xe5, c] => {
+            [a, 0x18, 0xe5, b, 0x18, 0xe5, c] => {
                 let parameter_sign = signed_unit_token(a)?;
                 let middle_sign = signed_unit_token(b)?;
                 let normal_sign = signed_unit_token(c)?;

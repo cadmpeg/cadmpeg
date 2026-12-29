@@ -916,6 +916,7 @@ pub(super) fn angular_interval_valid(bounds: [f64; 2]) -> bool {
     span > 0.0 && span <= std::f64::consts::TAU + EPS_INLINE_WITNESS
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum BoxWitnessMode {
     Exact {
         tol: f64,
