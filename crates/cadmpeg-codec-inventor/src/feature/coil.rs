@@ -425,7 +425,7 @@ mod tests {
                 BOUNDARY_PATCH_TYPE,
                 PmDcFeaturePropertyKind::References {
                     family: PmDcFeatureReferenceFamily::BoundaryPatch,
-                    items: PmDcReferenceList::new(2, None, vec![reference(0x8000_0020)])
+                    items: PmDcReferenceList::new(2, None, vec![reference(0x20)])
                         .expect("reference list"),
                 },
             ),

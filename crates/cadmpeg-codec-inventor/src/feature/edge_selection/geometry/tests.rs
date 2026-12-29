@@ -697,8 +697,8 @@ fn a_fitted_procedural_cache_samples_its_approximation_within_the_fit_tolerance(
 fn line_refuses_reversed_parameter_interval() {
     let mut records = line_edge_records();
     records[0].tokens.with_mut(|tokens| {
-        tokens[4] = Token::Double(11.0);
-        tokens[6] = Token::Double(3.0);
+        tokens[4] = Token::Double(5.0);
+        tokens[6] = Token::Double(1.0);
     });
     records[3].tokens.with_mut(|tokens| {
         tokens[3] = Token::Position([11.0, 0.0, 0.0]);
