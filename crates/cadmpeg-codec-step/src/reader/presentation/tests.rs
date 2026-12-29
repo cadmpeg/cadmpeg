@@ -1610,7 +1610,23 @@ fn incompatible_style_branch_is_not_claimed_as_decoded() {
 
 #[test]
 fn curve_bounded_and_linear_extrusion_surfaces_use_surface_style_domain() {
-    for entity in ["SURFACE_OF_LINEAR_EXTRUSION", "CURVE_BOUNDED_SURFACE"] {
+    let cases = [
+        ("SURFACE_OF_LINEAR_EXTRUSION", (1.0, 0.0, 0.0)),
+        ("CURVE_BOUNDED_SURFACE", (1.0, 0.0, 0.0)),
+        ("SHELL_BASED_SURFACE_MODEL", (1.0, 0.0, 0.0)),
+        ("FACE_BASED_SURFACE_MODEL", (1.0, 0.0, 0.0)),
+        ("TESSELLATED_SURFACE_SET", (1.0, 0.0, 0.0)),
+        ("TRIANGULATED_SURFACE_SET", (1.0, 0.0, 0.0)),
+        ("COMPLEX_TRIANGULATED_SURFACE_SET", (1.0, 0.0, 0.0)),
+        ("CONNECTED_FACE_SET", (1.0, 0.0, 0.0)),
+        ("SHELL_BASED_WIREFRAME_MODEL", (1.0, 0.0, 0.0)),
+        ("COMPOSITE_CURVE_ON_SURFACE", (0.0, 0.0, 0.0)),
+        ("TESSELLATED_CURVE_SET", (0.0, 0.0, 0.0)),
+        ("CONNECTED_EDGE_SET", (0.0, 0.0, 0.0)),
+        ("ANNOTATION_CURVE_OCCURRENCE", (0.0, 0.0, 0.0)),
+        ("EDGE_BASED_WIREFRAME_MODEL", (0.0, 0.0, 0.0)),
+    ];
+    for (entity, (r, g, b)) in cases {
         let result = decode_inline(&format!(
             "#1=COLOUR_RGB('curve_black',0.,0.,0.);
 #2=COLOUR_RGB('surface_red',1.,0.,0.);
@@ -1620,16 +1636,6 @@ fn curve_bounded_and_linear_extrusion_surfaces_use_surface_style_domain() {
 #6=STYLED_ITEM('',(#5),#7);
 #7={entity}('',$);"
         ));
-        assert_sole_opaque_color(result.ir(), 1.0, 0.0, 0.0);
+        assert_sole_opaque_color(result.ir(), r, g, b);
     }
-    let curve_on_surface = decode_inline(
-        "#1=COLOUR_RGB('curve_black',0.,0.,0.);
-#2=COLOUR_RGB('surface_red',1.,0.,0.);
-#3=CURVE_STYLE('',#1,$,$);
-#4=SURFACE_STYLE_RENDERING(#2,$,$,$,$,$);
-#5=PRESENTATION_STYLE_ASSIGNMENT((#3,#4));
-#6=STYLED_ITEM('',(#5),#7);
-#7=COMPOSITE_CURVE_ON_SURFACE('',(),.F.);",
-    );
-    assert_sole_opaque_color(curve_on_surface.ir(), 0.0, 0.0, 0.0);
 }

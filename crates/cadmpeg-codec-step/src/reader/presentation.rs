@@ -2688,212 +2688,61 @@ fn record_style_domain(
             return Ok(if same { first } else { StyleDomain::Any });
         }
     }
-    let mut domain = StyleDomain::Any;
-    for partial in &record.partials {
-        match partial.name.as_str() {
-            "POINT"
-            | "CARTESIAN_POINT"
-            | "CYLINDRICAL_POINT"
-            | "SPHERICAL_POINT"
-            | "POLAR_POINT"
-            | "POINT_ON_CURVE"
-            | "POINT_ON_EDGE_CURVE"
-            | "POINT_ON_FACE_SURFACE"
-            | "POINT_ON_LINE"
-            | "POINT_ON_PLANE"
-            | "POINT_ON_SURFACE"
-            | "POINT_REPLICA"
-            | "APLL_POINT"
-            | "APLL_POINT_WITH_SURFACE"
-            | "IMPLICIT_PLANAR_INTERSECTION_POINT"
-            | "IMPLICIT_PLANAR_PROJECTION_POINT"
-            | "IMPLICIT_POINT_ON_PLANE"
-            | "VERTEX"
-            | "VERTEX_POINT"
-            | "TESSELLATED_VERTEX"
-            | "TESSELLATED_VERTEX_POINT"
-            | "TRIANGLE_VERTEX"
-            | "VERTEX_SHELL" => return Ok(StyleDomain::Point),
-            "ADVANCED_FACE"
-            | "FACE"
-            | "FACE_SURFACE"
-            | "ORIENTED_FACE"
-            | "SUBFACE"
-            | "COMPLEX_TRIANGULATED_FACE"
-            | "CUBIC_BEZIER_TRIANGULATED_FACE"
-            | "TESSELLATED_FACE"
-            | "TESSELLATED_FACE_SURFACE"
-            | "TRIANGULATED_FACE"
-            | "SURFACE"
-            | "BOUNDED_SURFACE"
-            | "B_SPLINE_SURFACE"
-            | "B_SPLINE_SURFACE_WITH_KNOTS"
-            | "BEZIER_SURFACE"
-            | "QUASI_UNIFORM_SURFACE"
-            | "RATIONAL_B_SPLINE_SURFACE"
-            | "UNIFORM_SURFACE"
-            | "LOCALLY_REFINED_SPLINE_SURFACE"
-            | "RATIONAL_LOCALLY_REFINED_SPLINE_SURFACE"
-            | "CURVE_BOUNDED_SURFACE"
-            | "RECTANGULAR_COMPOSITE_SURFACE"
-            | "RECTANGULAR_TRIMMED_SURFACE"
-            | "ELEMENTARY_SURFACE"
-            | "PLANE"
-            | "CYLINDER"
-            | "CYLINDRICAL_SURFACE"
-            | "CONE"
-            | "CONICAL_SURFACE"
-            | "SPHERE"
-            | "SPHERICAL_SURFACE"
-            | "TORUS"
-            | "DEGENERATE_TORUS"
-            | "TOROIDAL_SURFACE"
-            | "DEGENERATE_TOROIDAL_SURFACE"
-            | "DUPIN_CYCLIDE_SURFACE"
-            | "OFFSET_SURFACE"
-            | "ORIENTED_SURFACE"
-            | "SURFACE_REPLICA"
-            | "SWEPT_SURFACE"
-            | "SURFACE_OF_LINEAR_EXTRUSION"
-            | "SURFACE_OF_REVOLUTION"
-            | "SURFACE_CURVE_SWEPT_SURFACE"
-            | "FIXED_REFERENCE_SWEPT_SURFACE"
-            | "CLOSED_SHELL"
-            | "OPEN_SHELL"
-            | "OPEN_CLOSED_SHELL"
-            | "ORIENTED_CLOSED_SHELL"
-            | "ORIENTED_OPEN_SHELL"
-            | "SURFACED_OPEN_SHELL"
-            | "TESSELLATED_CLOSED_SHELL"
-            | "TESSELLATED_OPEN_SHELL"
-            | "TESSELLATED_SHELL"
-            | "BREP_WITH_VOIDS"
-            | "FACETED_BREP"
-            | "MANIFOLD_SOLID_BREP"
-            | "CSG_SOLID"
-            | "CSG_SOLID_2D"
-            | "CSG_PRIMITIVE_SOLID_2D"
-            | "HALF_SPACE_SOLID"
-            | "EXTRUDED_AREA_SOLID"
-            | "EXTRUDED_FACE_SOLID"
-            | "EXTRUDED_FACE_SOLID_WITH_DRAFT_ANGLE"
-            | "EXTRUDED_FACE_SOLID_WITH_TRIM_CONDITIONS"
-            | "REVOLVED_AREA_SOLID"
-            | "REVOLVED_FACE_SOLID"
-            | "REVOLVED_FACE_SOLID_WITH_TRIM_CONDITIONS"
-            | "SWEPT_AREA_SOLID"
-            | "SWEPT_DISK_SOLID"
-            | "SWEPT_FACE_SOLID"
-            | "SURFACE_CURVE_SWEPT_AREA_SOLID"
-            | "RULED_SURFACE_SWEPT_AREA_SOLID"
-            | "THICKENED_FACE_SOLID"
-            | "SHELLED_SOLID"
-            | "COMPLEX_SHELLED_SOLID"
-            | "DOUBLE_OFFSET_SHELLED_SOLID"
-            | "SCULPTURED_SOLID"
-            | "CYCLIDE_SEGMENT_SOLID"
-            | "SOLID_REPLICA"
-            | "MODIFIED_SOLID"
-            | "MODIFIED_SOLID_WITH_PLACED_CONFIGURATION"
-            | "EDGE_BLENDED_SOLID"
-            | "TRACK_BLENDED_SOLID"
-            | "TRACK_BLENDED_SOLID_WITH_END_CONDITIONS"
-            | "SOLID_WITH_ANGLE_BASED_CHAMFER"
-            | "SOLID_WITH_CHAMFERED_EDGES"
-            | "SOLID_WITH_CIRCULAR_PATTERN"
-            | "SOLID_WITH_CIRCULAR_POCKET"
-            | "SOLID_WITH_CIRCULAR_PROTRUSION"
-            | "SOLID_WITH_CONICAL_BOTTOM_ROUND_HOLE"
-            | "SOLID_WITH_CONSTANT_RADIUS_EDGE_BLEND"
-            | "SOLID_WITH_DEPRESSION"
-            | "SOLID_WITH_DOUBLE_OFFSET_CHAMFER"
-            | "SOLID_WITH_GENERAL_POCKET"
-            | "SOLID_WITH_GENERAL_PROTRUSION"
-            | "SOLID_WITH_GROOVE"
-            | "SOLID_WITH_HOLE"
-            | "SOLID_WITH_INCOMPLETE_CIRCULAR_PATTERN"
-            | "SOLID_WITH_INCOMPLETE_RECTANGULAR_PATTERN"
-            | "SOLID_WITH_POCKET"
-            | "SOLID_WITH_PROTRUSION"
-            | "SOLID_WITH_RECTANGULAR_PATTERN"
-            | "SOLID_WITH_RECTANGULAR_POCKET"
-            | "SOLID_WITH_RECTANGULAR_PROTRUSION"
-            | "SOLID_WITH_SHAPE_ELEMENT_PATTERN"
-            | "SOLID_WITH_SINGLE_OFFSET_CHAMFER"
-            | "SOLID_WITH_SLOT"
-            | "SOLID_WITH_SPHERICAL_BOTTOM_ROUND_HOLE"
-            | "SOLID_WITH_STRAIGHT_SLOT"
-            | "SOLID_WITH_TEE_SECTION_SLOT"
-            | "SOLID_WITH_THROUGH_DEPRESSION"
-            | "SOLID_WITH_TRAPEZOIDAL_SECTION_SLOT"
-            | "SOLID_WITH_VARIABLE_RADIUS_EDGE_BLEND"
-            | "TESSELLATED_SOLID"
-            | "RIGHT_ANGULAR_WEDGE"
-            | "RIGHT_CIRCULAR_CONE"
-            | "RIGHT_CIRCULAR_CYLINDER"
-            | "ECCENTRIC_CONE" => domain = StyleDomain::Surface,
-            "CURVE"
-            | "CURVE_11"
-            | "BOUNDED_CURVE"
-            | "BOUNDED_CURVE_WITH_LENGTH"
-            | "B_SPLINE_CURVE"
-            | "B_SPLINE_CURVE_WITH_KNOTS"
-            | "BEZIER_CURVE"
-            | "QUASI_UNIFORM_CURVE"
-            | "RATIONAL_B_SPLINE_CURVE"
-            | "UNIFORM_CURVE"
-            | "LOCALLY_REFINED_SPLINE_CURVE"
-            | "RATIONAL_LOCALLY_REFINED_SPLINE_CURVE"
-            | "COMPOSITE_CURVE"
-            | "COMPOSITE_CURVE_ON_SURFACE"
-            | "BOUNDARY_CURVE"
-            | "BOUNDARY_CURVE_OF_B_SPLINE_OR_RECTANGULAR_COMPOSITE_SURFACE"
-            | "OUTER_BOUNDARY_CURVE"
-            | "BOUNDED_SURFACE_CURVE"
-            | "SURFACE_CURVE"
-            | "INTERSECTION_CURVE"
-            | "SEAM_CURVE"
-            | "PROJECTION_CURVE"
-            | "PCURVE"
-            | "BOUNDED_PCURVE"
-            | "DEGENERATE_PCURVE"
-            | "EVALUATED_DEGENERATE_PCURVE"
-            | "LINE_ON_PLANE_PCURVE"
-            | "OFFSET_CURVE_2D"
-            | "OFFSET_CURVE_3D"
-            | "CURVE_REPLICA"
-            | "TRIMMED_CURVE"
-            | "EDGE_BOUNDED_CURVE_WITH_LENGTH"
-            | "IMPLICIT_INTERSECTION_CURVE"
-            | "IMPLICIT_MODEL_INTERSECTION_CURVE"
-            | "IMPLICIT_PLANAR_CURVE"
-            | "IMPLICIT_PROJECTED_CURVE"
-            | "IMPLICIT_SILHOUETTE_CURVE"
-            | "LINE"
-            | "POLYLINE"
-            | "CIRCLE"
-            | "ELLIPSE"
-            | "HYPERBOLA"
-            | "PARABOLA"
-            | "EDGE"
-            | "EDGE_CURVE"
-            | "ORIENTED_EDGE"
-            | "SUBEDGE"
-            | "CUBIC_BEZIER_TESSELLATED_EDGE"
-            | "CUBIC_TESSELLATED_CONNECTING_EDGE"
-            | "TESSELLATED_CONNECTING_EDGE"
-            | "TESSELLATED_EDGE"
-            | "TESSELLATED_EDGE_CURVE"
-            | "TRIANGLE_EDGE"
-            | "WIRE_SHELL"
-                if domain == StyleDomain::Any =>
-            {
-                domain = StyleDomain::Curve;
-            }
-            _ => {}
-        }
+    let has_point = record.partials.iter().any(|partial| {
+        let name = partial.name.as_str();
+        name.contains("POINT") || name.contains("VERTEX")
+    });
+    if has_point {
+        return Ok(StyleDomain::Point);
     }
-    Ok(domain)
+    let has_surface = record.partials.iter().any(|partial| {
+        let name = partial.name.as_str();
+        name != "WIRE_SHELL"
+            && (name.contains("FACE")
+                || (name.contains("SURFACE")
+                    && !name.ends_with("CURVE")
+                    && !name.contains("CURVE_ON_SURFACE")
+                    && name != "BOUNDARY_CURVE_OF_B_SPLINE_OR_RECTANGULAR_COMPOSITE_SURFACE")
+                || name.contains("SOLID")
+                || name.contains("SHELL")
+                || matches!(
+                    name,
+                    "PLANE"
+                        | "CYLINDER"
+                        | "CONE"
+                        | "SPHERE"
+                        | "TORUS"
+                        | "DEGENERATE_TORUS"
+                        | "BREP_WITH_VOIDS"
+                        | "ECCENTRIC_CONE"
+                        | "RIGHT_CIRCULAR_CONE"
+                        | "RIGHT_CIRCULAR_CYLINDER"
+                ))
+    });
+    if has_surface {
+        return Ok(StyleDomain::Surface);
+    }
+    let has_curve = record.partials.iter().any(|partial| {
+        let name = partial.name.as_str();
+        name.contains("CURVE")
+            || name.contains("EDGE")
+            || name.contains("_LINE")
+            || matches!(
+                name,
+                "LINE"
+                    | "POLYLINE"
+                    | "CIRCLE"
+                    | "ELLIPSE"
+                    | "HYPERBOLA"
+                    | "PARABOLA"
+                    | "WIRE_SHELL"
+            )
+    });
+    Ok(if has_curve {
+        StyleDomain::Curve
+    } else {
+        StyleDomain::Any
+    })
 }
 
 fn collect_style_ancestors(
