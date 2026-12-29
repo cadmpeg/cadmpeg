@@ -591,6 +591,9 @@ fn attach_records(
             model.om.part_attributes_assumptions.join("; ")
         )));
     }
+    for message in &model.om.part_attributes_skipped {
+        losses.push(Cause::Unreadable.note(message.clone()));
+    }
     attach_part_attributes(
         ir,
         model.om.part_attributes.iter().map(|attribute| {
@@ -1073,6 +1076,10 @@ fn attach_jpeg_family(
         .enumerate()
     {
         let Some((source_offset, bytes)) = entry.payload_in(&scan.container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "JPEG preview/model-view image '{}' has no readable payload.",
+                entry.name
+            )));
             continue;
         };
         let preview = family.id(ordinal);
@@ -1152,22 +1159,45 @@ fn attach_material_texture_assets(
         )?;
     }
     let mut sources = Vec::new();
-    for texture in textures {
-        let Some(start) = usize::try_from(texture.source_offset).ok() else {
-            return Ok(());
-        };
-        let Some(byte_len) = usize::try_from(texture.byte_len()).ok() else {
-            return Ok(());
-        };
-        let Some(end) = start.checked_add(byte_len) else {
-            return Ok(());
-        };
-        let Some(bytes) = scan.container.data.get(start..end) else {
-            return Ok(());
+    for (index, texture) in textures.iter().enumerate() {
+        let Some(bytes) = usize::try_from(texture.source_offset)
+            .ok()
+            .zip(usize::try_from(texture.byte_len()).ok())
+            .and_then(|(start, len)| start.checked_add(len).map(|end| (start, end)))
+            .and_then(|(start, end)| scan.container.data.get(start..end))
+        else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "TIFF material texture '{}' has an unreadable offset or length.",
+                texture.source_entry()
+            )));
+            continue;
         };
         let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes);
         if digest != texture.sha256 {
-            return Ok(());
+            retain_unreadable_asset(
+                ctx,
+                annotations,
+                unknowns,
+                losses,
+                &stream,
+                (
+                    IdScope::container().id(
+                        &cadmpeg_ir::identity_component!("mismatched-material-texture"),
+                        index,
+                    ),
+                    "INVALID_MATERIAL_TEXTURE_ASSET",
+                    "retain unreadable NX TIFF material texture",
+                ),
+                (
+                    texture.source_offset,
+                    bytes,
+                    format!(
+                        "TIFF material texture '{}' digest mismatch; raw bytes were retained as an unknown record.",
+                        texture.source_entry()
+                    ),
+                ),
+            )?;
+            continue;
         }
         sources.push((texture, bytes));
     }
@@ -1188,9 +1218,6 @@ fn attach_material_texture_assets(
         )?
         .ok_or_else(|| CodecError::malformed("asset data must not be empty"))?;
         asset.native_ref = native_record_id(texture.id.clone());
-        assets.push(asset);
-    }
-    for (texture, asset) in textures.iter().zip(&assets) {
         annotations.note(
             &asset.id,
             &stream,
@@ -1207,6 +1234,7 @@ fn attach_material_texture_assets(
         annotations
             .derived(&asset.id, "native_ref")
             .map_err(cadmpeg_core::CodecError::from)?;
+        assets.push(asset);
     }
 
     ir.model.assets.extend(assets);

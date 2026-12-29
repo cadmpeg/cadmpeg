@@ -98,8 +98,30 @@ impl MaterialTextureAsset {
         &self.source_entry()[ROOT_PREFIX.len()..]
     }
 
-    pub(super) fn source_entry(&self) -> &str {
+    pub(in crate::native) fn source_entry(&self) -> &str {
         &self.source_entry
+    }
+
+    #[cfg(test)]
+    pub(in crate::native) fn with_sha256(
+        mut self,
+        sha256: cadmpeg_ir::hash::digest::Sha256Digest,
+    ) -> Self {
+        self.sha256 = sha256;
+        self
+    }
+
+    #[cfg(test)]
+    pub(in crate::native) fn with_source(
+        mut self,
+        id: String,
+        source_entry: String,
+        source_offset: u64,
+    ) -> Self {
+        self.id = id;
+        self.source_entry = source_entry;
+        self.source_offset = source_offset;
+        self
     }
 
     #[cfg(test)]

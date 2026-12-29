@@ -3290,7 +3290,12 @@ pub(super) fn configuration_attribute_uses(
     }]
 }
 
-pub(super) type PartAttributesParsed = (Vec<PartAttribute>, Vec<&'static str>);
+#[derive(Default)]
+pub(super) struct PartAttributesParsed {
+    pub(super) attributes: Vec<PartAttribute>,
+    pub(super) assumptions: Vec<&'static str>,
+    pub(super) skipped: Vec<String>,
+}
 
 pub(super) fn part_attributes(
     ctx: &DecodeContext<'_>,
@@ -3302,7 +3307,7 @@ pub(super) fn part_attributes(
             Err(refusal) => return Ok(Err(refusal)),
         })
     else {
-        return Ok(Ok((Vec::new(), Vec::new())));
+        return Ok(Ok(PartAttributesParsed::default()));
     };
     parse_part_attributes_xml(ctx, xml, entry_index, source_entry, offset)
 }
@@ -3321,7 +3326,8 @@ fn parse_part_attributes(
     Ok(
         parse_part_attributes_xml(ctx, xml, entry_index, source_entry, entry_offset)?
             .ok()
-            .map(|(attributes, _)| attributes),
+            .filter(|parsed| parsed.skipped.is_empty())
+            .map(|parsed| parsed.attributes),
     )
 }
 
@@ -3402,6 +3408,7 @@ fn parse_part_attributes_document(
         None => true,
     };
     let mut output = Vec::new();
+    let mut skipped = Vec::new();
     for (ordinal, node) in root
         .children()
         .filter(roxmltree::Node::is_element)
@@ -3426,9 +3433,10 @@ fn parse_part_attributes_document(
                 node.attribute("version")?.parse::<u32>().ok()?,
             ))
         })() else {
-            return Ok(Err(
-                "an Attribute element is missing or has an invalid field",
+            skipped.push(format!(
+                "{PART_ATTRIBUTES_ENTRY}: Attribute element #{ordinal} is missing or has an invalid field."
             ));
+            continue;
         };
         let raw_start = stream.document.source_range(node.range()).start;
         let orig_start = match offset_shift {
@@ -3455,7 +3463,7 @@ fn parse_part_attributes_document(
         });
     }
     let mut assumptions = Vec::new();
-    if !output.is_empty() {
+    if !output.is_empty() || !skipped.is_empty() {
         if assumed_version {
             assumptions.push("missing UgAttributes version (read as version 3/4 format)");
         }
@@ -3463,7 +3471,11 @@ fn parse_part_attributes_document(
             assumptions.push("undeclared xsi namespace prefix (read as XML Schema instance)");
         }
     }
-    Ok(Ok((output, assumptions)))
+    Ok(Ok(PartAttributesParsed {
+        attributes: output,
+        assumptions,
+        skipped,
+    }))
 }
 
 fn xml_stream_text(payload: &[u8]) -> Option<&str> {

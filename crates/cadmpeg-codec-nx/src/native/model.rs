@@ -653,6 +653,7 @@ pub(in crate::native) struct OmRecords {
     pub(super) part_attributes: Vec<PartAttribute>,
     pub(super) part_attributes_refusal: Option<&'static str>,
     pub(super) part_attributes_assumptions: Vec<&'static str>,
+    pub(super) part_attributes_skipped: Vec<String>,
     pub(super) configuration_attribute_uses: Vec<ConfigurationAttributeUse>,
     pub(super) external_references: Vec<ExternalReference>,
     pub(super) external_reference_records: Vec<ExternalReferenceRecord>,
@@ -1498,11 +1499,15 @@ impl NativeModel {
             Ok(configurations) => (configurations, None),
             Err(refusal) => (Vec::new(), Some(refusal)),
         };
-        let (part_attributes, part_attributes_refusal, part_attributes_assumptions) =
-            match part_attributes(ctx, container)? {
-                Ok((attributes, assumptions)) => (attributes, None, assumptions),
-                Err(refusal) => (Vec::new(), Some(refusal), Vec::new()),
-            };
+        let (
+            part_attributes,
+            part_attributes_refusal,
+            part_attributes_assumptions,
+            part_attributes_skipped,
+        ) = match part_attributes(ctx, container)? {
+            Ok(parsed) => (parsed.attributes, None, parsed.assumptions, parsed.skipped),
+            Err(refusal) => (Vec::new(), Some(refusal), Vec::new(), Vec::new()),
+        };
         let configuration_attribute_uses =
             configuration_attribute_uses(&configurations, &part_attributes);
         let external_references = external_references(container)?;
@@ -1839,6 +1844,7 @@ impl NativeModel {
                 part_attributes,
                 part_attributes_refusal,
                 part_attributes_assumptions,
+                part_attributes_skipped,
                 configuration_attribute_uses,
                 external_references,
                 external_reference_records,

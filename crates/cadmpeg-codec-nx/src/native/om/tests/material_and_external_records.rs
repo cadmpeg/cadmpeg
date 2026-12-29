@@ -786,3 +786,31 @@ fn decode_part_attributes_versions_empty_and_undeclared_xsi() {
         result.report().losses
     );
 }
+
+#[test]
+fn incomplete_part_attribute_keeps_valid_siblings_and_reports_loss() {
+    let mixed = br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="4"><Attribute owner="part" utf8title="Bad" utf8value="0" version="3" type="StringAttributeType"/><Attribute owner="part" pdmBased="false" utf8title="Good" utf8value="1" version="3" type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    let result = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/part/attrs", mixed),
+    ]));
+    let attrs = result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .expect("nx namespace")
+        .arena_as::<super::super::PartAttribute>("part_attributes")
+        .expect("part_attributes arena");
+    assert_eq!(attrs.len(), 1);
+    assert_eq!(attrs[0].title, "Good");
+    assert_eq!(attrs[0].value, "1");
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss.message.contains("/Root/part/attrs")
+                && loss.message.contains("#0")
+        }),
+        "expected record.unreadable loss for incomplete Attribute #0, got: {:?}",
+        result.report().losses
+    );
+}
