@@ -40,6 +40,7 @@ use crate::families::b2::records::{
     b2_cone_geometry, b2_cones_from_records, b2_sphere_geometry, b2_spheres_from_records,
     b2_tori_from_records, b2_torus_geometry,
 };
+use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
 use crate::families::chart_curve::ChartCurve;
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::owner_closure::{counted_face_references, surface_carrier};
@@ -704,6 +705,369 @@ pub(super) fn resolve_b2_revolutions(
     })
 }
 
+pub(in crate::families::freeform) const CHART_TOLERANCE: f64 = 1.0e-9;
+
+pub(in crate::families::freeform) fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= CHART_TOLERANCE
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::families::freeform) enum SurfaceWrapper {
+    /// Class `0x2e` support alias (`<ref>`) forwarding to another record.
+    Alias(AllocationReference),
+    /// Class `0x37` `0x87` extended rolling-ball carrier wrapper.
+    ExtendedRolling(AllocationReference),
+    /// Class `0x37` `0x88` mapped or referenced rolling-ball / sphere wrapper.
+    MappedRolling(AllocationReference),
+    /// Class `0x37` `0x85` rolling-ball carrier bridge with construction radius.
+    RollingBridge {
+        target: AllocationReference,
+        radius: f64,
+    },
+    /// Class `0x37` `0x85` analytic bridge with stated target class and radius.
+    AnalyticBridge {
+        target: AllocationReference,
+        class: u8,
+        radius: f64,
+    },
+    /// Class `0x38` `0x82` ruled bridge naming guide and profile references.
+    RuledBridge {
+        guide: AllocationReference,
+        profile: AllocationReference,
+    },
+    /// Class `0x38` `0x81` analytic carrier bridge with stated target class.
+    AnalyticClass {
+        target: AllocationReference,
+        class: u8,
+    },
+    /// Class `0x3b` `0x85` chamfer bridge naming carrier, two surface refs, two curve refs, and target class.
+    ChamferBridge {
+        target: AllocationReference,
+        surfaces: [AllocationReference; 2],
+        curves: [AllocationReference; 2],
+        class: u8,
+    },
+    /// Counted wrapper whose bytes do not match a documented grammar;
+    /// follows the first reference under `GeometrySurfaceWrapperAssumed`.
+    UnverifiedFirstRef {
+        target: AllocationReference,
+        class: u8,
+    },
+}
+
+impl SurfaceWrapper {
+    pub(in crate::families::freeform) fn first_ref(self) -> AllocationReference {
+        match self {
+            Self::Alias(target)
+            | Self::ExtendedRolling(target)
+            | Self::MappedRolling(target)
+            | Self::RollingBridge { target, .. }
+            | Self::AnalyticBridge { target, .. }
+            | Self::AnalyticClass { target, .. }
+            | Self::ChamferBridge { target, .. }
+            | Self::UnverifiedFirstRef { target, .. } => target,
+            Self::RuledBridge { guide, .. } => guide,
+        }
+    }
+}
+
+pub(in crate::families::freeform) fn bridge_radius(
+    bytes: &[u8],
+    sheet: bool,
+) -> Option<(AllocationReference, f64)> {
+    if bytes.first()? != &0x85 {
+        return None;
+    }
+    let mut at = 1;
+    let carrier = allocation_reference(bytes, &mut at)?;
+    for _ in 0..4 {
+        allocation_reference(bytes, &mut at)?;
+    }
+    let mut tail = View::over_retained(bytes.get(at..)?);
+    if tail.remaining() == 28 {
+        if tail.u16_le()? != 4 || tail.u16_le()? != 1 {
+            return None;
+        }
+        let radius = tail.f64_le()?;
+        let s1 = tail.i16_le()?;
+        let s2 = tail.i16_le()?;
+        let zero = tail.take(8)?;
+        let order = tail.u16_le()?;
+        let closure = tail.u16_le()?;
+        if !matches!(s1, -1 | 1)
+            || !matches!(s2, -1 | 1)
+            || zero != [0; 8]
+            || !matches!(order, 0 | 1)
+            || closure != 1
+            || !tail.is_empty()
+            || !radius.is_finite()
+            || radius <= 0.0
+        {
+            return None;
+        }
+        return Some((carrier, radius));
+    }
+    if bytes.get(at)? != &0x11 {
+        return None;
+    }
+    at += 1;
+    let (radius, controls, terminal) =
+        crate::families::b2::records::read_count5_owner_chart_tail(bytes, &mut at)?;
+    let valid_controls = if sheet {
+        matches!(
+            (controls, terminal),
+            ([0x01, 0x03], [0x01, 0x09]) | ([0x01 | 0x03 | 0x05, 0x03 | 0x05], [0x01, 0x05])
+        )
+    } else {
+        controls == [0x03, 0x05] && terminal == [0x01, 0x05]
+    };
+    if at != bytes.len() || !valid_controls {
+        return None;
+    }
+    Some((carrier, radius.get()))
+}
+
+fn ruled_bridge(bytes: &[u8]) -> Option<[AllocationReference; 2]> {
+    if bytes.first() != Some(&0x82) {
+        return None;
+    }
+    let mut at = 1;
+    let guide = allocation_reference(bytes, &mut at)?;
+    let profile = allocation_reference(bytes, &mut at)?;
+    let mut view = View::over_retained(bytes.get(at..)?);
+    if view.take(3)? != [0x05, 0x01, 0x01] || !view.f64_le()?.is_finite() {
+        return None;
+    }
+    UnitVector3::new(Vector3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?))?;
+    let mut range = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
+    range()?;
+    range()?;
+    (view.remaining() == 0).then_some([guide, profile])
+}
+
+fn carrier_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8)> {
+    if bytes.first() != Some(&0x81) {
+        return None;
+    }
+    let mut at = 1;
+    let carrier = allocation_reference(bytes, &mut at)?;
+    let mut view = View::over_retained(bytes.get(at..)?);
+    let control = view.take(3)?;
+    if matches!(control, [0x05, 0x01 | 0x05, 0x09]) && view.is_empty() {
+        return Some((carrier, 0x29));
+    }
+    if !matches!(control, [0x05, 0x01 | 0x05, 0x05]) || !near(view.f64_le()?, 1.0) {
+        return None;
+    }
+    IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+    let u = view.f64_le()?;
+    let v = view.f64_le()?;
+    if !(u.is_finite() && near(v, 1.0) || near(u.hypot(v), 1.0)) {
+        return None;
+    }
+    IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+    view.is_empty().then_some((carrier, 0x27))
+}
+
+fn analytic_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8, f64)> {
+    if bytes.first()? != &0x85 {
+        return None;
+    }
+    let mut at = 1;
+    let carrier = allocation_reference(bytes, &mut at)?;
+    for _ in 0..4 {
+        allocation_reference(bytes, &mut at)?;
+    }
+    let tail = bytes.get(at..)?;
+    if tail.len() == 28 {
+        let mut view = View::over_retained(tail);
+        let class = match view.u16_le()? {
+            1 => 0x28,
+            2 => 0x2b,
+            3 => 0x2a,
+            _ => return None,
+        };
+        if view.u16_le()? != 1 {
+            return None;
+        }
+        let radius = cadmpeg_ir::scalar::PositiveLength::new(view.f64_le()?)?;
+        let s1 = view.i16_le()?;
+        let s2 = view.i16_le()?;
+        let zero = view.take(8)?;
+        let order = view.u16_le()?;
+        let closure = view.u16_le()?;
+        if !matches!(s1, -1 | 1)
+            || !matches!(s2, -1 | 1)
+            || zero != [0; 8]
+            || !matches!(order, 0 | 1)
+            || !(closure == 1 || (class == 0x2a && closure == 4))
+            || !view.is_empty()
+        {
+            return None;
+        }
+        return Some((carrier, class, radius.get()));
+    }
+    let mut view = View::over_retained(tail);
+    let class = match view.u8()? {
+        0x05 => 0x28,
+        0x09 => 0x2b,
+        0x0d => 0x2a,
+        _ => return None,
+    };
+    if view.u8()? != 0x05 {
+        return None;
+    }
+    let radius = cadmpeg_ir::scalar::PositiveLength::new(view.f64_le()?)?;
+    if !matches!(
+        (class, view.take(2)?),
+        (0x28, [0x01, 0x03 | 0x05]) | (_, [0x03 | 0x05, 0x03 | 0x05])
+    ) || view.take(8)? != [0; 8]
+        || !matches!(
+            (class, view.take(2)?),
+            (0x2a, [0x05, 0x81 | 0x09] | [0x01, 0x11 | 0x81]) | (0x28 | 0x2b, [0x01 | 0x05, 0x05])
+        )
+        || view.remaining() != 0
+    {
+        return None;
+    }
+    Some((carrier, class, radius.get()))
+}
+
+fn chamfer_bridge(
+    bytes: &[u8],
+) -> Option<(
+    AllocationReference,
+    [AllocationReference; 2],
+    [AllocationReference; 2],
+    u8,
+)> {
+    if bytes.first()? != &0x85 {
+        return None;
+    }
+    let mut at = 1;
+    let target = allocation_reference(bytes, &mut at)?;
+    let surfaces = [
+        allocation_reference(bytes, &mut at)?,
+        allocation_reference(bytes, &mut at)?,
+    ];
+    let curves = [
+        allocation_reference(bytes, &mut at)?,
+        allocation_reference(bytes, &mut at)?,
+    ];
+    let tail_bytes = bytes.get(at..)?;
+    let class = if tail_bytes.len() == 29 {
+        let mut tail = View::over_retained(tail_bytes);
+        let class = match tail.u16_le()? {
+            1 => 0x29,
+            2 => 0x27,
+            _ => return None,
+        };
+        if !matches!(tail.u16_le()?, 0 | 1)
+            || tail.u8()? != 1
+            || !matches!(tail.i16_le()?, -1 | 1)
+            || !matches!(tail.i16_le()?, -1 | 1)
+            || tail.u32_le()? != 4
+        {
+            return None;
+        }
+        let _a = FiniteReal::new(tail.f64_le()?)?;
+        let _b = FiniteReal::new(tail.f64_le()?)?;
+        if !tail.is_empty() {
+            return None;
+        }
+        class
+    } else {
+        let mut tail = View::over_retained(tail_bytes);
+        let controls = tail.take(6)?.try_into().ok()?;
+        let scalars = [
+            FiniteReal::new(tail.f64_le()?)?,
+            FiniteReal::new(tail.f64_le()?)?,
+        ];
+        if !tail.is_empty() {
+            return None;
+        }
+        match ChamferParameters::decode(controls, scalars)?.result_kind {
+            ChamferResultKind::Cone => 0x29,
+            ChamferResultKind::Plane => 0x27,
+            ChamferResultKind::Ruled => return None,
+        }
+    };
+    Some((target, surfaces, curves, class))
+}
+
+fn unverified_first_ref(class: u8, bytes: &[u8]) -> Option<SurfaceWrapper> {
+    if !matches!(bytes.first(), Some(0x81..=0x88)) {
+        return None;
+    }
+    let mut at = 1;
+    let target = allocation_reference(bytes, &mut at)?;
+    Some(SurfaceWrapper::UnverifiedFirstRef { target, class })
+}
+
+pub(in crate::families::freeform) fn parse_surface_wrapper(
+    class: u8,
+    bytes: &[u8],
+) -> Option<SurfaceWrapper> {
+    match class {
+        0x2e => {
+            let lead_81 = bytes.first() == Some(&0x81);
+            let mut at = usize::from(lead_81);
+            let target = allocation_reference(bytes, &mut at)?;
+            if !lead_81 && at == bytes.len() {
+                Some(SurfaceWrapper::Alias(target))
+            } else {
+                Some(SurfaceWrapper::UnverifiedFirstRef { target, class })
+            }
+        }
+        0x37 => {
+            if bytes.first() == Some(&0x87) {
+                let mut at = 1;
+                return Some(SurfaceWrapper::ExtendedRolling(allocation_reference(
+                    bytes, &mut at,
+                )?));
+            }
+            if bytes.first() == Some(&0x88) {
+                let mut at = 1;
+                return Some(SurfaceWrapper::MappedRolling(allocation_reference(
+                    bytes, &mut at,
+                )?));
+            }
+            if let Some((target, radius)) = bridge_radius(bytes, true) {
+                return Some(SurfaceWrapper::RollingBridge { target, radius });
+            }
+            if let Some((target, class, radius)) = analytic_bridge(bytes) {
+                return Some(SurfaceWrapper::AnalyticBridge {
+                    target,
+                    class,
+                    radius,
+                });
+            }
+            unverified_first_ref(class, bytes)
+        }
+        0x38 => {
+            if let Some([guide, profile]) = ruled_bridge(bytes) {
+                return Some(SurfaceWrapper::RuledBridge { guide, profile });
+            }
+            if let Some((target, class)) = carrier_bridge(bytes) {
+                return Some(SurfaceWrapper::AnalyticClass { target, class });
+            }
+            unverified_first_ref(class, bytes)
+        }
+        0x3b => {
+            if let Some((target, surfaces, curves, class)) = chamfer_bridge(bytes) {
+                return Some(SurfaceWrapper::ChamferBridge {
+                    target,
+                    surfaces,
+                    curves,
+                    class,
+                });
+            }
+            unverified_first_ref(class, bytes)
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn unwrap_surface_alias_record<'a>(
     data: &[u8],
     sources: &[Vec<SourceExtent>],
@@ -711,24 +1075,22 @@ pub(super) fn unwrap_surface_alias_record<'a>(
     mut carrier_index: usize,
     mut carrier: &'a ConsolidatedRecord,
     mut depth: usize,
+    mut refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Option<(usize, &'a ConsolidatedRecord, usize)> {
     loop {
         if depth > MAX_ALIAS_DEPTH {
             return None;
         }
         let inner_ref = match (carrier.family(), carrier.class()) {
-            (ConsolidatedFamily::B, 0x2e) => {
+            (ConsolidatedFamily::B, 0x2e | 0x37 | 0x38 | 0x3b) => {
                 let payload = carrier.payload_bytes(data, sources)?;
-                let mut at = usize::from(payload.first() == Some(&0x81));
-                allocation_reference(&payload, &mut at)?
-            }
-            (ConsolidatedFamily::B, 0x37 | 0x38 | 0x3b) => {
-                let payload = carrier.payload_bytes(data, sources)?;
-                if !matches!(payload.first(), Some(0x81..=0x88)) {
-                    return None;
+                let wrapper = parse_surface_wrapper(carrier.class(), &payload)?;
+                if let SurfaceWrapper::UnverifiedFirstRef { class, .. } = wrapper {
+                    if let Some(refusal) = refusal.as_deref_mut() {
+                        refusal.push_surface_wrapper_assumed(carrier.byte_offset(), class);
+                    }
                 }
-                let mut at = 1;
-                allocation_reference(&payload, &mut at)?
+                wrapper.first_ref()
             }
             _ => return Some((carrier_index, carrier, depth)),
         };
@@ -941,6 +1303,7 @@ impl<'a> CarrierResolver<'a> {
                 index,
                 record,
                 depth,
+                None,
             )?;
             match (record.family(), record.class()) {
                 (ConsolidatedFamily::B, 0x2d) => return Some(record),
@@ -976,6 +1339,7 @@ impl<'a> CarrierResolver<'a> {
             start_index,
             carrier,
             depth,
+            Some(refusal),
         ) else {
             return Ok(None);
         };
@@ -1046,6 +1410,7 @@ impl<'a> CarrierResolver<'a> {
             start_index,
             carrier,
             depth,
+            Some(refusal),
         ) else {
             return Ok(None);
         };
@@ -1222,6 +1587,7 @@ impl<'a> CarrierResolver<'a> {
                             index,
                             base_record,
                             0,
+                            None,
                         )
                     })
                     .is_some_and(|(_, record, _)| {
@@ -1289,8 +1655,15 @@ impl<'a> CarrierResolver<'a> {
         let index = self
             .journal
             .index(base.source_index(), base.source_range().start)?;
-        let (_, base, _) =
-            unwrap_surface_alias_record(self.data, self.sources, self.journal, index, base, 0)?;
+        let (_, base, _) = unwrap_surface_alias_record(
+            self.data,
+            self.sources,
+            self.journal,
+            index,
+            base,
+            0,
+            None,
+        )?;
         let (ball, _) = RollingBall::read(self.data, self.sources, base)?;
         if ball.variable_radius {
             return None;
@@ -2454,7 +2827,7 @@ fn resolve_b2_plane<'a>(
 ) -> Option<PlaneSurface> {
     let index = journal.index(carrier.source_index(), carrier.source_range().start)?;
     let (index, carrier, depth) =
-        unwrap_surface_alias_record(data, sources, journal, index, carrier, depth)?;
+        unwrap_surface_alias_record(data, sources, journal, index, carrier, depth, None)?;
     let plane = |record| resolve_b2_plane(data, sources, journal, record, depth + 1);
     match (carrier.family(), carrier.class()) {
         (ConsolidatedFamily::B, 0x27 | 0x39) => {

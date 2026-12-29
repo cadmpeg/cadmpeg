@@ -50,6 +50,23 @@ struct Plan {
     replaced_pcurve: Option<PcurveId>,
 }
 
+fn already_exact(coedge: &Coedge, annotations: &cadmpeg_ir::Annotations) -> bool {
+    !coedge.pcurves.is_empty()
+        && annotations
+            .exactness()
+            .get(coedge.id.as_str())
+            .is_some_and(|note| note.fields().get("pcurves").copied() == Some(Exactness::ByteExact))
+        && coedge.pcurves.iter().all(|usage| {
+            annotations
+                .exactness()
+                .get(usage.pcurve.as_str())
+                .is_some_and(|note| {
+                    note.entity() == Exactness::ByteExact
+                        && note.fields().get("geometry").copied() == Some(Exactness::ByteExact)
+                })
+        })
+}
+
 fn replaceable(coedge: &Coedge, annotations: &cadmpeg_ir::Annotations) -> bool {
     coedge.pcurves.len() <= 1
         && (coedge.pcurves.is_empty()
@@ -419,12 +436,15 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     continue;
                 };
                 if carrier.family() != ConsolidatedFamily::B
-                    || !matches!(carrier.class(), 0x28..=0x2b)
+                    || !matches!(carrier.class(), 0x27..=0x2b)
                 {
                     continue;
                 }
-                let is_sphere = carrier.class() == 0x2a;
-                if !is_sphere && !replaceable(coedge, annotations.annotations()) {
+                if already_exact(coedge, annotations.annotations()) {
+                    continue;
+                }
+                if carrier.class() == 0x27 {
+                    result.unresolved_source_uses += 1;
                     continue;
                 }
                 let one = std::slice::from_ref(carrier);

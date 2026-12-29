@@ -150,6 +150,15 @@ fn counted_wrappers_bind_a_guide_jet_as_a_ruled_surface() {
         let wrapper = b2_frame(class, 0x05, &payload);
         let bound = bind_face(&face_stream(&[guide.clone(), wrapper], &[0x05]), 3);
         assert_eq!(bound.count, 1);
+        assert!(
+            bound
+                .notes
+                .iter()
+                .any(|note| note.code
+                    == crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind()),
+            "unverified wrapper class 0x{class:02x} must report GeometrySurfaceWrapperAssumed: {:?}",
+            bound.notes
+        );
         for (u, v, expected) in [
             (0.0, -1.0, Point3::new(0.0, 0.0, 0.0)),
             (0.0, 1.0, Point3::new(0.5, 0.0, 0.0)),

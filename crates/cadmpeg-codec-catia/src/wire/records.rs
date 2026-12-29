@@ -680,7 +680,7 @@ impl ConsolidatedRecord {
         self.source_index
     }
     pub(crate) fn is_body_group(&self) -> bool {
-        self.family == ConsolidatedFamily::B
+        matches!(self.family, ConsolidatedFamily::A | ConsolidatedFamily::B)
             && self.class == 0x5b
             && self.flag == ConsolidatedFrameFlag::Flag13
     }

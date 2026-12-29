@@ -85,7 +85,6 @@ pub(super) fn wide_roster(bytes: &[u8], flags: u8) -> Option<(Vec<usize>, &[u8])
 
 pub(super) fn sheet_references(
     bytes: &[u8],
-    _family: Family,
     flags: u8,
 ) -> Option<(Vec<crate::wire::bytes::AllocationReference>, &[u8])> {
     let (count, mut at) = crate::wire::bytes::leading_count(bytes)?;

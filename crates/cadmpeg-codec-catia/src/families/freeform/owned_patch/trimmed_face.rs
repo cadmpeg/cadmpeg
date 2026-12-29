@@ -29,7 +29,6 @@ use crate::families::b2::records::{
     owned_edge_nodes,
 };
 use crate::families::b5::graph::surface_copy::CopyTail;
-use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
 use crate::families::chart_curve::LineRecord;
 use crate::families::offset_record::OffsetRecord;
 use crate::families::spline_record::{space_spline, ChartSpline};
@@ -47,13 +46,13 @@ use crate::wire::records::{
 use super::super::rolling_ball_patch::{
     fit_edge_with_error, fit_lifted_edge, fit_profile, PROFILE_FIT_TOLERANCE_MM,
 };
+use super::super::standard_carriers::{parse_surface_wrapper, SurfaceWrapper};
 use super::super::{consolidated_jet_pcurve, ConsolidatedCarrierChart};
 use super::curve_gauge::CurveGauge;
 use super::extrusion::{self, Extrusion};
-use super::ruled::{self, Ruled};
+use super::ruled::Ruled;
 use super::sheet_carrier::{
-    analytic_bridge, carrier_bridge, offset_cache, Carrier, RevolvedArc, SpatialPlane,
-    SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE,
+    offset_cache, Carrier, RevolvedArc, SpatialPlane, SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE,
 };
 use super::stations;
 use super::trim_curves;
@@ -189,17 +188,128 @@ where
         let bytes = payload(self.bytes, record)?;
         match (record.family(), record.class()) {
             (Family::A, 0x34) => self.tensor(ir, record, carriers),
-            (Family::B, 0x2e) => {
-                let mut at = 0;
-                let reference = allocation_reference(bytes, &mut at)?;
-                if at != bytes.len() {
-                    return None;
+            (Family::B, 0x2e | 0x37 | 0x38 | 0x3b) => {
+                match parse_surface_wrapper(record.class(), bytes)? {
+                    SurfaceWrapper::Alias(reference) => {
+                        let target = (self.resolve)(support, reference)?;
+                        self.carrier_inner(ir, target, carriers, refusal, visiting)
+                    }
+                    SurfaceWrapper::ExtendedRolling(_) => {
+                        self.extended_rolling_carrier(support, bytes, refusal)
+                    }
+                    SurfaceWrapper::MappedRolling(_) => self
+                        .mapped_rolling_carrier(support, bytes, refusal)
+                        .or_else(|| {
+                            let carrier =
+                                self.referenced_rolling_carrier(support, bytes, refusal)?;
+                            refusal.push_referenced_rolling_construction(record.byte_offset());
+                            Some(carrier)
+                        })
+                        .or_else(|| self.mapped_sphere_carrier(support, bytes)),
+                    SurfaceWrapper::RollingBridge { target, radius } => {
+                        let carrier = self.records.get((self.resolve)(support, target)?)?;
+                        if carrier.family() != Family::A || carrier.class() != 0x32 {
+                            return None;
+                        }
+                        if let Some(definition) = (self.physical)(carrier.byte_offset())
+                            .and_then(|position| carriers.get(&position))
+                            .and_then(|&index| rolling_ball(ir, index, radius))
+                        {
+                            return Some(Carrier::RollingBall(definition, radius));
+                        }
+                        let mut build = |jet: crate::families::a5a8::records::A5FreeformCurve| {
+                            if jet.tail_flag_inferred {
+                                refusal.push_rolling_tail_flag_inferred(jet.pos);
+                            }
+                            let v_end = jet.chart_v_end;
+                            Carrier::rolling_ball_at_radius(jet, radius, v_end)
+                        };
+                        a5_owned_rolling_curves(self.bytes, std::slice::from_ref(carrier))
+                            .next()
+                            .and_then(&mut build)
+                            .or_else(|| {
+                                a5_owned_rolling_curve(
+                                    self.bytes,
+                                    carrier,
+                                    A5RollingCurveMode::ConstructionRadius(radius),
+                                )
+                                .and_then(&mut build)
+                            })
+                    }
+                    SurfaceWrapper::AnalyticBridge {
+                        target,
+                        class,
+                        radius,
+                    } => {
+                        let carrier = self.records.get((self.resolve)(support, target)?)?;
+                        if carrier.family() != Family::B || carrier.class() != class {
+                            return None;
+                        }
+                        self.stored_analytic(carrier)
+                            .filter(|carrier| match carrier {
+                                Carrier::Torus(torus) => {
+                                    super::near(torus.minor_radius.get(), radius)
+                                }
+                                Carrier::Sphere(sphere) => {
+                                    let expected = sphere.construction_radius.get();
+                                    (expected - radius).abs()
+                                        <= SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE
+                                            * expected.abs().max(radius.abs())
+                                }
+                                Carrier::Cylinder(cylinder) => {
+                                    super::near(cylinder.surface.radius().get(), radius)
+                                }
+                                _ => false,
+                            })
+                    }
+                    SurfaceWrapper::RuledBridge { guide, profile } => {
+                        let guide = self.records.get((self.resolve)(support, guide)?)?;
+                        let profile = self.records.get((self.resolve)(support, profile)?)?;
+                        if !matches!(
+                            (profile.family(), profile.class()),
+                            (Family::A | Family::B, 0x20) | (Family::B, 0x18)
+                        ) {
+                            return None;
+                        }
+                        let (guide, limits) = a39_guide_and_limits(self.bytes, &[], guide)?;
+                        Some(Carrier::Ruled(Ruled::new(&guide, limits.guides)?))
+                    }
+                    SurfaceWrapper::AnalyticClass { target, class } => {
+                        let carrier = (self.resolve)(support, target)?;
+                        self.analytic_result(carrier, class)
+                    }
+                    SurfaceWrapper::ChamferBridge {
+                        target,
+                        surfaces,
+                        curves,
+                        class,
+                    } => {
+                        let carrier = (self.resolve)(support, target)?;
+                        for reference in surfaces {
+                            let target = (self.resolve)(support, reference)?;
+                            let record = &self.records[target];
+                            if !matches!(record.class(), 0x27 | 0x28 | 0x29 | 0x30 | 0x38)
+                                && (record.family(), record.class()) != (Family::B, 0x2e)
+                            {
+                                return None;
+                            }
+                        }
+                        for reference in curves {
+                            let target = (self.resolve)(support, reference)?;
+                            if !matches!(self.records[target].class(), 0x18 | 0x19 | 0x20 | 0x21) {
+                                return None;
+                            }
+                        }
+                        self.analytic_result(carrier, class)
+                    }
+                    SurfaceWrapper::UnverifiedFirstRef { target, class } => {
+                        let target_idx = (self.resolve)(support, target)?;
+                        let carrier =
+                            self.carrier_inner(ir, target_idx, carriers, refusal, visiting)?;
+                        refusal.push_surface_wrapper_assumed(record.byte_offset(), class);
+                        Some(carrier)
+                    }
                 }
-                let target = self.records.get((self.resolve)(support, reference)?)?;
-                if target.family() != Family::A || target.class() != 0x34 {
-                    return None;
-                }
-                self.tensor(ir, target, carriers)
             }
             (Family::B, 0x30) => {
                 let bridge = OffsetRecord::read(0x30, bytes)?;
@@ -279,148 +389,6 @@ where
             }
             (Family::B, 0x3d) => {
                 self.affine_surface_copy(ir, support, bytes, carriers, refusal, visiting)
-            }
-            (Family::B, 0x38) => {
-                if let Some([guide, profile]) = ruled::bridge(bytes) {
-                    let guide = self.records.get((self.resolve)(support, guide)?)?;
-                    let profile = self.records.get((self.resolve)(support, profile)?)?;
-                    if !matches!(
-                        (profile.family(), profile.class()),
-                        (Family::A | Family::B, 0x20) | (Family::B, 0x18)
-                    ) {
-                        return None;
-                    }
-                    let (guide, limits) = a39_guide_and_limits(self.bytes, &[], guide)?;
-                    return Some(Carrier::Ruled(Ruled::new(&guide, limits.guides)?));
-                }
-                let (reference, class) = carrier_bridge(bytes)?;
-                let carrier = (self.resolve)(support, reference)?;
-                self.analytic_result(carrier, class)
-            }
-            (Family::B, 0x3b) => {
-                if bytes.first()? != &0x85 {
-                    return None;
-                }
-                let mut at = 1;
-                let carrier = (self.resolve)(support, allocation_reference(bytes, &mut at)?)?;
-                for _ in 0..2 {
-                    let target = (self.resolve)(support, allocation_reference(bytes, &mut at)?)?;
-                    let record = &self.records[target];
-                    if !matches!(record.class(), 0x27 | 0x28 | 0x29 | 0x30 | 0x38)
-                        && (record.family(), record.class()) != (Family::B, 0x2e)
-                    {
-                        return None;
-                    }
-                }
-                for _ in 0..2 {
-                    let target = (self.resolve)(support, allocation_reference(bytes, &mut at)?)?;
-                    if !matches!(self.records[target].class(), 0x18 | 0x19 | 0x20 | 0x21) {
-                        return None;
-                    }
-                }
-                let tail_bytes = bytes.get(at..)?;
-                if tail_bytes.len() == 29 {
-                    let mut tail = View::over_retained(tail_bytes);
-                    let class = match tail.u16_le()? {
-                        1 => 0x29,
-                        2 => 0x27,
-                        _ => return None,
-                    };
-                    if !matches!(tail.u16_le()?, 0 | 1)
-                        || tail.u8()? != 1
-                        || !matches!(tail.i16_le()?, -1 | 1)
-                        || !matches!(tail.i16_le()?, -1 | 1)
-                        || tail.u32_le()? != 4
-                    {
-                        return None;
-                    }
-                    let _a = FiniteReal::new(tail.f64_le()?)?;
-                    let _b = FiniteReal::new(tail.f64_le()?)?;
-                    if !tail.is_empty() {
-                        return None;
-                    }
-                    return self.analytic_result(carrier, class);
-                }
-                let mut tail = View::over_retained(tail_bytes);
-                let controls = tail.take(6)?.try_into().ok()?;
-                let scalars = [
-                    FiniteReal::new(tail.f64_le()?)?,
-                    FiniteReal::new(tail.f64_le()?)?,
-                ];
-                if !tail.is_empty() {
-                    return None;
-                }
-                let class = match ChamferParameters::decode(controls, scalars)?.result_kind {
-                    ChamferResultKind::Cone => 0x29,
-                    ChamferResultKind::Plane => 0x27,
-                    ChamferResultKind::Ruled => return None,
-                };
-                self.analytic_result(carrier, class)
-            }
-            (Family::B, 0x37) => {
-                if bytes.first() == Some(&0x87) {
-                    return self.extended_rolling_carrier(support, bytes, refusal);
-                }
-                if bytes.first() == Some(&0x88) {
-                    return self
-                        .mapped_rolling_carrier(support, bytes, refusal)
-                        .or_else(|| {
-                            let carrier =
-                                self.referenced_rolling_carrier(support, bytes, refusal)?;
-                            refusal.push_referenced_rolling_construction(record.byte_offset());
-                            Some(carrier)
-                        })
-                        .or_else(|| self.mapped_sphere_carrier(support, bytes));
-                }
-                if let Some((reference, radius)) = bridge_radius(bytes, true) {
-                    let carrier = self.records.get((self.resolve)(support, reference)?)?;
-                    if carrier.family() != Family::A || carrier.class() != 0x32 {
-                        return None;
-                    }
-                    if let Some(definition) = (self.physical)(carrier.byte_offset())
-                        .and_then(|position| carriers.get(&position))
-                        .and_then(|&index| rolling_ball(ir, index, radius))
-                    {
-                        return Some(Carrier::RollingBall(definition, radius));
-                    }
-                    let mut build = |jet: crate::families::a5a8::records::A5FreeformCurve| {
-                        if jet.tail_flag_inferred {
-                            refusal.push_rolling_tail_flag_inferred(jet.pos);
-                        }
-                        let v_end = jet.chart_v_end;
-                        Carrier::rolling_ball_at_radius(jet, radius, v_end)
-                    };
-                    return a5_owned_rolling_curves(self.bytes, std::slice::from_ref(carrier))
-                        .next()
-                        .and_then(&mut build)
-                        .or_else(|| {
-                            a5_owned_rolling_curve(
-                                self.bytes,
-                                carrier,
-                                A5RollingCurveMode::ConstructionRadius(radius),
-                            )
-                            .and_then(&mut build)
-                        });
-                }
-                let (reference, class, radius) = analytic_bridge(bytes)?;
-                let carrier = self.records.get((self.resolve)(support, reference)?)?;
-                if carrier.family() != Family::B || carrier.class() != class {
-                    return None;
-                }
-                self.stored_analytic(carrier)
-                    .filter(|carrier| match carrier {
-                        Carrier::Torus(torus) => super::near(torus.minor_radius.get(), radius),
-                        Carrier::Sphere(sphere) => {
-                            let expected = sphere.construction_radius.get();
-                            (expected - radius).abs()
-                                <= SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE
-                                    * expected.abs().max(radius.abs())
-                        }
-                        Carrier::Cylinder(cylinder) => {
-                            super::near(cylinder.surface.radius().get(), radius)
-                        }
-                        _ => false,
-                    })
             }
             _ => None,
         }
@@ -2303,7 +2271,7 @@ impl LineTrim {
             alternative: Some(ends(-sign)),
             axial: true,
             limits_from_carrier: false,
-            sign_assumed: positive_fits && negative_fits && first != -last,
+            sign_assumed: (positive_fits == negative_fits) && first != -last,
         }
     }
 }

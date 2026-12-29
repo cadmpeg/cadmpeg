@@ -42,9 +42,9 @@ use crate::wire::records::{
 };
 
 use super::interval_parameter;
+use super::standard_carriers::{bridge_radius, near, CHART_TOLERANCE};
 use roster::{Member, RecordKey};
 
-const CHART_TOLERANCE: f64 = 1.0e-9;
 const GAP_MM: f64 = 0.001;
 // resource-cap: MAX_FIT_CANDIDATES_FLOOR = 4
 const MAX_FIT_CANDIDATES_FLOOR: usize = 512;
@@ -155,63 +155,6 @@ fn resolve(
         && frame.class() == class
         && records_are_contiguous(records.get(index.min(target)..=index.max(target))?))
     .then_some(target)
-}
-
-fn bridge_radius(bytes: &[u8], sheet: bool) -> Option<(AllocationReference, f64)> {
-    if bytes.first()? != &0x85 {
-        return None;
-    }
-    let mut at = 1;
-    let carrier = allocation_reference(bytes, &mut at)?;
-    for _ in 0..4 {
-        allocation_reference(bytes, &mut at)?;
-    }
-    let mut tail = View::over_retained(bytes.get(at..)?);
-    if tail.remaining() == 28 {
-        if tail.u16_le()? != 4 || tail.u16_le()? != 1 {
-            return None;
-        }
-        let radius = tail.f64_le()?;
-        let s1 = tail.i16_le()?;
-        let s2 = tail.i16_le()?;
-        let zero = tail.take(8)?;
-        let order = tail.u16_le()?;
-        let closure = tail.u16_le()?;
-        if !matches!(s1, -1 | 1)
-            || !matches!(s2, -1 | 1)
-            || zero != [0; 8]
-            || !matches!(order, 0 | 1)
-            || closure != 1
-            || !tail.is_empty()
-            || !radius.is_finite()
-            || radius <= 0.0
-        {
-            return None;
-        }
-        return Some((carrier, radius));
-    }
-    if bytes.get(at)? != &0x11 {
-        return None;
-    }
-    at += 1;
-    let (radius, controls, terminal) =
-        crate::families::b2::records::read_count5_owner_chart_tail(bytes, &mut at)?;
-    let standard_controls = controls.into_iter().all(|b| {
-        crate::families::b2::records::CatiaOwnerChartMiddleControl::from_byte(b).is_some()
-    });
-    let standard_terminal =
-        crate::families::b2::records::CatiaOwnerChartTerminalControl::from_byte(terminal[0])
-            .is_some()
-            && terminal[1] == 0x05;
-    let sheet_controls = sheet && matches!(controls, [0x01, 0x03 | 0x05]);
-    let sheet_terminal = sheet && controls == [0x01, 0x03] && terminal == [0x01, 0x09];
-    if at != bytes.len()
-        || !(standard_controls || sheet_controls)
-        || !(standard_terminal || sheet_terminal)
-    {
-        return None;
-    }
-    Some((carrier, radius.get()))
 }
 
 fn boundary(
@@ -338,10 +281,6 @@ fn boundary(
         u: [u_min, u_max],
         radius,
     })
-}
-
-fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() <= CHART_TOLERANCE
 }
 
 #[derive(Clone, Copy)]

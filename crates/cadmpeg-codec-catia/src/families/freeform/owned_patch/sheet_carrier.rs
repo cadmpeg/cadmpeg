@@ -527,30 +527,6 @@ impl SpatialPlane {
     }
 }
 
-pub(super) fn carrier_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8)> {
-    if bytes.first() != Some(&0x81) {
-        return None;
-    }
-    let mut at = 1;
-    let carrier = allocation_reference(bytes, &mut at)?;
-    let mut view = View::over_retained(bytes.get(at..)?);
-    let control = view.take(3)?;
-    if matches!(control, [0x05, 0x01 | 0x05, 0x09]) && view.is_empty() {
-        return Some((carrier, 0x29));
-    }
-    if !matches!(control, [0x05, 0x01 | 0x05, 0x05]) || !near(view.f64_le()?, 1.0) {
-        return None;
-    }
-    IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-    let u = view.f64_le()?;
-    let v = view.f64_le()?;
-    if !(u.is_finite() && near(v, 1.0) || near(u.hypot(v), 1.0)) {
-        return None;
-    }
-    IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-    view.is_empty().then_some((carrier, 0x27))
-}
-
 pub(super) struct RevolutionChart {
     pub(super) origin: Point3,
     pub(super) axis: UnitVector3,
@@ -725,70 +701,6 @@ impl RevolvedArc {
         let is_sphere = matches!(arc.surface, SolvedSurfaceGeometry::Sphere(_));
         (!(is_sphere && past_pole)).then_some(arc)
     }
-}
-
-pub(super) fn analytic_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8, f64)> {
-    if bytes.first()? != &0x85 {
-        return None;
-    }
-    let mut at = 1;
-    let carrier = allocation_reference(bytes, &mut at)?;
-    for _ in 0..4 {
-        allocation_reference(bytes, &mut at)?;
-    }
-    let tail = bytes.get(at..)?;
-    if tail.len() == 28 {
-        let mut view = View::over_retained(tail);
-        let class = match view.u16_le()? {
-            1 => 0x28,
-            2 => 0x2b,
-            3 => 0x2a,
-            _ => return None,
-        };
-        if view.u16_le()? != 1 {
-            return None;
-        }
-        let radius = PositiveLength::new(view.f64_le()?)?;
-        let s1 = view.i16_le()?;
-        let s2 = view.i16_le()?;
-        let zero = view.take(8)?;
-        let order = view.u16_le()?;
-        let closure = view.u16_le()?;
-        if !matches!(s1, -1 | 1)
-            || !matches!(s2, -1 | 1)
-            || zero != [0; 8]
-            || !matches!(order, 0 | 1)
-            || !(closure == 1 || (class == 0x2a && closure == 4))
-            || !view.is_empty()
-        {
-            return None;
-        }
-        return Some((carrier, class, radius.get()));
-    }
-    let mut view = View::over_retained(tail);
-    let class = match view.u8()? {
-        0x05 => 0x28,
-        0x09 => 0x2b,
-        0x0d => 0x2a,
-        _ => return None,
-    };
-    if view.u8()? != 0x05 {
-        return None;
-    }
-    let radius = PositiveLength::new(view.f64_le()?)?;
-    if !matches!(
-        (class, view.take(2)?),
-        (0x28, [0x01, 0x03 | 0x05]) | (_, [0x03 | 0x05, 0x03 | 0x05])
-    ) || view.take(8)? != [0; 8]
-        || !matches!(
-            (class, view.take(2)?),
-            (0x2a, [0x05, 0x81 | 0x09] | [0x01, 0x11 | 0x81]) | (0x28 | 0x2b, [0x01 | 0x05, 0x05])
-        )
-        || view.remaining() != 0
-    {
-        return None;
-    }
-    Some((carrier, class, radius.get()))
 }
 
 #[cfg(test)]

@@ -767,6 +767,14 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_surface_wrapper_assumed(&mut self, source_offset: usize, class: u8) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.note(format!(
+                "The class-{class:02x} surface wrapper at byte {source_offset} does not match a documented grammar; its first reference was followed."
+            )),
+        );
+    }
+
     pub(crate) fn push_planar_circle_vertex_refined(
         &mut self,
         vertices: usize,

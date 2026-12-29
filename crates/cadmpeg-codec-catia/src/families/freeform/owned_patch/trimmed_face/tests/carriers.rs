@@ -581,3 +581,115 @@ fn compact_class_18_directrix_without_wrapper_range_uses_stored_limits() {
         "{end:?}, not {expected_end:?}"
     );
 }
+
+#[test]
+fn unverified_surface_wrapper_follows_first_ref_and_reports_assumed() {
+    for (class, payload) in [
+        (0x37, vec![0x81, 0x03]),
+        (0x38, vec![0x82, 0x03, 0x03, 0x05]),
+        (0x3b, vec![0x82, 0x03, 0x03, 0x05]),
+    ] {
+        let mut bytes = Vec::new();
+        frame(&mut bytes, class, &payload);
+        frame(&mut bytes, 0x28, &cylinder_payload());
+        let (has_carrier, codes) =
+            with_carrier(&bytes, 0, &BTreeMap::new(), |carrier, refusal, _| {
+                (
+                    carrier.is_some(),
+                    refusal
+                        .take_notes()
+                        .into_iter()
+                        .map(|note| note.code)
+                        .collect::<Vec<_>>(),
+                )
+            });
+        assert!(
+            has_carrier,
+            "wrapper class 0x{class:02x} dropped its target"
+        );
+        assert_eq!(
+            codes,
+            [crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.kind()],
+            "wrapper class 0x{class:02x} must report GeometrySurfaceWrapperAssumed"
+        );
+    }
+}
+
+#[test]
+fn axial_directrix_with_neither_sign_fitting_reports_assumed_sign() {
+    let trim = LineTrim::axial([0.0, 0.0], 0, [10.0, 12.0], [-1.0, 1.0]);
+    assert!(
+        trim.sign_assumed,
+        "LineTrim::axial must set sign_assumed when neither sign fits"
+    );
+}
+
+#[test]
+fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
+    for count_prefix in [vec![0x08, 0x05], vec![0x18, 0x05, 0x00]] {
+        let mut bytes = Vec::new();
+        // Record 0: class 0x30 offset bridge whose result (record 1) is a class 0x2c extrusion.
+        let mut offset = vec![0x03, 0x05];
+        offset.extend(numbers(&[0.5]));
+        offset.extend(8_u16.to_le_bytes());
+        offset.extend(numbers(&[1.0, 3.0, 0.0, 2.0]));
+        frame(&mut bytes, 0x30, &offset);
+        // Record 1: class 0x2c extrusion referencing wrapper record 2.
+        let mut extrusion = vec![0x03];
+        extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
+        extrusion.extend([0x05, 0x05]);
+        frame(&mut bytes, 0x2c, &extrusion);
+        // Record 2: class 0x24 wrapper referencing line record 3.
+        frame(&mut bytes, 0x24, &[0x81, 0x03, 0x0f, 0x87]);
+        // Record 3: class 0x18 line directrix.
+        let mut line = vec![0x03, 0x02, 0x00];
+        line.extend(numbers(&[1.0, 1.0, 3.0]));
+        frame(&mut bytes, 0x18, &line);
+        // Record 4: class 0x28 cylinder support.
+        frame(&mut bytes, 0x28, &cylinder_payload());
+        // Record 5: class 0x62 ring owner with 5 refs using 0x08 or 0x18 count form.
+        let mut ring = count_prefix.clone();
+        ring.extend([0x03; 5]);
+        ring.extend([0x82, 0x41, 0x00, 0x0d]);
+        ring.extend(numbers(&[0.5, -1.0, 3.5, 3.0]));
+        ring.push(0x01);
+        for axis in [-10.0_f32, 10.0, -10.0, 10.0, -10.0, 10.0] {
+            ring.extend(axis.to_le_bytes());
+        }
+        frame(&mut bytes, 0x62, &ring);
+
+        let records = consolidated_records(&bytes);
+        let source = Source {
+            bytes: &bytes,
+            records: &records,
+            resolve: |index: usize, reference: AllocationReference| {
+                let value = usize::try_from(reference.value).ok()?;
+                match reference.encoding {
+                    AllocationReferenceEncoding::OwnedChild => {
+                        index.checked_add(1)?.checked_add(value)
+                    }
+                    AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
+                    _ => None,
+                }
+            },
+            physical: Some,
+            tensors: &BTreeMap::new(),
+            referenced_tensors: RefCell::default(),
+            rolling: RollingSupports::default(),
+        };
+        let ir = CadIr::empty();
+        let mut refusal = LaneRefusals::new();
+        let carrier = source.extrusion_ring_carrier(
+            &ir,
+            0,
+            5,
+            [[1.0, 3.0], [0.0, 2.0]],
+            &BTreeMap::new(),
+            &mut refusal,
+        );
+        assert!(
+            matches!(carrier, Some(Carrier::Extrusion(_))),
+            "count prefix {count_prefix:x?} was not accepted by extrusion_ring_carrier"
+        );
+    }
+}
