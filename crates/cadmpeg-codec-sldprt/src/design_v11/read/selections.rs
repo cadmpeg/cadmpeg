@@ -1193,9 +1193,9 @@ mod tests {
     fn walked_face_candidate_skips_document_node_sharing_source_id() {
         let mut node = crate::test_support::records::history_feature(
             "node-5",
-            "Origin",
-            "OriginProfileFeature",
-            Some("moOriginProfileFeature_c"),
+            "Comments",
+            "CommentsFolder",
+            Some("moCommentsFolder_c"),
         );
         node.source_id = Some(crate::records::FeatureSource::try_from("5").unwrap());
         let mut feature = crate::test_support::records::history_feature(
