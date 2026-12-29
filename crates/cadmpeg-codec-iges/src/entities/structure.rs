@@ -3300,7 +3300,9 @@ pub(super) fn project(
         .map(|(&instance, &solid)| (instance, [solid]));
     let cyclic_instances: BTreeSet<u32> = keyed_cycles(instanced).unordered().collect();
     for (sequence, target) in &solid_instances {
-        let entry = entries[sequence];
+        let Some(entry) = entries.get(*sequence).copied() else {
+            continue;
+        };
         let target_valid = entries.get(*target).is_some_and(|target_entry| {
             solid_instance_target_type(entry.form, target_entry.entity_type)
         });
@@ -3373,7 +3375,9 @@ pub(super) fn project(
     });
     let cyclic_assemblies: BTreeSet<u32> = keyed_cycles(assembled).unordered().collect();
     for (sequence, assembly) in &assemblies {
-        let entry = entries[sequence];
+        let Some(entry) = entries.get(*sequence).copied() else {
+            continue;
+        };
         let has_brep = assembly.items.iter().any(|(item, _)| {
             entries
                 .get(*item)

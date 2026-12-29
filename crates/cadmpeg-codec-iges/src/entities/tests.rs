@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::directory_target;
-use std::collections::BTreeMap;
 
 #[test]
 fn affine_parameter_map_retains_finite_ratio_of_overflowing_span() {

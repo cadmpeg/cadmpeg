@@ -362,14 +362,9 @@ pub(super) fn project(
                 .iter()
                 .map(|member_seq| member(*sequence, *member_seq, definition.depth, kind))
                 .collect::<Vec<_>>();
-            settle_definition(
-                losses,
-                decoded,
-                entries[sequence],
-                definition,
-                &members,
-                kind,
-            );
+            if let Some(entry) = entries.get(*sequence).copied() {
+                settle_definition(losses, decoded, entry, definition, &members, kind);
+            }
         }
     }
     let (projected_instances, root_occurrences) = if ctx.container_only() {
@@ -379,7 +374,9 @@ pub(super) fn project(
     };
     for kind in Subfigure::ALL {
         for (sequence, instance) in instances.iter().filter(|(_, row)| row.kind == kind) {
-            let entry = entries[sequence];
+            let Some(entry) = entries.get(*sequence).copied() else {
+                continue;
+            };
             let connected = definitions
                 .get(&instance.definition)
                 .is_some_and(|definition| {
@@ -657,7 +654,10 @@ fn project_neutral_subfigures(
             crate::ids::product_definition(&crate::ids::Stem::directory(instance.definition)),
             Some(instance_transforms[&inst_seq]),
         );
-        if !entries[&inst_seq].status.is_visible() {
+        if entries
+            .get(inst_seq)
+            .is_some_and(|entry| !entry.status.is_visible())
+        {
             occurrence.visible = Some(false);
         }
         occurrence.native_ref = Some(entity_record(inst_seq));

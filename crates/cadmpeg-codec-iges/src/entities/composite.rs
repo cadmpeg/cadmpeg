@@ -1474,9 +1474,9 @@ pub(super) fn project(
         return Ok(outcome);
     }
     let WireProjectionOutcome {
-        ref mut decoded,
-        ref mut losses,
-        ref mut wire_edges,
+        mut decoded,
+        mut losses,
+        mut wire_edges,
         ..
     } = outcome;
     let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
@@ -1944,7 +1944,12 @@ pub(super) fn project(
         decoded.insert(entry.sequence);
     }
 
-    Ok(outcome)
+    Ok(WireProjectionOutcome {
+        decoded,
+        losses,
+        wire_edges,
+        ..Default::default()
+    })
 }
 
 #[cfg(test)]
