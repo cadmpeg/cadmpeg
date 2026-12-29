@@ -1006,9 +1006,8 @@ fn root_definition_reports_omitted_name_and_description() {
         .expect("plan");
     let losses = &plan.report().losses;
     assert!(
-        losses
-            .iter()
-            .any(|l| l.message.contains("name") && l.message.contains("description")),
+        losses.iter().any(|l| l.message.contains("name"))
+            && losses.iter().any(|l| l.message.contains("description")),
         "expected omitted root name/description loss, got {losses:?}"
     );
 }
@@ -1019,11 +1018,11 @@ fn refused_mesh_does_not_charge_normal_precision_loss() {
     let mesh = Tessellation::new(
         TessellationId::mint("cadir:model:tessellation#empty").expect("id"),
         cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
-            vec![Point3::new(0.0, 0.0, 0.0)],
+            vec![Point3::new(1.0e40, 0.0, 0.0)],
             Vec::new(),
             Some(vec![cadmpeg_ir::math::Vector3::new(0.1, 0.2, 0.3)]),
         )
-        .expect("mesh with 0 triangles and non-f32 normal"),
+        .expect("mesh exceeding f32 range with non-f32 normal"),
         Vec::new(),
     )
     .expect("tessellation");

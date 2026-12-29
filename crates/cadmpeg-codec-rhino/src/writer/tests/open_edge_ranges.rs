@@ -334,7 +334,7 @@ fn off_curve_loss_text_includes_mm_unit() {
 #[test]
 fn range_losses_does_not_parse_dot_on_prefix_from_edge_id() {
     let mut ir = super::right_triangle_sheet();
-    let written_edge_id = cadmpeg_ir::ids::EdgeId::mint("test:e#a.on-x").expect("id");
+    let written_edge_id = cadmpeg_ir::ids::EdgeId::mint("test:model:edge#a.on-x").expect("id");
     let old_edge_id = ir.geometry.edges[0].id.clone();
     ir.geometry.edges[0].id = written_edge_id.clone();
     for coedge in &mut ir.geometry.coedges {
@@ -354,7 +354,7 @@ fn range_losses_does_not_parse_dot_on_prefix_from_edge_id() {
     let scope = make_scope();
     let written_piece = make_scope();
     let mut ranges = cadmpeg_lower::edge_ranges::EdgeRangePlan::default();
-    let dropped_edge = cadmpeg_ir::ids::EdgeId::mint("test:e#a").expect("id");
+    let dropped_edge = cadmpeg_ir::ids::EdgeId::mint("test:model:edge#a").expect("id");
     let vertex = ir.geometry.vertices[0].id.clone();
     ranges
         .off_curve

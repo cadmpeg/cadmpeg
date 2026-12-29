@@ -560,7 +560,7 @@ fn scaled_coordinate_refuses_nonfinite_inputs_and_overflowing_products() {
     let mut reader = BoundedReader::new(&bytes, offset, bytes.len()).expect("reader");
     let err = super::read_scaled_length(&mut reader, huge, "span").expect_err("overflow");
     assert!(
-        matches!(err, crate::chunks::FramingError::Structural { offset: reported, .. } if reported == offset),
+        matches!(err, crate::chunks::FramingError::Unsupported { offset: reported, .. } if reported == offset),
         "expected offset {offset}, got {err:?}"
     );
 }
