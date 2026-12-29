@@ -257,6 +257,7 @@ pub(crate) struct CompactSteps {
     pub(crate) changes: Vec<CompactChange>,
     pub(crate) unnamed: bool,
     pub(crate) stops_at: Option<usize>,
+    pub(crate) stops_chain: bool,
 }
 
 #[cfg(test)]
@@ -277,6 +278,7 @@ impl CompactSteps {
             changes,
             unnamed: self.unnamed,
             stops_at: self.stops_at,
+            stops_chain: self.stops_chain,
         }
     }
 }
@@ -293,6 +295,7 @@ pub(crate) struct Steps {
     pub(crate) changes: Vec<Change>,
     pub(crate) unnamed: bool,
     pub(crate) stops_at: Option<usize>,
+    pub(crate) stops_chain: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -561,7 +564,7 @@ impl Sink for Stepper<'_, '_> {
     fn done(&self) -> bool {
         if let Some((reach, items)) = self.reach {
             use std::sync::atomic::Ordering::Relaxed;
-            if self.stopped() {
+            if matches!(self.stop, Stopping::Stopped) {
                 if let Some(last) = self.changes.len().checked_sub(1) {
                     reach.fetch_min(items[last], Relaxed);
                 }
@@ -756,6 +759,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
     pub(crate) fn finish_compact(mut self) -> CompactSteps {
         self.settled = true;
         self.advance();
+        let stops_chain = matches!(self.stop, Stopping::Stopped);
         let stops_at = if self.stopped() {
             self.changes.len().checked_sub(1)
         } else {
@@ -763,6 +767,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
         };
         CompactSteps {
             stops_at,
+            stops_chain,
             unnamed: self
                 .targets
                 .get(1)

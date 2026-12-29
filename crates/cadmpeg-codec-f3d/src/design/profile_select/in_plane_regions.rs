@@ -266,6 +266,7 @@ impl<'a> InPlaneSketch<'a> {
             None,
             &mut notes,
         )?;
+        resolution.profile_work.note_skips_of(&work);
         let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) =
             &planar.profile
         else {

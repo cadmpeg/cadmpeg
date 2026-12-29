@@ -172,6 +172,7 @@ pub(crate) struct StoredWalkSteps {
     pub(crate) unnamed: bool,
     pub(crate) changes: Vec<StoredChange>,
     pub(crate) stops_at: Option<usize>,
+    pub(crate) stops_chain: bool,
 }
 
 impl StoredWalkSteps {
@@ -193,6 +194,7 @@ impl StoredWalkSteps {
             unnamed: steps.unnamed,
             changes,
             stops_at: steps.stops_at,
+            stops_chain: steps.stops_chain,
         }
     }
 
@@ -217,6 +219,7 @@ impl StoredWalkSteps {
             unnamed: walk.steps.unnamed,
             changes,
             stops_at: walk.steps.stops_at,
+            stops_chain: walk.steps.stops_chain,
         }
     }
 
@@ -248,6 +251,7 @@ impl StoredWalkSteps {
                 changes,
                 unnamed: self.unnamed,
                 stops_at: self.stops_at,
+                stops_chain: self.stops_chain,
             },
         }
     }

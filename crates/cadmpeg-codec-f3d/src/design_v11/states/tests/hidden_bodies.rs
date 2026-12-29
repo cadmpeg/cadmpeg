@@ -930,6 +930,9 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
     let serial = run(1);
     assert!(serial[0].is_ok());
     assert!(serial[1].is_err());
+    // An unreadable head on history 1 is a history-local failure, not a
+    // scope-wide carry stop, so unrelated histories 2..12 are still read.
+    assert!(serial[2..].iter().all(Result::is_ok));
     for workers in [2, 4, 8] {
         assert_eq!(run(workers), serial);
     }

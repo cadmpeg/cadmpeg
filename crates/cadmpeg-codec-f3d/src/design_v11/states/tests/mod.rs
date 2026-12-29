@@ -568,7 +568,7 @@ fn walks(
                 steps: stepper.finish(),
             }
         });
-        reach.walked(&walk, &items, head, wants, at);
+        reach.walked(&walk, &items);
         out.push(walk);
     }
     out

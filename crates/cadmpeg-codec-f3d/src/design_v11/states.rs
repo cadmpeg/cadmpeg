@@ -4999,12 +4999,11 @@ impl<'r> Reader<'r, '_> {
 
         let recompute_stop = |outcome: &Result<StoredWalkSteps, String>,
                               live_items: &[usize],
-                              index: usize|
+                              _index: usize|
          -> Option<usize> {
-            let head = heads[index].map(RankedWant::empty);
             match outcome {
-                Ok(steps) => steps.stops_at.map(|change| live_items[change]),
-                Err(_) => wants.iter().position(|wants| wants[index] != head),
+                Ok(steps) if steps.stops_chain => steps.stops_at.map(|change| live_items[change]),
+                _ => None,
             }
         };
 
@@ -5076,7 +5075,7 @@ impl<'r> Reader<'r, '_> {
                     ))
                 });
                 let mut stop = Reach::default();
-                stop.walked_stored(&walk, &items, head, wants, index);
+                stop.walked_stored(&walk, &items);
                 Ok(WalkAttempt {
                     walk,
                     items,
@@ -5766,10 +5765,14 @@ fn entry_native_ref(entry: &Entry<'_>, histories: &[History<'_>]) -> Option<Iden
     }
 }
 
+type CurrentNamesById<'a> = FastMap<&'a str, Vec<(&'a EntityRef, &'a NameEntry)>>;
+
 struct FinishContext<'a> {
     unstepped: &'a BTreeSet<&'a str>,
     named: &'a mut BTreeSet<EntityRef>,
     current: &'a ScopeCurrentView<'a>,
+    current_names: &'a CurrentNamesById<'a>,
+    unheld_names: &'a mut Vec<&'a str>,
     delta_id: &'a EvaluationId,
     global: &'a Topology,
     entry: &'a Entry<'a>,
@@ -5805,6 +5808,17 @@ trait EmitBackend {
     fn insert_owner(step: &mut Self::Step, body: BodyId, owner: ProductDefinitionId);
 
     fn skip_history(&self, at: usize, target: Option<RankedWant>, headed: bool) -> bool;
+
+    fn peek_history(
+        &self,
+        at: usize,
+        stream: &str,
+        name: &str,
+    ) -> Result<(&[BodyId], &[BodyId]), String>;
+
+    fn consumed_owner(&self, at: usize, body: &BodyId) -> Option<&(ProductDefinitionId, Rule)>;
+
+    fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool;
 
     fn advance_history(
         &mut self,
@@ -5932,6 +5946,47 @@ impl EmitBackend for DeferredEmit<'_, '_> {
         self.previous[at].0 == target && !self.unnamed[at] && (!headed || self.walk_ok[at])
     }
 
+    fn peek_history(
+        &self,
+        at: usize,
+        stream: &str,
+        name: &str,
+    ) -> Result<(&[BodyId], &[BodyId]), String> {
+        let walk_id = self.walk_ids[at];
+        let steps = match self.arena.get(walk_id).map(|w| &w.outcome) {
+            Some(Ok(steps)) => steps,
+            Some(Err(reason)) => return Err(format!("the history of {stream}: {reason}")),
+            None => return Err(format!("the history of {stream} is not read")),
+        };
+        let change_idx = self.cursors[at];
+        let next_ref = match steps.changes.get(change_idx) {
+            Some(StoredChange::Stepped { .. }) => TargetRef::Change(ChangeRef {
+                walk: walk_id,
+                change: change_idx,
+            }),
+            Some(StoredChange::Failed(reason)) => {
+                return Err(format!("state {name} of {stream}: {reason}"));
+            }
+            None => return Err(format!("state {name} of {stream} is not read")),
+        };
+        let before_meta = target_meta(self.arena, &self.empty_target, self.previous[at].1);
+        let next_meta = target_meta(self.arena, &self.empty_target, next_ref);
+        Ok((&before_meta.bodies, &next_meta.bodies))
+    }
+
+    fn consumed_owner(&self, at: usize, body: &BodyId) -> Option<&(ProductDefinitionId, Rule)> {
+        self.consumed[at].get(body).copied()
+    }
+
+    fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool {
+        unstepped.contains(id)
+            || self.previous.iter().any(|(_, tref)| {
+                target_meta(self.arena, &self.empty_target, *tref)
+                    .named
+                    .contains(id)
+            })
+    }
+
     fn advance_history(
         &mut self,
         at: usize,
@@ -6032,18 +6087,12 @@ impl EmitBackend for DeferredEmit<'_, '_> {
             })
             .collect::<Vec<_>>();
         if !fin.current.names().is_empty() {
-            let holds = |id: &str| {
-                fin.unstepped.contains(id)
-                    || self.previous.iter().any(|(_, tref)| {
-                        target_meta(self.arena, &self.empty_target, *tref)
-                            .named
-                            .contains(id)
-                    })
-            };
+            let holds = |id: &str| self.holds_name(fin.unstepped, id);
             reader.names_deferred(
                 (self.arena, &step.change_refs, fin.global),
                 (&mut step.names, fin.named),
-                fin.current,
+                fin.current_names,
+                fin.unheld_names,
                 &holds,
                 fin.delta_id,
             );
@@ -6176,6 +6225,38 @@ impl EmitBackend for EagerEmit<'_, '_> {
         self.previous[at].0 == target && !self.unnamed[at] && (!headed || self.changes[at].is_ok())
     }
 
+    fn peek_history(
+        &self,
+        at: usize,
+        stream: &str,
+        name: &str,
+    ) -> Result<(&[BodyId], &[BodyId]), String> {
+        let steps = match &self.changes[at] {
+            Ok(steps) => steps,
+            Err(reason) => return Err(format!("the history of {stream}: {reason}")),
+        };
+        let next = match steps.front() {
+            Some(Change::Stepped(_, next)) => next,
+            Some(Change::Failed(reason)) => {
+                return Err(format!("state {name} of {stream}: {reason}"));
+            }
+            None => return Err(format!("state {name} of {stream} is not read")),
+        };
+        Ok((&self.previous[at].1.bodies, &next.bodies))
+    }
+
+    fn consumed_owner(&self, at: usize, body: &BodyId) -> Option<&(ProductDefinitionId, Rule)> {
+        self.consumed[at].get(body).copied()
+    }
+
+    fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool {
+        unstepped.contains(id)
+            || self
+                .previous
+                .iter()
+                .any(|(_, target)| target.named.contains(id))
+    }
+
     fn advance_history(
         &mut self,
         at: usize,
@@ -6249,17 +6330,12 @@ impl EmitBackend for EagerEmit<'_, '_> {
             .filter_map(|&at| self.previous[at].1.source.as_ref())
             .collect::<Vec<_>>();
         if !fin.current.names().is_empty() {
-            let holds = |id: &str| {
-                fin.unstepped.contains(id)
-                    || self
-                        .previous
-                        .iter()
-                        .any(|(_, target)| target.named.contains(id))
-            };
+            let holds = |id: &str| self.holds_name(fin.unstepped, id);
             reader.names(
                 &mut step.delta,
                 fin.named,
-                fin.current,
+                fin.current_names,
+                fin.unheld_names,
                 &holds,
                 fin.delta_id,
             );
@@ -6326,6 +6402,17 @@ impl Reader<'_, '_> {
                 })
                 .collect::<BTreeSet<_>>()
         };
+        let mut current_names: CurrentNamesById<'_> = FastMap::default();
+        let mut unheld_names = Vec::new();
+        for (entity, entry) in current.names() {
+            current_names
+                .entry(entity.id())
+                .or_default()
+                .push((entity, entry));
+            if !backend.holds_name(&unstepped, entity.id()) {
+                unheld_names.push(entity.id());
+            }
+        }
         let mut entries = current
             .owners()
             .iter()
@@ -6390,7 +6477,8 @@ impl Reader<'_, '_> {
             }
             let mut step = backend.begin_step();
             let mut marking = Vec::new();
-            let mut entry_changes = Vec::new();
+            let mut to_advance = Vec::new();
+            let mut step_failed = false;
             for (at, target) in chain.wants[index].iter().enumerate() {
                 if stopped_histories.contains(&at)
                     || backend.skip_history(at, *target, headed[at].is_some())
@@ -6402,10 +6490,58 @@ impl Reader<'_, '_> {
                     || "empty".to_owned(),
                     |target| stored_states::stored_id(target.state).to_string(),
                 );
+                let checked = backend
+                    .peek_history(at, history.blob.stream, &name)
+                    .and_then(|(before, next)| {
+                        earlier_scratch.clear();
+                        earlier_scratch.extend(before.iter().cloned());
+                        for body in next.iter().filter(|body| !earlier_scratch.contains(*body)) {
+                            let has_owner = if chain.held[at].contains(body) {
+                                current.owners().contains_key(body)
+                            } else {
+                                backend.consumed_owner(at, body).is_some()
+                                    || chain.owners[at].is_some()
+                            };
+                            if !has_owner {
+                                return Err(format!(
+                                    "the owner of body {body} of {} is not known",
+                                    history.blob.stream
+                                ));
+                            }
+                        }
+                        Ok(())
+                    });
+                if let Err(reason) = checked {
+                    let affected = affected_histories(chain.links, at);
+                    stopped_histories.extend(&affected);
+                    stops.push(Stop {
+                        reason,
+                        features: chain.planned[index..]
+                            .iter()
+                            .map(|planned| &chain.entries[planned.entry])
+                            .filter(|entry| touches_histories(entry, &affected))
+                            .map(|entry| entry.feature.clone())
+                            .collect(),
+                    });
+                    if touches_histories(entry, &affected) {
+                        step_failed = true;
+                    }
+                } else {
+                    to_advance.push((at, *target, name));
+                }
+            }
+            if step_failed {
+                continue 'items;
+            }
+            for (at, target, name) in to_advance {
+                if stopped_histories.contains(&at) {
+                    continue;
+                }
+                let history = &chain.histories[at];
                 let mut owner_error = None;
                 let advanced = backend.advance_history(
                     at,
-                    *target,
+                    target,
                     history.blob.stream,
                     &name,
                     &mut step,
@@ -6413,8 +6549,7 @@ impl Reader<'_, '_> {
                         after_scratch.clear();
                         after_scratch.extend(next.iter().cloned());
                         for body in before.iter().filter(|body| !after_scratch.contains(*body)) {
-                            if let Some(prev) = entries.remove(body) {
-                                entry_changes.push((body.clone(), Some(prev)));
+                            if entries.remove(body).is_some() {
                                 E::remove_owner(step, body.clone());
                             }
                         }
@@ -6442,15 +6577,13 @@ impl Reader<'_, '_> {
                             }
                             if *owner != scope.definition {
                                 E::insert_owner(step, body.clone(), owner.clone());
-                                let prev = entries.insert(body.clone(), owner.clone());
-                                entry_changes.push((body.clone(), prev));
+                                entries.insert(body.clone(), owner.clone());
                             }
                         }
                         true
                     },
                 );
-                let failure = advanced.err().or(owner_error);
-                if let Some(reason) = failure {
+                if let Some(reason) = advanced.err().or(owner_error) {
                     let affected = affected_histories(chain.links, at);
                     stopped_histories.extend(&affected);
                     stops.push(Stop {
@@ -6462,19 +6595,6 @@ impl Reader<'_, '_> {
                             .map(|entry| entry.feature.clone())
                             .collect(),
                     });
-                    if touches_histories(entry, &affected) {
-                        for (body, prev) in entry_changes.into_iter().rev() {
-                            match prev {
-                                Some(prev) => {
-                                    entries.insert(body, prev);
-                                }
-                                None => {
-                                    entries.remove(&body);
-                                }
-                            }
-                        }
-                        continue 'items;
-                    }
                 }
             }
             let held = carrying.carried.len();
@@ -6521,6 +6641,8 @@ impl Reader<'_, '_> {
                     unstepped: &unstepped,
                     named: &mut named,
                     current,
+                    current_names: &current_names,
+                    unheld_names: &mut unheld_names,
                     delta_id: &delta_id,
                     global: &carrying.ir.geometry,
                     entry,
@@ -6787,13 +6909,24 @@ impl Reader<'_, '_> {
     fn apply_names(
         &mut self,
         changed: &[&str],
+        removed: &[&str],
+        current_names: &CurrentNamesById<'_>,
+        unheld_names: &mut Vec<&str>,
         names_delta: &mut BTreeMap<EntityRef, Option<NameEntry>>,
         named: &mut BTreeSet<EntityRef>,
-        current: &ScopeCurrentView<'_>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
-        for (entity, entry) in current.names() {
+        let mut touched = Vec::new();
+        for &id in changed.iter().chain(removed).chain(unheld_names.iter()) {
+            if let Some(entries) = current_names.get(id) {
+                touched.extend(entries.iter().copied());
+            }
+        }
+        unheld_names.clear();
+        touched.sort_unstable_by_key(|(entity, _)| *entity);
+        touched.dedup_by_key(|(entity, _)| *entity);
+        for (entity, entry) in touched {
             let held = holds(entity.id());
             if held && !named.contains(entity) {
                 names_delta.insert(entity.clone(), Some(entry.clone()));
@@ -6817,41 +6950,57 @@ impl Reader<'_, '_> {
             &mut BTreeMap<EntityRef, Option<NameEntry>>,
             &mut BTreeSet<EntityRef>,
         ),
-        current: &ScopeCurrentView<'_>,
+        current_names: &CurrentNamesById<'_>,
+        unheld_names: &mut Vec<&str>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
-        if current.names().is_empty() {
+        if current_names.is_empty() {
             return;
         }
         let mut changed = Vec::new();
+        let mut removed = Vec::new();
         for &change_ref in change_refs {
             if let Some(delta) = arena.delta_ref(change_ref) {
                 (&delta.records, global_geometry).for_each_id(|id| changed.push(id));
+                removed.extend(delta.removed.iter().map(RecordRef::id));
             }
         }
         changed.sort_unstable();
         changed.dedup();
-        self.apply_names(&changed, names_delta, named, current, holds, evaluation);
+        self.apply_names(
+            &changed,
+            &removed,
+            current_names,
+            unheld_names,
+            names_delta,
+            named,
+            holds,
+            evaluation,
+        );
     }
 
     fn names(
         &mut self,
         delta: &mut StateDelta,
         named: &mut BTreeSet<EntityRef>,
-        current: &ScopeCurrentView<'_>,
+        current_names: &CurrentNamesById<'_>,
+        unheld_names: &mut Vec<&str>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
-        if current.names().is_empty() {
+        if current_names.is_empty() {
             return;
         }
         let changed = sorted_topology_ids(&delta.records);
+        let removed = delta.removed.iter().map(RecordRef::id).collect::<Vec<_>>();
         self.apply_names(
             &changed,
+            &removed,
+            current_names,
+            unheld_names,
             &mut delta.names,
             named,
-            current,
             holds,
             evaluation,
         );
@@ -7408,34 +7557,20 @@ impl Reach {
     }
 
     #[cfg(test)]
-    fn walked(
-        &mut self,
-        walk: &Result<Walk, String>,
-        items: &[usize],
-        head: Option<RankedWant>,
-        wants: &[Vec<Option<RankedWant>>],
-        at: usize,
-    ) {
+    fn walked(&mut self, walk: &Result<Walk, String>, items: &[usize]) {
         let stop = match walk {
-            Ok(walk) => walk.steps.stops_at.map(|change| items[change]),
-            Err(_) => wants.iter().position(|wants| wants[at] != head),
+            Ok(walk) if walk.steps.stops_chain => walk.steps.stops_at.map(|change| items[change]),
+            _ => None,
         };
         if let Some(stop) = stop {
             self.0 = self.0.min(stop);
         }
     }
 
-    fn walked_stored(
-        &mut self,
-        walk: &Result<StoredWalkSteps, String>,
-        items: &[usize],
-        head: Option<RankedWant>,
-        wants: &[Vec<Option<RankedWant>>],
-        at: usize,
-    ) {
+    fn walked_stored(&mut self, walk: &Result<StoredWalkSteps, String>, items: &[usize]) {
         let stop = match walk {
-            Ok(steps) => steps.stops_at.map(|change| items[change]),
-            Err(_) => wants.iter().position(|wants| wants[at] != head),
+            Ok(steps) if steps.stops_chain => steps.stops_at.map(|change| items[change]),
+            _ => None,
         };
         if let Some(stop) = stop {
             self.0 = self.0.min(stop);

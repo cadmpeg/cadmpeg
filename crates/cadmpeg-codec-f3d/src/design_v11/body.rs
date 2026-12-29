@@ -523,8 +523,8 @@ impl<'a> Source<'a> {
             if agrees {
                 return Some(Dimension::Parameter(parameter.id.clone()));
             }
-            let value = literal(stored?)?;
             self.sever(self.scope.record_index, record);
+            let value = literal(stored?)?;
             return Some(Dimension::Literal(value));
         }
         let value = literal(stored?)?;

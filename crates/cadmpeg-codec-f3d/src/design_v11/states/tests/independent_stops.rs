@@ -175,9 +175,7 @@ fn independent_states_are_emitted_after_another_history_step_fails() {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let x = |at| points(vec![point("p", at)]);
     let y = |at| points(vec![point("q", at)]);
-    let outcome = run_stopping(
-        false,
-        &DecodePolicy::default(),
+    let outcome = run(
         &design,
         vec![
             bound(1, 1, None),
@@ -211,6 +209,202 @@ fn independent_states_are_emitted_after_another_history_step_fails() {
         emitted.contains(&after("c")) && emitted.contains(&after("a")),
         "expected independent history Y evaluations c and a to be emitted, got: {emitted:?}"
     );
+}
+
+#[test]
+fn a_failed_history_does_not_shift_a_sibling_history_on_the_same_item() {
+    use super::super::steps::{Change, Target};
+    use std::sync::Arc;
+
+    let design = design(&["a", "b", "c", "d"], "d", Vec::new());
+    let x = |at| points(vec![point("p", at)]);
+    let y = |at| points(vec![point("q", at)]);
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .expect("resolved current state");
+    let current_view = ScopeCurrentView::from_resolved(&current);
+    let histories = [
+        History {
+            blob: HistoryBlob {
+                stream: "BREP.x",
+                width: RefWidth::Eight,
+                namespace: None,
+                history_boundary: 0,
+                source: BlobSource::Bytes(&[]),
+            },
+            name: "BREP.x",
+            space: "f3d:brep:x:".to_owned(),
+            states: BTreeMap::new(),
+        },
+        History {
+            blob: HistoryBlob {
+                stream: "BREP.y",
+                width: RefWidth::Eight,
+                namespace: None,
+                history_boundary: 0,
+                source: BlobSource::Bytes(&[]),
+            },
+            name: "BREP.y",
+            space: "f3d:brep:y:".to_owned(),
+            states: BTreeMap::new(),
+        },
+    ];
+    let mut entries = design
+        .scope
+        .members
+        .iter()
+        .enumerate()
+        .map(|(position, member)| {
+            let Member::Feature(feature) = member else {
+                panic!("a feature member");
+            };
+            let (stream, record) = &design.scope.items[feature];
+            Entry {
+                feature,
+                stream,
+                record: *record,
+                position,
+                stateless: false,
+                moves: Moves::Yes,
+                role: Role::Member,
+                current: position == 3,
+                deleted_in: None,
+                open: None,
+                kind: Kind::NoState,
+                state_of: StateOf::Item,
+                creates: false,
+            }
+        })
+        .collect::<Vec<_>>();
+    entries[2].moves = Moves::Holds;
+    entries[1].kind = bound(0, 2, Some(1));
+    entries[0].kind = bound(0, 1, None);
+    let planned = vec![
+        Planned {
+            entry: 2,
+            targets: vec![Some(2), Some(2)],
+        },
+        Planned {
+            entry: 1,
+            targets: vec![Some(2), Some(2)],
+        },
+        Planned {
+            entry: 0,
+            targets: vec![Some(1), Some(2)],
+        },
+    ];
+    let wants = vec![
+        vec![Some(RankedWant::empty(2)), Some(RankedWant::empty(2))],
+        vec![Some(RankedWant::empty(2)), Some(RankedWant::empty(2))],
+        vec![Some(RankedWant::empty(1)), Some(RankedWant::empty(2))],
+    ];
+    let heads = [Some(3), Some(3)];
+    let links = [BTreeSet::new(), BTreeSet::new()];
+    let held = [BTreeSet::new(), BTreeSet::new()];
+    let owners = [None, None];
+    let consumed = [Consumed::default(), Consumed::default()];
+    let chain = Chain {
+        entries: &entries,
+        planned: &planned,
+        wants: &wants,
+        histories: &histories,
+        heads: &heads,
+        links: &links,
+        held: &held,
+        owners: &owners,
+        consumed: &consumed,
+        current: &current_view,
+    };
+    let make_walk = |head: i64, first_records: Topology, changes: Vec<Change>| Walk {
+        read: Read {
+            head,
+            head_consumed: BTreeMap::new(),
+            head_unnamed: BTreeSet::new(),
+            head_working: BTreeSet::new(),
+            head_key_lost: BTreeSet::new(),
+            head_unread: None,
+        },
+        steps: super::super::steps::Steps {
+            first: Target {
+                bodies: Vec::new(),
+                named: Arc::new(
+                    first_records
+                        .points
+                        .iter()
+                        .map(|p| Arc::from(p.id.as_str()))
+                        .collect(),
+                ),
+                source: None,
+            },
+            changes,
+            unnamed: false,
+            stops_at: None,
+            stops_chain: false,
+        },
+    };
+    let step_delta = |records: Topology| {
+        Box::new(StateDelta {
+            records,
+            ..StateDelta::default()
+        })
+    };
+    let mut walks = vec![
+        Ok(make_walk(
+            3,
+            x(3.0),
+            vec![
+                Change::Stepped(step_delta(x(2.0)), Target::default()),
+                Change::Stepped(step_delta(x(1.0)), Target::default()),
+            ],
+        )),
+        Ok(make_walk(3, y(3.0), vec![Change::Failed("boom".into())])),
+    ];
+    let mut out = Vec::new();
+    let policy = DecodePolicy::default();
+    let fidelity = no_fidelity();
+    let tails = Tails::new();
+    let shared_ids = super::super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(
+        &crate::F3dCodec,
+    ));
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_policy(&policy, |ctx| {
+        let mut reader = Reader {
+            pose_gap: &mut None,
+            workers: 1,
+            projected_ends: 0,
+            ctx,
+            ir: &design.ir,
+            fidelity: &fidelity,
+            scope: &design.scope,
+            tails: &tails,
+            owned: &super::super::owned::Items::default(),
+            unread: &mut BTreeMap::new(),
+            pairs: &std::collections::HashMap::new(),
+            bindings: &[],
+            body_states: &BTreeSet::new(),
+            evidence: crate::design_v11::states::unchanged::Evidence::default(),
+            shared_ids: &shared_ids,
+            digests: super::super::DigestCache::default(),
+            losses: &mut losses,
+            head_consumed: &mut BTreeMap::new(),
+            inferred: &mut BTreeSet::new(),
+        };
+        let mut backend = super::super::EagerEmit::new(&mut walks, &chain, &mut out);
+        let mut marks = Marks::new();
+        let mut carried = Vec::new();
+        let (stops, _) = reader
+            .emit_with(&chain, None, &mut marks, &mut carried, &mut backend)
+            .expect("emit_with");
+        assert_eq!(stops.len(), 1);
+        assert!(stops[0].reason.contains("boom"));
+    });
+    assert_eq!(
+        out.iter().map(|e| e.of.clone()).collect::<Vec<_>>(),
+        [after("b"), after("a")]
+    );
+    assert_eq!(content(&out[0]).1.records.points, [point("p", 2.0)]);
+    assert_eq!(content(&out[1]).1.records.points, [point("p", 1.0)]);
 }
 
 #[test]

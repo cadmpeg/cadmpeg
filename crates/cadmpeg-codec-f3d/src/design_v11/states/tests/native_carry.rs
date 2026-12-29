@@ -640,6 +640,7 @@ fn deferred_carry_does_not_reuse_single_history_cache_across_two_histories() {
             target: StoredTargetMeta::default(),
         }],
         stops_at: None,
+        stops_chain: false,
     });
     let reservation = ledger.reserve_mandatory(0);
     let mut arena = WalkArena::new();
