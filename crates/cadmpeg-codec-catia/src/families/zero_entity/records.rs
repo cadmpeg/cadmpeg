@@ -135,31 +135,13 @@ impl ZeroEntityLoopMembers {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
 #[repr(u8)]
+#[wire(repr = u8, method = as_byte, error = "invalid zero-entity loop class")]
 pub(crate) enum ZeroEntityLoopClass {
     Outer41 = 0x41,
     Bound50 = 0x50,
     ReversedC1 = 0xc1,
-}
-
-impl ZeroEntityLoopClass {
-    const fn from_byte(byte: u8) -> Option<Self> {
-        match byte {
-            0x41 => Some(Self::Outer41),
-            0x50 => Some(Self::Bound50),
-            0xc1 => Some(Self::ReversedC1),
-            _ => None,
-        }
-    }
-
-    pub(crate) const fn as_byte(self) -> u8 {
-        match self {
-            Self::Outer41 => 0x41,
-            Self::Bound50 => 0x50,
-            Self::ReversedC1 => 0xc1,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1156,7 +1138,7 @@ fn zero_entity_loops_from_records(
             let trailer = record.pos.checked_add(13 + reference_count * 5)?;
             let loop_class = data
                 .get(trailer + 1)
-                .and_then(|value| ZeroEntityLoopClass::from_byte(*value))?;
+                .and_then(|value| ZeroEntityLoopClass::try_from(*value).ok())?;
             let Ok(edge_count_byte) = u8::try_from(edge_count) else {
                 return None;
             };

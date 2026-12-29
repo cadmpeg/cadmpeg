@@ -497,3 +497,118 @@ fn pattern_explicit_body_name_resolves_in_combine() {
     assert_eq!(tools[0]["target"]["value"], "solidcraft:design:feature#2");
     assert_eq!(tools[1]["target"]["value"], "solidcraft:design:feature#3");
 }
+
+#[test]
+fn body_indexed_face_and_edge_names_resolve_through_sole_maker() {
+    let document = json!({"format": "solidcraft/87", "name": "BodyFaces", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Panel", "type": "box", "corner": [0.0, 0.0, 0.0],
+         "length": "20 mm", "width": "10 mm", "height": "5 mm",
+         "operation": "new_body", "body_names": ["Panel"]},
+        {"id": 2, "name": "Chamfer1", "type": "chamfer",
+         "edges": [[0.0, 5.0, 5.0]],
+         "edge_names": ["Panel:face:2|Panel:face:4"],
+         "distance": "1 mm", "body": "Panel"},
+        {"id": 3, "name": "Shell1", "type": "shell",
+         "faces": [[10.0, 5.0, 5.0]],
+         "face_names": ["Panel:face:5"],
+         "thickness": "1 mm", "direction": "inside", "body": "Panel"}
+    ]});
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&crate::test_support::design_ir(&document))
+            .unwrap();
+    assert!(validation.is_ok(), "{:?}", validation.findings);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let codes = loss_codes(&bytes);
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+    let ops = features(&bytes);
+    let edge_pick =
+        &ops[1]["definition"]["operation"]["value"]["sets"][0]["edges"]["picks"]["value"][0];
+    assert_eq!(edge_pick["target"]["value"]["kind"], "bounded");
+    let faces = edge_pick["target"]["value"]["value"]["faces"]
+        .as_array()
+        .unwrap();
+    assert_eq!(faces.len(), 2);
+    for (face, idx) in faces.iter().zip([2, 4]) {
+        assert_eq!(face["value"]["kind"], "face");
+        assert_eq!(face["value"]["feature"], "solidcraft:design:feature#1");
+        assert!(face["value"].get("role").is_none());
+        assert_eq!(face["value"]["index"], idx);
+    }
+    let face_pick = &ops[2]["definition"]["operation"]["value"]["removed"]["picks"]["value"][0];
+    assert_eq!(face_pick["target"]["value"]["kind"], "generated");
+    assert_eq!(
+        face_pick["target"]["value"]["value"]["feature"],
+        "solidcraft:design:feature#1"
+    );
+    assert!(face_pick["target"]["value"]["value"].get("role").is_none());
+    assert_eq!(face_pick["target"]["value"]["value"]["index"], 5);
+
+    // Unknown or split body names fail closed to unread.
+    let bad = json!({"format": "solidcraft/87", "name": "BadBodyFaces", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Panel", "type": "box", "corner": [0.0, 0.0, 0.0],
+         "length": "20 mm", "width": "10 mm", "height": "5 mm",
+         "operation": "new_body", "body_names": ["Panel"]},
+        {"id": 2, "name": "Split1", "type": "split_body", "body": "Panel",
+         "plane": {"type": "origin", "name": "XY"}},
+        {"id": 3, "name": "Shell1", "type": "shell",
+         "faces": [[10.0, 5.0, 5.0]],
+         "face_names": ["Panel:face:5"],
+         "thickness": "1 mm", "direction": "inside", "body": "Panel"},
+        {"id": 4, "name": "Chamfer1", "type": "chamfer",
+         "edges": [[0.0, 5.0, 5.0]],
+         "edge_names": ["Missing:face:0|Missing:face:1"],
+         "distance": "1 mm"}
+    ]});
+    let bytes = serde_json::to_vec(&bad).unwrap();
+    let codes = loss_codes(&bytes);
+    assert_eq!(unread_selections(&codes), 1, "{codes:?}");
+    let ops = features(&bytes);
+    assert_eq!(
+        ops[2]["definition"]["operation"]["value"]["removed"]["picks"]["kind"],
+        "unread"
+    );
+    assert_eq!(
+        ops[3]["definition"]["operation"]["value"]["sets"][0]["edges"]["picks"]["kind"],
+        "unread"
+    );
+}
+
+#[test]
+fn curves_profile_ignores_unselected_duplicate_reversed_line() {
+    let document = json!({"format": "solidcraft/87", "name": "DupLine", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 10.0]},
+             {"id": "p2", "pos": [0.0, 0.0]},
+             {"id": "c1", "pos": [0.0, 5.0]}],
+          "curves": [
+             {"id": "l1", "type": "line", "a": 0, "b": 1},
+             {"id": "a1", "type": "arc", "a": 0, "b": 1, "c": 2},
+             {"id": "l5", "type": "line", "a": 1, "b": 0}]}},
+        {"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+         "profiles": {
+             "type": "curves",
+             "loops": [["l1", "a1"]],
+             "sides": [[{"curve": "a1", "side": "inside"}, {"curve": "l1", "side": "right"}]]
+         },
+         "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+         "operation": "new_body"}
+    ]});
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&crate::test_support::design_ir(&document))
+            .unwrap();
+    assert!(validation.is_ok(), "{:?}", validation.findings);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let codes = loss_codes(&bytes);
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+    let ops = features(&bytes);
+    let target =
+        &ops[1]["definition"]["operation"]["value"]["profile"]["picks"]["value"][0]["target"];
+    assert_eq!(target["kind"], "sketch_region", "{target}");
+    let outer = target["value"]["region"]["outer"].as_array().unwrap();
+    assert_eq!(outer.len(), 2, "{outer:?}");
+}
