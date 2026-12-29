@@ -4,7 +4,8 @@
 //! by the body placement.
 
 use cadmpeg_ir::eval::foot::{
-    definitely_farther, nearest_starts, surface_foot, FootAxis, FootJet, FootSearch, NoisyFootJet,
+    definitely_farther, nearest_starts, surface_foot, FastNormFootJet, FootAxis, FootJet,
+    FootSearch, NoisyFootJet,
 };
 use cadmpeg_ir::eval::swept::SweptSurface;
 use cadmpeg_ir::ids::SurfaceId;
@@ -144,6 +145,7 @@ impl ProceduralChart<'_> {
 pub(super) struct RefineCache<'a> {
     pub(super) span_hint: Option<(usize, usize)>,
     pub(super) patch: Option<crate::canonical::column::LocalSurfacePatch<'a>>,
+    pub(super) ir_patch: Option<cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'a>>,
 }
 
 /// The foot of `point` on `chart` from `start`, whose points are exact to
@@ -156,8 +158,12 @@ pub(super) fn refine<'a>(
     start: [f64; 2],
     axes: [FootAxis; 2],
     noise: f64,
-    RefineCache { span_hint, patch }: &mut RefineCache<'a>,
+    cache: &mut RefineCache<'a>,
 ) -> Measure<Option<([f64; 2], Point3)>> {
+    if let Chart::Nurbs(nurbs) = chart {
+        return refine_nurbs(nurbs, eval, point, start, axes, noise, cache);
+    }
+    let RefineCache { span_hint, .. } = cache;
     let [Some(u), Some(v)] = start.map(FiniteReal::new) else {
         return Ok(None);
     };
@@ -169,14 +175,9 @@ pub(super) fn refine<'a>(
     };
     let mut eval_first = |[u, v]: [FiniteReal; 2], limit: f64| -> Measure<Option<FootJet<2>>> {
         let (u, v) = (u.get(), v.get());
-        let found = match chart {
-            Chart::Nurbs(nurbs) => nurbs
-                .partials_with_patch(eval, u, v, span_hint, patch)
-                .map(Some),
-            _ => chart.partials_unless_with_hint(eval, u, v, span_hint, |reached| {
-                definitely_farther(reached, point, limit)
-            }),
-        };
+        let found = chart.partials_unless_with_hint(eval, u, v, span_hint, |reached| {
+            definitely_farther(reached, point, limit)
+        });
         let partials = match found {
             Ok(Some(partials)) => partials,
             Ok(None) => return Ok(None),
@@ -198,6 +199,66 @@ pub(super) fn refine<'a>(
                 point: first.point,
                 partials: first.partials,
                 noise,
+            }))
+        })?
+    };
+    Ok(foot.map(|foot| (foot.parameters.map(FiniteReal::get), foot.point.get())))
+}
+
+fn refine_nurbs<'a>(
+    nurbs: &super::NurbsChart<'a>,
+    eval: &Eval<'_, '_>,
+    point: Point3,
+    start: [f64; 2],
+    axes: [FootAxis; 2],
+    noise: f64,
+    cache: &mut RefineCache<'a>,
+) -> Measure<Option<([f64; 2], Point3)>> {
+    let RefineCache {
+        span_hint, patch, ..
+    } = cache;
+    let [Some(u), Some(v)] = start.map(FiniteReal::new) else {
+        return Ok(None);
+    };
+    let search = FootSearch {
+        axes,
+        steps: MAX_PROCEDURAL_INVERSION_STEPS,
+        trials: PROCEDURAL_INVERSION_TRIALS,
+        reach: 0.0,
+    };
+    let foot = if noise == 0.0 {
+        surface_foot(&search, point, [u, v], |[u, v], _| {
+            let partials = match nurbs.partials_with_patch(eval, u.get(), v.get(), span_hint, patch)
+            {
+                Ok(partials) => partials,
+                Err(failure) if skipped(&failure) => return Ok(None),
+                Err(failure) => return Err(failure),
+            };
+            Ok(FinitePoint3::new(partials.point).map(|point| {
+                FastNormFootJet(FootJet {
+                    partials: FiniteVector3::new(partials.du)
+                        .zip(FiniteVector3::new(partials.dv))
+                        .map(|(du, dv)| [du, dv]),
+                    ..FootJet::new(point)
+                })
+            }))
+        })?
+    } else {
+        surface_foot(&search, point, [u, v], |[u, v], _| {
+            let partials = match nurbs.partials_with_patch(eval, u.get(), v.get(), span_hint, patch)
+            {
+                Ok(partials) => partials,
+                Err(failure) if skipped(&failure) => return Ok(None),
+                Err(failure) => return Err(failure),
+            };
+            Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {
+                NoisyFootJet {
+                    point,
+                    partials: FiniteVector3::new(partials.du)
+                        .zip(FiniteVector3::new(partials.dv))
+                        .map(|(du, dv)| [du, dv]),
+                    noise,
+                }
             }))
         })?
     };
