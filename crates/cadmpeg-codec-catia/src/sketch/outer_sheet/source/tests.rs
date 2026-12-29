@@ -354,7 +354,7 @@ fn fill_binds_source_keys_members_endpoints_and_reversed_line_without_changing_n
         let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
         let before = native.clone();
         crate::test_support::with_service_context(|ctx| {
-            let result = plans(
+            let (result, refused) = plans(
                 ctx,
                 View::over_retained(&bytes),
                 &native,
@@ -362,6 +362,7 @@ fn fill_binds_source_keys_members_endpoints_and_reversed_line_without_changing_n
                 1.0e-6,
             )
             .expect("bounded source binding");
+            assert_eq!(refused, 0);
             assert_eq!(result.len(), 1);
             let plan = &result[0];
             assert!((plan.origin.z - 2.0).abs() < 1.0e-12);
@@ -396,29 +397,31 @@ fn source_mismatch_unknown_geometry_and_scope_withhold_the_plan() {
         });
         let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
         crate::test_support::with_service_context(|ctx| {
-            assert!(plans(
+            let (result, refused) = plans(
                 ctx,
                 View::over_retained(&bytes),
                 &native,
                 &ModelingGraphScope::Unscoped,
                 1.0e-6,
             )
-            .expect("bounded source rejection")
-            .is_empty());
+            .expect("bounded source rejection");
+            assert!(result.is_empty());
+            assert_eq!(refused, 1);
         });
     }
     let bytes = fixture(FixtureOptions::default());
     let mut native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
     crate::test_support::with_service_context(|ctx| {
-        assert!(plans(
+        let (result, refused) = plans(
             ctx,
             View::over_retained(&bytes),
             &native,
             &ModelingGraphScope::Unresolved,
             1.0e-6,
         )
-        .expect("unresolved scope")
-        .is_empty());
+        .expect("unresolved scope");
+        assert!(result.is_empty());
+        assert_eq!(refused, 0);
     });
     let duplicate = native
         .entity_records
@@ -428,15 +431,16 @@ fn source_mismatch_unknown_geometry_and_scope_withhold_the_plan() {
         .clone();
     native.entity_records.push(duplicate);
     crate::test_support::with_service_context(|ctx| {
-        assert!(plans(
+        let (result, refused) = plans(
             ctx,
             View::over_retained(&bytes),
             &native,
             &ModelingGraphScope::Unscoped,
             1.0e-6,
         )
-        .expect("duplicate source identity")
-        .is_empty());
+        .expect("duplicate source identity");
+        assert!(result.is_empty());
+        assert_eq!(refused, 1);
     });
 }
 
@@ -453,6 +457,7 @@ fn sheet_plan_uses_no_retained_memory_allowance_for_temporary_indexes() {
     assert_eq!(
         plans(&ctx, source, &native, &ModelingGraphScope::Unscoped, 1.0e-6)
             .expect("temporary sheet indexes need no retained memory")
+            .0
             .len(),
         1
     );
@@ -466,9 +471,9 @@ fn tighter_model_tolerance_withholds_a_source_fitted_sheet() {
         ..FixtureOptions::default()
     });
     let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
-    for (linear_tolerance, expected_plans) in [(1.0e-6, 1), (1.0e-8, 0)] {
+    for (linear_tolerance, expected_plans, expected_refused) in [(1.0e-6, 1, 0), (1.0e-8, 0, 1)] {
         crate::test_support::with_service_context(|ctx| {
-            let result = plans(
+            let (result, refused) = plans(
                 ctx,
                 View::over_retained(&bytes),
                 &native,
@@ -477,6 +482,7 @@ fn tighter_model_tolerance_withholds_a_source_fitted_sheet() {
             )
             .expect("bounded tolerance admission");
             assert_eq!(result.len(), expected_plans);
+            assert_eq!(refused, expected_refused);
         });
     }
 }
@@ -490,15 +496,16 @@ fn absolute_axis_rejects_wrong_member_class_and_unlisted_support_decoys() {
         });
         let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
         crate::test_support::with_service_context(|ctx| {
-            assert!(plans(
+            let (result, refused) = plans(
                 ctx,
                 View::over_retained(&bytes),
                 &native,
                 &ModelingGraphScope::Unscoped,
-                1.0e-6
+                1.0e-6,
             )
-            .expect("source-selected axis check")
-            .is_empty());
+            .expect("source-selected axis check");
+            assert!(result.is_empty());
+            assert_eq!(refused, 1);
         });
     }
 }
@@ -621,6 +628,32 @@ fn open_and_branched_contours_do_not_invent_closure() {
     crate::test_support::with_service_context(|ctx| {
         assert!(components(ctx, &branch)
             .expect("branched component")
+            .is_empty());
+    });
+}
+
+#[test]
+fn remaining_line_intersection_scales_tolerance_with_coordinates() {
+    let base = 1.0e6;
+    let mut lines = polygon(
+        &[
+            (base, base),
+            (base + 10.0, base),
+            (base + 10.0, base + 10.0),
+            (base, base + 10.0),
+        ],
+        1,
+    );
+    let mut extra = lines[0].expect("fixture line");
+    extra.source_offset = 999;
+    extra.start_id = 999;
+    extra.end_id = 1000;
+    extra.start = Point2::new(base + 5.0, base - 5.0e-6);
+    extra.end = Point2::new(base + 5.0, base - 2.0);
+    lines.push(Some(extra));
+    crate::test_support::with_service_context(|ctx| {
+        assert!(components(ctx, &lines)
+            .expect("scaled extra-line check")
             .is_empty());
     });
 }
