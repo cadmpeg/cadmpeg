@@ -367,7 +367,7 @@ fn spatial_midpoint_accepts_arc() {
     let arc_curve = curve(202, 2, None);
     let entities = [
         SpatialSketchEntity::new(
-            cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, 1),
+            cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, 201),
             sketch.clone(),
             SpatialSketchGeometry::point(Point3::new(0.0, 5.0, 0.0)).unwrap(),
         )
