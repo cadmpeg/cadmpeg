@@ -47,7 +47,7 @@ fn enclosing_does_not_match_map_key_containing_slash() {
     #[derive(Serialize)]
     enum Entry {
         Sel(SetSelection),
-        Wrap { pick: Picked },
+        Wrap { pick: Box<Picked> },
     }
     let mut map = BTreeMap::new();
     let sel = SetSelection::new(Anchor::Current, Picks::Unread);
@@ -59,7 +59,12 @@ fn enclosing_does_not_match_map_key_containing_slash() {
         index: Some(0),
     }));
     map.insert("a".to_owned(), Entry::Sel(sel));
-    map.insert("a/b".to_owned(), Entry::Wrap { pick });
+    map.insert(
+        "a/b".to_owned(),
+        Entry::Wrap {
+            pick: Box::new(pick),
+        },
+    );
     let found = walk(&map).unwrap();
     assert_eq!(found.anchors.len(), 1);
     assert_eq!(found.picks.len(), 1);

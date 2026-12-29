@@ -33,11 +33,9 @@ pub(in crate::validate) fn walk_structs<T: Serialize + ?Sized, V: StructVisitor>
         track_kind_tags,
         visitor,
         containers: Vec::new(),
-        in_string: false,
-        escaped: false,
-        in_key: false,
+        string: StringState::Outside,
+        capture_field: FieldState::None,
         map_next: false,
-        in_tag: false,
         tag_depth: 0,
         tag: Vec::new(),
         structs: Vec::new(),
@@ -79,15 +77,27 @@ enum Container {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StringState {
+    Outside,
+    Inside,
+    Escaped,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldState {
+    None,
+    Key,
+    Tag,
+}
+
 struct Reader<'v, V: StructVisitor> {
     track_kind_tags: bool,
     visitor: &'v mut V,
     containers: Vec<Container>,
-    in_string: bool,
-    escaped: bool,
-    in_key: bool,
+    string: StringState,
+    capture_field: FieldState,
     map_next: bool,
-    in_tag: bool,
     tag_depth: usize,
     tag: Vec<u8>,
     structs: Vec<Role<V::Token>>,
@@ -97,11 +107,15 @@ struct Reader<'v, V: StructVisitor> {
 }
 
 impl<V: StructVisitor> Reader<'_, V> {
+    fn in_tag(&self) -> bool {
+        self.capture_field == FieldState::Tag
+    }
+
     fn finish_tag(&mut self) {
-        if !self.in_tag {
+        if !self.in_tag() {
             return;
         }
-        self.in_tag = false;
+        self.capture_field = FieldState::None;
         let parsed = (self.tag_depth == 0)
             .then(|| json_value(&self.tag))
             .flatten()
@@ -124,22 +138,22 @@ impl<V: StructVisitor> Reader<'_, V> {
         if self.captures > 0 {
             self.text.push(byte);
         }
-        if self.in_string {
-            let push_tag = self.in_tag && self.tag_depth == 0;
-            if self.escaped {
-                self.escaped = false;
+        if self.string != StringState::Outside {
+            let push_tag = self.in_tag() && self.tag_depth == 0;
+            if self.string == StringState::Escaped {
+                self.string = StringState::Inside;
             } else if byte == b'\\' {
-                self.escaped = true;
+                self.string = StringState::Escaped;
             } else if byte == b'"' {
-                self.in_string = false;
-                if self.in_key {
-                    self.in_key = false;
+                self.string = StringState::Outside;
+                if self.capture_field == FieldState::Key {
+                    self.capture_field = FieldState::None;
                 } else if push_tag {
                     self.tag.push(byte);
                 }
                 return;
             }
-            if self.in_key {
+            if self.capture_field == FieldState::Key {
                 if let Some(Container::Object { key, .. }) = self.containers.last_mut() {
                     key.push(byte);
                 }
@@ -150,7 +164,7 @@ impl<V: StructVisitor> Reader<'_, V> {
         }
         match byte {
             b'"' => {
-                self.in_string = true;
+                self.string = StringState::Inside;
                 if let Some(Container::Object {
                     key,
                     expects_key,
@@ -162,16 +176,16 @@ impl<V: StructVisitor> Reader<'_, V> {
                         *expects_key = false;
                         *has_key = true;
                         key.clear();
-                        self.in_key = true;
+                        self.capture_field = FieldState::Key;
                         return;
                     }
                 }
-                if self.in_tag && self.tag_depth == 0 {
+                if self.in_tag() && self.tag_depth == 0 {
                     self.tag.push(byte);
                 }
             }
             b'{' => {
-                if self.in_tag {
+                if self.in_tag() {
                     self.tag_depth += 1;
                 }
                 self.containers.push(Container::Object {
@@ -183,13 +197,13 @@ impl<V: StructVisitor> Reader<'_, V> {
                 });
             }
             b'[' => {
-                if self.in_tag {
+                if self.in_tag() {
                     self.tag_depth += 1;
                 }
                 self.containers.push(Container::Array { index: 0 });
             }
             b'}' | b']' => {
-                if self.in_tag {
+                if self.in_tag() {
                     if self.tag_depth == 0 {
                         self.finish_tag();
                     } else {
@@ -207,20 +221,20 @@ impl<V: StructVisitor> Reader<'_, V> {
                         ..
                     }) = self.containers.last()
                     {
-                        if key == b"kind" && !self.in_tag {
-                            self.in_tag = true;
+                        if key == b"kind" && !self.in_tag() {
+                            self.capture_field = FieldState::Tag;
                             self.tag_depth = 0;
                             self.tag.clear();
                             return;
                         }
                     }
                 }
-                if self.in_tag && self.tag_depth == 0 {
+                if self.in_tag() && self.tag_depth == 0 {
                     self.tag.push(byte);
                 }
             }
             b',' => {
-                if self.in_tag && self.tag_depth == 0 {
+                if self.in_tag() && self.tag_depth == 0 {
                     self.finish_tag();
                 }
                 match self.containers.last_mut() {
@@ -237,7 +251,7 @@ impl<V: StructVisitor> Reader<'_, V> {
                 }
             }
             _ => {
-                if self.in_tag && self.tag_depth == 0 {
+                if self.in_tag() && self.tag_depth == 0 {
                     self.tag.push(byte);
                 }
             }
