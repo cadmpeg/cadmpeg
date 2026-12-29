@@ -1033,16 +1033,24 @@ fn a_drawing_keeps_no_asset_that_is_given_up() {
 #[test]
 fn a_rewritten_document_damaged_twice_at_one_offset_keeps_both_stubs() {
     let (_, mut value) = wire();
-    let original = points(&mut value)[0]["position"].clone();
     points(&mut value)[0]["position"] = json!("not a point");
-    let first = read(value.to_string().as_bytes());
+    let first_text = value.to_string();
+    let first = read(first_text.as_bytes());
     let first_stubs = first.document.native_unknowns("cadir").unwrap();
     assert_eq!(first_stubs.len(), 1);
-    let mut rewritten = json::to_value(&first.document).unwrap();
-    let first_point = points(&mut rewritten)[0]["position"].clone();
-    assert_ne!(first_point, original);
-    points(&mut rewritten)[0]["position"] = json!("not a point again");
-    let second = read(rewritten.to_string().as_bytes());
+    let first_offset = first_text
+        .find("\"not a point\"")
+        .expect("first damaged field present");
+    // `"native"` sorts after `"geometry"`, so carrying the first stub forward
+    // keeps `points[0]` at the exact same byte offset.
+    value["native"] = json::to_value(&first.document.native).unwrap();
+    points(&mut value)[0]["position"] = json!("not a point again");
+    let second_text = value.to_string();
+    assert_eq!(
+        &first_text.as_bytes()[..first_offset],
+        &second_text.as_bytes()[..first_offset]
+    );
+    let second = read(second_text.as_bytes());
     let second_stubs = second.document.native_unknowns("cadir").unwrap();
     assert_eq!(
         second_stubs.len(),
