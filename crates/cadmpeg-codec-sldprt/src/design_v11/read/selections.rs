@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::Read;
+use crate::carchive::reader::WalkedSelection;
 use crate::carchive::PatternSeeds;
 use crate::container::{configuration_index, is_configuration, ContainerScan};
 use crate::declaration::schema_one_declarations;
@@ -252,6 +253,37 @@ impl Read<'_> {
         chain_curves(lane, walked(lane)?.chain.as_ref()?, sketch)
     }
 
+    /// The parts of its sketch that the profile feature `record` takes, with the
+    /// chain identifier and the record of each curve of the sketch `base`.
+    pub(in crate::design_v11) fn taken_parts(
+        &self,
+        record: &records::Feature,
+        base: &records::Feature,
+    ) -> Option<(&WalkedSelection, Vec<(u32, &str)>)> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let own = |marker: &&records::SketchInputEntity| {
+            marker.feature_ref.as_deref() == Some(base.id.as_str())
+        };
+        let selection = |lane: &FeatureInputLane| exact.selection(&lane.id, &record.name);
+        let holds =
+            |lane: &FeatureInputLane| lane.sketch_entities.iter().any(|marker| own(&marker));
+        let lane = self
+            .lane(|lane| holds(lane) && selection(lane).is_some())
+            .or_else(|| self.lane(|lane| selection(lane).is_some()))?;
+        let curves = lane
+            .sketch_entities
+            .iter()
+            .filter(own)
+            .filter_map(|marker| {
+                let identifier = crate::resolved_features::sketch_lists::chain_identifier(
+                    &lane.native_payload,
+                    marker.offset(),
+                )?;
+                Some((identifier, marker.id()))
+            });
+        Some((selection(lane)?, curves.collect()))
+    }
+
     /// The guide curves of the loft `record`, each where it is one contour of a
     /// sketch, by the record of that sketch and the records of its curves in the
     /// order of the contour.
@@ -440,6 +472,16 @@ impl Read<'_> {
         let exact = self.objects.witnessed.exact_profiles;
         let read = spans.iter().map(|span| exact.entities_in(&lane.id, span));
         Some(read.collect::<Option<Vec<_>>>()?.concat())
+    }
+
+    /// What the components of the object of `record` name, in stream order.
+    pub(in crate::design_v11) fn walked_entities(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        self.held_list(record, |exact, lane, span| {
+            exact.entities_in(&lane.id, span)
+        })
     }
 
     pub(in crate::design_v11) fn walked_faces(
