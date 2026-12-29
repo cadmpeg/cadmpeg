@@ -1935,6 +1935,7 @@ fn placement_instruction_rows(
 ) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
     let table_class = named_array_class(payload, b"place_instruction_ptrs\0", 0, payload.len());
     let cache = scalar::ScalarCache::default();
+    let mut previous_end = None;
     (0..payload.len()).filter_map(move |marker| {
         let table_class = table_class?;
         if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
@@ -1948,7 +1949,24 @@ fn placement_instruction_rows(
         }
         let mut cursor = after_class + 1;
         let kind = next_solver_int(payload, &mut cursor)?;
-        let (offset_value, after_offset) = placement_instruction_offset(payload, cursor, &cache)?;
+        let Some((offset_value, after_offset)) =
+            placement_instruction_offset(payload, cursor, &cache)
+        else {
+            // The columns behind an offset of unknown width have no known place.
+            // The class and the closer also occur outside the table, so only the
+            // place directly behind a row that reads proves this is a row.
+            return (previous_end == Some(marker)).then(|| FeaturePlacementInstruction {
+                kind,
+                offset_value: PlacementInstructionOffset::Unread,
+                dimension_id: None,
+                reference_id: None,
+                geometry1_id: None,
+                geometry2_id: None,
+                member1: 0,
+                member2: 0,
+                offset: definition_offset + marker,
+            });
+        };
         cursor = after_offset;
         let dimension_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
         let reference_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
@@ -1956,6 +1974,7 @@ fn placement_instruction_rows(
         let geometry2_id = next_nullable_segment_int(payload, &mut cursor).ok()?;
         let member1 = next_segment_int(payload, &mut cursor)?;
         let member2 = next_segment_int(payload, &mut cursor)?;
+        previous_end = Some(cursor);
         Some(FeaturePlacementInstruction {
             kind,
             offset_value,
