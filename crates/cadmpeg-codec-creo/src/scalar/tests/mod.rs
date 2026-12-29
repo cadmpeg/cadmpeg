@@ -240,8 +240,9 @@ fn compact_frames_carry_a_right_handed_orthonormal_basis() {
         for reference_sign in [1.0, -1.0] {
             for axis_sign in [1.0, -1.0] {
                 let values = compact_inline_frame(axes, reference_sign, axis_sign);
-                let axis = axes.axis().index();
-                let reference = axes.reference().index();
+                let (axis, reference) = axes.axes();
+                let axis = axis.index();
+                let reference = reference.index();
                 assert_eq!(values[reference], reference_sign);
                 assert_eq!(values[6 + axis], axis_sign);
                 let second: [f64; 3] = match values[3..6].try_into() {
@@ -624,6 +625,23 @@ fn trailing_rank_reflected_plane_support_accepts_sub_tolerance_rounding() {
     assert_eq!(layout, PlaneSupportFrameLayout::SupportTriples);
     assert!((slots.get()[1] - y).abs() < 1.0e-12);
     assert!((slots.get()[2] - z).abs() < 1.0e-12);
+    assert_eq!(slots.get()[6], 0.0);
+    assert!((slots.get()[7] - z).abs() < 1.0e-12);
+    assert!((slots.get()[8] + y).abs() < 1.0e-12);
+
+    // A discrepancy beyond EPS_SUPPORT_FRAME_AGREEMENT must still be rejected.
+    let mut bad = vec![0x18];
+    push_28(&mut bad, y);
+    push_28(&mut bad, z);
+    bad.push(0x18);
+    push_28(&mut bad, z + 1.0e-6);
+    push_28(&mut bad, y - 1.0e-6);
+    bad.extend_from_slice(&[0x18, 0x18, 0xe4, 0x18, 0x18, 0x18]);
+    assert!(crate::decode::with_service_context(|ctx| {
+        decode_plane_support_local_system(ctx, &bad, &ScalarCache::default(), &mut Vec::new())
+    })
+    .expect("decode out-of-tolerance trailing-rank reflected plane")
+    .is_none());
 }
 
 #[test]

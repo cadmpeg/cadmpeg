@@ -65,7 +65,7 @@ pub(crate) fn bounded_rotation_envelope(
         slot = next;
         cursor = end;
     }
-    (super::revolution::angular_interval_valid([values[0], values[2]]) && values[3] > values[1])
+    (super::angular_interval_valid([values[0], values[2]]) && values[3] > values[1])
         .then_some(())?;
     scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, 10, |offset, prev| {
         scalar::decode_stateful_scalar_run(
@@ -90,7 +90,7 @@ pub(crate) fn bounded_rotation_cylinder_frame(
     slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
-    (super::revolution::angular_interval_valid([bounds[0], bounds[2]]) && bounds[3] > bounds[1])
+    (super::angular_interval_valid([bounds[0], bounds[2]]) && bounds[3] > bounds[1])
         .then_some(())?;
     let [.., origin] = local_system_lanes(slots.get());
     let (reference, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
@@ -102,20 +102,16 @@ pub(crate) fn bounded_rotation_cylinder_frame(
         [corners[0], corners[1], corners[2]],
         [corners[3], corners[4], corners[5]],
     ];
-    let axes = frame.patch_box_intervals(bounds, corners_2)?;
-    axes.into_iter()
-        .enumerate()
-        .all(|(i, [stored, computed])| {
-            if i == axis_index {
-                return super::inline_close(stored[0], computed[0])
-                    && super::inline_close(stored[1], computed[1]);
-            }
-            let tol = EPS_SURFACE_AGREEMENT * origin[i].abs().max(radius).max(1.0);
-            stored[0] >= origin[i] - radius - tol
-                && stored[1] <= origin[i] + radius + tol
-                && stored[0] <= computed[0] + tol
-                && stored[1] >= computed[1] - tol
-        })
+    frame
+        .patch_box_agrees(
+            bounds,
+            corners_2,
+            super::BoxWitnessMode::ComputedInside {
+                origin,
+                radius,
+                axis_index,
+            },
+        )
         .then_some(())?;
     frame.parameter_bounds = Some(bounds);
     Some(frame)

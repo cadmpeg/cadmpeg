@@ -95,14 +95,11 @@ impl Envelope {
             .fold(1.0, f64::max);
         let tol = EPS_SURFACE_AGREEMENT * scale;
         on_model_axes
-            && frame
-                .patch_box_intervals([self.angular, self.axial], self.corners)
-                .is_some_and(|axes| {
-                    axes.into_iter().all(|[stored, computed]| {
-                        (stored[0] - computed[0]).abs() <= tol
-                            && (stored[1] - computed[1]).abs() <= tol
-                    })
-                })
+            && frame.patch_box_agrees(
+                [self.angular, self.axial],
+                self.corners,
+                super::BoxWitnessMode::Exact { tol },
+            )
     }
 
     fn inline_frame(

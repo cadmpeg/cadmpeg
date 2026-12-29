@@ -911,6 +911,74 @@ impl PositionalCylinderFrame {
     }
 }
 
+pub(super) fn angular_interval_valid(bounds: [f64; 2]) -> bool {
+    let span = bounds[1] - bounds[0];
+    span > 0.0 && span <= std::f64::consts::TAU + EPS_INLINE_WITNESS
+}
+
+pub(super) enum BoxWitnessMode {
+    Exact {
+        tol: f64,
+    },
+    StoredInside {
+        axial_exact: bool,
+        extent_tol: f64,
+        exact_tol: f64,
+    },
+    ComputedInside {
+        origin: [f64; 3],
+        radius: f64,
+        axis_index: usize,
+    },
+}
+
+impl PositionalCylinderFrame {
+    pub(super) fn patch_box_agrees(
+        &self,
+        bounds: [[f64; 2]; 2],
+        corners: [[f64; 3]; 2],
+        mode: BoxWitnessMode,
+    ) -> bool {
+        let Some(axes) = self.patch_box_intervals(bounds, corners) else {
+            return false;
+        };
+        let axis = self.frame().axis();
+        axes.into_iter()
+            .enumerate()
+            .all(|(i, [stored, computed])| match mode {
+                BoxWitnessMode::Exact { tol } => {
+                    (stored[0] - computed[0]).abs() <= tol && (stored[1] - computed[1]).abs() <= tol
+                }
+                BoxWitnessMode::StoredInside {
+                    axial_exact,
+                    extent_tol,
+                    exact_tol,
+                } => {
+                    let equal = axial_exact || axis[i].abs() >= 1.0 - EPS_INLINE_FRAME;
+                    box_interval_excess(stored, computed, extent_tol).is_some()
+                        && (!equal
+                            || ((stored[0] - computed[0]).abs() <= exact_tol
+                                && (stored[1] - computed[1]).abs() <= exact_tol))
+                }
+                BoxWitnessMode::ComputedInside {
+                    origin,
+                    radius,
+                    axis_index,
+                } => {
+                    if i == axis_index {
+                        return inline_close(stored[0], computed[0])
+                            && inline_close(stored[1], computed[1]);
+                    }
+                    let tol = EPS_SURFACE_AGREEMENT * origin[i].abs().max(radius).max(1.0);
+                    stored[0] >= origin[i] - radius - tol
+                        && stored[1] <= origin[i] + radius + tol
+                        && stored[0] <= computed[0] + tol
+                        && stored[1] >= computed[1] - tol
+                }
+            })
+    }
+}
+
 /// How far a stored axis interval extends outside a computed interval.
 /// Returns `None` when either end lies outside by more than `outside_tolerance`.
 pub(super) fn box_interval_excess(
@@ -4200,7 +4268,7 @@ fn decode_row_scalar(
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
     if kind == SurfaceKind::Plane && body.get(offset) == Some(&0x04) {
-        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), offset + 1));
+        return Some((scalar::named_constant(0x04)?, offset + 1));
     }
     if kind == SurfaceKind::TorusOrSphere {
         scalar::decode_in_torus_row_lane(body, offset, cache)
@@ -6480,24 +6548,24 @@ fn decode_compact_matrix_cone_frame(
 }
 
 fn compact_cone_body_end(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
+    let mut candidate_ends = Vec::new();
     for start in 0..body.len() {
         let Some((signed_half_angle, angle_end)) = decode_cone_half_angle_scalar(body, start)
         else {
             continue;
         };
-        if signed_half_angle >= 0.0 || body.get(angle_end) != Some(&psb::token::COMPOUND_CLOSE) {
+        if signed_half_angle >= 0.0
+            || body.get(angle_end) != Some(&psb::token::COMPOUND_CLOSE)
+            || candidate_ends.contains(&angle_end)
+        {
             continue;
         }
-        for slot_start in 0..start {
-            let Some(slots) = compact_cone_local_slots(&body[slot_start..start], cache) else {
-                continue;
-            };
-            if cone_frame_from_local_slots(slots, signed_half_angle).is_some() {
-                return Some(angle_end);
-            }
-        }
+        candidate_ends.push(angle_end);
     }
-    None
+    candidate_ends.sort_unstable();
+    candidate_ends
+        .into_iter()
+        .find(|&end| decode_compact_matrix_cone_frame(&body[..end], cache).is_some())
 }
 
 fn decode_positional_cone_frame(
@@ -7505,12 +7573,9 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
 }
 
 fn plane_envelope_constant(head: u8) -> Option<f64> {
-    match head {
-        0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
-        0x0d => Some(0.25),
-        0x0e => Some(0.5),
-        _ => None,
-    }
+    matches!(head, 0x04 | 0x0d | 0x0e)
+        .then(|| scalar::named_constant(head))
+        .flatten()
 }
 
 fn plane_envelope_angular_scalar_slots_with_tokens_and_end<'a>(

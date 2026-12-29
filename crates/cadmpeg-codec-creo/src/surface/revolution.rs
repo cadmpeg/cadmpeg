@@ -60,21 +60,18 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
             };
             parameter_literal |= decoded.is_some();
             let (value, count, end) = decoded.or_else(|| {
-                if rotation_lane {
-                    revolution_frames::run_rotation(
-                        body,
-                        cursor,
-                        slot.checked_sub(1).map(|i| values[i]),
-                        cache,
-                    )
+                let kind = if rotation_lane {
+                    scalar::StatefulScalarKind::CylinderRotation
                 } else {
-                    revolution_frames::run(
-                        body,
-                        cursor,
-                        slot.checked_sub(1).map(|i| values[i]),
-                        cache,
-                    )
-                }
+                    scalar::StatefulScalarKind::Plane
+                };
+                revolution_frames::run(
+                    body,
+                    cursor,
+                    slot.checked_sub(1).map(|i| values[i]),
+                    cache,
+                    kind,
+                )
             })?;
             let next = slot.checked_add(count)?;
             values.get_mut(slot..next)?.fill(value);
@@ -105,14 +102,9 @@ fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
         .or_else(|| decode(body, cache, false).map(|(envelope, _)| envelope))
 }
 
-pub(super) fn angular_interval_valid(bounds: [f64; 2]) -> bool {
-    let span = bounds[1] - bounds[0];
-    span > 0.0 && span <= std::f64::consts::TAU + EPS_INLINE_WITNESS
-}
-
 pub(super) fn has_invalid_inline_angular_domain(body: &[u8], cache: &scalar::ScalarCache) -> bool {
     envelope(body, cache).is_some_and(|envelope| {
-        envelope.parameter_literal && !angular_interval_valid(envelope.bounds[0])
+        envelope.parameter_literal && !super::angular_interval_valid(envelope.bounds[0])
     })
 }
 
@@ -121,7 +113,7 @@ fn bounded_frame(
     slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
-    angular_interval_valid(envelope.bounds[0]).then_some(())?;
+    super::angular_interval_valid(envelope.bounds[0]).then_some(())?;
     let m = slots.get();
     let columns = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];
     (dot(columns[0], columns[1]) == 0.0 && dot(columns[0], columns[2]) == 0.0).then_some(())?;
@@ -142,7 +134,6 @@ fn bounded_frame(
 }
 
 fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bool {
-    let axis = frame.frame().axis();
     let scale = envelope
         .corners
         .into_iter()
@@ -150,18 +141,15 @@ fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bo
         .chain(frame.frame().origin())
         .map(f64::abs)
         .fold(frame.radius().get().max(1.0), f64::max);
-    let Some(axes) = frame.patch_box_intervals(envelope.bounds, envelope.corners) else {
-        return false;
-    };
-    axes.into_iter().enumerate().all(|(i, [stored, computed])| {
-        let ext = ENVELOPE_EXTENT_TOLERANCE * scale;
-        let tol = EPS_INLINE_WITNESS * scale;
-        let equal = exact || axis[i].abs() >= 1.0 - super::EPS_INLINE_FRAME;
-        super::box_interval_excess(stored, computed, ext).is_some()
-            && (!equal
-                || ((stored[0] - computed[0]).abs() <= tol
-                    && (stored[1] - computed[1]).abs() <= tol))
-    })
+    frame.patch_box_agrees(
+        envelope.bounds,
+        envelope.corners,
+        super::BoxWitnessMode::StoredInside {
+            axial_exact: exact,
+            extent_tol: ENVELOPE_EXTENT_TOLERANCE * scale,
+            exact_tol: EPS_INLINE_WITNESS * scale,
+        },
+    )
 }
 
 pub(super) fn named_boundary(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
