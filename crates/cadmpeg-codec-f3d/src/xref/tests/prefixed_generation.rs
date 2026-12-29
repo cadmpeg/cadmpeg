@@ -322,7 +322,9 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
 fn a_decode_charges_the_assumed_key_of_an_identity_insertion_carrier() {
     let record = u32::try_from(RECORD).unwrap();
     let mut bulk =
-        crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, record);
+        crate::test_support::component_insert_fixture::identity_insert_carrier_with_ordinal(
+            ROLE, record, 0,
+        );
     let base = u64::try_from(bulk.len()).unwrap();
     let (insert, [relation, scope]) = unbound_matrix_insert(record, record + 1, [4.0, 5.0, 6.0]);
     bulk.extend(insert);

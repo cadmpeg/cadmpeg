@@ -100,13 +100,22 @@ pub(crate) fn component_insert_design(envelopes: &[ComponentInsertEnvelope]) -> 
 }
 
 pub(crate) fn identity_insert_carrier(role: &str, record: u32) -> Vec<u8> {
+    identity_insert_carrier_with_ordinal(role, record, 3)
+}
+
+/// With `ordinal` 0 the frame is that of no legacy external placement.
+pub(crate) fn identity_insert_carrier_with_ordinal(
+    role: &str,
+    record: u32,
+    ordinal: u32,
+) -> Vec<u8> {
     let mut bytes = Vec::new();
     header(&mut bytes, b"281", record);
     bytes.extend_from_slice(&[0; 8]);
     bytes.push(1);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     target_reference(&mut bytes);
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
+    bytes.extend_from_slice(&ordinal.to_le_bytes());
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend_from_slice(&[0, 1, 0]);
     bytes.extend_from_slice(&1_u32.to_le_bytes());

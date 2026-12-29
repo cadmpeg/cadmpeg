@@ -238,15 +238,19 @@ fn each_carrier_with_an_occurrence_key_gives_the_key_and_its_offset() {
     const PLACED: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
     const REPEATED: &str = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
     let (compact, compact_scope, _) = fixture(&compact_carrier(2, TRANSFORM), 57, SHIFTED_MATRIX);
-    let (identity, identity_scope, _) = fixture(
-        &crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, 10),
-        58,
-        Form {
-            matrix: false,
-            tail: 78,
-            ..SHIFTED_MATRIX
-        },
-    );
+    let [(identity, identity_scope, _), (unordered, unordered_scope, _)] = [3, 0].map(|ordinal| {
+        fixture(
+            &crate::test_support::component_insert_fixture::identity_insert_carrier_with_ordinal(
+                ROLE, 10, ordinal,
+            ),
+            58,
+            Form {
+                matrix: false,
+                tail: 78,
+                ..SHIFTED_MATRIX
+            },
+        )
+    });
     let (generic, generic_scope, _) = fixture(
         &generic_carrier(),
         57,
@@ -263,7 +267,8 @@ fn each_carrier_with_an_occurrence_key_gives_the_key_and_its_offset() {
     let (differing, differing_scope) = typed_fixture(true, true, Some(elsewhere), 30);
     for (bytes, mut scope, expected, assumed) in [
         (compact, Box::new(compact_scope), Some(PLACED), false),
-        (identity, Box::new(identity_scope), Some(PLACED), true),
+        (identity, Box::new(identity_scope), Some(PLACED), false),
+        (unordered, Box::new(unordered_scope), Some(PLACED), true),
         (generic, Box::new(generic_scope), None, false),
         (typed, Box::new(typed_scope), Some(REPEATED), false),
         (unposed, Box::new(unposed_scope), Some(REPEATED), false),
