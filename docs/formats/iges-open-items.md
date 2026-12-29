@@ -169,7 +169,7 @@ from a conformant file.
 
 **Need.** Files with degenerate attribute counts must establish the correct disposition.
 
-### BNA-01. Conflicting body, face, and occurrence names
+### BNA-01. Conflicting body and face names
 
 **Question.** Which name applies when one body owner, one Type 510 face, or one Type 408 instance has conflicting valid Type 406 Form 15 names?
 
