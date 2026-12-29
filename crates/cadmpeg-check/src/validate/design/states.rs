@@ -1038,7 +1038,7 @@ impl<'a> States<'a> {
                     Ok::<_, std::convert::Infallible>(mark)
                 },
                 |(members, poses, instances, undo), mark, _| {
-                    undo_membership(undo, mark, members, poses, instances)
+                    undo_membership(undo, mark, members, poses, instances);
                 },
             );
             undo_membership(
