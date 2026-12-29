@@ -134,34 +134,6 @@ fn push_occurrence_loss(
     }
 }
 
-fn attributed_sequences<'a>(losses: impl IntoIterator<Item = &'a LossNote>) -> BTreeSet<u32> {
-    fn rendered_sequence(rendered: &str) -> Option<u32> {
-        if rendered.len() > 1 && rendered.starts_with('0')
-            || !rendered.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            return None;
-        }
-        rendered.parse::<u32>().ok()
-    }
-
-    let sequences = losses
-        .into_iter()
-        .filter_map(|loss| loss.provenance.as_ref()?.tag.as_deref())
-        .filter_map(|tag| {
-            tag.strip_prefix("directory_entry:D")
-                .and_then(rendered_sequence)
-                .or_else(|| {
-                    let (head, _) = tag.split_once(':')?;
-                    rendered_sequence(head.strip_prefix('D')?)
-                })
-        });
-    let mut attributed = BTreeSet::new();
-    for sequence in sequences {
-        attributed.insert(sequence);
-    }
-    attributed
-}
-
 fn projection_directory(
     directory: &[directory::DirectoryEntry],
     quarantined: &BTreeSet<u32>,
@@ -671,7 +643,7 @@ fn decode_with_limits(
             native::store_physical_cards(&mut ir, &parse.scan, ctx, token)?
         }
     };
-    ir.state_root_definition(
+    let root = ir.state_root_definition(
         ctx,
         cadmpeg_ir::ids::ProductDefinitionId::compose(
             &cadmpeg_ir::identity_namespace!("iges", "model", "product-definition"),
@@ -679,6 +651,10 @@ fn decode_with_limits(
         ),
         cadmpeg_ir::ExternalDocument::default(),
     )?;
+    if let Some(root) = root {
+        root.occurrences
+            .extend(std::mem::take(&mut projection.root_occurrences));
+    }
     let (mut given_up, unplaced) = entities::give_up_entities(
         &mut projection.losses,
         &parse.directory,
@@ -880,7 +856,11 @@ fn decode_with_limits(
         );
     }
     let count_code = IgesLossCode::AttributeTableCountUnstatable;
-    let charged = attributed_sequences(losses.iter().filter(|loss| loss.code == count_code.kind()));
+    let charged = losses
+        .iter()
+        .filter(|loss| loss.code == count_code.kind())
+        .filter_map(directory::entry_named_by)
+        .collect::<BTreeSet<_>>();
     for (source_sequence, refusal) in unstatable_attribute_tables
         .into_iter()
         .filter(|(sequence, _)| !charged.contains(sequence))
@@ -899,7 +879,10 @@ fn decode_with_limits(
     };
     if !ctx.container_only() {
         if let Some(table) = global_table {
-            let mut attributed_before_generic = attributed_sequences(&losses);
+            let mut attributed_before_generic = losses
+                .iter()
+                .filter_map(directory::entry_named_by)
+                .collect::<BTreeSet<_>>();
             attributed_before_generic.extend(&given_up);
             append_generic_losses(
                 &mut losses,
@@ -914,7 +897,10 @@ fn decode_with_limits(
     let attributed = if ctx.container_only() {
         BTreeSet::new()
     } else {
-        let mut attributed = attributed_sequences(&losses);
+        let mut attributed = losses
+            .iter()
+            .filter_map(directory::entry_named_by)
+            .collect::<BTreeSet<_>>();
         attributed.append(&mut given_up);
         attributed
     };

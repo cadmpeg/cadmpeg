@@ -1533,7 +1533,7 @@ fn plane_boundary(
     };
     Ok(PlaneBoundary {
         index: boundary_index,
-        edge: super::trimming::clone_boundary_edge(source_edge),
+        edge: source_edge.clone(),
         winding,
     })
 }
@@ -2167,12 +2167,18 @@ pub(super) struct ProjectInputs<'a> {
     pub(super) limits: super::geometry::ProjectionLimits,
 }
 
+pub(super) struct StructureProjection {
+    pub(super) outcome: ProjectionOutcome,
+    pub(super) placement_rejections: BTreeMap<u32, PlacementRejection>,
+    pub(super) root_occurrences: Vec<cadmpeg_ir::ids::OccurrenceId>,
+}
+
 pub(super) fn project(
     ir: &mut CadIr,
     inputs: ProjectInputs<'_>,
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
-) -> Result<(ProjectionOutcome, BTreeMap<u32, PlacementRejection>), CodecError> {
+) -> Result<StructureProjection, CodecError> {
     let ProjectInputs {
         directory,
         parameters,
@@ -2963,7 +2969,7 @@ pub(super) fn project(
     }
 
     drop(index);
-    let mut commit_session = CommitSession::new(ir, ctx, None)?;
+    let mut commit_session = CommitSession::new(&mut *ir, ctx, None)?;
     let mut partial_faces = BTreeMap::new();
     let mut committed_faces = BTreeSet::new();
     for (entry, parent, face, mut candidate) in legacy_face_candidates {
@@ -3424,19 +3430,25 @@ pub(super) fn project(
         // reports EntityRetainedUnprojected until neutral trees are emitted.
     }
 
-    let placement_rejections = subfigures::project(
+    let (placement_rejections, root_occurrences) = subfigures::project(
+        ir,
         &subfigures::Sources {
             directory,
             entries: &entries,
             records: &records,
             global,
+            sequences,
         },
         &mut decoded,
         &mut losses,
         ctx,
     )?;
 
-    Ok((ProjectionOutcome { decoded, losses }, placement_rejections))
+    Ok(StructureProjection {
+        outcome: ProjectionOutcome { decoded, losses },
+        placement_rejections,
+        root_occurrences,
+    })
 }
 
 mod subfigures;

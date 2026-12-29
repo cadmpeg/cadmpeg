@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence-appearance records, and a generated design that stores them.
 
+use super::appearance_fixture::FaceEntry;
 use super::body_map_fixture::f3d_with_breps_design_and_assets;
 use super::component_design::{
     nested_local_component_design_with_body, BodyMapForm, ComponentBody, ExtraRecord,
@@ -150,7 +151,7 @@ impl BodyRecordForm {
 
 impl BodyRecord {
     /// The bytes after the indexed header of the record of body `350`.
-    fn payload(self) -> Vec<u8> {
+    fn payload(self, faces: &[FaceEntry]) -> Vec<u8> {
         let mut bytes = Vec::new();
         let colored_asset_manager = |bytes: &mut Vec<u8>| {
             for channel in COLOR {
@@ -161,6 +162,11 @@ impl BodyRecord {
         if self.form.is_named() {
             bytes.extend_from_slice(&[0; 10]);
             lp_utf16(&mut bytes, "0_350");
+            if !faces.is_empty() {
+                let count = u32::try_from(faces.len()).expect("entry count");
+                bytes.extend_from_slice(&count.to_le_bytes());
+                bytes.extend(faces.iter().flat_map(FaceEntry::bytes));
+            }
             colored_asset_manager(&mut bytes);
             lp_utf16(&mut bytes, "22222222-2222-3333-4444-555555555551");
         }
@@ -213,7 +219,32 @@ pub(crate) fn f3d_with_occurrence_appearances(
     own: Option<BodyRecord>,
     appearances: &[Record],
 ) -> Vec<u8> {
-    let payload = own.map_or_else(Vec::new, BodyRecord::payload);
+    let mut visuals = appearances
+        .iter()
+        .map(|record| record.visual)
+        .collect::<Vec<_>>();
+    visuals.sort_unstable();
+    visuals.dedup();
+    f3d_with_occurrence_appearances_and_assets(
+        map,
+        own.map(|own| (own, &[][..])),
+        appearances,
+        &visuals,
+        &synthetic_geometry_smbh(),
+    )
+}
+
+/// As [`f3d_with_occurrence_appearances`], with an asset for each token of
+/// `visuals` alone, the face entries of the body record, and the BREP stream.
+pub(crate) fn f3d_with_occurrence_appearances_and_assets(
+    map: BodyMapForm,
+    own: Option<(BodyRecord, &[FaceEntry])>,
+    appearances: &[Record],
+    visuals: &[&str],
+    brep: &[u8],
+) -> Vec<u8> {
+    let payload = own.map_or_else(Vec::new, |(own, faces)| own.payload(faces));
+    let own = own.map(|(own, _)| own);
     let body = ComponentBody {
         map,
         version: own.map_or(15, BodyRecord::version),
@@ -232,12 +263,6 @@ pub(crate) fn f3d_with_occurrence_appearances(
         .chain([scene_node])
         .collect::<Vec<_>>();
     let (bulk, meta) = nested_local_component_design_with_body(&[300], body, &extra);
-    let mut visuals = appearances
-        .iter()
-        .map(|record| record.visual)
-        .collect::<Vec<_>>();
-    visuals.sort_unstable();
-    visuals.dedup();
     let assets = visuals
         .iter()
         .enumerate()
@@ -256,10 +281,5 @@ pub(crate) fn f3d_with_occurrence_appearances(
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
         .collect::<Vec<_>>();
-    f3d_with_breps_design_and_assets(
-        &[(map.blob_name(), &synthetic_geometry_smbh())],
-        &bulk,
-        &meta,
-        &assets,
-    )
+    f3d_with_breps_design_and_assets(&[(map.blob_name(), brep)], &bulk, &meta, &assets)
 }

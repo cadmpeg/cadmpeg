@@ -240,19 +240,33 @@ fn native_features_name_each_value_no_option_holds() {
         &moved,
         &unmoved,
     ]);
-    assert_eq!(options.len(), 2);
+    assert_eq!(options.len(), 4);
     assert_eq!(
         options["fcstd:Proxy.class"],
         cadmpeg_ir::design::options::NativeOption::text("Spur")
     );
+    assert_eq!(
+        options["fcstd:Proxy.module"],
+        cadmpeg_ir::design::options::NativeOption::text("Gear")
+    );
+    assert_eq!(
+        options["fcstd:Proxy.value"],
+        cadmpeg_ir::design::options::NativeOption::text("eyJhIjogMX0=")
+    );
+    assert_eq!(
+        options["fcstd:Proxy.encoded"],
+        cadmpeg_ir::design::options::NativeOption::text("yes")
+    );
     assert!(named.ends_with(
-        ": Moved, Nodes, Proxy, Table, Twice, Weights are not stated in the design operation."
+        ": Moved, Nodes, Table, Twice, Weights are not stated in the design operation."
     ));
 
-    let (_, named) = native_values(&[
+    let (options, named) = native_values(&[
         r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Gear" class="Spur"/></Property>"#,
     ]);
     assert_eq!(named, "");
+    assert!(!options.contains_key(&cadmpeg_ir::codec_name!("fcstd:Proxy.value")));
+    assert!(!options.contains_key(&cadmpeg_ir::codec_name!("fcstd:Proxy.encoded")));
 
     // `ShapeMaterial` states its UUID as text; an image keeps it omitted.
     let (options, named) = native_values(&[

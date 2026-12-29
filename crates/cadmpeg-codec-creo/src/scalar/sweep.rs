@@ -35,7 +35,9 @@ pub(crate) fn run(
     if token == 0x00 {
         let literal = view.u8()?;
         let value = angle(literal).or(match literal {
+            0x03 => Some(0.125),
             0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+            0x0c => Some(0.1),
             0x0d => Some(0.25),
             0x0e => Some(0.5),
             0x0f => Some(1.0),
@@ -78,6 +80,13 @@ pub(crate) fn run(
         let mut image = [0; 8];
         image[..3].copy_from_slice(view.take(3)?);
         return Some((View::f64_be_at(&image, 0)?, 1, cursor + 4));
+    }
+    if token == 0xeb {
+        let mut image = [0; 8];
+        image[..4].copy_from_slice(view.take(4)?);
+        return View::f64_be_at(&image, 0)
+            .filter(|value| value.is_finite())
+            .map(|value| (value, 1, cursor + 5));
     }
     if token == 0xec {
         let mut image = [0; 8];

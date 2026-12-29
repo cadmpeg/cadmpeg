@@ -954,3 +954,44 @@ fn a_default_prim_loses_its_control_characters_with_a_charge() {
         "Frame"
     );
 }
+
+#[test]
+fn unknown_orientation_and_visibility_tokens_are_reported() {
+    let mesh = format!(
+        "#usda 1.0\ndef Mesh \"M\" {{\n    uniform token orientation = \"LeftHanded\"\n    {TRIANGLE}\n}}\n"
+    );
+    let result = decode(&mesh);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == UsdLossCode::PropertyNotTransferred.kind()
+                && loss.message.contains("orientation")
+                && loss.message.contains("LeftHanded")
+        }),
+        "{:#?}",
+        result.report().losses
+    );
+
+    let patch = "#usda 1.0\ndef NurbsPatch \"P\" {\n    uniform token orientation = \"LeftHanded\"\n    int uVertexCount = 2\n    int vVertexCount = 2\n    int uOrder = 2\n    int vOrder = 2\n    double[] uKnots = [0, 0, 1, 1]\n    double[] vKnots = [0, 0, 1, 1]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]\n}\n";
+    let result = decode(patch);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == UsdLossCode::PropertyNotTransferred.kind()
+                && loss.message.contains("orientation")
+                && loss.message.contains("LeftHanded")
+        }),
+        "{:#?}",
+        result.report().losses
+    );
+
+    let hidden = "#usda 1.0\ndef Xform \"G\" {\n    token visibility = \"hidden\"\n}\n";
+    let result = decode(hidden);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == UsdLossCode::PropertyNotTransferred.kind()
+                && loss.message.contains("visibility")
+                && loss.message.contains("hidden")
+        }),
+        "{:#?}",
+        result.report().losses
+    );
+}

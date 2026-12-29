@@ -36,7 +36,8 @@ pub(super) fn state(
         return;
     };
     let picks = members.as_slice();
-    if stored.is_empty() {
+    // The Extrude itself owns the sketch of a cap profile.
+    if stored.is_empty() || source.scope.extrude_cap_profile().is_some() {
         return;
     }
     let groups = source.read.groups(source.scope).iter();
