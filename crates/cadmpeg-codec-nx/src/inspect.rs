@@ -186,7 +186,8 @@ pub(super) fn summarize(scan: &Scan) -> Result<ContainerSummary, CodecError> {
         });
     }
 
-    let (classification, mut notes) = crate::scan_notes::summarize(scan)?;
+    let (classification, mut notes) =
+        crate::scan_notes::summarize(scan, crate::decode::bodyless_content(scan))?;
 
     notes.extend(storage_notes);
     let container_kind = classification.container_kind();

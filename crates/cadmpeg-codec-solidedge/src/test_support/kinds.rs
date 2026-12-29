@@ -55,6 +55,7 @@ pub(crate) enum Operand<'a> {
     /// A `CLSID_JMTopologyProxy` of 559 bytes that stores a straight edge.
     Edge(EdgeSpec),
     Profile(&'a ProfileFrame, &'a [Member2d]),
+    Attached(&'a ProfileFrame, &'a [Member2d], Option<EdgeSpec>),
     /// A `CLSID_JMTopologyProxy` with the given body (the object bytes after
     /// its 8-byte frame) in the slot that many bytes after the function name.
     Proxy(&'a [u8], usize),
@@ -141,9 +142,25 @@ pub(crate) fn kind_document(
     slots: &[(usize, Slot)],
     streams: &[(&str, Vec<u8>)],
 ) -> Vec<u8> {
+    kind_document_bound(function, operand, slots, streams, &[])
+}
+
+pub(crate) fn kind_document_bound(
+    function: &str,
+    operand: &Operand<'_>,
+    slots: &[(usize, Slot)],
+    streams: &[(&str, Vec<u8>)],
+    bindings: &[(usize, u32)],
+) -> Vec<u8> {
     let mut body = part_body(function);
     let end = body.len();
-    body.resize(end + AREA + 4, 0);
+    let area = slots
+        .iter()
+        .map(|(after, _)| *after)
+        .max()
+        .unwrap_or(AREA)
+        .max(AREA);
+    body.resize(end + area + 4, 0);
     let mut extra = Vec::new();
     let mut classes = KIND_CLASSES.to_vec();
     match operand {
@@ -168,7 +185,7 @@ pub(crate) fn kind_document(
             });
             body[end + after..end + after + 4].copy_from_slice(&PROXY_OBJECT.to_le_bytes());
         }
-        Operand::Profile(frame, members) => {
+        Operand::Profile(frame, members) | Operand::Attached(frame, members, _) => {
             let mut group = profile_group(EXTENT_SET, frame, 1, 200, members);
             number_profile_classes(&mut group, &mut classes);
             extra.extend(group);
@@ -176,11 +193,40 @@ pub(crate) fn kind_document(
                 .copy_from_slice(&(EXTENT_SET + 1).to_le_bytes());
         }
     }
+    if let Operand::Attached(_, _, Some(edge)) = operand {
+        let proxy = edges_proxy(std::slice::from_ref(edge));
+        extra.push(Object {
+            id: PROXY_OBJECT,
+            form: PROXY_FORM,
+            flags: 0,
+            body: proxy,
+        });
+        body[end + 96..end + 100].copy_from_slice(&PROXY_OBJECT.to_le_bytes());
+    }
     for (index, (after, slot)) in slots.iter().enumerate() {
         let id = SLOT_OBJECT + u32::try_from(index).unwrap();
         if let Some(object) = slot_object(id, *slot) {
             body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
             extra.push(object);
+        }
+    }
+    if !bindings.is_empty() {
+        let form = u16::try_from(classes.len()).unwrap();
+        classes.push("Assoc subsystem Standard Relation implementation");
+        for (index, (after, variable)) in bindings.iter().enumerate() {
+            let Some(slot_index) = slots.iter().position(|(at, _)| at == after) else {
+                continue;
+            };
+            let own = SLOT_OBJECT + u32::try_from(slot_index).unwrap();
+            let mut relation = vec![0_u8; 161 - 8];
+            put_words(&mut relation, 99, &[own]);
+            put_words(&mut relation, 127, &[*variable]);
+            extra.push(Object {
+                id: 3000 + u32::try_from(index).unwrap(),
+                form,
+                flags: 0,
+                body: relation,
+            });
         }
     }
     feature_with_streams(body, extra, &classes, streams)

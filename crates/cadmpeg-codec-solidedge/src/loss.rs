@@ -186,6 +186,7 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalLoftedFlangeUnread,
     SheetMetalLoftedFlangeAssumed,
     SheetMetalLoftedFlangeNotTransferred,
+    SheetMetalContourFlangeAttachmentAssumed,
     SheetMetalContourThicknessAssumed,
     SheetMetalBendOperandUnread,
     SheetMetalCornerFieldUnread,
@@ -845,6 +846,10 @@ impl SolidEdgeLossCode {
             ),
             Self::FeatureConstructionLoftAssumed => (
                 "feature.construction-loft-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SheetMetalContourFlangeAttachmentAssumed => (
+                "sheet-metal.contour-flange-attachment-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SheetMetalContourFlangeUnread => (
