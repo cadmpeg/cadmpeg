@@ -14,8 +14,7 @@ use crate::design::dimensions::{
     exact_atomic_constraint, exact_carrier_symmetry, exact_coincident_loci,
     exact_offset_constraint, relation_kind_name,
 };
-use crate::design::face_resolve::design_angle;
-use crate::design::parameters::design_length;
+use crate::design::parameters::{design_angle, design_length};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;

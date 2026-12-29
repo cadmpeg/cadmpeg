@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Long metadata section-7 entries.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
@@ -59,9 +59,19 @@ pub(crate) fn read(
         ];
         entries.push(Entry {
             identifiers,
-            path: text(ctx, &mut view)?,
+            path: reader::counted_utf16_text(
+                ctx,
+                &mut view,
+                "reference text",
+                "retain long metadata reference text",
+            )?,
             state: reader::u32_array(&mut view, "reference state")?,
-            name: text(ctx, &mut view)?,
+            name: reader::counted_utf16_text(
+                ctx,
+                &mut view,
+                "reference text",
+                "retain long metadata reference text",
+            )?,
             values: reader::u32_array(&mut view, "reference values")?,
         });
     }
@@ -71,20 +81,6 @@ pub(crate) fn read(
         ));
     }
     Ok(entries)
-}
-
-fn text(ctx: &DecodeContext<'_>, view: &mut View<'_>) -> Result<String, CodecError> {
-    let count = reader::u32(view, "reference text length")?;
-    let count = view
-        .counted(u64::from(count), 2)
-        .ok_or_else(|| CodecError::malformed("reference text exceeds the payload"))?;
-    reader::utf16_text(
-        ctx,
-        view,
-        count.get(),
-        "reference text",
-        "retain long metadata reference text",
-    )
 }
 
 #[cfg(test)]

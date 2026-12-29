@@ -17,6 +17,22 @@ pub(crate) fn segment_index_payload() -> Vec<u8> {
     payload
 }
 
+/// A counted segment table with one row, an empty model section.
+pub(crate) fn model_section_payload() -> Vec<u8> {
+    use crate::layout::{segment_table_end, segment_table_header, segment_table_row};
+
+    let offset = segment_table_header::LEN + segment_table_row::LEN + segment_table_end::LEN;
+    let mut payload = Vec::new();
+    for word in [segment_table_header::VERSION_VALUE, 1, 2, 1, 1] {
+        payload.extend_from_slice(&word.to_le_bytes());
+    }
+    payload.extend_from_slice(&u64::try_from(offset).unwrap().to_le_bytes());
+    payload.extend_from_slice(&[0; 4]);
+    payload.extend_from_slice(&segment_table_end::MAGIC_VALUE);
+    payload.extend_from_slice(b"section");
+    payload
+}
+
 fn push_compressed_preamble(payload: &mut Vec<u8>, length_at: usize, description: &str) {
     let compressed = zlib_compress(&transmit_preamble(description, "SCH_test"));
     payload[length_at..length_at + 4]

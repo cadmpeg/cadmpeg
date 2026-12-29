@@ -1404,3 +1404,94 @@ fn shared_unowned_representation_chain_does_not_exhaust_entity_budget() {
         .expect("shared unowned chain should not multiply entity charges");
     });
 }
+
+#[test]
+fn ambiguous_nauo_keeps_valid_child_subtree() {
+    let source = "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('test'),'2;1');
+FILE_NAME('t','2026-07-14T00:00:00',('c'),('c'),'c','','');
+FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));
+ENDSEC;
+DATA;
+#1=APPLICATION_CONTEXT('mechanical design');
+#2=PRODUCT_CONTEXT('',#1,'mechanical');
+#3=PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');
+#4=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#4)) REPRESENTATION_CONTEXT('m','3D'));
+#10=PRODUCT('ROOT','Root','',(#2));
+#11=PRODUCT_DEFINITION_FORMATION('','',#10);
+#12=PRODUCT_DEFINITION('root','',#11,#3);
+#13=PRODUCT_DEFINITION_SHAPE('','',#12);
+#20=PRODUCT('SUB','Sub','',(#2));
+#21=PRODUCT_DEFINITION_FORMATION('','',#20);
+#22=PRODUCT_DEFINITION('sub','',#21,#3);
+#23=PRODUCT_DEFINITION_SHAPE('','',#22);
+#30=PRODUCT('PART','Part','',(#2));
+#31=PRODUCT_DEFINITION_FORMATION('','',#30);
+#32=PRODUCT_DEFINITION('part','',#31,#3);
+#33=PRODUCT_DEFINITION_SHAPE('','',#32);
+#40=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u1','sub-in-root','',#12,#22,$);
+#41=PRODUCT_DEFINITION_SHAPE('','',#40);
+#42=NEXT_ASSEMBLY_USAGE_OCCURRENCE('u2','part-in-sub','',#22,#32,$);
+#43=PRODUCT_DEFINITION_SHAPE('','',#42);
+#50=SHAPE_REPRESENTATION('r',(),#5);
+#51=SHAPE_REPRESENTATION('s',(),#5);
+#52=SHAPE_REPRESENTATION('p',(),#5);
+#53=SHAPE_DEFINITION_REPRESENTATION(#13,#50);
+#54=SHAPE_DEFINITION_REPRESENTATION(#23,#51);
+#55=SHAPE_DEFINITION_REPRESENTATION(#33,#52);
+#60=CARTESIAN_POINT('',(0.,0.,0.));
+#61=CARTESIAN_POINT('',(10.,0.,0.));
+#62=CARTESIAN_POINT('',(20.,0.,0.));
+#63=DIRECTION('',(0.,0.,1.));
+#64=DIRECTION('',(1.,0.,0.));
+#65=AXIS2_PLACEMENT_3D('',#60,#63,#64);
+#66=AXIS2_PLACEMENT_3D('',#61,#63,#64);
+#67=AXIS2_PLACEMENT_3D('',#62,#63,#64);
+#70=ITEM_DEFINED_TRANSFORMATION('','',#65,#66);
+#71=(REPRESENTATION_RELATIONSHIP('','',#51,#50) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#70) SHAPE_REPRESENTATION_RELATIONSHIP());
+#72=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#71,#41);
+#73=ITEM_DEFINED_TRANSFORMATION('','',#65,#67);
+#74=(REPRESENTATION_RELATIONSHIP('','',#51,#50) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#73) SHAPE_REPRESENTATION_RELATIONSHIP());
+#75=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#74,#41);
+#76=ITEM_DEFINED_TRANSFORMATION('','',#65,#66);
+#77=(REPRESENTATION_RELATIONSHIP('','',#52,#51) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#76) SHAPE_REPRESENTATION_RELATIONSHIP());
+#78=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#77,#43);
+ENDSEC;
+END-ISO-10303-21;";
+    let result = decode_source(source.as_bytes());
+    let occ_ids: Vec<_> = result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .map(|occ| occ.id.as_str())
+        .collect();
+    assert!(
+        !occ_ids.iter().any(|id| id.ends_with("#40")),
+        "ambiguous NAUO #40 must not be admitted: {occ_ids:?}"
+    );
+    assert!(
+        occ_ids.iter().any(|id| id.ends_with("#42")),
+        "valid child NAUO #42 under SubAssembly must still be emitted: {occ_ids:?}"
+    );
+}
+
+#[test]
+fn conflicting_standalone_mapped_items_remain_opaque() {
+    let result = decode_source(include_bytes!(
+        "tests/data/ps03_repeated_mapped_placements.p21"
+    ));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code == StepLossCode::BodyConflictingMappedPlacements.kind() }));
+    for id in [39u64, 40] {
+        assert!(
+            crate::test_support::retains_record_number(result.ir(), id),
+            "conflicting MAPPED_ITEM #{id} must remain preserved as an opaque record"
+        );
+    }
+}

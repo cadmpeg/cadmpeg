@@ -166,6 +166,7 @@ pub(crate) enum F3dLossCode {
     CoilShortControlsAssumed,
     CoilSupportSelectionAssumed,
     CoilInferredAxisAssumed,
+    CoilSupportRefusedAssumed,
     ConfigurationMemberUnassigned,
     ConfigurationRuleUnbound,
     ConfigurationActiveRowUnbound,
@@ -510,6 +511,7 @@ pub(crate) enum F3dLossCode {
     ParameterDrivenFlagAssumed,
     ParameterRoleAssumed,
     ParameterCompanionPayloadAssumed,
+    ParameterCompanionUnread,
     DimensionFrameIntervalAssumed,
     DimensionFrameUnread,
     DimensionAngleSectorUnread,
@@ -534,6 +536,7 @@ pub(crate) enum F3dLossCode {
     BodyAppearanceOwnerAssumed,
     SnapshotBodyMapOwnerAssumed,
     ParameterExpressionUnbound,
+    ParameterDependencyCycleBroken,
     ParameterReferencedDesignUnscoped,
     ParameterOwnerOutsideTimeline,
     DesignSketchLocusUnplaced,
@@ -748,9 +751,12 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCapOutlineAssumed,
     FeatureProfileCapCarrierAssumed,
     FeatureProfileShortestLoopAssumed,
+    FeatureProfileHalfLineSpanAssumed,
     FeatureProfileHoleBoundaryInferred,
     FeatureProfileRegionHoleInferred,
     FeatureProfileRegionDivisionAssumed,
+    FeatureProfileRegionDivisionSkipped,
+    FeatureProfileUntypedLocalIdAssumed,
     FeatureProfileTransitionRegionAssumed,
     FeatureProfilePartsOutlineAssumed,
     FeatureProfileLengthenedLineAssumed,
@@ -1063,6 +1069,7 @@ pub(crate) enum F3dLossCode {
     BodyPhysicalMaterialUnresolved,
     WorkPlaneDisplayNameAmbiguous,
     WorkPlaneDisplayNameUndecoded,
+    ScopeTableUnread,
     WriterIntegerAsReal,
     WriterDesignRecordOmitted,
 }
@@ -1210,6 +1217,7 @@ impl F3dLossCode {
             Self::CoilShortControlsAssumed => "feature.coil-short-controls-assumed",
             Self::CoilSupportSelectionAssumed => "feature.coil-support-selection-assumed",
             Self::CoilInferredAxisAssumed => "feature.coil-inferred-axis-assumed",
+            Self::CoilSupportRefusedAssumed => "feature.coil-support-refused-assumed",
             Self::ConfigurationMemberUnassigned => "configuration.member-unassigned",
             Self::ConfigurationRuleUnbound => "configuration.rule-unbound",
             Self::ConfigurationActiveRowUnbound => "configuration.active-row-unbound",
@@ -1614,6 +1622,7 @@ impl F3dLossCode {
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
             Self::ParameterRoleAssumed => "parameter.role-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
+            Self::ParameterCompanionUnread => "parameter.companion-unread",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
             Self::DimensionFrameUnread => "dimension.frame-unread",
             Self::DimensionAngleSectorUnread => "dimension.angle-sector-unread",
@@ -1640,6 +1649,7 @@ impl F3dLossCode {
             Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
             Self::SnapshotBodyMapOwnerAssumed => "material.snapshot-body-map-owner-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
+            Self::ParameterDependencyCycleBroken => "parameter.dependency-cycle-broken",
             Self::ParameterReferencedDesignUnscoped => "parameter.referenced-design-unscoped",
             Self::ParameterOwnerOutsideTimeline => "parameter.owner-outside-timeline",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
@@ -1890,9 +1900,12 @@ impl F3dLossCode {
             Self::FeatureProfileCapOutlineAssumed => "feature.profile-cap-outline-assumed",
             Self::FeatureProfileCapCarrierAssumed => "feature.profile-cap-carrier-assumed",
             Self::FeatureProfileShortestLoopAssumed => "feature.profile-shortest-loop-assumed",
+            Self::FeatureProfileHalfLineSpanAssumed => "feature.profile-half-line-span-assumed",
             Self::FeatureProfileHoleBoundaryInferred => "feature.profile-hole-boundary-inferred",
             Self::FeatureProfileRegionHoleInferred => "feature.profile-region-hole-inferred",
             Self::FeatureProfileRegionDivisionAssumed => "feature.profile-region-division-assumed",
+            Self::FeatureProfileRegionDivisionSkipped => "feature.profile-region-division-skipped",
+            Self::FeatureProfileUntypedLocalIdAssumed => "feature.profile-untyped-local-id-assumed",
             Self::FeatureProfileTransitionRegionAssumed => {
                 "feature.profile-transition-region-assumed"
             }
@@ -2305,6 +2318,7 @@ impl F3dLossCode {
             Self::BodyPhysicalMaterialUnresolved => "design.body-physical-material-unresolved",
             Self::WorkPlaneDisplayNameAmbiguous => "work-plane.display-name-ambiguous",
             Self::WorkPlaneDisplayNameUndecoded => "work-plane.display-name-undecoded",
+            Self::ScopeTableUnread => "design.scope-table-unread",
         }
     }
 
@@ -2528,6 +2542,7 @@ impl F3dLossCode {
             | Self::CoilShortControlsAssumed
             | Self::CoilSupportSelectionAssumed
             | Self::CoilInferredAxisAssumed
+            | Self::CoilSupportRefusedAssumed
             | Self::ConfigurationMemberUnassigned
             | Self::ConfigurationRuleUnbound
             | Self::ConfigurationActiveRowUnbound
@@ -2774,6 +2789,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterRoleAssumed
             | Self::ParameterCompanionPayloadAssumed
+            | Self::ParameterCompanionUnread
             | Self::DimensionFrameIntervalAssumed
             | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
@@ -2804,6 +2820,7 @@ impl F3dLossCode {
             | Self::VisualTokenAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
+            | Self::ParameterDependencyCycleBroken
             | Self::ParameterReferencedDesignUnscoped
             | Self::ParameterOwnerOutsideTimeline
             | Self::ParameterOwnerUnresolvedOmitted
@@ -2965,9 +2982,12 @@ impl F3dLossCode {
             | Self::FeatureProfileCapOutlineAssumed
             | Self::FeatureProfileCapCarrierAssumed
             | Self::FeatureProfileShortestLoopAssumed
+            | Self::FeatureProfileHalfLineSpanAssumed
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
+            | Self::FeatureProfileRegionDivisionSkipped
+            | Self::FeatureProfileUntypedLocalIdAssumed
             | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfilePartsOutlineAssumed
             | Self::FeatureProfileLengthenedLineAssumed
@@ -3193,6 +3213,7 @@ impl F3dLossCode {
             | Self::BodyDisplayNameAssumed
             | Self::WorkPlaneDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameUndecoded
+            | Self::ScopeTableUnread
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
@@ -3350,6 +3371,7 @@ impl F3dLossCode {
             | Self::CoilShortControlsAssumed
             | Self::CoilSupportSelectionAssumed
             | Self::CoilInferredAxisAssumed
+            | Self::CoilSupportRefusedAssumed
             | Self::OperationPoseApplied
             | Self::OperationPoseVersionAssumed
             | Self::OperationPoseFrameAssumed
@@ -3594,6 +3616,7 @@ impl F3dLossCode {
             | Self::ParameterDrivenFlagAssumed
             | Self::ParameterRoleAssumed
             | Self::ParameterCompanionPayloadAssumed
+            | Self::ParameterCompanionUnread
             | Self::DimensionFrameIntervalAssumed
             | Self::DimensionFrameUnread
             | Self::DimensionAngleSectorUnread
@@ -3604,6 +3627,7 @@ impl F3dLossCode {
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
             | Self::ParameterExpressionUnbound
+            | Self::ParameterDependencyCycleBroken
             | Self::ParameterReferencedDesignUnscoped
             | Self::ParameterOwnerOutsideTimeline
             | Self::ParameterOwnerUnresolvedOmitted
@@ -3760,9 +3784,12 @@ impl F3dLossCode {
             | Self::FeatureProfileCapOutlineAssumed
             | Self::FeatureProfileCapCarrierAssumed
             | Self::FeatureProfileShortestLoopAssumed
+            | Self::FeatureProfileHalfLineSpanAssumed
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
+            | Self::FeatureProfileRegionDivisionSkipped
+            | Self::FeatureProfileUntypedLocalIdAssumed
             | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfilePartsOutlineAssumed
             | Self::FeatureProfileLengthenedLineAssumed
@@ -4052,7 +4079,8 @@ impl F3dLossCode {
             | Self::BodyVisibilityAmbiguous
             | Self::BodyDisplayNameAssumed
             | Self::WorkPlaneDisplayNameAmbiguous
-            | Self::WorkPlaneDisplayNameUndecoded => LossTaxonomy::AttributesNotTransferred,
+            | Self::WorkPlaneDisplayNameUndecoded
+            | Self::ScopeTableUnread => LossTaxonomy::AttributesNotTransferred,
             Self::BrepBlobUndecoded
             | Self::SurfaceShapeNotDecoded
             | Self::GeometryNotTransferred
@@ -4327,6 +4355,7 @@ mod tests {
                 "feature.coil-short-controls-assumed",
                 "feature.coil-support-selection-assumed",
                 "feature.coil-inferred-axis-assumed",
+                "feature.coil-support-refused-assumed",
                 "configuration.member-unassigned",
                 "configuration.rule-unbound",
                 "configuration.active-row-unbound",
@@ -4615,6 +4644,7 @@ mod tests {
                 "parameter.driven-flag-assumed",
                 "parameter.role-assumed",
                 "parameter.companion-payload-assumed",
+                "parameter.companion-unread",
                 "dimension.frame-interval-assumed",
                 "dimension.frame-unread",
                 "dimension.angle-sector-unread",
@@ -4639,6 +4669,7 @@ mod tests {
                 "material.body-appearance-owner-assumed",
                 "material.snapshot-body-map-owner-assumed",
                 "parameter.expression-unbound",
+                "parameter.dependency-cycle-broken",
                 "parameter.referenced-design-unscoped",
                 "parameter.owner-outside-timeline",
                 "design.sketch-locus-unplaced",
@@ -4817,9 +4848,12 @@ mod tests {
                 "feature.profile-cap-outline-assumed",
                 "feature.profile-cap-carrier-assumed",
                 "feature.profile-shortest-loop-assumed",
+                "feature.profile-half-line-span-assumed",
                 "feature.profile-hole-boundary-inferred",
                 "feature.profile-region-hole-inferred",
                 "feature.profile-region-division-assumed",
+                "feature.profile-region-division-skipped",
+                "feature.profile-untyped-local-id-assumed",
                 "feature.profile-transition-region-assumed",
                 "feature.profile-parts-outline-assumed",
                 "feature.profile-lengthened-line-assumed",
@@ -5107,6 +5141,7 @@ mod tests {
                 "design.body-physical-material-unresolved",
                 "work-plane.display-name-ambiguous",
                 "work-plane.display-name-undecoded",
+                "design.scope-table-unread",
                 "writer.integer-as-real",
                 "writer.design-record-omitted",
             ]
