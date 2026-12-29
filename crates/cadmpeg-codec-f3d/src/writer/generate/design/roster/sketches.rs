@@ -1099,3 +1099,18 @@ pub(super) fn transform(plane: OriginPlane) -> [f64; 9] {
     let [o, u, v] = plane.entity_frame();
     [o[0], o[1], o[2], u[0], u[1], u[2], v[0], v[1], v[2]]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curve_payload_refuses_zero_length_line() {
+        let line = CurveGeometry::Line { start: 0, end: 0 };
+        let points = [[1.0, 2.0]];
+        assert!(
+            curve_payload(&line, &points).is_err(),
+            "zero-length line must be refused instead of fabricating direction (1, 0)"
+        );
+    }
+}

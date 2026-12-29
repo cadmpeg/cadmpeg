@@ -1453,6 +1453,35 @@ mod variable_blend_value_tests {
         assert_eq!(refusal.dimension, ResourceDimension::RecursionDepth);
         assert_eq!(refusal.operation, "decode ASM variable blend value");
     }
+
+    #[test]
+    fn fixed_width_scales_width_to_millimetres() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_ir::geometry::variable_blends::VariableBlendValuePayload;
+
+        let tokens = [
+            Token::Str("fixed_width".into()),
+            Token::Enum(0),
+            Token::True,
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(2.0),
+        ];
+        let mut cur = Cur::at(&tokens, 0);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("empty test input fits input limit");
+        let value = variable_blend_value(&ctx, &mut cur, 0)
+            .expect("fixed_width parses")
+            .expect("within limits");
+        match value.payload {
+            VariableBlendValuePayload::FixedWidth { width, .. } => {
+                assert_eq!(width, 20.0);
+            }
+            other => panic!("expected FixedWidth, got {other:?}"),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -538,3 +538,49 @@ fn pcurves<'a>(coedges: &'a [Coedge], loops: &'a [Loop]) -> impl Iterator<Item =
         .chain(loops.iter().flat_map(Loop::vertex_pcurves))
         .map(|use_| &use_.pcurve)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::ids::ShellId;
+
+    #[test]
+    fn split_shell_id_skips_existing_component_shell() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        let shell_id = ir.geometry.shells[0].id.clone();
+        let region_id = ir.geometry.shells[0].region.clone();
+        let colliding = ShellId::from(
+            Identity::from(&shell_id).with_key_tail(
+                &IdentityKeyTail::empty()
+                    .dash(cadmpeg_ir::identity_key!("component"))
+                    .dash(1usize),
+            ),
+        );
+        ir.geometry
+            .shells
+            .push(Shell::new(colliding.clone(), region_id));
+        ir.geometry.regions[0].shells.push(colliding);
+
+        // Two opposite faces share no edge or vertex; omitting the remaining four splits the shell.
+        let keep = [
+            ir.geometry.faces[0].id.clone(),
+            ir.geometry.faces[1].id.clone(),
+        ];
+        let omitted_surfaces: BTreeSet<SurfaceId> = ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| !keep.contains(&face.id))
+            .map(|face| face.surface.clone())
+            .collect();
+        omit_faces(&mut ir, &omitted_surfaces);
+
+        let ids: Vec<&str> = ir.geometry.shells.iter().map(|s| s.id.as_str()).collect();
+        let unique: BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(
+            ids.len(),
+            unique.len(),
+            "duplicate shell IDs emitted: {ids:?}"
+        );
+    }
+}
