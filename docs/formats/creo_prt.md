@@ -503,7 +503,7 @@ Reference identifiers use a narrower grammar in `crv_array` suffixes, DEPDB suff
 | `80..bf XX` | Canonical two-byte identifier with value at least `128`. |
 | `c0..ff`    | Invalid reference-identifier start byte.                 |
 
-`srf_array` row fields use the compact integers of the first table, and a `c0..df` head starts the packed tier of §3.
+`srf_array` row fields use the compact integers of the first table, and a `c0..df` head starts the packed tier of §3. The two value bytes of a packed `c0..df XX YY` field are raw big-endian integer bytes and may equal `e3` (the compound-close token byte).
 
 In `crv_array` positional row headers and topology suffixes, the curve and generator identifiers and the face, successor-edge, and reference-geometry fields also accept the packed tier `c0..df XX YY` for values at least `0x4000`; a packed value below `0x4000` is not a canonical identifier.
 
@@ -2141,14 +2141,19 @@ Prefixes `2c`, `4e..4f`, `52`, `54`, and `58..5a` reconstruct
 `3F <tail6> 00`; `45` reconstructs `BF <tail6> 00`.
 The fixed-width forms are `28 <tail7> → 3F <tail7>`,
 `2d <tail7> → 40 <tail7>`, `31 <tail6> → 40 <tail6> 00`,
-`41 <tail7> → 3F <tail7>`, `46 <tail7> → C0 <tail7>`, and
+`41 <tail7> → 3F <tail7>` in the shared lane (negated to `BF <tail7>` during
+tabulated-cylinder placement), `46 <tail7> → C0 <tail7>`, and
 `4a <tail6> → C0 <tail6> 00`.
 In the second-coordinate lane, prefixes `5c` and `5e..a3` use the positive DICT mapping.
 Negative prefixes `a4..a6`, `a7..b2`, and `b3..c7` add to `BF2B`, `BF2C`, and
 `BF2D`. Prefixes `c8..cf`, `d0..dc`, `dd`, and `de..df` add to `BF2D`,
 `BF2E`, `BF2F`, and `BF32`, respectively. Prefixes `2c`, `4c..4d`, `50`, and `54` reconstruct
 `3F <tail6> 00`; `45` reconstructs `BF <tail6> 00`; `28` and `41`
-reconstruct `3F <tail7>`.
+reconstruct `3F <tail7>`. During tabulated-cylinder placement, directrix point
+bodies and envelope frames apply the symmetric sign-pair table (`41 → BF`,
+`2d → 40`, and `46 → C0`), while shared surface-row scalar callers and the
+paired-short partner lookup continue reading `41 <byte1> <tail6>` with high
+byte `3F`.
 A second-coordinate `4d <tail6>`, `50 <tail6>`, or `54 <tail6>` point token
 omits IEEE byte one when the owning row's six-scalar frame contains exactly one
 `41 <byte1> <tail6>` slot with the same six-byte tail. The token then
@@ -2157,13 +2162,19 @@ unique frame partner, the token uses the `3F <tail6> 00` form.
 
 A replay-bound six-scalar frame stores two opposite corners of the directrix
 and extrusion bounds. Slots zero and three use the first directrix-coordinate
-lane, slots two and five use the second directrix-coordinate lane, and slots one
-and four store the sweep bounds. In a first-coordinate frame slot,
-`4a <tail6>` reconstructs as the positive `40 <tail6> 00` exception. When exactly two
+lane (with `41 <tail7> → BF <tail7>` and `4a <tail6> → C0 <tail6> 00` applied
+during tabulated-cylinder placement), slots two and five use the
+second directrix-coordinate lane (with `41 <tail7> → BF <tail7>`,
+`2d <tail7> → 40 <tail7>`, and `46 <tail7> → C0 <tail7>` applied during
+placement), and slots one and four store the sweep bounds (with
+`41 <tail7> → BF <tail7>` and `46 <tail7> → C0 <tail7>` applied during
+placement, while `2d` already uses the first frame lane). When exactly two
 frame-axis spans equal the first-to-last control-point spans of the two
 directrix coordinates, those axes define the directrix chart. Interior control
-points do not widen these spans. Each directrix axis is a signed unit-slope
-affine map. A layout whose second and fifth scalar prefixes are `46` uses the
+points do not widen these spans. Each directrix axis is a single unit-slope
+affine map `target = slope * local + intercept` (`slope` in `{+1, -1}`) matching
+the stored frame pair in either order without flipping individual frame-endpoint
+signs. A layout whose second and fifth scalar prefixes are `46` uses the
 magnitude of the joined prototype chart-origin component on the first
 directrix axis and zero on the second axis. The `_ 42 _ _ 18 _` layout uses zero
 intercepts on both axes. Every other complete frame selects exactly one of a
