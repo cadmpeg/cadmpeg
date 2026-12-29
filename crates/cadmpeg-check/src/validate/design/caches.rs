@@ -205,7 +205,11 @@ fn program_reads<'a>(statements: &'a [Statement], parameter: &str) -> Vec<&'a No
 fn check_coupling(feature: &str, coupling: &Coupling, findings: &mut Vec<Finding>) {
     let (ratio, radii) = match coupling {
         Coupling::Gear { ratio, radii } | Coupling::Belt { ratio, radii } => (ratio, radii),
-        Coupling::RackPinion { .. } | Coupling::Screw { .. } | Coupling::Native(_) => return,
+        Coupling::RackPinion { .. }
+        | Coupling::Screw { .. }
+        | Coupling::Linear { .. }
+        | Coupling::Cam(_)
+        | Coupling::Native(_) => return,
     };
     let (
         Some(Dimension::Literal(ratio)),

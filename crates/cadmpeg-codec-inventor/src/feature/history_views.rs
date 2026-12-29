@@ -11,8 +11,8 @@
 //! A stored-body Base result that the final model no longer holds reads the
 //! same view.
 
-use cadmpeg_asm::brep::inspect_with_table;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
+use cadmpeg_asm::brep::{inspect, DecodeOptions, SubtypeSource};
 use cadmpeg_asm::history::materialize_record_refs;
 use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::sab::Record;
@@ -250,12 +250,16 @@ fn decode_scratch<T>(
 ) -> Result<Decoded<T>, CodecError> {
     let stream = format!("inventor:history:{ordinal}");
     with_state_table(ctx, records.archive, versions, |scratch, table| {
-        let brep = inspect_with_table(
+        let brep = inspect(
             scratch,
             table,
-            (Some(&header.metadata), records.subtypes),
-            &stream,
-            cadmpeg_asm::asm_format!("inventor"),
+            DecodeOptions {
+                header: Some(&header.metadata),
+                source_bytes: None,
+                subtypes: SubtypeSource::Table(records.subtypes),
+                stream: &stream,
+                format: cadmpeg_asm::asm_format!("inventor"),
+            },
         )?;
         use_state(scratch, transfer_inspection(scratch, brep)?)
     })
