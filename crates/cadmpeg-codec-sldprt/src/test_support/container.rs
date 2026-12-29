@@ -33,7 +33,16 @@ pub(super) fn zlib(data: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn make_block(type_id: u32, section: &str, payload: &[u8]) -> Vec<u8> {
-    let comp = raw_deflate(payload);
+    make_block_of(type_id, section, payload, &raw_deflate(payload))
+}
+
+/// A block that holds the bytes of `payload` uncompressed, in one stored DEFLATE block.
+pub(crate) fn make_stored_block(type_id: u32, section: &str, payload: &[u8]) -> Vec<u8> {
+    let comp = cadmpeg_test_support::zip_fixture::deflate_stored_block(payload);
+    make_block_of(type_id, section, payload, &comp)
+}
+
+fn make_block_of(type_id: u32, section: &str, payload: &[u8], comp: &[u8]) -> Vec<u8> {
     let preamble = swap_name(section);
     let mut b = Vec::new();
     b.extend_from_slice(&MARKER);
@@ -43,7 +52,7 @@ pub(crate) fn make_block(type_id: u32, section: &str, payload: &[u8]) -> Vec<u8>
     b.extend_from_slice(&(u32::try_from(payload.len()).expect("length fits u32")).to_le_bytes());
     b.extend_from_slice(&(u32::try_from(preamble.len()).expect("length fits u32")).to_le_bytes());
     b.extend_from_slice(&preamble);
-    b.extend_from_slice(&comp);
+    b.extend_from_slice(comp);
     b
 }
 
