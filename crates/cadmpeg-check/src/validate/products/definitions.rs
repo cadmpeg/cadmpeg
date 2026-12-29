@@ -128,7 +128,7 @@ fn check_units(id: &str, units: &UnitSystem, findings: &mut Vec<Finding>) {
 }
 
 fn error(findings: &mut Vec<Finding>, check: Check, entity: &str, message: Ruled<'_>) {
-    record_finding(findings, check, Severity::Error, Some(entity), message);
+    crate::validate::record_error(findings, check, entity, message);
 }
 
 pub(in crate::validate) fn last_prototype<'a>(

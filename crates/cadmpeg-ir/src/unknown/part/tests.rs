@@ -818,6 +818,52 @@ fn a_tail_gains_the_wrapper_s_dropped_and_marked_records_in_order() {
 }
 
 #[test]
+fn give_up_restating_uses_structured_fields_instead_of_message_search() {
+    use crate::provenance::{SourceProvenance, StreamName};
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = open_source(&arena);
+    let old_id = GivenUpPart::record_id("synthetic", "face", "Body.bin").expect("record id");
+    let custom = super::Cause::Unreadable.note(format!("damaged payload mentioning {old_id}"));
+    let nested = GivenUpPart::of_record(
+        "synthetic",
+        "face",
+        "Body.bin",
+        b"raw".to_vec(),
+        [ArenaClass::Model],
+        custom,
+    )
+    .expect("of_record")
+    .nested_in(&ctx, &StreamName::try_from("Outer".to_owned()).unwrap())
+    .expect("nested");
+    let new_id = nested.id().clone();
+    assert_ne!(new_id, old_id);
+    assert!(
+        nested.loss().message.contains(new_id.as_str())
+            && nested.loss().message.contains("Outer/Body.bin"),
+        "expected new id and stream in {:?}",
+        nested.loss().message
+    );
+
+    let stream = StreamName::try_from("old".to_owned()).expect("stream");
+    let id = Identity::new("t:r:rec#1").expect("id");
+    let mut record = super::GivenUpRecord::new(
+        id,
+        Cause::Unreadable,
+        "bad t:r:rec#1 stream=\"old\" offset=9",
+    )
+    .at(SourceProvenance::in_stream("nx", stream, 42))
+    .loss();
+    super::rescope_stream(&mut record, &|_| Some("new".to_owned())).unwrap();
+    super::rescope_give_up(&mut record, |text| Ok(format!("{text}@s"))).unwrap();
+    assert_eq!(
+        record.message,
+        "record t:r:rec#1@s stream=\"new\" offset=42 given up: \
+         bad t:r:rec#1 stream=\"old\" offset=9; dropped=[]"
+    );
+}
+
+#[test]
 fn a_part_and_a_record_name_the_records_they_mark_sorted() {
     let arena = DecodeArena::new();
     let (ctx, root) = open_source(&arena);

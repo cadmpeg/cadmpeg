@@ -1266,13 +1266,7 @@ impl Loop {
 
     /// Iterates over every vertex referenced directly by this boundary.
     pub fn vertices(&self) -> impl Iterator<Item = &VertexId> {
-        let (singular, anchored) = match &self.boundary {
-            LoopBoundary::Vertex { vertex, .. } => (Some(vertex), &[][..]),
-            LoopBoundary::Ring(ring) => (None, ring.vertex_uses()),
-        };
-        singular
-            .into_iter()
-            .chain(anchored.iter().map(|use_| &use_.vertex))
+        self.vertex_occurrences().map(|(vertex, _, _)| vertex)
     }
 
     /// Next coedge in this ring after `id`.
@@ -1297,22 +1291,17 @@ impl Loop {
         if self.id != coedge.owner_loop {
             return None;
         }
-        Some((
-            self.next_coedge(&coedge.id)?.clone(),
-            self.previous_coedge(&coedge.id)?.clone(),
-        ))
+        let ring = self.coedges();
+        let index = ring.iter().position(|item| item == &coedge.id)?;
+        let next = ring.get((index + 1) % ring.len())?.clone();
+        let previous = ring.get((index + ring.len() - 1) % ring.len())?.clone();
+        Some((next, previous))
     }
 
     /// Iterates over every parameter-space image attached to a boundary vertex.
     pub fn vertex_pcurves(&self) -> impl Iterator<Item = &PcurveUse> {
-        let (singular, anchored) = match &self.boundary {
-            LoopBoundary::Vertex { pcurves, .. } => (Some(pcurves.as_slice()), &[][..]),
-            LoopBoundary::Ring(ring) => (None, ring.vertex_uses()),
-        };
-        singular
-            .into_iter()
-            .flatten()
-            .chain(anchored.iter().flat_map(|use_| use_.pcurves.iter()))
+        self.vertex_occurrences()
+            .flat_map(|(_, _, pcurves)| pcurves.iter())
     }
 
     /// Removes each parameter-space image of a boundary vertex that `keep`
@@ -1498,21 +1487,23 @@ impl EdgeCarrier {
         curve: Option<CurveId>,
         param_range: Option<[f64; 2]>,
     ) -> Result<Self, &'static str> {
-        match (curve, param_range) {
-            (None, None) => Ok(Self::Free),
-            (Some(curve), None) => Ok(Self::Curve(curve)),
-            (Some(curve), Some(range)) => ParameterInterval::new(range)
-                .map(|interval| Self::Bounded(curve, interval))
-                .map_err(|_| "edge param_range must be finite and ordered"),
-            (None, Some([start, end])) => {
-                let start = crate::scalar::FiniteReal::new(start);
-                let end = crate::scalar::FiniteReal::new(end);
-                match (start, end) {
-                    (Some(start), Some(end)) => Ok(Self::Endpoints([start, end])),
-                    _ => Err("edge param_range endpoints must be finite"),
-                }
+        let range = match param_range {
+            Some([start, end]) => {
+                let (Some(start), Some(end)) = (
+                    crate::scalar::FiniteReal::new(start),
+                    crate::scalar::FiniteReal::new(end),
+                ) else {
+                    return Err(if curve.is_some() {
+                        "edge param_range must be finite and ordered"
+                    } else {
+                        "edge param_range endpoints must be finite"
+                    });
+                };
+                Some([start, end])
             }
-        }
+            None => None,
+        };
+        Self::from_finite_parts(curve, range)
     }
 
     /// Return the carrier curve, when the carrier states one.

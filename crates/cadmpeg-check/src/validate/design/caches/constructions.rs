@@ -33,6 +33,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::{Bound, Dimension};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::sketch_measure::Straight;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -267,15 +268,18 @@ fn direction(locus: Locus) -> Option<Vector3> {
 }
 
 fn skew(first: Vector3, second: Vector3) -> f64 {
-    first.cross(second).norm().min(1.0).portable_asin()
+    let zero = Vector3::new(0.0, 0.0, 0.0);
+    Straight::new(zero, first)
+        .sine(Straight::new(zero, second))
+        .portable_asin()
 }
 
 fn to_line(point: Vector3, origin: Vector3, direction: Vector3) -> f64 {
-    (point - origin).cross(direction).norm()
+    Straight::new(origin, direction).distance(point)
 }
 
 fn to_plane(point: Vector3, origin: Vector3, normal: Vector3) -> f64 {
-    (point - origin).dot(normal)
+    Straight::new(origin, normal).along(point)
 }
 
 fn incidence(subject: Locus, reference: Locus) -> Option<Residuals> {
