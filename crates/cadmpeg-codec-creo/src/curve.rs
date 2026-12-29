@@ -7839,9 +7839,8 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
         let Some(body) = payload.get(array_start..array_end) else {
             continue;
         };
-        let decoded =
-            two_chart_mode_sample_count(body, 0, count, cache, TwoChartScalarMode::Angular);
-        let Some((sample_count, token_count, TwoChartScalarMode::Angular)) = decoded else {
+        let decoded = two_chart_angular_sample_count(body, 0, count, cache);
+        let Some((sample_count, token_count, mode)) = decoded else {
             if decoded.is_none() && count != 2 {
                 losses.push(crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.note(format!("Curve {} named sampled pcurve at byte {points_label} has no complete angular scalar frame; its bytes remain native", topology.curve_id)));
             }
@@ -7855,7 +7854,7 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
             end: body.len(),
             sample_count,
             token_count,
-            mode: TwoChartScalarMode::Angular,
+            mode,
             offset: topology.offset,
         };
         let mut samples = ctx.alloc_filled(
@@ -7875,7 +7874,9 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
                 true
             });
         if complete && flat.next().is_none() {
-            angular_ids.insert(topology.curve_id);
+            if matches!(frame.mode, TwoChartScalarMode::Angular) {
+                angular_ids.insert(topology.curve_id);
+            }
             result.push(TwoChartPcurveSamples {
                 curve_id: topology.curve_id,
                 faces,

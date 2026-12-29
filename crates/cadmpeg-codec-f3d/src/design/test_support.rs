@@ -851,7 +851,7 @@ pub(crate) fn parameter_owner_wire(
         record_index,
         scope_record_index,
         local_ordinal: 0,
-        evaluated_value: 0.2,
+        evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(0.2).unwrap(),
         evaluated_value_offset: 40,
         parameter_record_index: record_index + 1,
         owned_ordinal: 0,

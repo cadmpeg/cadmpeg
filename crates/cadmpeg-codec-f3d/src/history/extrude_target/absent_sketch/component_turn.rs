@@ -16,8 +16,10 @@ use crate::design::decode::scopes::component_context::scope_components;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(crate) struct Sources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
@@ -69,9 +71,19 @@ pub(crate) fn drop_turned(
 }
 
 fn turns(occurrence: &DesignComponentOccurrence, normal: Vector3) -> bool {
-    occurrence.transform().is_some_and(|placement| {
-        normal.dot(normal) - turned(placement.value, normal).dot(normal) > EPS_NORMAL
-    })
+    occurrence
+        .transform()
+        .is_some_and(|placement| moves_axis(placement.value, normal))
+}
+
+/// Whether the component of an Extrude was turned at the pick, so that `normal`
+/// has another direction in it.
+pub(super) fn is_turned(places: &DesignProfilePlaces, normal: Vector3) -> bool {
+    moves_axis(places.own.placement, normal)
+}
+
+fn moves_axis(placement: SketchPlacementMatrix, axis: Vector3) -> bool {
+    axis.dot(axis) - turned(placement, axis).dot(axis) > EPS_NORMAL
 }
 
 /// Whether each occurrence of `component`, and each one that holds it, leaves

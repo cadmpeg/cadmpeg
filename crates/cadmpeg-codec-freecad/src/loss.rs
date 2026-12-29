@@ -133,6 +133,8 @@ pub(crate) enum FreecadLossCode {
     DesignTextOutlineUnstated,
     DesignDraftOutlineAsCurves,
     DesignDraftOutlineUnstated,
+    DesignSprocketOutlineAsCurves,
+    DesignSprocketOutlineUnstated,
     ProcessOperandNotTransferred,
 }
 }
@@ -272,6 +274,8 @@ impl FreecadLossCode {
             Self::DesignTextOutlineUnstated => "design.text-outline-unstated",
             Self::DesignDraftOutlineAsCurves => "design.draft-outline-as-curves",
             Self::DesignDraftOutlineUnstated => "design.draft-outline-unstated",
+            Self::DesignSprocketOutlineAsCurves => "design.sprocket-outline-as-curves",
+            Self::DesignSprocketOutlineUnstated => "design.sprocket-outline-unstated",
             Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
@@ -390,6 +394,8 @@ impl FreecadLossCode {
             | Self::DesignTextOutlineUnstated
             | Self::DesignDraftOutlineAsCurves
             | Self::DesignDraftOutlineUnstated
+            | Self::DesignSprocketOutlineAsCurves
+            | Self::DesignSprocketOutlineUnstated
             | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
@@ -507,7 +513,9 @@ impl FreecadLossCode {
             | Self::DesignTextOutlineAsCurves
             | Self::DesignTextOutlineUnstated
             | Self::DesignDraftOutlineAsCurves
-            | Self::DesignDraftOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
+            | Self::DesignDraftOutlineUnstated
+            | Self::DesignSprocketOutlineAsCurves
+            | Self::DesignSprocketOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
             Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -665,6 +673,8 @@ mod tests {
                 "design.text-outline-unstated",
                 "design.draft-outline-as-curves",
                 "design.draft-outline-unstated",
+                "design.sprocket-outline-as-curves",
+                "design.sprocket-outline-unstated",
                 "process.operand-not-transferred",
             ]
         );

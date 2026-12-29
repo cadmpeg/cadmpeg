@@ -2522,6 +2522,8 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(body);
     view.seek(cursor)?;
     let old_constant = |tag| match tag {
+        0x03 => Some(0.125_f64),
+        0x0c => Some(0.1_f64),
         0x0d => Some(0.25_f64),
         0x0e => Some(0.5),
         0x0f => Some(1.0),
@@ -2532,7 +2534,9 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
         _ => None,
     };
     let expanded_constant = |tag| match tag {
+        0x03 => Some(0.125),
         0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+        0x0c => Some(0.1),
         0x0d => Some(0.25),
         0x0e => Some(0.5_f64),
         0x0f => Some(1.0),
@@ -2596,7 +2600,9 @@ pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(
         return None;
     }
     let base = match view.u8()? {
+        0x03 => 0.125,
         0x04 => f64::from_bits(0x3fef_ffff_ffff_ffff),
+        0x0c => 0.1,
         0x0d => 0.25,
         0x0e => 0.5,
         0x0f => 1.0,
@@ -2844,6 +2850,19 @@ pub(crate) fn decode_stateful_scalar_run(
                 f64::from_be_bytes([bytes[0], bytes[1], bytes[2], 0, 0, 0, 0, 0]),
                 1,
                 cursor + 4,
+            )
+        }
+        0xeb if matches!(
+            kind,
+            StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+        ) =>
+        {
+            let bytes = body.get(cursor + 1..cursor + 5)?;
+            (
+                // endian-exception: reconstructed-scalar
+                f64::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3], 0, 0, 0, 0]),
+                1,
+                cursor + 5,
             )
         }
         0x12 if matches!(

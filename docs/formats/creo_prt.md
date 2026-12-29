@@ -3680,10 +3680,10 @@ and `13` as positive two pi. The pcurve, two-chart, and cylinder-rotation
 scalar streams also read the nine-byte section full-width scalar `ed <tail8>`
 as a big-endian binary64 value; the opener is not part of the IEEE word and a
 non-finite value is refused. The three-byte form `00 K B`, with
-`K` in `0d`, `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754
+`K` in `03`, `0c`, `0d`, `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754
 byte of the corresponding constant with `B`. Those constants are positive one
-quarter, positive one half, positive one, negative one, positive pi, positive
-pi/2, and positive two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
+eighth, positive one tenth, positive one quarter, positive one half, positive
+one, negative one, positive pi, positive pi/2, and positive two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
 `3c X Y 00 00 00 00 00`; `34 X Y` reconstructs
 `bc X Y 00 00 00 00 00`. A bare `04` token is the largest double below one
 in the angular, legacy two-chart, revolution-endpoint, and pcurve streams. A
@@ -3696,8 +3696,10 @@ use `e4`, `e5`, and `e6`; pcurve streams also admit the counted `e7` form.
 The scalar stream uses the direct eight-slot pcurve literals and bounded
 repeats, including `12` positive pi/2 and `e7 <count>`. The first scalar is
 a literal. A counted body also reads constant-replacement heads `00..=02`
-with selector `04` (largest double below one), `0d`, `0e`, `0f`, `10`, `11..=16`
-(angular literals), or `18` (zero) and `n + 1` low-byte replacements, and
+with selector `03` (one eighth), `04` (largest double below one), `0c` (one
+tenth), `0d`, `0e`, `0f`, `10`, `11..=16` (angular literals), or `18` (zero) and
+`n + 1` low-byte replacements, the five-byte zero-padded big-endian binary64
+prefix `eb <b0..b3>` (finite values only), and
 the grouped lattice prefixes `19..=4a` of §9.1 (forms 0, 1, 2, and 4 as listed;
 form 3 as the four-byte `lead x y z 00 00 00 00` image). Prefix
 `a4 <tail6>` maps to the IEEE high bytes `bf c0`. In complete direct, replay,
@@ -3782,13 +3784,15 @@ exactly one directed circular interval. That interval supplies the edge's
 oriented circle and parameter range. The cap pcurve is the circle's complete
 projection through the admitted plane chart.
 
-A type-two named `crv_pnt_arr f9 <count> 04` stores the angular stream in
-`count` four-scalar rows, with `count >= 2`. Its bounded body ends at the
-following type-one `crv_hdr_geom_ptr[0]` field. Its unique prototype topology
-supplies both face identifiers. The first and final rows give the endpoints;
-all intermediate rows retain their corresponding chart samples. The array
-count, both face references, complete field boundary, and angular scalar
-production must all be defined.
+A type-two named `crv_pnt_arr f9 <count> 04` stores the angular or legacy
+two-chart stream in `count` four-scalar rows, with `count >= 2`. Its bounded
+body ends at the following type-one `crv_hdr_geom_ptr[0]` field. Its unique
+prototype topology supplies both face identifiers. The first and final rows
+give the endpoints; all intermediate rows retain their corresponding chart
+samples. The array count, both face references, complete field boundary, and
+angular or legacy scalar production must all be defined. When the legacy
+fallback decodes a named array that contains no angular token, the record is
+not marked as angular.
 
 The angular chart construction uses two independently defined, complete
 incident-face frames for its model-space constraints. Every corresponding model-space point is finite, and the two
@@ -4741,13 +4745,17 @@ distance uses the Euclidean distance. A rejected binding retains the native
 relation and operands without a parameter and charges
 `section.dimension-binding-contradiction`. This test only rejects the selected
 parameter; it does not select a replacement parameter.
-When the selected dimension is schema-defined with stored value zero, the same
+When the selected dimension is schema-defined with stored value zero, or when
+a type-zero relation has sign zero and dimension selector zero while the two
+endpoints of the joined line agree on the fixed coordinate, the same
 type-zero linear operand vectors instead replay an orientation incidence only
 when the relation joins exactly one active unary type-one or type-two incidence
 on the same line, the vector point pair is that line's endpoint pair, and the
 line's independent orientation selectors agree with the incidence kind. The
 relation transfers as the joined horizontal or vertical line constraint without
-a dimensional parameter. A nonzero schema-defined value remains native.
+a dimensional parameter. When an unindexed sign-zero row does not satisfy those
+orientation-replay conditions, it falls through to ordinary distance transfer.
+A nonzero schema-defined value remains native.
 The same locus and entity mappings apply when the joined incidence is disabled;
 the resulting distance is inactive and does not require its equation to be
 satisfied by resolved geometry.
@@ -6501,12 +6509,15 @@ define this pcurve.
 A partial stored cylinder domain selects a circular edge interval when the
 circle has the same axis line and radius, both endpoint heights agree and
 lie inside the axial limits, both endpoint angles have unique lifts inside
-the angular limits, and the angular midpoint maps onto the circle. All
-incident partial domains select the same directed arc. A full-turn domain
-leaves arc selection to the boundary chart. The edge starts at angle zero
-in its oriented circle frame and ends at the selected positive angular span.
-An agreeing native endpoint pair witnesses the complete projected circle
-pcurve with that interval.
+the angular limits, and the angular midpoint maps onto the circle. The edge
+endpoints and the angular midpoint lie on the circle within the same
+position-relative tolerance used to match the cylinder frame and radius
+(`1e-9` times the larger of the circle radius, coordinate magnitudes, and
+`1.0`). All incident partial domains select the same directed arc. A
+full-turn domain leaves arc selection to the boundary chart. The edge starts
+at angle zero in its oriented circle frame and ends at the selected positive
+angular span. An agreeing native endpoint pair witnesses the complete
+projected circle pcurve with that interval.
 
 Two partial cylinder domains define a shared straight generator when their
 axis lines and radii agree, exactly one angular boundary of each domain
@@ -6970,9 +6981,11 @@ A hidden plane with distinct outline corners stores a bounding box. The four
 parameter-rectangle corners, mapped through the stored frame, reproduce the
 coordinate minima and maxima of that box. The limits are increasing in both
 parameter directions. This rule applies to tilted planes as well as planes
-parallel to a model coordinate plane. A one-point outline supplies no extent;
-its point lies in the stored frame plane. The complete frame supplies the
-plane equation and parameter axes.
+parallel to a model coordinate plane. A one-point outline supplies no extent
+and need not lie in the stored frame plane of a hidden construction plane
+(`NovisGeom`). The complete right-handed orthonormal frame supplies the plane
+equation and parameter axes. An active datum plane (`ActDatums`) still requires
+the outline point to lie in the stored frame plane.
 
 A stored construction frame requires a complete counted row.
 Each materialized plane row in an incomplete counted array reports
@@ -8207,10 +8220,18 @@ An annotation dimension's `dim_array` element stores `p_sld_info` as
 fields `ref_type` and `ref_id`. `ref_id` and `ref_type` equal the `AE_Id` and
 `AE_Type` of the dimension's annotation element. The `attach_ptr` chain
 follows. Each link stores the attachment fields of a tolerance placement,
-and `next_attach_ptr` stores the next link. An annotation dimension stores two
-links. Attachment type `25` selects a surface and type `1` selects an edge.
-A type-`25` `attach_id` names a `VisibGeom` surface or an `ActDatums`
-surface.
+with a framed `att_offsets` header (`f8 <count> f7 <class> fb` for nonzero
+counts), and `next_attach_ptr` stores the next link. Nested compounds inside
+`att_offsets` do not carry that framed header and are not `attach_ptr` links.
+An annotation dimension stores one or two links. Attachment type `25` selects
+a surface and type `1` selects an edge. A single type-`25` link selects the
+faces of that surface. A mixed type-`25` and type-`1` pair selects the
+surface's faces and the referenced edge directly in stored order when both
+resolve. Two type-`1` links that share a face select each edge's unique
+unshared face; two identical type-`1` links select that edge directly, and two
+distinct type-`1` links that share no face select both edges directly when both
+exist in the topology. A type-`25` `attach_id` names a `VisibGeom` surface or
+an `ActDatums` surface.
 
 The `set_datum_tag_xar` named prototype stores a datum label in
 `p_datum_tag_name` and a zero-based `gtol_datum_def_xar` slot in `dtm_def_id`.

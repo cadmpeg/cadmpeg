@@ -189,6 +189,7 @@ fn operation(name: &str) -> FeatureOperation {
         },
         _ if name.starts_with("facets") => family(OperationFamily::Mesh),
         _ if name.starts_with("mesh") => native("Base Mesh Feature"),
+        _ if name.starts_with("form") => family(OperationFamily::Form),
         _ => family(OperationFamily::Extrude),
     }
 }
