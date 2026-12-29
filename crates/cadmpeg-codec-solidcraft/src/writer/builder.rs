@@ -2079,7 +2079,11 @@ struct WrittenTimeline {
 }
 
 /// Reports each refused feature that no freeze of `timeline` names.
-fn report_refused(lowered: &LoweredDesign, write: &FeatureWrite<'_>, timeline: &WrittenTimeline) {
+fn report_refused(
+    lowered: &LoweredDesign,
+    write: &FeatureWrite<'_, '_>,
+    timeline: &WrittenTimeline,
+) {
     for item in &lowered.features {
         let id = &item.feature.id;
         if let Some(reason) = write
