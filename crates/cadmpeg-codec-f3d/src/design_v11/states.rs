@@ -5767,17 +5767,17 @@ fn entry_native_ref(entry: &Entry<'_>, histories: &[History<'_>]) -> Option<Iden
 
 type CurrentNamesById<'a> = FastMap<&'a str, Vec<(&'a EntityRef, &'a NameEntry)>>;
 
-struct FinishContext<'a> {
-    unstepped: &'a BTreeSet<&'a str>,
+struct FinishContext<'a, 's> {
+    unstepped: &'a BTreeSet<&'s str>,
     named: &'a mut BTreeSet<EntityRef>,
-    current: &'a ScopeCurrentView<'a>,
-    current_names: &'a CurrentNamesById<'a>,
-    unheld_names: &'a mut Vec<&'a str>,
+    current: &'a ScopeCurrentView<'s>,
+    current_names: &'a CurrentNamesById<'s>,
+    unheld_names: &'a mut Vec<&'s str>,
     delta_id: &'a EvaluationId,
     global: &'a Topology,
-    entry: &'a Entry<'a>,
-    inerts: Vec<&'a Entry<'a>>,
-    histories: &'a [History<'a>],
+    entry: &'a Entry<'s>,
+    inerts: Vec<&'a Entry<'s>>,
+    histories: &'a [History<'s>],
     scope: &'a Scope,
     configuration: Option<&'a ConfigurationId>,
     bases: &'a mut BaseChain,
@@ -5849,7 +5849,7 @@ trait EmitBackend {
         reader: &mut Reader<'_, '_>,
         step: Self::Step,
         carry: Self::Carry,
-        fin: FinishContext<'_>,
+        fin: FinishContext<'_, '_>,
     ) -> Result<(), CodecError>;
 }
 
@@ -6075,7 +6075,7 @@ impl EmitBackend for DeferredEmit<'_, '_> {
         reader: &mut Reader<'_, '_>,
         mut step: Self::Step,
         rewrites: Self::Carry,
-        fin: FinishContext<'_>,
+        fin: FinishContext<'_, '_>,
     ) -> Result<(), CodecError> {
         let sources = step
             .source_refs
@@ -6322,7 +6322,7 @@ impl EmitBackend for EagerEmit<'_, '_> {
         reader: &mut Reader<'_, '_>,
         mut step: Self::Step,
         (): Self::Carry,
-        fin: FinishContext<'_>,
+        fin: FinishContext<'_, '_>,
     ) -> Result<(), CodecError> {
         let sources = step
             .source_indices

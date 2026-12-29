@@ -267,7 +267,7 @@ fn a_failed_history_does_not_shift_a_sibling_history_on_the_same_item() {
                 position,
                 stateless: false,
                 moves: Moves::Yes,
-                role: Role::Member,
+                role: Role::Geometry,
                 current: position == 3,
                 deleted_in: None,
                 open: None,
