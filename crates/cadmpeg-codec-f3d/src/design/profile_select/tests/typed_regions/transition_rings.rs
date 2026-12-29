@@ -88,6 +88,8 @@ enum After {
     InsertedCap,
     /// A Cut takes the material between x 8 and 12 out of a body.
     CutAway,
+    /// As `CutAway`, and a block between x 9.5 and 10.5 and y 4 and 6 stays.
+    CutAround,
     /// A Cut takes the material between x 8 and 12 out of a body that begins
     /// at x 8.
     CutBesideAir,
@@ -112,7 +114,7 @@ impl After {
     fn cuts(self) -> bool {
         matches!(
             self,
-            Self::CutAway | Self::CutBesideAir | Self::CutAtEllipse(_)
+            Self::CutAway | Self::CutAround | Self::CutBesideAir | Self::CutAtEllipse(_)
         )
     }
 }
@@ -302,6 +304,14 @@ fn bind_with_work(
         };
         let topology = match after {
             After::CutAway => body(&[block(11, [0.0, 8.0]), block(12, [12.0, 20.0])]),
+            After::CutAround => body(&[
+                block(11, [0.0, 8.0]),
+                block(12, [12.0, 20.0]),
+                Block {
+                    y: [4.0, 6.0],
+                    ..block(13, [9.5, 10.5])
+                },
+            ]),
             After::CutBesideAir => body(&[block(12, [12.0, 20.0])]),
             After::CutAtEllipse(_) => body(&[block(11, [0.0, 8.0])]),
             After::Added(_) => body(&[Block {
@@ -1312,6 +1322,203 @@ fn an_unnamed_curve_between_curves_of_two_rings_keeps_the_native_pick() {
             (None, After::CutAway),
         );
         assert!(is_native(&bound));
+    }
+}
+
+const FORMER: u64 = 127;
+
+/// The Cut of `cut_away` in a Sketch that also holds the lines `further`.
+fn cut_beside(form: Form, further: &[Segment], stored: Stored<'_>) -> Bound {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend([DIVIDED, SECOND]);
+    segments.extend(further);
+    bind_with_work(
+        &ProfileGeometryWork::new(),
+        form,
+        &segments,
+        &[&RECTANGLE],
+        stored,
+        (None, After::CutAway),
+    )
+}
+
+/// Asserts that the profile is the middle part, and that its loss names a curve
+/// that left its ring.
+fn assert_middle_part_without_a_ring_curve(bound: &Bound) {
+    let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = bound.regions() else {
+        panic!("one trimmed region: {:?}", bound.profile);
+    };
+    let sketch = neutral_sketch_id(&placement());
+    let curves = outer_boundary.iter().map(|use_| use_.entity.clone());
+    let expected =
+        [BOTTOM, UNLISTED, TOP, DIVIDER].map(|curve| neutral_sketch_curve_id(&sketch, curve, 0));
+    assert_eq!(
+        curves.collect::<HashSet<_>>(),
+        expected.into_iter().collect()
+    );
+    let loss = bound
+        .losses
+        .iter()
+        .find(|loss| loss.code == F3dLossCode::FeatureProfileTransitionRegionAssumed.kind())
+        .unwrap();
+    assert!(loss.message.contains("left its ring"), "{loss:?}");
+}
+
+/// The line `FORMER` closed the ring over a corner beside the middle part. The
+/// divider `UNLISTED` ended at `FORMER` and now runs on to the top side.
+const CUT_CORNER: Segment = (FORMER, (12.0, 6.0), (16.0, 10.0));
+const RING_OVER_CORNER: [Member; 5] = [
+    (BOTTOM, [2, 3]),
+    (UNLISTED, [1, 1]),
+    (FORMER, [1, 1]),
+    (TOP, [2, 3]),
+    (DIVIDER, [1, 1]),
+];
+
+#[test]
+fn a_ring_curve_that_a_lengthened_curve_of_the_ring_cuts_off_is_no_part_of_the_outline() {
+    for form in [Form::Counted, Form::Group] {
+        let bound = cut_beside(form, &[CUT_CORNER], &[(0, false, &RING_OVER_CORNER)]);
+        assert_middle_part_without_a_ring_curve(&bound);
+    }
+}
+
+/// The ring also names a line on from `UNLISTED` past the top side. It is on
+/// the line of an outline curve, and off the outline.
+#[test]
+fn two_ring_curves_off_the_outline_keep_the_native_pick() {
+    const BEYOND: u64 = 124;
+    let mut ring = RING_OVER_CORNER.to_vec();
+    ring.push((BEYOND, [1, 1]));
+    let further = [CUT_CORNER, (BEYOND, (12.0, 10.0), (12.0, 14.0))];
+    for form in [Form::Counted, Form::Group] {
+        let bound = cut_beside(form, &further, &[(0, false, &ring)]);
+        assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    }
+}
+
+#[test]
+fn a_ring_curve_off_the_outline_without_a_sign_of_an_edit_keeps_the_native_pick() {
+    let beside: Segment = (FORMER, (12.0, 6.0), (20.0, 6.0));
+    let partly_named: [Member; 4] = [
+        (UNLISTED, [1, 1]),
+        (FORMER, [1, 1]),
+        (TOP, [2, 3]),
+        (LOST, [1, 1]),
+    ];
+    let closed: [Member; 6] = [
+        (BOTTOM, [2, 3]),
+        (UNLISTED, [1, 2]),
+        (FORMER, [1, 1]),
+        (TOP, [2, 4]),
+        (TOP, [3, 4]),
+        (DIVIDER, [1, 1]),
+    ];
+    let lost: [Member; 2] = [(BOTTOM, [2, 3]), (LOST, [1, 1])];
+    let cases: [(Segment, Stored<'_>); 3] = [
+        (beside, &[(0, false, &RING_OVER_CORNER)]),
+        (CUT_CORNER, &[(0, false, &partly_named)]),
+        (CUT_CORNER, &[(0, false, &closed), (1, false, &lost)]),
+    ];
+    for (index, (former, stored)) in cases.into_iter().enumerate() {
+        for form in [Form::Counted, Form::Group] {
+            let bound = cut_beside(form, &[former], stored);
+            assert!(
+                !bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+                "case {index}: {:?}",
+                bound.losses
+            );
+            assert!(form == Form::Counted || is_native(&bound), "case {index}");
+        }
+    }
+}
+
+/// The line `FORMER` was the upper side of the ring. It now ends at the left
+/// side of the rectangle, and the top side bounds the middle part.
+#[test]
+fn an_unnamed_curve_takes_the_place_of_a_ring_curve_that_no_longer_joins_its_neighbours() {
+    let moved: Segment = (FORMER, (8.0, 6.0), (0.0, 6.0));
+    let ring = [
+        (BOTTOM, [2, 3]),
+        (UNLISTED, [1, 1]),
+        (FORMER, [1, 1]),
+        (DIVIDER, [1, 1]),
+    ];
+    for form in [Form::Counted, Form::Group] {
+        let bound = cut_beside(form, &[moved], &[(0, false, &ring)]);
+        assert_middle_part_without_a_ring_curve(&bound);
+    }
+
+    let mut two_off = ring.to_vec();
+    two_off.push((RIGHT, [1, 1]));
+    for form in [Form::Counted, Form::Group] {
+        let bound = cut_beside(form, &[moved], &[(0, false, &two_off)]);
+        assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    }
+}
+
+/// A rectangle in the middle part, between two lines that join it to `HOLE`.
+const FRAME: [Segment; 6] = [
+    (241, (9.0, 5.0), (9.5, 5.0)),
+    (242, (9.0, 3.0), (11.0, 3.0)),
+    (243, (11.0, 3.0), (11.0, 7.0)),
+    (244, (11.0, 7.0), (9.0, 7.0)),
+    (245, (9.0, 7.0), (9.0, 3.0)),
+    (246, (10.5, 5.0), (11.0, 5.0)),
+];
+const HOLE: [Segment; 4] = [
+    (251, (9.5, 4.0), (10.5, 4.0)),
+    (252, (10.5, 4.0), (10.5, 6.0)),
+    (253, (10.5, 6.0), (9.5, 6.0)),
+    (254, (9.5, 6.0), (9.5, 4.0)),
+];
+
+fn cut_around(form: Form, hole: &[Segment]) -> Bound {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend([DIVIDED, SECOND]);
+    segments.extend(FRAME);
+    segments.extend(HOLE);
+    let hole = hole
+        .iter()
+        .map(|(id, ..)| (*id, [1, 1]))
+        .collect::<Vec<_>>();
+    bind_with_work(
+        &ProfileGeometryWork::new(),
+        form,
+        &segments,
+        &[&RECTANGLE],
+        &[(0, false, &MIDDLE_PART), (0, true, &hole)],
+        (None, After::CutAround),
+    )
+}
+
+#[test]
+fn the_parts_around_a_stored_hole_that_touch_it_are_regions_of_the_profile() {
+    for form in [Form::Counted, Form::Group] {
+        let bound = cut_around(form, &HOLE);
+        let holes = bound
+            .regions()
+            .iter()
+            .map(|region| match region {
+                SketchProfileRegion::Trimmed {
+                    hole_boundaries, ..
+                } => hole_boundaries.len(),
+                SketchProfileRegion::Loops { .. } => panic!("trimmed: {region:?}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(holes.len(), 3);
+        assert_eq!(holes.iter().sum::<usize>(), 1);
+        assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    }
+}
+
+#[test]
+fn changed_parts_inside_a_stored_hole_keep_the_native_pick() {
+    for form in [Form::Counted, Form::Group] {
+        assert!(is_native(&cut_around(form, &FRAME[1..5])));
+        let mut open = HOLE.to_vec();
+        open.push((LOST, (0.0, 0.0), (0.0, 0.0)));
+        assert!(is_native(&cut_around(form, &open)));
     }
 }
 

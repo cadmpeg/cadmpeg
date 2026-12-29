@@ -727,6 +727,7 @@ pub(crate) fn project(
     let mut projected_features = Vec::new();
     let mut bound_move_faces = BTreeSet::new();
     let mut absent_limits = BTreeMap::new();
+    let mut captured = Vec::new();
     let mut stated_sources = sketch::source_picks::StatedSources::default();
     let derivation_sources = sketch::source_picks::SketchSources::new(
         &records.sketch_derivations,
@@ -885,6 +886,7 @@ pub(crate) fn project(
         native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
         absent_limits.extend(body_projected.absent_limits);
+        captured.extend(body_projected.captured);
         source_picks.state(&mut scope_sketches, &mut stated_sources, &mut marks);
         sketches.append(scope_sketches);
         sketches.append(body_projected.sketches);
@@ -907,6 +909,14 @@ pub(crate) fn project(
                 first_container..ir.design.containers.len(),
             ));
         }
+    }
+    if !captured.is_empty() {
+        let targets = grounded::Targets::new(
+            &ir.model.product_definitions,
+            &ir.model.occurrences,
+            records,
+        );
+        captured_positions::state(ctx, &captured, &targets, &mut projected_features, losses);
     }
     place::names(
         &mut projected_features,
@@ -1507,7 +1517,8 @@ fn joint_inputs<'a>(
                 &records.design_component_occurrences,
                 &records.xref_references,
                 scopes,
-            ),
+            )
+            .among(&model.occurrences),
         ),
     )
     .with_geometric_relationships(joint::GeometricInputs::new(
