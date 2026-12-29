@@ -368,14 +368,13 @@ fn mesh_checksum_children(
 ) -> Result<Vec<std::ops::Range<usize>>, FramingError> {
     let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let mut children = Vec::new();
-    if let Some(child) = mesh_subd_checksum_child(data, &mut reader, archive)? {
+    if let Some(child) = mesh_subd_checksum_child(&mut reader, archive)? {
         children.push(child);
     }
     Ok(children)
 }
 
 fn mesh_subd_checksum_child(
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Option<std::ops::Range<usize>>, FramingError> {
@@ -470,7 +469,7 @@ fn settings_attributes_checksum_children(
         children.push(child);
     }
     if minor >= 6 {
-        if let Some(child) = mesh_subd_checksum_child(data, &mut reader, archive)? {
+        if let Some(child) = mesh_subd_checksum_child(&mut reader, archive)? {
             children.push(child);
         }
     }
@@ -539,7 +538,6 @@ fn compressed_preview_checksum_children(
         })?;
     if first_size == contiguous_size {
         if let Some(child) = compressed_preview_buffer_child(
-            data,
             &mut reader,
             archive,
             first_size,
@@ -549,7 +547,6 @@ fn compressed_preview_checksum_children(
         }
     } else if image_size > 0 && first_size == palette_size {
         if let Some(child) = compressed_preview_buffer_child(
-            data,
             &mut reader,
             archive,
             first_size,
@@ -564,7 +561,6 @@ fn compressed_preview_checksum_children(
             return Ok(Vec::new());
         }
         if let Some(child) = compressed_preview_buffer_child(
-            data,
             &mut reader,
             archive,
             second_size,
@@ -582,7 +578,6 @@ fn compressed_preview_checksum_children(
 /// Reads one `WriteCompressedBuffer` prefix and returns its nested deflate
 /// chunk, if method 1 is selected.
 fn compressed_preview_buffer_child(
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     size: usize,

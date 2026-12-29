@@ -3,7 +3,7 @@
 //!
 //! Stops at a validated native representation; no topology IDs or IR carriers.
 
-use crate::loss::{Diagnostics, PartError};
+use crate::loss::Diagnostics;
 use cadmpeg_ir::disjoint_set;
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -1792,7 +1792,7 @@ fn read_mesh_slot_loop(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     face_count: usize,
-    read_present: fn(&mut BoundedReader<'_>) -> Result<bool, FramingError>,
+    read_present: fn(&mut BoundedReader<'_>) -> Result<bool, crate::chunks::FramingError>,
     label: &str,
     children: &mut Vec<Range<usize>>,
     warnings: &mut Diagnostics,

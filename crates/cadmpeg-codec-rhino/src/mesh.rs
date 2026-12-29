@@ -998,7 +998,7 @@ pub(crate) fn read_compressed_buffer<'a>(
                 reader.backing_bytes(),
                 &chunk,
                 &[],
-                format_args!("{name} compressed chunk"),
+                &format!("{name} compressed chunk"),
                 warnings,
             )?;
             (
@@ -1253,7 +1253,7 @@ fn read_double_chunk<'a>(
         reader.backing_bytes(),
         &chunk,
         nested_buffer.as_slice(),
-        format_args!("mesh double vertices at offset {}", chunk.header_start),
+        &format!("mesh double vertices at offset {}", chunk.header_start),
         warnings,
     )?;
     reader.advance_past(&chunk)?;

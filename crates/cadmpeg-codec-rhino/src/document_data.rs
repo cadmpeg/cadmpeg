@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::ops::Range;
 
 use crate::chunks::{
-    visit_children_through_class_end, ArchiveVersion, BoundedReader, FramingError,
+    open_long_chunk, visit_children_through_class_end, ArchiveVersion, BoundedReader, FramingError,
     CHECKSUM_CHILD_CAP,
 };
 use crate::class_wrapper::{parse_userdata, require_long, UserdataDescriptor};

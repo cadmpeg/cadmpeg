@@ -5,7 +5,7 @@ use crate::decoded_curve::keeps_circle;
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
-use crate::loss::{Diagnostics, PartError};
+use crate::loss::Diagnostics;
 use crate::nurbs_join::arc_nurbs;
 use crate::nurbs_join::arc_over;
 use crate::nurbs_join::exact_nurbs;
