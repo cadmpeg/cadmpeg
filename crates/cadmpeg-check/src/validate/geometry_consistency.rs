@@ -262,61 +262,31 @@ pub(super) fn check_procedural_support_consistency(
             )?;
             continue;
         }
-        let (context, third) = match procedural.definition() {
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Law { context, .. } => {
-                (std::borrow::Cow::Borrowed(context), None)
-            }
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection { context, .. } => {
-                (std::borrow::Cow::Borrowed(context), None)
-            }
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Silhouette(definition_payload) => (
-                std::borrow::Cow::Borrowed(definition_payload.context()),
-                None,
-            ),
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Projection(definition_payload) => {
-                let context = definition_payload.context();
-
-                (std::borrow::Cow::Borrowed(context), None)
-            }
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::TwoSidedOffset(definition_payload) => {
-                let context = definition_payload.context();
-                {
-                    (std::borrow::Cow::Borrowed(context), None)
-                }
-            }
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
-                (std::borrow::Cow::Borrowed(family.context()), None)
-            }
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Spring(definition_payload) => (
-                std::borrow::Cow::Borrowed(definition_payload.support_context()),
-                None,
-            ),
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::ThreeSurfaceIntersection(
-                definition_payload,
-            ) => {
-                let context = definition_payload.context();
-                let third = definition_payload.third();
-                (std::borrow::Cow::Borrowed(context), Some(third))
-            }
-            _ => continue,
+        let Some((context, third)) = procedural.definition().support_context().filter(|_| {
+            !matches!(
+                procedural.definition(),
+                cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Deformable(_)
+            )
+        }) else {
+            continue;
         };
         let Some(curve) = curves.get(owner.as_str()) else {
             continue;
         };
         let (solved_parameters, parameters) =
-            support_contract_parameters(index, owner.as_str(), &context);
+            support_contract_parameters(index, owner.as_str(), context);
         let solved = solved_parameters.map(|parameter| {
             measured_point(cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter))
         });
         let [Some(solved_start), Some(solved_end)] = [solved[0]?, solved[1]?] else {
             continue;
         };
-        let witness = construction_witness(&context, parameters, |parameter| {
+        let witness = construction_witness(context, parameters, |parameter| {
             measured_point(cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter))
         })?;
         check_support_sides(
             ctx,
-            (&context, third, parameters, witness),
+            (context, third, parameters, witness),
             SupportEndpointContract::Coincident([solved_start, solved_end]),
             model,
             SideAllowance::validation(ir.tolerances.linear, solved_fit, solved_fit),

@@ -3,6 +3,7 @@
 
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_ir::index::identities::BorrowedIdentities;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,33 +18,20 @@ use cadmpeg_ir::report::Severity;
 #[cfg(test)]
 pub(super) fn check_products(ir: &CadIr, findings: &mut Vec<Finding>) {
     let records = cadmpeg_ir::queries::design::DesignRecords::new(ir);
-    check_products_with(ir, &records, findings);
+    let ids = ModelIndex::new_model_only(ir);
+    check_products_with(&ids, &records, findings);
 }
 
 pub(super) fn check_products_with(
-    ir: &CadIr,
+    ids: &ModelIndex<'_>,
     records: &cadmpeg_ir::queries::design::DesignRecords<'_>,
     findings: &mut Vec<Finding>,
 ) {
-    let definitions = BorrowedIdentities::build(|add| {
-        for definition in &ir.model.product_definitions {
-            add(definition.id.as_str(), ());
-        }
-    });
+    let ir = ids.ir();
     decode_set::check_component_records(records, findings);
-    let occurrences = BorrowedIdentities::build(|add| {
-        for occurrence in &ir.model.occurrences {
-            add(occurrence.id.as_str(), ());
-        }
-    });
-    let bodies = BorrowedIdentities::build(|add| {
-        for body in &ir.geometry.bodies {
-            add(body.id.as_str(), ());
-        }
-    });
     for definition in &ir.model.product_definitions {
         for body in &definition.bodies {
-            if !bodies.contains(body.as_str()) {
+            if ids.bodies(body.as_str(), StandardIndex).is_none() {
                 record_finding(
                     findings,
                     Check::ReferentialIntegrity,
@@ -61,7 +49,10 @@ pub(super) fn check_products_with(
     let mut owners: BorrowedIdentities<'_, &str> = BorrowedIdentities::new();
     for definition in &ir.model.product_definitions {
         for occurrence in &definition.occurrences {
-            let message = if !occurrences.contains(occurrence.as_str()) {
+            let message = if ids
+                .occurrences(occurrence.as_str(), StandardIndex)
+                .is_none()
+            {
                 Some("invalid product occurrence reference")
             } else if owners.get(occurrence.as_str()).is_some() {
                 Some("occurrence has more than one owning definition")
@@ -82,7 +73,10 @@ pub(super) fn check_products_with(
         }
     }
     for occurrence in &ir.model.occurrences {
-        let message = if !definitions.contains(occurrence.prototype.as_str()) {
+        let message = if ids
+            .product_definitions(occurrence.prototype.as_str(), StandardIndex)
+            .is_none()
+        {
             Some("invalid occurrence prototype")
         } else if owners.get(occurrence.id.as_str()).is_none() {
             Some("occurrence has no owning definition")

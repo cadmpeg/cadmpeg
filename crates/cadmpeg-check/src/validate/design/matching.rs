@@ -102,36 +102,42 @@ impl<'a> Collected<'a> {
     fn add(
         &mut self,
         topology: &'a Topology,
-        keep: &dyn Fn(&str) -> bool,
-        carry: &dyn Fn(&str) -> bool,
+        keep: &dyn Fn(Arena, &str) -> bool,
+        carry: &dyn Fn(Arena, &str) -> bool,
     ) {
         fn put<'a, T: EntitySchema>(
             into: &mut HashMap<&'a str, &'a T, FastBuildHasher>,
+            arena: Arena,
             records: &'a [T],
-            keep: &dyn Fn(&str) -> bool,
+            keep: &dyn Fn(Arena, &str) -> bool,
         ) {
             if into.is_empty() && !records.is_empty() {
                 into.reserve(records.len());
             }
             for record in records {
                 let id = record.identity();
-                if keep(id) {
+                if keep(arena, id) {
                     into.entry(id).or_insert(record);
                 }
             }
         }
-        put(&mut self.bodies, &topology.bodies, keep);
-        put(&mut self.regions, &topology.regions, keep);
-        put(&mut self.shells, &topology.shells, keep);
-        put(&mut self.faces, &topology.faces, keep);
-        put(&mut self.loops, &topology.loops, keep);
-        put(&mut self.coedges, &topology.coedges, keep);
-        put(&mut self.edges, &topology.edges, keep);
-        put(&mut self.vertices, &topology.vertices, keep);
-        put(&mut self.points, &topology.points, carry);
-        put(&mut self.curves, &topology.curves, carry);
-        put(&mut self.surfaces, &topology.surfaces, carry);
-        put(&mut self.subds, &topology.subds, carry);
+        put(&mut self.bodies, Arena::Body, &topology.bodies, keep);
+        put(&mut self.regions, Arena::Region, &topology.regions, keep);
+        put(&mut self.shells, Arena::Shell, &topology.shells, keep);
+        put(&mut self.faces, Arena::Face, &topology.faces, keep);
+        put(&mut self.loops, Arena::Loop, &topology.loops, keep);
+        put(&mut self.coedges, Arena::Coedge, &topology.coedges, keep);
+        put(&mut self.edges, Arena::Edge, &topology.edges, keep);
+        put(&mut self.vertices, Arena::Vertex, &topology.vertices, keep);
+        put(&mut self.points, Arena::Point, &topology.points, carry);
+        put(&mut self.curves, Arena::Curve, &topology.curves, carry);
+        put(
+            &mut self.surfaces,
+            Arena::Surface,
+            &topology.surfaces,
+            carry,
+        );
+        put(&mut self.subds, Arena::Subd, &topology.subds, carry);
     }
 
     fn add_located(&mut self, arena: Arena, topology: &'a Topology, offset: usize) {
@@ -255,8 +261,8 @@ impl<'a> StateTopology<'a> {
         let mut collected = Collected::default();
         collected.add(
             geometry,
-            &|id| extents.iter().any(|extent| extent.records.contains(id)),
-            &|_| true,
+            &|_, id| extents.iter().any(|extent| extent.records.contains(id)),
+            &|_, _| true,
         );
         collected.finish()
     }
@@ -264,18 +270,20 @@ impl<'a> StateTopology<'a> {
     fn of_evaluation(states: &States<'a>, evaluation: &str) -> Option<Self> {
         let chain = states.chain(evaluation)?;
         let mut collected = Collected::default();
-        let mut hidden: HashSet<&'a str, FastBuildHasher> = HashSet::default();
+        let mut hidden: HashSet<(Arena, &'a str), FastBuildHasher> = HashSet::default();
         for &(records, removed) in &chain.layers {
-            collected.add(records, &|id| !hidden.contains(id), &|id| {
-                !hidden.contains(id)
-            });
+            collected.add(
+                records,
+                &|arena, id| !hidden.contains(&(arena, id)),
+                &|arena, id| !hidden.contains(&(arena, id)),
+            );
             hidden.extend(removed.iter().copied());
         }
         if let Some(extent) = chain.bottom {
             collected.add(
                 states.geometry(),
-                &|id| !hidden.contains(id) && extent.records.contains(id),
-                &|id| !hidden.contains(id),
+                &|arena, id| !hidden.contains(&(arena, id)) && extent.records.contains(id),
+                &|arena, id| !hidden.contains(&(arena, id)),
             );
         }
         Some(collected.finish())

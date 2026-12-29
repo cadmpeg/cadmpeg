@@ -1256,15 +1256,17 @@ fn unranged_nurbs_pcurve_on_unranged_edge_off_vertices_is_reported() {
             coedge.id.as_str().contains("bottom") && coedge.edge.as_str() == "synthetic:cube:edge#0"
         })
         .expect("bottom face uses edge #0");
+    let coedge_id = coedge.id.clone();
     coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(
         cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#off").unwrap(),
     )];
     let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(
-        report.findings.iter().any(|f| {
-            f.check == Check::GeometricConsistency
-                && f.entity.as_deref() == Some(coedge.id.as_str())
-        }),
+        report
+            .findings
+            .iter()
+            .any(|f| f.check == Check::GeometricConsistency
+                && f.entity.as_deref() == Some(coedge_id.as_str())),
         "unranged off-vertex NURBS pcurve must be flagged, got: {:?}",
         report.findings
     );

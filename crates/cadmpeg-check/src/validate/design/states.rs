@@ -244,7 +244,7 @@ fn scan_topology_id<'a>(
 struct Layer<'a> {
     evaluation: &'a Evaluation,
     entities: FastMap<&'a str, (Arena, Option<usize>)>,
-    removed: FastSet<&'a str>,
+    removed: FastSet<(Arena, &'a str)>,
 }
 
 pub(super) struct RecordSet<'a> {
@@ -338,7 +338,7 @@ pub(in crate::validate) struct States<'a> {
 }
 
 pub(super) struct Chain<'s, 'a> {
-    pub(super) layers: Vec<(&'a Topology, &'s FastSet<&'a str>)>,
+    pub(super) layers: Vec<(&'a Topology, &'s FastSet<(Arena, &'a str)>)>,
     pub(super) bottom: Option<&'s Extent<'a>>,
 }
 
@@ -351,7 +351,7 @@ impl<'a> States<'a> {
                 FastBuildHasher::default(),
             );
             for record in &content.delta.removed {
-                removed.insert(Arena::of_record(record).1);
+                removed.insert(Arena::of_record(record));
             }
             Some(Layer {
                 evaluation,
@@ -366,7 +366,12 @@ impl<'a> States<'a> {
             .design
             .scopes
             .iter()
-            .any(|scope| !scope.current.is_empty());
+            .any(|scope| !scope.current.is_empty() || !scope.unproduced.is_empty())
+            || ir
+                .model
+                .product_definitions
+                .iter()
+                .any(|definition| !definition.instance_bodies.is_empty());
         let total_geom = topology_len(&ir.geometry);
         let (layers, geometry, index_res) = if worker_count >= 2
             && total_geom >= PARALLEL_GEOM_RECORDS
@@ -596,15 +601,16 @@ impl<'a> States<'a> {
         arena: &str,
         id: &str,
     ) -> Option<bool> {
+        let target_arena = Arena::from_label(arena);
         let mut last = self.chains.index(evaluation)?;
         for index in self.chains.down(last) {
             last = index;
             let at = self.layers[index].as_ref()?;
-            if at.removed.contains(id) {
-                return Some(false);
-            }
             if let Some((found, _)) = at.entities.get(id) {
                 return Some(found.label() == arena);
+            }
+            if target_arena.is_some_and(|a| at.removed.contains(&(a, id))) {
+                return Some(false);
             }
         }
         let start = self.chains.start(last).ok()?;
@@ -618,15 +624,17 @@ impl<'a> States<'a> {
     }
 
     pub(in crate::validate) fn body_of_face(&self, evaluation: &str, id: &str) -> Option<&'a str> {
-        let face = self.record(evaluation, id, |t| &t.faces, |f| f.id.as_str())?;
+        let face = self.record(evaluation, Arena::Face, id, |t| &t.faces, |f| f.id.as_str())?;
         let shell = self.record(
             evaluation,
+            Arena::Shell,
             face.shell.as_str(),
             |t| &t.shells,
             |s| s.id.as_str(),
         )?;
         let region = self.record(
             evaluation,
+            Arena::Region,
             shell.region.as_str(),
             |t| &t.regions,
             |r| r.id.as_str(),
@@ -637,6 +645,7 @@ impl<'a> States<'a> {
     fn record<T: 'a>(
         &self,
         evaluation: &str,
+        arena: Arena,
         id: &str,
         records: impl Fn(&'a Topology) -> &'a [T],
         key: impl Fn(&T) -> &str,
@@ -652,12 +661,14 @@ impl<'a> States<'a> {
         for index in self.chains.down(last) {
             last = index;
             let at = self.layers[index].as_ref()?;
-            if at.removed.contains(id) {
-                return None;
-            }
             let topology = &at.evaluation.content.as_ref()?.delta.records;
-            if let Some(record) = at.entities.get(id).and_then(|entry| get(topology, entry)) {
-                return Some(record);
+            if let Some(entry) = at.entities.get(id) {
+                if let Some(record) = get(topology, entry) {
+                    return Some(record);
+                }
+            }
+            if at.removed.contains(&(arena, id)) {
+                return None;
             }
         }
         let extent = self.extents[self.chains.start(last).ok()??].as_ref();
@@ -722,11 +733,14 @@ impl<'a> States<'a> {
             let at = self.layers[index].as_ref()?;
             if pending.len() <= at.removed.len() + at.entities.len() {
                 let mut resolved = Vec::new();
-                for &id in pending.keys() {
-                    if at.removed.contains(id) {
-                        resolved.push((id, None));
-                    } else if let Some(&(found, _)) = at.entities.get(id) {
+                for (&id, items) in &mut pending {
+                    if let Some(&(found, _)) = at.entities.get(id) {
                         resolved.push((id, Some(found)));
+                    } else {
+                        items.retain(|(arena, _, _)| !at.removed.contains(&(*arena, id)));
+                        if items.is_empty() {
+                            resolved.push((id, None));
+                        }
                     }
                 }
                 for (id, found) in resolved {
@@ -741,15 +755,20 @@ impl<'a> States<'a> {
                     }
                 }
             } else {
-                for &id in &at.removed {
-                    pending.remove(id);
-                }
                 for (&id, &(found, _)) in &at.entities {
                     if let Some(items) = pending.remove(id) {
                         for (arena, entity, entry) in items {
                             if found == arena {
                                 kept.insert(entity, entry);
                             }
+                        }
+                    }
+                }
+                for &(removed_arena, id) in &at.removed {
+                    if let Some(items) = pending.get_mut(id) {
+                        items.retain(|(arena, _, _)| *arena != removed_arena);
+                        if items.is_empty() {
+                            pending.remove(id);
                         }
                     }
                 }
@@ -821,7 +840,25 @@ impl<'a> States<'a> {
                             scan_topology_id(records, id, mask, &mut out);
                         }
                     }
-                    if at.removed.contains(id) {
+                    for arena in [
+                        Arena::Body,
+                        Arena::Region,
+                        Arena::Shell,
+                        Arena::Face,
+                        Arena::Loop,
+                        Arena::Coedge,
+                        Arena::Edge,
+                        Arena::Vertex,
+                        Arena::Point,
+                        Arena::Surface,
+                        Arena::Curve,
+                        Arena::Subd,
+                    ] {
+                        if at.removed.contains(&(arena, id)) {
+                            *mask |= arena_bit(arena);
+                        }
+                    }
+                    if *mask == (1 << 12) - 1 {
                         hide.push(id);
                     }
                 }
@@ -844,8 +881,10 @@ impl<'a> States<'a> {
                         }
                     }
                 }
-                for &id in &at.removed {
-                    pending.remove(id);
+                for &(arena, id) in &at.removed {
+                    if let Some(mask) = pending.get_mut(id) {
+                        *mask |= arena_bit(arena);
+                    }
                 }
             }
         }

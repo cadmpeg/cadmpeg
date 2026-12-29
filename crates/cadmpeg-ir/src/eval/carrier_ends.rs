@@ -1075,10 +1075,8 @@ fn pcurve_parameter_ranges(
         ranges.extend([[start, end], [-start, -end]]);
     }
     ranges.extend(pcurve_parameter_extremes(ctx, pcurve)?);
-    if !ranges.is_empty() {
-        if let Some(domain) = pcurve.geometry.parameter_domain(ctx)? {
-            ranges.push(domain.endpoints());
-        }
+    if let Some(domain) = pcurve.geometry.parameter_domain(ctx)? {
+        ranges.push(domain.endpoints());
     }
     Ok((!ranges.is_empty()).then_some(ranges))
 }

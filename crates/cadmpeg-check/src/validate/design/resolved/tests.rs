@@ -196,8 +196,8 @@ fn geometry_extent_matches_extent_index_across_radial_next() {
     let mut c2 = ir.geometry.coedges[0].clone();
     c2.id = id("coedge", "c2");
     c2.owner_loop = l2.id.clone();
-    c2.radial_next = Some(ir.geometry.coedges[0].id.clone());
-    ir.geometry.coedges[0].radial_next = Some(c2.id.clone());
+    c2.radial_next = ir.geometry.coedges[0].id.clone();
+    ir.geometry.coedges[0].radial_next = c2.id.clone();
     ir.geometry.bodies.push(b2_body);
     ir.geometry.regions.push(r2);
     ir.geometry.shells.push(s2);
@@ -219,7 +219,7 @@ fn geometry_extent_matches_extent_index_across_radial_next() {
         .geometry_extent([&b1], false)
         .slots
         .into_iter()
-        .map(|slot| graph.name(graph.own(slot)))
+        .filter_map(|slot| graph.record_name(graph.own(slot)))
         .collect();
     assert_eq!(actual, expected);
 }
