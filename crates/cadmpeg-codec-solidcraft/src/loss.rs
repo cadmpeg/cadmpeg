@@ -65,6 +65,12 @@ pub(crate) enum SolidcraftLossCode {
     LookOpacityUnread,
     LookUnplaced,
     LookParameterUnread,
+    WeldUndecoded,
+    CableRouteUndecoded,
+    ConfigurationUndecoded,
+    MotionUndecoded,
+    ViewUndecoded,
+    MaterialDataUndecoded,
     WriterHistoryStepFallback,
     WriterTextParameterOmitted,
     WriterSpreadsheetLayoutOmitted,
@@ -90,6 +96,12 @@ pub(crate) enum SolidcraftLossCode {
     WriterSuppressedOccurrenceFeatureOmitted,
     WriterJointOptionOmitted,
     WriterLookOmitted,
+    WriterWeldOmitted,
+    WriterCableRouteOmitted,
+    WriterConfigurationRuleOmitted,
+    WriterMotionOmitted,
+    WriterViewOmitted,
+    WriterMaterialDataOmitted,
     /// The writer counts fewer bodies than a part has, and assumes that the written features make all of them.
     WriterFeatureBodiesAssumed,
     /// A last stored feature's scope states no current state, so the writer assumed the document's current geometry.
@@ -154,6 +166,12 @@ impl SolidcraftLossCode {
         Self::LookOpacityUnread,
         Self::LookUnplaced,
         Self::LookParameterUnread,
+        Self::WeldUndecoded,
+        Self::CableRouteUndecoded,
+        Self::ConfigurationUndecoded,
+        Self::MotionUndecoded,
+        Self::ViewUndecoded,
+        Self::MaterialDataUndecoded,
         Self::WriterHistoryStepFallback,
         Self::WriterTextParameterOmitted,
         Self::WriterSpreadsheetLayoutOmitted,
@@ -175,6 +193,12 @@ impl SolidcraftLossCode {
         Self::WriterSuppressedOccurrenceFeatureOmitted,
         Self::WriterJointOptionOmitted,
         Self::WriterLookOmitted,
+        Self::WriterWeldOmitted,
+        Self::WriterCableRouteOmitted,
+        Self::WriterConfigurationRuleOmitted,
+        Self::WriterMotionOmitted,
+        Self::WriterViewOmitted,
+        Self::WriterMaterialDataOmitted,
         Self::WriterFeatureBodiesAssumed,
         Self::WriterStoredCurrentAssumed,
         Self::HistoryPatternCountRounded,
@@ -233,6 +257,12 @@ impl SolidcraftLossCode {
             Self::LookOpacityUnread => "appearance.opacity-unread",
             Self::LookUnplaced => "appearance.look-unplaced",
             Self::LookParameterUnread => "appearance.parameter-unread",
+            Self::WeldUndecoded => "history.weld-undecoded",
+            Self::CableRouteUndecoded => "history.cable-route-undecoded",
+            Self::ConfigurationUndecoded => "history.configuration-undecoded",
+            Self::MotionUndecoded => "assembly.motion-undecoded",
+            Self::ViewUndecoded => "document.view-undecoded",
+            Self::MaterialDataUndecoded => "appearance.material-data-undecoded",
             Self::WriterHistoryStepFallback => "writer.history-step-fallback",
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
@@ -256,6 +286,12 @@ impl SolidcraftLossCode {
             }
             Self::WriterJointOptionOmitted => "writer.joint-option-omitted",
             Self::WriterLookOmitted => "writer.look-omitted",
+            Self::WriterWeldOmitted => "writer.weld-omitted",
+            Self::WriterCableRouteOmitted => "writer.cable-route-omitted",
+            Self::WriterConfigurationRuleOmitted => "writer.configuration-rule-omitted",
+            Self::WriterMotionOmitted => "writer.motion-omitted",
+            Self::WriterViewOmitted => "writer.view-omitted",
+            Self::WriterMaterialDataOmitted => "writer.material-data-omitted",
             Self::WriterFeatureBodiesAssumed => "writer.feature-bodies-assumed",
             Self::WriterStoredCurrentAssumed => "writer.stored-current-assumed",
             Self::HistoryPatternCountRounded => "history.pattern-count-rounded",
@@ -334,6 +370,18 @@ impl SolidcraftLossCode {
             | Self::LookParameterUnread
             | Self::WriterJointOptionOmitted
             | Self::WriterLookOmitted
+            | Self::WeldUndecoded
+            | Self::CableRouteUndecoded
+            | Self::ConfigurationUndecoded
+            | Self::MotionUndecoded
+            | Self::ViewUndecoded
+            | Self::MaterialDataUndecoded
+            | Self::WriterWeldOmitted
+            | Self::WriterCableRouteOmitted
+            | Self::WriterConfigurationRuleOmitted
+            | Self::WriterMotionOmitted
+            | Self::WriterViewOmitted
+            | Self::WriterMaterialDataOmitted
             | Self::WriterFeatureBodiesAssumed
             | Self::WriterStoredCurrentAssumed
             | Self::WriterTextParameterOmitted
@@ -400,6 +448,16 @@ impl SolidcraftLossCode {
             | Self::DocumentSectionUndecoded
             | Self::EntryRetained
             | Self::DrawingUndecoded
+            | Self::WeldUndecoded
+            | Self::CableRouteUndecoded
+            | Self::ConfigurationUndecoded
+            | Self::MotionUndecoded
+            | Self::ViewUndecoded
+            | Self::WriterWeldOmitted
+            | Self::WriterCableRouteOmitted
+            | Self::WriterConfigurationRuleOmitted
+            | Self::WriterMotionOmitted
+            | Self::WriterViewOmitted
             | Self::DocumentUnreadable => LossTaxonomy::RecordNotTyped,
             Self::ModelCacheStale
             | Self::ModelCacheMalformed
@@ -418,6 +476,8 @@ impl SolidcraftLossCode {
             | Self::LookParameterUnread
             | Self::WriterJointOptionOmitted
             | Self::WriterLookOmitted
+            | Self::MaterialDataUndecoded
+            | Self::WriterMaterialDataOmitted
             | Self::WriterSpreadsheetLayoutOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared | Self::EdgeRingInvalid => LossTaxonomy::TopologyNotTransferred,
@@ -495,6 +555,12 @@ mod tests {
                 "appearance.opacity-unread",
                 "appearance.look-unplaced",
                 "appearance.parameter-unread",
+                "history.weld-undecoded",
+                "history.cable-route-undecoded",
+                "history.configuration-undecoded",
+                "assembly.motion-undecoded",
+                "document.view-undecoded",
+                "appearance.material-data-undecoded",
                 "writer.history-step-fallback",
                 "writer.text-parameter-omitted",
                 "writer.spreadsheet-layout-omitted",
@@ -516,6 +582,12 @@ mod tests {
                 "writer.suppressed-occurrence-feature-omitted",
                 "writer.joint-option-omitted",
                 "writer.look-omitted",
+                "writer.weld-omitted",
+                "writer.cable-route-omitted",
+                "writer.configuration-rule-omitted",
+                "writer.motion-omitted",
+                "writer.view-omitted",
+                "writer.material-data-omitted",
                 "writer.feature-bodies-assumed",
                 "writer.stored-current-assumed",
                 "history.pattern-count-rounded",
