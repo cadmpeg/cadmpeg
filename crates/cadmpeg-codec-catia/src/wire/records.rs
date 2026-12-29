@@ -2158,15 +2158,15 @@ mod width_token_admission_tests {
 
     #[test]
     fn spanning_payload_copy_charges_retained_budget() {
-        let mut bytes = vec![0xb2, 0x03, 0x16, 0x08, 0x01, 0x00, 0x00, 0x00];
+        let mut bytes = vec![0xb2, 0x03, 0x16, 0x08, 0x05];
         let payload = [1_u8, 2, 3, 4, 5, 6, 7, 8];
         let gap = [0xff_u8; 4];
         bytes.extend_from_slice(&payload[..4]);
         bytes.extend_from_slice(&gap);
         bytes.extend_from_slice(&payload[4..]);
         let sources = vec![vec![
-            super::SourceExtent::within(&bytes, 0, 12).expect("first extent"),
-            super::SourceExtent::within(&bytes, 16, 20).expect("second extent"),
+            super::SourceExtent::within(&bytes, 0, 9).expect("first extent"),
+            super::SourceExtent::within(&bytes, 13, 17).expect("second extent"),
         ]];
         let records =
             super::consolidated_records_in_sources(&bytes, &sources).expect("scan spanning");

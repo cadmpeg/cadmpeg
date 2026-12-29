@@ -1210,9 +1210,13 @@ mod tests {
         .expect("inner circle");
         let mut ir = patch(
             unit_plane(),
-            &[Point3::new(10.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+            &[
+                Point3::new(10.0, 0.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(0.0, 10.0, 0.0),
+            ],
             &[&[(0, 0, Some(outer))], &[(1, 1, Some(inner))]],
-            Vec::new(),
+            vec![[0, 1, 2]],
         );
         ir.model.tessellations.clear();
         ir.geometry.edges[0].carrier = EdgeCarrier::new(None, None).expect("no curve");

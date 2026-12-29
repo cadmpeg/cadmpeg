@@ -101,7 +101,8 @@ impl Iterator for ObjectFrames<'_> {
             self.children.start = child.end;
             return Some(child);
         }
-        let (frame, _) = next_after(self.bytes, self.position, std::mem::take(&mut self.joined))?;
+        let (_, next) = next_after(self.bytes, self.position, std::mem::take(&mut self.joined));
+        let (frame, _) = next?;
         self.position = frame.end;
         self.joined = true;
         if frame.family == 0xa8 {
@@ -124,13 +125,22 @@ pub(in crate::families) fn object_stream_frames(
     }
 }
 
-fn next_after(bytes: &[u8], position: usize, try_join: bool) -> Option<(ObjectFrame, bool)> {
+fn next_after(
+    bytes: &[u8],
+    position: usize,
+    try_join: bool,
+) -> (usize, Option<(ObjectFrame, bool)>) {
+    let at = if try_join {
+        after_coordinates(bytes, position)
+    } else {
+        position
+    };
     if try_join {
-        if let Some(frame) = ObjectFrame::at(bytes, after_coordinates(bytes, position)) {
-            return Some((frame, true));
+        if let Some(frame) = ObjectFrame::at(bytes, at) {
+            return (at, Some((frame, true)));
         }
     }
-    next_frame(bytes, position).map(|frame| (frame, false))
+    (at, next_frame(bytes, at).map(|frame| (frame, false)))
 }
 
 fn next_frame(bytes: &[u8], position: usize) -> Option<ObjectFrame> {
@@ -155,14 +165,15 @@ fn after_coordinates(bytes: &[u8], mut position: usize) -> usize {
 
 pub(in crate::families) fn object_stream_run_ranges(bytes: &[u8]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    let mut next = next_after(bytes, 0, true).map(|(frame, _)| frame);
-    while let Some(first) = next {
+    let (_, mut next) = next_after(bytes, 0, true);
+    while let Some((first, _)) = next {
         let mut position = first.end;
         next = loop {
-            match next_after(bytes, position, true) {
+            let (after, found) = next_after(bytes, position, true);
+            position = after;
+            match found {
                 Some((frame, true)) => position = frame.end,
-                Some((frame, false)) => break Some(frame),
-                None => break None,
+                other => break other,
             }
         };
         ranges.push(first.start..position);
