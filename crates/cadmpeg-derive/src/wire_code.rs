@@ -239,8 +239,7 @@ fn expand(name: &str, vis: &str, repr: &str, config: &Config, variants: &[WireVa
     let to_arms = variants
         .iter()
         .map(|variant| format!("{name}::{} => {},", variant.name, variant.code))
-        .collect::<Vec<_>>()
-        .join("");
+        .collect::<String>();
     let from_arms = variants
         .iter()
         .map(|variant| {
@@ -249,8 +248,7 @@ fn expand(name: &str, vis: &str, repr: &str, config: &Config, variants: &[WireVa
                 variant.code, variant.name
             )
         })
-        .collect::<Vec<_>>()
-        .join("");
+        .collect::<String>();
     let mut parts = Vec::new();
     if let Some(method) = &config.method {
         let prefix = if vis.is_empty() {
