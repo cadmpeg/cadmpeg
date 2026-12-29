@@ -120,41 +120,50 @@ pub(in crate::native) fn rm_creation_display_data_relations(
                 &entry.name,
             );
         }
-        for row in crate::om::column_row::scan::linked_rows(record_area) {
-            if row.indices()[2].atom.value() != class_ordinal {
+        use crate::om::column_row::scan::{linked_rows, target_rows};
+        use RmCreationDisplayDataEncoding::{Linked, Target};
+        let rows = linked_rows(record_area)
+            .into_iter()
+            .map(|r| {
+                (
+                    r.indices()[2].atom.value(),
+                    r.target_index().atom.value(),
+                    r.into_absolute(source_base).map(|row| Linked {
+                        row,
+                        target_object_id: None,
+                    }),
+                )
+            })
+            .chain(target_rows(record_area).into_iter().map(|r| {
+                (
+                    r.indices()[2].atom.value(),
+                    r.target_index().atom.value(),
+                    r.into_absolute(source_base).map(|row| Target {
+                        row,
+                        target_object_id: None,
+                    }),
+                )
+            }));
+        for (class_index, target_index, encoding) in rows {
+            if class_index != class_ordinal {
                 continue;
             }
-            let Some(row) = row.into_absolute(source_base) else {
+            let Some(mut encoding) = encoding else {
                 continue;
             };
-            let target_object_id =
-                rmfastload_target_object_id(object_ids, row.target_index().atom.value());
-            push_relation(
-                &mut relations,
-                RmCreationDisplayDataEncoding::Linked {
-                    row,
-                    target_object_id,
-                },
-                entry_index,
-                definition.offset,
-                &entry.name,
-            );
-        }
-        for row in crate::om::column_row::scan::target_rows(record_area) {
-            if row.indices()[2].atom.value() != class_ordinal {
-                continue;
+            let target = rmfastload_target_object_id(object_ids, target_index);
+            if let Linked {
+                target_object_id, ..
             }
-            let Some(row) = row.into_absolute(source_base) else {
-                continue;
-            };
-            let target_object_id =
-                rmfastload_target_object_id(object_ids, row.target_index().atom.value());
+            | Target {
+                target_object_id, ..
+            } = &mut encoding
+            {
+                *target_object_id = target;
+            }
             push_relation(
                 &mut relations,
-                RmCreationDisplayDataEncoding::Target {
-                    row,
-                    target_object_id,
-                },
+                encoding,
                 entry_index,
                 definition.offset,
                 &entry.name,

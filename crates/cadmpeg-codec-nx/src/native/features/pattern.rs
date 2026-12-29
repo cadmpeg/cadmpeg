@@ -39,6 +39,7 @@ use std::num::NonZeroU8;
 
 mod borrowed_wires;
 
+use super::collect_operation_lanes;
 use super::construction_payload_frames;
 use super::construction_payload_strings;
 use super::format_feature_child_id;
@@ -48,7 +49,6 @@ use super::printable_strings;
 
 use super::construction_records::resolved_feature_payload_references;
 use super::unique_offset_data_block_id;
-use super::visit_feature_history_operation_records;
 
 /// Ordered construction reference carried by a bounded pattern payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -978,34 +978,22 @@ pub(in crate::native) fn feature_pattern_counted_reference_lanes(
     container: &Container,
 ) -> Result<Vec<FeaturePatternCountedReferenceLane>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut lanes = Vec::new();
-    visit_feature_history_operation_records(
+    collect_operation_lanes(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(lane) = CountedPatternReferences::read(record.payload_view()) else {
-                return;
-            };
-            let Some(references) = lane.resolve(entry_offset, |token| {
-                unique_offset_data_block_id(&indexed, token.value())
-            }) else {
-                return;
-            };
-            let id = format_feature_history_id(
-                "pattern-counted-reference-lane",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            lanes.push(FeaturePatternCountedReferenceLane {
-                id,
-                operation_label,
-                references,
-            });
+        "pattern-counted-reference-lane",
+        |payload, entry_offset| {
+            CountedPatternReferences::read(payload).and_then(|lane| {
+                lane.resolve(entry_offset, |token| {
+                    unique_offset_data_block_id(&indexed, token.value())
+                })
+            })
         },
-    )?;
-    Ok(lanes)
+        |id, operation_label, _, references| FeaturePatternCountedReferenceLane {
+            id,
+            operation_label,
+            references,
+        },
+    )
 }
 
 pub(in crate::native) fn feature_pattern_construction_payloads(
@@ -1032,16 +1020,15 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
             "Pattern Geometry" => FeaturePatternKind::Geometry,
             _ => continue,
         };
-        let mut graph = references
-            .iter()
-            .filter(|reference| reference.operation_label == operation_label)
-            .collect::<Vec<_>>();
-        graph.sort_by_key(|first| first.ordinal);
+        let Some(graph) = super::ordered_by_ordinal(
+            references,
+            operation_label,
+            |reference| &reference.operation_label,
+            |reference| reference.ordinal,
+        ) else {
+            continue;
+        };
         if !matches!(graph.len(), 9 | 10)
-            || graph
-                .iter()
-                .enumerate()
-                .any(|(ordinal, reference)| u32::try_from(ordinal) != Ok(reference.ordinal))
             || graph
                 .iter()
                 .any(|reference| reference.layout != graph[0].layout)
@@ -1149,35 +1136,13 @@ fn relocate_compact_index(
     }
 }
 
-fn collect_operation_lanes<Raw, Out>(
-    container: &Container,
-    id_family: &'static str,
-    read: impl Fn(crate::om::operation_record::OperationPayload<'_>) -> Option<Raw>,
-    mut project: impl FnMut(String, String, u64, Raw) -> Out,
-) -> Result<Vec<Out>, cadmpeg_core::CodecError> {
-    let mut lanes = Vec::new();
-    visit_feature_history_operation_records(
-        container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(lane) = read(record.payload_view()) else {
-                return;
-            };
-            let id = format_feature_history_id(id_family, section_key, operation_ordinal, None);
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            lanes.push(project(id, operation_label, entry_offset, lane));
-        },
-    )?;
-    Ok(lanes)
-}
-
 pub(in crate::native) fn feature_pattern_transform_lanes(
     container: &Container,
 ) -> Result<Vec<FeaturePatternTransformLane>, cadmpeg_core::CodecError> {
     collect_operation_lanes(
         container,
         "pattern-transform-lane",
-        crate::om::pattern_payload_transform_lane,
+        |payload, _| crate::om::pattern_payload_transform_lane(payload),
         |id, operation_label, entry_offset, lane| FeaturePatternTransformLane {
             id,
             operation_label,
@@ -1197,7 +1162,7 @@ pub(in crate::native) fn feature_multi_instance_output_lanes(
     collect_operation_lanes(
         container,
         "multi-instance-output-lane",
-        crate::om::multi_instance_output_payload_lane,
+        |payload, _| crate::om::multi_instance_output_payload_lane(payload),
         |id, operation_label, entry_offset, lane| FeatureMultiInstanceOutputLane {
             id,
             operation_label,
@@ -1215,7 +1180,7 @@ pub(in crate::native) fn feature_identical_instance_output_lanes(
     collect_operation_lanes(
         container,
         "identical-instance-output-lane",
-        crate::om::identical_instance_output_payload_lane,
+        |payload, _| crate::om::identical_instance_output_payload_lane(payload),
         |id, operation_label, entry_offset, lane| FeatureIdenticalInstanceOutputLane {
             id,
             operation_label,

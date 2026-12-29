@@ -29,6 +29,8 @@ fn material_asset_attachment_retains_the_tiff_copy() {
                     &textures,
                     &scan,
                     &mut AnnotationBuilder::new(),
+                    &mut Vec::new(),
+                    &mut Vec::new(),
                 );
                 if admitted {
                     result.unwrap();
@@ -83,12 +85,15 @@ fn invalid_material_texture_tiff_retains_unknown_and_charges_loss() {
     ]);
     let result = crate::test_support::decode_prt(file);
     assert!(result.ir().model.assets.is_empty());
-    let unknowns = result.ir().native_unknowns("nx").unwrap_or(&[]);
+    let unknowns = result.ir().native_unknowns("nx").unwrap_or_default();
     assert!(
-        unknowns
-            .iter()
-            .any(|unknown| unknown.raw_bytes.as_slice() == big_tiff.as_slice()),
-        "expected invalid TIFF bytes retained as unknown record, got: {unknowns:?}"
+        unknowns.iter().any(|unknown| {
+            unknown
+                .id
+                .as_str()
+                .starts_with("nx:container:unreadable-material-texture#")
+        }),
+        "expected invalid TIFF retained as unknown record, got: {unknowns:?}"
     );
     assert!(
         result.report().losses.iter().any(|loss| {

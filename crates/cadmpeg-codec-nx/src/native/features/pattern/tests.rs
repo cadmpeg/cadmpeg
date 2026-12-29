@@ -108,42 +108,29 @@ fn pattern_transform_values_follow_the_quarter_scaled_atom_reading() {
     assert!(serde_json::from_str::<FeaturePatternTransformLane>(&binary32_reading).is_err());
 }
 
-#[test]
-fn pattern_transform_selectors_require_matching_compact_tokens() {
-    let json = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":2,"encodings":["binary32"],"values":[2.0],"raw_values":["50200000"],"selectors":[4096],"raw_selectors":["9000"],"source_offset":100,"value_source_offsets":[110],"selector_source_offsets":[114]}"#;
-    check_lane_wire::<FeaturePatternTransformLane>(json, &[]);
+fn assert_rejects_bad_selectors<T: serde::de::DeserializeOwned + std::fmt::Debug>(json: &str) {
     for (field, value) in [
         ("selectors", cadmpeg_core::json!([4097])),
         ("raw_selectors", cadmpeg_core::json!(["90"])),
         ("raw_selectors", cadmpeg_core::json!(["900000"])),
         ("raw_selectors", cadmpeg_core::json!(["ff"])),
     ] {
-        assert_rejects_edit::<FeaturePatternTransformLane>(
-            json,
-            &format!("/{field}"),
-            value,
-            "selectors",
-        );
+        assert_rejects_edit::<T>(json, &format!("/{field}"), value, "selectors");
     }
+}
+
+#[test]
+fn pattern_transform_selectors_require_matching_compact_tokens() {
+    let json = r#"{"id":"lane","operation_label":"operation","row_schema_index":3,"layout":"scalar_rows","declared_count":2,"encodings":["binary32"],"values":[2.0],"raw_values":["50200000"],"selectors":[4096],"raw_selectors":["9000"],"source_offset":100,"value_source_offsets":[110],"selector_source_offsets":[114]}"#;
+    check_lane_wire::<FeaturePatternTransformLane>(json, &[]);
+    assert_rejects_bad_selectors::<FeaturePatternTransformLane>(json);
 }
 
 #[test]
 fn identical_instance_selectors_check_tokens_and_terminal_count_capacity() {
     let json = r#"{"id":"lane","operation_label":"operation","leading_schema_index":4,"count_schema_index":5,"row_schema_indices":"060708","declared_count":2,"selectors":[4096],"raw_selectors":["9000"],"source_offset":100,"selector_source_offsets":[110]}"#;
     check_lane_wire::<FeatureIdenticalInstanceOutputLane>(json, &[]);
-    for (field, value) in [
-        ("selectors", cadmpeg_core::json!([4097])),
-        ("raw_selectors", cadmpeg_core::json!(["90"])),
-        ("raw_selectors", cadmpeg_core::json!(["900000"])),
-        ("raw_selectors", cadmpeg_core::json!(["ff"])),
-    ] {
-        assert_rejects_edit::<FeatureIdenticalInstanceOutputLane>(
-            json,
-            &format!("/{field}"),
-            value,
-            "selectors",
-        );
-    }
+    assert_rejects_bad_selectors::<FeatureIdenticalInstanceOutputLane>(json);
     for count in [253, 254] {
         let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
         wire["declared_count"] = cadmpeg_core::json!(count + 1);

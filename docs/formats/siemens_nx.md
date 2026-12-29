@@ -576,7 +576,7 @@ the bounded entry end. Entry offset, entry length, byte order, version,
 first-IFD offset, and SHA-256 identify the texture asset. The path suffix is the
 stored stream name; it is not a material display name when the suffix is an
 `unmap$` alias. An invalid TIFF header or out-of-bounds first IFD does not
-produce an asset.
+produce an asset; its bytes are retained as an unknown record and the decoder charges `container.noncanonical`.
 
 `/Root/qafmetadata` has a `folderContents` root and ordered `folderProperties`
 children. Each child carries `location` and `unmappedLocation` attributes,
@@ -585,9 +585,7 @@ catalog entry exists when `location` begins `materialsTif/` and exactly equals
 the path of a decoded `/Root/materialsTif/<name>` asset after removing
 `/Root/`. `unmappedLocation` begins `materialsTif/` and its nonempty suffix is
 the logical material-texture name. The relation retains both complete relative
-paths and both time strings. Duplicate asset mappings, a missing texture asset,
-an unexpected child element, or incomplete time children invalidate the
-catalog atomically.
+paths and both time strings. Duplicate asset mappings, a repeated `/Root/qafmetadata` entry, a missing texture asset, an unexpected child element, or incomplete time children invalidate the catalog atomically and give up each `/Root/qafmetadata` entry as an `asset-catalog` part (`record.unreadable`).
 
 `EXTREFSTREAM` contains 12-byte `EXTREFSTREAM` magic, `version:u32 LE (3)`, `payload_size:u32 LE`, four unassigned bytes, a record region, and a trailing string table: `01` + `count:u32 LE` + `count × (len:u16 LE + control-free UTF-8)`. A string can have zero length. The record region's leading `0x00` is at byte 24 and the first directory pair follows at byte 25. The string table contains child `.prt` names and paths.
 
@@ -2762,6 +2760,8 @@ When the section search for an indexed object-model entry hits its work limit, t
 
 When the arrangement table breaks a rule of its grammar, the decoder gives up each `/Root/part/arrangements` entry as an `arrangements` part in stream `nx:container` at its file offset, named by its entry path. The document then states no arrangement.
 
+When the part attribute table (`/Root/part/attrs`) or material-texture catalog (`/Root/qafmetadata`) breaks a rule of its grammar or occurs more than once, the decoder gives up each entry as a `part-attributes` or `asset-catalog` part in stream `nx:container` at its file offset, named by its entry path.
+
 When the native object model fails to attach, the decoder gives up the container as one `object-model` part in stream `nx:container` spanning offset `0` to the end of the container bytes, while preserving decoded geometry and topology. The loss message retains the error text, and every native, retained, and document record created before attachment failed is dropped with the part.
 
 ### Given-up part causes and strict floors
@@ -2780,5 +2780,7 @@ Each given-up part produces one entry with the cause listed below:
 | `om-entry` | An indexed object-model entry whose section search stops at its work bound. | `record.undecoded` |
 | `object-model` | The container, when the native object model fails to attach. | `record.undecoded` |
 | `arrangements` | A `/Root/part/arrangements` entry whose table breaks a rule of its grammar. | `record.unreadable` |
+| `part-attributes` | A `/Root/part/attrs` entry whose table breaks a rule of its grammar or occurs more than once. | `record.unreadable` |
+| `asset-catalog` | A `/Root/qafmetadata` entry whose catalog breaks a rule of its grammar or occurs more than once. | `record.unreadable` |
 
 The NX codes with a strict floor are `body.resolution-invalid` and `container.noncanonical`. Each carries the floor Warning (CADIR §3.2).

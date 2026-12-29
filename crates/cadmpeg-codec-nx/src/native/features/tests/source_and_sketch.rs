@@ -681,7 +681,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
     let operands = feature_operation_body_operands(
         &members,
         &references,
-        &OperationStores::new(&[]),
+        &OperationStores::new(&[], &[]),
         &[],
         &bindings,
     );
@@ -727,7 +727,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
     assert!(feature_operation_body_operands(
         &members,
         &references,
-        &OperationStores::new(&inputs),
+        &OperationStores::new(&inputs, &blocks),
         &blocks,
         &bindings,
     )
@@ -743,7 +743,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
         feature_operation_body_operands(
             &members,
             &[same_store_reference],
-            &OperationStores::new(&same_store_inputs),
+            &OperationStores::new(&same_store_inputs, &blocks),
             &blocks,
             &bindings,
         )
@@ -767,7 +767,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
                 operation_label: "same-store".to_string(),
                 ..references[0].clone()
             }],
-            &OperationStores::new(&same_store_inputs),
+            &OperationStores::new(&same_store_inputs, &blocks),
             &blocks,
             &bindings,
         )
@@ -784,7 +784,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
             operation_label: "same-store".to_string(),
             ..references[0].clone()
         }],
-        &OperationStores::new(&same_store_inputs),
+        &OperationStores::new(&same_store_inputs, &blocks[2..]),
         &blocks[2..],
         &bindings,
     )
@@ -794,7 +794,7 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
     assert!(feature_operation_body_operands(
         &members,
         &references,
-        &OperationStores::new(&same_store_inputs),
+        &OperationStores::new(&same_store_inputs, &blocks),
         &blocks,
         &bindings,
     )
