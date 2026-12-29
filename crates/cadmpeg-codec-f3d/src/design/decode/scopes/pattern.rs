@@ -402,6 +402,17 @@ fn exact_pattern_direction_frame(
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
     use crate::layout::rectangular_pattern_typed_compact_spacing_direction_record as typed_compact;
+    const _: () = assert!(
+        frame::INDEX_PLUS_TWO_REFERENCE + 11 == frame::SEPARATOR_FLAG
+            && frame::SEPARATOR_FLAG + 1 == frame::SEPARATOR_ZERO_RUN
+            && frame::SEPARATOR_ZERO_RUN + 2 == frame::INDEX_PLUS_ONE_REFERENCE
+            && frame::INDEX_PLUS_ONE_REFERENCE + 11 == frame::SCOPE_SEPARATOR
+            && frame::SCOPE_SEPARATOR + 1 == frame::SCOPE_REFERENCE
+            && compact::INDEX_PLUS_TWO_REFERENCE + 11 == compact::SEPARATOR_ZERO_RUN
+            && compact::SEPARATOR_ZERO_RUN + 2 == compact::INDEX_PLUS_ONE_REFERENCE
+            && linked_extent::INDEX_PLUS_TWO_REFERENCE + 11 == linked_extent::SEPARATOR_ZERO_RUN
+            && linked_extent::SEPARATOR_ZERO_RUN + 2 == linked_extent::INDEX_PLUS_ONE_REFERENCE
+    );
 
     let entity_kind = View::u32_le_at(bytes, start + frame::ENTITY_KIND)?;
     let length = paired_at.checked_sub(start)?;
@@ -534,17 +545,6 @@ fn exact_pattern_direction_frame(
         scope_record_index,
         Some(paired_at),
     )?;
-    const _: () = assert!(
-        frame::INDEX_PLUS_TWO_REFERENCE + 11 == frame::SEPARATOR_FLAG
-            && frame::SEPARATOR_FLAG + 1 == frame::SEPARATOR_ZERO_RUN
-            && frame::SEPARATOR_ZERO_RUN + 2 == frame::INDEX_PLUS_ONE_REFERENCE
-            && frame::INDEX_PLUS_ONE_REFERENCE + 11 == frame::SCOPE_SEPARATOR
-            && frame::SCOPE_SEPARATOR + 1 == frame::SCOPE_REFERENCE
-            && compact::INDEX_PLUS_TWO_REFERENCE + 11 == compact::SEPARATOR_ZERO_RUN
-            && compact::SEPARATOR_ZERO_RUN + 2 == compact::INDEX_PLUS_ONE_REFERENCE
-            && linked_extent::INDEX_PLUS_TWO_REFERENCE + 11 == linked_extent::SEPARATOR_ZERO_RUN
-            && linked_extent::SEPARATOR_ZERO_RUN + 2 == linked_extent::INDEX_PLUS_ONE_REFERENCE
-    );
     let expected_separator: &[u8] = if compact_spacing || linked_unflagged {
         &[0, 0]
     } else {

@@ -343,24 +343,38 @@ fn work_plane_feature_name_isolated_by_stream() {
 
 #[test]
 fn a_plane_entity_with_the_wrong_id_suffix_reports_an_undecoded_name() {
+    use std::io::{Cursor, Read, Write};
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let mut archive = build_work_plane_test_archive(
+    let archive = build_work_plane_test_archive(
         &[(stream, 405, 407, [0, 1], 1, "Floor")],
         WITHOUT_PROPERTIES,
     );
-    let needle: Vec<u8> = "0_405"
-        .encode_utf16()
-        .flat_map(|unit| unit.to_le_bytes())
-        .collect();
-    let hits: Vec<usize> = archive
-        .windows(needle.len())
-        .enumerate()
-        .filter(|(_, window)| *window == needle.as_slice())
-        .map(|(index, _)| index)
-        .collect();
-    assert_eq!(hits.len(), 1);
-    let at = hits[0];
-    archive[at + needle.len() - 2] = b'6';
+    let needle: Vec<u8> = "0_405".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut reader = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
+    let mut rebuilt = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+    let mut patched = 0usize;
+    for i in 0..reader.len() {
+        let mut entry = reader.by_index(i).unwrap();
+        let name = entry.name().to_owned();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).unwrap();
+        if name == stream {
+            let hits: Vec<usize> = data
+                .windows(needle.len())
+                .enumerate()
+                .filter(|(_, window)| *window == needle.as_slice())
+                .map(|(index, _)| index)
+                .collect();
+            assert_eq!(hits.len(), 1);
+            data[hits[0] + needle.len() - 2] = b'6';
+            patched += 1;
+        }
+        rebuilt.start_file(name, stored).unwrap();
+        rebuilt.write_all(&data).unwrap();
+    }
+    assert_eq!(patched, 1);
+    let archive = rebuilt.finish().unwrap().into_inner();
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         let mut scope = named_plane_scope(stream);
         let losses = super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);

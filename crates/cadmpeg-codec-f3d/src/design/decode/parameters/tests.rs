@@ -70,6 +70,7 @@ fn text_envelope(text: &str) -> Vec<u8> {
     envelope
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct CompactParameter<'a> {
     pub(super) class_tag: &'a [u8; 3],
     pub(super) record_index: u32,
@@ -1180,13 +1181,11 @@ fn an_instance_number_states_a_dimension_in_every_language() {
 fn an_owner_that_links_back_to_another_parameter_does_not_refuse_the_file() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let make_param = |index: u32, name: &str| {
+        let byte_offset = u64::from(index) * 100;
         cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
             cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
-                id: cadmpeg_f3d_native::ids::native_design_parameter_id(
-                    stream,
-                    u64::from(index) * 100,
-                ),
-                byte_offset: u64::from(index) * 100,
+                id: cadmpeg_f3d_native::ids::native_design_parameter_id(stream, byte_offset),
+                byte_offset,
                 class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                     "305".to_owned(),
                 )
@@ -1198,21 +1197,21 @@ fn an_owner_that_links_back_to_another_parameter_does_not_refuse_the_file() {
                     Some(44),
                     Some(cadmpeg_f3d_native::records::identity::Located {
                         value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
-                        offset: 222,
+                        offset: byte_offset + 22,
                     }),
                 )
                 .unwrap(),
                 expression: "6 cm".into(),
-                expression_offset: 240,
-                source_kind_offset: 260,
+                expression_offset: byte_offset + 40,
+                source_kind_offset: byte_offset + 60,
                 unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
                     value: "cm".into(),
-                    offset: 280,
+                    offset: byte_offset + 80,
                 }),
                 name: name.into(),
-                name_offset: 300,
+                name_offset: byte_offset + 100,
                 evaluated_value: 6.0,
-                evaluated_value_offset: 320,
+                evaluated_value_offset: byte_offset + 120,
             },
         )
         .unwrap()

@@ -1665,10 +1665,9 @@ mod tests {
         let bad_start = bytes.len();
         bytes.extend_from_slice(&named_frame(256, bad + 1));
         push_node_material(&mut bytes, node_guid, visual_guid, bad + 1, "Bad");
-        let meta = meta_of(
-            vec![presentation_type(good), presentation_type(bad)],
-            vec![primary_record(good, 0), primary_record(bad, bad_start)],
-        );
+        let mut meta = presentation_meta(good, good + 1);
+        meta.types.push(presentation_type(bad));
+        meta.records.push(primary_record(bad, bad_start));
         let (presentations, losses) = read_presentations(&bytes, &meta);
         assert_eq!(presentations.len(), 1);
         assert_eq!(presentations[0].entity_suffix, good);
@@ -1684,26 +1683,21 @@ mod tests {
         let visual_guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015";
         let mut bytes = named_frame(256, entity);
         push_node_material(&mut bytes, node_guid, visual_guid, entity + 1, "Bottom");
-        let meta = meta_of(
-            vec![
-                presentation_type(entity),
-                design_type(
-                    "11111111-1111-1111-1111-111111111111",
-                    None,
-                    0,
-                    "Fusion",
-                    vec![unrelated],
-                ),
-                design_type(
-                    "22222222-2222-2222-2222-222222222222",
-                    None,
-                    0,
-                    "Fusion",
-                    vec![unrelated],
-                ),
-            ],
-            vec![primary_record(entity, 0)],
-        );
+        let mut meta = presentation_meta(entity, entity + 1);
+        meta.types.push(design_type(
+            "11111111-1111-1111-1111-111111111111",
+            None,
+            0,
+            "Fusion",
+            vec![unrelated],
+        ));
+        meta.types.push(design_type(
+            "22222222-2222-2222-2222-222222222222",
+            None,
+            0,
+            "Fusion",
+            vec![unrelated],
+        ));
         let (presentations, losses) = read_presentations(&bytes, &meta);
         assert_eq!(presentations.len(), 1);
         assert_eq!(presentations[0].name.as_deref(), Some("Bottom"));

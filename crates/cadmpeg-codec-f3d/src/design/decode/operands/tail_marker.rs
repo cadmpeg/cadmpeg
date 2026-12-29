@@ -46,12 +46,12 @@ fn take_local_u32(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
 /// Matches a two-byte or three-byte separator between the status reference and
 /// the reference to `record_index + 1`. When `expected_paired_at` is `Some`,
 /// the closing must end exactly there.
-pub(in crate::design::decode) fn selection_close<'a>(
-    bytes: &'a [u8],
+pub(in crate::design::decode) fn selection_close(
+    bytes: &[u8],
     at: usize,
     record_index: u32,
     expected_paired_at: Option<usize>,
-) -> Option<SelectionClose<'a>> {
+) -> Option<SelectionClose<'_>> {
     let next_index = record_index.checked_add(1)?;
     let mut after_status = at;
     let status = take_local_u32(bytes, &mut after_status)?;
@@ -95,13 +95,13 @@ pub(in crate::design::decode) fn selection_close<'a>(
 
 /// Check the closing sequence for a fixed expected status (`record_index + 2`)
 /// and owner scope.
-pub(in crate::design::decode) fn exact_selection_close<'a>(
-    bytes: &'a [u8],
+pub(in crate::design::decode) fn exact_selection_close(
+    bytes: &[u8],
     at: usize,
     record_index: u32,
     scope_record_index: u32,
     expected_paired_at: Option<usize>,
-) -> Option<SelectionClose<'a>> {
+) -> Option<SelectionClose<'_>> {
     let close = selection_close(bytes, at, record_index, expected_paired_at)?;
     (Some(close.status) == record_index.checked_add(2) && close.owner == scope_record_index)
         .then_some(close)

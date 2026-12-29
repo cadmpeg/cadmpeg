@@ -637,7 +637,7 @@ pub(crate) fn bind_hole_location_sketch_points(
             &entry.name,
             &stream,
             construction,
-            &header_index,
+            header_index,
             sketch_points,
             losses,
         )?;

@@ -69,43 +69,6 @@ pub(super) fn coil_section_shape(word: u32) -> Option<DesignCoilSection> {
     }
 }
 
-#[cfg(test)]
-mod section_words {
-    use super::{coil_section_placement, coil_section_shape};
-    use cadmpeg_f3d_native::records::feature::coil::{
-        DesignCoilSection, DesignCoilSectionPlacement,
-    };
-
-    #[test]
-    fn stored_coil_words_name_section_position_and_shape() {
-        assert_eq!(
-            coil_section_placement(1),
-            Some(DesignCoilSectionPlacement::Inside)
-        );
-        assert_eq!(
-            coil_section_placement(2),
-            Some(DesignCoilSectionPlacement::Center)
-        );
-        assert_eq!(
-            coil_section_placement(3),
-            Some(DesignCoilSectionPlacement::Outside)
-        );
-        assert_eq!(coil_section_placement(0), None);
-        assert_eq!(coil_section_placement(4), None);
-        assert_eq!(coil_section_shape(1), Some(DesignCoilSection::Circular));
-        assert_eq!(coil_section_shape(2), Some(DesignCoilSection::Square));
-        assert_eq!(
-            coil_section_shape(3),
-            Some(DesignCoilSection::ExternalTriangle)
-        );
-        assert_eq!(
-            coil_section_shape(4),
-            Some(DesignCoilSection::InternalTriangle)
-        );
-        assert_eq!(coil_section_shape(0), None);
-    }
-}
-
 const COMPACT_COIL_REFERENCE_COUNTS: [usize; 2] = [7, 8];
 
 pub(super) struct CoilDiscriminators {
@@ -946,5 +909,42 @@ pub(super) fn bind_coil_extent_from_parameters(
             slot.get_or_insert_with(Default::default).extent =
                 Some(cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Unlocated(extent));
         }
+    }
+}
+
+#[cfg(test)]
+mod section_words {
+    use super::{coil_section_placement, coil_section_shape};
+    use cadmpeg_f3d_native::records::feature::coil::{
+        DesignCoilSection, DesignCoilSectionPlacement,
+    };
+
+    #[test]
+    fn stored_coil_words_name_section_position_and_shape() {
+        assert_eq!(
+            coil_section_placement(1),
+            Some(DesignCoilSectionPlacement::Inside)
+        );
+        assert_eq!(
+            coil_section_placement(2),
+            Some(DesignCoilSectionPlacement::Center)
+        );
+        assert_eq!(
+            coil_section_placement(3),
+            Some(DesignCoilSectionPlacement::Outside)
+        );
+        assert_eq!(coil_section_placement(0), None);
+        assert_eq!(coil_section_placement(4), None);
+        assert_eq!(coil_section_shape(1), Some(DesignCoilSection::Circular));
+        assert_eq!(coil_section_shape(2), Some(DesignCoilSection::Square));
+        assert_eq!(
+            coil_section_shape(3),
+            Some(DesignCoilSection::ExternalTriangle)
+        );
+        assert_eq!(
+            coil_section_shape(4),
+            Some(DesignCoilSection::InternalTriangle)
+        );
+        assert_eq!(coil_section_shape(0), None);
     }
 }

@@ -698,6 +698,19 @@ fn exact_surface_boundary_group(
     role: DesignOperandRole,
     scope_record_index: u32,
 ) -> Option<(u32, u64, cadmpeg_ir::scalar::PositiveReal, u64)> {
+    const _: () = assert!(
+        tail_88::SECOND_NEXT_REFERENCE + 11 == tail_88::FLAG_PREFIX
+            && tail_88::FLAG_PREFIX + 1 == tail_88::VARIANT
+            && tail_88::VARIANT + 1 == tail_88::CLOSING_FLAG
+            && tail_88::CLOSING_FLAG + 1 == tail_88::NEXT_REFERENCE
+            && tail_88::NEXT_REFERENCE + 11 == tail_88::ZERO_BYTE
+            && tail_88::ZERO_BYTE + 1 == tail_88::SCOPE_REFERENCE
+            && tail_87::SECOND_NEXT_REFERENCE + 11 == tail_87::VARIANT
+            && tail_87::VARIANT + 1 == tail_87::CLOSING_FLAG
+            && tail_87::CLOSING_FLAG + 1 == tail_87::NEXT_REFERENCE
+            && tail_87::NEXT_REFERENCE + 11 == tail_87::ZERO_BYTE
+            && tail_87::ZERO_BYTE + 1 == tail_87::SCOPE_REFERENCE
+    );
     let tail = start
         .checked_add(25)?
         .checked_add(member_record_indices.len().checked_mul(11)?)?;
@@ -734,19 +747,6 @@ fn exact_surface_boundary_group(
             (None, [a, b]) => *a <= 1 && *b <= 1,
             _ => false,
         });
-    const _: () = assert!(
-        tail_88::SECOND_NEXT_REFERENCE + 11 == tail_88::FLAG_PREFIX
-            && tail_88::FLAG_PREFIX + 1 == tail_88::VARIANT
-            && tail_88::VARIANT + 1 == tail_88::CLOSING_FLAG
-            && tail_88::CLOSING_FLAG + 1 == tail_88::NEXT_REFERENCE
-            && tail_88::NEXT_REFERENCE + 11 == tail_88::ZERO_BYTE
-            && tail_88::ZERO_BYTE + 1 == tail_88::SCOPE_REFERENCE
-            && tail_87::SECOND_NEXT_REFERENCE + 11 == tail_87::VARIANT
-            && tail_87::VARIANT + 1 == tail_87::CLOSING_FLAG
-            && tail_87::CLOSING_FLAG + 1 == tail_87::NEXT_REFERENCE
-            && tail_87::NEXT_REFERENCE + 11 == tail_87::ZERO_BYTE
-            && tail_87::ZERO_BYTE + 1 == tail_87::SCOPE_REFERENCE
-    );
     if !complete {
         return None;
     }
