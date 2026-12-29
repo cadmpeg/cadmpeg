@@ -638,8 +638,8 @@ fn parts_of_curve(
     let index = curves
         .iter()
         .position(|(other, _)| other.id() == curve.id())?;
-    let read = |near| named_pieces(ring, curves, index, (tolerance, near));
-    let (partition, directions) = match (read(false), read(true)) {
+    let read = |order| named_pieces(ring, curves, index, (tolerance, order));
+    let (partition, directions) = match (read(AS_CROSSED[0]), read(AS_CROSSED[1])) {
         (Some(crossing), Some(near)) => {
             let [left, right] = [&crossing.0, &near.0];
             let agree = left
