@@ -18,6 +18,8 @@ fn code_strings_are_pinned() {
             "geometry.pcurve-not-transferred",
             "geometry.completion-budget-exhausted",
             "geometry.pcurve-completion-unresolved",
+            "surface.torus-sheet-unresolved",
+            "surface.torus-sheet-assumed",
             "topology.not-transferred",
             "topology.faces-not-emitted",
             "topology.fin-pcurve-incidence-assumed",

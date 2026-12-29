@@ -6,10 +6,10 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveReal};
 
 use super::axis_line::{self, Edges, ReadAxis};
 use super::operand::{Links, ReadLinePick, ReadSelection};
@@ -88,9 +88,18 @@ pub(super) enum ReadStage {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub(super) struct ReadPath {
+    pub(super) path: SketchId,
+    pub(super) count: u32,
+    pub(super) count_name: Option<&'static str>,
+    pub(super) span: Length,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadLayout {
     Single(ReadStage),
     Stages(Vec<ReadMember>),
+    Path(ReadPath),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -241,7 +250,7 @@ pub(super) fn read(
                     name: object.name().clone(),
                     stage,
                 }),
-                ReadLayout::Stages(_) => return Ok(None),
+                ReadLayout::Stages(_) | ReadLayout::Path(_) => return Ok(None),
             }
         }
         ReadLayout::Stages(stages)
@@ -586,6 +595,66 @@ pub(super) fn read_legacy_draft_array(
             join: fuse,
         },
         layout,
+        mode_is_read: true,
+    }))
+}
+
+pub(super) fn read_consumed_path_array(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    sources: Sources<'_, '_>,
+) -> Result<Option<ReadPattern>, CodecError> {
+    let base_prop = required!(crate::native::property(properties, "Base"));
+    let [Some(link)] = base_prop.links() else {
+        return Ok(None);
+    };
+    if link.document().is_some() || !link.subelements().is_empty() {
+        return Ok(None);
+    }
+    let base_object = required!(link.object());
+    let base_feature = required!(sources.features.get(base_object)).clone();
+    let fuse = required!(super::bool_selector(ctx, properties, "Fuse", false)?);
+    let lookup = |target: &str| {
+        Some((
+            *sources.references.objects.get(target)?,
+            sources
+                .references
+                .properties_by_owner
+                .get(target)?
+                .as_slice(),
+        ))
+    };
+    let crate::product::array_layout::CopyLayout::Path {
+        path_object,
+        count,
+        span,
+        ..
+    } = (match crate::product::array_layout::read_path(ctx, properties, 1, lookup) {
+        Ok(layout) => layout,
+        Err(crate::product::copies::Refusal::Reason(_)) => return Ok(None),
+        Err(crate::product::copies::Refusal::Stop(error)) => return Err(error),
+    })
+    else {
+        return Ok(None);
+    };
+    let path = required!(SketchId::mint(format!(
+        "fcstd:design:sketch#{}",
+        crate::native::id_key(&path_object)
+    ))
+    .ok());
+    let span = required!(Length::new(span));
+    Ok(Some(ReadPattern {
+        seeds: ReadSeeds::WholeShape {
+            base: Some(base_feature),
+            originals: Vec::new(),
+            join: fuse,
+        },
+        layout: ReadLayout::Path(ReadPath {
+            path,
+            count,
+            count_name: Some("Count"),
+            span,
+        }),
         mode_is_read: true,
     }))
 }
