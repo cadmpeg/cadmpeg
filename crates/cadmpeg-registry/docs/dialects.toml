@@ -3432,3 +3432,54 @@ title = "Unsupported or noncanonical C3D Labs stream framing"
 unknown_kind = "refused-residual"
 discriminants = { container = "noncanonical", header = "C3D prefix with unsupported encoding mode, reserved flags, or truncated header" }
 witness = "code:crates/cadmpeg-codec-c3d/src/header.rs"
+
+
+
+# --------------------------------------------------------------------------
+# TopSolid (.TopPrt, .TopAsm, .top)
+# --------------------------------------------------------------------------
+# TopSolid (Missler Software / TopSolid SAS) spans two container generations:
+#   - TopSolid 7 Part (`topsolid:v7-part`): `.TopPrt` ZIP package or TopSolid 7
+#     binary stream carrying `TopSolid` / `Missler` / `TopSolid.Cad` /
+#     `TopSolid.Kernel` part document headers and optional embedded Parasolid
+#     transmit payloads.
+#   - TopSolid 7 Assembly (`topsolid:v7-asm`): `.TopAsm` ZIP package or
+#     TopSolid 7 binary stream carrying explicit assembly document/constraint
+#     markers (`TopAsm`, `AssemblyDocument`, `TopSolid.Cad.Assembly`,
+#     `AssemblyConstraints`).
+#   - TopSolid 6 (`topsolid:v6`): legacy Missler TopSolid v6 `.top` OLE2 CFBF
+#     or binary stream carrying `Missler` / `TopSolid` / `Top6` markers.
+#   - Unrecognized (`topsolid:unknown`): detection returns `Confidence::No`
+#     (or `Low` for markerless ZIP prefixes, `No` on `detect_whole`) and open
+#     refuses with `WrongFormat`.
+[format.topsolid]
+complete = false
+aliases = ["topprt", "topasm"]
+
+[[dialect]]
+id = "topsolid:v7-part"
+title = "TopSolid 7 Part (.TopPrt)"
+discriminants = { container = "zip-or-stream", marker = "TopSolid/Missler v7 part manifest, TopSolid.Cad.Design, or TopPrt framing" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+id = "topsolid:v7-asm"
+title = "TopSolid 7 Assembly (.TopAsm)"
+discriminants = { container = "zip-or-stream", marker = "TopSolid/Missler v7 assembly manifest, TopSolid.Cad.Assembly, AssemblyConstraints, or TopAsm framing" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+id = "topsolid:v6"
+title = "TopSolid 6 Legacy (.top)"
+discriminants = { container = "cfb-or-stream", marker = "OLE2 CFB with TopSolid6/Top6/Missler streams or legacy TopSolid v6 binary header" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` on whole inputs and `open()` refuses with
+# `WrongFormat` for inputs that match none of `topsolid:v7-part`,
+# `topsolid:v7-asm`, or `topsolid:v6`.
+id = "topsolid:unknown"
+title = "Unrecognized TopSolid input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-topsolid/src/container.rs"

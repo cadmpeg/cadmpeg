@@ -401,6 +401,12 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/kompas_codec", "minimal", &synthetic_kompas_seed()?)?;
 
     write_seed("seeds/c3d_codec", "minimal", &synthetic_c3d_seed()?)?;
+
+    write_seed(
+        "seeds/topsolid_codec",
+        "minimal",
+        &synthetic_topsolid_seed()?,
+    )?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
 
@@ -2240,4 +2246,29 @@ fn synthetic_c3d_seed() -> std::io::Result<Vec<u8>> {
     );
     out.extend_from_slice(&compressed);
     Ok(out)
+}
+
+fn synthetic_topsolid_seed() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use zip::write::SimpleFileOptions;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .last_modified_time(zip::DateTime::default());
+        writer.start_file("TopSolid/manifest.xml", opts)?;
+        writer.write_all(
+            br#"<?xml version="1.0" encoding="UTF-8"?><TopSolidDocument Version="7.18" DocumentType="Part"><Header><Application>TopSolid 7.18</Application><Author>Seed</Author><Title>Bracket</Title></Header><FeatureTree/></TopSolidDocument>"#,
+        )?;
+        writer.start_file("TopSolid/PdmProperties.xml", opts)?;
+        writer.write_all(
+            br#"<?xml version="1.0" encoding="UTF-8"?><PdmProperties><Property Name="PartNumber" Value="TS-001"/></PdmProperties>"#,
+        )?;
+        writer.start_file("TopSolid/BrepData.x_t", opts)?;
+        writer.write_all(
+            b"**ABCDEFGHIJKLMNOPQRSTUVWXYZ**\n**PART1;MC=TopSolid;SCH=SCH_3401176_13006;\n**END_OF_HEADER**\nbody\n**END_OF_DATA**\n",
+        )?;
+        writer.finish()?;
+    }
+    Ok(cursor.into_inner())
 }
