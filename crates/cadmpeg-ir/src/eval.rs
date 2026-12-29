@@ -758,7 +758,7 @@ fn rational_patch_distance_bounds_with_budget(
     let my = 0.5 * minimum[1] + 0.5 * maximum[1];
     let mz = 0.5 * minimum[2] + 0.5 * maximum[2];
     let m_norm = mx.abs().portable_hypot(my).portable_hypot(mz);
-    if m_norm.is_finite() && m_norm > 0.0 {
+    if m_norm.is_finite() && m_norm >= f64::MIN_POSITIVE {
         let nx = mx / m_norm;
         let ny = my / m_norm;
         let nz = mz / m_norm;

@@ -481,3 +481,73 @@ fn separating_plane_bound_handles_large_coords_straddle_tight_hit_and_bad_weight
     );
     ctx.finish_session().unwrap();
 }
+
+#[test]
+fn separating_plane_bound_is_sound_for_subnormal_and_near_max_controls() {
+    use crate::math::portable::Portable;
+
+    let budget = WorkBudget::new(1_000_000);
+    // Exact subnormal counterexample where dividing by a subnormal m_norm
+    // would yield ||n|| > 1 and overshoot the true distance.
+    let min_sub = f64::from_bits(1);
+    for scale in [1.0_f64, 2.0_f64.powi(41)] {
+        let y = 2.0 * min_sub * scale;
+        let z = 4.0 * min_sub * scale;
+        let patch = crate::eval::RationalBezierSurfacePatch {
+            u_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+            v_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+            u_degree: 0,
+            v_degree: 0,
+            controls: vec![[0.0, y, z, 1.0]],
+        };
+        let (lower, _) = crate::eval::rational_patch_distance_bounds_with_budget(&patch, &budget)
+            .expect("finite subnormal patch");
+        let exact = y.portable_hypot(z);
+        assert!(
+            lower <= exact,
+            "scale={scale}: lower {lower:e} exceeded exact {exact:e}"
+        );
+    }
+    // Check surface_clearance on the exact subnormal patch with radius 4.6 * MIN_SUB.
+    let sub_surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![
+                    Point3::new(0.0, 2.0 * min_sub, 4.0 * min_sub),
+                    Point3::new(0.0, 2.0 * min_sub, 4.0 * min_sub),
+                ],
+                vec![
+                    Point3::new(0.0, 2.0 * min_sub, 4.0 * min_sub),
+                    Point3::new(0.0, 2.0 * min_sub, 4.0 * min_sub),
+                ],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("subnormal surface");
+    assert_eq!(
+        crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
+            &sub_surface,
+            Point3::new(0.0, 0.0, 0.0),
+            4.6 * min_sub,
+            &budget,
+        ),
+        Some(false)
+    );
+    // Near-f64::MAX patch must stay finite and sound without overflowing.
+    let big = f64::MAX * 0.25;
+    let max_patch = crate::eval::RationalBezierSurfacePatch {
+        u_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+        v_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+        u_degree: 0,
+        v_degree: 0,
+        controls: vec![[big, big, 0.0, 1.0]],
+    };
+    let (max_lb, _) = crate::eval::rational_patch_distance_bounds_with_budget(&max_patch, &budget)
+        .expect("finite near-max patch");
+    let exact_big = big.portable_hypot(big);
+    assert!(max_lb.is_finite() && max_lb <= exact_big);
+}
