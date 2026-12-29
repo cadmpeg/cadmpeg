@@ -585,6 +585,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationNotApplied,
     /// A relation to an entity outside its sketch that the design does not name.
     DesignSketchReferenceUnnamed,
+    /// A dimension of a sketch object that no relation of the design states.
+    DesignSketchDimensionUnstated,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -1115,6 +1117,7 @@ impl SldprtLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
             Self::DesignSketchReferenceUnnamed => "design.sketch-reference-unnamed",
+            Self::DesignSketchDimensionUnstated => "design.sketch-dimension-unstated",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1525,6 +1528,7 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchReferenceUnnamed
+            | Self::DesignSketchDimensionUnstated
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1801,6 +1805,7 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchReferenceUnnamed
+            | Self::DesignSketchDimensionUnstated
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -2522,6 +2527,7 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
                 "design.sketch-reference-unnamed",
+                "design.sketch-dimension-unstated",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",

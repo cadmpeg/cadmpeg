@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+use std::f64::consts::FRAC_1_SQRT_2;
+
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::test_support::extrusion::{distance, extrusion, prologue, travel};
-use crate::test_support::history::{cut_history, history_scope};
+use crate::test_support::history::{delta_state, history, history_scope};
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
-    AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane,
-    AsmHistoricalPoint, AsmHistoricalRelation,
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
+    AsmHistoricalEdge, AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation,
 };
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignFeatureKind};
@@ -32,7 +34,13 @@ fn point([x, y, z]: Corner) -> Point3 {
     Point3::new(f64::from(x), f64::from(y), f64::from(z))
 }
 
+/// The axis of a face that is tipped by an eighth turn about the x axis.
+const TIPPED: usize = 3;
+
 fn unit(axis: usize) -> Vector3 {
+    if axis == TIPPED {
+        return Vector3::new(0.0, -FRAC_1_SQRT_2, FRAC_1_SQRT_2);
+    }
     let mut parts = [0.0; 3];
     parts[axis] = 1.0;
     Vector3::new(parts[0], parts[1], parts[2])
@@ -194,6 +202,8 @@ struct Case {
     record: u32,
     operation: DesignExtrudeOperation,
     length: f64,
+    /// An end without a distance, along the normal or against it.
+    through: Option<(TravelEnd, bool)>,
     groups: Vec<DesignProfileRegionGroup>,
     is_foreign: bool,
 }
@@ -204,8 +214,26 @@ impl Case {
             record: 10,
             operation,
             length,
+            through: None,
             groups: rings(loops),
             is_foreign: false,
+        }
+    }
+
+    fn through(end: TravelEnd, reversed: bool, loops: &[u64]) -> Self {
+        Self {
+            through: Some((end, reversed)),
+            ..Self::new(Cut, 0.0, loops)
+        }
+    }
+
+    fn travel(&self) -> crate::design::extrude_travel::ExtrudeTravel {
+        match &self.through {
+            Some((end, reversed)) => crate::design::extrude_travel::ExtrudeTravel {
+                reversed: Some(*reversed),
+                ..travel(self.operation, TravelSides::One(end.clone()))
+            },
+            None => travel(self.operation, TravelSides::One(distance(self.length))),
         }
     }
 
@@ -242,8 +270,43 @@ impl Case {
     }
 }
 
+/// The history of one step from `before` to `after`. A slot that both states
+/// hold with other loops has another record in each.
+fn step_history(before: &[Face], after: &[Face]) -> AsmHistory {
+    let state = |state_id: i64, faces: &[Face], other: &[Face]| {
+        let versions = faces
+            .iter()
+            .filter(|(slot, _, _, loops)| {
+                other
+                    .iter()
+                    .any(|(held, _, _, rings)| held == slot && rings != loops)
+            })
+            .map(|(slot, ..)| AsmEntityVersion {
+                entity_ref: *slot,
+                record_ref: state_id * 1_000 + slot,
+            })
+            .collect();
+        (
+            delta_state(
+                format!("synthetic:test:state#{state_id}"),
+                "synthetic:test:history",
+                state_id,
+            ),
+            Some(solid(faces)),
+            versions,
+        )
+    };
+    history(
+        "synthetic:test:history".into(),
+        0,
+        None,
+        false,
+        vec![state(2, after, before), state(1, before, after)],
+    )
+}
+
 fn read_all(cases: &[Case], before: &[Face], after: &[Face]) -> Vec<CapProfile> {
-    let history = cut_history(solid(before), solid(after));
+    let history = step_history(before, after);
     let scopes = cases.iter().map(Case::scope).collect::<Vec<_>>();
     let extrusions = cases
         .iter()
@@ -252,7 +315,7 @@ fn read_all(cases: &[Case], before: &[Face], after: &[Face]) -> Vec<CapProfile> 
             extrusion(
                 scope,
                 ProfileRef::Planar(PlanarProfileRef::Native("group".to_owned())),
-                travel(case.operation, TravelSides::One(distance(case.length))),
+                case.travel(),
             )
         })
         .collect::<Vec<_>>();
@@ -505,6 +568,87 @@ fn a_cavity_of_the_body_is_no_hole_of_the_profile() {
     assert!(one(Case::new(Cut, -3.0, &[4, 4]), &before, &after).is_none());
 }
 
+/// A block with square holes from its top to its bottom.
+fn pierced(holes: &[([i32; 2], [i32; 2])]) -> Vec<Face> {
+    let mut faces = block(10, [0, 9], [0, 9], [0, 9]);
+    for (&(x, y), slot) in holes.iter().zip((40..).step_by(10)) {
+        faces[4].3.push(flat(x, y, 0));
+        faces[5].3.push(flat(x, y, 9));
+        faces.extend(walls(slot, x, y, [0, 9], false));
+    }
+    faces
+}
+
+#[test]
+fn the_holes_of_a_cut_through_the_body_show_its_profile() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let holes = [([2, 5], [2, 5]), ([6, 8], [1, 3])];
+    let target = TravelEnd::Faces {
+        group: "target".to_owned(),
+        offset: None,
+    };
+    for end in [TravelEnd::ThroughAll, target] {
+        for (reversed, plane) in [(true, 9.0), (false, 0.0)] {
+            let case = Case::through(end.clone(), reversed, &[4]);
+            let read = one(case, &before, &pierced(&holes[..1])).unwrap();
+            assert_eq!(
+                corners(&read),
+                (plane, vec![vec![rectangle([2.0, 5.0], [2.0, 5.0])]])
+            );
+            assert!(matches!(read.source, Source::Mouths));
+            assert!(read.loss().message.contains("the face that it enters"));
+        }
+    }
+    let through = |groups| Case {
+        groups,
+        ..Case::through(TravelEnd::ThroughAll, true, &[4])
+    };
+    let two = [rings(&[4]), rings(&[4])].concat();
+    let read = one(through(two.clone()), &before, &pierced(&holes)).unwrap();
+    assert_eq!(corners(&read).1.len(), 2);
+    assert!(one(through(two), &before, &pierced(&holes[..1])).is_none());
+    assert!(one(through(rings(&[4])), &before, &pierced(&holes)).is_none());
+    assert!(one(through(rings(&[5])), &before, &pierced(&holes[..1])).is_none());
+}
+
+#[test]
+fn a_cut_through_the_body_needs_whole_holes_and_no_floor() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let through = || Case::through(TravelEnd::ThroughAll, true, &[4]);
+    let mut floored = block(10, [0, 9], [0, 9], [0, 9]);
+    floored[5].3.push(flat([2, 5], [2, 5], 9));
+    floored.extend(walls(40, [2, 5], [2, 5], [4, 9], false));
+    floored.push((50, 2, true, vec![flat([2, 5], [2, 5], 4)]));
+    assert!(one(through(), &before, &floored).is_none());
+    let after = pierced(&[([2, 5], [2, 5])]);
+    let join = Case {
+        operation: Join,
+        ..through()
+    };
+    assert!(one(join, &before, &after).is_none());
+    assert!(one(Case::new(Cut, -12.0, &[4]), &before, &after).is_none());
+}
+
+#[test]
+fn a_cut_through_the_body_with_a_tipped_floor_shows_no_profile() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let mut after = before.clone();
+    after[5].3.push(flat([2, 5], [2, 5], 9));
+    after.extend([(40, 2, true), (41, 5, false)].map(|(slot, y, forward)| {
+        let low = y + 1;
+        let wall = vec![[2, y, low], [5, y, low], [5, y, 9], [2, y, 9]];
+        (slot, 1, forward, vec![wall])
+    }));
+    after.extend([(42, 2, true), (43, 5, false)].map(|(slot, x, forward)| {
+        let wall = vec![[x, 2, 3], [x, 5, 6], [x, 5, 9], [x, 2, 9]];
+        (slot, 0, forward, vec![wall])
+    }));
+    let floor = vec![[2, 2, 3], [5, 2, 3], [5, 5, 6], [2, 5, 6]];
+    after.push((50, TIPPED, true, vec![floor]));
+    let through = Case::through(TravelEnd::ThroughAll, true, &[4]);
+    assert!(one(through, &before, &after).is_none());
+}
+
 fn posts() -> Vec<Face> {
     let mut faces = block(10, [0, 2], [0, 2], [0, 3]);
     faces.extend(block(20, [4, 6], [0, 2], [0, 3]));
@@ -555,6 +699,13 @@ fn a_profile_settles_the_loss_of_its_own_feature() {
     };
     assert!(read.settles(&absent(read.feature.as_str())));
     assert!(!read.settles(&absent(&format!("{}1", read.feature))));
+    let native = |feature: &str| {
+        F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+            "Feature {feature} keeps its profile as a native pick: no Sketch."
+        ))
+    };
+    assert!(read.settles(&native(read.feature.as_str())));
+    assert!(!read.settles(&native(&format!("{}1", read.feature))));
     assert!(!read.settles(&read.loss()));
 }
 
