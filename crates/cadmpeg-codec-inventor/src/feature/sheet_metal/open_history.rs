@@ -66,8 +66,10 @@ fn selectors_by_token(
             else {
                 continue;
             };
-            if historical::links(
-                &selector,
+            if crate::feature::face_selection::selector_links(
+                [selector.body, selector.item, selector.context],
+                selector.body_source,
+                crate::feature::EDGE_ITEM_TYPE,
                 |ordinal| targets.type_at(ordinal),
                 |ordinal| targets.body_source_at(ordinal),
             ) {
