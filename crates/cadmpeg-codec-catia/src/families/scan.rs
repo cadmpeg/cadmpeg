@@ -6,6 +6,7 @@
 //! the storage [`Variant`] from the family grammars.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ops::Deref;
 
@@ -31,6 +32,7 @@ pub(crate) struct FamilyScan<'a> {
     pub(crate) e5_records: Option<E5RecordStream>,
     pub(crate) edge_blocks: EdgeBlockCache,
     pub(crate) point_run: PointRunSolid,
+    inventory: RefCell<Option<crate::object_graph::InventoryScan>>,
 }
 
 impl<'a> Deref for FamilyScan<'a> {
@@ -79,6 +81,7 @@ impl<'a> FamilyScan<'a> {
             e5_records,
             edge_blocks: EdgeBlockCache::default(),
             point_run,
+            inventory: RefCell::new(None),
         };
         let stores_none = match scan.variant {
             Variant::Unknown => {
@@ -92,6 +95,22 @@ impl<'a> FamilyScan<'a> {
             scan.variant = Variant::NoGeometryStore;
         }
         Ok(scan)
+    }
+
+    pub(crate) fn inventory_extents(
+        &self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<[crate::checked::Extents<usize>; 3], CodecError> {
+        let mut slot = self.inventory.borrow_mut();
+        let inventory = match slot.as_ref() {
+            Some(inventory) => inventory,
+            None => slot.insert(crate::object_graph::InventoryScan::read(ctx, &self.data)?),
+        };
+        Ok(inventory.framed_extents())
+    }
+
+    pub(crate) fn take_inventory(&self) -> Option<crate::object_graph::InventoryScan> {
+        self.inventory.borrow_mut().take()
     }
 
     pub(crate) fn e5_stream(&self) -> (&[u8], impl Fn(usize) -> usize + '_) {

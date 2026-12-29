@@ -4,6 +4,8 @@ use super::super::super::own_rings::{group_regions, resolve_group, Coincident};
 use super::*;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::scalar::Angle;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -17,6 +19,29 @@ enum Shape {
     Line((f64, f64), (f64, f64)),
     Circle((f64, f64), f64),
     Arc((f64, f64), f64, [f64; 2]),
+    /// A counterclockwise spline that starts and ends at (12, 5) and crosses
+    /// y = 0 and y = 10 at x = 13 and x = 31.
+    ClosedSpline,
+}
+
+fn closed_spline() -> SketchGeometry {
+    let poles = [
+        (12.0, 5.0),
+        (12.0, -6.0),
+        (34.0, -6.0),
+        (34.0, 16.0),
+        (12.0, 16.0),
+        (12.0, 5.0),
+    ];
+    let curve = PcurveNurbs::from_lanes(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0],
+        poles.map(|(u, v)| Point2::new(u, v)).to_vec(),
+        None,
+        false,
+    )
+    .unwrap();
+    SketchGeometry::Curve(PlanarCurve::Nurbs(curve))
 }
 
 const SIDES: [Shape; 4] = [
@@ -141,6 +166,7 @@ fn read_regions(
                     Angle::new(end).unwrap(),
                 )
                 .unwrap(),
+                Shape::ClosedSpline => closed_spline(),
             },
         );
         entity.native_ref = Some(identity.id.clone());
@@ -823,4 +849,103 @@ fn a_ring_with_a_changed_curve_can_have_lines_against_their_flags() {
             );
         }
     }
+}
+
+/// The parameter ranges of the closed spline around the one region of `ring`.
+fn spline_ranges(ring: Ring) -> Option<Vec<[f64; 2]>> {
+    let spline = neutral_sketch_curve_id(&neutral_sketch_id(&placement()), 5, 0);
+    let extra = [(Shape::ClosedSpline, OLDER)];
+    let (regions, assumed) = read_regions(SIDES, None, &extra, (&[ring], &[]), Coincident::Refused);
+    assert!(!assumed);
+    let regions = regions?;
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("one trimmed region: {regions:?}");
+    };
+    assert!(hole_boundaries.is_empty());
+    let mut ranges = outer_boundary
+        .iter()
+        .filter(|use_| use_.entity == spline)
+        .map(|use_| use_.parameter_range.endpoints())
+        .collect::<Vec<_>>();
+    ranges.sort_by(|left, right| left[0].total_cmp(&right[0]));
+    Some(ranges)
+}
+
+/// The part of the rectangle left of the closed spline, the part in it, and
+/// the part of the spline outside the rectangle.
+fn rings_beside_a_closed_spline() -> [Ring; 3] {
+    [
+        vec![
+            (1, [0, 1, 2]),
+            (5, [1, 1, 2]),
+            (5, [1, 2, 2]),
+            (3, [0, 2, 2]),
+            (4, [0, 1, 1]),
+        ],
+        vec![
+            (1, [0, 2, 2]),
+            (2, [0, 1, 1]),
+            (3, [0, 1, 2]),
+            (5, [0, 1, 2]),
+            (5, [0, 2, 2]),
+        ],
+        vec![
+            (5, [0, 2, 2]),
+            (3, [1, 1, 2]),
+            (2, [1, 1, 1]),
+            (1, [1, 2, 2]),
+        ],
+    ]
+}
+
+#[test]
+fn a_ring_lists_both_parts_of_the_piece_through_the_ends_of_a_closed_spline() {
+    let [left, inside, outside] = rings_beside_a_closed_spline();
+    for (name, ring) in [("left", left), ("inside", inside)] {
+        let ranges = spline_ranges(ring).unwrap_or_else(|| panic!("the part {name}"));
+        let [[start, first], [last, end]] = ranges[..] else {
+            panic!("two parts {name}: {ranges:?}");
+        };
+        assert!(
+            start <= 0.0 && first < 1.0 && last > 2.0 && end >= 3.0,
+            "{name}: {ranges:?}"
+        );
+    }
+    let ranges = spline_ranges(outside).expect("the part outside");
+    let [[start, end]] = ranges[..] else {
+        panic!("one piece: {ranges:?}");
+    };
+    assert!(start > 0.0 && start < 1.0 && end > 2.0 && end < 3.0);
+}
+
+#[test]
+fn a_piece_of_a_closed_spline_that_does_not_bound_the_ring_gives_no_region() {
+    let [left, _, outside] = rings_beside_a_closed_spline();
+    for dropped in [1, 2] {
+        let mut ring = left.clone();
+        ring.remove(dropped);
+        assert_eq!(spline_ranges(ring), None, "without entry {dropped}");
+    }
+    for fields in [[0, 1, 2], [1, 2, 2], [0, 1, 1]] {
+        let mut ring = outside.clone();
+        ring[0].1 = fields;
+        assert_eq!(spline_ranges(ring), None, "fields {fields:?}");
+    }
+}
+
+#[test]
+fn parts_beside_a_closed_spline_state_the_area_of_their_outline() {
+    let first = vec![
+        (1, [0, 1, 2]),
+        (5, [0, 2, 2]),
+        (3, [0, 2, 2]),
+        (4, [0, 1, 1]),
+    ];
+    let further = rings_beside_a_closed_spline().map(|ring| vec![ring]);
+    let extra = [(Shape::ClosedSpline, OLDER)];
+    assert_eq!(read_group(SIDES, None, &extra, &[first], &further), Some(3));
 }

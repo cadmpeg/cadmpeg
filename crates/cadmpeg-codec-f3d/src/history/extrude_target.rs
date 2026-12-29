@@ -5,14 +5,17 @@ use crate::design::sketches::{Sketch, SketchFrame};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::design::face_resolve::FaceSelection;
-use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use super::extrude_face_offset::along_face;
 use super::face_operand_history::{FaceNames, OwnNameFace};
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
+use super::topology_rows::FacePlanes;
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -135,17 +138,8 @@ fn reconciled(
     else {
         return Ok(None);
     };
-    let [member] = group.members() else {
-        return Ok(None);
-    };
     let start_face = start_face_slot(travel, scope, input.groups, operands, current)?;
-    let Some(operand) = sole(input.operands.iter_mut().filter(|operand| {
-        operand.scope_record_index == group.scope_record_index
-            && operand.group_record_index() == Some(group.record_index)
-            && operand.record_index() == member.value
-            && cadmpeg_f3d_native::ids::native_stream(&operand.id)
-                == cadmpeg_f3d_native::ids::native_stream(&group.id)
-    })) else {
+    let Some(operand) = sole_face_operand(group, input.operands) else {
         return Ok(None);
     };
     let referenced: BTreeSet<_> = operand
@@ -180,8 +174,12 @@ fn reconciled(
             .entry(recipe_key)
             .or_insert_with(|| FaceRecipeIndex::new(&before));
         if let Some(slot) = sole_retained {
-            if recipes.binds_face(operand, slot) {
-                return Ok(None);
+            match recipes.binds_face(operand, slot) {
+                Ok(true) => return Ok(None),
+                Ok(false) => {}
+                Err(BudgetExhausted) => {
+                    losses.push(super::deleted_named_face::work_exceeded(operand));
+                }
             }
         }
     }
@@ -204,13 +202,15 @@ fn reconciled(
     let preceding: BTreeSet<_> = prior.iter().copied().filter(admitted).collect();
     let tolerances = (input.linear_tolerance, input.angular_tolerance);
     let sketch = profile_frame(profile, sketches);
+    let before_planes = FacePlanes::new(&before);
+    let after_planes = FacePlanes::new(&after);
     let (selected, contradicting, capped_candidate) = sketch
         .and_then(|frame| {
             let (sweep, start) =
                 sweep_with_start(travel, &frame, &before, start_face, input.angular_tolerance)?;
             let caps: Vec<_> = changed
                 .iter()
-                .filter_map(|slot| exact_plane(&after, *slot))
+                .filter_map(|slot| after_planes.plane(*slot))
                 .collect();
             let terminal_caps: Vec<_> = caps
                 .iter()
@@ -227,7 +227,7 @@ fn reconciled(
             let cap_match = |candidates, start, caps: &[&AsmHistoricalPlane]| {
                 select_target(
                     candidates,
-                    &before,
+                    (&before, &before_planes),
                     caps,
                     start,
                     sweep,
@@ -263,10 +263,19 @@ fn reconciled(
         ))
     };
     let own = if has_multi_named {
-        recipe_cache.get(&recipe_key).and_then(|recipes| {
-            let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-            recipes.resolve_own_name(operand, &before, &work).ok()?
-        })
+        match recipe_cache.get(&recipe_key) {
+            Some(recipes) => {
+                let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+                match recipes.resolve_own_name(operand, &before, &work) {
+                    Ok(face) => face,
+                    Err(BudgetExhausted) => {
+                        losses.push(super::deleted_named_face::work_exceeded(operand));
+                        None
+                    }
+                }
+            }
+            None => None,
+        }
     } else {
         None
     };
@@ -282,13 +291,22 @@ fn reconciled(
             return Ok(None);
         }
         if selected.is_none() && (named.len() == 1 || own == Some(slot)) {
-            if contradicting.is_some()
-                && (has_multi_named
-                    || !recipe_cache
-                        .entry(recipe_key)
-                        .or_insert_with(|| FaceRecipeIndex::new(&before))
-                        .binds_face(operand, slot))
-            {
+            let binds = if has_multi_named {
+                false
+            } else {
+                match recipe_cache
+                    .entry(recipe_key)
+                    .or_insert_with(|| FaceRecipeIndex::new(&before))
+                    .binds_face(operand, slot)
+                {
+                    Ok(binds) => binds,
+                    Err(BudgetExhausted) => {
+                        losses.push(super::deleted_named_face::work_exceeded(operand));
+                        false
+                    }
+                }
+            };
+            if contradicting.is_some() && (has_multi_named || !binds) {
                 OwnNameFace::settle(input.own_names, &operand.id);
                 losses.push(assumed(&format!("preceding face {slot}")));
             }
@@ -306,7 +324,13 @@ fn reconciled(
             let recipes = recipe_cache.get(&recipe_key)?;
             own.or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                let closest = recipes.closest_named_faces(operand, &named, &work).ok()?;
+                let closest = match recipes.closest_named_faces(operand, &named, &work) {
+                    Ok(closest) => closest,
+                    Err(BudgetExhausted) => {
+                        losses.push(super::deleted_named_face::work_exceeded(operand));
+                        return None;
+                    }
+                };
                 equal_target(&closest, &retained, &before, tolerances)
             })?
         } else {
@@ -372,20 +396,65 @@ fn equal_target(
     share_plane(closest, before, tolerances).then_some(first)
 }
 
+pub(super) fn sole_face_member_by_id<'a>(
+    group_id: &str,
+    groups: &[DesignConstructionOperandGroup],
+    operands: &'a mut [DesignFaceOperand],
+) -> Option<&'a mut DesignFaceOperand> {
+    let group = sole(groups.iter().filter(|held| held.id == group_id))?;
+    sole_face_operand(group, operands)
+}
+
+pub(super) fn in_group(
+    operand: &DesignFaceOperand,
+    group: &DesignConstructionOperandGroup,
+) -> bool {
+    operand.scope_record_index == group.scope_record_index
+        && operand.group_record_index() == Some(group.record_index)
+        && cadmpeg_f3d_native::ids::native_stream(&operand.id)
+            == cadmpeg_f3d_native::ids::native_stream(&group.id)
+}
+
+pub(super) fn sole_face_operand<'a>(
+    group: &DesignConstructionOperandGroup,
+    operands: &'a mut [DesignFaceOperand],
+) -> Option<&'a mut DesignFaceOperand> {
+    let [member] = group.members() else {
+        return None;
+    };
+    sole(
+        operands
+            .iter_mut()
+            .filter(|operand| in_group(operand, group) && operand.record_index() == member.value),
+    )
+}
+
+pub(super) fn aligned(left: Vector3, right: Vector3, angular: f64) -> bool {
+    let (Some(left), Some(right)) = (
+        UnitVector3::normalized(left),
+        UnitVector3::normalized(right),
+    ) else {
+        return false;
+    };
+    parallel::directions(left, right, angular.sin()).is_some()
+}
+
 pub(super) fn share_plane(
     faces: &[i64],
     topology: &AsmHistoricalTopology,
     (linear, angular): (f64, f64),
 ) -> bool {
-    let mut planes = faces.iter().map(|slot| exact_plane(topology, *slot));
+    let sine = angular.sin();
+    let mut planes = faces
+        .iter()
+        .map(|slot| exact_plane(topology, *slot).and_then(AsmHistoricalPlane::point_normal));
     let Some(Some(plane)) = planes.next() else {
         return false;
     };
     planes.all(|other| {
-        other.is_some_and(|other| {
-            let offset = other.origin.vector_from(plane.origin).dot(plane.normal);
-            (other.normal.dot(plane.normal).abs() - 1.0).abs() <= angular && offset.abs() <= linear
-        })
+        other
+            .and_then(|other| parallel::planes(plane, other, sine))
+            .is_some_and(|(_, offset)| offset.abs() <= linear)
     })
 }
 
@@ -401,8 +470,7 @@ fn crosses_travel(
     sweep: Vector3,
     (linear, angular): (f64, f64),
 ) -> bool {
-    (cap.normal.dot(sweep).abs() - 1.0).abs() <= angular
-        && cap.origin.vector_from(start).dot(sweep).abs() > linear
+    aligned(cap.normal, sweep, angular) && cap.origin.vector_from(start).dot(sweep).abs() > linear
 }
 
 pub(super) fn sweep_with_start(
@@ -518,15 +586,12 @@ pub(super) fn exact_plane(
     topology: &AsmHistoricalTopology,
     slot: i64,
 ) -> Option<&AsmHistoricalPlane> {
-    if !topology.faces.contains(&slot) {
-        return None;
-    }
     super::topology_rows::plane_of_face(topology, slot)
 }
 
 fn select_target(
     referenced: &BTreeSet<i64>,
-    before: &AsmHistoricalTopology,
+    (before, before_planes): (&AsmHistoricalTopology, &FacePlanes<'_>),
     caps: &[&AsmHistoricalPlane],
     start: Option<Point3>,
     sweep: Vector3,
@@ -539,19 +604,19 @@ fn select_target(
         return None;
     }
     let sweep = sweep.scale(length.recip());
-    let aligned = |normal: Vector3| (normal.dot(sweep).abs() - 1.0).abs() <= angular;
     let mut matching = referenced.iter().copied().filter(|slot| {
-        let Some(target) = exact_plane(before, *slot) else {
+        let Some(target) = before_planes.plane(*slot) else {
             return false;
         };
-        if !aligned(target.normal) {
+        if !aligned(target.normal, sweep, angular) {
             return false;
         }
         let offset = along_face(before, *slot, offset, sweep, angular);
         let end = target.origin.translated(sweep, offset);
         start.is_none_or(|start| end.vector_from(start).dot(sweep) > linear)
             && caps.iter().any(|cap| {
-                aligned(cap.normal) && cap.origin.vector_from(end).dot(sweep).abs() <= linear
+                aligned(cap.normal, sweep, angular)
+                    && cap.origin.vector_from(end).dot(sweep).abs() <= linear
             })
     });
     let selected = matching.next()?;

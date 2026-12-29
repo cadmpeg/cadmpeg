@@ -955,7 +955,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn split(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let mut operands = self.tool(record, "SplitPlane")?;
         if operands.tool.is_some() {
-            operands.kept_against = switch(record, "SplitType");
+            operands.kept_against = record.properties().flag("SplitType");
         }
         let settled_plane = operands
             .tool
@@ -1133,7 +1133,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(along) = self.select(direction, "Direction") else {
             return Ok((None, None));
         };
-        let reversed = switch(direction, "Rev");
+        let reversed = direction.properties().flag("Rev");
         if Some(along.entity.entity_id) == record.fields().entity("Profile") {
             return Ok((Some(Heading::Profile), reversed));
         }
@@ -2057,14 +2057,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some(plane) => self.pattern(record, Layout::Mirror { plane }),
             None => Ok(Operands::default()),
         }
-    }
-}
-
-fn switch(record: &NamedRecord<'_>, name: &str) -> Option<bool> {
-    match record.properties().integer(name)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
     }
 }
 

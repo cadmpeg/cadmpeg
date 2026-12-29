@@ -50,6 +50,10 @@ impl<'a> RelationSignature<'a> {
         }
         Some(signature)
     }
+
+    pub(crate) fn outputs_match_result(&self) -> bool {
+        self.outputs.is_empty() || self.result_type == "VoidType"
+    }
 }
 
 #[cfg(test)]

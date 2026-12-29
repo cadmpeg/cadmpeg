@@ -1595,3 +1595,25 @@ fn declared_product_container_wins_over_cgmgeom_and_transfers_instances() {
 }
 
 mod product_losses;
+
+#[test]
+fn malformed_vertex_table_headers_do_not_hide_later_tables() {
+    // Each header states a row count that fits the file. Its first row has no finite point. The
+    // tables that the headers claim are together longer than four times the file.
+    const DECOYS: usize = 24;
+    let mut data = Vec::new();
+    for _ in 0..DECOYS {
+        data.extend_from_slice(&crate::wire::records::VERTEX_TABLE);
+        data.push(20);
+        crate::test_support::test_topology::push_vertex_row(&mut data, [f32::NAN, 0.0, 0.0]);
+    }
+    data.extend_from_slice(&[0; 20 * crate::wire::records::VERTEX_ROW_BYTES]);
+    crate::test_support::test_topology::push_vertex_table(
+        &mut data,
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+    );
+    let (tables, truncated) = super::counted_vertex_tables(&data);
+    assert!(!truncated);
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].len(), 3);
+}

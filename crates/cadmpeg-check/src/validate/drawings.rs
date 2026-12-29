@@ -4,10 +4,9 @@
 //! exists is the registry's check of typed references.
 
 use super::record_finding;
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed};
 use cadmpeg_ir::ids::DrawingId;
-use cadmpeg_ir::index::identities::BorrowedIdentities;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -16,20 +15,11 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::graph::keyed_cycles;
 
-pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
+pub(super) fn check_drawings(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    let ir = ids.ir();
     if ir.model.drawings.is_empty() {
         return;
     }
-    let drawings = BorrowedIdentities::build(|add| {
-        for drawing in &ir.model.drawings {
-            add(drawing.id.as_str(), drawing);
-        }
-    });
-    let assets = BorrowedIdentities::build(|add| {
-        for asset in &ir.model.assets {
-            add(asset.id.as_str(), ());
-        }
-    });
     let cyclic = keyed_cycles(ir.model.drawings.iter().map(|drawing| {
         let named = drawing.listed().into_iter().chain(drawing.derivation_of());
         (drawing.id.as_str(), named.map(DrawingId::as_str))
@@ -47,15 +37,14 @@ pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
             );
         };
         let accepts = |named: &DrawingId, accepts: fn(&Drawing) -> bool| {
-            drawings
-                .get(named.as_str())
-                .is_some_and(|record| accepts(record))
+            ids.drawings(named.as_str(), StandardIndex)
+                .is_some_and(accepts)
         };
         let lists = |items: &[Placed], listed: fn(&Drawing) -> bool| {
             items.iter().all(|item| accepts(&item.drawing, listed))
         };
         for asset in &drawing.assets {
-            if !assets.contains(asset.as_str()) {
+            if ids.assets(asset.as_str(), StandardIndex).is_none() {
                 error(cadmpeg_ir::rule!(
                     "drawings.asset-unresolved",
                     "drawing asset {asset} names no asset"
@@ -103,12 +92,14 @@ pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
                             "sheet template names no template"
                         ));
                     }
-                    let sized = drawings.get(template.as_str()).is_some_and(|record| {
-                        matches!(
-                            &record.definition,
-                            DrawingDefinition::Template(template) if template.size.is_some()
-                        )
-                    });
+                    let sized =
+                        ids.drawings(template.as_str(), StandardIndex)
+                            .is_some_and(|record| {
+                                matches!(
+                                    &record.definition,
+                                    DrawingDefinition::Template(template) if template.size.is_some()
+                                )
+                            });
                     if sized && sheet.size.is_some() {
                         error(cadmpeg_ir::rule!(
                             "drawings.size-of-sheet-and-template",
@@ -240,7 +231,8 @@ mod tests {
 
     fn flagged(ir: &CadIr) -> Vec<String> {
         let mut findings = Vec::new();
-        check_drawings(ir, &mut findings);
+        let ids = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        check_drawings(&ids, &mut findings);
         findings
             .into_iter()
             .map(|finding| finding.entity.unwrap_or_default())
