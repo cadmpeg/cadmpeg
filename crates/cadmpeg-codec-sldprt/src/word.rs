@@ -116,18 +116,6 @@ pub(crate) fn word_at(payload: &[u8], at: usize) -> Word {
     }
 }
 
-/// Reads `(display_decimals, unit_code)` from a `moLengthUserUnits_c` body at the given offsets.
-pub(crate) fn length_unit_at(
-    fields: &[u8],
-    display_decimals: usize,
-    unit_code: usize,
-) -> Option<(u32, u16)> {
-    Some((
-        View::u32_le_at(fields, display_decimals)?,
-        View::u16_le_at(fields, unit_code)?,
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{back_ref_at, back_ref_bytes, class_tag_at, class_tag_bytes, tag_end};

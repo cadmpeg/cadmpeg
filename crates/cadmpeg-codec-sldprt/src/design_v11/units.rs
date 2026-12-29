@@ -3,6 +3,7 @@
 //! the `moUnitsTable_c` each configuration's `moPart_c` writes in
 //! `Contents/Config-N` (`docs/formats/sldprt.md`).
 
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use crate::container::{is_configuration, ContainerScan, Section};
@@ -12,7 +13,6 @@ use crate::layout::{
     units_length_unit_compound_three_word as three_word,
 };
 use crate::sole::sole;
-use crate::word::length_unit_at;
 
 const TABLE_CLASS: &[u8] = b"moUnitsTable_c";
 const LENGTH_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x13\x00moLengthUserUnits_c";
@@ -46,16 +46,16 @@ pub(crate) fn length_settings(scan: &ContainerScan) -> (Option<UnitSymbol>, Opti
     let mut agreed_unit: Option<Option<UnitSymbol>> = None;
     let mut places: Option<Option<u32>> = None;
     for (payload, bases) in configurations(scan) {
-        let found = length_object(payload, bases).and_then(|(fields, base)| {
-            length_unit_at(fields, base.display_decimals, base.unit_code)
-        });
-        let found_unit = found.and_then(|(_, code)| unit(code));
+        let object = length_object(payload, bases);
+        let found_unit =
+            object.and_then(|(fields, base)| unit(View::u16_le_at(fields, base.unit_code)?));
         agreed_unit = Some(match agreed_unit {
             None => found_unit,
             Some(Some(first)) if found_unit == Some(first) => Some(first),
             Some(_) => None,
         });
-        let found_places = found.map(|(decimals, _)| decimals);
+        let found_places =
+            object.and_then(|(fields, base)| View::u32_le_at(fields, base.display_decimals));
         places = Some(match places {
             None => found_places,
             Some(Some(largest)) => found_places.map(|next| largest.max(next)),
@@ -101,15 +101,13 @@ fn length_object<'a>(payload: &'a [u8], bases: &[Base]) -> Option<(&'a [u8], Bas
 #[cfg(test)]
 fn configuration_length_unit(payload: &[u8], bases: &[Base]) -> Option<UnitSymbol> {
     let (fields, base) = length_object(payload, bases)?;
-    let (_, code) = length_unit_at(fields, base.display_decimals, base.unit_code)?;
-    unit(code)
+    unit(View::u16_le_at(fields, base.unit_code)?)
 }
 
 #[cfg(test)]
 fn configuration_length_places(payload: &[u8], bases: &[Base]) -> Option<u32> {
     let (fields, base) = length_object(payload, bases)?;
-    let (decimals, _) = length_unit_at(fields, base.display_decimals, base.unit_code)?;
-    Some(decimals)
+    View::u32_le_at(fields, base.display_decimals)
 }
 
 fn base(objects: &[u8], bases: &[Base]) -> Option<Base> {

@@ -2539,11 +2539,8 @@ impl<'b> Reader<'b> {
     pub(crate) fn cstring(&mut self) -> Res<String> {
         let text = self.cstring_text()?;
         let end = text.end;
-        let value = utf16le_lossy(self.b.get(text).ok_or(Stop::End(end))?);
+        let value = self.retained_utf16(text, "retain SLDPRT archive CString")?;
         self.p = end;
-        self.ctx
-            .retain_bytes(u64_from_index(value.len()), "retain SLDPRT archive CString")
-            .map_err(stopped)?;
         Ok(value)
     }
 
@@ -3812,19 +3809,14 @@ impl<'b> Reader<'b> {
         Ok(self.tag_end(at))
     }
 
-    pub(crate) fn retained_utf16(
-        &self,
-        range: std::ops::Range<usize>,
-        label: &'static str,
-    ) -> Res<String> {
+    pub(crate) fn retained_utf16(&self, range: Range<usize>, label: &'static str) -> Res<String> {
         self.check_depth_stop()?;
-        let raw = self.b.get(range).ok_or(Stop::End(self.p))?;
-        let text =
-            cadmpeg_core::decode::utf16le_text(raw, raw.len() / 2, false).map_err(stopped)?;
+        let end = range.end;
+        let value = utf16le_lossy(self.b.get(range).ok_or(Stop::End(end))?);
         self.ctx
-            .retain_bytes(u64_from_index(text.len()), label)
+            .retain_bytes(u64_from_index(value.len()), label)
             .map_err(stopped)?;
-        Ok(text)
+        Ok(value)
     }
 
     /// The little-endian f64 at `at`.
