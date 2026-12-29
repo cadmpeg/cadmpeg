@@ -357,6 +357,10 @@ impl AssemblyPlan {
         }
         match &feature.definition.operation {
             FeatureOperation::Place(place) => Ok(self.omitted_occurrences.get(&place.occurrence)),
+            FeatureOperation::MirrorComponents(mirror) => Ok(mirror
+                .results
+                .iter()
+                .find_map(|result| self.omitted_occurrences.get(&result.occurrence))),
             FeatureOperation::Joint(joint) => {
                 let mut named = BTreeSet::new();
                 string_values(&**joint, &mut |name| {
