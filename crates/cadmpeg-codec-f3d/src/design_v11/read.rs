@@ -1447,6 +1447,42 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// Whether the members of `group` each state one face with its geometry, and
+    /// these faces are the native faces of `picks`.
+    pub(super) fn members_state(
+        &self,
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+        picks: &[Picked],
+    ) -> bool {
+        let own = group
+            .members()
+            .iter()
+            .map(|member| {
+                let operand = self.face(scope, member.value)?;
+                let [slot] = operand.resolved_face_slots.as_slice() else {
+                    return None;
+                };
+                self.face_witness(scope, member.value)?;
+                Some(NativeNameValue::Integers(vec![*slot]))
+            })
+            .collect::<Option<Vec<_>>>();
+        let stated = |value: &NativeNameValue| {
+            picks.iter().any(|pick| {
+                pick.native
+                    .as_ref()
+                    .is_some_and(|name| name.value == *value)
+            })
+        };
+        own.is_some_and(|own| {
+            let distinct = own
+                .iter()
+                .enumerate()
+                .all(|(at, value)| !own[..at].contains(value));
+            distinct && own.len() == picks.len() && own.iter().all(stated)
+        })
+    }
+
     fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
         use crate::history::face_motion::FaceMotion;
         use cadmpeg_f3d_native::history_records::states::{
@@ -3760,6 +3796,47 @@ mod tests {
                 }
             },
         );
+    }
+
+    #[test]
+    fn members_state_a_moved_set_that_they_name_face_by_face() {
+        let mut stored = face_extrude_after_state_4();
+        let second_face = DesignInputEntity {
+            slot: 8,
+            ..stored.input_states[0].entities[0].clone()
+        };
+        stored.input_states[0].entities.push(second_face);
+        let mut without_geometry = stored.clone();
+        without_geometry.input_states.clear();
+        let pair = group(1, 120, &[121, 122], DesignOperandRole::FACES);
+        let picks = |slots: &[i64]| -> Vec<Picked> {
+            slots
+                .iter()
+                .map(|slot| named(PickTarget::Native { within: None }, *slot))
+                .collect()
+        };
+        for (second, stored, moved, expected) in [
+            (8, &stored, &[7, 8][..], true),
+            (8, &stored, &[8, 7], true),
+            (8, &stored, &[7, 9], false),
+            (8, &stored, &[7], false),
+            (8, &stored, &[7, 8, 9], false),
+            (7, &stored, &[7, 8], false),
+            (8, &without_geometry, &[7, 8], false),
+        ] {
+            let mut document = Document::new([stored.clone()]);
+            for operand in [face_operand(121, 7), face_operand(122, second)] {
+                document.records.design_face_operands.push(operand);
+            }
+            with_read(&document, &BTreeSet::new(), |read| {
+                let scope = &document.records.design_parameter_scopes[0];
+                assert_eq!(
+                    read.members_state(scope, &pair, &picks(moved)),
+                    expected,
+                    "{second} {moved:?}"
+                );
+            });
+        }
     }
 
     #[test]

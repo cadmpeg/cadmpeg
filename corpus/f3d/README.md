@@ -628,6 +628,13 @@ Built through the Fusion API in Fusion `2706.1.17`. Each file pastes `10 × 10 m
 
 `cut_paste_body_into_component.f3d` moves the `20 × 20 × 10 mm` box `P2` of the root into the component `K` with one `Cut/Paste Bodies`. The occurrence `K:1` is at `y = +40 mm`. `P2` keeps its place in the root and is a body of `K` after the paste; the box `P1` stays in the root.
 
+`cut_paste_between_turned_components.f3d` moves an L-shaped body of the component `Src` into the component `Tgt` with one `Cut/Paste Bodies`. The occurrence `Src:1` is turned by `90°` about `Z` and is at `(30, 10, 0) mm`. The occurrence `Tgt:1` is turned by `90°` about `X` and is at `(0, 50, 20) mm`. `cut_paste_between_turned_components_exchanged.f3d` has the two placements exchanged. In both files the body keeps its place in the root. The body spans `(0, 0, 0)..(10, 7, 2) mm` in `Src`. In `Tgt` it has these vertices, with `(x, y, z)` in `Src`:
+
+| File | Vertex in `Tgt`, mm |
+|---|---|
+| `cut_paste_between_turned_components.f3d` | `(30 − y, z − 20, 40 − x)` |
+| `cut_paste_between_turned_components_exchanged.f3d` | `(40 − z, 30 − x, y + 20)` |
+
 ### Revolve of a root Sketch in a component that moves
 
 Built through the Fusion API in Fusion `2706.1.17`. In `revolve_root_sketch_moved.f3d`, component `B` holds a `10 mm` box at `x = 50 mm`. A Revolve in `B` cuts a `4 × 4 mm` rectangle of a Sketch of the root component in a full turn about the side `y = 2 mm` of the rectangle. `B` then moves to `x = 60 mm`. The cut spans `x = 2..6 mm`, `y = 0..6 mm` and `z = 0..4 mm` in `B`, which keeps `919.123 mm³`.

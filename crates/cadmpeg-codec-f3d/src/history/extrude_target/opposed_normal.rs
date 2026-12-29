@@ -102,7 +102,7 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], normals: OpposedNormals
     });
 }
 
-fn turned(placement: SketchPlacementMatrix, axis: Vector3) -> Vector3 {
+pub(super) fn turned(placement: SketchPlacementMatrix, axis: Vector3) -> Vector3 {
     let rows = placement.rows();
     let [x, y, z] =
         [rows[0], rows[1], rows[2]].map(|row| Vector3::new(row[0], row[1], row[2]).dot(axis));
