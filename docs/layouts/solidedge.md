@@ -3284,7 +3284,7 @@ Parsed by:
 
 ## `corner_slots`
 
-Spec §15.7 · layout: byte offsets · size: 276 B
+Spec §15.7 · layout: byte offsets · size: 424 B
 
 Offsets are relative to the end of the function name.
 
@@ -3299,6 +3299,9 @@ Parsed by:
 | 180 | 4 | `size` | `u32` | little | spec | \| 180 \| `Double Value Object` relief size \| |
 | 244 | 4 | `gap` | `u32` | little | spec | \| 244 \| `CLSID_JDim` corner gap \| |
 | 272 | 4 | `overlap` | `u32` | little | spec | \| 272 \| `Double Value Object` overlap ratio \| |
+| 364 | 4 | `offset` | `u32` | little | spec | \| 364 \| `Double Value Object` relief offset \| |
+| 392 | 4 | `angle` | `u32` | little | spec | \| 392 \| `Double Value Object` cut angle \| |
+| 420 | 4 | `side` | `u32` | little | spec | \| 420 \| `Double Value Object` square side \| |
 
 Unstated regions:
 
@@ -3308,6 +3311,9 @@ Unstated regions:
 - `156..180` (24 B): Other feature fields.
 - `184..244` (60 B): Other feature fields.
 - `248..272` (24 B): Other feature fields.
+- `276..364` (88 B): Other feature fields.
+- `368..392` (24 B): Other feature fields.
+- `396..420` (24 B): Other feature fields.
 
 ## `helix_options`
 

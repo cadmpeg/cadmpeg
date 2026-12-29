@@ -5466,7 +5466,9 @@ these object identifiers after the end of its function name:
 | 180 | `Double Value Object` relief size |
 | 244 | `CLSID_JDim` corner gap |
 | 272 | `Double Value Object` overlap ratio |
-| 420 | `Double Value Object` that repeats the relief size |
+| 364 | `Double Value Object` relief offset |
+| 392 | `Double Value Object` cut angle |
+| 420 | `Double Value Object` square side |
 
 The overlap ratio at offset 272 is dimensionless. Closure `103` stores zero;
 closure `104` stores the overlap ratio.
@@ -5474,8 +5476,8 @@ closure `104` stores the overlap ratio.
 The closure code is `103` for closed faces and `104` for overlapped faces.
 The treatment code is `105` for no treatment, `106` for intersect, `107` for
 a circular cutout, `220` for a U cutout, `221` for a V cutout, `222` for a
-square cutout and `232` for a miter. The slots at offsets 300, 336, 364 and
-392 hold `2`, `1`, `0` and pi / 4 in every close corner.
+square cutout and `232` for a miter. The slots at offsets 300 and 336 hold
+`2` and `1`.
 
 The parameter slots and their values are independent of the bend angles of
 the adjacent flanges. Equal acute bends and equal obtuse bends use the same
@@ -5485,15 +5487,39 @@ states the corner geometry.
 When the selection names two edges and the closure code reads, the decoder
 states a `CornerSeam` between these edges. Closure `104` is the overlap seam
 with the stored gap. Closure `103` stays a native seam form, because no known
-field tells a butt seam from an open one. Treatment `105` is an absent relief,
-`107` a round one and `222` a square one. Whether the relief size is the
-diameter or the radius of the round cut, or the width of the square one, is not
-known, so the relief states no size. Each other treatment is a native relief.
+field tells a butt seam from an open one. Treatment `105` is an absent relief.
+For treatment `107`, the decoder reads offset 180 as the full diameter of a
+round hole. For treatment `222`, it reads offset 420 as the full side of a
+square hole. These dimension roles are assumptions. The decoder assumes
+that each hole is centred where the centre lines of the two developed bend
+zones meet. For a square, it also assumes that its sides are parallel to
+those lines.
+
+The decoder reads offset 364 as the distance along the square's bisector
+from its near corner to the corner point. This reading is an assumption.
+The square is centred when this distance equals its side divided by the
+square root of two, within `0.000001` mm. A positive side and a positive
+offset that give a different centre keep the square relief native, with its
+size. An offset of zero leaves the square relief stated without a width,
+under the assumption that zero does not displace it. Its side stays native. An unread offset leaves the square kind and its readable width stated
+under the centre assumption. The value at offset 392 is read as the cut
+angle in radians; this reading is an assumption. The offset and angle also
+stay native. `sheet-metal.corner-assumed` reports each applied assumption.
+
+A positive finite diameter or side states a length in millimetres. Its
+dimension links to the named variable of the size object when the variable's
+quantity and value agree, as for other feature dimensions (§17.1). A missing,
+zero, negative or non-finite active size leaves the round or square size
+unstated and adds `sheet-metal.corner-field-unread`. The relief kind and the
+corner stay stated. Each other treatment is a native relief with its readable
+sizes.
 With another selection the feature stays a native operation and adds
 `feature.kind-unknown`.
 
-The codes, the relief size, the gap and the overlap ratio are also native
-options. Each one that does not read adds `sheet-metal.corner-field-unread`.
+The codes, the relief size, the gap, the overlap ratio, the relief offset,
+the cut angle and the square side are also native options. Each one that
+does not read adds `sheet-metal.corner-field-unread`. Readable zero lengths
+stay native. An unread field keeps the other readable fields and the feature.
 Each corner seam adds `sheet-metal.corner-unstated`, which names what the design
 does not state.
 

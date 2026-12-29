@@ -192,6 +192,7 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalBendOperandUnread,
     SheetMetalCornerFieldUnread,
     SheetMetalCornerUnstated,
+    SheetMetalCornerAssumed,
     AssemblyRelationUnread,
     AssemblyOldRelationPrefixAssumed,
     AssemblyOldListAssumed,
@@ -869,6 +870,9 @@ impl SolidEdgeLossCode {
                 "sheet-metal.corner-unstated",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::SheetMetalCornerAssumed => {
+                ("sheet-metal.corner-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::SheetMetalBendOperandUnread => (
                 "sheet-metal.bend-operand-unread",
                 LossTaxonomy::RecordNotTyped,
@@ -1247,6 +1251,10 @@ mod tests {
             (
                 SolidEdgeLossCode::SheetMetalInsertBendAssumed,
                 "sheet-metal.insert-bend-assumed",
+            ),
+            (
+                SolidEdgeLossCode::SheetMetalCornerAssumed,
+                "sheet-metal.corner-assumed",
             ),
         ] {
             assert_eq!(code.note("").code.local_code(), expected);
