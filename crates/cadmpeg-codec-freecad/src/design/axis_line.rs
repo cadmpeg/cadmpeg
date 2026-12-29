@@ -13,6 +13,7 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
+use cadmpeg_ir::transform::Transform;
 
 use super::operand::{ReadLinePick, ReadSelection};
 use super::sketch_curve::SketchCurve;
