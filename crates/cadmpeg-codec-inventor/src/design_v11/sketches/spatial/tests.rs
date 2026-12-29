@@ -296,7 +296,7 @@ fn duplicate_member_keys_are_refused_as_ambiguous() {
             entities: PmDcReferenceList::new(
                 2,
                 Some(PmDcListMetadata::U32([1, 0])),
-                vec![PmDcReference::from_packed(0x8000_0000 | 11)],
+                vec![PmDcReference::new(11, true).expect("ref")],
             )
             .expect("entities"),
             values: [0; 2],
@@ -414,8 +414,8 @@ fn point_on_curve_constraint_matches_nurbs_interior() {
                 2,
                 Some(PmDcListMetadata::U32([2, 0])),
                 vec![
-                    PmDcReference::from_packed(0x8000_0000 | 11),
-                    PmDcReference::from_packed(0x8000_0000 | 12),
+                    PmDcReference::new(11, true).expect("ref"),
+                    PmDcReference::new(12, true).expect("ref"),
                 ],
             )
             .expect("pts"),
@@ -454,8 +454,8 @@ fn point_on_curve_constraint_matches_nurbs_interior() {
                 2,
                 Some(PmDcListMetadata::U32([2, 0])),
                 vec![
-                    PmDcReference::from_packed(0x8000_0000 | 13),
-                    PmDcReference::from_packed(0x8000_0000 | 21),
+                    PmDcReference::new(13, true).expect("ref"),
+                    PmDcReference::new(21, true).expect("ref"),
                 ],
             )
             .expect("entities"),

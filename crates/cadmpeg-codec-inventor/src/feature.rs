@@ -4453,6 +4453,7 @@ fn extent_target_plane(
     })
 }
 
+#[derive(Clone, Copy)]
 struct TargetFace<'a> {
     zero_slots: &'a [usize],
     flag_slot: usize,

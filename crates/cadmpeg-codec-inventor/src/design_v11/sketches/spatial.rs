@@ -540,14 +540,14 @@ fn emit_point(
 
 fn emit_bounded_line(
     ctx: &DecodeContext<'_>,
-    origin: Point3,
-    span_mm: Vector3,
+    segment: (Point3, Vector3),
     references: &[PmDcReference],
     record_id: String,
     key: &(String, u32),
     transferred: &mut TransferredSketch<'_, '_>,
     counts: &mut NativeCounts,
 ) -> Result<(), CodecError> {
+    let (origin, span_mm) = segment;
     let length = span_mm.norm();
     let direction = FiniteVector3::new(span_mm).and_then(UnitVector3::normalized_nonzero);
     let (Some(origin), Some(direction), Some(range), Some(entity_id)) = (
@@ -598,8 +598,10 @@ fn emit_line(
     let span_mm = point_mm(span);
     emit_bounded_line(
         ctx,
-        point_mm(origin),
-        Vector3::new(span_mm.x, span_mm.y, span_mm.z),
+        (
+            point_mm(origin),
+            Vector3::new(span_mm.x, span_mm.y, span_mm.z),
+        ),
         references.references(),
         property.id(),
         key,
@@ -809,8 +811,7 @@ fn emit_route(
     }
     emit_bounded_line(
         ctx,
-        origin,
-        span,
+        (origin, span),
         references,
         route.id(),
         key,
