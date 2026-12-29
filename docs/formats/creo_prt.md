@@ -745,6 +745,14 @@ optional separator reference `f7 <reference_ci>` before the next contour. The
 terminal `e1` closes the chain; row-tail data follows it. A chain requires its
 terminal marker and all four envelope slots for every entry.
 The contour role byte follows the complete two-byte curve-header reference.
+Three-byte packed compact-integer headers (`c0..df` lead) are not yet decoded
+as contour chains; the reader treats them as header leads and reports them as
+unresolved rather than absent. An ordinary contourless row whose tail after
+the local-system close consists solely of a nonzero canonical two-byte
+identifier followed by `e1 e3` (or `e1 f4 <byte>` at the end of a frame) carries
+no contour chain; a positional plane row whose `local_sys` closes with the
+optional null contour pointer `e1` before `e3`, `e1 e3|e0`, or
+`f7 <reference> e3` likewise carries no contour chain.
 `trv = 01` identifies an outer boundary; `trv = f6` identifies an inner
 boundary. The role is independent of chain order and surface-row orientation.
 The role does not change the envelope coordinates. The values `00`, `02`, and

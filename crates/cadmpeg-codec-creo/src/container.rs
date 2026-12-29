@@ -1604,6 +1604,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     section_rows: &[Vec<SurfaceRow>],
     section_prototypes: &[Vec<SurfacePrototypeRecord>],
     all_contours: &mut Vec<SurfaceContourRecord>,
+    unresolved_contours: &mut surface::UnresolvedContourChains,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<
     (
@@ -1623,7 +1624,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
             section.region,
             rows,
             prototypes,
-            Some(&mut section_contours),
+            Some((&mut section_contours, unresolved_contours)),
             losses,
         )?;
         all_records.extend(decoded.iter().cloned().map(|mut record| {
@@ -3039,6 +3040,7 @@ pub(crate) fn scan_bytes<'a>(
     )?;
     let cross_prototypes_per_section =
         surface_prototypes_per_section(ctx, cross_sections(sections), &mut prototype_refusals)?;
+    let mut unresolved_contour_chains = surface::UnresolvedContourChains::default();
     let mut nonvisible_surface_contours = Vec::new();
     let (nonvisible_params_per_section, nonvisible_surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3047,6 +3049,7 @@ pub(crate) fn scan_bytes<'a>(
             &nonvisible_rows_per_section,
             &nonvisible_prototypes_per_section,
             &mut nonvisible_surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
     let mut surface_contours = Vec::new();
@@ -3057,6 +3060,7 @@ pub(crate) fn scan_bytes<'a>(
             &model_rows_per_section,
             &model_prototypes_per_section,
             &mut surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
     let mut cross_section_surface_contours = Vec::new();
@@ -3067,9 +3071,10 @@ pub(crate) fn scan_bytes<'a>(
             &cross_rows_per_section,
             &cross_prototypes_per_section,
             &mut cross_section_surface_contours,
+            &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
-    surface::collapse_surface_contour_chain_losses(&mut local_work_cap_losses)?;
+    unresolved_contour_chains.finish(&mut local_work_cap_losses);
     let tabulated_cylinder_curve_replays = collect_section_records(
         model_geometry_sections.iter(),
         |bytes| surface::tabulated_cylinder_curve_replays(bytes, &mut local_work_cap_losses),
