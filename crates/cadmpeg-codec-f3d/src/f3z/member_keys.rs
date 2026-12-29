@@ -200,10 +200,7 @@ impl MemberKeys {
         super::merge::rescope_losses(
             losses,
             |stream| self.map(stream),
-            |message| {
-                self.rekey_text(message)
-                    .unwrap_or_else(|| message.to_owned())
-            },
+            |message| self.rekey_text(message),
             |id| self.rekey_text(id).unwrap_or_else(|| id.to_owned()),
         )?;
         let mut taken = HashSet::<String, FastBuildHasher>::default();

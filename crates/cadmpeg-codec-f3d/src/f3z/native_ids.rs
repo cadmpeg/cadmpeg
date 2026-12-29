@@ -33,6 +33,21 @@ fn identity_fields(arena: &str) -> Option<&'static [FieldRule]> {
             Some(&[Root("body")])
         }
         "cam_operations" => Some(&[Root("setup"), Root("tool")]),
+        "cam_operation_definitions" => Some(&[
+            Root("native_ref"),
+            Under("tooling", "value"),
+            Under("technology", "value"),
+        ]),
+        "cam_parameters" => Some(&[Root("native_ref"), Under("owner", "value")]),
+        "cam_setup_definitions" => Some(&[
+            Root("native_ref"),
+            Under("steps", "value"),
+            Under("stock", "parameters"),
+            Under("low", "value"),
+            Under("high", "value"),
+            Under("wcs", "parameters"),
+        ]),
+        "cam_tool_definitions" => Some(&[Root("native_ref")]),
         "creation_timestamps"
         | "persistent_design_links"
         | "persistent_subentity_tags"
@@ -146,11 +161,7 @@ fn identity_fields(arena: &str) -> Option<&'static [FieldRule]> {
         | "act_registry_channels"
         | "act_table_references"
         | "asm_histories"
-        | "cam_operation_definitions"
-        | "cam_parameters"
-        | "cam_setup_definitions"
         | "cam_setups"
-        | "cam_tool_definitions"
         | "cam_tool_documents"
         | "cam_tools"
         | "construction_recipes"

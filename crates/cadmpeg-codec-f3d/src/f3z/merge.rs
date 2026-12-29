@@ -756,11 +756,11 @@ impl MergeSession<'_, '_> {
             &mut component_report.losses,
             |stream| Some(rescope_stream(stream, occurrence)),
             |message| {
-                format!(
+                Some(format!(
                     "xref {}: {}",
                     names.message,
                     rescope_text(message, occurrence)
-                )
+                ))
             },
             |id| rescope_text(id, occurrence),
         )?;
@@ -1962,12 +1962,14 @@ fn native_record_targets(
 pub(super) fn rescope_losses(
     losses: &mut [LossNote],
     stream_map: impl Fn(&str) -> Option<String>,
-    message_map: impl Fn(&str) -> String,
+    message_map: impl Fn(&str) -> Option<String>,
     give_up_map: impl Fn(&str) -> String,
 ) -> Result<(), CodecError> {
     for loss in losses {
         cadmpeg_ir::unknown::part::rescope_stream(loss, &stream_map)?;
-        loss.message = message_map(&loss.message);
+        if let Some(message) = message_map(&loss.message) {
+            loss.message = message;
+        }
         cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(give_up_map(id)))?;
     }
     Ok(())

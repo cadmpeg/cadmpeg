@@ -906,9 +906,21 @@ fn finalize_result(
             const LIGHT_WAVE_WORKING_BYTES: u64 = 24 << 20;
             const LIGHT_WAVE_INFLIGHT_WEIGHT: u64 = 24 << 20;
 
+            let stored_sizes: std::collections::HashMap<&str, u64> = session
+                .scan
+                .entries
+                .iter()
+                .filter_map(|entry| Some((entry.name.as_str(), entry.storage.stored_size()?)))
+                .collect();
             let job_weights: Vec<u64> = jobs
                 .iter()
-                .map(|job| session.member_working_bytes(&job.path, HEAVY_MEMBER_WORKING_BYTES))
+                .map(|job| {
+                    session.member_working_bytes(
+                        &job.path,
+                        stored_sizes.get(job.path.as_str()).copied(),
+                        HEAVY_MEMBER_WORKING_BYTES,
+                    )
+                })
                 .collect();
             let max_light_wave = workers.min(8);
             let pool_ledger = session.archive.history_pool.ledger();

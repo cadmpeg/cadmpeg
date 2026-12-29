@@ -546,3 +546,130 @@ fn every_f3d_native_arena_is_classified_for_rescoping() {
     }
     assert!(super::identity_fields("unknowns").is_some());
 }
+
+fn contains_identity(value: &Value, id: &str) -> bool {
+    match value {
+        Value::String(text) => text == id,
+        Value::Array(items) => items.iter().any(|item| contains_identity(item, id)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| key != "id" && contains_identity(value, id)),
+        _ => false,
+    }
+}
+
+#[test]
+fn cam_definition_arenas_rename_identities_and_preserve_source_text() {
+    let cases = [
+        (
+            "cam_parameters",
+            cadmpeg_core::json!({
+                "owner": {"kind": "setup", "value": "f3d:cam:setup#1"},
+                "native_ref": "f3d:cam:cam_setup#1",
+                "name": "f3d:cam:setup#1",
+                "definition": {"tokens": [{"kind": "text", "value": "f3d:cam:setup#1"}]}
+            }),
+            cadmpeg_core::json!({
+                "owner": {"kind": "setup", "value": member("f3d:cam:setup#1").unwrap()},
+                "native_ref": member("f3d:cam:cam_setup#1").unwrap(),
+                "name": "f3d:cam:setup#1",
+                "definition": {"tokens": [{"kind": "text", "value": "f3d:cam:setup#1"}]}
+            }),
+        ),
+        (
+            "cam_setup_definitions",
+            cadmpeg_core::json!({
+                "native_ref": "f3d:cam:cam_setup#1",
+                "name": "f3d:cam:setup#1",
+                "steps": [{"kind": "operation", "value": "f3d:cam:operation#2"}],
+                "stock": {
+                    "parameters": ["f3d:cam:cam_setup#1/parameter/0"],
+                    "value": {
+                        "kind": "relative",
+                        "value": {
+                            "low": [{"kind": "parameter", "value": {"kind": "native", "value": "f3d:cam:cam_setup#1/parameter/1"}}],
+                            "high": [{"kind": "parameter", "value": {"kind": "native", "value": "f3d:cam:cam_setup#1/parameter/2"}}]
+                        }
+                    }
+                },
+                "wcs": {
+                    "origin": {"value": {"kind": "native", "value": "model"}, "parameters": ["f3d:cam:cam_setup#1/parameter/3"]}
+                }
+            }),
+            cadmpeg_core::json!({
+                "native_ref": member("f3d:cam:cam_setup#1").unwrap(),
+                "name": "f3d:cam:setup#1",
+                "steps": [{"kind": "operation", "value": member("f3d:cam:operation#2").unwrap()}],
+                "stock": {
+                    "parameters": [member("f3d:cam:cam_setup#1/parameter/0").unwrap()],
+                    "value": {
+                        "kind": "relative",
+                        "value": {
+                            "low": [{"kind": "parameter", "value": {"kind": "native", "value": member("f3d:cam:cam_setup#1/parameter/1").unwrap()}}],
+                            "high": [{"kind": "parameter", "value": {"kind": "native", "value": member("f3d:cam:cam_setup#1/parameter/2").unwrap()}}]
+                        }
+                    }
+                },
+                "wcs": {
+                    "origin": {"value": {"kind": "native", "value": "model"}, "parameters": [member("f3d:cam:cam_setup#1/parameter/3").unwrap()]}
+                }
+            }),
+        ),
+        (
+            "cam_tool_definitions",
+            cadmpeg_core::json!({
+                "native_ref": "f3d:cam:cam_tool#3",
+                "catalog": {"vendor": "f3d:cam:cam_tool#3"}
+            }),
+            cadmpeg_core::json!({
+                "native_ref": member("f3d:cam:cam_tool#3").unwrap(),
+                "catalog": {"vendor": "f3d:cam:cam_tool#3"}
+            }),
+        ),
+        (
+            "cam_operation_definitions",
+            cadmpeg_core::json!({
+                "native_ref": "f3d:cam:cam_operation#2",
+                "name": "f3d:cam:cam_operation#2",
+                "tooling": {"kind": "tool", "value": "f3d:cam:tool#3"},
+                "technology": {
+                    "feeds": [[{"kind": "cutting"}, {"kind": "per_time", "value": {"kind": "parameter", "value": {"kind": "native", "value": "f3d:cam:cam_operation#2/parameter/0"}}}]],
+                    "stepover": {"kind": "parameter", "value": {"kind": "native", "value": "f3d:cam:cam_operation#2/parameter/1"}}
+                }
+            }),
+            cadmpeg_core::json!({
+                "native_ref": member("f3d:cam:cam_operation#2").unwrap(),
+                "name": "f3d:cam:cam_operation#2",
+                "tooling": {"kind": "tool", "value": member("f3d:cam:tool#3").unwrap()},
+                "technology": {
+                    "feeds": [[{"kind": "cutting"}, {"kind": "per_time", "value": {"kind": "parameter", "value": {"kind": "native", "value": member("f3d:cam:cam_operation#2/parameter/0").unwrap()}}}]],
+                    "stepover": {"kind": "parameter", "value": {"kind": "native", "value": member("f3d:cam:cam_operation#2/parameter/1").unwrap()}}
+                }
+            }),
+        ),
+    ];
+    for (arena, input, expected) in cases {
+        let rules = super::identity_fields(arena).unwrap();
+        assert!(
+            !rules.is_empty(),
+            "arena {arena:?} carries identity fields and must not be marked Some(&[])"
+        );
+        let out = rescoped(arena, &input);
+        assert_eq!(out.id(), member(ID).unwrap(), "{arena}");
+        assert_eq!(Value::Object(out.fields().unwrap()), expected, "{arena}");
+    }
+}
+
+#[test]
+fn arenas_with_non_id_fields_in_samples_have_non_empty_rules() {
+    for (arena, fields) in samples() {
+        let rules = super::identity_fields(arena).unwrap();
+        if contains_identity(&fields, "f3d:brep:entity#1") || fields.to_string().contains("\"f3d:")
+        {
+            assert!(
+                !rules.is_empty(),
+                "arena {arena:?} has identity fields in sample but empty rules"
+            );
+        }
+    }
+}

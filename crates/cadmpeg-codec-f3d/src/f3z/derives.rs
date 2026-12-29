@@ -359,9 +359,9 @@ pub(super) fn apply(
     followed: &Followed,
     losses: &mut Vec<LossNote>,
     notes: &mut Vec<String>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<ProductDefinitionId>, CodecError> {
     if followed.documents.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let held: BTreeSet<_> = ir
         .model
@@ -538,7 +538,7 @@ pub(super) fn apply(
             || merged_defs.contains(&definition.id)
             || linked.contains(&definition.id)
     });
-    Ok(())
+    Ok(linked)
 }
 
 #[cfg(test)]

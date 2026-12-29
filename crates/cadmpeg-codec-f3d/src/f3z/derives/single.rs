@@ -13,7 +13,7 @@ use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ExternalDocument;
 
-use super::{linked_definitions, unique_path, Followed};
+use super::{unique_path, Followed};
 use crate::container::ContainerScan;
 use crate::design::decode::external_derive::{decode_external_derives, DesignExternalDerive};
 use crate::loss::F3dLossCode;
@@ -91,7 +91,7 @@ pub(in crate::f3z) fn apply(
     if followed.documents.is_empty() {
         return Ok(());
     }
-    super::apply(
+    let linked = super::apply(
         ctx,
         token,
         &mut decoded.ir,
@@ -99,7 +99,6 @@ pub(in crate::f3z) fn apply(
         &mut decoded.body.losses,
         &mut decoded.body.notes,
     )?;
-    let linked = linked_definitions(&decoded.ir.design.features);
     for (derive, path) in followed.documents.values().flatten() {
         if linked.contains(&document_definition_id(path))
             && followed
