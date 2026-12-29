@@ -476,10 +476,8 @@ impl<'a> Aspects<'a> {
         if self.has_partial(aspect, |name| name == "DATUM") {
             let links = self.relating.get(&aspect).into_iter().flatten();
             let links = links.chain(related).copied().collect::<Vec<_>>();
-            for established_by in [
-                is_datum_feature_name as fn(&str) -> bool,
-                is_datum_target_name,
-            ] {
+            let established: [fn(&str) -> bool; 2] = [is_datum_feature_name, is_datum_target_name];
+            for established_by in established {
                 let parts = links
                     .iter()
                     .copied()

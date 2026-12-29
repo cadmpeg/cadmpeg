@@ -2307,6 +2307,20 @@ fn find_color(
     if active.contains(&id) {
         return Ok(None);
     }
+    let record_domain = record.partials.iter().find_map(|partial| {
+        if partial.name.starts_with("SURFACE_STYLE") {
+            Some(StyleDomain::Surface)
+        } else if partial.name == "CURVE_STYLE" {
+            Some(StyleDomain::Curve)
+        } else if partial.name == "POINT_STYLE" {
+            Some(StyleDomain::Point)
+        } else {
+            None
+        }
+    });
+    if record_domain.is_some_and(|candidate| domain != StyleDomain::Any && candidate != domain) {
+        return Ok(None);
+    }
     let _nested = ctx.enter_nested("step_presentation_color_walk")?;
     active.insert(id);
     let transparency = if domain == StyleDomain::Surface {
@@ -2332,22 +2346,6 @@ fn find_color(
                 .then_some(partial.name.as_str())
             })
         });
-        let record_domain = record.partials.iter().find_map(|partial| {
-            if partial.name.starts_with("SURFACE_STYLE") {
-                Some(StyleDomain::Surface)
-            } else if partial.name == "CURVE_STYLE" {
-                Some(StyleDomain::Curve)
-            } else if partial.name == "POINT_STYLE" {
-                Some(StyleDomain::Point)
-            } else {
-                None
-            }
-        });
-        let incompatible = record_domain
-            .is_some_and(|candidate| domain != StyleDomain::Any && candidate != domain);
-        if incompatible {
-            return Ok(None);
-        }
         match name {
             Some("COLOUR_RGB") => {
                 let Some(rgb) = record
