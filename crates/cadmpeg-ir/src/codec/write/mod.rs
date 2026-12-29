@@ -137,6 +137,17 @@ pub trait EncoderBackend {
     /// encoder writes such a state.
     const EDIT_SUPPORT: EditSupport;
 
+    /// Whether this encoder writes its primary payload through a caller-held
+    /// [`Spool`] for at least one target.
+    const USES_SPOOL: bool = false;
+
+    /// Whether this encoder writes its primary payload through a caller-held
+    /// [`Spool`] for `target`.
+    #[must_use]
+    fn uses_spool(_target: target::TargetRequest<'_>) -> bool {
+        Self::USES_SPOOL
+    }
+
     /// Whether the writer compares a document that its caller states
     /// unedited ([`EncodeInput::unedited`]) with the digests its decode
     /// recorded. Where it does not, the caller's decode records no digest.
@@ -198,6 +209,9 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// What this encoder plans from, [`EncoderBackend::DEMAND`].
     fn demand(&self) -> DecodeDemand;
 
+    /// [`EncoderBackend::uses_spool`].
+    fn uses_spool(&self, target: target::TargetRequest<'_>) -> bool;
+
     /// [`EncoderBackend::COMPARES_UNEDITED`].
     fn compares_unedited(&self) -> bool;
 
@@ -235,6 +249,10 @@ impl<E: EncoderBackend> Encoder for E {
 
     fn demand(&self) -> DecodeDemand {
         E::DEMAND
+    }
+
+    fn uses_spool(&self, target: target::TargetRequest<'_>) -> bool {
+        E::uses_spool(target)
     }
 
     fn compares_unedited(&self) -> bool {
@@ -2153,6 +2171,7 @@ impl EncoderBackend for CadirEncoder {
     const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
+    const USES_SPOOL: bool = true;
 
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;

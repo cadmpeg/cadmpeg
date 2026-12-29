@@ -1367,9 +1367,11 @@ impl RunTensors {
                 continue;
             }
             let mut local = crate::nurbs::LaneRefusals::new();
-            for surface in crate::families::a5a8::records::a5_owned_surfaces_from_records(
+            for surface in crate::families::a5a8::records::a5_surfaces_from_records(
+                ctx,
                 bytes,
                 std::slice::from_ref(frame),
+                crate::families::a5a8::records::A5SurfaceScope::Owned,
                 &mut local,
             )? {
                 decoded.insert(surface.pos, surface.geometry);

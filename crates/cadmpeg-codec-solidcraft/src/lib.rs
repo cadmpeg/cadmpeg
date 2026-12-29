@@ -77,6 +77,8 @@ pub struct SolidcraftCodec;
 /// Exports a neutral model as a STEP document.
 pub type StepExporter = fn(&cadmpeg_ir::document::CadIr) -> Result<Vec<u8>, CodecError>;
 
+pub use writer::import::export_step_with;
+
 /// Encoder with an optional STEP exporter for imported geometry.
 #[derive(Default)]
 pub struct SolidcraftEncoder {

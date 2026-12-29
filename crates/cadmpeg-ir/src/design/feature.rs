@@ -578,7 +578,10 @@ impl FeatureOperation {
         )
     }
 
-    pub(crate) fn family(&self) -> Option<OperationFamily> {
+    /// The operation's family discriminant, or `None` for `Stored` and
+    /// `Native`.
+    #[must_use]
+    pub fn family(&self) -> Option<OperationFamily> {
         Some(match self {
             Self::Sketch(_) => OperationFamily::Sketch,
             Self::SpatialSketch(_) => OperationFamily::SpatialSketch,
@@ -639,6 +642,20 @@ impl FeatureOperation {
             Self::Unresolved { family, .. } => *family,
             Self::Stored { .. } | Self::Native { .. } => return None,
         })
+    }
+
+    /// The operation's variant name, derived from [`Self::family`] plus the
+    /// variants without a single family.
+    #[must_use]
+    pub fn variant_name(&self) -> String {
+        match self {
+            Self::Stored { .. } => "Stored".to_owned(),
+            Self::Unresolved { .. } => "Unresolved".to_owned(),
+            Self::Native { .. } => "Native".to_owned(),
+            other => other
+                .family()
+                .map_or_else(|| "Feature".to_owned(), |family| format!("{family:?}")),
+        }
     }
 }
 

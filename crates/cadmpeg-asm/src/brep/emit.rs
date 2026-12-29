@@ -557,49 +557,16 @@ fn construct_surface(
             second,
             basepoint,
             revision_form,
-        } => {
-            let first_id = brep_id!(
-                format,
-                CurveId,
-                "procedural_surface",
-                brep_key!(i, ":curve0")
-            );
-            let second_id = brep_id!(
-                format,
-                CurveId,
-                "procedural_surface",
-                brep_key!(i, ":curve1")
-            );
-            let conic_range = |curve: &CurveGeometry, bounds| match curve {
-                CurveGeometry::Solved(
-                    SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_),
-                ) => IncreasingParameterInterval::new(nurbs::proc_curve::conic_range(bounds)),
-                _ => None,
-            };
-            let [first_range, second_range] = revision_form.as_ref().map_or([None; 2], |form| {
-                [
-                    conic_range(&first, form.reference_endpoints),
-                    conic_range(&second, form.second_endpoints),
-                ]
-            });
-            out.curves.push(Curve {
-                parameter_range: first_range,
-                ..Curve::new(first_id.clone(), first)
-            });
-            out.curves.push(Curve {
-                parameter_range: second_range,
-                ..Curve::new(second_id.clone(), second)
-            });
-            ProceduralSurfaceDefinition::Sum(
-                cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction::try_new(
-                    first_id,
-                    second_id,
-                    basepoint,
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
-                )
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-            )
-        }
+        } => emit_sum_surface(
+            out,
+            format,
+            brep_key!(i),
+            first,
+            second,
+            basepoint,
+            revision_form,
+        )
+        .map_err(cadmpeg_core::CodecError::malformed)?,
         DecodedProceduralSurfaceDefinition::Revolution {
             directrix,
             axis_origin,
@@ -3730,6 +3697,57 @@ fn push_surface(out: &mut AsmBrep, id: SurfaceId, geometry: SurfaceGeometry) -> 
     id
 }
 
+fn emit_sum_surface(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    prefix: cadmpeg_ir::ids::IdentityKey,
+    first: CurveGeometry,
+    second: CurveGeometry,
+    basepoint: cadmpeg_ir::math::Vector3,
+    revision_form: Option<cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm>,
+) -> Result<ProceduralSurfaceDefinition, cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError>
+{
+    let first_id = brep_id!(
+        format,
+        CurveId,
+        "procedural_surface",
+        brep_key!(prefix.clone(), ":curve0")
+    );
+    let second_id = brep_id!(
+        format,
+        CurveId,
+        "procedural_surface",
+        brep_key!(prefix, ":curve1")
+    );
+    let conic_range = |curve: &CurveGeometry, bounds| match curve {
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
+            IncreasingParameterInterval::new(nurbs::proc_curve::conic_range(bounds))
+        }
+        _ => None,
+    };
+    let [first_range, second_range] = revision_form.as_ref().map_or([None; 2], |form| {
+        [
+            conic_range(&first, form.reference_endpoints),
+            conic_range(&second, form.second_endpoints),
+        ]
+    });
+    let construction = cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction::try_new(
+        first_id.clone(),
+        second_id.clone(),
+        basepoint,
+        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
+    )?;
+    out.curves.push(Curve {
+        parameter_range: first_range,
+        ..Curve::new(first_id, first)
+    });
+    out.curves.push(Curve {
+        parameter_range: second_range,
+        ..Curve::new(second_id, second)
+    });
+    Ok(ProceduralSurfaceDefinition::Sum(construction))
+}
+
 fn emit_support_slot(
     out: &mut AsmBrep,
     format: IdFormat,
@@ -3749,6 +3767,33 @@ fn emit_support_slot(
                 brep_key!(key, ":construction")
             );
             helix_support_geometry(out, &id, construction_id, construction)
+        }
+        SupportSlot::Sum(sum) => {
+            let construction_key = brep_key!(key, ":construction");
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_curve",
+                construction_key.clone()
+            );
+            let definition = emit_sum_surface(
+                out,
+                format,
+                construction_key,
+                sum.first,
+                sum.second,
+                sum.basepoint,
+                sum.revision_form,
+            )
+            .ok()?;
+            out.procedural_surfaces.push((
+                id.clone(),
+                ProceduralSurface::new(construction_id.clone(), definition, None),
+            ));
+            SurfaceGeometry::Procedural {
+                construction: construction_id,
+                cache: None,
+            }
         }
     };
     Some(push_surface(out, id, geometry))

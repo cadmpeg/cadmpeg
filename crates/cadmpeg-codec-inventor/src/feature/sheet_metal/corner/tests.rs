@@ -326,7 +326,7 @@ fn attached_bend(plate: cadmpeg_ir::design::ids::FeatureId, edges: usize) -> Ope
             edges,
             native: "synthetic".into(),
         },
-        inside_radius: length,
+        inside_radius: length.into(),
         relief: BendRelief {
             width: length,
             depth: length,

@@ -10,7 +10,8 @@ pub mod structural;
 
 /// Canonical neutral arena kind.
 #[repr(usize)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, cadmpeg_derive::WireCode)]
+#[wire(repr = usize, start = 0, method = index)]
 pub enum EntityKind {
     /// Body.
     Body,
@@ -153,81 +154,6 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    #[doc(hidden)]
-    pub const fn index(self) -> usize {
-        match self {
-            Self::Body => 0,
-            Self::Region => 1,
-            Self::Shell => 2,
-            Self::Face => 3,
-            Self::Loop => 4,
-            Self::Coedge => 5,
-            Self::Edge => 6,
-            Self::Vertex => 7,
-            Self::Point => 8,
-            Self::Surface => 9,
-            Self::Curve => 10,
-            Self::SubdSurface => 11,
-            Self::Pcurve => 12,
-            Self::ProceduralSurface => 13,
-            Self::ProceduralCurve => 14,
-            Self::Asset => 15,
-            Self::ProductDefinition => 16,
-            Self::Occurrence => 17,
-            Self::Drawing => 18,
-            Self::Tessellation => 19,
-            Self::Appearance => 20,
-            Self::AppearanceBinding => 21,
-            Self::SourceAttribute => 22,
-            Self::PmiAnnotation => 23,
-            Self::PresentationLayer => 24,
-            Self::PhysicalMaterial => 25,
-            Self::MassProperties => 26,
-            Self::RigidBody => 27,
-            Self::Collider => 28,
-            Self::Articulation => 29,
-            Self::PhysicsScene => 30,
-            Self::SolverSettings => 31,
-            Self::DeclaredMeasure => 32,
-            Self::PointCloud => 33,
-            Self::SavedView => 34,
-            Self::DesignScope => 35,
-            Self::DesignContainer => 36,
-            Self::DesignFeature => 37,
-            Self::DesignSketch => 38,
-            Self::DesignSketchEntity => 39,
-            Self::DesignSketchConstraint => 40,
-            Self::DesignSpatialSketch => 41,
-            Self::DesignSpatialSketchEntity => 42,
-            Self::DesignSpatialSketchConstraint => 43,
-            Self::DesignParameter => 44,
-            Self::DesignSpreadsheet => 45,
-            Self::DesignSheetMetalRule => 46,
-            Self::DesignProgram => 47,
-            Self::DesignConfiguration => 48,
-            Self::DesignArrangement => 49,
-            Self::DesignPublication => 50,
-            Self::DesignEvaluation => 51,
-            Self::DesignWeld => 52,
-            Self::DesignCableRoute => 53,
-            Self::DesignMotionStudy => 54,
-            Self::DesignMotionTrace => 55,
-            Self::DesignContactSet => 56,
-            Self::DesignConfigurationRules => 57,
-            Self::ProcessSetup => 58,
-            Self::ProcessOperation => 59,
-            Self::ProcessFeature => 60,
-            Self::ProcessGroup => 61,
-            Self::ProcessTool => 62,
-            Self::ProcessPreset => 63,
-            Self::ProcessMachine => 64,
-            Self::ProcessProgram => 65,
-            Self::ProcessParameter => 66,
-            Self::ProcessToolpath => 67,
-            Self::ProcessState => 68,
-        }
-    }
-
     /// Every registered entity kind in canonical arena order.
     pub const ALL: &'static [Self] = &[
         Self::Body,

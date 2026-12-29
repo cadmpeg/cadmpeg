@@ -122,10 +122,11 @@ use. On a cylindrical or conical face that carries `nurbs`, rulings (lines or
 two-point degree-1 splines) and coaxial circular edges project onto the
 analytic cylinder or cone `(u, v)` as linear derived pcurves; non-coaxial
 ellipses on a circular cylinder project as exact polar harmonic pcurves when
-their departure and sampled surface residual lie within tolerance; and positive-weight
-spline or rational-spline edges that lie on the cylinder or cone without
-crossing the half-turn seam project as exact polar NURBS pcurves. Other edges
-omit their pcurves (`solidcraft/geometry.pcurve-omitted`). Loops are stored
+their departure and sampled surface residual lie within tolerance; and
+positive-weight spline or rational-spline edges that lie on the cylinder or
+cone project as exact polar NURBS pcurves, splitting at half-turn seam
+crossings into an ordered chain of seam-free polar NURBS pieces when needed.
+Other edges omit their pcurves (`solidcraft/geometry.pcurve-omitted`). Loops are stored
 about the surface's natural normal; an oriented face with `forward` false uses
 the face reversed.
 
@@ -212,7 +213,8 @@ no sketch entity.
 An `extrude` sweeps the profiles of its `sketch` along the sketch normal.
 A `profiles` record of type `curves` selects a single-curve loop as its
 sketch entity, or resolves multi-curve loops (with optional `sides` entries)
-to unique non-pinched, non-doubled sketch regions.
+to unique non-pinched, non-doubled sketch regions, ignoring unselected line
+segments that duplicate the endpoints of a selected line segment.
 Its `extent` has a `distance`, a `direction` (`positive`, `negative`, or
 `symmetric`), and optionally `distance2` (the other side), `start_offset`,
 `through_all`, `through_all2` (the other side), `to`, and `from`.
@@ -255,7 +257,9 @@ width when its `style` is `chord`); a `chamfer` cuts them by `distance`
 and `distance2` or `angle`. `edge_names` and `face_names` hold the
 persistent names of the picked topology, one for each pick. CADIR decision:
 a pick whose name reads is the named face, or the edge between the two faces
-of its name. An operand with a name that does not read keeps its picks and
+of its name. A face name of the form `<body_name>:face:<n>` reads as a
+generated face of the unique unsplit maker feature of `<body_name>` with no
+role and discriminator `n`. An operand with a name that does not read keeps its picks and
 names as native text, and `solidcraft/history.selection-unread` counts it.
 A `shell` opens the `faces` it
 picks and leaves a wall of `thickness` `inside`, `outside`, or `both`. An

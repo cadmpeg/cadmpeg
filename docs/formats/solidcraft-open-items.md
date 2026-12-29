@@ -46,7 +46,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What neutral form do these have: a mirror that joins its copies, a path pattern whose copies turn with the path, a sweep held by a direction or by rails, a loft whose rails stretch it, and a coil on a sketch profile?
 
-**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it; a path pattern with `flip` or `orient` true stays native. A sweep carries its orientation (perpendicular or parallel), twist, and end scale; a sweep with `guide`, `taper`, `thin`, or non-empty `rails` stays native. A loft carries its rails with the default fit; a loft with `guides`, `centerline`, `start`, `end`, or `rail_fit` other than `scale` stays native.
+**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it; a path pattern with `flip` or `orient` true stays native. A sweep carries its orientation (perpendicular or parallel), twist, and end scale; a sweep with `guide`, `taper`, `thin`, or non-empty `rails` stays native and reports `solidcraft/history.undecoded` until real files settle the JSON schema and direction conventions for those fields. A loft carries its rails with the default fit; a loft with `guides`, `centerline`, `start`, `end`, or `rail_fit` other than `scale` stays native.
 
 **Need.** A design for each form, read against the neutral operation, to fix the operand and direction conventions.
 
@@ -163,3 +163,11 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** The decoder groups unary minus inside the power base (`(-2)^2 = +4`) and charges `solidcraft/history.power-sign-assumed` when an unparenthesized minus precedes `^`.
 
 **Need.** A design defining a parameter with expression `-2^2`, evaluated to compare its stored value against `+4` and `-4`.
+
+### SC-14. Revolve side of a profile spanning the axis
+
+**Question.** When a partial revolve's profile crosses the revolution axis, does `SolidCraft` determine the side from the mean of the bounding curve endpoints or from the profile's area centroid?
+
+**Known.** The decoder uses the mean of the endpoints of the curves bounding the chosen profiles (`docs/formats/solidcraft.md`) and charges `solidcraft/history.revolve-side-assumed` when a partial revolve's profile spans the axis.
+
+**Need.** A partial-turn design whose profile spans the revolution axis with one side subdivided into many short edges, saved after evaluation, to compare against the endpoint mean and the area centroid.
