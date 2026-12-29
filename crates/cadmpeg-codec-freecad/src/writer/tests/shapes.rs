@@ -64,7 +64,7 @@ fn faces_sharing_a_surface_emit_one_surface_record() {
     let mut zip = zip::ZipArchive::new(Cursor::new(archive_of(&ir))).expect("read written zip");
     let brp_name = (0..zip.len())
         .filter_map(|index| {
-            let name = zip.by_index(index).ok()?.name().to_owned();
+            let name = zip.by_index(index).ok()?.name().ok()?.into_owned();
             name.ends_with(".brp").then_some(name)
         })
         .next()

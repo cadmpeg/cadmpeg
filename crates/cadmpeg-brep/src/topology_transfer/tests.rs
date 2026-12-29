@@ -493,7 +493,7 @@ Ed 0.001 1 1 0 7 1 2 1 0 0 1001000 +3 0 -2 0 *\n\
             ir.geometry
                 .coedges
                 .iter()
-                .filter_map(|coedge| coedge.use_curve.as_ref().map(|id| id.as_str())),
+                .filter_map(|coedge| coedge.use_curve.as_ref().map(|u| u.curve.as_str())),
         )
         .collect();
     let orphans: Vec<&str> = ir
