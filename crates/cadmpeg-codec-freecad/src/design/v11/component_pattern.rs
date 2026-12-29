@@ -674,7 +674,9 @@ mod tests {
 
     #[test]
     fn incoming_spreadsheet_reference_to_draft_array_mints_owned_parameter() {
-        let objects = [object("Arr"), object("Sheet")];
+        let mut sheet = object("Sheet");
+        sheet.type_name = "Spreadsheet::Sheet".to_owned();
+        let objects = [object("Arr"), sheet];
         let properties = [
             prop(
                 "fcstd:native:object#Arr",

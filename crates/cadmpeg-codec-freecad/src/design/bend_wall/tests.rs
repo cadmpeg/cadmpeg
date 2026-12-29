@@ -150,9 +150,9 @@ fn stored_shapes_places_wire_edges_and_free_vertices_of_a_transformed_body() {
     };
 
     let mut ir = CadIr::empty();
-    let body_id = BodyId::mint("t:body#0".to_owned()).unwrap();
-    let region_id = RegionId::mint("t:region#0".to_owned()).unwrap();
-    let shell_id = ShellId::mint("t:shell#0".to_owned()).unwrap();
+    let body_id = BodyId::mint("fcstd:brep:body#0".to_owned()).unwrap();
+    let region_id = RegionId::mint("fcstd:brep:region#0".to_owned()).unwrap();
+    let shell_id = ShellId::mint("fcstd:brep:shell#0".to_owned()).unwrap();
     let r = |v: f64| FiniteReal::new(v).unwrap();
     let mut body = Body::new(body_id.clone(), BodyKind::Wire);
     body.transform = Some(Transform::from_finite_rows([
@@ -167,8 +167,8 @@ fn stored_shapes_places_wire_edges_and_free_vertices_of_a_transformed_body() {
         vec![shell_id.clone()],
     ));
     let add_vertex = |ir: &mut CadIr, name: &str, p: [f64; 3]| {
-        let pid = PointId::mint(format!("t:point#{name}")).unwrap();
-        let vid = VertexId::mint(format!("t:vertex#{name}")).unwrap();
+        let pid = PointId::mint(format!("fcstd:brep:point#{name}")).unwrap();
+        let vid = VertexId::mint(format!("fcstd:brep:vertex#{name}")).unwrap();
         ir.geometry.points.push(Point::new(
             pid.clone(),
             FinitePoint3::new(Point3::new(p[0], p[1], p[2])).unwrap(),
@@ -180,7 +180,7 @@ fn stored_shapes_places_wire_edges_and_free_vertices_of_a_transformed_body() {
     let v0 = add_vertex(&mut ir, "0", [1.0, 2.0, 3.0]);
     let v1 = add_vertex(&mut ir, "1", [4.0, 5.0, 6.0]);
     let free = add_vertex(&mut ir, "free", [7.0, 8.0, 9.0]);
-    let edge_id = EdgeId::mint("t:edge#0".to_owned()).unwrap();
+    let edge_id = EdgeId::mint("fcstd:brep:edge#0".to_owned()).unwrap();
     ir.geometry.edges.push(Edge {
         ends: Some(EdgeEnds::new(v0, v1)),
         ..Edge::new(edge_id.clone(), EdgeCarrier::new(None, None).unwrap())

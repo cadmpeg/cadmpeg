@@ -226,11 +226,10 @@ impl<'a> Wanted<'a> {
     }
     fn collect(
         &mut self,
-        objects: &'a [ObjectRecord],
+        sources: impl IntoIterator<Item = &'a ObjectRecord>,
         owned: impl Fn(&ObjectRecord) -> &'a [&'a PropertyRecord],
         reads: &[StoredParameter],
         names: &Names<'a>,
-        include_source: impl Fn(&ObjectRecord) -> bool,
         is_target: impl Fn(&ObjectRecord) -> bool,
         include_bindings: bool,
     ) -> Result<(), CodecError> {
@@ -243,7 +242,7 @@ impl<'a> Wanted<'a> {
                 cells.entry(owner.clone()).or_default().push(text);
             }
         }
-        for object in objects.iter().filter(|object| include_source(object)) {
+        for object in sources {
             if super::is_spreadsheet(&object.type_name) {
                 for text in cells.get(&feature_id(object)?).into_iter().flatten() {
                     self.add_references(object, text, names, &is_target);
@@ -359,11 +358,12 @@ pub(super) fn append<'a>(
     let mut wanted = Wanted::default();
     let is_target = |object: &ObjectRecord| is_feature(object) || is_array_without_feature(object);
     wanted.collect(
-        objects,
+        objects
+            .iter()
+            .filter(|object| is_target(object) || body_members.contains_key(object.id().as_str())),
         owned,
         reads,
         names,
-        |object| is_target(object) || body_members.contains_key(object.id().as_str()),
         is_target,
         true,
     )?;
@@ -405,7 +405,6 @@ pub(in crate::design) fn append_referenced<'a>(
         owned,
         reads,
         &names,
-        |_| true,
         |object| targets.contains(object.id().as_str()),
         false,
     )?;
