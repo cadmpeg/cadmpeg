@@ -8,7 +8,9 @@ use super::{frame, holds_the_stored_loops, is_solid, Inputs, Shown, Step};
 use crate::design::decode::operands::sketch_profiles::SketchlessProfile;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
-use crate::design::profile_select::cap_regions::outline::{heights_along, wall_runs_along};
+use crate::design::profile_select::cap_regions::outline::{
+    flat_face_top, heights_along, wall_runs_along,
+};
 use crate::design::profile_select::cap_regions::HistoricalTopologyIndex;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -93,7 +95,8 @@ impl Inputs<'_> {
 
     /// Whether a travel along `direction` to the height `end` reaches the far
     /// end of each of `holes` and meets no other face of the state behind it.
-    /// `None` where a face has no known bounds.
+    /// `None` where a face has no known bounds and is no flat face that ends
+    /// before the far end.
     fn leaves_the_body(
         &self,
         step: &Step,
@@ -126,7 +129,12 @@ impl Inputs<'_> {
             let moved = around.map(|corner| corner.translated(direction, end - far));
             let swept = hull(around, moved);
             for face in step.after.faces.iter().filter(|face| !hole.contains(face)) {
-                let held = bounds(*face)?;
+                let Some(held) = bounds(*face) else {
+                    if flat_face_top(index, *face, direction, tolerance)? <= far + tolerance {
+                        continue;
+                    }
+                    return None;
+                };
                 let [low, high] = span(held, direction);
                 if high > far + tolerance
                     && low < end - tolerance

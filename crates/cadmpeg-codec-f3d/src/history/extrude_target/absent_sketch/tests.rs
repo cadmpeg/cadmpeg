@@ -36,6 +36,9 @@ fn point([x, y, z]: Corner) -> Point3 {
     Point3::new(f64::from(x), f64::from(y), f64::from(z))
 }
 
+/// The first slot of the faces without known bounds.
+const UNBOUNDED: i64 = 900;
+
 /// The axis of a face that is tipped by an eighth turn about the x axis.
 const TIPPED: usize = 3;
 
@@ -87,7 +90,9 @@ fn solid(faces: &[Face]) -> AsmHistoricalTopology {
             face: *face,
             forward: *forward,
         });
-        topology.face_envelopes.push(envelope(*face, loops));
+        if *face < UNBOUNDED {
+            topology.face_envelopes.push(envelope(*face, loops));
+        }
         let mut slots = Vec::new();
         let mut coedge = COEDGES + face * 1_000;
         for ring in loops {
@@ -681,6 +686,18 @@ fn a_cut_that_would_meet_more_of_the_body_shows_no_profile() {
     assert!(read(&behind, -14.0).is_none());
     let beside = block(90, [6, 9], [6, 9], [-6, -4]);
     assert!(read(&beside, -14.0).is_some());
+}
+
+#[test]
+fn a_flat_face_without_bounds_counts_where_it_lies_before_the_far_end() {
+    let read = |z: [i32; 2]| {
+        let more = block(UNBOUNDED, [0, 9], [0, 9], z);
+        let before = [block(10, [0, 9], [0, 9], [0, 9]), more.clone()].concat();
+        let after = [pierced(&[([2, 5], [2, 5])]), more].concat();
+        one(Case::new(Cut, -14.0, &[4]), &before, &after)
+    };
+    assert!(read([12, 14]).is_some());
+    assert!(read([-6, -4]).is_none());
 }
 
 #[test]

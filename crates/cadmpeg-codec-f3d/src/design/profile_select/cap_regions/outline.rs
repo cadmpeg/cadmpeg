@@ -7,8 +7,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 
 use super::{
-    edge_piece, oriented_loops, sides_of_middle, HistoricalTopologyIndex, PlaneFrame, PARALLEL_CAP,
-    SIDE_OFFSET,
+    edge_is_straight, edge_piece, oriented_loops, sides_of_middle, HistoricalTopologyIndex,
+    PlaneFrame, PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::sketches::SketchFrame;
 
@@ -107,6 +107,26 @@ pub(crate) fn heights_along(
         .map(|point| direction.dot(point.vector_from(Point3::new(0.0, 0.0, 0.0))))
         .map(|height| [height, height])
         .reduce(|held, next| [held[0].min(next[0]), held[1].max(next[1])])
+}
+
+/// The greatest height along the unit vector `direction` of a planar face that
+/// lies across it or has straight edges alone. `None` for another face.
+pub(crate) fn flat_face_top(
+    index: &HistoricalTopologyIndex<'_>,
+    face: i64,
+    direction: Vector3,
+    tolerance: f64,
+) -> Option<f64> {
+    let (origin, normal) = plane(index, face)?;
+    if (normal.dot(direction).abs() - 1.0).abs() <= PARALLEL_CAP {
+        return Some(direction.dot(origin.vector_from(Point3::new(0.0, 0.0, 0.0))));
+    }
+    oriented_loops(index, face)?
+        .into_iter()
+        .flatten()
+        .all(|(edge, from, to)| edge_is_straight(index, edge, from, to, tolerance))
+        .then(|| heights_along(index, face, direction))?
+        .map(|[_, high]| high)
 }
 
 /// Whether the other face at `edge` of `face` is a wall that runs along
