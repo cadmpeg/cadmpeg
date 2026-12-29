@@ -189,4 +189,28 @@ mod tests {
             assert_eq!(nearest_turn(9.0, 1.0, period), 9.0);
         }
     }
+
+    #[test]
+    fn period_lifts_cover_all_overlapping_periods_and_refuse_invalid_spans() {
+        use super::{LiftError, PeriodLifts};
+        let lifts: Vec<f64> = PeriodLifts::in_span(0.2, [0.0, 7.0], TAU, 16, true)
+            .unwrap()
+            .collect();
+        assert_eq!(lifts.len(), 2);
+        assert!((lifts[0] - 0.2).abs() < 1.0e-12);
+        assert!((lifts[1] - (0.2 + TAU)).abs() < 1.0e-12);
+        assert_eq!(
+            PeriodLifts::in_span(0.0, [0.0, 1.0e12], TAU, 16, false).unwrap_err(),
+            LiftError::Exhausted
+        );
+        let big = 2.0_f64.powi(57);
+        assert_eq!(
+            PeriodLifts::in_span(big, [big, big + 1024.0], TAU, 16, true).unwrap_err(),
+            LiftError::Unresolved
+        );
+        assert_eq!(
+            PeriodLifts::in_span(f64::NAN, [0.0, 1.0], TAU, 16, true).unwrap_err(),
+            LiftError::NonFinite
+        );
+    }
 }

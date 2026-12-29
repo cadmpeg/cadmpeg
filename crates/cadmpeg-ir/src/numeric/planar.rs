@@ -1487,4 +1487,39 @@ mod tests {
         ));
         assert!(!super::holes_nest_once(&[outer, hole, island], 0, 1e-10));
     }
+
+    #[test]
+    fn encloses_periodic_and_align_handle_helical_multi_period_loops() {
+        const TAU: f64 = std::f64::consts::TAU;
+        let ribbon = vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(7.0, 5.0),
+            Point2::new(5.0, 5.0),
+        ];
+        let hole = vec![
+            Point2::new(0.2, 0.05),
+            Point2::new(0.4, 0.05),
+            Point2::new(0.4, 0.15),
+            Point2::new(0.2, 0.15),
+        ];
+        assert!(super::encloses_periodic(
+            &ribbon,
+            [0.2, 0.1],
+            [Some(TAU), None]
+        ));
+        assert!(super::encloses_periodic(
+            &ribbon,
+            [0.2 + 3.0 * TAU, 0.1],
+            [Some(TAU), None]
+        ));
+        assert!(!super::encloses_periodic(
+            &ribbon,
+            [0.2, 4.5],
+            [Some(TAU), None]
+        ));
+        let mut polygons = vec![ribbon, hole];
+        super::align_polygons_periodic(&mut polygons, 0, [Some(TAU), None]);
+        assert!(super::holes_nest_once(&polygons, 0, 1e-10));
+    }
 }

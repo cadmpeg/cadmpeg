@@ -39,10 +39,6 @@ impl BBox {
         Self(cadmpeg_ir::math::Aabb3::from_finite_points(points))
     }
 
-    pub(super) fn include_point(&mut self, p: Point3) {
-        self.0.include_finite(p);
-    }
-
     pub(super) fn union(&mut self, other: Self) {
         self.0 = self.0.union(other.0);
     }
