@@ -16,8 +16,8 @@ use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNur
 use crate::geometry::placement::placed_pcurve;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
-    CompositeCurveSegments, Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, SurfaceGeometry,
+    CompositeCurveSegments, Curve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    SurfaceGeometry,
 };
 use crate::ids::CurveId;
 use crate::math::{Point2, Point3};
@@ -324,31 +324,22 @@ impl ArcChart {
         let Some(SolvedSurfaceGeometry::Nurbs(spline)) = surface.solved() else {
             return Self::default();
         };
-        let profile = |directrix: &CurveId, states: Option<[f64; 2]>| {
-            (
-                Some(directrix),
-                SweptCoordinate {
-                    runs: construction
-                        .directrix_carrier_interval()
-                        .map(|interval| interval.map(FiniteReal::get)),
-                    states,
-                    is_angle: curve(directrix)
-                        .and_then(|curve| curve.geometry.solved())
-                        .is_some_and(is_ellipse),
-                },
-            )
+        let is_conic = |id: &CurveId| {
+            curve(id)
+                .and_then(|curve| curve.geometry.solved())
+                .is_some_and(is_ellipse)
         };
-        let operand = |id: &CurveId| {
-            (
-                Some(id),
-                SweptCoordinate {
-                    runs: None,
-                    states: None,
-                    is_angle: curve(id)
-                        .and_then(|curve| curve.geometry.solved())
-                        .is_some_and(is_ellipse),
-                },
-            )
+        let profile = |directrix: &CurveId, states: Option<[f64; 2]>| SweptCoordinate {
+            runs: construction
+                .directrix_carrier_interval()
+                .map(|interval| interval.map(FiniteReal::get)),
+            states,
+            is_angle: is_conic(directrix),
+        };
+        let operand = |id: &CurveId| SweptCoordinate {
+            runs: None,
+            states: None,
+            is_angle: is_conic(id),
         };
         let coordinates: [Option<(Option<&CurveId>, SweptCoordinate)>; 2] =
             match construction.definition() {
@@ -360,27 +351,30 @@ impl ArcChart {
                         states: Some(revolution.angular_interval().endpoints()),
                         is_angle: true,
                     };
-                    let profile = profile(
-                        revolution.directrix(),
+                    let directrix = revolution.directrix();
+                    let p = profile(
+                        directrix,
                         revolution
                             .parameter_interval()
                             .map(IncreasingParameterInterval::endpoints),
                     );
                     if *revolution.transposed() {
-                        [Some((None, turn)), Some(profile)]
+                        [Some((None, turn)), Some((Some(directrix), p))]
                     } else {
-                        [Some(profile), Some((None, turn))]
+                        [Some((Some(directrix), p)), Some((None, turn))]
                     }
                 }
                 ProceduralSurfaceDefinition::Extrusion(extrusion) => {
+                    let directrix = extrusion.directrix();
                     let states = extrusion
                         .parameter_interval()
                         .map(IncreasingParameterInterval::endpoints);
-                    [Some(profile(extrusion.directrix(), states)), None]
+                    [Some((Some(directrix), profile(directrix, states))), None]
                 }
-                ProceduralSurfaceDefinition::Sum(sum) => {
-                    [Some(operand(sum.first())), Some(operand(sum.second()))]
-                }
+                ProceduralSurfaceDefinition::Sum(sum) => [
+                    Some((Some(sum.first()), operand(sum.first()))),
+                    Some((Some(sum.second()), operand(sum.second()))),
+                ],
                 _ => [None, None],
             };
         let mut chart = Self::default();

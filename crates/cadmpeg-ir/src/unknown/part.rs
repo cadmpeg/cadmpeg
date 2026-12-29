@@ -1011,7 +1011,7 @@ impl GivenUpPart {
         fidelity: &SourceFidelity,
     ) -> Result<Self, CodecError> {
         let taken = |id: &UnknownId| {
-            unknowns_contain(ir, id.as_ref()) || fidelity.retained_record(id.as_str()).is_some()
+            unknowns_contain(ir, id.as_str()) || fidelity.retained_record(id.as_str()).is_some()
         };
         if !taken(&self.stub.id) {
             return Ok(self);

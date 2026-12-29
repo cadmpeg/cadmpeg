@@ -1270,7 +1270,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         spans: &[Span],
         class: Option<ArenaClass>,
     ) -> bool {
-        let (subject, part_path, classes, reason) = match class {
+        let (subject, part_path, classes, reason) = match &class {
             None => (
                 format!("key `{name}`"),
                 format!("{path}.{name}"),
@@ -1280,7 +1280,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some(class) => (
                 format!("id {name}"),
                 format!("{path} {name}"),
-                std::slice::from_ref(&class),
+                std::slice::from_ref(class),
                 "a restated id",
             ),
         };
