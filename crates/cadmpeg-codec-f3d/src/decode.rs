@@ -1649,7 +1649,6 @@ enum SessionPath {
 }
 
 fn store_bodyless_design(
-    ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     mut design: design_intent::DesignNative,
     native: &mut F3dNative,
@@ -2904,7 +2903,6 @@ impl<'a> F3dDecodeSession<'a> {
                     DesignState::Projected(design) => {
                         let roots_unbound = design.configuration_roots_unbound.clone();
                         (self.scope_histories, self.parameters) = store_bodyless_design(
-                            ctx,
                             scan,
                             *design,
                             &mut self.native,

@@ -2485,18 +2485,31 @@ pub(crate) fn frame_readings<'a>(
             needs_value,
         );
     }
-    collect_annotation_readings(&mut readings, annotation_frames, &owned, parameters);
+    collect_annotation_readings(
+        &mut readings,
+        annotation_frames,
+        &owned,
+        parameters,
+        |frame| native_stream(&frame.id),
+    );
     readings
 }
 
 pub(crate) fn annotation_frame_readings<'a, 'b>(
+    stream: &'a str,
     annotation_frames: impl IntoIterator<Item = &'b DesignDimensionAnnotationFrame>,
     owners: &[DesignParameterOwner],
     parameters: &HashMap<(&'a str, u32), &DesignParameter>,
 ) -> HashMap<(&'a str, u32), FrameReading> {
     let owned = owned_parameters(owners);
     let mut readings = HashMap::<_, FrameReading>::new();
-    collect_annotation_readings(&mut readings, annotation_frames, &owned, parameters);
+    collect_annotation_readings(
+        &mut readings,
+        annotation_frames,
+        &owned,
+        parameters,
+        |frame| (native_stream(&frame.id) == Some(stream)).then_some(stream),
+    );
     readings
 }
 
@@ -2505,9 +2518,10 @@ fn collect_annotation_readings<'a, 'b>(
     annotation_frames: impl IntoIterator<Item = &'b DesignDimensionAnnotationFrame>,
     owned: &HashMap<(&str, u32), u32>,
     parameters: &HashMap<(&'a str, u32), &DesignParameter>,
+    scope_of: impl Fn(&'b DesignDimensionAnnotationFrame) -> Option<&'a str>,
 ) {
     for frame in annotation_frames {
-        let Some(scope) = native_stream(&frame.id) else {
+        let Some(scope) = scope_of(frame) else {
             continue;
         };
         let Some(&record_index) = owned.get(&(scope, frame.governing_owner_record_index)) else {
@@ -2527,12 +2541,12 @@ fn collect_annotation_readings<'a, 'b>(
 fn record_frame_reading<'a>(
     readings: &mut HashMap<(&'a str, u32), FrameReading>,
     parameters: &HashMap<(&'a str, u32), &DesignParameter>,
-    scope: &str,
+    scope: &'a str,
     record_index: u32,
     bytes: &[u8],
     needs_value: bool,
 ) {
-    let Some((&(scope, _), parameter)) = parameters.get_key_value(&(scope, record_index)) else {
+    let Some(parameter) = parameters.get(&(scope, record_index)) else {
         return;
     };
     let Some(style) = text_style(bytes, parameter) else {

@@ -1120,13 +1120,11 @@ fn spatial_counted_offset_supports_arc_circle_ellipse_and_nurbs_pairs() {
     .unwrap();
     let ellipse_source = SpatialSketchGeometry::ellipse(
         Point3::new(40.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        cadmpeg_ir::scalar::OrderedMajorRadius::new(
+        [Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)],
+        [
             Length::new(5.0).unwrap().try_into().unwrap(),
             Length::new(5.0).unwrap().try_into().unwrap(),
-        )
-        .unwrap(),
+        ],
         Some([
             Angle::new(0.0).unwrap(),
             Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
@@ -1299,9 +1297,17 @@ fn spatial_counted_offset_checks_reversed_arc_orientation_and_endpoints() {
     )
     .is_none());
     // Zero-sweep arc: rejected.
+    let zero_sweep = SpatialSketchGeometry::Arc {
+        center: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        normal: UnitVector3::new(Vector3::new(0.0, 0.0, -1.0)).unwrap(),
+        reference_direction: UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        radius: Length::new(8.0).unwrap().try_into().unwrap(),
+        start_angle: Angle::new(0.0).unwrap(),
+        end_angle: Angle::new(0.0).unwrap(),
+    };
     assert!(crate::design::curve_offset::spatial_curve_offset(
         &source,
-        &reversed(0.0, 0.0),
+        &zero_sweep,
         &profile,
         TEST_LINEAR_TOLERANCE,
     )

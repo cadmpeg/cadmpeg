@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::math::{Point2, Point3, Vector2, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::sweeps_share_an_angle;
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteReal, Length, UnitVector2};
 use std::collections::HashSet;
@@ -255,8 +255,7 @@ fn spatial_to_planar(
         } => {
             let reference = *reference_direction.as_raw();
             let (_, flipped) = shift_of(*normal.as_raw(), reference)?;
-            let major =
-                UnitVector2::new(Vector2::new(reference.dot(u_axis), reference.dot(v_axis)))?;
+            let major = UnitVector2::new([reference.dot(u_axis), reference.dot(v_axis)])?;
             let range = match range {
                 Some([start, end]) if flipped => {
                     Some([Angle::new(-start.get())?, Angle::new(-end.get())?])
@@ -283,14 +282,14 @@ fn spatial_to_planar(
                 .copied()
                 .map(FiniteReal::new)
                 .collect::<Option<Vec<_>>>()?;
-            let weights = curve
-                .weights()
-                .map(|list| {
+            let weights = match curve.weights() {
+                Some(list) => Some(
                     list.into_iter()
                         .map(|weight| FiniteReal::new(weight.get()))
-                        .collect::<Option<Vec<_>>>()
-                })
-                .transpose()?;
+                        .collect::<Option<Vec<_>>>()?,
+                ),
+                None => None,
+            };
             Some(SketchGeometry::Curve(PlanarCurve::Nurbs(
                 PcurveNurbs::from_finite_lanes(
                     curve.degree(),

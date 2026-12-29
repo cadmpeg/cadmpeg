@@ -579,6 +579,7 @@ fn driven_radial_helpers_use_measured_frame_value() {
     let mut parameters = std::collections::HashMap::new();
     parameters.insert((stream, stale.record_index), &stale);
     let readings = annotation_frame_readings(
+        stream,
         std::slice::from_ref(&frame),
         std::slice::from_ref(&owner),
         &parameters,

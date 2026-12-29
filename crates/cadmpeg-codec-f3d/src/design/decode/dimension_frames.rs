@@ -1905,6 +1905,7 @@ pub(crate) fn decode_dimension_annotation_frames(
             .map(|((scope, _), parameter)| ((*scope, parameter.record_index), *parameter))
             .collect::<HashMap<_, _>>();
         let readings = crate::design::dimensions::annotation_frame_readings(
+            stream,
             out.iter()
                 .filter(|frame| native_stream(&frame.id) == Some(stream))
                 .chain(&candidates),
