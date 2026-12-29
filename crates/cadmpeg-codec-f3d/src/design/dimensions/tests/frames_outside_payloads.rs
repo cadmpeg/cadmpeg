@@ -12,7 +12,7 @@ use cadmpeg_f3d_native::records::parameters::{
 use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::frame_fixtures::{class_tag, placement, SKETCH_ENTITY, STREAM};
 use super::{millimetre_parameter, EPS_DIMENSION_PROJECTION_LINEAR};
@@ -56,7 +56,7 @@ impl Diameters {
         });
         let owners = dimensions.iter().map(|&(record, value)| {
             DesignParameterOwner::try_from(DesignParameterOwnerWire {
-                evaluated_value: value / 10.0,
+                evaluated_value: FiniteReal::new(value / 10.0).unwrap(),
                 parameter_record_index: record,
                 companion_record_index: record + COMPANION,
                 ..parameter_owner_wire(STREAM, 10, record + 1)
@@ -335,7 +335,7 @@ fn two_frames_outside_the_payloads_that_state_one_parameter_give_no_relation() {
     let mut sketch = Diameters::new(&[(20, 5.0), (30, 5.0)], &[(101, 5.0), (102, 5.0)]);
     sketch.companions.clear();
     sketch.owners[1] = DesignParameterOwner::try_from(DesignParameterOwnerWire {
-        evaluated_value: 0.5,
+        evaluated_value: FiniteReal::new(0.5).unwrap(),
         parameter_record_index: 20,
         companion_record_index: 19,
         ..parameter_owner_wire(STREAM, 10, 18)
