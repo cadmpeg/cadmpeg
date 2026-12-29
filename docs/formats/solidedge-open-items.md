@@ -682,8 +682,10 @@ object` form uses a different header/entry framing without the owner-tag
 word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9`, a non-zero `f64` inside the
 52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
 the `0x01 0x00` tail marker. A `1E`-prefixed relation text with no input
-ports (`%>i`) carries no neutral translation and emits
-`parameters.expression-unread`. Section 17.1 lists the feature input slots
+ports (`%>i`) carries no neutral translation. It emits
+`parameters.expression-unread` for a named variable and
+`sketch.dimension-formula-unread` for a sketch dimension, which refers to a
+parameter with the stored value (section 17.3). Section 17.1 lists the feature input slots
 that link emitted parameters to typed feature fields. Two-sided asymmetric
 cutout second-direction depth (`tag == 2, (2, 342)`), disabled thin-wall
 thickness options on solid protrusions and revolutions (`tag == 3, z = 6`),
