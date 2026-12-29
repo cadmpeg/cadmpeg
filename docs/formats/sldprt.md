@@ -3709,6 +3709,10 @@ count or `ff` followed by a `u16` LE count, then the UTF-16LE code units), a `u3
 `u8 0`, `u32` LE `L`, `u8 0`, and a chained Parasolid section (§3) whose `chain_len` satisfies
 `L = chain_len + 5` and carries one plain transmit stream.
 
+An entry can also count its bodies: after the name stand a `u32` LE `0` and a `u32` LE body count,
+which is not `0`, then that number of bodies, each from its state flag to the end of its Parasolid
+section. All of them belong to the feature of the name.
+
 A plain stream's description is `: TRANSMIT FILE created by modeller …`, naming neither
 partition nor deltas.
 
@@ -3721,7 +3725,7 @@ node is a WORLD.
 
 **The bodies are independent.** Each stream reuses the same small attribute ids; each stream is its
 own site, never a partition with its deltas. When `Contents/Config-<N>-Partition` holds geometry,
-each entry's `u32` state flag tells whether the partition stores that imported body: flag `1`
+the `u32` state flag of each body tells whether the partition stores that imported body: flag `1`
 marks an import input whose result is in the partition, and flag `0` marks an untouched imported
 body that stays in `LocalBodies` beside the partition bodies. A section that does not follow the
 entry layout states no flag: beside a partition with geometry its bodies are not decoded, and the
