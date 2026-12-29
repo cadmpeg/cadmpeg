@@ -114,6 +114,9 @@ pub fn normalize_pre11004(
     for region in &topology.regions {
         write_synthetic_region(&mut out, region)?;
     }
+    for identifier in &topology.identifiers {
+        write_synthetic_identifier(&mut out, identifier)?;
+    }
 
     // Terminator: kind = 1, encoded index = 1 (logical 0).
     out.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
@@ -234,6 +237,16 @@ fn write_normalized_node(
                 let axis = node.vector("axis").unwrap_or([0.0, 0.0, 1.0]);
                 write_vec(out, orthonormal_x_axis(axis));
             }
+            (node_type::ATTRIB_DEF, "identifier") => {
+                write_pointer(
+                    out,
+                    topology
+                        .attrib_identifier
+                        .get(&xmt)
+                        .copied()
+                        .unwrap_or(NULL_XMT),
+                )?;
+            }
             _ => write_default(out, field.data_type, field.n_elements)?,
         }
     }
@@ -249,14 +262,25 @@ struct SyntheticRegion {
     region_type: u8,
 }
 
+struct SyntheticIdentifier {
+    xmt: u32,
+    name: &'static [u8],
+}
+
+/// System attribute type ID and character field code for `SDL/TYSA_NAME`.
+const SYSTEM_NAME_TYPE_ID: u32 = 8017;
+const CHARACTER_FIELD_CODE: u8 = 3;
+
 #[derive(Default)]
 struct RegionSynthesis {
     body_region: BTreeMap<u32, u32>,
     body_edge: BTreeMap<u32, u32>,
     body_vertex: BTreeMap<u32, u32>,
     shell_region: BTreeMap<u32, u32>,
+    attrib_identifier: BTreeMap<u32, u32>,
     face_shells: BTreeSet<u32>,
     regions: Vec<SyntheticRegion>,
+    identifiers: Vec<SyntheticIdentifier>,
 }
 
 impl RegionSynthesis {
@@ -270,6 +294,7 @@ impl RegionSynthesis {
         let mut shell_edge = BTreeMap::<u32, u32>::new();
         let mut shell_vertex = BTreeMap::<u32, u32>::new();
         let mut shells_in_order = Vec::<u32>::new();
+        let mut system_name_defs = Vec::<u32>::new();
 
         for node in primary.nodes() {
             let xmt = node.index();
@@ -306,15 +331,34 @@ impl RegionSynthesis {
                         out.face_shells.insert(xmt);
                     }
                 }
+                node_type::ATTRIB_DEF
+                    if node.field_range("identifier").is_none()
+                        && node.integer("type_id") == Some(SYSTEM_NAME_TYPE_ID)
+                        && node
+                            .bytes("fields")
+                            .is_some_and(|fields| fields == [CHARACTER_FIELD_CODE]) =>
+                {
+                    system_name_defs.push(xmt);
+                }
                 _ => {}
             }
+        }
+
+        let mut next_xmt = max_xmt;
+        for def_xmt in system_name_defs {
+            next_xmt = next_xmt
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("synthetic ATT_DEF_ID index overflow"))?;
+            out.attrib_identifier.insert(def_xmt, next_xmt);
+            out.identifiers.push(SyntheticIdentifier {
+                xmt: next_xmt,
+                name: b"SDL/TYSA_NAME",
+            });
         }
 
         if has_existing_regions {
             return Ok(out);
         }
-
-        let mut next_xmt = max_xmt;
         for (body_xmt, shell_head, body_type) in body_heads {
             let mut owned = Vec::<u32>::new();
             let mut current = shell_head;
@@ -373,6 +417,21 @@ impl RegionSynthesis {
         }
         Ok(out)
     }
+}
+
+fn write_synthetic_identifier(
+    out: &mut Vec<u8>,
+    identifier: &SyntheticIdentifier,
+) -> Result<(), CodecError> {
+    out.extend_from_slice(&node_type::ATT_DEF_ID.to_be_bytes());
+    out.extend_from_slice(
+        &u32::try_from(identifier.name.len())
+            .unwrap_or(0)
+            .to_be_bytes(),
+    );
+    write_pointer(out, identifier.xmt)?;
+    out.extend_from_slice(identifier.name);
+    Ok(())
 }
 
 fn write_synthetic_region(out: &mut Vec<u8>, region: &SyntheticRegion) -> Result<(), CodecError> {

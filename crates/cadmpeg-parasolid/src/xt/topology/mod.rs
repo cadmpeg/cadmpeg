@@ -961,12 +961,7 @@ pub fn composite_curves(stream: &[u8], layout: &dyn FixedLayout) -> Vec<Composit
 }
 
 fn valid_intersection_references(references: [u32; 6]) -> bool {
-    let chart_with_optional_terms =
-        references[2] > 1 && references[3..=4].iter().all(|reference| *reference >= 1);
-    let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
-    references.iter().all(|reference| *reference != 0)
-        && (chart_with_optional_terms || null_witness)
-        && (references[0] > 1 || references[1] > 1)
+    references.iter().all(|reference| *reference != 0) && (references[0] > 1 || references[1] > 1)
 }
 
 impl Graph {
