@@ -905,7 +905,6 @@ impl<'a> ProfileIndex<'a> {
     }
 
     fn whole_circle_wire(
-        &self,
         frame: &SketchFrame,
         named: &[(&'a ReadEntity, &ProfileEdge)],
     ) -> Option<(&'a ReadEntity, LoopCurve)> {
@@ -933,7 +932,7 @@ impl<'a> ProfileIndex<'a> {
         wire: &ProfileWire,
     ) -> Option<Vec<Piece<'a>>> {
         let named = self.named_wire_edges(token, sketch_ordinal, sketch, link, wire)?;
-        if let Some((first, curve)) = self.whole_circle_wire(frame, &named) {
+        if let Some((first, curve)) = Self::whole_circle_wire(frame, &named) {
             let start = polar_point(curve, 0.0);
             return Some(vec![Piece {
                 entity: first,

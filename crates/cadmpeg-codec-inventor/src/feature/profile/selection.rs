@@ -451,7 +451,7 @@ impl ProfileIndex<'_> {
                 }
                 matched = true;
                 let named = self.named_wire_edges(token, sketch_ordinal, sketch, link, wire)?;
-                if let Some((first, _)) = self.whole_circle_wire(&frame, &named) {
+                if let Some((first, _)) = Self::whole_circle_wire(&frame, &named) {
                     if seen.insert(first.id.clone()) {
                         curves.push(first.id.clone());
                     }

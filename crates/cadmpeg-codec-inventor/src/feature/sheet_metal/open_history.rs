@@ -25,7 +25,7 @@ pub(super) struct OpenHistory<'h, 'a> {
     pub(super) chain: &'h Closed<'a>,
 }
 
-impl<'h, 'a> OpenHistory<'h, 'a> {
+impl OpenHistory<'_, '_> {
     pub(super) fn walk_selected_states<T>(
         &self,
         ctx: &DecodeContext<'_>,
