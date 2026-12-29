@@ -1003,6 +1003,29 @@ fn contour_flange_oblique_direction_stays_native() {
     );
 }
 
+#[test]
+fn zero_control_sweep_states_zero_twist_and_zero_taper() {
+    let sweep = operation::Operation::Sweep {
+        profile: maps::ProfileRead::Native(PROFILE_NAME.into()),
+        path: operation::PathRead::Native(SELECTION.into()),
+        op: operation::BodyBoolean::NewBody,
+    };
+    let (operation, _, _) =
+        recorded::stated_with_nodes(&sweep, selections::SketchData::default(), Nodes::EMPTY);
+    let FeatureOperation::Sweep(sweep) = operation else {
+        panic!("expected sweep");
+    };
+    let zero = Dimension::Literal(cadmpeg_ir::scalar::Angle::ZERO);
+    assert_eq!(
+        sweep.controls.twist,
+        Some(cadmpeg_ir::design::ops::swept::Twist::Angle(zero.clone()))
+    );
+    assert_eq!(
+        sweep.controls.scaling,
+        Some(cadmpeg_ir::design::ops::swept::ScalingLaw::Taper(zero))
+    );
+}
+
 mod extrude_bodies;
 mod mirror;
 mod pattern_pitches;

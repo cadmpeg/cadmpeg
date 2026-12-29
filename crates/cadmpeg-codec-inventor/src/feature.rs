@@ -6282,6 +6282,39 @@ pub(crate) mod tests {
         assert!(ClassId::try_from("AB".repeat(16)).is_err());
     }
 
+    #[test]
+    fn duplicate_ordinal_nodes_report_removal_loss() {
+        let inventory = FeatureInventory {
+            features: vec![test_feature(10, 0, &[]), test_feature(11, 0, &[])],
+            labels: vec![
+                test_label(10, 7, EXTRUSION_CLASS_ID, &[]),
+                test_label(11, 7, EXTRUSION_CLASS_ID, &[]),
+            ],
+            ..FeatureInventory::default()
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("ctx");
+        let projected = project(
+            &ctx,
+            &inventory,
+            &DesignInventory::default(),
+            &SketchInventory::default(),
+            &crate::sketch::spatial::Inventory::default(),
+            &[],
+            &ProjectedSketches::default(),
+        )
+        .expect("project");
+        assert!(projected.nodes.is_empty());
+        assert!(
+            projected.losses.iter().any(|loss| loss.code.local_code()
+                == InventorLossCode::FeatureHistoryStateUnplaced.code()
+                || loss.code.local_code() == InventorLossCode::FeatureDesignOperationNative.code()),
+            "expected a loss for dropped duplicate-ordinal nodes: {:?}",
+            projected.losses
+        );
+    }
+
     mod body_selection;
     mod edge_treatments;
     mod extents;

@@ -486,3 +486,47 @@ fn style_source_settings_capture_corner_relief_gap_remnant_and_transition() {
         );
     }
 }
+
+#[test]
+fn admitted_relief_dimensions_without_form_emit_no_native_loss() {
+    let mut ir = root_part_ir();
+    let mut inventory = FeatureInventory::default();
+    let mut style = style(20);
+    style.edit(|payload| {
+        payload.bend_relief_form = PmDcReference::from_packed(0);
+        payload.bend_relief_width = PmDcReference::from_packed(1);
+        payload.bend_relief_depth = PmDcReference::from_packed(2);
+    });
+    inventory.sheet_metal_styles.push(style);
+    let mut parameters = Vec::new();
+    let mut reads = Vec::new();
+    for (index, value) in [(0, 0.25), (1, 0.5)] {
+        let (raw, parameter_read) = crate::feature::fillet::tests::parameter(
+            index,
+            ParameterValue::Length(Length::new(value).expect("length")),
+        );
+        parameters.push(raw);
+        reads.push(parameter_read);
+    }
+    let token = parameters[0].identity.segment_token.clone();
+    inventory.sheet_metal_styles[0].identity.segment_token = token;
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+    let mut losses = Vec::new();
+    project(&ctx, &mut ir, &inventory, &parameters, &reads, &mut losses).expect("projection");
+    let relief = ir.design.sheet_metal_rules[0]
+        .bend
+        .relief
+        .as_ref()
+        .expect("relief");
+    assert!(relief.width.is_some());
+    assert!(relief.depth.is_some());
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.code.local_code()
+                == InventorLossCode::FeatureSheetMetalReliefNative.code()),
+        "unexpected relief loss: {losses:?}"
+    );
+}

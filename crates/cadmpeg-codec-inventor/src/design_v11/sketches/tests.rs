@@ -745,3 +745,124 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
         .collect::<Vec<_>>();
     assert!(findings.is_empty(), "{findings:?}");
 }
+
+#[test]
+fn disagreeing_planar_endpoint_role_emits_loss() {
+    let mut ir = fixture();
+    add_entity(
+        &mut ir,
+        "joint",
+        Geometry::Point {
+            position: Point2::new(0.0, 0.0),
+        },
+        false,
+    );
+    add_entity(
+        &mut ir,
+        "line",
+        Geometry::Line {
+            start: Point2::new(5.0, 0.0),
+            end: Point2::new(10.0, 0.0),
+        },
+        false,
+    );
+    ir.entities.last_mut().expect("line").endpoint_refs = vec![
+        "inventor:pmdc:entity#joint".into(),
+        "inventor:pmdc:entity#other".into(),
+    ];
+    let losses = project_reads(&mut ir, Vec::new(), |_| {});
+    let joint = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|entity| entity.id == entity_id("joint"))
+        .expect("joint");
+    assert!(joint.roles.is_empty());
+    assert!(
+        !losses.is_empty(),
+        "expected a loss for the disagreeing planar endpoint role"
+    );
+}
+
+#[test]
+fn two_block_placements_keep_stored_point_endpoint_roles() {
+    let mut ir = fixture();
+    let line = |name: &str, start: f64, end: f64| crate::sketch::read::ReadEntity {
+        id: entity_id(name),
+        sketch: sketch_id(),
+        curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Line {
+            start: FinitePoint2::new(Point2::new(start, 0.0)).expect("start"),
+            end: FinitePoint2::new(Point2::new(end, 0.0)).expect("end"),
+        }),
+        construction: Some(false),
+        native_ref: Some("inventor:pmdc:entity#shared-line".into()),
+        endpoint_refs: vec![
+            "inventor:pmdc:entity#shared-pt".into(),
+            "inventor:pmdc:entity#other".into(),
+        ],
+    };
+    let pt = |name: &str, u: f64| crate::sketch::read::ReadEntity {
+        id: entity_id(name),
+        sketch: sketch_id(),
+        curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Point(
+            FinitePoint2::new(Point2::new(u, 0.0)).expect("point"),
+        )),
+        construction: Some(false),
+        native_ref: Some("inventor:pmdc:entity#shared-pt".into()),
+        endpoint_refs: Vec::new(),
+    };
+    ir.entities = vec![
+        line("line-a", 0.0, 5.0),
+        pt("pt-a", 0.0),
+        line("line-b", 10.0, 15.0),
+        pt("pt-b", 10.0),
+    ];
+    let block_id = mint::<SketchId>("inventor:design:sketch#block");
+    let block_owner = mint::<FeatureId>("inventor:design:feature#block");
+    let block_line = entity_id("block-line");
+    let block_pt = entity_id("block-pt");
+    let inst_a = entity_id("inst-a");
+    let inst_b = entity_id("inst-b");
+    project_reads(&mut ir, Vec::new(), |reads| {
+        reads.blocks.push(crate::sketch::read::ReadBlock {
+            id: block_id.clone(),
+            owner: block_owner,
+            name: Some("B".into()),
+            folder: None,
+            entities: vec![],
+            constraints: vec![],
+            native_ref: "inventor:pmdc:block#b".into(),
+        });
+        for (inst, line_id, pt_id) in [(inst_a, "line-a", "pt-a"), (inst_b, "line-b", "pt-b")] {
+            reads
+                .block_instances
+                .push(crate::sketch::read::ReadBlockInstance {
+                    id: inst,
+                    sketch: sketch_id(),
+                    block: block_id.clone(),
+                    placement: cadmpeg_ir::math::Transform2::identity(),
+                    placed: vec![
+                        (entity_id(line_id), block_line.clone()),
+                        (entity_id(pt_id), block_pt.clone()),
+                    ],
+                    native_ref: format!("inventor:pmdc:instance#{line_id}"),
+                });
+        }
+    });
+    for (pt_name, line_name) in [("pt-a", "line-a"), ("pt-b", "line-b")] {
+        let entity = ir
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id == entity_id(pt_name))
+            .expect(pt_name);
+        assert_eq!(
+            entity.roles,
+            vec![EntityRole {
+                of: entity_id(line_name),
+                role: DefiningRole::Start,
+            }],
+            "{pt_name} should keep Start role"
+        );
+    }
+}
