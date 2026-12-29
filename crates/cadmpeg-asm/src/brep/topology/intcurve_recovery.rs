@@ -1709,31 +1709,46 @@ mod tests {
         use cadmpeg_ir::scalar::FinitePoint2;
         use cadmpeg_ir::topology::Sense;
 
-        let plane = floor(0.0);
+        let cyl_solved = SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        );
+        let cyl = SurfaceGeometry::Solved(cyl_solved.clone());
         let pcurve = PcurveNurbs::new(
             1,
             vec![0.0, 0.0, 0.5, 1.0, 1.0],
             PcurveNurbsPoles::Polynomial {
                 points: vec![
                     FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
-                    FinitePoint2::new(Point2::new(5.0, 50.0)).unwrap(),
-                    FinitePoint2::new(Point2::new(10.0, 0.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.5, 50.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
                 ],
             },
             false,
         )
         .expect("a polyline pcurve with a sharp corner");
-        let uses = [EdgeUseContext {
-            start: Some(Point3::new(0.0, 0.0, 0.0)),
-            end: Some(Point3::new(10.0, 0.0, 0.0)),
-            raw_range: Some([0.0, 1.0]),
-            sense: Sense::Forward,
-            tolerance: 1.0e-3,
-            adjacent_surfaces: vec![1],
-            coedge_pcurves: vec![(1, pcurve)],
-        }];
         let recovered = with_context(|ctx| {
-            recover_cacheless_intcurve(ctx, false, None, |id| (id == 1).then_some(&plane), &uses)
+            let start = cadmpeg_ir::eval::decode::surface_point(ctx, &cyl_solved, 0.0, 0.0)
+                .unwrap()
+                .get();
+            let end = cadmpeg_ir::eval::decode::surface_point(ctx, &cyl_solved, 1.0, 0.0)
+                .unwrap()
+                .get();
+            let uses = [EdgeUseContext {
+                start: Some(start),
+                end: Some(end),
+                raw_range: Some([0.0, 1.0]),
+                sense: Sense::Forward,
+                tolerance: 1.0e-3,
+                adjacent_surfaces: vec![1],
+                coedge_pcurves: vec![(1, pcurve)],
+            }];
+            recover_cacheless_intcurve(ctx, false, None, |id| (id == 1).then_some(&cyl), &uses)
                 .unwrap()
         });
         assert!(
