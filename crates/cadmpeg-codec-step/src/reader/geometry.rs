@@ -3,6 +3,7 @@
 
 use crate::ids::{key_word, kind};
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{
@@ -862,7 +863,9 @@ pub(super) fn decode(
                         &directions,
                     ) {
                         Some(reference) => {
-                            if let Some(reference) = orthogonal_reference(axis, reference) {
+                            if let Some(reference) =
+                                axis.perpendicular_direction(*reference.as_raw())
+                            {
                                 reference
                             } else {
                                 inferred_reference = true;
@@ -4372,19 +4375,8 @@ fn select_trim_parameter(
     Ok(other)
 }
 
-fn orthogonal_reference(axis: UnitVector3, reference: UnitVector3) -> Option<UnitVector3> {
-    let axis = axis.as_raw();
-    let reference = reference.as_raw();
-    let projection = axis.dot(*reference);
-    normalize(Vector3::new(
-        reference.x - projection * axis.x,
-        reference.y - projection * axis.y,
-        reference.z - projection * axis.z,
-    ))
-}
-
 fn first_projected_axis(axis: UnitVector3) -> Option<UnitVector3> {
-    project_axis(default_reference_axis(axis), axis)
+    axis.perpendicular_direction(*default_reference_axis(axis).as_raw())
 }
 
 fn curve_parameter_at_point(
@@ -5918,24 +5910,6 @@ pub(super) fn normalize(vector: Vector3) -> Option<UnitVector3> {
     UnitVector3::normalized_by_reciprocal(scaled)
 }
 
-fn project_axis(vector: UnitVector3, normal: UnitVector3) -> Option<UnitVector3> {
-    let vector = *vector.recharted_by_reciprocal().as_raw();
-    let normal = *normal.recharted_by_reciprocal().as_raw();
-    normalize(vector - normal.scale(vector.dot(normal)))
-}
-
-fn second_project_axis(
-    z_axis: UnitVector3,
-    x_axis: UnitVector3,
-    vector: UnitVector3,
-) -> Option<UnitVector3> {
-    let vector = *vector.recharted_by_reciprocal().as_raw();
-    let z_axis = *z_axis.recharted_by_reciprocal().as_raw();
-    let x_axis = *x_axis.recharted_by_reciprocal().as_raw();
-    let projected = (vector - z_axis.scale(vector.dot(z_axis))) - x_axis.scale(vector.dot(x_axis));
-    normalize(projected)
-}
-
 fn base_axis_3d(
     axis1: Option<UnitVector3>,
     axis2: Option<UnitVector3>,
@@ -5945,8 +5919,14 @@ fn base_axis_3d(
         .unwrap_or(UnitVector3::Z_AXIS)
         .recharted_by_reciprocal();
     let default_x = default_reference_axis(z_axis);
-    let x_axis = project_axis(axis1.unwrap_or(default_x), z_axis)?;
-    let y_axis = second_project_axis(z_axis, x_axis, axis2.unwrap_or(UnitVector3::Y_AXIS))?;
+    let x_axis = z_axis.perpendicular_direction(*axis1.unwrap_or(default_x).as_raw())?;
+    let across = OrthonormalFrame3::from_units(z_axis, x_axis)?.binormal();
+    let stated = axis2.unwrap_or(UnitVector3::Y_AXIS);
+    let y_axis = match stated.as_raw().dot(*across.as_raw()).partial_cmp(&0.0)? {
+        Ordering::Greater => across,
+        Ordering::Less => across.negated(),
+        Ordering::Equal => return None,
+    };
     Some([x_axis, y_axis, z_axis])
 }
 

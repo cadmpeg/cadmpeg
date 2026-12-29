@@ -347,6 +347,18 @@
           },
           "message": "No B-rep geometry was transferred: no gate-passing analytic carrier was found in the embedded Parasolid streams (they may hold only B-spline/procedural geometry this codec does not yet type). The streams are preserved verbatim as unknown passthrough records.",
           "severity": "blocking"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "container.offset-store-control-untyped",
+              "kind": "record_not_typed",
+              "namespace": "nx"
+            }
+          },
+          "message": "1 offset-store control class reference(s) rest on a class list that is not proved complete.",
+          "severity": "warning"
         }
       ],
       "notes": [

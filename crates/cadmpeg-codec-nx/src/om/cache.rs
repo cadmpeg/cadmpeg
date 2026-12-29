@@ -93,10 +93,15 @@ enum CachedStore {
 struct CachedRegistry {
     types: Vec<CachedDefinition>,
     fields: Vec<CachedDefinition>,
+    type_registry_complete: bool,
 }
 
 impl CachedRegistry {
-    fn of(types: &[TypeDefinition<'_>], fields: &[FieldDefinition<'_>]) -> Self {
+    fn of(
+        types: &[TypeDefinition<'_>],
+        fields: &[FieldDefinition<'_>],
+        type_registry_complete: bool,
+    ) -> Self {
         Self {
             types: types
                 .iter()
@@ -106,10 +111,11 @@ impl CachedRegistry {
                 .iter()
                 .map(|def| CachedDefinition::new(def.offset, def.name, def.registry_tail))
                 .collect(),
+            type_registry_complete,
         }
     }
 
-    fn materialize(&self) -> (Arc<[TypeDefinition<'_>]>, Arc<[FieldDefinition<'_>]>) {
+    fn materialize(&self) -> (Arc<[TypeDefinition<'_>]>, Arc<[FieldDefinition<'_>]>, bool) {
         let types = self
             .types
             .iter()
@@ -120,7 +126,7 @@ impl CachedRegistry {
             .iter()
             .map(CachedDefinition::field_definition)
             .collect();
-        (types, fields)
+        (types, fields, self.type_registry_complete)
     }
 }
 
@@ -171,7 +177,11 @@ impl IndexedSectionLayout {
             base: section.base,
             entity_index_offset: section.entity_index_offset,
             object_id_table_offset: section.object_id_table_offset,
-            registry: CachedRegistry::of(&section.types, &section.fields),
+            registry: CachedRegistry::of(
+                &section.types,
+                &section.fields,
+                section.type_registry_complete,
+            ),
             store,
         })
     }
@@ -213,13 +223,14 @@ impl IndexedSectionLayout {
                 }
             }
         };
-        let (types, fields) = self.registry.materialize();
+        let (types, fields, type_registry_complete) = self.registry.materialize();
         IndexedSection {
             base: self.base,
             entity_index_offset: self.entity_index_offset,
             object_id_table_offset: self.object_id_table_offset,
             types,
             fields,
+            type_registry_complete,
             store,
         }
     }
@@ -250,7 +261,11 @@ impl SectionLayout {
         }
         Some(Self {
             frame,
-            registry: CachedRegistry::of(&section.types, &section.fields),
+            registry: CachedRegistry::of(
+                &section.types,
+                &section.fields,
+                section.type_registry_complete,
+            ),
             record_area,
             operation_headers: Arc::clone(&section.operation_headers),
             operation_labels,
@@ -258,7 +273,7 @@ impl SectionLayout {
     }
 
     pub(crate) fn materialize(&self) -> Section<'_> {
-        let (types, fields) = self.registry.materialize();
+        let (types, fields, type_registry_complete) = self.registry.materialize();
         let mut cached_operation_labels = Vec::new();
         for label in &self.operation_labels {
             cached_operation_labels.push(label.materialize());
@@ -268,6 +283,7 @@ impl SectionLayout {
             byte_len: self.frame.len(),
             types,
             fields,
+            type_registry_complete,
             record_area: self.record_area.as_ref().map(|range| RecordArea {
                 offset: range.offset(),
                 bytes: range.bytes(),

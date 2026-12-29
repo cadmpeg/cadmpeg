@@ -21,7 +21,6 @@ use crate::geometry::{pcurve::PcurveGeometry, SolvedSurfaceGeometry, SurfaceGeom
 use crate::math::Point3;
 use crate::scalar::FiniteReal;
 use crate::scalar::{FinitePoint3, FiniteVector3};
-use crate::topology::Sense;
 
 use crate::geometry::legacy_cache::FitTolerance;
 use crate::units::{
@@ -686,10 +685,7 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
         let Some(ends) = &edge.ends else {
             return Ok(None);
         };
-        let vertices = match coedge.sense {
-            Sense::Forward => [ends.start.as_str(), ends.end.as_str()],
-            Sense::Reversed => [ends.end.as_str(), ends.start.as_str()],
-        };
+        let vertices = (coedge.sense).along([ends.start.as_str(), ends.end.as_str()]);
         let measured = self.measure(
             ctx,
             edge,
