@@ -580,6 +580,16 @@ mod tests {
         }
     }
 
+    fn link(object: &str, subelements: &[&str]) -> crate::native::LinkTarget {
+        crate::native::LinkTarget::try_from(crate::native::LinkTargetWire {
+            document: None,
+            document_attribute: None,
+            object: Some(object.to_owned()),
+            subelements: subelements.iter().map(|s| (*s).to_owned()).collect(),
+        })
+        .unwrap()
+    }
+
     fn prop(
         owner: &str,
         name: &str,
@@ -787,20 +797,8 @@ Ed\n\
                 "e1.brp".to_owned(),
                 line_brep([-cx, -cy, 0.0], [d1[0], -d1[1], 0.0], 10.0),
             );
-            let link = cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
-                "document": null,
-                "document_attribute": null,
-                "object": "obj:View",
-                "subelements": ["Edge1", "Edge0"]
-            }))
-            .unwrap();
-            let src = cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
-                "document": null,
-                "document_attribute": null,
-                "object": "obj:Box",
-                "subelements": []
-            }))
-            .unwrap();
+            let target = link("obj:View", &["Edge1", "Edge0"]);
+            let src = link("obj:Box", &[]);
             vec![
                 prop(
                     "obj:View",
@@ -839,7 +837,7 @@ Ed\n\
                     "References2D",
                     "App::PropertyLinkSubList",
                     vec![],
-                    vec![Some(link)],
+                    vec![Some(target)],
                     vec![],
                 ),
                 prop(
@@ -856,20 +854,8 @@ Ed\n\
                 "e0.brp".to_owned(),
                 line_brep([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 10.0),
             );
-            let link = cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
-                "document": null,
-                "document_attribute": null,
-                "object": "obj:View",
-                "subelements": ["Edge0"]
-            }))
-            .unwrap();
-            let src = cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
-                "document": null,
-                "document_attribute": null,
-                "object": "obj:Box",
-                "subelements": []
-            }))
-            .unwrap();
+            let target = link("obj:View", &["Edge0"]);
+            let src = link("obj:Box", &[]);
             vec![
                 prop(
                     "obj:View",
@@ -908,7 +894,7 @@ Ed\n\
                     "References2D",
                     "App::PropertyLinkSubList",
                     vec![],
-                    vec![Some(link)],
+                    vec![Some(target)],
                     vec![],
                 ),
                 prop(
