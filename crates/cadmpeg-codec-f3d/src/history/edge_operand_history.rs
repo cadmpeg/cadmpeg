@@ -2311,9 +2311,7 @@ mod tests {
 
     #[test]
     fn side_one_disjoint_names_reports_dedicated_reading_and_note() {
-        use cadmpeg_f3d_native::history_records::{
-            AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTransition,
-        };
+        use cadmpeg_f3d_native::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
         use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
         use cadmpeg_f3d_native::records::topology::edge_recipe::{
             DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
@@ -2378,21 +2376,15 @@ mod tests {
         previous.node_index = 1;
         let mut state = delta_state("state#2".into(), "history", 2);
         state.node_index = 0;
-        state.previous_ref = Some(previous.node_index);
-        state.transition = Some(AsmHistoricalTransition {
-            geometry_unchanged: false,
-            previous_state_id: Some(1),
-            records: cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta::default(),
-            topology: cadmpeg_f3d_native::history_records::AsmHistoricalTopologyDelta::default(),
-            record_revisions: Vec::new(),
-            rows: cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default(),
-        });
-        let history = AsmHistory::new(
+        let history = crate::test_support::history::history(
             "history".into(),
             0,
             None,
             false,
-            vec![state.clone(), previous.clone()],
+            vec![
+                (state, Some(topology.clone()), Vec::new()),
+                (previous, Some(topology.clone()), Vec::new()),
+            ],
         );
         let mut operand = edge_operand("f3d:Design/BulkStream.dat", 20);
         operand.candidate_faces = vec![
