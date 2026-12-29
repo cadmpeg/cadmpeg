@@ -374,6 +374,7 @@ fn own_reports(cadir: &str) -> [(Value, &'static [&'static str]); 3] {
                     angle: None,
                     reject_empty: false,
                     history: &defaults(),
+                    verbose: false,
                 };
                 crate::measure::measure(&inputs, &command).unwrap();
             }),

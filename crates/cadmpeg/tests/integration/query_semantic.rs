@@ -1842,10 +1842,17 @@ fn query_history_honors_service_state_chain_depth_limit() {
         rollback: Some(Rollback::End),
         placement: None,
     });
-    document
-        .design
-        .features
-        .push(bare_feature(feature.clone(), "Base"));
+    document.design.features.push(bare_feature(
+        feature.clone(),
+        "Base",
+        FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("test:base"),
+            marker: None,
+            geometry: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        },
+    ));
     document.design.scopes.push(DesignScope {
         definition: scope.clone(),
         roots: vec![container],
@@ -1877,7 +1884,11 @@ fn query_history_honors_service_state_chain_depth_limit() {
     document.finalize();
 
     let dir = tempfile::tempdir().unwrap();
-    let file = write(dir.path(), "deep-chain.cadir.json", &document);
+    let file = write(
+        dir.path(),
+        "deep-chain.cadir.json",
+        &document.to_canonical_json().unwrap(),
+    );
     let output = cadmpeg()
         .args(["query", "history", "--limits", "service"])
         .arg(&file)

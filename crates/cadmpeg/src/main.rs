@@ -720,7 +720,7 @@ enum Command {
 }
 
 impl Command {
-    /// Whether the terminal lists every entry, and the input that `-` spools.
+    /// The input that `-` spools.
     fn file_handle(&mut self) -> Option<&mut inspect::FileArg> {
         match self {
             Self::Convert { file, .. }
@@ -728,14 +728,14 @@ impl Command {
             | Self::Dump { file, .. }
             | Self::Check { file, .. }
             | Self::Measure { file, .. } => Some(file),
-            Self::Inspect(args) => (false, args.file_mut()),
+            Self::Inspect(args) => args.file_mut(),
             #[cfg(feature = "sldprt")]
-            Self::Scrub(_) => (false, None),
+            Self::Scrub(_) => None,
             Self::Formats { .. }
             | Self::Dialects { .. }
             | Self::Query { .. }
             | Self::Repro(_)
-            | Self::Diff { .. } => (false, None),
+            | Self::Diff { .. } => None,
         }
     }
 }

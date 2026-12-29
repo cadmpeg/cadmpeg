@@ -126,13 +126,21 @@ pub(crate) fn project<'a>(
             configured,
         });
     }
-    let unique_features =
-        cadmpeg_core::decode::unique_keys(features.iter().filter_map(ProjectedFeature::name));
-    for feature in &mut features {
-        feature.key = feature
-            .name()
-            .filter(|name| unique_features.contains(name))
-            .map(str::to_owned);
+    let unique_features: Vec<Option<String>> = {
+        let unique =
+            cadmpeg_core::decode::unique_keys(features.iter().filter_map(ProjectedFeature::name));
+        features
+            .iter()
+            .map(|feature| {
+                feature
+                    .name()
+                    .filter(|name| unique.contains(name))
+                    .map(str::to_owned)
+            })
+            .collect()
+    };
+    for (feature, key) in features.iter_mut().zip(unique_features) {
+        feature.key = key;
     }
     Ok(ScopeProjection {
         label: definition_name(ir, scope),

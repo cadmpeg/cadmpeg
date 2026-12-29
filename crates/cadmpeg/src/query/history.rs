@@ -19,7 +19,6 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::queries::history::query::DesignDependencies;
-use cadmpeg_ir::queries::state_view::StateResolutionError;
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
@@ -112,14 +111,7 @@ fn table(
             }
             let body_count = match bodies.at(at, limits) {
                 Ok(set) => Some(set.len()),
-                Err(error @ StateResolutionError::ChainDepthExceeded { .. }) => {
-                    return Err(error.into());
-                }
-                Err(StateResolutionError::Codec(
-                    error @ cadmpeg_core::CodecError::ResourceLimit(_),
-                )) => {
-                    return Err(error.into());
-                }
+                Err(error) if error.resource_limit().is_some() => return Err(error.into()),
                 Err(_) => None,
             };
             let stored = StoredCounts {

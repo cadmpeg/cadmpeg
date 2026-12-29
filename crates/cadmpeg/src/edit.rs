@@ -213,7 +213,7 @@ fn edit_parameters(
     }
     let before = parameter_caches(original, false, true).map_err(|error| rejected(&error))?;
     let index = DesignIndex::new(original);
-    let mut document = set_parameters(original, edits.iter())?;
+    let document = set_parameters(original, edits.iter())?;
     let trial = parameter_caches(&document, false, false).map_err(|error| rejected(&error))?;
     let changed: BTreeSet<&ParameterId> = edits
         .iter()
@@ -232,25 +232,27 @@ fn edit_parameters(
     } else {
         (Some(document), Some(trial))
     };
-    let edited = document.as_ref().map(DesignIndex::new);
     let after_ref = after.as_ref().unwrap_or(&before);
-    let after_index = edited.as_ref().unwrap_or(&index);
     let mut applied = Vec::with_capacity(edits.len());
     let mut summary = Vec::with_capacity(edits.len());
-    for edit in edits {
-        let did_change = changed.contains(&edit.id);
-        applied.push(applied_parameter(
-            &index, edit, &before, after_ref, did_change,
-        ));
-        let old = parameter_value_text(&index, &edit.id, before.get(&edit.id));
-        if did_change {
-            let new = parameter_value_text(after_index, &edit.id, after_ref.get(&edit.id));
-            summary.push(format!("edit: {} {old} -> {new}", edit.name));
-        } else {
-            summary.push(format!(
-                "edit: {} is already {old}; nothing changed",
-                edit.name
+    {
+        let edited = document.as_ref().map(DesignIndex::new);
+        let after_index = edited.as_ref().unwrap_or(&index);
+        for edit in edits {
+            let did_change = changed.contains(&edit.id);
+            applied.push(applied_parameter(
+                &index, edit, &before, after_ref, did_change,
             ));
+            let old = parameter_value_text(&index, &edit.id, before.get(&edit.id));
+            if did_change {
+                let new = parameter_value_text(after_index, &edit.id, after_ref.get(&edit.id));
+                summary.push(format!("edit: {} {old} -> {new}", edit.name));
+            } else {
+                summary.push(format!(
+                    "edit: {} is already {old}; nothing changed",
+                    edit.name
+                ));
+            }
         }
     }
     let Some(document) = document else {
@@ -261,16 +263,19 @@ fn edit_parameters(
         .map(|id| DependencyNode::Parameter((*id).clone()))
         .collect::<Vec<_>>();
     let edited_ids: BTreeSet<&ParameterId> = edits.iter().map(|edit| &edit.id).collect();
-    let impact = Impact::of(
-        &index,
-        edited.as_ref().unwrap_or(&index),
-        &before,
-        after_ref,
-        &edited_ids,
-        seeds,
-        None,
-    )?;
-    let (report, summary, affected) = impact.report(applied, summary);
+    let (report, summary, affected) = {
+        let edited = DesignIndex::new(&document);
+        Impact::of(
+            &index,
+            &edited,
+            &before,
+            after_ref,
+            &edited_ids,
+            seeds,
+            None,
+        )?
+        .report(applied, summary)
+    };
     Ok((Some(document), outcome(&report, summary, affected)?))
 }
 

@@ -429,7 +429,8 @@ fn persist_temp(temporary: tempfile::NamedTempFile, output: &Path) -> Result<()>
     temporary
         .persist(output)
         .map_err(|error| error.error)
-        .with_context(|| format!("persisting temporary output to {}", output.display()))
+        .with_context(|| format!("persisting temporary output to {}", output.display()))?;
+    Ok(())
 }
 
 fn write_atomic(output: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
