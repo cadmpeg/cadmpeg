@@ -4,9 +4,9 @@
 use super::super::ResolvedProfileSelection;
 use super::{
     changed_planes_with_gaps, covered_regions, face_cap, oriented_loops, outlines_agree,
-    parallel_plane, regions_where, sample_regions, sides_of_middle, Agreement, Cap, CapPlane,
-    HistoricalTopologyIndex, MaterialChange, NetOutline, ParallelPlane, PlaneFrame, PlaneSides,
-    Step, PARALLEL_CAP, SIDE_OFFSET,
+    parallel_plane, parallel_vectors, regions_where, sample_regions, sides_of_middle, Agreement,
+    Cap, CapPlane, HistoricalTopologyIndex, MaterialChange, NetOutline, ParallelPlane, PlaneFrame,
+    PlaneSides, Step, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::profile_notes::ProfileNotes;
@@ -596,7 +596,7 @@ fn lateral_carrier_agrees(
     };
     if let Some(cylinder) = cylinder {
         let center = frame.project(cylinder.origin);
-        return (cylinder.axis.dot(frame.normal).abs() - 1.0).abs() <= PARALLEL_CAP
+        return parallel_vectors(cylinder.axis, frame.normal)
             && outline.iter().any(|piece| {
                 matches!(piece, PlanarSegment::Arc { center: other, radius, .. }
                 if same_circle((center, cylinder.radius), (*other, radius.get()), tolerance))

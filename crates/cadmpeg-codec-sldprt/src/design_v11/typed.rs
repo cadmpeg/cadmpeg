@@ -52,6 +52,8 @@ pub(super) struct Typed<'a> {
     pub(super) unread: Vec<(FeatureId, &'static str)>,
     pub(super) configured_unread: Vec<(FeatureId, &'static str)>,
     pub(super) extrude_profiles_differ: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
+    /// The features that take contours that the decoder matches to no region of their sketch.
+    pub(super) unmatched_contours: Vec<(FeatureId, Option<String>)>,
     pub(super) configured: Vec<Stated>,
     pub(super) active: Vec<Feature>,
     pub(super) named: Vec<(FeatureId, FeatureId)>,
@@ -65,30 +67,59 @@ impl Typed<'_> {
     pub(super) fn operation_notes(&self) -> Vec<LossNote> {
         let mut notes = self.operations.clone();
         notes.extend(extrude_profiles_differ(&self.extrude_profiles_differ, &[]));
+        notes.extend(unmatched_contours(&self.unmatched_contours));
         notes
     }
+}
+
+/// Whether the feature `id` of `features` does not take named regions of its sketch.
+fn takes_whole_sketch(id: &FeatureId, features: &[Feature]) -> bool {
+    let mut features = features.iter();
+    features
+        .find(|feature| &feature.id == id)
+        .is_none_or(|feature| match &feature.definition.operation {
+            FeatureOperation::Extrude(extrude) => matches!(
+                &extrude.profile.picks,
+                Picks::Named(picks)
+                    if matches!(picks.as_slice(), [only] if matches!(only.target, PickTarget::Sketch(_)))
+            ),
+            _ => true,
+        })
+}
+
+/// One note naming the features of `unmatched`, which take what a feature without contours takes.
+pub(super) fn unmatched_contours(unmatched: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
+    counted_note(
+        SldprtLossCode::DesignProfileContourUnmatched,
+        unmatched,
+        format_args!(
+            "features take contours of their sketch that name curves which the sketch does not \
+             hold, that close no region of it, or that a sheet or a thin feature takes, and pick \
+             what a feature without contours picks"
+        ),
+        |(feature, name)| named(feature, name.as_deref()),
+    )
+}
+
+fn passed_over_contours(passed_over: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
+    counted_note(
+        SldprtLossCode::DesignProfileContourPassedOver,
+        passed_over,
+        format_args!(
+            "features take several contours of their sketch, of which some name curves that the \
+             sketch does not hold; the others are assumed to be all that they take"
+        ),
+        |(feature, name)| named(feature, name.as_deref()),
+    )
 }
 
 pub(super) fn extrude_profiles_differ(
     differs: &[(FeatureId, Option<String>, Vec<Difference>)],
     features: &[Feature],
 ) -> Option<LossNote> {
-    let whole_sketch = |id: &FeatureId| {
-        features
-            .iter()
-            .find(|feature| &feature.id == id)
-            .is_none_or(|feature| match &feature.definition.operation {
-                FeatureOperation::Extrude(extrude) => matches!(
-                    &extrude.profile.picks,
-                    Picks::Named(picks)
-                        if matches!(picks.as_slice(), [only] if matches!(only.target, PickTarget::Sketch(_)))
-                ),
-                _ => true,
-            })
-    };
     let differs = differs
         .iter()
-        .filter(|(feature, _, _)| whole_sketch(feature))
+        .filter(|(feature, _, _)| takes_whole_sketch(feature, features))
         .cloned()
         .collect::<Vec<_>>();
     profile_differs(
@@ -365,6 +396,7 @@ pub(super) fn project<'a>(
     let state_construction = sketches.outside_profile.clone();
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let mut notes = operations.notes_with_configured(&configured_unread);
+    notes.extend(passed_over_contours(&operations.passed_over_contours()));
     notes.extend(sketch_records_unread(
         &operations.picked_sketches(),
         &sketches,
@@ -451,6 +483,7 @@ pub(super) fn project<'a>(
         unread: operations.unread_operands(),
         configured_unread,
         extrude_profiles_differ: operations.extrude_profiles_differ(),
+        unmatched_contours: operations.unmatched_contours(),
         configured,
         active,
         named,

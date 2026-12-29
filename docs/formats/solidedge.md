@@ -564,7 +564,7 @@ Other part references occur at 98, 111, 261, 289, 349 and 377, or at
 104, 120, 288, 320, 340 and 368. These references do not select a carrier. A slot
 must name a part with a mirror or pattern function:
 `JMMirrorCopyFunction`, `JMUserDefinedPatternFunction`, `JMFastPatternFunction`,
-`JMSmartPatternFunction`, `JMFastMirrorFunction` or
+`JMBodyPatternFunction`, `JMSmartPatternFunction`, `JMFastMirrorFunction` or
 `JMGroupDummyFastPatternFunction`. The decoder assumes the unique matching
 carrier under `feature.chain-assumed`. Conflicting carriers leave the chain
 unread. References to groups in predecessor slots resolve through their carriers.
