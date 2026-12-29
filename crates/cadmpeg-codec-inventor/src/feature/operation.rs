@@ -334,7 +334,7 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
     },
     Thicken {
-        controls: Option<(u16, u16)>,
+        controls: Option<(Option<u16>, u16)>,
         faces: FaceRead,
         thickness: PositiveLength,
     },

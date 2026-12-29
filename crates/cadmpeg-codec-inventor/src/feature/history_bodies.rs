@@ -136,23 +136,13 @@ struct Extent {
     name_bytes: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
+#[wire(repr = usize, start = 0, method = slot)]
 pub(crate) enum Open {
     Reference,
     Kind,
     Edge,
     Rule,
-}
-
-impl Open {
-    const fn slot(self) -> usize {
-        match self {
-            Self::Reference => 0,
-            Self::Kind => 1,
-            Self::Edge => 2,
-            Self::Rule => 3,
-        }
-    }
 }
 
 fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {

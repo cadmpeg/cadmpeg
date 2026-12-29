@@ -27,7 +27,7 @@ const EPS_OBLIQUE_SECOND_DIRECTION: f64 = 1.0e-6;
 pub(crate) struct PlateOperands {
     pub(crate) thickness: PositiveLength,
     pub(crate) side: PlateSide,
-    pub(crate) inside_radius: PositiveLength,
+    pub(crate) inside_radius: NonNegativeLength,
     pub(crate) relief: BendRelief,
     pub(crate) transition: NonNegativeLength,
 }
@@ -335,7 +335,7 @@ pub(crate) fn plate<'a>(
             .filter(|side| *side == PlateSide::Forward)
             .refuse(PlateRefusal::Side)?,
         inside_radius: length(attachment.radius)
-            .and_then(|v| PositiveLength::try_from(v).ok())
+            .and_then(|v| NonNegativeLength::try_from(v).ok())
             .refuse(PlateRefusal::Length)?,
         relief,
         transition,

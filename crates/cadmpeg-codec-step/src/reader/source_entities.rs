@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The model entities that the reader made from one record.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 
+use super::source_numeric_id;
 use super::topology::TopologyData;
 use crate::ids::{self, kind};
 
@@ -53,6 +55,113 @@ pub(super) fn topology_entities(
             SourceEntity::Vertex,
         ))
 }
+
+#[derive(Default)]
+pub(super) struct Carriers {
+    points: BTreeMap<u64, Vec<PointId>>,
+    pub(super) curves: BTreeMap<u64, Vec<CurveId>>,
+    surfaces: BTreeMap<u64, Vec<SurfaceId>>,
+    meshes: BTreeSet<TessellationId>,
+}
+
+impl Carriers {
+    pub(super) fn of(ir: &CadIr) -> Self {
+        let mut carriers = Self::default();
+        for point in &ir.geometry.points {
+            if let Some(source) = source_numeric_id(point.id.as_str(), "point") {
+                carriers
+                    .points
+                    .entry(source)
+                    .or_default()
+                    .push(point.id.clone());
+            }
+        }
+        for curve in &ir.geometry.curves {
+            if let Some(source) = source_numeric_id(curve.id.as_str(), "curve") {
+                carriers
+                    .curves
+                    .entry(source)
+                    .or_default()
+                    .push(curve.id.clone());
+            }
+        }
+        for surface in &ir.geometry.surfaces {
+            if let Some(source) = source_numeric_id(surface.id.as_str(), "surface") {
+                carriers
+                    .surfaces
+                    .entry(source)
+                    .or_default()
+                    .push(surface.id.clone());
+            }
+        }
+        carriers.meshes = ir
+            .model
+            .tessellations
+            .iter()
+            .map(|mesh| mesh.id.clone())
+            .collect();
+        carriers
+    }
+
+    pub(super) fn of_record(&self, id: u64) -> impl Iterator<Item = SourceEntity> + '_ {
+        let mesh = TessellationId::from(ids::tessellation(kind!("mesh"), id));
+        source_entities(&self.points, id, SourceEntity::Point)
+            .chain(source_entities(&self.curves, id, SourceEntity::Curve))
+            .chain(source_entities(&self.surfaces, id, SourceEntity::Surface))
+            .chain(
+                self.meshes
+                    .contains(&mesh)
+                    .then_some(SourceEntity::Mesh(mesh)),
+            )
+    }
+}
+
+pub(super) fn all_entities<'a>(
+    id: u64,
+    topology: &'a TopologyData,
+    carriers: &'a Carriers,
+) -> impl Iterator<Item = SourceEntity> + 'a {
+    topology_entities(id, topology).chain(carriers.of_record(id))
+}
+
+macro_rules! impl_from_source_entity {
+    (named $target:ty) => {
+        impl From<$crate::reader::source_entities::SourceEntity> for $target {
+            fn from(entity: $crate::reader::source_entities::SourceEntity) -> Self {
+                use $crate::reader::source_entities::SourceEntity;
+                match entity {
+                    SourceEntity::Body(body) => Self::Body { body },
+                    SourceEntity::Face(face) => Self::Face { face },
+                    SourceEntity::Edge(edge) => Self::Edge { edge },
+                    SourceEntity::Vertex(vertex) => Self::Vertex { vertex },
+                    SourceEntity::Point(point) => Self::Point { point },
+                    SourceEntity::Curve(curve) => Self::Curve { curve },
+                    SourceEntity::Surface(surface) => Self::Surface { surface },
+                    SourceEntity::Mesh(tessellation) => Self::Tessellation { tessellation },
+                }
+            }
+        }
+    };
+    (tuple $target:ty) => {
+        impl From<$crate::reader::source_entities::SourceEntity> for $target {
+            fn from(entity: $crate::reader::source_entities::SourceEntity) -> Self {
+                use $crate::reader::source_entities::SourceEntity;
+                match entity {
+                    SourceEntity::Body(body) => Self::Body(body),
+                    SourceEntity::Face(face) => Self::Face(face),
+                    SourceEntity::Edge(edge) => Self::Edge(edge),
+                    SourceEntity::Vertex(vertex) => Self::Vertex(vertex),
+                    SourceEntity::Point(point) => Self::Point(point),
+                    SourceEntity::Curve(curve) => Self::Curve(curve),
+                    SourceEntity::Surface(surface) => Self::Surface(surface),
+                    SourceEntity::Mesh(mesh) => Self::Tessellation(mesh),
+                }
+            }
+        }
+    };
+}
+
+pub(super) use impl_from_source_entity;
 
 pub(super) fn first_entities(
     id: u64,

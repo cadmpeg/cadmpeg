@@ -272,42 +272,7 @@ writable!(
 fn export_solidcraft_step(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Result<Vec<u8>, cadmpeg_core::CodecError> {
-    use cadmpeg_core::CodecError;
-    use cadmpeg_ir::codec::write::EncodeInput;
-    use cadmpeg_ir::report::{
-        loss::{LossCategory, LossTaxonomy},
-        Severity,
-    };
-    let plan = cadmpeg_codec_step::StepCodec::default()
-        .plan(EncodeInput::new(ir, None))
-        .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
-    for loss in &plan.report().losses {
-        if loss.severity >= Severity::Error
-            || (loss.severity >= Severity::Warning
-                && (matches!(
-                    loss.code.category(),
-                    LossCategory::Geometry | LossCategory::Topology
-                ) || matches!(
-                    loss.code.taxonomy(),
-                    LossTaxonomy::GeometryNotTransferred
-                        | LossTaxonomy::TopologyNotTransferred
-                        | LossTaxonomy::MissingGeometryStream
-                        | LossTaxonomy::SourceTopologyInvalid
-                        | LossTaxonomy::NoExportableSolids
-                        | LossTaxonomy::HiddenBodyOmitted
-                        | LossTaxonomy::BodyTransformNotApplied
-                )))
-        {
-            return Err(CodecError::NotImplemented(format!(
-                "STEP export loss: {}",
-                loss.message
-            )));
-        }
-    }
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes)
-        .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
-    Ok(bytes)
+    cadmpeg_codec_solidcraft::export_step_with(&cadmpeg_codec_step::StepCodec::default(), ir)
 }
 
 #[cfg(feature = "solidcraft")]

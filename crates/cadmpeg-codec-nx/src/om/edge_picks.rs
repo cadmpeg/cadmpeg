@@ -106,7 +106,7 @@ fn record(bytes: &[u8], at: &mut usize, holder: usize) -> Option<usize> {
 }
 
 /// The one value that `read` gives for the start offsets of `bytes`.
-fn only<T>(bytes: &[u8], read: impl Fn(usize) -> Option<T>) -> Option<T> {
+pub(super) fn only<T>(bytes: &[u8], read: impl Fn(usize) -> Option<T>) -> Option<T> {
     super::unique_candidate((0..bytes.len()).filter_map(read))
 }
 
