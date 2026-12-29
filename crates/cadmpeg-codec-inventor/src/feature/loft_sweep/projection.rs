@@ -31,12 +31,16 @@ pub(in crate::feature) fn project<'a>(
     match family {
         FeatureFamily::Sweep => match super::sweep::project(ctx, source, label, index) {
             Ok(()) => {}
-            Err(Refusal::Native(reason)) => {
-                losses.push(refusal_note(source, reason));
+            Err(super::sweep::Refusal::Native(reason)) => {
+                let mut loss = reason.note();
+                if matches!(reason, super::sweep::NativeReason::ResultStateBounded(_)) {
+                    loss.message = format!("{} Feature {}.", loss.message, source.id());
+                }
+                losses.push(loss);
                 resolve_refused_selections(source, label, index, family);
                 return None;
             }
-            Err(Refusal::Codec(error)) => return Some(Err(error)),
+            Err(super::sweep::Refusal::Codec(error)) => return Some(Err(error)),
         },
         FeatureFamily::Loft => match loft(ctx, source, label, index, type_at, losses) {
             Ok(loss) => face_loop_loss = loss,
@@ -153,12 +157,6 @@ impl From<evidence::Unproved> for Refusal {
             }
             evidence::Unproved::Codec(error) => Self::Codec(error),
         }
-    }
-}
-
-impl From<NativeReason> for Refusal {
-    fn from(reason: NativeReason) -> Self {
-        Self::Native(reason)
     }
 }
 

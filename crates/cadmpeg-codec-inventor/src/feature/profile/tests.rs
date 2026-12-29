@@ -333,7 +333,7 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
         super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
     assert_eq!(incomplete, super::IncompleteWires::default());
     assert_eq!(wires, vec![profile_body((0.0, 0.0)).wires.remove(0)]);
-    brep.coedges.pop();
+    let popped = brep.coedges.pop().expect("coedge");
     let (wires, incomplete) =
         super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
     assert_eq!(incomplete.missing_coedges, 1);
@@ -342,17 +342,10 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
     assert_eq!(wires[0].key, 7);
     assert!(wires[0].edges.is_empty());
 
-    let mut missing_vertex = brep.clone();
-    missing_vertex.coedges.push(Coedge::new(
-        id(24).try_into().expect("synthetic identity"),
-        id(5).try_into().expect("synthetic identity"),
-        id(14).try_into().expect("synthetic identity"),
-        id(24).try_into().expect("synthetic identity"),
-        Sense::Forward,
-    ));
-    missing_vertex.vertices.pop();
+    brep.coedges.push(popped);
+    brep.vertices.pop();
     let (wires, incomplete) =
-        super::profile_wires(&ctx, &missing_vertex, None).expect("synthetic profile fixture");
+        super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
     assert_eq!(incomplete.missing_coedges, 0);
     assert_eq!(incomplete.missing_vertices, 1);
     assert_eq!(wires.len(), 1);

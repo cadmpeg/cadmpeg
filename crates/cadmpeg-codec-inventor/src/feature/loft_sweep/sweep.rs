@@ -13,6 +13,9 @@ use crate::feature::{
 use crate::label::PmDcFeatureLabel;
 use crate::pmdc::{type_id_string, PmDcReference};
 
+use crate::feature::history_views::StateLimit;
+use cadmpeg_core::CodecError;
+
 use super::{projection, SWEEP_MODE_TYPE, SWEEP_ORIENTATION_TYPE, SWEEP_SCALING_TYPE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +33,37 @@ pub(crate) enum NativeReason {
     Path,
     PathCorner,
     ResultTopology,
+    ResultStateFailed,
+    ResultStateBounded(StateLimit),
     ResultIdentity,
+}
+
+pub(super) enum Refusal {
+    Native(NativeReason),
+    Codec(CodecError),
+}
+
+impl From<NativeReason> for Refusal {
+    fn from(reason: NativeReason) -> Self {
+        Self::Native(reason)
+    }
+}
+
+impl From<projection::evidence::Unproved> for Refusal {
+    fn from(failure: projection::evidence::Unproved) -> Self {
+        match failure {
+            projection::evidence::Unproved::Result | projection::evidence::Unproved::NotJoined => {
+                Self::Native(NativeReason::ResultTopology)
+            }
+            projection::evidence::Unproved::StateFailed => {
+                Self::Native(NativeReason::ResultStateFailed)
+            }
+            projection::evidence::Unproved::Bounded(limit) => {
+                Self::Native(NativeReason::ResultStateBounded(limit))
+            }
+            projection::evidence::Unproved::Codec(error) => Self::Codec(error),
+        }
+    }
 }
 
 impl NativeReason {
@@ -62,6 +95,11 @@ impl NativeReason {
                 "generator-owned result faces do not match the section and path curve pairs"
                     .to_owned()
             }
+            Self::ResultStateFailed => "history state of the sweep does not decode".to_owned(),
+            Self::ResultStateBounded(StateLimit::Work) => {
+                "history state of the sweep passed the local work cap of state views".to_owned()
+            }
+            Self::ResultStateBounded(limit) => format!("history state of the sweep reached {limit}"),
             Self::ResultIdentity => "result body identity does not resolve".to_owned(),
         };
         crate::loss::InventorLossCode::FeatureSweepControlsUnresolved
@@ -239,8 +277,8 @@ fn prove(
         section,
     ) {
         Ok(()) => Ok(()),
-        Err(projection::Refusal::Native(reason)) => Err(reason),
-        Err(projection::Refusal::Codec(error)) => panic!("unexpected codec error: {error}"),
+        Err(Refusal::Native(reason)) => Err(reason),
+        Err(Refusal::Codec(error)) => panic!("unexpected codec error: {error}"),
     }
 }
 
@@ -255,7 +293,7 @@ fn prove_with_fallback(
     circle: Option<(f64, i64)>,
     path: &SelectedPath,
     section: Option<&SectionWire>,
-) -> Result<(), projection::Refusal> {
+) -> Result<(), Refusal> {
     if let Some((radius, name)) = circle {
         if op == BodyBoolean::Cut {
             return Err(NativeReason::ResultTopology.into());
@@ -318,7 +356,7 @@ pub(super) fn project(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Result<(), projection::Refusal> {
+) -> Result<(), Refusal> {
     let token = source.identity.segment_token.as_str();
     let links = operands(
         source,
