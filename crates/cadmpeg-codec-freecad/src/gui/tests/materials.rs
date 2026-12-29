@@ -84,3 +84,26 @@ fn an_image_of_a_line_or_point_material_is_a_loss() {
         }
     }
 }
+
+#[test]
+fn a_shape_material_without_shape_color_emits_appearance_and_image_loss() {
+    let gui = model_gui(
+        r#"<Property name="ShapeMaterial" type="App::PropertyMaterial"><PropertyMaterial ambientColor="1" diffuseColor="287454207" specularColor="2" emissiveColor="3" shininess="0.5" transparency="0.25" image="" imagePath="wood.png" uuid="1234"/></Property>"#,
+    );
+    let decoded = decode_gui(MODEL_DOCUMENT, gui.as_bytes()).unwrap();
+    let [appearance] = decoded.ir().model.appearances.as_slice() else {
+        panic!(
+            "expected one object appearance from ShapeMaterial alone, got {:?}",
+            decoded.ir().model.appearances
+        );
+    };
+    assert_eq!(appearance.asset_guid.as_deref(), Some("1234"));
+    assert_eq!(
+        appearance
+            .properties
+            .get(&cadmpeg_core::nonblank_literal!("shininess"))
+            .map(|value| value.get()),
+        Some(0.5)
+    );
+    assert_eq!(image_losses(&decoded), 1);
+}

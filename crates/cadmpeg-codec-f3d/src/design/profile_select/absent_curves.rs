@@ -16,7 +16,7 @@ use crate::design::geometry::{
     arrangement_regions_matching_member_rings, entities_share_carrier, ProfileGeometryWork,
 };
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
-use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
+use crate::design::sketch_curves::{native_stream_fast, CurveName, SketchCurveIndex};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::CodecError;
@@ -232,16 +232,13 @@ pub(crate) fn bind_absent_profile_curves(
     profile_curves: &[DesignProfileCurveSelection],
     curve_identities: &[SketchCurveIdentity],
 ) -> Result<(), CodecError> {
-    let held = curve_identities
-        .iter()
-        .filter_map(|curve| {
-            Some((
-                native_stream(&curve.id)?,
-                curve.owner_reference?,
-                curve.primary_id.get(),
-            ))
-        })
-        .collect::<HashSet<_>>();
+    let mut held = HashSet::with_capacity(curve_identities.len());
+    for curve in curve_identities {
+        if let (Some(stream), Some(owner)) = (native_stream_fast(&curve.id), curve.owner_reference)
+        {
+            held.insert((stream, owner, curve.primary_id.get()));
+        }
+    }
     let owners = held
         .iter()
         .map(|(stream, owner, _)| (*stream, *owner))
@@ -276,14 +273,19 @@ struct HeldCurves<'a> {
     sketch: &'a Sketch,
     stream: &'a str,
     owner: u32,
-    curves: SketchCurveIndex<'a>,
+    curves: &'a SketchCurveIndex<'a>,
 }
 
 impl<'a> HeldCurves<'a> {
-    fn of(
-        stored: &StoredProfile<'a>,
-        resolution: &SketchCurveSelectionResolution<'a>,
-    ) -> Option<Self> {
+    fn of<'s, 'c>(
+        stored: &'s StoredProfile<'s>,
+        resolution: &'s SketchCurveSelectionResolution<'s>,
+        curves: &'c SketchCurveIndex<'c>,
+    ) -> Option<HeldCurves<'a>>
+    where
+        's: 'a,
+        'c: 'a,
+    {
         let placement = DesignSketchPlacement::sole_of_suffix(
             resolution.paths.placements,
             stored.stream,
@@ -295,17 +297,11 @@ impl<'a> HeldCurves<'a> {
             .sketches
             .iter()
             .find(|sketch| sketch.id == id)?;
-        Some(Self {
+        Some(HeldCurves {
             sketch,
             stream: stored.stream,
             owner: stored.owner,
-            curves: SketchCurveIndex::new(
-                resolution
-                    .paths
-                    .curve_identities
-                    .iter()
-                    .filter(|curve| curve.owner_reference == Some(stored.owner)),
-            ),
+            curves,
         })
     }
 
@@ -664,9 +660,20 @@ fn enclosed(
 pub(super) fn stored_sketch<'a>(
     scope: &'a DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'a>,
+    _curves: &SketchCurveIndex<'_>,
 ) -> Option<&'a Sketch> {
     let stored = StoredProfile::of(scope, selection.groups, selection.paths.profile_curves)?;
-    HeldCurves::of(&stored, selection).map(|held| held.sketch)
+    let placement = DesignSketchPlacement::sole_of_suffix(
+        selection.paths.placements,
+        stored.stream,
+        stored.owner.into(),
+    )?;
+    let id = crate::record_ids::neutral_sketch_id(placement);
+    selection
+        .paths
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id == id)
 }
 
 pub(super) fn from_outlines(
@@ -674,6 +681,7 @@ pub(super) fn from_outlines(
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
     coincident: Coincident,
+    curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     if scope
         .extrude_profile()
@@ -686,7 +694,7 @@ pub(super) fn from_outlines(
     else {
         return Ok(None);
     };
-    let Some(held) = HeldCurves::of(&stored, selection) else {
+    let Some(held) = HeldCurves::of(&stored, selection, curves) else {
         return Ok(None);
     };
     let area = |loops: &[Loop]| match rings(loops, |entry| held.entity(entry)) {
@@ -753,6 +761,7 @@ pub(super) fn from_rings(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<StaleProfile>, CodecError> {
     if scope
         .extrude_profile()
@@ -765,7 +774,7 @@ pub(super) fn from_rings(
     else {
         return Ok(None);
     };
-    let Some(held) = HeldCurves::of(&stored, selection) else {
+    let Some(held) = HeldCurves::of(&stored, selection, curves) else {
         return Ok(None);
     };
     if let Some(profile) = beside_held_pieces(&stored, &held, resolution)? {
@@ -865,6 +874,7 @@ pub(super) fn current_profile(
     absent: Option<&AbsentProfileCurves>,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<CurrentProfile>, CodecError> {
     let Some(absent) = absent else {
         return Ok(None);
@@ -879,6 +889,7 @@ pub(super) fn current_profile(
             profile_work: &work,
             ..resolution
         },
+        curves,
     );
     resolution.profile_work.note_skips_of(&work);
     current
@@ -890,12 +901,13 @@ fn read_current_profile(
     absent: &AbsentProfileCurves,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<CurrentProfile>, CodecError> {
     let Some(stored) = StoredProfile::of(scope, selection.groups, selection.paths.profile_curves)
     else {
         return Ok(None);
     };
-    let Some(held) = HeldCurves::of(&stored, selection) else {
+    let Some(held) = HeldCurves::of(&stored, selection, curves) else {
         return Ok(None);
     };
     let entities = resolution

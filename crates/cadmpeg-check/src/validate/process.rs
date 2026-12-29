@@ -76,7 +76,7 @@ pub(super) fn check_design_and_process_with<'a>(
     bindings::check_bindings(records, walked, findings);
     scope::check_scope(records, walked, &index, matchers, findings);
     evaluations::check_evaluations(records, ctx.policy().limits.max_state_chain_depth, findings)?;
-    evaluations::check_resolved_states(ctx, records, ids, findings)?;
+    evaluations::check_resolved_states(ctx, records, ids, matchers.extent_index()?, findings)?;
     operations::check_operations(records, findings);
     unread::check_unread(records, findings);
     caches::check_caches(records, findings);

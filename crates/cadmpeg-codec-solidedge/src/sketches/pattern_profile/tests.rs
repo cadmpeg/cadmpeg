@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch, Ske
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::math::Vector3;
 
-use crate::sketches::sketch_id;
+use crate::feature_list::sketch_id;
 use crate::test_support::messages;
 use crate::test_support::pattern_profile::{
     document, document_with_replaced_member, Pattern, PATTERN,
