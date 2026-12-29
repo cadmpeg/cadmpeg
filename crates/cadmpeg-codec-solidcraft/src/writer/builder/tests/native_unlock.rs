@@ -526,6 +526,7 @@ fn a_marker_without_a_record_is_omitted_and_the_loss_names_its_options() {
             FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("f3d:Marker"),
                 marker: Some(marker),
+                geometry: None,
                 native_options: NativeOptions::from([(
                     cadmpeg_ir::codec_name!("f3d:unread"),
                     NativeOption::Bool(Dimension::Literal(true)),

@@ -1746,7 +1746,7 @@ fn component_imports(
     let mut imports = ComponentImports::default();
     for (&component, product) in groups {
         let id = cadmpeg_core::decode::u64_from_index(imports.records.len()) + 1;
-        let counter = crate::body_counter::BodyCounter::from_count(
+        let counter = crate::body_counter::BodyCounter::<FeatureId>::from_count(
             cadmpeg_core::decode::u64_from_index(imports.bodies.len()),
         );
         let request = super::stored::StoredRequest {
