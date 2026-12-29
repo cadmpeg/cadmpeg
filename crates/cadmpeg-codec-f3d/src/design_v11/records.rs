@@ -15,7 +15,8 @@ use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
-    effective_scope_previous_history_state_id, histories_of_scope, pair_holders, HistoryLinks,
+    agreed_previous, effective_scope_previous_history_state_id, histories_of_scope, pair_holders,
+    HistoryLinks,
 };
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
@@ -215,15 +216,11 @@ impl BodySlotIndex {
         bound: Option<&String>,
     ) -> Option<i64> {
         scope.previous_history_state_id().or_else(|| {
-            let state_id = scope.history_state_id()?;
-            let mut holders = self.of_document(&scope.id).filter(|(_, history)| {
-                bound.is_none_or(|id| *id == history.id) && history.links.state(state_id).is_some()
-            });
-            let (_, holder) = holders.next()?;
-            holders
-                .next()
-                .is_none()
-                .then(|| holder.links.previous(state_id))?
+            let histories = self
+                .of_document(&scope.id)
+                .filter(|(_, history)| bound.is_none_or(|id| *id == history.id))
+                .map(|(_, history)| &history.links);
+            agreed_previous(histories, scope.history_state_id()?)
         })
     }
 
@@ -293,7 +290,7 @@ impl BodySlotIndex {
             });
             IndexedHistoryBodySlots {
                 id: history.id.clone(),
-                links: HistoryLinks::new(history),
+                links: history.links().clone(),
                 states: states.collect(),
             }
         };

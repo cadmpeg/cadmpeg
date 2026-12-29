@@ -727,10 +727,7 @@ fn retained_cap_travel(
     };
     let cap = |surface_id| {
         let plane = PlaneBox::read_retained(scan, feature_id, surface_id)?;
-        let axis = plane.held_axis()?;
-        (0..3)
-            .all(|other| other == axis || plane.equal[other] == Some(false))
-            .then_some((axis, plane.corners))
+        Some((plane.held_axis()?, plane.corners))
     };
     let Some((axis, first)) = cap(start.entity_id) else {
         return Ok(None);

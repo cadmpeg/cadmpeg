@@ -84,12 +84,18 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         ));
     }
     let baseline_native = f3d_native(ctx, token, baseline.ir())?;
-    let target_was_compacted = match (baseline_native.as_ref(), target.native.own(token)) {
-        (Some(baseline), Some(namespace)) => {
-            cadmpeg_f3d_native::native::F3dNative::is_source_image_compacted(baseline, namespace)
-        }
-        _ => false,
-    };
+    let target_was_compacted = baseline
+        .ir()
+        .native
+        .own(token)
+        .zip(target.native.own(token))
+        .is_some_and(|(stated, namespace)| {
+            cadmpeg_f3d_native::native::F3dNative::is_source_image_compacted(
+                baseline.ir(),
+                stated,
+                namespace,
+            )
+        });
     let mut target_native = f3d_native(ctx, token, target)?;
     if target_was_compacted {
         if let (Some(baseline), Some(target_native)) =
@@ -470,16 +476,13 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         }
     }
     let mut stated = target.clone();
-    if target_was_compacted {
-        if let Some(namespace) = stated.native.own_get_mut(token) {
-            namespace.arenas_mut().retain(|name, records| {
-                !cadmpeg_f3d_native::native::F3dNative::is_source_backed_arena(name.as_str())
-                    || !records.is_empty()
-            });
-        }
-    }
     for document in [&mut supported_target, &mut stated] {
         document.design = cadmpeg_ir::document::Design::default();
+        if let Some(namespace) = document.native.own_get_mut(token) {
+            namespace
+                .arenas_mut()
+                .retain(|_, records| !records.is_empty());
+        }
     }
     if decode::document_local_sha256(ctx, &supported_target)?
         != decode::document_local_sha256(ctx, &stated)?
