@@ -304,8 +304,10 @@ fn an_active_pad_after_a_leading_inactive_bypass_pad_creates_a_new_body() {
         Some(&Boolean::NewBody)
     );
     assert_eq!(
-        ir.annotations
-            .exactness
+        result
+            .source_fidelity()
+            .annotations
+            .exactness()
             .get(pad.id.as_str())
             .and_then(|exactness| exactness
                 .fields()

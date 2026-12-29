@@ -591,6 +591,10 @@ fn revolve_uses_a_construction_line_in_the_sketch_frame() {
 #[test]
 fn revolve_validation_matches_design_for_near_full_turn_and_blind_bound() {
     let near_full = changed(|response| {
+        let sketch = response["features"][0]["featureId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let params = response["features"][1]["parameters"]
             .as_array_mut()
             .unwrap();
@@ -600,7 +604,7 @@ fn revolve_validation_matches_design_for_near_full_turn_and_blind_bound() {
             }
         }
         params.push(json!({"parameterId":"angle","expression":"360 deg - 2e-11 deg"}));
-        let query = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{}.wireOp", response["features"][0]["featureId"].as_str().unwrap())],"sketchEntityId":"axis-line"});
+        let query = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{sketch}.wireOp")],"sketchEntityId":"axis-line"});
         let axis = params
             .iter_mut()
             .find(|p| p["parameterId"] == "axis")
@@ -627,13 +631,17 @@ fn revolve_validation_matches_design_for_near_full_turn_and_blind_bound() {
     );
 
     let blind = changed(|response| {
+        let sketch = response["features"][0]["featureId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let params = response["features"][1]["parameters"]
             .as_array_mut()
             .unwrap();
         params.retain(|p| p["parameterId"] != "revolveType" && p["parameterId"] != "fullRevolve");
         params.push(json!({"parameterId":"endBound","value":"BLIND"}));
         params.push(json!({"parameterId":"angle","expression":"90 deg"}));
-        let query = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{}.wireOp", response["features"][0]["featureId"].as_str().unwrap())],"sketchEntityId":"axis-line"});
+        let query = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY","operationId":[format!("{sketch}.wireOp")],"sketchEntityId":"axis-line"});
         let axis = params
             .iter_mut()
             .find(|p| p["parameterId"] == "axis")
