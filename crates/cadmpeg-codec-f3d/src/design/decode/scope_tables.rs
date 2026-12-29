@@ -15,10 +15,12 @@ use cadmpeg_core::CodecError;
 use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
+use crate::loss::{named_records::NamedRecords, F3dLossCode};
 use crate::metastream::{MetaStream, RegisteredTypes};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
 use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_ir::report::loss::LossNote;
 
 const PERSISTENT_ID_TABLE_TYPE: &str = "5D89B935-3F04-4CAB-81F5-E7B309E7E13F";
 const LINKED_SCOPE_TABLE_TYPE: &str = "12D00AC0-B828-48C8-9740-80C4D992DB65";
@@ -266,23 +268,42 @@ struct SegmentTables {
     sketches: BTreeMap<u32, Vec<u32>>,
 }
 
-fn union<K: Ord, V: PartialEq>(tables: Vec<Option<BTreeMap<K, V>>>) -> BTreeMap<K, V> {
+fn union<K: Ord, V: PartialEq>(
+    tables: Vec<(u64, Option<BTreeMap<K, V>>)>,
+    stream: &str,
+    label: &str,
+    unread: &mut NamedRecords,
+) -> BTreeMap<K, V> {
     let mut out = BTreeMap::new();
-    for table in tables {
+    let mut failed = false;
+    for (entity, table) in tables {
         let Some(table) = table else {
-            return BTreeMap::new();
+            unread.push(&format!("{label} record {entity} of {stream}"));
+            failed = true;
+            continue;
         };
         for (key, value) in table {
             if out.get(&key).is_some_and(|held| *held != value) {
-                return BTreeMap::new();
+                unread.push(&format!("{label} record {entity} of {stream}"));
+                failed = true;
+                break;
             }
             out.insert(key, value);
         }
     }
-    out
+    if failed {
+        BTreeMap::new()
+    } else {
+        out
+    }
 }
 
-fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, CodecError> {
+fn segment_tables(
+    meta: &MetaStream,
+    bytes: &[u8],
+    stream: &str,
+    unread: &mut NamedRecords,
+) -> Result<SegmentTables, CodecError> {
     let mut out = SegmentTables::default();
     let rows = meta
         .types
@@ -303,6 +324,7 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
         return Ok(out);
     }
     let Some(index) = readable(crate::metastream::RecordIndex::new(bytes, meta))? else {
+        unread.push(&format!("record index of {stream}"));
         return Ok(out);
     };
     let types = meta.registered_types();
@@ -318,9 +340,9 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
             let fields = Fields::after_header(record.members, &types);
             let guid = row.type_guid.as_str();
             if guid.eq_ignore_ascii_case(PERSISTENT_ID_TABLE_TYPE) {
-                identities.push(persistent_identities(fields, row.version));
+                identities.push((entity, persistent_identities(fields, row.version)));
             } else if guid.eq_ignore_ascii_case(LINKED_SCOPE_TABLE_TYPE) {
-                linked.push(linked_scopes(fields).filter(|_| row.version == 0));
+                linked.push((entity, linked_scopes(fields).filter(|_| row.version == 0)));
             } else if let Some((scope, sketches)) = member_byte
                 .and_then(|member_byte| result_sketches(fields, row.version, member_byte))
             {
@@ -330,8 +352,8 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
             }
         }
     }
-    out.identities = union(identities);
-    out.linked = union(linked);
+    out.identities = union(identities, stream, "persistent-id table", unread);
+    out.linked = union(linked, stream, "linked-scope table", unread);
     for (sketch, scopes) in listed {
         if let [scope] = scopes.as_slice() {
             out.sketches.entry(*scope).or_default().push(sketch);
@@ -344,15 +366,18 @@ pub(super) fn segment_linked_scopes(
     meta: &MetaStream,
     bytes: &[u8],
 ) -> Result<BTreeMap<u32, Vec<u32>>, CodecError> {
-    Ok(segment_tables(meta, bytes)?.linked)
+    let mut unread = NamedRecords::default();
+    Ok(segment_tables(meta, bytes, "", &mut unread)?.linked)
 }
 
 pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     scopes: &mut [DesignParameterScope],
+    losses: &mut Vec<LossNote>,
 ) -> Result<HashMap<String, PersistentIdentities>, CodecError> {
     let mut streams = HashMap::<String, SegmentTables>::new();
+    let mut unread = NamedRecords::default();
     for entry in scan
         .entries
         .iter()
@@ -363,12 +388,18 @@ pub(crate) fn attach(
         };
         let meta = scan.parsed_metastream(&entry.name)?;
         let bytes = scan.entry_bytes(&bulk.name)?;
-        let tables = segment_tables(&meta, bytes)?;
+        let tables = segment_tables(&meta, bytes, &bulk.name, &mut unread)?;
         ctx.charge_entities(
             cadmpeg_core::decode::u64_from_index(tables.linked.len() + tables.sketches.len()),
             "F3D scope tables",
         )?;
         streams.insert(cadmpeg_f3d_native::ids::native_scope(&bulk.name), tables);
+    }
+    if !unread.is_empty() {
+        losses.push(F3dLossCode::ScopeTableUnread.note_records(
+            &unread,
+            "scope table(s) do not read or contradict another table of the segment; the affected table is treated as empty.",
+        ));
     }
     for scope in scopes {
         let Some(tables) = cadmpeg_f3d_native::ids::native_stream(&scope.id)

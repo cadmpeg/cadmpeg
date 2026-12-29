@@ -110,8 +110,7 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
                 .ok()
                 .flatten()
                 .as_ref()
-                .map(|meta| meta.records.as_slice())
-                .unwrap_or(&[]),
+                .map_or(&[], |meta| meta.records.as_slice()),
         );
         let tail_targets = parameter_tail_targets(scan, &entry.name)?;
         let mut position = 0usize;
@@ -1519,7 +1518,8 @@ pub(crate) fn decode_parameter_owners(
             .ok_or_else(|| malformed("has no Design stream identity"))?;
         if let Some((ordinal, flagged)) = emitted.get(&(scope.to_owned(), owner_index)).copied() {
             if out[ordinal].parameter_record_index() != parameter.record_index {
-                return Err(malformed("does not link back to its referencing parameter"));
+                unparsed.push(parameter.id.clone());
+                continue;
             }
             if flagged {
                 if let Some((entry, _, _)) = streams.get(scope) {
@@ -1587,7 +1587,8 @@ pub(crate) fn decode_parameter_owners(
         if owner.record_index() != owner_index
             || owner.parameter_record_index() != parameter.record_index
         {
-            return Err(malformed("does not link back to its referencing parameter"));
+            unparsed.push(parameter.id.clone());
+            continue;
         }
 
         if trailer_flag {
@@ -2136,17 +2137,21 @@ pub(crate) fn decode_parameter_companions(
     scan: &ContainerScan,
     owners: &[DesignParameterOwner],
     headers: &OperandHeaderIndex,
-) -> Result<Vec<DesignParameterCompanion>, CodecError> {
+) -> Result<(Vec<DesignParameterCompanion>, NamedRecords), CodecError> {
     let mut out = Vec::new();
+    let mut unread = NamedRecords::default();
     for owner in owners {
         let Some(scope) = native_stream(owner.id()) else {
             continue;
         };
-        let Some(header) = headers.get(&(scope, owner.companion_record_index())) else {
+        let companion_index = owner.companion_record_index();
+        let Some(header) = headers.get(&(scope, companion_index)) else {
+            unread.push(&format!("record {companion_index} of {scope}"));
             continue;
         };
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, scope)
         else {
+            unread.push(&format!("record {companion_index} of {scope}"));
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
@@ -2155,21 +2160,24 @@ pub(crate) fn decode_parameter_companions(
             .and_then(|at| bytes.get(at..))
             .and_then(parse_parameter_companion)
         else {
+            unread.push(&format!("record {companion_index} of {}", entry.name));
             continue;
         };
-        if parsed.record_index != owner.companion_record_index()
+        if parsed.record_index != companion_index
             || parsed.owner_record_index != owner.record_index()
         {
+            unread.push(&format!("record {companion_index} of {}", entry.name));
             continue;
         }
         let Some(companion) = parsed.into_record(&entry.name, header.byte_offset) else {
+            unread.push(&format!("record {companion_index} of {}", entry.name));
             continue;
         };
 
         out.push(companion);
     }
     out.sort_by(|a, b| a.id().cmp(b.id()));
-    Ok(out)
+    Ok((out, unread))
 }
 
 struct ParsedParameterCompanion {

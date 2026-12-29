@@ -1240,3 +1240,56 @@ fn an_owner_that_links_back_to_another_parameter_does_not_refuse_the_file() {
     });
     assert!(owners.is_ok(), "unexpected refusal: {:?}", owners.err());
 }
+
+#[test]
+fn a_parameter_companion_with_a_nonzero_byte_in_its_zero_run_reports_a_loss() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut companion = vec![0u8; 58];
+    companion[0..4].copy_from_slice(&3u32.to_le_bytes());
+    companion[4..7].copy_from_slice(b"256");
+    companion[7..11].copy_from_slice(&46u32.to_le_bytes());
+    companion[31] = 1;
+    companion[32..36].copy_from_slice(&44u32.to_le_bytes());
+    companion[42..50].copy_from_slice(&1u64.to_le_bytes());
+    // Corrupt one byte in the 20-byte zero run.
+    companion[15] = 1;
+    let owner = DesignParameterOwner::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
+            id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(stream, 0),
+            byte_offset: 0,
+            frame_length: 104,
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "292".to_owned(),
+            )
+            .unwrap(),
+            record_index: 44,
+            scope_record_index: 12,
+            local_ordinal: 0,
+            evaluated_value: 6.0,
+            evaluated_value_offset: 40,
+            parameter_record_index: 45,
+            owned_ordinal: 0,
+            variant: Some(0),
+            companion_record_index: 46,
+        },
+    )
+    .unwrap();
+    let header = cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+        id: cadmpeg_f3d_native::ids::native_design_record_header_id(stream, 0),
+        record_index: 46,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "256".to_owned(),
+        )
+        .unwrap(),
+        byte_offset: 0,
+    };
+    let header_slice = [header];
+    let headers =
+        crate::design::decode::operands::face_sources::indexed_operand_headers(&header_slice);
+    let (companions, unread) = with_scan(&manifest_archive(&[(stream, &companion)]), |scan| {
+        super::decode_parameter_companions(scan, &[owner], &headers)
+    })
+    .unwrap();
+    assert!(companions.is_empty());
+    assert!(!unread.is_empty());
+}

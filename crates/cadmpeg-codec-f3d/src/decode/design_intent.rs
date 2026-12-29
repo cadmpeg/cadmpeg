@@ -2701,7 +2701,7 @@ fn extend_related_design_records(
     let companion_headers = crate::design::decode::operands::face_sources::indexed_operand_headers(
         &design.design_record_headers,
     );
-    if cadmpeg_core::parallelism() > 1 {
+    let (companions, unread_companions) = if cadmpeg_core::parallelism() > 1 {
         let owners = &prereqs.design_parameter_owners;
         let headers = &companion_headers;
         let types = &prereqs.design_types;
@@ -2741,17 +2741,17 @@ fn extend_related_design_records(
                     }),
                 )
             });
-        design.design_parameter_companions = companions?;
+        let (companions, unread_companions) = companions?;
         design.design_face_source_groups = face_sources?;
         design.design_canvas_images = canvas?;
         design.design_decal_images = decal?;
+        (companions, unread_companions)
     } else {
-        design.design_parameter_companions =
-            crate::design::decode::parameters::decode_parameter_companions(
-                scan,
-                &prereqs.design_parameter_owners,
-                &companion_headers,
-            )?;
+        let companions = crate::design::decode::parameters::decode_parameter_companions(
+            scan,
+            &prereqs.design_parameter_owners,
+            &companion_headers,
+        )?;
         design.design_face_source_groups =
             crate::design::decode::operands::face_sources::decode_face_source_groups(
                 ctx,
@@ -2769,7 +2769,9 @@ fn extend_related_design_records(
             &design.design_parameter_scopes,
             &prereqs.design_types,
         )?;
-    }
+        companions
+    };
+    design.design_parameter_companions = companions;
     drop(companion_headers);
     crate::design::decode::operands::fillets::disambiguate_fixed_fillet_parameters(
         &mut design.design_parameter_scopes,
@@ -2821,6 +2823,14 @@ fn extend_related_design_records(
     let indices = scope_related_indices(&design.design_parameter_scopes);
     append_related_record_headers(scan, &mut design.design_record_headers, &indices)?;
     let mut profile_losses = Vec::new();
+    if !unread_companions.is_empty() {
+        profile_losses.push(
+            crate::loss::F3dLossCode::ParameterCompanionUnread.note_records(
+                &unread_companions,
+                "parameter companion record(s) could not be read; their dimension data is absent.",
+            ),
+        );
+    }
     for scope in design.design_parameter_scopes.iter_mut().filter(|scope| {
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::MoveFace
     }) {
