@@ -193,3 +193,30 @@ fn a_scope_leaves_the_bodies_of_its_span_that_it_does_not_place() {
     ir.design.scopes[0].current.clear();
     assert!(ir.unplaced_bodies_of_scopes()[0].contains(&body));
 }
+
+#[test]
+fn a_root_file_does_not_span_a_component_files_embedded_definition_with_same_key() {
+    let mut ir = document();
+    ir.model.product_definitions[0].id = "test:a:definition#1".try_into().unwrap();
+    ir.model.product_definitions[0].storage = Storage::File {
+        document: ExternalDocument::document_id("root"),
+        source: None,
+    };
+    ir.design.scopes[0].definition = "test:a:definition#1".try_into().unwrap();
+    ir.model.product_definitions.push(ProductDefinition::new(
+        "test:b:definition#1".try_into().unwrap(),
+        Storage::File {
+            document: ExternalDocument::document_id("comp"),
+            source: Some("comp.f3d".try_into().unwrap()),
+        },
+    ));
+    ir.model.product_definitions.push(ProductDefinition::new(
+        "test:1@b:definition#e".try_into().unwrap(),
+        Storage::Embedded,
+    ));
+    let spanned = DesignRecords::new(&ir).spanned_definitions("test:a:definition#1");
+    assert!(
+        !spanned.contains("test:1@b:definition#e"),
+        "root falsely spanned component embedded definition: {spanned:?}"
+    );
+}

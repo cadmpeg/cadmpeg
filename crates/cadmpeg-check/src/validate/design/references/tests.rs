@@ -191,3 +191,58 @@ fn a_publication_names_a_design_scope() {
         "test:design:definition#missing",
     );
 }
+
+#[test]
+fn a_duplicate_increment_error_does_not_suppress_dangling_reference() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+    use cadmpeg_ir::design::ops::shared::{
+        Increment, LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
+    };
+    use cadmpeg_ir::design::selection::Picks;
+    use cadmpeg_ir::scalar::PositiveLength;
+    let mut ir = document();
+    let missing = id("parameter", "missing");
+    let run = PatternRun {
+        increments: vec![
+            Increment::new(
+                missing.clone(),
+                Dimension::Literal(cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()),
+            ),
+            Increment::new(
+                missing.clone(),
+                Dimension::Literal(cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()),
+            ),
+        ],
+        ..PatternRun::new(
+            Spacing::Pitch {
+                count: Some(Dimension::Literal(2)),
+                pitch: Some(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
+            },
+            None,
+        )
+    };
+    let pattern = Pattern::new(
+        PatternSeeds::Features(Selection::new(Anchor::Input, Picks::Unread)),
+        PatternLayout::Linear(LinearLayout::new(LinearRun::new(
+            cadmpeg_ir::test_support::unsolved_construction(),
+            run,
+        ))),
+        PatternInstances::new(),
+    );
+    ir.design.features[0].definition.operation = FeatureOperation::Pattern(Box::new(pattern));
+    let found = design_findings(&ir);
+    assert!(
+        found
+            .iter()
+            .any(|f| f.rule.as_str() == "design.increment-parameter-appears-twice-one-run"),
+        "{found:#?}"
+    );
+    assert!(
+        found.iter().any(|f| {
+            f.rule.as_str() == "design.reference-names-no-record"
+                && f.message.contains("test:design:parameter#missing")
+        }),
+        "dangling reference was suppressed by unrelated error message: {found:#?}"
+    );
+}
