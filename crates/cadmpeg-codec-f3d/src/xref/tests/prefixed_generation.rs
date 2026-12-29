@@ -688,3 +688,20 @@ fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
             cadmpeg_ir::products::Storage::External(_)
         )));
 }
+
+#[test]
+fn an_identity_carrier_assumes_its_key_only_with_control_word_one() {
+    const CONTROL: usize = 93;
+    let mut carrier =
+        crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, 10);
+    assert_eq!(carrier.len(), 420);
+    assert_eq!(carrier[CONTROL - 1..=CONTROL + 1], [0, 1, 0]);
+    for (word, assumed) in [(1_u8, true), (0, false)] {
+        carrier[CONTROL] = word;
+        assert_eq!(
+            crate::xref::assumes_occurrence_key(&carrier).unwrap(),
+            assumed,
+            "control word {word}"
+        );
+    }
+}
