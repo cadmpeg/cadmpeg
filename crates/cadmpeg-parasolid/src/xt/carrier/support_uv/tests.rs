@@ -608,7 +608,7 @@ fn a_coupled_blend_lane_admits_the_tolerance_of_its_spine_cache() {
 fn ext11_blend_lane_admits_the_tolerance_of_its_spine_cache() {
     use crate::xt::carrier::intersection::SupportUvLane;
     crate::test_support::with_decode_context(|ctx| {
-        let rail = OffsetSpineRail::new(ctx);
+        let rail = LooseStoredRail::new(ctx);
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(&rail.ir);
         let blend = SurfaceId::mint("test:model:blend-surf#1").expect("identity grammar");
         let plane = model_index
@@ -634,7 +634,7 @@ fn ext11_blend_lane_admits_the_tolerance_of_its_spine_cache() {
             &model_index,
             [&blend, &plane],
             &points,
-            OffsetSpineRail::CHORDAL_ERROR,
+            LooseStoredRail::CHORDAL_ERROR,
             &[Some(lane), None],
             &budget,
         )

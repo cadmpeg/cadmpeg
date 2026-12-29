@@ -4184,6 +4184,9 @@ fn blend_boundary_spine_geometry_matches_with_index_and_budget(
     else {
         return Ok(false);
     };
+    let Some(curve) = index.curves(spine.as_str(), cadmpeg_ir::index::StandardIndex) else {
+        return Ok(false);
+    };
     let Some(tangent) = finite_or_refusal(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
             .within_work_slice(geometry_budget, |admission| {

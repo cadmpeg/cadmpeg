@@ -223,7 +223,7 @@ pub(super) fn distance_past(beside: Point3, end: Point3, limit: Point3) -> f64 {
     }
 }
 
-use crate::records::fields::{is_null_real, NULL_REAL};
+use crate::records::fields::is_null_real;
 
 /// Checked finite chart preamble with a nonzero scale and a non-negative or
 /// null chordal error.

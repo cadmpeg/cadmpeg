@@ -4280,11 +4280,11 @@ pub(crate) struct ProceduralSurfaceSite {
     pub(crate) record_name: &'static str,
 }
 
-pub(crate) fn note_carrier<T: cadmpeg_ir::ids::EntityId>(
+pub(crate) fn note_carrier(
     annotations: &mut AnnotationBuilder,
     projection: &dyn EmittedProjectionHost,
     source_stream: &StreamHandle,
-    id: &T,
+    id: impl Into<cadmpeg_ir::annotations::AnnotationKey> + Copy,
     pos: usize,
     label: Option<&'static str>,
     site: XtProjectionSite,
