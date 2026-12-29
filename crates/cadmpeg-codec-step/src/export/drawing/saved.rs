@@ -13,9 +13,10 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
 
-use super::camera::{section_plane, window, ORIGIN_ASSUMED};
+use super::camera::{section_plane, window};
 use super::{Placement, PlannedView, Writer};
 use crate::geometry;
+use crate::reader::ORIGIN_ASSUMED;
 use crate::writer::{refs, string, Ref};
 
 pub(super) const DEFAULT_VIEW: &str = "step:default_view";

@@ -271,7 +271,6 @@ fn region_raw(
     regions: Vec<crate::brep::RawBrepRegion>,
 ) -> crate::brep::RawBrep {
     crate::brep::RawBrep {
-        minor: 3,
         faces: vec![crate::brep::RawBrepFace {
             index: 0,
             loops: Vec::new(),
@@ -439,7 +438,6 @@ fn source_shaped_plane_brep() -> (Vec<u8>, crate::brep::RawBrep) {
     (
         data,
         crate::brep::RawBrep {
-            minor: 2,
             c2: c2_ranges
                 .into_iter()
                 .map(|range| Some(child(line_uuid, range)))
@@ -1412,4 +1410,67 @@ fn rigid_placement_turns_an_extrusion_direction() {
             .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(Point3::new(10.0, 1.0, 5.0))
     );
+}
+
+#[test]
+fn invalid_pcurve_key_charges_trim_pcurve_dropped() {
+    let raw = crate::brep::RawBrep::default();
+    let resolved = crate::brep::ResolvedBrep::default();
+    let surfaces = std::collections::HashMap::new();
+    let decoded = with_expand_bytes(&[], |expand| {
+        super::decode_pcurves(
+            expand.ctx(),
+            &[],
+            ArchiveVersion::V5,
+            &raw,
+            &resolved,
+            "bad key",
+            &surfaces,
+        )
+    })
+    .expect("an invalid key omits the pcurves and keeps the read");
+    assert!(decoded.values.is_empty());
+    let warning = decoded
+        .warnings
+        .iter()
+        .find(|warning| warning.contains("identity key"))
+        .expect("the invalid key is reported");
+    assert_eq!(warning.code, Some(RhinoLossCode::TrimPcurveDropped));
+}
+
+#[test]
+fn minor_2_userdata_region_topology_is_validated_and_grouped() {
+    let (_, mut raw) = source_shaped_plane_brep();
+    raw.face_sides = vec![
+        crate::brep::RawBrepFaceSide {
+            index: 0,
+            region: 1,
+            face: 0,
+            direction: 1,
+            source_range: 0..0,
+        },
+        crate::brep::RawBrepFaceSide {
+            index: 1,
+            region: 0,
+            face: 0,
+            direction: -1,
+            source_range: 0..0,
+        },
+    ];
+    let mut infinite = region(0);
+    infinite.sides = vec![1];
+    let mut bounded = region(1);
+    bounded.sides = vec![0];
+    raw.regions = vec![infinite, bounded];
+    let validated = crate::brep::ValidatedRawBrep::try_new(raw.clone()).expect("validate minor 2");
+    assert!(
+        !validated.resolved().face_sides.is_empty(),
+        "minor 2 userdata region face sides were skipped during validation"
+    );
+    let grouping = with_expand_bytes(&[], |expand| {
+        region_shell_groups(expand.ctx(), &raw, validated.resolved(), &[0])
+            .expect("shell-group allocation")
+    });
+    assert!(!grouping.fallback);
+    assert_shells(&grouping, &[1], &[vec![0]]);
 }

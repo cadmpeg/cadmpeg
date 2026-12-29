@@ -7,6 +7,7 @@ use crate::decode::section::test_support::forward;
 use crate::decode::section::test_support::section;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sweep::nurbs::extruded_nurbs_surface;
+use crate::decode::sweep::nurbs::tabulated_extruded_nurbs_surface;
 use crate::decode::sweep::profiles::circular_pcurve;
 use crate::decode::sweep::profiles::extrusion_cap_pcurve;
 use crate::decode::sweep::profiles::extrusion_profile_signed_area;
@@ -67,6 +68,54 @@ fn spline_extrusion_preserves_directrix_basis_and_weights() {
         surface.pole_grid().weights().map(|rows| rows.concat()),
         Some([1.0, 1.0, 0.5, 0.5, 1.0, 1.0].to_vec())
     );
+}
+
+#[test]
+fn tabulated_cylinder_extrusion_uses_length_bearing_v_knots() {
+    let directrix = NurbsCurve::from_lanes(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(0.0, 0.0, 8.0),
+            Point3::new(1.0, 0.0, 8.0),
+            Point3::new(2.0, 0.0, 8.0),
+            Point3::new(3.0, 0.0, 8.0),
+        ],
+        None,
+        false,
+    )
+    .expect("valid directrix");
+    let surface = tabulated_extruded_nurbs_surface(
+        &directrix,
+        [0.0, 0.0, 0.1],
+        &"tabulated cylinder length fixture",
+        &mut crate::lane_refusal::LaneRefusals::new(),
+    )
+    .expect("valid tabulated cylinder surface");
+    assert_eq!(surface.v_knots().as_slice(), [0.0, 0.0, 0.1, 0.1]);
+    assert_eq!(
+        surface
+            .poles()
+            .first()
+            .copied()
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
+        Some(Point3::new(0.0, 0.0, 8.0))
+    );
+    assert_eq!(
+        surface
+            .poles()
+            .get(1)
+            .copied()
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
+        Some(Point3::new(0.0, 0.0, 8.1))
+    );
+    assert!(tabulated_extruded_nurbs_surface(
+        &directrix,
+        [0.0, 0.0, 0.0],
+        &"zero sweep fixture",
+        &mut crate::lane_refusal::LaneRefusals::new(),
+    )
+    .is_none());
 }
 
 #[test]
