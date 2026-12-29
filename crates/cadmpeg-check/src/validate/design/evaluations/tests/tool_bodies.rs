@@ -2,7 +2,7 @@
 //! `Tool(f)` names a feature that has a tool body in the evaluation's
 //! configuration (§5.4).
 
-use crate::validate::design::fixture::{assert_finding, design_findings};
+use crate::validate::design::fixture::assert_finding;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, SolidOutput};
@@ -25,13 +25,14 @@ fn tool_of_extrude(boolean: Option<Boolean>) -> CadIr {
 }
 
 fn tool_findings(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
-        .into_iter()
-        .filter(|finding| {
-            finding.rule.as_str() == "design.evaluation-evaluates-tool-body-operation-evaluation"
-        })
-        .map(|finding| finding.message)
-        .collect()
+    crate::validate::design::fixture::design_rule_findings(
+        ir,
+        "design.evaluation-evaluates-tool-body-operation-evaluation",
+        None,
+    )
+    .into_iter()
+    .map(|finding| finding.message)
+    .collect()
 }
 
 #[test]

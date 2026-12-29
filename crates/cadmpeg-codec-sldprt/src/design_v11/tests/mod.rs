@@ -123,7 +123,7 @@ fn objects<'a>(
         lanes,
         (None, None),
         witnessed(),
-        &crate::resolved_features::stream_votes::StreamVotes::default(),
+        &mut crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .unwrap()
 }

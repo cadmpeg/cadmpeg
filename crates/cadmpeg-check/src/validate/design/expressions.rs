@@ -25,7 +25,7 @@ use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::program::{ProgramBody, Statement};
-use cadmpeg_ir::design::selection::{Anchor, Picks, StepRef};
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::design::walk::{ExpressionPlace, Walk};
 use cadmpeg_ir::process::groups::ProcessDefinition;
@@ -198,10 +198,7 @@ pub(super) fn check_expression(
             dialect: _,
             tokens,
             unplaced,
-        } => {
-            check_tokens(site.entity, tokens, findings);
-            check_unplaced(site.entity, tokens, unplaced, findings);
-        }
+        } => check_source(site.entity, tokens, unplaced, findings),
     }
 }
 
@@ -219,6 +216,16 @@ fn check_external_place(site: Site<'_>, root: &Node<ParameterRef>, findings: &mu
             cadmpeg_ir::rule!("design.external-reference-not-whole-tree-expression", "an External reference is not the whole tree of an expression that states a design parameter's value"),
         );
     }
+}
+
+fn check_source<R: PartialEq>(
+    entity: &str,
+    tokens: &[ExpressionToken<R>],
+    unplaced: &[R],
+    findings: &mut Vec<Finding>,
+) {
+    check_tokens(entity, tokens, findings);
+    check_unplaced(entity, tokens, unplaced, findings);
 }
 
 fn check_tokens<R>(entity: &str, tokens: &[ExpressionToken<R>], findings: &mut Vec<Finding>) {
@@ -522,10 +529,7 @@ pub(super) fn check_reference(
     };
     let moved = index.moved_occurrences();
     check_path(index, site.scope, path, moved, entity, findings);
-    let last = match path.0.last().map(|step| &step.occurrence) {
-        Some(StepRef::Occurrence(occurrence)) => index.prototype(occurrence.as_str()),
-        Some(StepRef::Native(_)) | None => None,
-    };
+    let last = crate::validate::products::definitions::last_prototype(index, path);
     if let (Some(last), Some(target_scope)) = (last, target_scope) {
         if last != target_scope {
             super::error(
@@ -685,8 +689,7 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
             Expression::Source {
                 tokens, unplaced, ..
             } => {
-                check_tokens(entity, tokens, findings);
-                check_unplaced(entity, tokens, unplaced, findings);
+                check_source(entity, tokens, unplaced, findings);
                 expression.references()
             }
         };

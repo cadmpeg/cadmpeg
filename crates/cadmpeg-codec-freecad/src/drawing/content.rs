@@ -54,11 +54,17 @@ pub(crate) fn enrich(
                     .flat_map(|n| n.children().filter(|n| n.has_tag_name("Item")))
                 {
                     let key = item.attribute("key").unwrap_or("");
+                    let Some(value) = item.attribute("value") else {
+                        losses.push(FreecadLossCode::DrawingTitleBlockNotTransferred.note(
+                            format!("{}: the text {key:?} has no value attribute", property.id),
+                        ));
+                        continue;
+                    };
                     let name = NonBlankString::new(key.to_owned()).filter(|_| names.insert(key));
                     if let Some(name) = name {
                         fields.push(TitleBlockField {
                             name,
-                            value: item.attribute("value").unwrap_or("").to_owned(),
+                            value: value.to_owned(),
                         });
                     } else {
                         losses.push(FreecadLossCode::DrawingTitleBlockNotTransferred.note(
