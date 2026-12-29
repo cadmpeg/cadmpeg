@@ -68,7 +68,7 @@ surface, or pcurve transition semantics apply.
 **Question.** What slot transitions and count bindings define the remaining
 stateful `crv_pnt_arr f9 02 04` and named `crv_pnt_arr f9 07 04` productions?
 
-**Known.** `creo_prt.md` §4.1 "A direct curve body consisting of exactly eight scalar slots and no references" defines the direct and named prototype eight-slot pcurve bodies, their endpoint order, signed literals, the positive pi, pi/2, and two-pi literals, low-byte constant variants, tiny signed short forms, bounded fixed and positive compact-count repeats of the preceding scalar, standalone zero slots, and the separate direct held-scalar wrapper. Complete counted two-chart bodies and uniquely count-bound replays use the legacy or angular scalar stream in §4.1. Named angular four-column arrays require their complete field boundary and unique prototype topology. Angular model-space constraints require both admitted chart images and complete pointwise agreement.
+**Known.** `creo_prt.md` §4.1 "A direct curve body consisting of exactly eight scalar slots and no references" defines the direct and named prototype eight-slot pcurve bodies, their endpoint order, signed literals, the positive pi, pi/2, and two-pi literals, low-byte constant variants, tiny signed short forms, bounded fixed and positive compact-count repeats of the preceding scalar, standalone zero slots, and the separate direct held-scalar wrapper. Complete counted two-chart bodies and uniquely count-bound replays use the legacy or angular scalar stream in §4.1. Named angular or legacy four-column arrays require their complete field boundary and unique prototype topology. Angular model-space constraints require both admitted chart images and complete pointwise agreement.
 
 **Need.** Determine the remaining scalar widths, sign and exponent mappings,
 and chart-coordinate roles in complete counted and replayed pcurve arrays.
@@ -1411,26 +1411,6 @@ A part-width flange stores its offsets as type-`9` elements without the first at
 No single save changes only the attachment edge, so no stored field is proved to select it. The roster states several edges and no element marks one of them.
 
 **Need.** Save a flat wall with one flange. Change only its attachment edge to a different edge of the same face, then to an edge of another face, and compare the roster and the feature production for the field that follows the edge. Repeat with a sketched flange section. Save the flange with each height datum option in turn, keeping height 20, to map the type and attribute word to the option. Save a flange with the bend radius set by the flange and not by the sheet, and compare its type-`3` element and attribute word. Save a corner relief of each shape with the same size to learn which elements the shape disables. Change only bend direction in a separate save.
-
-### SP-4071. Hidden point outlines outside the stored plane
-
-**Question.** Which record states the coordinate role of a hidden plane's
-one-point outline when its complete rotation frame places a different plane?
-
-**Known.** A positional type-22 row can store ten zero envelope slots as
-`18 e6 18 e7 05`, followed by `e3`, a right-handed identity matrix, and an
-origin `[0, 0, -100]`. Its suffix is `e1 f7 0f e3` or `e1 e3`.
-Another form stores a point `[-40, -80, -25]`, a frame origin
-`[-30, -125, -25]`, reference `[-1, 0, 0]`, transverse `[0, 0, -1]`, and normal
-`[0, -1, 0]`. The point is outside that frame plane. The same-axis coordinate
-differences cannot be explained by a change of diagonal corner order.
-`creo_prt.md` requires agreement before a stored construction frame is admitted.
-A point does not define a held-coordinate outline plane.
-
-**Need.** Save a hidden planar construction surface with a nonzero frame
-origin and a point outline. Change only the outline extent, then only the
-frame translation. Compare the envelope, frame, contour pointer, and owner
-records to establish the point's coordinate role.
 
 ### SP-4065. Extrusion travel direction and profile-relative start offset
 

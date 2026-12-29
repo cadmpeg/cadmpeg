@@ -5,6 +5,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::identity::{DesignAffineTransform, Located};
 use super::references::DesignClassTag;
+use super::serde_column::SliceColumn;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -286,41 +287,42 @@ impl DesignMeshTextureFile {
     }
 }
 
+crate::wire_forms::wire_forms! {
 /// One texture resource owned by a Design mesh feature.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DesignMeshTextureResourceWire {
-    /// Zero-based position in the serialized flags map.
-    ordinal: u32,
-    /// Stable resource GUID used as the key in both texture maps.
-    resource_guid: DesignGuidText,
-    /// Byte offset of the flags-map GUID payload.
-    flags_guid_offset: u64,
-    /// Opaque resource flags retained without reinterpretation.
-    flags: u32,
-    /// Byte offset of `flags`.
-    flags_offset: u64,
-    /// Zero-based position of the same GUID in the serialized filename map.
-    filename_ordinal: u32,
-    /// Byte offset of the filename-map GUID payload.
-    filename_guid_offset: u64,
-    /// Record storing the archive-entry basename.
-    filename_record: DesignMeshRecordIdentity,
-    /// Byte offset of the filename-record reference.
-    filename_record_reference_offset: u64,
-    /// Archive-entry basename stored by `filename_record`, or the file name of
-    /// the stored path where the archive has no such entry.
-    filename: String,
-    /// Byte offset of the UTF-16LE filename code units.
-    filename_offset: u64,
-    /// Complete matching archive-entry name, where the archive has the file.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_archive_entry_name"
-    )]
-    archive_entry_name: Option<String>,
-    /// Neutral asset of the texture file.
-    asset: AssetId,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct DesignMeshTextureResourceWire;
+#[derive(Serialize)]
+struct DesignMeshTextureResourceWireRef<'a>;
+{
+/// Zero-based position in the serialized flags map.
+ordinal: u32,
+/// Stable resource GUID used as the key in both texture maps.
+resource_guid: DesignGuidText => &'a DesignGuidText,
+/// Byte offset of the flags-map GUID payload.
+flags_guid_offset: u64,
+/// Opaque resource flags retained without reinterpretation.
+flags: u32,
+/// Byte offset of `flags`.
+flags_offset: u64,
+/// Zero-based position of the same GUID in the serialized filename map.
+filename_ordinal: u32,
+/// Byte offset of the filename-map GUID payload.
+filename_guid_offset: u64,
+/// Record storing the archive-entry basename.
+filename_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// Byte offset of the filename-record reference.
+filename_record_reference_offset: u64,
+/// Archive-entry basename stored by `filename_record`, or the file name of
+/// the stored path where the archive has no such entry.
+filename: String => &'a str,
+/// Byte offset of the UTF-16LE filename code units.
+filename_offset: u64,
+/// Complete matching archive-entry name, where the archive has the file.
+#[serde(default, deserialize_with = "deserialize_archive_entry_name", skip_serializing_if = "Option::is_none")]
+archive_entry_name: Option<String> => Option<&'a str>,
+/// Neutral asset of the texture file.
+asset: AssetId => &'a AssetId,
+}
 }
 
 const MESH_TEXTURE_FLAGS_ENTRY_BYTES: u64 = 4 + 36 + 4;
@@ -464,48 +466,6 @@ impl DesignMeshTextureTable {
         }
         Ok(table)
     }
-    #[cfg(test)]
-    fn into_wire(
-        self,
-    ) -> (
-        DesignMeshRecordIdentity,
-        u64,
-        u64,
-        Vec<DesignMeshTextureResourceWire>,
-    ) {
-        let flags_count_offset = self.flags_count_offset();
-        let filename_count_offset = self.filename_count_offset();
-        let flags_start = self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN);
-        let filenames_start = filename_count_offset + 4;
-        let rows = self
-            .resources
-            .into_iter()
-            .map(|value| {
-                let flags_guid_offset =
-                    flags_start + MESH_TEXTURE_FLAGS_ENTRY_BYTES * u64::from(value.ordinal) + 4;
-                let filename_guid_offset = filenames_start
-                    + MESH_TEXTURE_FILENAME_ENTRY_BYTES * u64::from(value.filename_ordinal)
-                    + 4;
-                DesignMeshTextureResourceWire {
-                    ordinal: value.ordinal,
-                    resource_guid: value.resource_guid,
-                    flags_guid_offset,
-                    flags: value.flags,
-                    flags_offset: flags_guid_offset + 36,
-                    filename_ordinal: value.filename_ordinal,
-                    filename_guid_offset,
-                    filename_record_reference_offset: filename_guid_offset + 36,
-                    filename: value.file.filename().to_owned(),
-                    filename_offset: value.file.filename_offset(),
-                    filename_record: value.file.record,
-                    archive_entry_name: value.file.archive_entry_name,
-                    asset: value.asset,
-                }
-            })
-            .collect();
-        (self.record, flags_count_offset, filename_count_offset, rows)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -594,12 +554,6 @@ impl DesignMeshSceneState {
             .map(|bounds| DesignMeshSceneBounds::from_wire(&bounds, state.bounds_offsets()))
             .transpose()?;
         Ok(state)
-    }
-    fn into_wire(self) -> (DesignMeshRecordIdentity, Option<DesignMeshSceneBoundsWire>) {
-        let bounds = self
-            .bounds
-            .map(|bounds| bounds.into_wire(self.bounds_offsets()));
-        (self.record.into(), bounds)
     }
 }
 
@@ -690,24 +644,6 @@ impl DesignMeshSceneNode {
             .map(|bounds| DesignMeshSceneBounds::from_wire(&bounds, node.bounds_offsets()))
             .transpose()?;
         Ok(node)
-    }
-    fn into_wire(
-        self,
-    ) -> (
-        DesignMeshRecordIdentity,
-        Option<DesignMeshSceneBoundsWire>,
-        Option<Located<MeshAffineTransform>>,
-    ) {
-        let transform = self.transform();
-        let bounds = self
-            .bounds()
-            .copied()
-            .map(|bounds| bounds.into_wire(self.bounds_offsets()));
-        let record = match self.form {
-            DesignMeshSceneNodeForm::Compact(record) => record.into(),
-            DesignMeshSceneNodeForm::Placed { record, .. } => record.into(),
-        };
-        (record, bounds, transform)
     }
 }
 
@@ -1183,191 +1119,112 @@ pub struct DesignMeshBody {
     pub tessellation_id: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct DesignMeshBodyWire {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scope_record_index"
-    )]
-    scope_record_index: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scope_body_ordinal"
-    )]
-    scope_body_ordinal: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_geometry_scope_record_index"
-    )]
-    geometry_scope_record_index: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_unsettled_scope_record_index"
-    )]
-    unsettled_scope_record_index: Option<u32>,
-    body_words: DesignMeshBodyWords,
-    body_words_offset: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    split_streams: Vec<DesignMeshSplitStream>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_face_group_metadata"
-    )]
-    face_group_metadata: Option<DesignMeshFaceGroups>,
-    /// Mesh-body record carrying placement and graph references.
-    body_record: DesignMeshRecordIdentity,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_body_name"
-    )]
-    body_name: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_body_native_frame"
-    )]
-    body_native_frame: Option<NativeBytes>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_body_variable_layout"
-    )]
-    body_variable_layout: Option<VariableMeshBodyLayout>,
-    /// Entry-name record joining the body to one `.paramesh` archive entry.
-    entry_name_record: DesignMeshRecordIdentity,
-    /// GUID record joining the body to the container's `fusion_uuid`.
-    guid_record: DesignMeshRecordIdentity,
-    /// One-to-one `ParaMesh` wrapper around `body_record`.
-    wrapper_record: DesignMeshRecordIdentity,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_wrapper_opaque_tail"
-    )]
-    wrapper_opaque_tail: Option<NativeBytes>,
-    /// Fixed Scene-state record owned by this mesh body.
-    scene_state_record: DesignMeshRecordIdentity,
-    /// Finite bound carried by the Scene-state footer; absent for its unset sentinel.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_state_bounds"
-    )]
-    scene_state_bounds: Option<DesignMeshSceneBoundsWire>,
-    /// Scene node connecting `body_record` to its state and auxiliary cache.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_node_record"
-    )]
-    scene_node_record: Option<DesignMeshRecordIdentity>,
-    /// Finite bound carried by the Scene-node footer; absent for its unset sentinel.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_node_bounds"
-    )]
-    scene_node_bounds: Option<DesignMeshSceneBoundsWire>,
-    /// Optional row-major affine transform carried by the placed Scene-node form.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_node_transform"
-    )]
-    scene_node_transform: Option<MeshAffineTransform>,
-    /// Byte offset of `scene_node_transform` when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_node_transform_offset"
-    )]
-    scene_node_transform_offset: Option<u64>,
-    /// Separately typed Scene auxiliary cache reached through the Scene node.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_auxiliary_record"
-    )]
-    scene_auxiliary_record: Option<DesignMeshRecordIdentity>,
-    /// Typed Design body-owner record referenced by `body_record`.
-    /// Multiple mesh bodies can reference the same owner.
-    owner_record: DesignMeshRecordIdentity,
-    /// Stored `.paramesh` archive-entry basename.
-    entry_name: String,
-    /// Byte offset of the UTF-16LE entry-name code units.
-    entry_name_offset: u64,
-    /// Container identity stored by both Design and `.paramesh` payloads.
-    fusion_uuid: DesignGuidText,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_guid_opaque_bytes"
-    )]
-    guid_opaque_bytes: Option<NativeBytes<[u8; 11]>>,
-    /// Container-local version-4 mesh UUID from protobuf registry field 12,
-    /// when the geometry container joined this Design body.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_container_mesh_uuid"
-    )]
-    container_mesh_uuid: Option<DesignMeshUuid>,
-    /// Byte offset of the ASCII `fusion_uuid` payload.
-    fusion_uuid_offset: u64,
-    /// Equal row-major container-to-model-centimetre affine transform.
-    transform: MeshAffineTransform,
-    /// Byte offsets of the two equal serialized transform blocks.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform_offsets"
-    )]
-    transform_offsets: Option<[u64; 2]>,
-    /// Byte offset of the body-to-feature-scope reference.
-    scope_reference_offset: u64,
-    /// Byte offset of the body-to-wrapper reference.
-    wrapper_reference_offset: u64,
-    /// Byte offset of the body-to-owner reference.
-    owner_reference_offset: u64,
-    /// Byte offset of the body-to-GUID reference.
-    guid_reference_offset: u64,
-    /// Byte offset of the body-to-Scene-node reference.
-    scene_node_reference_offset: u64,
-    /// Byte offset of the body's final collection backlink.
-    collection_reference_offset: u64,
-    /// Byte offset of the wrapper's reciprocal body reference.
-    wrapper_body_reference_offset: u64,
-    /// Byte offset of the entry-name record's GUID reference.
-    entry_guid_reference_offset: u64,
-    /// Byte offset of the GUID record's entry-name backlink.
-    guid_entry_reference_offset: u64,
-    /// Byte offset of the Scene node's state-record reference.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_state_reference_offset"
-    )]
-    scene_state_reference_offset: Option<u64>,
-    /// Byte offset of the Scene node's auxiliary-record reference.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_auxiliary_reference_offset"
-    )]
-    scene_auxiliary_reference_offset: Option<u64>,
-    /// Neutral tessellation projected from the joined container, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_tessellation_id"
-    )]
-    tessellation_id: Option<String>,
+crate::wire_forms::wire_forms! {
+#[derive(Deserialize)]
+struct DesignMeshBodyWire;
+#[derive(Serialize)]
+struct DesignMeshBodyWireRef<'a>;
+{
+#[serde(default, deserialize_with = "deserialize_scope_record_index", skip_serializing_if = "Option::is_none")]
+scope_record_index: Option<u32>,
+#[serde(default, deserialize_with = "deserialize_scope_body_ordinal", skip_serializing_if = "Option::is_none")]
+scope_body_ordinal: Option<u32>,
+#[serde(default, deserialize_with = "deserialize_geometry_scope_record_index", skip_serializing_if = "Option::is_none")]
+geometry_scope_record_index: Option<u32>,
+#[serde(default, deserialize_with = "deserialize_unsettled_scope_record_index", skip_serializing_if = "Option::is_none")]
+unsettled_scope_record_index: Option<u32>,
+body_words: DesignMeshBodyWords => &'a DesignMeshBodyWords,
+body_words_offset: u64,
+#[serde(default, skip_serializing_if = "<[DesignMeshSplitStream]>::is_empty")]
+split_streams: Vec<DesignMeshSplitStream> => &'a [DesignMeshSplitStream],
+#[serde(default, deserialize_with = "deserialize_face_group_metadata", skip_serializing_if = "Option::is_none")]
+face_group_metadata: Option<DesignMeshFaceGroups> => Option<&'a DesignMeshFaceGroups>,
+/// Mesh-body record carrying placement and graph references.
+body_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+#[serde(default, deserialize_with = "deserialize_body_name", skip_serializing_if = "Option::is_none")]
+body_name: Option<String> => Option<&'a str>,
+#[serde(default, deserialize_with = "deserialize_body_native_frame", skip_serializing_if = "Option::is_none")]
+body_native_frame: Option<NativeBytes> => Option<NativeBytes<&'a [u8]>>,
+#[serde(default, deserialize_with = "deserialize_body_variable_layout", skip_serializing_if = "Option::is_none")]
+body_variable_layout: Option<VariableMeshBodyLayout> => Option<&'a VariableMeshBodyLayout>,
+/// Entry-name record joining the body to one `.paramesh` archive entry.
+entry_name_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// GUID record joining the body to the container's `fusion_uuid`.
+guid_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// One-to-one `ParaMesh` wrapper around `body_record`.
+wrapper_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+#[serde(default, deserialize_with = "deserialize_wrapper_opaque_tail", skip_serializing_if = "Option::is_none")]
+wrapper_opaque_tail: Option<NativeBytes> => Option<NativeBytes<&'a [u8]>>,
+/// Fixed Scene-state record owned by this mesh body.
+scene_state_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// Finite bound carried by the Scene-state footer; absent for its unset sentinel.
+#[serde(default, deserialize_with = "deserialize_scene_state_bounds", skip_serializing_if = "Option::is_none")]
+scene_state_bounds: Option<DesignMeshSceneBoundsWire>,
+/// Scene node connecting `body_record` to its state and auxiliary cache.
+#[serde(default, deserialize_with = "deserialize_scene_node_record", skip_serializing_if = "Option::is_none")]
+scene_node_record: Option<DesignMeshRecordIdentity> => Option<DesignMeshRecordIdentityWireRef<'a>>,
+/// Finite bound carried by the Scene-node footer; absent for its unset sentinel.
+#[serde(default, deserialize_with = "deserialize_scene_node_bounds", skip_serializing_if = "Option::is_none")]
+scene_node_bounds: Option<DesignMeshSceneBoundsWire>,
+/// Optional row-major affine transform carried by the placed Scene-node form.
+#[serde(default, deserialize_with = "deserialize_scene_node_transform", skip_serializing_if = "Option::is_none")]
+scene_node_transform: Option<MeshAffineTransform>,
+/// Byte offset of `scene_node_transform` when present.
+#[serde(default, deserialize_with = "deserialize_scene_node_transform_offset", skip_serializing_if = "Option::is_none")]
+scene_node_transform_offset: Option<u64>,
+/// Separately typed Scene auxiliary cache reached through the Scene node.
+#[serde(default, deserialize_with = "deserialize_scene_auxiliary_record", skip_serializing_if = "Option::is_none")]
+scene_auxiliary_record: Option<DesignMeshRecordIdentity> => Option<DesignMeshRecordIdentityWireRef<'a>>,
+/// Typed Design body-owner record referenced by `body_record`.
+/// Multiple mesh bodies can reference the same owner.
+owner_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// Stored `.paramesh` archive-entry basename.
+entry_name: String => &'a str,
+/// Byte offset of the UTF-16LE entry-name code units.
+entry_name_offset: u64,
+/// Container identity stored by both Design and `.paramesh` payloads.
+fusion_uuid: DesignGuidText => &'a DesignGuidText,
+#[serde(default, deserialize_with = "deserialize_guid_opaque_bytes", skip_serializing_if = "Option::is_none")]
+guid_opaque_bytes: Option<NativeBytes<[u8; 11]>> => Option<NativeBytes<&'a [u8]>>,
+/// Container-local version-4 mesh UUID from protobuf registry field 12,
+/// when the geometry container joined this Design body.
+#[serde(default, deserialize_with = "deserialize_container_mesh_uuid", skip_serializing_if = "Option::is_none")]
+container_mesh_uuid: Option<DesignMeshUuid> => Option<&'a DesignMeshUuid>,
+/// Byte offset of the ASCII `fusion_uuid` payload.
+fusion_uuid_offset: u64,
+/// Equal row-major container-to-model-centimetre affine transform.
+transform: MeshAffineTransform,
+/// Byte offsets of the two equal serialized transform blocks.
+#[serde(default, deserialize_with = "deserialize_transform_offsets", skip_serializing_if = "Option::is_none")]
+transform_offsets: Option<[u64; 2]>,
+/// Byte offset of the body-to-feature-scope reference.
+scope_reference_offset: u64,
+/// Byte offset of the body-to-wrapper reference.
+wrapper_reference_offset: u64,
+/// Byte offset of the body-to-owner reference.
+owner_reference_offset: u64,
+/// Byte offset of the body-to-GUID reference.
+guid_reference_offset: u64,
+/// Byte offset of the body-to-Scene-node reference.
+scene_node_reference_offset: u64,
+/// Byte offset of the body's final collection backlink.
+collection_reference_offset: u64,
+/// Byte offset of the wrapper's reciprocal body reference.
+wrapper_body_reference_offset: u64,
+/// Byte offset of the entry-name record's GUID reference.
+entry_guid_reference_offset: u64,
+/// Byte offset of the GUID record's entry-name backlink.
+guid_entry_reference_offset: u64,
+/// Byte offset of the Scene node's state-record reference.
+#[serde(default, deserialize_with = "deserialize_scene_state_reference_offset", skip_serializing_if = "Option::is_none")]
+scene_state_reference_offset: Option<u64>,
+/// Byte offset of the Scene node's auxiliary-record reference.
+#[serde(default, deserialize_with = "deserialize_scene_auxiliary_reference_offset", skip_serializing_if = "Option::is_none")]
+scene_auxiliary_reference_offset: Option<u64>,
+/// Neutral tessellation projected from the joined container, when present.
+#[serde(default, deserialize_with = "deserialize_tessellation_id", skip_serializing_if = "Option::is_none")]
+tessellation_id: Option<String> => Option<&'a String>,
+}
 }
 
 cadmpeg_core::named_optional_field!(deserialize_scope_body_ordinal, u32, "scope_body_ordinal");
@@ -1429,86 +1286,6 @@ cadmpeg_core::named_optional_field!(
     u64,
     "scene_auxiliary_reference_offset"
 );
-
-impl From<DesignMeshBody> for DesignMeshBodyWire {
-    fn from(value: DesignMeshBody) -> Self {
-        let wrapper_body_reference_offset = value.wrapper_body_reference_offset();
-        let fusion_uuid_offset = value.guid.value_offset();
-        let guid_entry_reference_offset = value.guid.entry_reference_offset();
-        let entry_name_offset = value.entry.name_offset();
-        let entry_guid_reference_offset = value.entry.guid_reference_offset();
-        let transform_offsets = value.placement.transform_offsets();
-        let scope_reference_offset = value.placement.scope_reference_offset();
-        let wrapper_reference_offset = value.placement.wrapper_reference_offset();
-        let owner_reference_offset = value.placement.owner_reference_offset();
-        let guid_reference_offset = value.placement.guid_reference_offset();
-        let scene_node_reference_offset = value.placement.scene_node_reference_offset();
-        let collection_reference_offset = value.placement.collection_reference_offset();
-        let (scene_state_record, scene_state_bounds) = value.scene_state.into_wire();
-        let mut scene_node_record = None;
-        let mut scene_node_bounds = None;
-        let mut scene_node_transform = None;
-        let mut scene_auxiliary_record = None;
-        let mut scene_state_reference_offset = None;
-        let mut scene_auxiliary_reference_offset = None;
-        if let Some(link) = value.scene_link {
-            scene_state_reference_offset = Some(link.node.state_reference_offset());
-            scene_auxiliary_reference_offset = Some(link.node.auxiliary_reference_offset());
-            let (record, bounds, transform) = link.node.into_wire();
-            scene_node_record = Some(record);
-            scene_node_bounds = bounds;
-            scene_node_transform = transform;
-            scene_auxiliary_record = Some(link.auxiliary_record);
-        }
-        Self {
-            scope_record_index: value.scope_record_index,
-            scope_body_ordinal: value.scope_body_ordinal,
-            geometry_scope_record_index: value.geometry_scope_record_index,
-            unsettled_scope_record_index: value.unsettled_scope_record_index,
-            body_words_offset: value.placement.record().byte_offset()
-                + u64_from_index(crate::layout::paramesh_mesh_body_join_prefix::BODY_WORD),
-            body_words: value.words,
-            split_streams: value.split_streams,
-            face_group_metadata: value.face_group_metadata,
-            body_record: value.placement.record,
-            body_name: value.placement.body_name,
-            body_native_frame: value.placement.native_frame,
-            body_variable_layout: value.placement.variable_layout,
-            entry_name_record: value.entry.record,
-            guid_record: value.guid.record,
-            wrapper_record: value.wrapper_record,
-            wrapper_opaque_tail: value.wrapper_opaque_tail,
-            scene_state_record,
-            scene_state_bounds,
-            scene_node_record,
-            scene_node_bounds,
-            scene_node_transform: scene_node_transform.map(|located| located.value),
-            scene_node_transform_offset: scene_node_transform.map(|located| located.offset),
-            scene_auxiliary_record,
-            owner_record: value.owner_record,
-            entry_name: value.entry.name,
-            entry_name_offset,
-            fusion_uuid: value.guid.value,
-            guid_opaque_bytes: value.guid.opaque_run.map(NativeBytes::new),
-            container_mesh_uuid: value.container_mesh_uuid,
-            fusion_uuid_offset,
-            transform: value.placement.transform,
-            transform_offsets,
-            scope_reference_offset,
-            wrapper_reference_offset,
-            owner_reference_offset,
-            guid_reference_offset,
-            scene_node_reference_offset,
-            collection_reference_offset,
-            wrapper_body_reference_offset,
-            entry_guid_reference_offset,
-            guid_entry_reference_offset,
-            scene_state_reference_offset,
-            scene_auxiliary_reference_offset,
-            tessellation_id: value.tessellation_id,
-        }
-    }
-}
 
 impl TryFrom<DesignMeshBodyWire> for DesignMeshBody {
     type Error = String;
@@ -2100,16 +1877,6 @@ impl DesignMeshCollection {
     pub fn record(&self) -> &DesignMeshRecordIdentity {
         &self.record
     }
-    #[cfg(test)]
-    fn base_record(&self) -> DesignMeshRecordIdentity {
-        let prefix = self.prefix_len();
-        DesignMeshRecordIdentity {
-            class_tag: self.base_class_tag.clone(),
-            record_index: self.record.record_index,
-            byte_offset: self.record.byte_offset() + prefix,
-            frame_length: self.record.frame_length() - prefix,
-        }
-    }
     fn body_count(&self) -> u64 {
         u64::from(self.body_count)
     }
@@ -2344,31 +2111,27 @@ impl DesignMeshFeature {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct MeshScopeWire {
-    #[serde(rename = "scope_record")]
-    record: DesignMeshRecordIdentity,
-    #[serde(rename = "scope_base_record")]
-    base_record: DesignMeshRecordIdentity,
-    #[serde(rename = "scope_owner_record_index")]
-    owner_record_index: u32,
-    #[serde(rename = "scope_owner_reference_offset")]
-    owner_reference_offset: u64,
-    #[serde(rename = "scope_body_count_offset")]
-    body_count_offset: u64,
-    #[serde(
-        rename = "scope_flagged_word",
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scope_flagged_word"
-    )]
-    flagged_word: Option<u32>,
-    #[serde(
-        rename = "scope_absent_body_records",
-        default,
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    absent_body_records: Vec<u32>,
+crate::wire_forms::wire_forms! {
+#[derive(Deserialize)]
+struct MeshScopeWire;
+#[derive(Serialize)]
+struct MeshScopeWireRef<'a>;
+{
+#[serde(rename = "scope_record")]
+record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+#[serde(rename = "scope_base_record")]
+base_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+#[serde(rename = "scope_owner_record_index")]
+owner_record_index: u32,
+#[serde(rename = "scope_owner_reference_offset")]
+owner_reference_offset: u64,
+#[serde(rename = "scope_body_count_offset")]
+body_count_offset: u64,
+#[serde(rename = "scope_flagged_word", default, deserialize_with = "deserialize_scope_flagged_word", skip_serializing_if = "Option::is_none")]
+flagged_word: Option<u32>,
+#[serde(rename = "scope_absent_body_records", default, skip_serializing_if = "<[u32]>::is_empty")]
+absent_body_records: Vec<u32> => &'a [u32],
+}
 }
 
 cadmpeg_core::named_optional_field!(deserialize_scope_flagged_word, u32, "scope_flagged_word");
@@ -2395,109 +2158,64 @@ impl TryFrom<MeshScopeWire> for DesignMeshScope {
     }
 }
 
-impl From<DesignMeshScope> for MeshScopeWire {
-    fn from(scope: DesignMeshScope) -> Self {
-        Self {
-            record: scope.record().clone(),
-            base_record: scope.base_record(),
-            owner_record_index: scope.owner_record_index(),
-            owner_reference_offset: scope.owner_reference_offset(),
-            body_count_offset: scope.body_count_offset(),
-            flagged_word: scope.flagged_word(),
-            absent_body_records: scope.absent_body_records,
-        }
-    }
-}
-
+crate::wire_forms::wire_forms! {
 /// One complete `Base Mesh Feature` Design graph.
-#[derive(Serialize, Deserialize)]
-struct DesignMeshFeatureWire {
-    /// Globally unique deterministic identity keyed by the feature-scope record.
-    id: String,
-    scopes: Vec<MeshScopeWire>,
-    /// Typed `ParaMesh` body-collection record.
-    collection_record: DesignMeshRecordIdentity,
-    /// Paired same-index base record inside the collection.
-    collection_base_record: DesignMeshRecordIdentity,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_flagged_data"
-    )]
-    collection_flagged_data: Option<DesignMeshFlaggedCollection>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_received_count"
-    )]
-    collection_received_count: Option<u32>,
-    /// Typed `ParaMesh` texture-table record owned by the collection.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_texture_table_record"
-    )]
-    texture_table_record: Option<DesignMeshRecordIdentity>,
-    body_count_offsets: [u64; 2],
-    /// Ordered mesh-body record identities owned by the feature.
-    body_record_indices: Vec<u32>,
-    /// Scope body-reference offsets of the bodies with a scope ordinal, in body
-    /// order.
-    scope_body_reference_offsets: Vec<u64>,
-    /// Offsets of every body reference of the collection.
-    collection_body_reference_offsets: Vec<u64>,
-    /// Byte offset of the collection's texture-table reference.
-    texture_table_reference_offset: u64,
-    /// Typed Design owner of the mesh-body collection.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_owner_record"
-    )]
-    collection_owner_record: Option<DesignMeshRecordIdentity>,
-    /// Byte offset of the collection's owner reference.
-    collection_owner_reference_offset: u64,
-    /// Byte offset of the owner's reciprocal collection reference.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_owner_backlink_offset"
-    )]
-    collection_owner_backlink_offset: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_owner_name_count"
-    )]
-    collection_owner_name_count: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_owner_native_frame"
-    )]
-    collection_owner_native_frame: Option<NativeBytes>,
-    /// Byte offset of the texture flags-map count.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_texture_flags_count_offset"
-    )]
-    texture_flags_count_offset: Option<u64>,
-    /// Byte offset of the texture filename-map count.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_texture_filename_count_offset"
-    )]
-    texture_filename_count_offset: Option<u64>,
-    /// Mesh bodies in the source collection order.
-    bodies: Vec<DesignMeshBodyWire>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
-    /// Texture resources in flags-map order.
-    textures: Vec<DesignMeshTextureResourceWire>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    operation_bodies: Vec<DesignMeshOperationBody>,
+#[derive(Deserialize)]
+struct DesignMeshFeatureWire;
+#[derive(Serialize)]
+struct DesignMeshFeatureWireRef<'a>;
+{
+/// Globally unique deterministic identity keyed by the feature-scope record.
+id: String => &'a str,
+scopes: Vec<MeshScopeWire> => serialize::ScopeRows<'a>,
+/// Typed `ParaMesh` body-collection record.
+collection_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// Paired same-index base record inside the collection.
+collection_base_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+#[serde(default, deserialize_with = "deserialize_collection_flagged_data", skip_serializing_if = "Option::is_none")]
+collection_flagged_data: Option<DesignMeshFlaggedCollection> => Option<&'a DesignMeshFlaggedCollection>,
+#[serde(default, deserialize_with = "deserialize_collection_received_count", skip_serializing_if = "Option::is_none")]
+collection_received_count: Option<u32>,
+/// Typed `ParaMesh` texture-table record owned by the collection.
+#[serde(default, deserialize_with = "deserialize_texture_table_record", skip_serializing_if = "Option::is_none")]
+texture_table_record: Option<DesignMeshRecordIdentity> => Option<DesignMeshRecordIdentityWireRef<'a>>,
+body_count_offsets: [u64; 2],
+/// Ordered mesh-body record identities owned by the feature.
+body_record_indices: Vec<u32> => SliceColumn<'a, DesignMeshBody, u32>,
+/// Scope body-reference offsets of the bodies with a scope ordinal, in body
+/// order.
+scope_body_reference_offsets: Vec<u64> => serialize::ScopeOffsets<'a>,
+/// Offsets of every body reference of the collection.
+collection_body_reference_offsets: Vec<u64> => serialize::BodyReferenceOffsets,
+/// Byte offset of the collection's texture-table reference.
+texture_table_reference_offset: u64,
+/// Typed Design owner of the mesh-body collection.
+#[serde(default, deserialize_with = "deserialize_collection_owner_record", skip_serializing_if = "Option::is_none")]
+collection_owner_record: Option<DesignMeshRecordIdentity> => Option<DesignMeshRecordIdentityWireRef<'a>>,
+/// Byte offset of the collection's owner reference.
+collection_owner_reference_offset: u64,
+/// Byte offset of the owner's reciprocal collection reference.
+#[serde(default, deserialize_with = "deserialize_collection_owner_backlink_offset", skip_serializing_if = "Option::is_none")]
+collection_owner_backlink_offset: Option<u64>,
+#[serde(default, deserialize_with = "deserialize_collection_owner_name_count", skip_serializing_if = "Option::is_none")]
+collection_owner_name_count: Option<u32>,
+#[serde(default, deserialize_with = "deserialize_collection_owner_native_frame", skip_serializing_if = "Option::is_none")]
+collection_owner_native_frame: Option<NativeBytes> => Option<NativeBytes<&'a [u8]>>,
+/// Byte offset of the texture flags-map count.
+#[serde(default, deserialize_with = "deserialize_texture_flags_count_offset", skip_serializing_if = "Option::is_none")]
+texture_flags_count_offset: Option<u64>,
+/// Byte offset of the texture filename-map count.
+#[serde(default, deserialize_with = "deserialize_texture_filename_count_offset", skip_serializing_if = "Option::is_none")]
+texture_filename_count_offset: Option<u64>,
+/// Mesh bodies in the source collection order.
+bodies: Vec<DesignMeshBodyWire> => SliceColumn<'a, DesignMeshBody, serialize::BodyRef<'a>>,
+#[serde(default, skip_serializing_if = "<[DesignMeshUnjoinedBody]>::is_empty")]
+unjoined_bodies: Vec<DesignMeshUnjoinedBody> => &'a [DesignMeshUnjoinedBody],
+/// Texture resources in flags-map order.
+textures: Vec<DesignMeshTextureResourceWire> => serialize::TextureRows<'a>,
+#[serde(default, skip_serializing_if = "<[DesignMeshOperationBody]>::is_empty")]
+operation_bodies: Vec<DesignMeshOperationBody> => &'a [DesignMeshOperationBody],
+}
 }
 
 cadmpeg_core::named_optional_field!(
@@ -2668,64 +2386,6 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
     }
 }
 
-#[cfg(test)]
-impl From<DesignMeshFeature> for DesignMeshFeatureWire {
-    #[allow(clippy::disallowed_methods)]
-    fn from(value: DesignMeshFeature) -> Self {
-        let mut body_record_indices = Vec::with_capacity(value.bodies.len());
-        let body_count_offsets = value.body_count_offsets();
-        let scope_body_reference_offsets = value.scope_body_reference_offsets().collect();
-        let collection_body_reference_offsets = value.collection_body_reference_offsets().collect();
-        let mut bodies = Vec::with_capacity(value.bodies.len());
-        for body in value.bodies {
-            body_record_indices.push(body.placement.record().record_index());
-            bodies.push(body.into());
-        }
-        let owner = value.collection_owner.as_ref();
-        let collection_owner_backlink_offset =
-            owner.map(DesignMeshCollectionOwner::backlink_offset);
-        let collection_owner_name_count = owner.and_then(DesignMeshCollectionOwner::name_count);
-        let collection_owner_native_frame = owner.and_then(|owner| owner.native_frame().cloned());
-        let table = value.texture_table.map(DesignMeshTextureTable::into_wire);
-        let (
-            texture_table_record,
-            texture_flags_count_offset,
-            texture_filename_count_offset,
-            textures,
-        ) = match table {
-            Some((record, flags, filenames, rows)) => {
-                (Some(record), Some(flags), Some(filenames), rows)
-            }
-            None => (None, None, None, Vec::new()),
-        };
-        Self {
-            operation_bodies: value.operation_bodies,
-            unjoined_bodies: value.unjoined_bodies,
-            body_record_indices,
-            scope_body_reference_offsets,
-            collection_body_reference_offsets,
-            bodies,
-            id: value.id,
-            scopes: value.scopes.into_iter().map(MeshScopeWire::from).collect(),
-            collection_record: value.collection.record().clone(),
-            collection_base_record: value.collection.base_record(),
-            collection_flagged_data: value.collection.flagged_data.clone(),
-            collection_received_count: value.collection.received_count(),
-            texture_table_record,
-            body_count_offsets,
-            texture_table_reference_offset: value.collection.texture_table_reference_offset(),
-            collection_owner_record: value.collection_owner.map(|owner| owner.record),
-            collection_owner_reference_offset: value.collection.owner_reference_offset(),
-            collection_owner_backlink_offset,
-            collection_owner_name_count,
-            collection_owner_native_frame,
-            texture_flags_count_offset,
-            texture_filename_count_offset,
-            textures,
-        }
-    }
-}
-
 /// Exact identity and source extent of one indexed Design mesh record.
 #[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
 #[serde(try_from = "DesignMeshRecordIdentityWire")]
@@ -2772,29 +2432,27 @@ impl DesignMeshRecordIdentity {
     }
 }
 
-/// Exact identity and source extent of one indexed Design mesh record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DesignMeshRecordIdentityWire {
-    /// Source per-file dynamic three-digit ASCII class tag.
-    class_tag: String,
-    /// Stream-local indexed-record identity.
-    record_index: u32,
-    /// Byte offset of the indexed header in the Design `BulkStream`.
-    byte_offset: u64,
-    /// Complete primary or nested record length in bytes.
-    frame_length: u64,
+crate::wire_forms::wire_forms! {
+    /// Exact identity and source extent of one indexed Design mesh record.
+    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    struct DesignMeshRecordIdentityWire;
+    #[derive(Serialize)]
+    struct DesignMeshRecordIdentityWireRef<'a>;
+    {
+        /// Source per-file dynamic three-digit ASCII class tag.
+        class_tag: String => &'a str,
+        /// Stream-local indexed-record identity.
+        record_index: u32,
+        /// Byte offset of the indexed header in the Design `BulkStream`.
+        byte_offset: u64,
+        /// Complete primary or nested record length in bytes.
+        frame_length: u64,
+    }
 }
 
 impl Serialize for DesignMeshRecordIdentity {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            class_tag: &'a str,
-            record_index: u32,
-            byte_offset: u64,
-            frame_length: u64,
-        }
-        WireRef {
+        DesignMeshRecordIdentityWireRef {
             class_tag: self.class_tag.as_str(),
             record_index: self.record_index.get(),
             byte_offset: self.byte_offset,
@@ -2813,18 +2471,6 @@ impl TryFrom<DesignMeshRecordIdentityWire> for DesignMeshRecordIdentity {
             wire.byte_offset,
             wire.frame_length,
         )
-    }
-}
-
-#[cfg(test)]
-impl From<DesignMeshRecordIdentity> for DesignMeshRecordIdentityWire {
-    fn from(record: DesignMeshRecordIdentity) -> Self {
-        Self {
-            class_tag: record.class_tag.into(),
-            record_index: record.record_index.get(),
-            byte_offset: record.byte_offset,
-            frame_length: record.frame_length,
-        }
     }
 }
 

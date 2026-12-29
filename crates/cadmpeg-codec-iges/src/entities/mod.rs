@@ -159,7 +159,7 @@ fn push_given_up_loss(
     give_up(losses, entry, cause, attributed_note(entry, code, message));
 }
 
-fn entity_record(sequence: u32) -> Identity {
+pub(crate) fn entity_record(sequence: u32) -> Identity {
     Identity::compose(
         &cadmpeg_ir::identity_namespace!("iges", "entity", "directory"),
         sequence,

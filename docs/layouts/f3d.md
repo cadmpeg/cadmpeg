@@ -18045,6 +18045,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 21 | 11 | `owner` | `bytes[11]` | little | spec | Its scalar-parameter owner is the marked reference at offset 21. |
+| 40 | 4 | `sense_word` | `u32` | little | spec | The u32 sense word of an angular relation at offset 40 |
 | 48 | 11 | `first_point` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
 | 63 | 11 | `first_locator` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
 | 74 | 11 | `component` | `bytes[11]` | little | spec | and the angular form at offsets 48, 63, 74, 89, 104, 119, and 134 |
@@ -18058,7 +18059,8 @@ Parsed by:
 Unstated regions:
 
 - `0..21` (21 B): Indexed relation header and zero run.
-- `32..48` (16 B): Zero run and two u32 words before the first point reference.
+- `32..40` (8 B): Zero run.
+- `44..48` (4 B): The u32 one before the first point reference.
 - `59..63` (4 B): The u32 one before the first locator reference.
 - `85..89` (4 B): The u32 one before the first group reference.
 - `100..104` (4 B): The u32 one before the second group reference.
