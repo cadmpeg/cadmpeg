@@ -459,8 +459,7 @@ fn window_prefix<'a, I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
     workers: usize,
     items: &'a [I],
-    chunk_size: usize,
-    chunks_per_worker: usize,
+    (chunk_size, chunks_per_worker): (usize, usize),
     run: impl Fn(&DecodeContext<'_>, &'a [I]) -> Option<T> + Sync,
     mut accept: impl FnMut(&T) -> bool,
     mut consume: impl FnMut(T),
@@ -473,7 +472,7 @@ fn window_prefix<'a, I: Sync, T: Send>(
             .unwrap_or(items.len());
         'windows: for window in items.chunks(window_size) {
             let chunks: Vec<_> = window.chunks(chunk_size).collect();
-            let forks = ctx.fork_each(workers, &chunks, |local, chunk| run(local, chunk));
+            let forks = ctx.fork_each(workers, &chunks, run);
             let complete = forks.len() == chunks.len();
             for (chunk, fork) in chunks.iter().zip(forks) {
                 if !accept(&fork.value) || !ctx.commit_fork(&fork) {
@@ -502,8 +501,7 @@ pub fn compared_chunks<'a, I: Sync, T: Send, E>(
         ctx,
         workers,
         items,
-        chunk_size,
-        2,
+        (chunk_size, 2),
         |local, chunk| {
             let mut values = Vec::new();
             run(local, chunk, &mut values).ok()?;
@@ -770,8 +768,7 @@ pub fn pcurve_image_comparisons<'ir>(
         ctx,
         workers,
         coedges,
-        CHUNK,
-        1,
+        (CHUNK, 1),
         |local, chunk| {
             let work = WorkBudget::new(1 << 20);
             let mut found = Vec::new();
@@ -1251,6 +1248,7 @@ fn pcurve_parameter_seeds(
         let [start, end] = domain.endpoints();
         seeds.extend([start, start.midpoint(end), end]);
     }
+    let domain_bounds = domain.map(crate::scalar::IncreasingParameterInterval::endpoints);
     let mut current = &pcurve.geometry;
     loop {
         match current {
@@ -1258,11 +1256,11 @@ fn pcurve_parameter_seeds(
             PcurveGeometry::Trimmed(trimmed) => current = trimmed.basis(),
             PcurveGeometry::Offset(offset) => current = offset.basis(),
             PcurveGeometry::Nurbs { nurbs } => {
-                push_knot_span_midpoints(nurbs.knots(), domain.map(|d| d.endpoints()), &mut seeds);
+                push_knot_span_midpoints(nurbs.knots(), domain_bounds, &mut seeds);
                 break;
             }
             PcurveGeometry::PolarNurbs { nurbs } => {
-                push_knot_span_midpoints(nurbs.knots(), domain.map(|d| d.endpoints()), &mut seeds);
+                push_knot_span_midpoints(nurbs.knots(), domain_bounds, &mut seeds);
                 break;
             }
             _ => break,

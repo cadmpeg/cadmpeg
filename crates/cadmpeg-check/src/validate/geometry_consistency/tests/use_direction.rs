@@ -99,11 +99,11 @@ fn a_wavy_spline_pcurve_without_range_finds_its_vertices() {
     use cadmpeg_ir::scalar::FinitePoint3;
 
     let mut ir = untrimmed_surface_curve();
-    let spans = 12_usize;
+    let spans = 12_u32;
     let degree = 3_usize;
     let mut knots = vec![0.0; degree + 1];
     for step in 1..spans {
-        knots.push(step as f64 / spans as f64);
+        knots.push(f64::from(step) / f64::from(spans));
     }
     knots.extend(std::iter::repeat_n(1.0, degree + 1));
     let poles = vec![
