@@ -174,15 +174,19 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
         let Some(baseline) = readable(source.decoded(ctx, token))? else {
             return Ok(None);
         };
-        let Some(baseline) = crate::writer::primitives::f3d_native(ctx, token, baseline.ir())?
-        else {
+        let Some(stated) = baseline.ir().native.own(token) else {
             return Ok(None);
         };
-        let compacted =
-            cadmpeg_f3d_native::native::F3dNative::is_source_image_compacted(&baseline, namespace);
+        let compacted = cadmpeg_f3d_native::native::F3dNative::is_source_image_compacted(
+            baseline.ir(),
+            stated,
+            namespace,
+        );
         let mut native = cadmpeg_f3d_native::native::F3dNative::load_inner(ctx, namespace)?;
         if compacted {
-            native.merge_missing_source_backed(&baseline);
+            native.merge_missing_source_backed(&cadmpeg_f3d_native::native::F3dNative::load_inner(
+                ctx, stated,
+            )?);
         }
         if needs_history_children {
             crate::history::restore_state_children(
