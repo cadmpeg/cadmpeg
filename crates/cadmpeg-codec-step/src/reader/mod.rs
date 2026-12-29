@@ -521,7 +521,8 @@ fn decode_exchange_mode(
             session.ctx,
         )?;
         session.charge_pending_ir_entities("step_validation_decode")?;
-        let mut counts = pmi::counts::decode(exchange, &product.value, &session.ir, session.ctx)?;
+        let mut counts =
+            pmi::counts::decode(exchange, &product.value, &mut session.ir, session.ctx)?;
         let mut validation = validation::decode(
             validation::ValidationSources {
                 input,
@@ -561,12 +562,7 @@ fn decode_exchange_mode(
             session.ctx,
             &mut session.admitted_ir_entities,
         )?;
-        if !session.ir.geometry.points.is_empty()
-            || !session.ir.geometry.curves.is_empty()
-            || !session.ir.geometry.surfaces.is_empty()
-            || !session.ir.geometry.bodies.is_empty()
-            || !session.ir.model.tessellations.is_empty()
-        {
+        if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,

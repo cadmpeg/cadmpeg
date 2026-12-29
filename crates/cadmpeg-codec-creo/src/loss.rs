@@ -25,6 +25,12 @@ pub(crate) enum CreoLossCode {
     CompressedSectionUnexpanded => ("container.compressed-section-unexpanded", Warning, RecordNotTyped),
     PhysicalGeometryOwnerUnresolved => ("container.physical-geometry-owner-unresolved", Warning, RecordNotTyped),
     SurfaceRowRepeated => ("container.surface-row-repeated", Warning, RecordNotTyped),
+    /// A counted `srf_array` frame holds more rows than it declares, so its rows are withheld.
+    SurfaceArrayOverfull => ("container.surface-array-overfull", Warning, RecordNotTyped),
+    /// A counted `lo_array` frame holds more rows than it declares, so its rows are withheld.
+    LoopArrayOverfull => ("container.loop-array-overfull", Warning, RecordNotTyped),
+    /// A `dim_array` table could not be read completely, so its rows are withheld.
+    DimensionTableUnread => ("feature.dimension-table-unread", Warning, FeatureHistoryRetained),
     SurfaceContourChainUnresolved => ("geometry.surface-contour-chain-unresolved", Warning, GeometryNotTransferred),
     TabulatedCylinderReplayUnresolved => ("geometry.tabulated-cylinder-replay-unresolved", Warning, GeometryNotTransferred),
     ConstructionPlaneUnread => ("geometry.construction-plane-unread", Warning, RecordNotTyped),
@@ -289,6 +295,9 @@ mod tests {
                 "container.compressed-section-unexpanded",
                 "container.physical-geometry-owner-unresolved",
                 "container.surface-row-repeated",
+                "container.surface-array-overfull",
+                "container.loop-array-overfull",
+                "feature.dimension-table-unread",
                 "geometry.surface-contour-chain-unresolved",
                 "geometry.tabulated-cylinder-replay-unresolved",
                 "geometry.construction-plane-unread",

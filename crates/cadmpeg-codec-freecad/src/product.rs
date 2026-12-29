@@ -52,6 +52,7 @@ pub(crate) struct ProductNodes {
     pub(crate) deferred: Vec<Deferred>,
     pub(crate) mirrors: Vec<copies::ComponentMirror>,
     pub(crate) patterns: Vec<array_layout::CopyPattern>,
+    pub(crate) consumed_path_arrays: HashSet<String>,
 }
 
 pub(crate) struct UnresolvedLink {
@@ -480,6 +481,7 @@ pub(crate) fn transfer(
         deferred,
         mirrors: Vec::new(),
         patterns: Vec::new(),
+        consumed_path_arrays: HashSet::new(),
     })
 }
 
