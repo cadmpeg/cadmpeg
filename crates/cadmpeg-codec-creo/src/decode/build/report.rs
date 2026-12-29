@@ -5,7 +5,7 @@ use crate::container::SectionRole;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
 use crate::container::{self, ContainerScan};
 use crate::loss::CreoLossCode;
