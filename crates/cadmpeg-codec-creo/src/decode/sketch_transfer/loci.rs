@@ -26,7 +26,6 @@ use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::scalar::FiniteVector;
 use std::collections::BTreeMap;
 
-const EPS_NONDEGENERATE_LINE: f64 = 0.000_000_000_001_f64;
 const EPS_LOCUS_COORDINATE: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
@@ -67,12 +66,12 @@ pub(super) fn section_point_locus(
                     PointLocusKind::End
                 }
                 crate::feature::definitions::FeatureSegmentKind::Arc([end, _])
-                    if end == point_id =>
+                    if segment.arc_orientation == Some(0) && end == point_id =>
                 {
                     PointLocusKind::End
                 }
                 crate::feature::definitions::FeatureSegmentKind::Arc([_, start])
-                    if start == point_id =>
+                    if segment.arc_orientation == Some(0) && start == point_id =>
                 {
                     PointLocusKind::Start
                 }
@@ -242,12 +241,17 @@ pub(in super::super) fn section_skamp_locus(
     if let Some(segment) = unique_decoded_section_segment(definition, item.entity_id) {
         return match (segment.kind, item.sense) {
             (_, 0) => Some(SketchLocus::Entity(entity)),
-            (crate::feature::definitions::FeatureSegmentKind::Arc(_), 2) => {
+            (crate::feature::definitions::FeatureSegmentKind::Arc(_), 2)
+                if segment.arc_orientation == Some(0) =>
+            {
                 Some(SketchLocus::End(entity))
             }
-            (crate::feature::definitions::FeatureSegmentKind::Arc(_), 3) => {
+            (crate::feature::definitions::FeatureSegmentKind::Arc(_), 3)
+                if segment.arc_orientation == Some(0) =>
+            {
                 Some(SketchLocus::Start(entity))
             }
+            (crate::feature::definitions::FeatureSegmentKind::Arc(_), 2 | 3) => None,
             (crate::feature::definitions::FeatureSegmentKind::Arc(_), 4) => {
                 Some(SketchLocus::Center(entity))
             }
@@ -989,20 +993,18 @@ pub(in super::super) fn section_skamp_line_midpoint_sources(
         else {
             return None;
         };
-        let scale = [first_u, first_v, second_u, second_v]
-            .into_iter()
-            .map(f64::abs)
-            .fold(1.0, f64::max);
         let midpoint = FiniteVector::new([
             f64::midpoint(first_u, second_u),
             f64::midpoint(first_v, second_v),
         ])?;
-        ((second_u - first_u).hypot(second_v - first_v) > EPS_NONDEGENERATE_LINE * scale).then_some(
-            [
-                SectionPointSource::Value(midpoint),
-                SectionPointSource::Value(midpoint),
-            ],
+        crate::decode::section::distinct_section_endpoints(
+            Point2::new(first_u, first_v),
+            Point2::new(second_u, second_v),
         )
+        .then_some([
+            SectionPointSource::Value(midpoint),
+            SectionPointSource::Value(midpoint),
+        ])
     };
     let point = |item: &crate::feature::definitions::FeatureSkampItem| {
         section_skamp_incidence_point(definition, item)

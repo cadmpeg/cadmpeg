@@ -277,41 +277,54 @@ pub(super) fn transfer_and_record_scanned_geometry(
         source_carriers,
     )?;
     append_borrowed_curve_ids(&mut derived_intersection_curves, &nurbs_boundary_curves.ids);
-    let (topology_bound_plane_count, cached_solve) = transfer_topology_bound_planes(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        &nurbs_boundary_curves.endpoint_witnesses,
-        &carrier_state,
-        source_carriers,
-    )?;
-    let topology_bound_cylinder_count = transfer_topology_bound_cylinders(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        match cached_solve {
-            Some(cached) => {
-                super::super::analytic::carriers::TopologicalVertexSource::Cached(cached)
-            }
-            None => super::super::analytic::carriers::TopologicalVertexSource::Solve {
-                carrier_state: &carrier_state,
-                nurbs_endpoint_witnesses: &nurbs_boundary_curves.endpoint_witnesses,
+    // resource-cap: MAX_TOPOLOGY_CARRIER_ROUNDS = 4
+    const MAX_TOPOLOGY_CARRIER_ROUNDS: usize = 8;
+    let mut topology_bound_plane_count = 0;
+    let mut topology_bound_cylinder_count = 0;
+    for _ in 0..MAX_TOPOLOGY_CARRIER_ROUNDS {
+        let (round_planes, cached_solve) = transfer_topology_bound_planes(
+            ctx,
+            scan,
+            ir,
+            annotations,
+            &nurbs_boundary_curves.endpoint_witnesses,
+            &carrier_state,
+            source_carriers,
+        )?;
+        let round_cylinders = transfer_topology_bound_cylinders(
+            ctx,
+            scan,
+            ir,
+            annotations,
+            match cached_solve {
+                Some(cached) => {
+                    super::super::analytic::carriers::TopologicalVertexSource::Cached(cached)
+                }
+                None => super::super::analytic::carriers::TopologicalVertexSource::Solve {
+                    carrier_state: &carrier_state,
+                    nurbs_endpoint_witnesses: &nurbs_boundary_curves.endpoint_witnesses,
+                },
             },
-        },
-        source_carriers,
-    )?;
-    let topology_carriers = transfer_carrier_intersection_curves(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        &nurbs_boundary_curves.endpoint_witnesses,
-        &carrier_state,
-        source_carriers,
-    )?;
-    derived_intersection_curves.extend(topology_carriers);
+            source_carriers,
+        )?;
+        let curves_before = ir.geometry.curves.len();
+        let round_intersections = transfer_carrier_intersection_curves(
+            ctx,
+            scan,
+            ir,
+            annotations,
+            &nurbs_boundary_curves.endpoint_witnesses,
+            &carrier_state,
+            source_carriers,
+        )?;
+        let new_curves = ir.geometry.curves.len() - curves_before;
+        derived_intersection_curves.extend(round_intersections);
+        topology_bound_plane_count += round_planes;
+        topology_bound_cylinder_count += round_cylinders;
+        if (round_planes == 0 && round_cylinders == 0) || new_curves == 0 {
+            break;
+        }
+    }
     append_borrowed_curve_ids(&mut derived_intersection_curves, &analytic_pcurve_carriers);
     crate::decode::analytic::pcurves::settle_admitted_sampled_pcurve_losses(
         ctx,

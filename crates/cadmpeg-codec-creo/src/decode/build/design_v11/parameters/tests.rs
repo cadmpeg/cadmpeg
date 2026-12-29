@@ -63,7 +63,7 @@ fn project_all(
             &mut ir,
             parameters,
             &owners,
-            length_unit,
+            Some(length_unit),
             &scope(),
             &mut losses,
         )
@@ -276,7 +276,7 @@ fn the_names_a_relation_leaves_out_as_a_cycle_are_named_in_the_note() {
     assert_eq!(
         note.message,
         format!(
-            "2 parameters hold a parameter that closes a cycle of their relation as text and \
+            "Parameters hold a parameter that closes a cycle of their relation as text and \
              state no dependency on it (each with the names it holds as text): \
              {} (cyclic a), {} (cyclic r)",
             r.id, a.id

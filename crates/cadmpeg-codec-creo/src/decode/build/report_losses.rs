@@ -631,29 +631,29 @@ pub(super) fn push_brep_transfer_note(
     carrier_rejection_evidence,
     two_chart_mapping_evidence);
 
-    CreoLossCode::BrepTransferIncomplete.push(losses, format_args!(
-        "General model B-rep transfer remains incomplete. Native face components transfer \
-         when every boundary edge has solved vertex orbits, face orientation is unique, and \
-         every loop is complete; a multi-loop face additionally requires strict parameter-space \
-         containment or a complete common-center, distinct-radius circular-loop proof on a plane. Selected \
-         cylinders transfer when an exact `fc 05` record and placed cap outline binds a row, \
-         a four-entry class-917 circular-sweep or class-911 simple-hole table with a complete \
-         square cap outline establishes the complete axis placement and radius, or a compact \
-         class-911 table owns a complete positional cylinder carrier, a class-911 \
-         counterbore dimension replay agrees with its generated larger-cylinder carrier, or two same-feature \
-         patches have complementary square outline bounds on one axis-normal plane. Later positional \
-         instances do not inherit prototype placement or scalar \
-         defaults; they require their per-instance parameter bodies \
-         ([spec §4.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#32-surface-prototypes)). \
-         Face admission considered {} candidate(s): {} passed, {} emitted, and {} were rejected. \
-         First-failure rejection counts are: {rejection_details}. Component admission gate: \
-         {component_gate}. {vertex_evidence} {geometry_section_count} PSB geometry section(s) were preserved \
-         verbatim as unknown records.",
-        diagnostics.candidate_face_count,
-        diagnostics.admitted_face_count,
-        diagnostics.emitted_face_count,
-        rejected_face_count,
-    ));
+    let incomplete = rejected_face_count != 0
+        || !diagnostics.gated_faces.is_empty()
+        || diagnostics.body_count_mismatch
+        || diagnostics.legacy_body_ownership_ambiguous
+        || diagnostics.empty_component_count != 0
+        || diagnostics.candidate_face_count != diagnostics.emitted_face_count
+        || !diagnostics.rejected_extrusion_bodies.is_empty();
+    if incomplete {
+        CreoLossCode::BrepTransferIncomplete.push(
+            losses,
+            format_args!(
+                "General model B-rep transfer remains incomplete. Face admission considered {} \
+             candidate(s): {} passed, {} emitted, and {} were rejected. First-failure rejection \
+             counts are: {rejection_details}. Component admission gate: {component_gate}. \
+             {vertex_evidence} {geometry_section_count} PSB geometry section(s) were preserved \
+             verbatim as unknown records.",
+                diagnostics.candidate_face_count,
+                diagnostics.admitted_face_count,
+                diagnostics.emitted_face_count,
+                rejected_face_count,
+            ),
+        );
+    }
     let code = CreoLossCode::BrepTransferIncomplete.kind();
     losses.extend(
         diagnostics
@@ -1002,7 +1002,11 @@ pub(super) fn push_carrier_transfer_notes(
     }
 }
 
-pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
+pub(super) fn push_structural_layer_notes(
+    losses: &mut Vec<LossNote>,
+    scan: &ContainerScan,
+    coverage: &cadmpeg_ir::report::decode::Coverage,
+) {
     struct CurveExpressionTransfer(usize);
     impl std::fmt::Display for CurveExpressionTransfer {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1053,24 +1057,48 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
         code.push(losses, refusal);
     }
 
-    CreoLossCode::GeometryInstanceCarriersGated.push(
-        losses,
-        "Additional model-space carriers are gated by unresolved lane-specific scalar \
-         prefixes, feature-local transform bindings, placement-incomplete or untagged \
-         `0x26` torus/sphere variants, and the round/fillet feature evaluator. These gaps \
-         prevent transfer of the remaining non-plane per-instance surfaces, curves, and \
-         vertices.",
-    );
+    let has_untransferred_carriers = coverage_count(
+        coverage,
+        crate::coverage::UNTRANSFERRED_VISIBLE_SURFACE_ROW_COUNT.as_str(),
+    ) != 0
+        || coverage_count(
+            coverage,
+            crate::coverage::UNTRANSFERRED_VISIBLE_CURVE_ROW_COUNT.as_str(),
+        ) != 0
+        || coverage_count(
+            coverage,
+            crate::coverage::AMBIGUOUS_VISIBLE_SURFACE_ROW_COUNT.as_str(),
+        ) != 0
+        || coverage_count(
+            coverage,
+            crate::coverage::AMBIGUOUS_VISIBLE_CURVE_ROW_COUNT.as_str(),
+        ) != 0;
+    if has_untransferred_carriers {
+        CreoLossCode::GeometryInstanceCarriersGated.push(
+            losses,
+            "Additional model-space carriers are gated by unresolved lane-specific scalar \
+             prefixes, feature-local transform bindings, placement-incomplete or untagged \
+             `0x26` torus/sphere variants, and the round/fillet feature evaluator. These gaps \
+             prevent transfer of the remaining non-plane per-instance surfaces, curves, and \
+             vertices.",
+        );
+    }
 
-    CreoLossCode::TopologyIncompleteComponents.push(
-        losses,
-        "Native curve half-edges and closed loops were decoded. Components with complete \
-         solved boundaries and unique face orientations transfer as \
-         body/region/shell/face/loop/coedge/edge/vertex graphs; multi-loop faces use \
-         strict containment in a placed or boundary-proven plane. Remaining components \
-         require face-instance partitioning, surface parameter bindings, curve geometry, \
-         or vertex coordinates.",
-    );
+    let has_topology_gaps = !scan.topology.loops.is_empty()
+        || !scan.topology.half_edges.is_empty()
+        || !scan.topology.vertices.is_empty()
+        || !scan.topology.face_components.is_empty();
+    if has_topology_gaps {
+        CreoLossCode::TopologyIncompleteComponents.push(
+            losses,
+            "Native curve half-edges and closed loops were decoded. Components with complete \
+             solved boundaries and unique face orientations transfer as \
+             body/region/shell/face/loop/coedge/edge/vertex graphs; multi-loop faces use \
+             strict containment in a placed or boundary-proven plane. Remaining components \
+             require face-instance partitioning, surface parameter bindings, curve geometry, \
+             or vertex coordinates.",
+        );
+    }
 
     let configuration_gap = match scan.framing.family_table.map(|record| record.pointer) {
         Some(crate::container::FamilyTablePointer::Null) => "",
@@ -1096,20 +1124,31 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
         })
         .count();
 
-    let curve_expression_transfer =
-        CurveExpressionTransfer(unevaluated_curve_expression_record_count);
+    let has_feature_gaps = !scan.features.ids.is_empty()
+        || !scan.features.operations.is_empty()
+        || !scan.features.rows.is_empty()
+        || !scan.features.definitions.is_empty()
+        || unevaluated_curve_expression_record_count != 0
+        || matches!(
+            scan.framing.family_table.map(|record| record.pointer),
+            Some(crate::container::FamilyTablePointer::Entity(_))
+        );
+    if has_feature_gaps {
+        let curve_expression_transfer =
+            CurveExpressionTransfer(unevaluated_curve_expression_record_count);
 
-    CreoLossCode::FeatureNeutralSemanticsIncomplete.push(
-        losses,
-        format_args!(
-            "Named feature operations and their decoded dependency/input tables transfer as typed \
-         or native design records. {curve_expression_transfer} \
-         Full neutral operation semantics\
-         {configuration_gap}, graph, case-study, cabling, and cross-model relation functions, \
-         materials, and display data \
-         remain untransferred."
-        ),
-    );
+        CreoLossCode::FeatureNeutralSemanticsIncomplete.push(
+            losses,
+            format_args!(
+                "Named feature operations and their decoded dependency/input tables transfer as typed \
+             or native design records. {curve_expression_transfer} \
+             Full neutral operation semantics\
+             {configuration_gap}, graph, case-study, cabling, and cross-model relation functions, \
+             materials, and display data \
+             remain untransferred."
+            ),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1271,8 +1310,9 @@ mod tests {
     #[test]
     fn empty_scan_emits_no_structural_layer_losses() {
         let scan = crate::test_support::empty_container_scan();
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
         let mut losses = Vec::new();
-        super::push_structural_layer_notes(&mut losses, &scan);
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage);
         assert!(
             losses.is_empty(),
             "unexpected structural layer losses on empty scan: {losses:?}"

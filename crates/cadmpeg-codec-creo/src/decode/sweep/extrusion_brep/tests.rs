@@ -129,7 +129,7 @@ fn closed_extrusion_reaches_brep_admission() {
         .expect("compute the resolved feature extrusion span")
         .is_some());
         assert!(super::sketch_profiles_cover_generated_extrusion_sides(
-            &scan, definition, 7, &section
+            &scan, 7, &section
         ));
         let profiles = super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
             .expect("resolve the sketch profiles")
@@ -353,10 +353,7 @@ fn generated_side_coverage_rejects_duplicate_surface_rows() {
         let section = section_of_one_side();
 
         assert!(sketch_profiles_cover_generated_extrusion_sides(
-            &scan,
-            &definition,
-            7,
-            &section
+            &scan, 7, &section
         ));
 
         let mut duplicate_profile = section.clone();
@@ -364,7 +361,6 @@ fn generated_side_coverage_rejects_duplicate_surface_rows() {
         duplicate_profile.profiles[0].push(repeated_use);
         assert!(!sketch_profiles_cover_generated_extrusion_sides(
             &scan,
-            &definition,
             7,
             &duplicate_profile
         ));
@@ -372,10 +368,7 @@ fn generated_side_coverage_rejects_duplicate_surface_rows() {
         let duplicate = scan.surfaces.rows[0].clone();
         scan.surfaces.rows.push(duplicate);
         assert!(!sketch_profiles_cover_generated_extrusion_sides(
-            &scan,
-            &definition,
-            7,
-            &section
+            &scan, 7, &section
         ));
     };
 }
@@ -412,10 +405,7 @@ fn generated_side_coverage_accepts_explicit_rowless_results() {
         ));
 
         assert!(sketch_profiles_cover_generated_extrusion_sides(
-            &scan,
-            &definition,
-            7,
-            &section
+            &scan, 7, &section
         ));
     };
 }

@@ -32,7 +32,7 @@ use super::super::feature_history::outputs::{
 use super::super::feature_record::FeatureRecord;
 use super::super::native::annotate;
 use super::super::operation::Operation;
-use super::super::sketch_ids::owning_feature_definition_ref;
+use super::super::sketch_ids::owning_feature_definition_ref_with_counts;
 use super::super::source_carriers::SourceUnitCarriers;
 use super::super::uniqueness::unique_feature_datum_plane;
 use crate::decode::sketch_transfer::recipe::{
@@ -125,15 +125,17 @@ pub(super) fn emit_model_features(
             Listing::Row(row) => row.feature_id,
         })
         .collect::<BTreeSet<_>>();
-    let listed = |carriers: &SourceUnitCarriers, id: &IrFeatureId| {
-        carriers.features().iter().any(|feature| feature.id == *id)
-    };
+    let mut admitted_ids = source_carriers
+        .features()
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect::<BTreeSet<_>>();
     for datum in &scan.planes.datums {
         if listed_ids.contains(&datum.feature_id) || has_rejected_state(scan, datum.feature_id) {
             continue;
         }
         let id = compose_feature_id(datum.feature_id)?;
-        if listed(source_carriers, &id) {
+        if admitted_ids.contains(&id) {
             continue;
         }
         annotate(
@@ -145,6 +147,7 @@ pub(super) fn emit_model_features(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model features")?;
+        admitted_ids.insert(id.clone());
         source_carriers.admit_feature(FeatureRecord::new(id, datum_operation(scan, datum)));
     }
     let mut geometry_generator_feature_count = 0;
@@ -152,7 +155,7 @@ pub(super) fn emit_model_features(
     for generator in geometry_generator_features(scan) {
         let feature_id = generator.feature_id;
         let id = compose_feature_id(feature_id)?;
-        if listed(source_carriers, &id) {
+        if admitted_ids.contains(&id) {
             continue;
         }
         annotate(
@@ -172,6 +175,7 @@ pub(super) fn emit_model_features(
         {
             if pending_outputs {
                 refresh_feature_outputs(&output_index, source_carriers)?;
+                pending_outputs = false;
             }
             schema_operation(
                 ctx,
@@ -185,6 +189,7 @@ pub(super) fn emit_model_features(
         } else {
             Operation::StoredGeometry
         };
+        admitted_ids.insert(id.clone());
         source_carriers.admit_feature(FeatureRecord::new(id, operation));
         pending_outputs = true;
         geometry_generator_feature_count += 1;
@@ -305,7 +310,11 @@ fn emit_operation_feature(
         family,
         choices: has_choices(scan, feature_id),
         parameters: feature_parameters(scan, feature_id),
-        native_ref: owning_feature_definition_ref(scan, feature_id),
+        native_ref: owning_feature_definition_ref_with_counts(
+            scan,
+            source_carriers.definition_counts(scan),
+            feature_id,
+        ),
         ..FeatureRecord::new(id, read)
     });
     Ok(())
@@ -362,7 +371,11 @@ fn emit_row_feature(
         row_classes: feature_row_schema_classes(scan, feature_id),
         choices: has_choices(scan, feature_id),
         parameters: feature_parameters(scan, feature_id),
-        native_ref: owning_feature_definition_ref(scan, feature_id),
+        native_ref: owning_feature_definition_ref_with_counts(
+            scan,
+            source_carriers.definition_counts(scan),
+            feature_id,
+        ),
         ..FeatureRecord::new(id, read)
     });
     Ok(())

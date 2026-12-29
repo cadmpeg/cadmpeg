@@ -58,8 +58,34 @@ pub(super) fn project(
     let length_unit = scan
         .framing
         .principal_unit
-        .and_then(PrincipalUnitSystem::length_unit)
-        .unwrap_or(UnitSymbol::Mm);
+        .map_or(Some(UnitSymbol::Mm), PrincipalUnitSystem::length_unit);
+    let has_length_parameters = carriers.parameters().iter().any(|parameter| {
+        matches!(
+            parameter.reading,
+            Some(crate::decode::parameter::ParameterReading::Length(_))
+        )
+    });
+    if has_length_parameters {
+        if let Some(unit) = scan.framing.principal_unit {
+            if unit.length_unit().is_none() {
+                losses.push(crate::loss::CreoLossCode::GeometryLengthUnitAssumed.note(format!(
+                    "The model principal unit ({unit}) has no named length unit symbol; length parameter expressions remain unread"
+                )));
+            }
+        } else {
+            let already_reported = losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::GeometryLengthUnitAssumed.kind()
+            });
+            if !already_reported {
+                let message = if scan.framing.binary_unit_conflict {
+                    "The model binary length unit declarations conflict; length values are interpreted as millimetres"
+                } else {
+                    "The model length unit is unread; length values are interpreted as millimetres"
+                };
+                losses.push(crate::loss::CreoLossCode::GeometryLengthUnitAssumed.note(message));
+            }
+        }
+    }
     let owners = sketches::Owners::new(scan, &timeline, carriers.sections())?;
     let mut names = names::Names::new(scan, timeline.iter().map(|record| &record.id));
     names.retain_witnesses(ir);
@@ -194,8 +220,7 @@ pub(super) fn project(
             matches!(
                 operation,
                 Operation::Shell { removed, thickness, side, .. }
-                    if *removed == crate::decode::operation::Faces::Unread || removed.is_native()
-                        || thickness.is_none() || side.is_none()
+                    if super::coverage::shell_incomplete(removed, *thickness, side)
             )
         },
     );
@@ -267,12 +292,6 @@ fn definition_bodies(ir: &CadIr, definition: &ProductDefinitionId) -> Vec<BodyId
         .collect()
 }
 
-/// The scope of the model: one ordered timeline with the features its rows
-/// list, in their order, and one group with the sections no feature lists.
-/// The decoder reads no insert position (part 11, entry B.94), so the rollback
-/// is unstated and the current geometry is the timeline's current state at
-/// `After(Container(timeline))` (§5.3). A scope with no timeline has no current
-/// state (§5.2).
 fn assembly_occurrence_designs(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -291,11 +310,7 @@ fn assembly_occurrence_designs(
     let mut identifiers = BTreeSet::new();
     let mut designs = BTreeMap::new();
     for member in components.members() {
-        let key = if identifiers.insert(member.id) {
-            format!("member-{}", member.id)
-        } else {
-            format!("member-{}@{}", member.id, member.offset)
-        };
+        let key = crate::decode::assembly::member_occurrence_key(&mut identifiers, member);
         let id = crate::identity::compose_checked::<OccurrenceId>(
             &crate::identity::MODEL_OCCURRENCE,
             &key,
@@ -321,6 +336,12 @@ fn assembly_occurrence_designs(
     Ok(designs)
 }
 
+/// The scope of the model: one ordered timeline with the features its rows
+/// list, in their order, and one group with the sections no feature lists.
+/// The decoder reads no insert position (part 11, entry B.94), so the rollback
+/// is unstated and the current geometry is the timeline's current state at
+/// `After(Container(timeline))` (§5.3). A scope with no timeline has no current
+/// state (§5.2).
 fn project_scope(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -404,20 +425,25 @@ fn active_features(
     timeline: &[&FeatureRecord],
     names: &names::Names,
 ) -> BTreeSet<FeatureId> {
-    use crate::uniqueness::exactly_one;
     use cadmpeg_ir::design::names::NameKind;
 
-    let held: BTreeSet<_> = (ir.geometry.bodies.iter())
+    let wanted: BTreeSet<&BodyId> = bodies.iter().collect();
+    let held: BTreeSet<_> = ir
+        .geometry
+        .bodies
+        .iter()
         .map(|body| &body.id)
-        .filter(|body| bodies.contains(body))
+        .filter(|body| wanted.contains(body))
         .collect();
+    let unique_timeline =
+        cadmpeg_core::decode::unique_index(timeline.iter().map(|record| (&record.id, *record)));
     ir.geometry
         .faces_of_bodies(|body| held.contains(body))
         .filter_map(|face| {
             let surface =
                 crate::identity::numbered_identity(face.surface.as_str(), names::SURFACE)?;
             let producer = names.producer(NameKind::Surface, surface)?;
-            exactly_one(timeline.iter().filter(|record| record.id == producer))?;
+            unique_timeline.get(&producer).copied().flatten()?;
             Some(producer)
         })
         .collect()

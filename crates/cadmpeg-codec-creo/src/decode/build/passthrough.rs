@@ -95,31 +95,47 @@ pub(super) fn preserve_passthrough_sections(
             )
         } else if section.role() == SectionRole::Thumbnail {
             if raw_is_compressed {
-                let Some(expanded) = container::expanded_section_for(scan, section) else {
-                    continue;
-                };
-                let Some(marker_offset) =
-                    cadmpeg_core::bytes::find(&expanded.data, &cadmpeg_ir::assets::JPEG_MAGIC)
-                else {
-                    continue;
-                };
-                (
-                    &expanded.data[marker_offset..],
-                    expanded.source_offset,
-                    "jpeg_thumbnail",
-                    Exactness::Derived,
-                )
-            } else {
-                let Some(marker_offset) =
-                    cadmpeg_core::bytes::find(section_bytes, &cadmpeg_ir::assets::JPEG_MAGIC)
-                else {
-                    continue;
-                };
+                if let Some(expanded) = container::expanded_section_for(scan, section) {
+                    if let Some(marker_offset) =
+                        cadmpeg_core::bytes::find(&expanded.data, &cadmpeg_ir::assets::JPEG_MAGIC)
+                    {
+                        (
+                            &expanded.data[marker_offset..],
+                            expanded.source_offset,
+                            "jpeg_thumbnail",
+                            Exactness::Derived,
+                        )
+                    } else {
+                        (
+                            &expanded.data,
+                            expanded.source_offset,
+                            "opaque_thumbnail_section",
+                            Exactness::Unknown,
+                        )
+                    }
+                } else {
+                    (
+                        section_bytes,
+                        section.offset(),
+                        "opaque_thumbnail_section",
+                        Exactness::Unknown,
+                    )
+                }
+            } else if let Some(marker_offset) =
+                cadmpeg_core::bytes::find(section_bytes, &cadmpeg_ir::assets::JPEG_MAGIC)
+            {
                 (
                     &section_bytes[marker_offset..],
                     section.offset() + marker_offset,
                     "jpeg_thumbnail",
                     Exactness::ByteExact,
+                )
+            } else {
+                (
+                    section_bytes,
+                    section.offset(),
+                    "opaque_thumbnail_section",
+                    Exactness::Unknown,
                 )
             }
         } else {

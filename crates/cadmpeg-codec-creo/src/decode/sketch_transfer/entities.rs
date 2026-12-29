@@ -291,7 +291,12 @@ pub(super) fn transfer_section_entities(
         let point_ids = segment.point_ids();
         let reverse = [point_ids[1], point_ids[0]];
         let endpoints = match segment.kind {
-            crate::feature::definitions::FeatureSegmentKind::Arc(_) => &reverse[..],
+            crate::feature::definitions::FeatureSegmentKind::Arc(_)
+                if segment.arc_orientation == Some(0) =>
+            {
+                &reverse[..]
+            }
+            crate::feature::definitions::FeatureSegmentKind::Arc(_) => &[][..],
             crate::feature::definitions::FeatureSegmentKind::Line(_) => &point_ids[..],
             crate::feature::definitions::FeatureSegmentKind::Point(_) => &point_ids[..1],
         };

@@ -2323,11 +2323,19 @@ pub(super) fn curve_topology_row_records<'a>(
 pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoTabulatedCylinderCurveReplayRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(
+        scan.curves
+            .tabulated_cylinder_replays
+            .iter()
+            .map(|record| record.surface_id),
+    );
     let mut records = Vec::new();
     for record in &scan.curves.tabulated_cylinder_replays {
-        let id = format!(
-            "creo:visibgeom:tabulated_cylinder_curve_replay#{}",
-            record.surface_id
+        let id = repeated_number_id(
+            "creo:visibgeom:tabulated_cylinder_curve_replay#",
+            record.surface_id,
+            record.offset,
+            &unique,
         );
         records.push(CreoTabulatedCylinderCurveReplayRecord {
             id,

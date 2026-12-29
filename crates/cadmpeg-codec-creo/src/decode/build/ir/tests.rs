@@ -78,6 +78,7 @@ fn display_tessellation_retained_bytes_refuse_past_the_session_allowance() {
         &scan,
         &mut ir,
         &mut cadmpeg_ir::AnnotationBuilder::new(),
+        &mut Vec::new(),
     )
     .expect_err("three vertices exceed one retained byte");
     assert!(matches!(error, CodecError::ResourceLimit(_)));
@@ -298,6 +299,7 @@ fn a_small_circle_with_uneven_stored_ends_is_transferred() {
             &scan,
             &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
             &mut SourceUnitCarriers::default(),
         )
     })
@@ -309,12 +311,14 @@ fn a_small_circle_with_uneven_stored_ends_is_transferred() {
 fn overflowing_display_strip_skips_only_the_strip_with_a_loss() {
     let scan = inch_strip(vec![[1.0e308, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
     let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
     let result = crate::decode::with_service_context(|ctx| {
         transfer_display_tessellations(
             ctx,
             &scan,
             &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
         )
     });
     assert!(
@@ -322,6 +326,9 @@ fn overflowing_display_strip_skips_only_the_strip_with_a_loss() {
         "overflowing display strip must not abort model decode: {result:?}"
     );
     assert!(ir.model.tessellations.is_empty());
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::TriangleStripUnread.kind()));
 }
 
 #[test]

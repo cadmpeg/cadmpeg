@@ -77,7 +77,7 @@ fn section() -> Section {
 }
 
 fn section_points() -> Points {
-    Points::new(&section(), Anchor::Current).expect("points")
+    Points::new(&section(), Anchor::Current, &mut Vec::new()).expect("points")
 }
 
 fn kinds() -> BTreeMap<ParameterId, ValueKind> {
@@ -213,6 +213,7 @@ fn a_relation_on_the_start_of_a_line_without_endpoint_records_names_a_point_ther
             ),
         ]),
         Anchor::Current,
+        &mut Vec::new(),
     )
     .expect("points");
     let row = relation(

@@ -173,16 +173,19 @@ fn a_second_side_is_measured_against_the_travel() {
 }
 
 #[test]
-fn a_travel_off_the_section_normal_is_unstated_and_marked() {
+fn a_travel_off_the_section_normal_is_along_its_vector() {
     let projected = project(extrude(
         [0.0, 1.0, 1.0],
         ExtrudeExtent::OneSided(depth(4.0)),
     ));
-    assert!(projected.partial);
+    assert!(!projected.partial);
     let FeatureOperation::Extrude(extrude) = projected.operation else {
         panic!("extrude");
     };
-    assert_eq!(extrude.direction, None);
+    assert!(matches!(
+        extrude.direction,
+        Some(ExtrudeDirection::Along { .. })
+    ));
 }
 
 #[test]

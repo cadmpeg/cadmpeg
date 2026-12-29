@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::{NamedCount, NonBlankString};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
@@ -44,7 +44,7 @@ pub(super) fn project(
     ir: &mut CadIr,
     parameters: &[Parameter],
     owners: &Owners<'_>,
-    length_unit: UnitSymbol,
+    length_unit: Option<UnitSymbol>,
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -88,14 +88,11 @@ pub(super) fn project(
         "Section dimension parameter kinds are unresolved; their stored type and values remain native",
         &unread_kinds,
     ));
-    if !as_text.is_empty() {
-        losses.push(CreoLossCode::DesignParameterReferenceAsText.note(format!(
-            "{} parameters hold a parameter that closes a cycle of their relation as text and \
-             state no dependency on it (each with the names it holds as text): {}",
-            as_text.len(),
-            NamedCount::of(&as_text)
-        )));
-    }
+    losses.extend(CreoLossCode::DesignParameterReferenceAsText.notes_naming(
+        "Parameters hold a parameter that closes a cycle of their relation as text and \
+         state no dependency on it (each with the names it holds as text)",
+        &as_text,
+    ));
     Ok(())
 }
 
@@ -145,11 +142,26 @@ fn positions<'a>(
             .or_default()
             .push((&parameter.id, assignment.offset));
     }
-    let mut positions = rows
-        .iter()
-        .filter(|(parameter, ..)| tables[owners.stated(&parameter.owner)].len() == 1)
-        .map(|(parameter, _, row)| (&parameter.id, *row))
-        .collect::<BTreeMap<_, _>>();
+    let mut dims_by_owner = BTreeMap::<&FeatureId, Vec<(&ParameterId, u32)>>::new();
+    for (parameter, _, row) in &rows {
+        dims_by_owner
+            .entry(owners.stated(&parameter.owner))
+            .or_default()
+            .push((&parameter.id, *row));
+    }
+    let mut positions = BTreeMap::new();
+    for (owner, mut owner_rows) in dims_by_owner {
+        if tables[owner].len() != 1 {
+            continue;
+        }
+        owner_rows.sort_by_key(|(_, row)| *row);
+        if owner_rows.windows(2).any(|pair| pair[0].1 == pair[1].1) {
+            continue;
+        }
+        for (id, row) in owner_rows {
+            positions.insert(id, row);
+        }
+    }
     for ((owner, _), mut rows) in assignments {
         if tables[owner].len() != 1 {
             continue;
@@ -202,7 +214,7 @@ fn project_parameter(
     parameter: &Parameter,
     owners: &Owners<'_>,
     scope: &ProductDefinitionId,
-    length_unit: UnitSymbol,
+    length_unit: Option<UnitSymbol>,
     targets: &BTreeMap<&ParameterId, Target<'_>>,
 ) -> DesignParameter {
     let kind = kind(parameter);
@@ -328,9 +340,12 @@ fn quantity(unit: &Unit) -> Option<Quantity> {
     unit.canonical().map(|(_, quantity)| quantity)
 }
 
-fn stored_number(reading: Option<&ParameterReading>, length_unit: UnitSymbol) -> Expression {
+fn stored_number(
+    reading: Option<&ParameterReading>,
+    length_unit: Option<UnitSymbol>,
+) -> Expression {
     let literal = match reading {
-        Some(ParameterReading::Length(value)) => Node::stored(value.get(), length_unit.into()),
+        Some(ParameterReading::Length(value)) => Node::stored(value.get(), length_unit?.into()),
         Some(ParameterReading::Angle(value)) => Node::stored(value.get(), UnitSymbol::Rad.into()),
         Some(ParameterReading::Real(value)) => Node::stored(value.get(), Unit::default()),
         Some(ParameterReading::Text(_) | ParameterReading::Quantity(_)) | None => None,

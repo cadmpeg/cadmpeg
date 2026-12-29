@@ -200,6 +200,7 @@ pub(super) struct SourceUnitCarriers {
     features: Vec<FeatureRecord>,
     body_prefix: (usize, bool),
     resolved_sections: std::cell::OnceCell<std::rc::Rc<ResolvedSectionMap>>,
+    definition_counts: std::cell::OnceCell<BTreeMap<u32, usize>>,
     resolved_section_radii: BTreeMap<(usize, u32), BTreeMap<u32, f64>>,
     nonvisible_plane_frames:
         RefCell<Option<BTreeMap<u32, super::surfaces::prototypes::PrototypeLocalFrame>>>,
@@ -240,6 +241,7 @@ impl SourceUnitCarriers {
             features: Vec::new(),
             body_prefix: (0, false),
             resolved_sections: std::cell::OnceCell::new(),
+            definition_counts: std::cell::OnceCell::new(),
             resolved_section_radii: BTreeMap::new(),
             nonvisible_plane_frames: RefCell::new(None),
             warned_round_features: RefCell::new(BTreeSet::new()),
@@ -443,6 +445,11 @@ impl SourceUnitCarriers {
 
     pub(super) fn resolved_sections(&self) -> Option<std::rc::Rc<ResolvedSectionMap>> {
         self.resolved_sections.get().map(std::rc::Rc::clone)
+    }
+
+    pub(super) fn definition_counts(&self, scan: &ContainerScan) -> &BTreeMap<u32, usize> {
+        self.definition_counts
+            .get_or_init(|| super::sketch_ids::definition_id_counts(scan))
     }
 
     pub(super) fn resolved_section(
@@ -791,7 +798,7 @@ impl SourceUnitCarriers {
         owner: impl std::fmt::Display,
     ) {
         if let (Some(scale), Some(current)) = (self.length_scale_mm, tolerance.as_mut()) {
-            if crate::decode::build::units::scale_positive_length_checked(current, scale).is_err() {
+            if crate::decode::build::units::scale_checked(current, scale).is_err() {
                 *tolerance = None;
                 self.push_loss(
                     crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(format!(
@@ -988,7 +995,7 @@ impl SourceUnitCarriers {
         mut procedural: ProceduralSurface,
     ) -> Result<(), CodecError> {
         if let Some(scale) = self.length_scale_mm {
-            crate::decode::build::units::scale_procedural_surface(&mut procedural, scale)?;
+            crate::decode::build::units::scale_procedural_geometry(&mut procedural, scale)?;
         }
 
         self.procedural_index
@@ -1003,7 +1010,7 @@ impl SourceUnitCarriers {
         mut procedural: ProceduralCurve,
     ) -> Result<(), CodecError> {
         if let Some(scale) = self.length_scale_mm {
-            crate::decode::build::units::scale_procedural_curve(&mut procedural, scale)?;
+            crate::decode::build::units::scale_procedural_geometry(&mut procedural, scale)?;
         }
 
         self.procedural_index

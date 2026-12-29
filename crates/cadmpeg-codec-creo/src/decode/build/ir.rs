@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Container IR bootstrap and model-entity assembly.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
@@ -103,6 +103,7 @@ fn transfer_reference_lines(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
     let unique_line3d_ids =
@@ -117,6 +118,10 @@ fn transfer_reference_lines(
         let end: [f64; 3] = line.end().get().into();
         let direction = std::array::from_fn(|axis| end[axis] - start[axis]);
         let Some((direction, _)) = crate::vecmath::normalize_with_length(direction) else {
+            losses.push(CreoLossCode::ReferenceRowUnread.note(format!(
+                "MdlRefInfo reference line at byte {} has a degenerate direction and was skipped",
+                line.offset
+            )));
             continue;
         };
         let (id, object_id) = match line.kind() {
@@ -161,6 +166,7 @@ fn transfer_reference_circles(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
     let unique_circle_ids = cadmpeg_core::decode::unique_keys(
@@ -177,6 +183,10 @@ fn transfer_reference_circles(
         let height = dot(radial, normal);
         let radial = std::array::from_fn(|axis| radial[axis] - height * normal[axis]);
         let Some((reference, _)) = crate::vecmath::normalize_with_length(radial) else {
+            losses.push(CreoLossCode::ReferenceRowUnread.note(format!(
+                "MdlRefInfo reference circle {} at byte {} has a degenerate radial vector and was skipped",
+                circle.entity_id, circle.offset
+            )));
             continue;
         };
         let (id, object_id) = reference_curve_identity(
@@ -301,23 +311,16 @@ fn transfer_display_tessellations(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let length_scale = scan
         .framing
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
-    for strip in &scan.primitives.triangle_strips {
+    'strips: for strip in &scan.primitives.triangle_strips {
         let id: TessellationId = crate::identity::compose_checked(
             &cadmpeg_ir::identity_namespace!("creo", "solid_primdata", "tessellation"),
             strip.offset,
-        )?;
-        annotate(
-            annotations,
-            &id,
-            "SolidPrimdata",
-            cadmpeg_core::decode::u64_from_index(strip.offset),
-            "display_triangle_strip",
-            Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model tessellations")?;
         let vertex_size = if strip.normals().is_some() {
@@ -328,10 +331,10 @@ fn transfer_display_tessellations(
         let Some(vertex_bytes) = cadmpeg_core::decode::u64_from_index(strip.positions().len())
             .checked_mul(cadmpeg_core::decode::u64_from_index(vertex_size))
         else {
-            return Err(display_strip_error(
-                strip.offset,
-                "vertex storage size overflows",
+            losses.push(CreoLossCode::TriangleStripUnread.note(
+                display_strip_error(strip.offset, "vertex storage size overflows").to_string(),
             ));
+            continue;
         };
         ctx.retain_bytes(vertex_bytes, "retain Creo display tessellation vertices")?;
         let mut positions = Vec::new();
@@ -344,18 +347,25 @@ fn transfer_display_tessellations(
                     point.z * scale.get(),
                 );
                 if !point.is_finite() {
-                    return Err(CodecError::NotImplemented(format!(
+                    losses.push(CreoLossCode::TriangleStripUnread.note(format!(
                         "SolidPrimdata display triangle strip at byte {} has a vertex \
                          that cannot be represented in millimeters",
                         strip.offset
                     )));
+                    continue 'strips;
                 }
             }
             let Some(point) = FinitePoint3::new(point) else {
-                return Err(display_strip_error(
-                    strip.offset,
-                    "vertices contain a non-finite coordinate",
-                ));
+                losses.push(
+                    CreoLossCode::TriangleStripUnread.note(
+                        display_strip_error(
+                            strip.offset,
+                            "vertices contain a non-finite coordinate",
+                        )
+                        .to_string(),
+                    ),
+                );
+                continue 'strips;
             };
             positions.push(point);
         }
@@ -363,37 +373,69 @@ fn transfer_display_tessellations(
             let mut rows = Vec::new();
             for (position, normal) in positions.into_iter().zip(normals) {
                 let Some(normal) = FiniteVector3::new(Vector3::from(normal.get())) else {
-                    return Err(display_strip_error(
-                        strip.offset,
-                        "normals contain a non-finite coordinate",
-                    ));
+                    losses.push(
+                        CreoLossCode::TriangleStripUnread.note(
+                            display_strip_error(
+                                strip.offset,
+                                "normals contain a non-finite coordinate",
+                            )
+                            .to_string(),
+                        ),
+                    );
+                    continue 'strips;
                 };
                 rows.push(ShadedVertex { position, normal });
             }
             let Some(strips) = admitted_display_strips(rows, strip.strip_lengths()) else {
-                return Err(display_strip_error(
-                    strip.offset,
-                    TessellationLaneError::Strips {
-                        spans: strip.strip_lengths().len(),
-                    },
-                ));
+                losses.push(
+                    CreoLossCode::TriangleStripUnread.note(
+                        display_strip_error(
+                            strip.offset,
+                            TessellationLaneError::Strips {
+                                spans: strip.strip_lengths().len(),
+                            },
+                        )
+                        .to_string(),
+                    ),
+                );
+                continue;
             };
             TessellationMesh::ShadedStrips { strips }
         } else {
             let Some(strips) = admitted_display_strips(positions, strip.strip_lengths()) else {
-                return Err(display_strip_error(
-                    strip.offset,
-                    TessellationLaneError::Strips {
-                        spans: strip.strip_lengths().len(),
-                    },
-                ));
+                losses.push(
+                    CreoLossCode::TriangleStripUnread.note(
+                        display_strip_error(
+                            strip.offset,
+                            TessellationLaneError::Strips {
+                                spans: strip.strip_lengths().len(),
+                            },
+                        )
+                        .to_string(),
+                    ),
+                );
+                continue;
             };
             TessellationMesh::Strips { strips }
         };
-        let tessellation = match Tessellation::from_parts(id, mesh, Vec::new()) {
+        let tessellation = match Tessellation::from_parts(id.clone(), mesh, Vec::new()) {
             Ok(tessellation) => tessellation,
-            Err(error) => return Err(display_strip_error(strip.offset, error)),
+            Err(error) => {
+                losses.push(
+                    CreoLossCode::TriangleStripUnread
+                        .note(display_strip_error(strip.offset, error).to_string()),
+                );
+                continue;
+            }
         };
+        annotate(
+            annotations,
+            &id,
+            "SolidPrimdata",
+            cadmpeg_core::decode::u64_from_index(strip.offset),
+            "display_triangle_strip",
+            Exactness::Derived,
+        )?;
         ir.model.tessellations.push(tessellation);
     }
     Ok(())
@@ -534,6 +576,30 @@ fn transfer_placed_planes(
              its plane remains unresolved"
         )));
     }
+    let positional_keys: BTreeSet<(u32, usize)> = scan
+        .planes
+        .positional_frames
+        .iter()
+        .map(|plane| (plane.surface_id, plane.offset))
+        .collect();
+    let outline_keys: BTreeSet<(u32, usize)> = scan
+        .planes
+        .outlines
+        .iter()
+        .map(|outline| (outline.surface_id, outline.offset))
+        .collect();
+    let nonvisible_envelope_keys: BTreeSet<(u32, usize)> = scan
+        .planes
+        .nonvisible_envelopes
+        .iter()
+        .map(|envelope| (envelope.surface_id, envelope.offset))
+        .collect();
+    let nonvisible_frame_keys: BTreeSet<(u32, usize)> = scan
+        .planes
+        .nonvisible_frames
+        .iter()
+        .map(|stored| (stored.row.id, stored.row.offset))
+        .collect();
     for (
         surface_id,
         crate::decode::analytic::planes::PlacedPlaneSurface {
@@ -549,17 +615,8 @@ fn transfer_placed_planes(
         } else {
             "VisibGeom"
         };
-        let positional = scan
-            .planes
-            .positional_frames
-            .iter()
-            .any(|plane| plane.surface_id == surface_id && plane.offset == offset);
-        let outline = !positional
-            && scan
-                .planes
-                .outlines
-                .iter()
-                .any(|outline| outline.surface_id == surface_id && outline.offset == offset);
+        let positional = positional_keys.contains(&(surface_id, offset));
+        let outline = !positional && outline_keys.contains(&(surface_id, offset));
         let already_held = source_carriers.holds_surface(&id);
         let outline_assumed =
             if let Some(frame) = prototype_frames.get(&surface_id).filter(|_| outline) {
@@ -582,16 +639,8 @@ fn transfer_placed_planes(
             "plane_local_system"
         };
         let envelope_assumed = section_name == "NovisGeom"
-            && scan
-                .planes
-                .nonvisible_envelopes
-                .iter()
-                .any(|envelope| envelope.surface_id == surface_id && envelope.offset == offset)
-            && !scan
-                .planes
-                .nonvisible_frames
-                .iter()
-                .any(|stored| stored.row.id == surface_id && stored.row.offset == offset);
+            && nonvisible_envelope_keys.contains(&(surface_id, offset))
+            && !nonvisible_frame_keys.contains(&(surface_id, offset));
         let mut ignored_losses = Vec::new();
         let Some(carrier) = stated_plane(
             if already_held {
@@ -661,10 +710,24 @@ pub(in super::super) fn build_ir(
     if native_arenas {
         emit_reference_arenas(ctx, token, scan, &mut ir, &mut annotations)?;
     }
-    transfer_reference_lines(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
-    transfer_reference_circles(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
+    transfer_reference_lines(
+        ctx,
+        scan,
+        &mut ir,
+        &mut annotations,
+        &mut transfer_losses,
+        &mut source_carriers,
+    )?;
+    transfer_reference_circles(
+        ctx,
+        scan,
+        &mut ir,
+        &mut annotations,
+        &mut transfer_losses,
+        &mut source_carriers,
+    )?;
     transfer_reference_ellipses(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
-    transfer_display_tessellations(ctx, scan, &mut ir, &mut annotations)?;
+    transfer_display_tessellations(ctx, scan, &mut ir, &mut annotations, &mut transfer_losses)?;
     transfer_datum_plane_surfaces(
         ctx,
         scan,
@@ -741,12 +804,20 @@ pub(in super::super) fn build_ir(
         &mut source_carriers,
     )?);
     let length_unit_conflict = scan.framing.unit_heap_conflict.as_ref();
-    if (length_scale_mm.is_none() || length_unit_conflict.is_some())
+    let binary_unit_conflict = scan.framing.binary_unit_conflict;
+    let has_length_parameters = source_carriers.parameters().iter().any(|parameter| {
+        matches!(
+            parameter.reading,
+            Some(crate::decode::parameter::ParameterReading::Length(_))
+        )
+    });
+    if (length_scale_mm.is_none() || length_unit_conflict.is_some() || binary_unit_conflict)
         && (!ir.geometry.vertices.is_empty()
             || !ir.geometry.curves.is_empty()
             || !ir.geometry.surfaces.is_empty()
             || !ir.model.tessellations.is_empty()
             || !source_carriers.sections().is_empty()
+            || has_length_parameters
             || ir
                 .model
                 .occurrences
@@ -758,6 +829,10 @@ pub(in super::super) fn build_ir(
                 "The model length unit has conflicting readings: {}; length values use the stored scale",
                 conflict.disagreement()
             ),
+            None if binary_unit_conflict => {
+                "The model binary length unit declarations conflict; length values are interpreted as millimetres"
+                    .to_owned()
+            }
             None => "The model length unit is unread; length values are interpreted as millimetres"
                 .to_owned(),
         };

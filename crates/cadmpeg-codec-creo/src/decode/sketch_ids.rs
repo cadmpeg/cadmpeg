@@ -257,7 +257,11 @@ pub(super) fn sketch_identity_scope(sketch: &SketchId) -> &str {
         .unwrap_or(sketch.as_str())
 }
 
-fn sketch_member_text(sketch: &SketchId, kind: &str, suffix: impl std::fmt::Display) -> String {
+pub(in crate::decode) fn sketch_member_text(
+    sketch: &SketchId,
+    kind: &str,
+    suffix: impl std::fmt::Display,
+) -> String {
     format!(
         "creo:featdefs:{kind}#{}:{suffix}",
         sketch_identity_scope(sketch),
@@ -337,8 +341,9 @@ pub(super) fn section_owner_feature_id(
     IrFeatureId::try_from(text).ok()
 }
 
-pub(super) fn owning_feature_definition_ref(
+pub(super) fn owning_feature_definition_ref_with_counts(
     scan: &ContainerScan,
+    counts: &BTreeMap<u32, usize>,
     feature_id: u32,
 ) -> Option<String> {
     let definition = exactly_one(
@@ -347,7 +352,19 @@ pub(super) fn owning_feature_definition_ref(
             .iter()
             .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id)),
     )?;
-    Some(feature_definition_record_id(scan, definition))
+    Some(definition_scoped_id(
+        counts,
+        definition,
+        "creo:featdefs:feature_definition",
+    ))
+}
+
+#[cfg(test)]
+pub(super) fn owning_feature_definition_ref(
+    scan: &ContainerScan,
+    feature_id: u32,
+) -> Option<String> {
+    owning_feature_definition_ref_with_counts(scan, &definition_id_counts(scan), feature_id)
 }
 
 #[cfg(test)]
