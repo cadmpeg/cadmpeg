@@ -1661,6 +1661,19 @@ pub(crate) fn project<'a>(
     if targets_at_end {
         let records = crate::body_records::body_records(cluster, types).unwrap_or_default();
         part_copy::state_bodies(&listed, &records, &stored.keys, ir, losses);
+        let constructions = crate::body_records::recorded_bodies(
+            cluster,
+            types,
+            crate::body_records::KIND_CONSTRUCTION,
+        )
+        .unwrap_or_default();
+        crate::construction_features::state_result_bodies(
+            &listed,
+            &constructions,
+            &stored.keys,
+            ir,
+            losses,
+        );
         let one_design_body = match design_entries {
             DesignEntries::Sole => true,
             DesignEntries::Absent => stored.sole,
@@ -1675,7 +1688,9 @@ pub(crate) fn project<'a>(
             ir,
             losses,
         );
-        if one_design_body && crate::body_records::older::stores_no_record(cluster, types) {
+        if !one_design_body {
+            crate::body_targets::recorded::project(cluster, types, &listed, ir, losses);
+        } else if crate::body_records::older::stores_no_record(cluster, types) {
             crate::body_targets::unrecorded::project(&listed, ir, losses);
         }
     }

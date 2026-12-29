@@ -503,7 +503,7 @@ Reference identifiers use a narrower grammar in `crv_array` suffixes, DEPDB suff
 | `80..bf XX` | Canonical two-byte identifier with value at least `128`. |
 | `c0..ff`    | Invalid reference-identifier start byte.                 |
 
-`srf_array` row fields use the compact integers of the first table, and a `c0..df` head starts the packed tier of §3.
+`srf_array` row fields use the compact integers of the first table, and a `c0..df` head starts the packed tier of §3. The two value bytes of a packed `c0..df XX YY` field are raw big-endian integer bytes and may equal `e3` (the compound-close token byte).
 
 In `crv_array` positional row headers and topology suffixes, the curve and generator identifiers and the face, successor-edge, and reference-geometry fields also accept the packed tier `c0..df XX YY` for values at least `0x4000`; a packed value below `0x4000` is not a canonical identifier.
 
@@ -2141,14 +2141,19 @@ Prefixes `2c`, `4e..4f`, `52`, `54`, and `58..5a` reconstruct
 `3F <tail6> 00`; `45` reconstructs `BF <tail6> 00`.
 The fixed-width forms are `28 <tail7> → 3F <tail7>`,
 `2d <tail7> → 40 <tail7>`, `31 <tail6> → 40 <tail6> 00`,
-`41 <tail7> → 3F <tail7>`, `46 <tail7> → C0 <tail7>`, and
+`41 <tail7> → 3F <tail7>` in the shared lane (negated to `BF <tail7>` during
+tabulated-cylinder placement), `46 <tail7> → C0 <tail7>`, and
 `4a <tail6> → C0 <tail6> 00`.
 In the second-coordinate lane, prefixes `5c` and `5e..a3` use the positive DICT mapping.
 Negative prefixes `a4..a6`, `a7..b2`, and `b3..c7` add to `BF2B`, `BF2C`, and
 `BF2D`. Prefixes `c8..cf`, `d0..dc`, `dd`, and `de..df` add to `BF2D`,
 `BF2E`, `BF2F`, and `BF32`, respectively. Prefixes `2c`, `4c..4d`, `50`, and `54` reconstruct
 `3F <tail6> 00`; `45` reconstructs `BF <tail6> 00`; `28` and `41`
-reconstruct `3F <tail7>`.
+reconstruct `3F <tail7>`. During tabulated-cylinder placement, directrix point
+bodies and envelope frames apply the symmetric sign-pair table (`41 → BF`,
+`2d → 40`, and `46 → C0`), while shared surface-row scalar callers and the
+paired-short partner lookup continue reading `41 <byte1> <tail6>` with high
+byte `3F`.
 A second-coordinate `4d <tail6>`, `50 <tail6>`, or `54 <tail6>` point token
 omits IEEE byte one when the owning row's six-scalar frame contains exactly one
 `41 <byte1> <tail6>` slot with the same six-byte tail. The token then
@@ -2157,13 +2162,19 @@ unique frame partner, the token uses the `3F <tail6> 00` form.
 
 A replay-bound six-scalar frame stores two opposite corners of the directrix
 and extrusion bounds. Slots zero and three use the first directrix-coordinate
-lane, slots two and five use the second directrix-coordinate lane, and slots one
-and four store the sweep bounds. In a first-coordinate frame slot,
-`4a <tail6>` reconstructs as the positive `40 <tail6> 00` exception. When exactly two
+lane (with `41 <tail7> → BF <tail7>` and `4a <tail6> → C0 <tail6> 00` applied
+during tabulated-cylinder placement), slots two and five use the
+second directrix-coordinate lane (with `41 <tail7> → BF <tail7>`,
+`2d <tail7> → 40 <tail7>`, and `46 <tail7> → C0 <tail7>` applied during
+placement), and slots one and four store the sweep bounds (with
+`41 <tail7> → BF <tail7>` and `46 <tail7> → C0 <tail7>` applied during
+placement, while `2d` already uses the first frame lane). When exactly two
 frame-axis spans equal the first-to-last control-point spans of the two
 directrix coordinates, those axes define the directrix chart. Interior control
-points do not widen these spans. Each directrix axis is a signed unit-slope
-affine map. A layout whose second and fifth scalar prefixes are `46` uses the
+points do not widen these spans. Each directrix axis is a single unit-slope
+affine map `target = slope * local + intercept` (`slope` in `{+1, -1}`) matching
+the stored frame pair in either order without flipping individual frame-endpoint
+signs. A layout whose second and fifth scalar prefixes are `46` uses the
 magnitude of the joined prototype chart-origin component on the first
 directrix axis and zero on the second axis. The `_ 42 _ _ 18 _` layout uses zero
 intercepts on both axes. Every other complete frame selects exactly one of a
@@ -2816,12 +2827,18 @@ preceding zero through the remaining direction and origin slots. The count
 is a positive canonical reference integer. The run completes exactly twelve slots at the field boundary. This counted zero-run production precedes the sequential
 support-triple production's inherited-slot reading.
 
-Each matrix column is a signed model basis vector. Column zero is the first
-parameter direction, column one is the second parameter direction, and column
-two is the plane normal. The normal equals the cross product of the first two
-columns. Slots nine through eleven are the parameter-chart origin. Origin
-scalars use the signed first-coordinate lane at all three positions, including
-positive `2d`, negative `46`, and the positive DICT exponent lattice.
+Each compact-rotation matrix column is a signed model basis vector. Column zero
+is the first parameter direction, column one is the second parameter direction,
+and column two is the plane normal, which equals the cross product of the
+first two columns. A compact support body whose middle column is zero and whose
+outer columns are equal-length orthogonal directions uses the matrix-column
+layout instead: column zero is its parameter direction, column one is the
+zero-rank column, and column two is its stored plane normal. Slots nine through
+eleven are the parameter-chart origin. Origin scalars use the signed
+first-coordinate lane at all three positions, including positive `2d`, negative
+`46`, and the positive DICT exponent lattice. Plane-support origin slots also
+read constant-replacement heads `00..02`; selector `0c` states 0.1 and replaces
+the low one, two, or three IEEE bytes.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
 explicit zero there. The fixed-width `ec <tail7>` origin literal reconstructs
 the eight-byte IEEE-754 image `<tail7> 00`. Origin slots also read the
@@ -2918,12 +2935,14 @@ The plane identifier remains in the `ActDatums` namespace.
 A generic direct-normal body stores a parameter
 direction, an exact zero-rank triple, and a stored plane normal. A generic zero-rank
 coordinate-first body starts with a coordinate scalar, not one of the control
-openers `0e`, `0f`, `10`, or `18`, and contains an `18` zero-slot prefix at a
-scalar-token boundary. Its slots 0 through 8 store the first three rows of a
-3x3 matrix in row-major order. In that form, columns zero, one, and two are
-the parameter direction, zero rank, and stored plane normal. The complete
-rigid-matrix production stores a full right-handed matrix. These forms use the
-same origin slots.
+openers `0e`, `0f`, `10`, or `18`, except for a compact support body whose
+middle column is zero and whose outer columns are equal-length orthogonal
+directions; that compact form uses the matrix-column layout. The body contains
+an `18` zero-slot prefix at a scalar-token boundary. Its slots 0 through 8 store
+the first three rows of a 3x3 matrix in row-major order. In that form, columns
+zero, one, and two are the parameter direction, zero rank, and stored plane
+normal. The complete rigid-matrix production stores a full right-handed
+matrix. These forms use the same origin slots.
 
 ```text
 support-triple form:
@@ -3009,8 +3028,11 @@ a complete frame is a null row-tail marker and occupies zero scalar slots.
 
 In the coordinate-first matrix form, an `18` at a scalar-token boundary before
 the next decodable coordinate occupies one zero slot. A terminal `18` occupies
-one zero slot. The compact support images expand under their complete support-triple
-production. They do not select the generic zero-rank matrix production.
+one zero slot. The compact support images expand under their complete
+support-triple production, except a compact body whose middle matrix column is
+zero and whose outer columns are equal-length orthogonal directions, which uses
+the matrix-column layout. They do not otherwise select the generic zero-rank
+matrix production.
 
 The seven-byte compact image `A 18 e5 B 18 e5 C`, where each of `A`, `B`,
 and `C` is `0f` or `10`, names a model-Z plane-normal frame. In a positional
@@ -5404,6 +5426,12 @@ reciprocal unique join have no owner. They remain section definitions and
 retain their complete bounded body. Replay order does not define feature
 identity.
 
+A sketch feature and the feature that uses the sketch can each store the
+section. Both copies have the same entities, so the entity join cannot tell them
+apart. Their sketch planes differ, and each plane is in the `dtm_id_tab` of its
+own feature. A feature whose table lists the plane of exactly one unlabeled
+instance therefore takes no other instance through the entity join.
+
 A section definition, labelled or replayed, that the joins above leave without
 an owner and whose placement record states a sketch-plane identifier is owned
 by the feature whose `dtm_id_tab` datum table lists that identifier. When no
@@ -5441,6 +5469,9 @@ In `DEPDB_DATA`, `gsec2d_ptr 00 e0 0a name 00 S2D<digits> 00` begins a
 labelled section definition. Its labelled table records define the positional
 table classes used by following unlabeled `S2D` definitions. The next labelled
 `gsec2d_ptr`, unlabeled `S2D`, or feature-definition record ends its body.
+A labelled feature-definition record without a `gsec2d_ptr`, such as a placement
+template, declares no table classes. Unlabeled `S2D` definitions after it use
+the classes of the last labelled section before it.
 
 The same labelled section-definition form may occur inside a complete bounded
 `AllFeatur` feature row. The containing row identifies the saved-section
@@ -7418,7 +7449,11 @@ positional bodies in the first bucket. The `f4 04 f7 <table_class> e2` close
 ends that bucket. Bodies between these closes are entries of the first bucket.
 The named vertex entry stores its incident entity identifiers in `ent_ids` and
 its vertex identifier in `vertex_id`. Vertex identifier zero is an incidence
-identity.
+identity. A positional entry without an array count ends at a zero attribute
+byte, and the byte after it is a structural byte of `e0` or above. Two zero
+bytes after two or more entity identifiers are therefore vertex identifier zero
+and the attribute byte. A body with any other byte after the attribute byte is
+not a complete entry.
 
 `vert_tab` chains bind a solved trim-vertex identifier to its incident `segtab` external identifiers. This vertex namespace is the namespace used by `ent_tab.start_vtx` and `ent_tab.end_vtx`. A trim vertex with exactly two incident carriers can be solved as their intersection evaluated from `var_arr` or the joined saved-section geometry; its identifier differs from a `segtab` point identifier. A neutral sketch line uses its `ent_tab` start and end intersections, not the untrimmed carrier endpoints.
 Both intersections must lie on an independently solved line carrier. A neutral

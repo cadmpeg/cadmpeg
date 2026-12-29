@@ -101,6 +101,11 @@ struct RelationFormula {
     text: String,
 }
 
+struct FormulaRecords {
+    formulas: BTreeMap<u32, RelationFormula>,
+    external_links: BTreeMap<u32, u32>,
+}
+
 #[derive(Debug, Clone)]
 struct ReadValue {
     kind: Option<ValueKind>,
@@ -132,11 +137,55 @@ struct KeptEntry {
     read: Option<ReadValue>,
 }
 
+mod sketch_dimensions;
+
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     definition: &ProductDefinitionId,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
+    let records = FormulaRecords {
+        formulas,
+        external_links,
+    };
+    project_named(ctx, cluster, types, definition, &records, ir, losses)?;
+    sketch_dimensions::project(ctx, cluster, types, definition, &records, ir, losses)?;
+    let scope_sketches = sketch_profiles_in_scope(ir, &features_in_scope(ir, definition));
+    let by_oid = bound_parameters(ir, definition);
+    let dim_links = by_oid
+        .iter()
+        .filter_map(|(&member, parameter)| {
+            cluster.object_of_classes(types, member, &DIMENSION_CLASSES)?;
+            let Some(ValueKind::Quantity(quantity @ (Quantity::LENGTH | Quantity::ANGLE))) =
+                parameter.kind
+            else {
+                return None;
+            };
+            Some((member, (parameter.id.clone(), quantity, parameter.value?)))
+        })
+        .collect();
+    link_sketch_dimensions(
+        &scope_sketches,
+        &dim_links,
+        &by_oid,
+        &records.formulas,
+        &records.external_links,
+        ir,
+        losses,
+    );
+    Ok(())
+}
+
+fn project_named(
+    ctx: &DecodeContext<'_>,
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    definition: &ProductDefinitionId,
+    records: &FormulaRecords,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -158,23 +207,15 @@ pub(crate) fn project(
             return Ok(());
         }
     };
-    let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
+    let FormulaRecords {
+        formulas,
+        external_links,
+    } = records;
     let existing_features = features_in_scope(ir, definition);
     let scope_sketches = sketch_profiles_in_scope(ir, &existing_features);
     let diameters = sketch_diameters(ir, &scope_sketches);
     let kept = filter_entries(ctx, cluster, types, entries, &diameters, losses);
     if kept.is_empty() {
-        if !formulas.is_empty() || !external_links.is_empty() {
-            link_sketch_dimensions(
-                &scope_sketches,
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                &formulas,
-                &external_links,
-                ir,
-                losses,
-            );
-        }
         return Ok(());
     }
     let def_units = ir
@@ -201,7 +242,6 @@ pub(crate) fn project(
     let Some(dialect) = NonBlankString::new("solidedge").map(ExpressionDialect::Native) else {
         return Ok(());
     };
-    let mut dim_links = BTreeMap::new();
     let mut emitted = false;
     for item in kept {
         ctx.charge_entities(1, "project Solid Edge parameter")?;
@@ -226,18 +266,6 @@ pub(crate) fn project(
             }
             None => build_literal_expression(item.read.as_ref(), def_units.as_ref(), &dialect),
         };
-        if let Some(read) = &item.read {
-            let is_jdim = cluster
-                .object_of_classes(types, item.entry.object_id, &DIMENSION_CLASSES)
-                .is_some();
-            if is_jdim {
-                if let Some(ValueKind::Quantity(qty @ (Quantity::LENGTH | Quantity::ANGLE))) =
-                    read.kind
-                {
-                    dim_links.insert(item.entry.object_id, (item.id.clone(), qty, read.value));
-                }
-            }
-        }
         ir.design.parameters.push(DesignParameter {
             owner,
             position: Some(item.ordinal),
@@ -256,17 +284,34 @@ pub(crate) fn project(
     if emitted {
         ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
         links::link_feature_inputs(cluster, types, &existing_features, &by_oid, ir, losses);
-        link_sketch_dimensions(
-            &scope_sketches,
-            &dim_links,
-            &by_oid,
-            &formulas,
-            &external_links,
-            ir,
-            losses,
-        );
     }
     Ok(())
+}
+
+fn bound_parameters(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeMap<u32, BoundParam> {
+    ir.design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.scope == *definition)
+        .filter_map(|parameter| {
+            let (_, key) = parameter.id.as_str().rsplit_once('#')?;
+            let member = key.parse::<u32>().ok()?;
+            if parameter.id != parameter_id(member) {
+                return None;
+            }
+            Some((
+                member,
+                BoundParam {
+                    id: parameter.id.clone(),
+                    kind: parameter.kind.clone(),
+                    value: match &parameter.value {
+                        Some(ParameterValue::Number(value)) => Some(value.get()),
+                        _ => None,
+                    },
+                },
+            ))
+        })
+        .collect()
 }
 
 fn features_in_scope(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeSet<FeatureId> {
@@ -425,7 +470,7 @@ fn filter_entries(
     if !assumed.is_empty() {
         losses.push(SolidEdgeLossCode::ParameterDiameterAssumed.note(format!(
             "a diameter dimension without a trailing value and without a sketch circle is read \
-             as its diameter form states, which no other value confirms: {}",
+             as its driving state gives it, which no other value confirms: {}",
             assumed.join(", ")
         )));
     }
@@ -841,6 +886,17 @@ fn same_value(left: f64, right: f64) -> bool {
     (left - right).abs() <= SAME_VALUE_TOLERANCE * left.abs().max(right.abs()).max(1.0)
 }
 
+fn formula_parameter<'a>(
+    formula: &RelationFormula,
+    by_oid: &'a BTreeMap<u32, BoundParam>,
+    literal: f64,
+    quantity: Quantity,
+) -> Option<&'a BoundParam> {
+    let port = single_port(&formula.text)?;
+    let parameter = by_oid.get(formula.inputs.get(port)?)?;
+    parameter.holds(literal, quantity).then_some(parameter)
+}
+
 fn apply_formula_to_dim<T>(
     value: &mut Dimension<T>,
     literal: f64,
@@ -849,13 +905,8 @@ fn apply_formula_to_dim<T>(
     by_oid: &BTreeMap<u32, BoundParam>,
     unread_formula_dims: &mut usize,
 ) {
-    let matched = single_port(&formula.text)
-        .and_then(|port| formula.inputs.get(port))
-        .and_then(|oid| by_oid.get(oid))
-        .filter(|param| param.holds(literal, qty))
-        .map(|param| param.id.clone());
-    if let Some(param_id) = matched {
-        *value = Dimension::Parameter(param_id);
+    if let Some(parameter) = formula_parameter(formula, by_oid, literal, qty) {
+        *value = Dimension::Parameter(parameter.id.clone());
     } else {
         *unread_formula_dims += 1;
     }
