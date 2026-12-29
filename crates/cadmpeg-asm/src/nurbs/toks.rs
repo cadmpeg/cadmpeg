@@ -1099,6 +1099,14 @@ pub(crate) fn definitions(
     })
 }
 
+/// Records whose payload names subtype-table entry `index`.
+pub(crate) fn records_naming_subtype(records: &[crate::sab::Record], index: usize) -> usize {
+    records
+        .iter()
+        .filter(|record| subtype_refs(record.tokens.as_slice()).any(|found| found == index))
+        .count()
+}
+
 /// Token positions of the stream's subtype definitions, in stream order.
 ///
 /// `{ref N}` references resolve to the `N`-th entry. Each entry holds the owning record's shared payload tokens and the
@@ -1146,6 +1154,11 @@ impl SubtypeTable {
     /// Build the table over borrowed records without cloning the record table.
     pub fn from_record_refs(records: &[&crate::sab::Record]) -> Self {
         Self::collect(records.iter().copied())
+    }
+
+    /// Build the table over an iterator of borrowed records without allocating.
+    pub fn from_record_iter<'r>(records: impl IntoIterator<Item = &'r crate::sab::Record>) -> Self {
+        Self::collect(records)
     }
 
     fn collect<'r>(records: impl IntoIterator<Item = &'r crate::sab::Record>) -> Self {

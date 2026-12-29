@@ -559,19 +559,20 @@ fn inspected_face(
     let brep = ctx
         .scratch(bytes.len(), |scratch| {
             let format = crate::asm_format!("inventor");
-            match table {
-                Some(table) => crate::brep::inspect_with_source_table(
-                    scratch,
-                    records,
-                    bytes,
-                    (None, table),
-                    "stream",
+            crate::brep::inspect(
+                scratch,
+                records,
+                crate::brep::DecodeOptions {
+                    header: None,
+                    source_bytes: Some(bytes),
+                    subtypes: match table {
+                        Some(table) => crate::brep::SubtypeSource::Table(table),
+                        None => crate::brep::SubtypeSource::Auto,
+                    },
+                    stream: "stream",
                     format,
-                ),
-                None => crate::brep::inspect_with_source(
-                    scratch, records, bytes, None, "stream", format,
-                ),
-            }
+                },
+            )
         })
         .expect("the inspection runs")
         .expect("the inspection fits its allowance");

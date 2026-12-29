@@ -25,7 +25,9 @@ use crate::om::scalar_run::FramedScalarRun;
 use serde::Deserialize;
 
 use crate::om::discriminators::ConstructionBinary64Frame;
+use crate::om::pattern::LocatedPatternInstance;
 use crate::om::pattern::PatternAtom;
+use crate::om::pattern::PatternInstance;
 use crate::om::pattern::PatternRow;
 use crate::om::pattern::PatternRows;
 use crate::om::pattern::PatternScalarEncoding;
@@ -39,6 +41,7 @@ use std::num::NonZeroU8;
 
 mod borrowed_wires;
 
+use super::collect_operation_lanes;
 use super::construction_payload_frames;
 use super::construction_payload_strings;
 use super::format_feature_child_id;
@@ -48,7 +51,6 @@ use super::printable_strings;
 
 use super::construction_records::resolved_feature_payload_references;
 use super::unique_offset_data_block_id;
-use super::visit_feature_history_operation_records;
 
 /// Ordered construction reference carried by a bounded pattern payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,7 +316,7 @@ pub(in crate::native) struct FeaturePatternTransformLane {
     pub(in crate::native) id: String,
     pub(in crate::native) operation_label: String,
     row_schema_index: NonZeroU8,
-    rows: PatternRows<crate::om::compact::LocatedCompactIndex<u64>, u64>,
+    rows: PatternRows<u64>,
     source_offset: u64,
 }
 
@@ -337,16 +339,18 @@ struct FeaturePatternTransformLaneWire {
     values: Vec<f64>,
     /// Exact scalar encodings in row order.
     raw_values: Vec<NativeBytes<Vec<u8>>>,
-    /// Ordered non-null compact selectors.
-    selectors: Vec<u32>,
-    /// Exact compact-index selector tokens in row order.
-    raw_selectors: Vec<NativeBytes<Vec<u8>>>,
+    /// The place of the instance of each row in the grid of the pattern.
+    places: Vec<[u32; 2]>,
+    /// The number less one of the instance of each row.
+    keys: Vec<u32>,
+    /// Exact tokens of the two places and the key of each row.
+    raw_instances: Vec<NativeBytes<Vec<u8>>>,
     /// Absolute source offset of the opening `01, count` field.
     source_offset: u64,
     /// Absolute source offsets of the scalar encodings.
     value_source_offsets: Vec<u64>,
-    /// Absolute source offsets of the selector tokens.
-    selector_source_offsets: Vec<u64>,
+    /// Absolute source offsets of the first place of each row.
+    instance_source_offsets: Vec<u64>,
 }
 
 #[cfg(test)]
@@ -364,10 +368,11 @@ impl FeaturePatternTransformLaneWire {
         self.value_source_offsets.push(source_offset);
     }
 
-    fn push_selector(&mut self, selector: crate::om::compact::LocatedCompactIndex<u64>) {
-        self.selectors.push(selector.atom.value());
-        self.raw_selectors.push(selector.atom.raw().to_vec().into());
-        self.selector_source_offsets.push(selector.offset);
+    fn push_instance(&mut self, end: LocatedPatternInstance<u64>) {
+        self.places.push(end.instance.place());
+        self.keys.push(end.instance.key());
+        self.raw_instances.push(end.instance.raw().into());
+        self.instance_source_offsets.push(end.offset);
     }
 }
 
@@ -387,11 +392,12 @@ impl From<FeaturePatternTransformLane> for FeaturePatternTransformLaneWire {
             encodings: Vec::new(),
             values: Vec::new(),
             raw_values: Vec::new(),
-            selectors: Vec::new(),
-            raw_selectors: Vec::new(),
+            places: Vec::new(),
+            keys: Vec::new(),
+            raw_instances: Vec::new(),
             source_offset: lane.source_offset,
             value_source_offsets: Vec::new(),
-            selector_source_offsets: Vec::new(),
+            instance_source_offsets: Vec::new(),
         };
         match lane.rows {
             PatternRows::Scalar(rows) => {
@@ -403,7 +409,7 @@ impl From<FeaturePatternTransformLane> for FeaturePatternTransformLaneWire {
                         row.values.scalar.raw(),
                         row.values.offset,
                     );
-                    wire.push_selector(row.selector);
+                    wire.push_instance(row.end);
                 }
             }
             PatternRows::Wide(rows) => {
@@ -423,7 +429,7 @@ impl From<FeaturePatternTransformLane> for FeaturePatternTransformLaneWire {
                         terminal.scalar.raw(),
                         terminal.offset,
                     );
-                    wire.push_selector(row.selector);
+                    wire.push_instance(row.end);
                 }
             }
         }
@@ -559,7 +565,8 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
     type Error = String;
 
     fn try_from(wire: FeaturePatternTransformLaneWire) -> Result<Self, Self::Error> {
-        if wire.declared_count != wire.selectors.len() + 1 {
+        let row_count = wire.keys.len();
+        if wire.declared_count != row_count + 1 {
             return Err("declared_count must equal the row count plus one".into());
         }
         let width = match wire.layout {
@@ -567,12 +574,13 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
             FeaturePatternTransformLayout::WideRows => 5,
         };
         let count = wire.values.len();
-        if wire.selectors.len().checked_mul(width) != Some(count)
+        if row_count.checked_mul(width) != Some(count)
             || wire.encodings.len() != count
             || wire.raw_values.len() != count
             || wire.value_source_offsets.len() != count
-            || wire.raw_selectors.len() != wire.selectors.len()
-            || wire.selector_source_offsets.len() != wire.selectors.len()
+            || wire.places.len() != row_count
+            || wire.raw_instances.len() != row_count
+            || wire.instance_source_offsets.len() != row_count
         {
             return Err(
                 "pattern transform columns must contain complete rows for the selected layout"
@@ -594,22 +602,34 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
                 },
             )
             .collect::<Vec<_>>();
-        let selectors = selectors_from_wire(
-            wire.selectors,
-            wire.raw_selectors,
-            wire.selector_source_offsets,
-        )?;
+        if wire.keys.iter().collect::<BTreeSet<_>>().len() != row_count {
+            return Err("keys must be distinct".into());
+        }
+        let ends = wire
+            .places
+            .into_iter()
+            .zip(wire.keys)
+            .zip(wire.raw_instances)
+            .zip(wire.instance_source_offsets)
+            .map(|(((place, key), raw), offset)| {
+                Ok(LocatedPatternInstance {
+                    instance: PatternInstance::from_wire(place, key, &raw)
+                        .map_err(|error| format!("places/keys/raw_instances: {error}"))?,
+                    offset,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let rows = match wire.layout {
             FeaturePatternTransformLayout::ScalarRows => {
                 let rows = values
                     .as_chunks::<1>()
                     .0
                     .iter()
-                    .zip(selectors)
-                    .map(|([value], selector)| {
+                    .zip(ends)
+                    .map(|([value], end)| {
                         Ok(PatternRow {
                             values: value.shifted()?,
-                            selector,
+                            end,
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
@@ -620,14 +640,14 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
                     .as_chunks::<5>()
                     .0
                     .iter()
-                    .zip(selectors)
-                    .map(|([a, b, c, d, terminal], selector)| {
+                    .zip(ends)
+                    .map(|([a, b, c, d, terminal], end)| {
                         Ok(PatternRow {
                             values: PatternWideValues {
                                 first: [a.binary64()?, b.binary64()?, c.binary64()?, d.binary64()?],
                                 terminal: terminal.terminal()?,
                             },
-                            selector,
+                            end,
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
@@ -978,34 +998,22 @@ pub(in crate::native) fn feature_pattern_counted_reference_lanes(
     container: &Container,
 ) -> Result<Vec<FeaturePatternCountedReferenceLane>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut lanes = Vec::new();
-    visit_feature_history_operation_records(
+    collect_operation_lanes(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(lane) = CountedPatternReferences::read(record.payload_view()) else {
-                return;
-            };
-            let Some(references) = lane.resolve(entry_offset, |token| {
-                unique_offset_data_block_id(&indexed, token.value())
-            }) else {
-                return;
-            };
-            let id = format_feature_history_id(
-                "pattern-counted-reference-lane",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            lanes.push(FeaturePatternCountedReferenceLane {
-                id,
-                operation_label,
-                references,
-            });
+        "pattern-counted-reference-lane",
+        |payload, entry_offset| {
+            CountedPatternReferences::read(payload).and_then(|lane| {
+                lane.resolve(entry_offset, |token| {
+                    unique_offset_data_block_id(&indexed, token.value())
+                })
+            })
         },
-    )?;
-    Ok(lanes)
+        |id, operation_label, _, references| FeaturePatternCountedReferenceLane {
+            id,
+            operation_label,
+            references,
+        },
+    )
 }
 
 pub(in crate::native) fn feature_pattern_construction_payloads(
@@ -1032,16 +1040,15 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
             "Pattern Geometry" => FeaturePatternKind::Geometry,
             _ => continue,
         };
-        let mut graph = references
-            .iter()
-            .filter(|reference| reference.operation_label == operation_label)
-            .collect::<Vec<_>>();
-        graph.sort_by_key(|first| first.ordinal);
+        let Some(graph) = super::ordered_by_ordinal(
+            references,
+            operation_label,
+            |reference| &reference.operation_label,
+            |reference| reference.ordinal,
+        ) else {
+            continue;
+        };
         if !matches!(graph.len(), 9 | 10)
-            || graph
-                .iter()
-                .enumerate()
-                .any(|(ordinal, reference)| u32::try_from(ordinal) != Ok(reference.ordinal))
             || graph
                 .iter()
                 .any(|reference| reference.layout != graph[0].layout)
@@ -1149,43 +1156,20 @@ fn relocate_compact_index(
     }
 }
 
-fn collect_operation_lanes<Raw, Out>(
-    container: &Container,
-    id_family: &'static str,
-    read: impl Fn(crate::om::operation_record::OperationPayload<'_>) -> Option<Raw>,
-    mut project: impl FnMut(String, String, u64, Raw) -> Out,
-) -> Result<Vec<Out>, cadmpeg_core::CodecError> {
-    let mut lanes = Vec::new();
-    visit_feature_history_operation_records(
-        container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(lane) = read(record.payload_view()) else {
-                return;
-            };
-            let id = format_feature_history_id(id_family, section_key, operation_ordinal, None);
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            lanes.push(project(id, operation_label, entry_offset, lane));
-        },
-    )?;
-    Ok(lanes)
-}
-
 pub(in crate::native) fn feature_pattern_transform_lanes(
     container: &Container,
 ) -> Result<Vec<FeaturePatternTransformLane>, cadmpeg_core::CodecError> {
     collect_operation_lanes(
         container,
         "pattern-transform-lane",
-        crate::om::pattern_payload_transform_lane,
+        |payload, _| crate::om::pattern_payload_transform_lane(payload),
         |id, operation_label, entry_offset, lane| FeaturePatternTransformLane {
             id,
             operation_label,
             row_schema_index: lane.row_schema_index,
-            rows: lane.rows.map(
-                |selector| relocate_compact_index(entry_offset, selector),
-                |offset| entry_offset + cadmpeg_core::decode::u64_from_index(offset),
-            ),
+            rows: lane
+                .rows
+                .map(|offset| entry_offset + cadmpeg_core::decode::u64_from_index(offset)),
             source_offset: entry_offset + cadmpeg_core::decode::u64_from_index(lane.offset),
         },
     )
@@ -1197,7 +1181,7 @@ pub(in crate::native) fn feature_multi_instance_output_lanes(
     collect_operation_lanes(
         container,
         "multi-instance-output-lane",
-        crate::om::multi_instance_output_payload_lane,
+        |payload, _| crate::om::multi_instance_output_payload_lane(payload),
         |id, operation_label, entry_offset, lane| FeatureMultiInstanceOutputLane {
             id,
             operation_label,
@@ -1215,7 +1199,7 @@ pub(in crate::native) fn feature_identical_instance_output_lanes(
     collect_operation_lanes(
         container,
         "identical-instance-output-lane",
-        crate::om::identical_instance_output_payload_lane,
+        |payload, _| crate::om::identical_instance_output_payload_lane(payload),
         |id, operation_label, entry_offset, lane| FeatureIdenticalInstanceOutputLane {
             id,
             operation_label,

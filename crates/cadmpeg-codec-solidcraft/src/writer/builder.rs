@@ -32,7 +32,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
-use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
+use cadmpeg_ir::design::ops::shared::{JointKind, RadialDimension, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::PrimitiveShape;
 use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
@@ -77,11 +77,7 @@ fn operation_kind(operation: &FeatureOperation) -> String {
     match operation {
         FeatureOperation::Native { kind, .. } => format!("Native:{}", kind.as_str()),
         FeatureOperation::Unresolved { family, .. } => format!("Unresolved:{family:?}"),
-        other => format!("{other:?}")
-            .split(['(', '{', ' '])
-            .next()
-            .unwrap_or("Feature")
-            .to_owned(),
+        other => other.variant_name(),
     }
 }
 
@@ -576,15 +572,20 @@ impl<'a> OmittedBodies<'a> {
             |after: Option<&ToolDisposition>| matches!(after, Some(ToolDisposition::Kept));
         match operation {
             FeatureOperation::Stored { .. } => Ok(true),
-            FeatureOperation::Extrude(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Revolve(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Sweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::HelicalSweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Primitive(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Loft(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::ImplicitSweep(op) => self.hold_boolean(op.output.boolean.as_ref()),
-            FeatureOperation::Rib(op) => self.hold_boolean(op.boolean.as_ref()),
-            FeatureOperation::Thicken(op) => self.hold_boolean(op.boolean.as_ref()),
+            FeatureOperation::Extrude(_)
+            | FeatureOperation::Revolve(_)
+            | FeatureOperation::Sweep(_)
+            | FeatureOperation::HelicalSweep(_)
+            | FeatureOperation::Primitive(_)
+            | FeatureOperation::Loft(_)
+            | FeatureOperation::ImplicitSweep(_)
+            | FeatureOperation::Rib(_)
+            | FeatureOperation::Thicken(_) => match operation.boolean() {
+                cadmpeg_ir::design::feature::BooleanField::Stated(boolean) => {
+                    self.hold_boolean(Some(boolean))
+                }
+                _ => Ok(false),
+            },
             FeatureOperation::BoundaryFill(op) => Ok(self.hold_boolean(op.boolean.as_ref())?
                 && (kept_tools(op.tools_after.as_ref()) || self.hold(&op.tools)?)),
             FeatureOperation::Hole(op) if op.series.is_empty() => {
@@ -696,6 +697,7 @@ struct BuiltDocument {
     sketches: std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
     omissions: Omissions,
     appearances: ArenaDisposition,
+    records: super::records::Coverage,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     lowering: LoweringReport,
 }
@@ -1064,6 +1066,7 @@ fn serialize_features(
                     encoding: write.encoding,
                     step_exporter: write.exporter,
                 })?;
+                lowered.lineage.losses.borrow_mut().extend(imported.losses);
                 if !item.suppressed {
                     for (body, name) in imported.bodies.iter().zip(&imported.names) {
                         lowered
@@ -1134,8 +1137,34 @@ fn serialize_features(
                 }
                 return super::body_ops::motion(&mut lowered.lineage, transform, item.id, &feature, item.feature.name.as_deref().unwrap_or("Move"), item.suppressed);
             }
+            let head = |fallback: &str| {
+                let name = item.feature.name.as_deref().unwrap_or(fallback);
+                json!({"id": item.id, "name": name, "suppressed": item.suppressed})
+            };
+            if let FeatureOperation::PlateJoint(joint) = &item.feature.definition.operation {
+                let (record, bodies) =
+                    super::fabrication::plate_joint(&lowered.lineage, joint, head("Plate joint"))?;
+                if !item.suppressed {
+                    for body in &bodies {
+                        lowered.lineage.require_body(body)?;
+                    }
+                    lowered
+                        .lineage
+                        .feature_targets
+                        .insert(item.feature.id.clone(), bodies);
+                }
+                return Ok(record);
+            }
             let mut extrude_sketch = None;
-            let record = if let FeatureOperation::Extrude(extrude) =
+            let record = if let FeatureOperation::CellField(field) =
+                &item.feature.definition.operation
+            {
+                super::fabrication::cell_field(ir, &lowered.lineage, field, head("Cell grid"))?
+            } else if let FeatureOperation::LivingHinge(hinge) =
+                &item.feature.definition.operation
+            {
+                super::fabrication::living_hinge(ir, &lowered.lineage, hinge, head("Living hinge"))?
+            } else if let FeatureOperation::Extrude(extrude) =
                 &item.feature.definition.operation
             {
                 let (record, sketch) = super::extrude::record(
@@ -1225,7 +1254,7 @@ fn serialize_features(
                         lowered.configuration.as_ref(),
                         &position,
                         &write.ctx.policy().limits,
-                    ) {
+                    )? {
                         if let Some(made) = made_body(&state, &item.feature.id, &lowered.lineage.body_ids) {
                             lowered.lineage.body_ids.entry(made.clone()).or_insert_with(|| body.clone());
                         }
@@ -1488,9 +1517,9 @@ fn last_makes_several_bodies(
     lowered: &LoweredDesign,
     counts: &[BodyCount],
     limits: &cadmpeg_core::decode::ResourceLimits,
-) -> bool {
+) -> Result<bool, CodecError> {
     let (Some(definition), Some((last, earlier))) = (&lowered.scope, counts.split_last()) else {
-        return false;
+        return Ok(false);
     };
     let configuration = lowered.configuration.as_ref();
     let scope = ir
@@ -1499,7 +1528,7 @@ fn last_makes_several_bodies(
         .iter()
         .find(|scope| scope.definition == *definition);
     let Some([current]) = scope.map(|scope| scope.current.as_slice()) else {
-        return false;
+        return Ok(false);
     };
     // The state after a feature is that of its container alone.
     let in_one_container = ir.design.containers.iter().any(|container| {
@@ -1522,20 +1551,26 @@ fn last_makes_several_bodies(
             && earlier.iter().all(|count| index(&count.feature).is_some())
     });
     let after = |count: &BodyCount| Position::After(Member::Feature(count.feature.clone()));
-    let counted = |count: &BodyCount| {
-        let state = ir.usable_state_at(definition, configuration, &[after(count)], limits);
-        let state = state.ok().flatten();
-        state.is_some_and(|(_, state)| state.records().bodies.len() == count.bodies)
-    };
     let bodies = &ir.geometry.bodies;
-    let stated = super::lower::identity_state(ir, definition, configuration, &after(last), limits);
-    last.several
+    let stated = super::lower::identity_state(ir, definition, configuration, &after(last), limits)?;
+    if !(last.several
         && !last.followed
         && in_one_container
         && assembly.is_part(ir)
         && bodies.iter().all(|body| current.bodies.contains(&body.id))
-        && stated.is_none_or(|state| state.records().bodies.len() == bodies.len())
-        && earlier.iter().all(counted)
+        && stated.is_none_or(|state| state.records().bodies.len() == bodies.len()))
+    {
+        return Ok(false);
+    }
+    for count in earlier {
+        let state = ir
+            .usable_state_at(definition, configuration, &[after(count)], limits)
+            .map_err(CodecError::ResourceLimit)?;
+        if state.is_none_or(|(_, state)| state.records().bodies.len() != count.bodies) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn written_body_groups<'a>(
@@ -1614,6 +1649,7 @@ fn component_imports(
             },
         )?;
         import.record["component"] = json!(component);
+        lowered.lineage.losses.borrow_mut().extend(import.losses);
         let bodies = import.bodies.into_iter().zip(import.names);
         imports
             .bodies
@@ -1769,7 +1805,7 @@ fn component_cut(
     imports.state(&mut trial.lineage, body_components);
     let names = imports.bodies.iter().map(|(_, name, _)| name.clone());
     trial.lineage.active_bodies.extend(names);
-    let owned = require_owned_bodies(ir, assembly, &trial.lineage, body_components, || false);
+    let owned = require_owned_bodies(ir, assembly, &trial.lineage, body_components, || Ok(false));
     if owned.is_err() {
         write.omitted = omitted;
         return Ok(None);
@@ -2239,6 +2275,9 @@ fn build_document(
             omitted.insert(item.feature.id.clone());
         }
         if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
+            if matches!(joint.kind, JointKind::Coupling { .. }) {
+                continue;
+            }
             let name = item.feature.name.as_deref().unwrap_or("Joint");
             let (mut record, loss) =
                 super::assembly::joint_record(joint, item.id, name, &assembly, |id| {
@@ -2440,6 +2479,39 @@ fn build_document(
     if !joints.is_empty() {
         document["assembly"] = json!({"joints": joints});
     }
+    let mut record_losses = Vec::new();
+    let coverage = {
+        let written = super::records::Written {
+            ir,
+            lineage: &lowered.lineage,
+            assembly: &assembly,
+            features: timeline
+                .emitted
+                .keys()
+                .chain(joint_targets.keys())
+                .collect(),
+        };
+        let couplings = lowered.features.iter().filter_map(|item| {
+            let FeatureOperation::Joint(joint) = &item.feature.definition.operation else {
+                return None;
+            };
+            let coupling = matches!(joint.kind, JointKind::Coupling { .. })
+                && !write.suppressed.contains(&item.feature.id);
+            coupling.then_some((&item.feature.id, &**joint, item.suppressed))
+        });
+        let (coverage, links) = super::records::write(
+            &written,
+            &joints,
+            couplings,
+            &mut document,
+            &mut record_losses,
+        );
+        for link in links {
+            joint_targets.entry(link).or_default();
+        }
+        coverage
+    };
+    lowered.lineage.losses.get_mut().extend(record_losses);
     let imports = (timeline.frozen_imports, timeline.stored_imports);
     let live_count = lowered.features[timeline.cut..]
         .iter()
@@ -2494,6 +2566,7 @@ fn build_document(
             },
         },
         appearances: appearances.coverage,
+        records: coverage,
         losses,
         lowering,
     })
@@ -2644,7 +2717,7 @@ fn require_owned_bodies(
     assembly: &AssemblyPlan,
     lineage: &super::lower::Lineage,
     body_components: &BTreeMap<String, u64>,
-    several: impl Fn() -> bool,
+    several: impl Fn() -> Result<bool, CodecError>,
 ) -> Result<Option<LossNote>, CodecError> {
     let mut produced = BTreeMap::<u64, usize>::new();
     for body in &lineage.active_bodies {
@@ -2672,7 +2745,7 @@ fn require_owned_bodies(
         if count >= owned {
             continue;
         }
-        if !several() {
+        if !several()? {
             return Err(refuse(format!(
                 "component {id} has bodies without a producing feature"
             )));
@@ -2815,6 +2888,7 @@ fn coverage(
     omissions: &Omissions,
     assembly_written: bool,
     appearances: ArenaDisposition,
+    records: super::records::Coverage,
 ) -> ArenaDispositions {
     use ArenaDisposition::{Omitted, Reported, Written};
     let represented = |id: &cadmpeg_ir::design::ids::SketchId| {
@@ -2866,13 +2940,14 @@ fn coverage(
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
+        saved_views: records.saved_views,
         appearances,
         appearance_bindings: appearances,
         attributes: Omitted,
         pmi: Omitted,
         presentation_layers: Omitted,
-        physical_materials: Omitted,
-        mass_properties: Omitted,
+        physical_materials: records.physical_materials,
+        mass_properties: records.mass_properties,
         rigid_bodies: Omitted,
         colliders: Omitted,
         articulations: Omitted,
@@ -2935,6 +3010,12 @@ fn coverage(
             } else {
                 Omitted
             },
+            welds: records.welds,
+            cable_routes: records.cable_routes,
+            configuration_rules: records.configuration_rules,
+            motion_studies: records.motion_studies,
+            motion_traces: records.motion_traces,
+            contact_sets: records.contact_sets,
             ..DesignArenaDispositions::uniform(Omitted)
         },
         process: ProcessArenaDispositions::uniform(Omitted),
@@ -3018,6 +3099,7 @@ pub(super) fn write(
         sketches,
         omissions,
         appearances,
+        records,
         losses,
         lowering,
     } = build_document(ctx, input.ir, encoding, step_exporter)?;
@@ -3051,6 +3133,7 @@ pub(super) fn write(
             &omissions,
             document.get("components").is_some() || document.get("occurrences").is_some(),
             appearances,
+            records,
         )),
         NativeDispositions::dropped("is not written by SolidCraft generation"),
     );

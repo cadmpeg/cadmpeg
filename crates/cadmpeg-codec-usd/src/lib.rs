@@ -18,6 +18,7 @@ mod asset_path;
 mod brep;
 mod color;
 mod decode;
+mod design;
 mod detect;
 mod dialect;
 mod ids;
@@ -40,7 +41,7 @@ mod writer;
 pub mod fuzz;
 
 use cadmpeg_container::PackageEvidence;
-use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, Product, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, View};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -129,15 +130,27 @@ impl CodecBackend for UsdCodec {
 impl EncoderBackend for UsdCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "USD";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design)
-        .without(Product::StoredStates)
-        .without(Product::ModelingHistory)
-        .with_native(NativeDemand::None);
+    const DEMAND: DecodeDemand =
+        DecodeDemand::at(DecodeDepth::Design).with_native(NativeDemand::None);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
+    const USES_SPOOL: bool = true;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = cadmpeg_ir::write_catalog!(TARGETS, Some(0));
+
+    fn uses_spool(target: cadmpeg_ir::codec::write::target::TargetRequest<'_>) -> bool {
+        let cadmpeg_ir::codec::write::target::TargetRequest::Explicit(name) = target else {
+            return true;
+        };
+        !TARGETS
+            .iter()
+            .filter(|entry| {
+                entry.id == dialect::registry_ids::USD_USDZ
+                    || entry.id == dialect::registry_ids::USD_USDC_0_8_0
+            })
+            .any(|entry| entry.accepted_tokens().any(|token| token == name))
+    }
 
     fn plan_resolved(
         &self,

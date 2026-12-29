@@ -1063,6 +1063,23 @@ fn a_declared_intersection_keeps_a_sixth_reference_that_reads_as_a_record_tag() 
 }
 
 #[test]
+fn intersection_with_null_chart_and_present_terms_is_admitted() {
+    let mut stream = two_support_charted_intersection_curve_stream();
+    let intersection = stream
+        .windows(4)
+        .position(|window| window == [0, 38, 0, 12])
+        .expect("intersection record");
+    // Clear only the chart pointer while keeping start/end terminators present.
+    put_ref(&mut stream, intersection + 23, 1);
+
+    let curves = profile_graph(&stream).composite_curves();
+    assert_eq!(curves.len(), 1);
+    assert_eq!(curves[0].references[2], None);
+    assert!(curves[0].references[3].is_some());
+    assert!(curves[0].references[4].is_some());
+}
+
+#[test]
 fn terminator_within_chordal_error_extends_chart_when_support_uv_covers_it() {
     let mut stream = stream_with_end_terminator([0.0101, 0.0, 0.0], [0.01, 0.0, 0.0]);
     let chart = stream

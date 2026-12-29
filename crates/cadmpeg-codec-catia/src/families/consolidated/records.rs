@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 use crate::analytic::charts::{ConeChart, SphereChart, TorusChart};
-use crate::families::a5a8::records::{a5_surfaces_from_records, FreeformSurface};
+use crate::families::a5a8::records::{a5_surfaces_from_records, A5SurfaceScope, FreeformSurface};
 use crate::families::b2::records::{
     b2_adjacent_face_counted_owners_from_records, b2_circles_from_records,
     b2_class25_descriptors_from_records, b2_closed_owner_boundary_edges, b2_cone_point,
@@ -120,36 +120,17 @@ pub(crate) struct ConsolidatedOwnerBoundaryCycle {
 }
 
 /// Class of a consolidated edge-definition frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(
+    repr = u8,
+    start = 0x23,
+    error_fmt = "edge-definition class {value:#x} is not 0x23, 0x24, or 0x25"
+)]
 pub(crate) enum ConsolidatedEdgeDefinitionClass {
     Class23,
     Class24,
     Class25,
-}
-
-impl From<ConsolidatedEdgeDefinitionClass> for u8 {
-    fn from(class: ConsolidatedEdgeDefinitionClass) -> Self {
-        match class {
-            ConsolidatedEdgeDefinitionClass::Class23 => 0x23,
-            ConsolidatedEdgeDefinitionClass::Class24 => 0x24,
-            ConsolidatedEdgeDefinitionClass::Class25 => 0x25,
-        }
-    }
-}
-
-impl TryFrom<u8> for ConsolidatedEdgeDefinitionClass {
-    type Error = String;
-    fn try_from(class: u8) -> Result<Self, Self::Error> {
-        match class {
-            0x23 => Ok(Self::Class23),
-            0x24 => Ok(Self::Class24),
-            0x25 => Ok(Self::Class25),
-            _ => Err(format!(
-                "edge-definition class {class:#x} is not 0x23, 0x24, or 0x25"
-            )),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1506,7 +1487,13 @@ impl ResolvedEdgeBlocks {
             record.family() == crate::wire::records::ConsolidatedFamily::A && record.class() == 0x34
         }) {
             let mut local = crate::nurbs::LaneRefusals::new();
-            let decoded = a5_surfaces_from_records(data, std::slice::from_ref(record), &mut local)?;
+            let decoded = a5_surfaces_from_records(
+                ctx,
+                data,
+                std::slice::from_ref(record),
+                A5SurfaceScope::Standard,
+                &mut local,
+            )?;
             let notes = local.take_notes();
             if !notes.is_empty() {
                 surface_refusals
@@ -2428,11 +2415,15 @@ mod tests {
             let bytes =
                 crate::test_support::test_a5_bound::a5_nurbs_edge_stream_with_surfaces(surfaces);
             let records = crate::wire::records::consolidated_records(&bytes);
-            let carriers_found = crate::families::a5a8::records::a5_surfaces_from_records(
-                &bytes,
-                &records,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
+            let carriers_found = crate::test_support::with_service_context(|ctx| {
+                crate::families::a5a8::records::a5_surfaces_from_records(
+                    ctx,
+                    &bytes,
+                    &records,
+                    crate::families::a5a8::records::A5SurfaceScope::Standard,
+                    &mut crate::nurbs::LaneRefusals::new(),
+                )
+            })
             .expect("decode the test surfaces");
             assert_eq!(carriers_found.len(), surfaces.len());
             let carriers =

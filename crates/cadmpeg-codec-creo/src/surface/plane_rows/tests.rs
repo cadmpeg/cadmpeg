@@ -123,6 +123,20 @@ fn signed_dict_tokens_and_constants_keep_their_stored_values() {
 }
 
 #[test]
+fn constant_replacement_reads_one_tenth_selector() {
+    let tenth = f64::from_bits(0x3fb9_9999_9999_999a);
+    let mut envelope = literals(&[0.0, 0.0, 1.0]);
+    envelope.extend([0x00, 0x0c, 0x9a]);
+    envelope.extend(literals(&[0.0, 0.0, 0.0, 1.0, tenth, 0.0]));
+    let bytes = body(&envelope, &literals(&IDENTITY));
+    let plane = read_body(&bytes).expect("tenth upper bound");
+    assert_eq!(plane.envelope[3], tenth);
+    let mut truncated = literals(&[0.0, 0.0, 1.0]);
+    truncated.extend([0x00, 0x0c]);
+    assert_eq!(read_body(&body(&truncated, &literals(&IDENTITY))), None);
+}
+
+#[test]
 fn fixed_and_counted_repeats_stay_inside_each_owned_field() {
     for (repeat, count) in [
         (&[0xe4][..], 1usize),

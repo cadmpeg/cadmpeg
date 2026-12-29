@@ -114,22 +114,25 @@ pub(crate) fn recover(
         .iter()
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
+    let mut name_counts = std::collections::HashMap::<&str, usize>::new();
+    for feature in &features {
+        *name_counts.entry(feature.name.as_str()).or_default() += 1;
+    }
+    let lane_objects = lanes
+        .iter()
+        .map(|lane| (lane, FeatureObjects::new(histories, lane)))
+        .collect::<Vec<_>>();
     for feature in &features {
         let base = feature.input_class.as_deref() == Some("moBaseBody_c");
         if !(base
             || (feature.input_class.is_none()
                 && feature.kind.trim().eq_ignore_ascii_case("Imported")))
-            || features
-                .iter()
-                .filter(|other| other.name == feature.name)
-                .count()
-                != 1
+            || name_counts.get(feature.name.as_str()).copied() != Some(1)
             || bodies.iter().any(|body| body.name == feature.name)
         {
             continue;
         }
-        for lane in lanes {
-            let objects = FeatureObjects::new(histories, lane);
+        for (lane, objects) in &lane_objects {
             let Some(name) = objects
                 .names()
                 .of(feature)
