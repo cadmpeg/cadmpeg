@@ -523,9 +523,10 @@ PolygonOnTriangulations 0\n\
 Surfaces 0\n\
 Triangulations 1\n\
 3 1 0 0.01 0 0 0 1 0 0 0 1 0 1 2 3\n\
-TShapes 1\n\
+TShapes 2\n\
 Fa 0 0.001 0 0 2 1 1001000 *\n\
-+1 1 *";
+Sh 1001000 +2 1 *\n\
++1 0 *";
     let ir = transfer_text_brep(text);
     assert_eq!(ir.model.tessellations.len(), 1);
     let TessellationMesh::List {
@@ -535,6 +536,11 @@ Fa 0 0.001 0 0 2 1 1001000 *\n\
     else {
         panic!("expected list tessellation");
     };
+    assert_eq!(
+        placed_tris.as_slice(),
+        &[[0, 2, 1]],
+        "reflection must flip placed tessellation winding"
+    );
     let polygonal = ir
         .geometry
         .surfaces

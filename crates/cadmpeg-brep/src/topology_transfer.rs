@@ -1518,7 +1518,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                 ));
             }
         };
-        let id = Self::polygon_curve_id(edge, ordinal, false)?;
+        let id = Self::polygon_curve_id(edge, ordinal)?;
         ir.geometry.curves.push(Curve {
             source_object: Some(self.source_association()?),
             ..Curve::new(
@@ -1536,36 +1536,14 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             ..
         } = representation
         {
-            let IndexedPolygon {
-                mut samples,
-                deflection,
-            } = self.indexed_polygon(polygons[1], *triangulation)?;
-            ir.geometry.curves.push(Curve {
-                source_object: Some(self.source_association()?),
-                ..Curve::new(
-                    Self::polygon_curve_id(edge, ordinal, true)?,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Polyline({
-                        place_polyline_samples(&mut samples, carrier_transform)?;
-                        PolylineCurve::from_scaled_deflection(samples, deflection, scale)
-                            .map_err(|error| CodecError::Malformed(error.to_string()))?
-                    })),
-                )
-            });
+            let _ = self.indexed_polygon(polygons[1], *triangulation)?;
         }
         Ok(id)
     }
 
-    fn polygon_curve_id(
-        edge: &EdgeId,
-        ordinal: usize,
-        secondary: bool,
-    ) -> Result<CurveId, CodecError> {
-        let id = if secondary {
-            format!("{}:polygon:{}:secondary", edge.as_str(), ordinal + 1)
-        } else {
-            format!("{}:polygon:{}", edge.as_str(), ordinal + 1)
-        };
-        CurveId::mint(id).map_err(CodecError::malformed)
+    fn polygon_curve_id(edge: &EdgeId, ordinal: usize) -> Result<CurveId, CodecError> {
+        CurveId::mint(format!("{}:polygon:{}", edge.as_str(), ordinal + 1))
+            .map_err(CodecError::malformed)
     }
 
     fn indexed_polygon(
