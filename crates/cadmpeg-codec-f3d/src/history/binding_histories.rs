@@ -11,6 +11,20 @@ use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
+pub(super) fn checkpoint_chunk_len(
+    history_len: usize,
+    item_count: usize,
+    (workers, min_per_chunk): (usize, usize),
+) -> Option<usize> {
+    let min_per_chunk = if history_len >= 64 {
+        1
+    } else {
+        min_per_chunk.max(1)
+    };
+    let chunk_count = workers.min(12).min(item_count / min_per_chunk).max(1);
+    (chunk_count > 1).then(|| item_count.div_ceil(chunk_count))
+}
+
 pub(super) fn map_behind_checkpoints<R: Send>(
     history: &AsmHistory,
     (item_count, max_rank): (usize, usize),
@@ -18,11 +32,11 @@ pub(super) fn map_behind_checkpoints<R: Send>(
     wait_rank: impl Fn(std::ops::Range<usize>) -> Option<usize> + Sync,
     run: impl Fn(std::ops::Range<usize>) -> R + Sync,
 ) -> Vec<R> {
-    let chunk_count = workers.min(12).min(item_count / min_per_chunk).max(1);
-    if chunk_count <= 1 {
+    let Some(chunk_len) =
+        checkpoint_chunk_len(history.states().len(), item_count, (workers, min_per_chunk))
+    else {
         return vec![run(0..item_count)];
-    }
-    let chunk_len = item_count.div_ceil(chunk_count);
+    };
     let actual_chunks = item_count.div_ceil(chunk_len);
     let spacing = checkpoint_spacing(history.states().len()).max(1);
     history.with_checkpoints(max_rank, |checkpoints| {
