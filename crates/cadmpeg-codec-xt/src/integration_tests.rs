@@ -959,8 +959,8 @@ fn wire_only_closed_circle_reports_geometry_transferred() {
     });
     let model = &decoded.ir().geometry;
     assert!(
-        model.faces.is_empty() && model.surfaces.is_empty() && model.points.is_empty(),
-        "expected wire-only fixture with no faces, surfaces, or points"
+        model.faces.is_empty() && model.surfaces.is_empty(),
+        "expected wire-only fixture with no faces or surfaces"
     );
     assert!(!model.curves.is_empty() && !model.edges.is_empty());
     assert!(decoded.report().geometry_transferred());

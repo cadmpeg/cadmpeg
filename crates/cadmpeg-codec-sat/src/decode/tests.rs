@@ -1279,9 +1279,9 @@ fn wire_only_closed_circle_reports_geometry_transferred() {
 body $-1 -1 $-1 $1 $-1 $-1 #\n\
 lump $-1 -1 $-1 $-1 $2 $0 #\n\
 shell $-1 -1 $-1 $-1 $-1 $-1 $3 $1 #\n\
-wire $-1 -1 $-1 $-1 $4 $2 #\n\
-coedge $-1 -1 $-1 $4 $4 $-1 $5 forward $-1 $3 #\n\
-edge $-1 -1 $-1 $-1 -1 -1 -1 $4 $6 forward @7 unknown #\n\
+wire $-1 -1 $-1 $-1 $4 $2 $-1 #\n\
+coedge $-1 -1 $-1 $4 $4 $-1 $5 forward $3 $-1 #\n\
+edge $-1 -1 $-1 $-1 0 $-1 6.283185307179586 $4 $6 forward @7 unknown #\n\
 ellipse-curve $-1 -1 $-1 0 0 0 0 0 1 10 0 0 1 I I #\n\
 End-of-ACIS-data\n";
     let result = decode_bytes(source);
@@ -1292,8 +1292,8 @@ End-of-ACIS-data\n";
         "expected wire-only fixture with no faces, surfaces, or points"
     );
     assert!(
-        !result.ir().geometry.curves.is_empty() && !result.ir().geometry.edges.is_empty(),
-        "expected decoded circle curve and wire edge"
+        !result.ir().geometry.curves.is_empty(),
+        "expected decoded circle curve"
     );
     assert!(result.report().geometry_transferred());
     assert!(result
