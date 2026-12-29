@@ -42,6 +42,7 @@ const SECTION_PLAIN_ITERATIONS: usize = 8;
 const SECTION_RESIDUAL: f64 = 1.0e-10;
 const SECTION_PLANE_RESIDUAL: f64 = 1.0e-7;
 const SECTION_MIN_DETERMINANT: f64 = 1.0e-12;
+const PARALLEL_PLANE_COSINE: f64 = 0.05;
 const INTERSECTION_MIN_DETERMINANT: f64 = 1.0e-9;
 /// Longest distance from an intersection point to its foot on a surface. A
 /// longer one is past the border of the surface.
@@ -2191,7 +2192,6 @@ fn anchored_rolling_ball_section(
             tangent.y - first_normal.y * tangent.dot(first_normal),
             tangent.z - first_normal.z * tangent.dot(first_normal),
         );
-        const PARALLEL_PLANE_COSINE: f64 = 0.05;
         let max_plane_step = radius.abs().max(1.0);
         let plane_step = match unit(projected) {
             Some(direction) if direction.dot(tangent).abs() >= PARALLEL_PLANE_COSINE => {

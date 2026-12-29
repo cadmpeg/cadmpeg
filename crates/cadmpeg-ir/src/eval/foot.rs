@@ -378,11 +378,11 @@ pub fn curve_foot<E>(
             cached
         } else {
             let Some([tangent]) = here.jet.partials else {
-                return Ok(Some(unscaled_curve_foot(here, target, shift, false)));
+                return Ok(Some(unscaled_foot(here.into_foot(false), target, shift)));
             };
             let tangent = scale_finite_vec(tangent, -shift);
             let Some(step) = projection_step(tangent.get(), here.residual) else {
-                return Ok(Some(unscaled_curve_foot(here, target, shift, false)));
+                return Ok(Some(unscaled_foot(here.into_foot(false), target, shift)));
             };
             let step = [search.axes[0].cut(here.parameters[0], step).unwrap_or(step)];
             let way_vec = moved(&[tangent], &step);
@@ -393,7 +393,7 @@ pub fn curve_foot<E>(
         let partials_s = here.jet.partials.map(|[t]| [scale_finite_vec(t, -shift)]);
         let [rounding, distance_rounding] = roundings_of(point_s, partials_s, distance);
         if way <= rounding || search.trials == 0 {
-            return Ok(Some(unscaled_curve_foot(here, target, shift, true)));
+            return Ok(Some(unscaled_foot(here.into_foot(true), target, shift)));
         }
         let unsure = distance_rounding;
         let flat = (way / distance) * way <= 2.0 * unsure;
@@ -478,7 +478,7 @@ pub fn curve_foot<E>(
         }
         let next = accepted.or_else(|| nearer.map(|cand| (cand, None)));
         let Some((next_here, next_precomputed)) = next else {
-            return Ok(Some(unscaled_curve_foot(here, target, shift, true)));
+            return Ok(Some(unscaled_foot(here.into_foot(true), target, shift)));
         };
         if flat {
             contracted = contraction;
@@ -488,7 +488,7 @@ pub fn curve_foot<E>(
         precomputed = next_precomputed;
     }
     let settled = here.distance <= reach_s;
-    Ok(Some(unscaled_curve_foot(here, target, shift, settled)))
+    Ok(Some(unscaled_foot(here.into_foot(settled), target, shift)))
 }
 
 /// The foot of `target` on the stored curve `curve`, from `seed`.
@@ -564,7 +564,7 @@ pub fn surface_foot<J: SurfaceJet, E>(
             cached
         } else {
             let Some(partials) = here.jet.partials() else {
-                return Ok(Some(unscaled_surface_foot(here, target, shift, false)));
+                return Ok(Some(unscaled_foot(here.into_foot(false), target, shift)));
             };
             let partials = partials.map(|v| scale_finite_vec(v, -shift));
             let second = here
@@ -580,7 +580,7 @@ pub fn surface_foot<J: SurfaceJet, E>(
                 here.residual,
                 point_s,
             ) else {
-                return Ok(Some(unscaled_surface_foot(here, target, shift, false)));
+                return Ok(Some(unscaled_foot(here.into_foot(false), target, shift)));
             };
             let way_vec = moved(&partials, &step);
             let way = way_vec.norm();
@@ -593,7 +593,7 @@ pub fn surface_foot<J: SurfaceJet, E>(
             .map(|p| p.map(|v| scale_finite_vec(v, -shift)));
         let [rounding, distance_rounding] = roundings_of(point_s, partials_s, distance);
         if way <= rounding || search.trials == 0 {
-            return Ok(Some(unscaled_surface_foot(here, target, shift, true)));
+            return Ok(Some(unscaled_foot(here.into_foot(true), target, shift)));
         }
         let unsure = if J::HAS_NOISE {
             distance_rounding.max(scale_f64(here.jet.noise(), -shift))
@@ -690,7 +690,7 @@ pub fn surface_foot<J: SurfaceJet, E>(
         }
         let next = accepted.or_else(|| nearer.map(|cand| (cand, None)));
         let Some((next_here, next_precomputed)) = next else {
-            return Ok(Some(unscaled_surface_foot(here, target, shift, true)));
+            return Ok(Some(unscaled_foot(here.into_foot(true), target, shift)));
         };
         if flat {
             contracted = contraction;
@@ -700,7 +700,7 @@ pub fn surface_foot<J: SurfaceJet, E>(
         precomputed = next_precomputed;
     }
     let settled = here.distance <= reach_s;
-    Ok(Some(unscaled_surface_foot(here, target, shift, settled)))
+    Ok(Some(unscaled_foot(here.into_foot(settled), target, shift)))
 }
 
 #[inline]
@@ -1172,15 +1172,7 @@ fn scale_point(point: Point3, exp: i32) -> Point3 {
 
 #[inline]
 fn scale_finite_point(point: FinitePoint3, exp: i32) -> FinitePoint3 {
-    if exp == 0 {
-        point
-    } else {
-        FinitePoint3::from_coordinates(
-            FiniteReal::new(power_of_two_product(point.x, exp)).unwrap_or(FiniteReal::ZERO),
-            FiniteReal::new(power_of_two_product(point.y, exp)).unwrap_or(FiniteReal::ZERO),
-            FiniteReal::new(power_of_two_product(point.z, exp)).unwrap_or(FiniteReal::ZERO),
-        )
-    }
+    FinitePoint3::new(scale_point(point.get(), exp)).unwrap_or(point)
 }
 
 #[inline]
@@ -1197,21 +1189,7 @@ fn scale_finite_vec(vector: FiniteVector3, exp: i32) -> FiniteVector3 {
     }
 }
 
-fn unscaled_curve_foot(here: CurveCandidate, target: Point3, shift: i32, settled: bool) -> Foot<1> {
-    let mut foot = here.into_foot(settled);
-    if shift != 0 {
-        foot.distance = foot.point.get().distance(target);
-    }
-    foot
-}
-
-fn unscaled_surface_foot<J: SurfaceJet>(
-    here: SurfaceCandidate<J>,
-    target: Point3,
-    shift: i32,
-    settled: bool,
-) -> Foot<2> {
-    let mut foot = here.into_foot(settled);
+fn unscaled_foot<const N: usize>(mut foot: Foot<N>, target: Point3, shift: i32) -> Foot<N> {
     if shift != 0 {
         foot.distance = foot.point.get().distance(target);
     }
