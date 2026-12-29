@@ -3506,12 +3506,25 @@
         "document_version": "30",
         "file_name": "Block_inch.ics",
         "file_path": "C:\\temp\\ironcad\\Block_inch.ics",
+        "hsf_bounds_max_m": "0.0508,0.0254,0.0254",
+        "hsf_bounds_min_m": "-0.0508,-0.0254,0",
+        "hsf_version": "V21.00",
         "last_author": "gusta",
         "last_saved_filetime": "134401931120000000",
         "last_saved_in": "IRONCAD 27.0 (Build 19811) Product Update 1 Service Pack 2",
         "locale": "1053",
+        "metainfo_flag": "0",
+        "metainfo_format": "2",
+        "metainfo_version": "46",
+        "metainfo_word_1": "459",
+        "metainfo_word_4": "59",
         "shape_version": "621",
-        "tree_shape_version": "-31"
+        "tree_shape_version": "-31",
+        "view_display_flags": "0xee77367c",
+        "view_header_words": "6,33",
+        "view_parameters": "1,0.039000000804662704,1,0.08,1",
+        "view_trailer": "42",
+        "view_version": "0x0b01"
       },
       "identity": {
         "dialects": {
@@ -3609,42 +3622,6 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `View` of 98 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "stream `HSF` of 1133 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "stream `MetaInfo` of 20 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
         "message": "stream `Shape Data` of 6673 bytes is decoded in part",
         "severity": "warning"
       },
@@ -3671,6 +3648,18 @@
         },
         "message": "stream `Shared Objects` of 2507 bytes is decoded in part",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "scene.decode-pending",
+            "kind": "object_records_untransferred",
+            "namespace": "ironcad"
+          }
+        },
+        "message": "stream `HSF` of 1133 bytes is decoded in part",
+        "severity": "warning"
       }
     ],
     "notes": [],
@@ -3688,7 +3677,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "b4554e9b7a1a7d4753c8cfc712f3906b650231234e2376fab0a57f978e532c44",
+    "content_digest": "2ca6a224c4a27375f5eb63840eabfceac82374202beb096447334598246abb2d",
     "decode_digest": "00f3692044d8f6f3f02f56cebb5f70bd728e55a67e08b11ffaec9e20fc9e73e7",
     "file_digests": {},
     "retained_records": {

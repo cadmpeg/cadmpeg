@@ -132,6 +132,7 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) extensions: &'a [crate::native::ExtensionRecord],
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
     pub(crate) topology: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
+    pub(crate) dropped: &'a crate::persistence::DroppedGeometry,
 }
 
 #[derive(Clone, Copy)]
@@ -172,6 +173,7 @@ pub(crate) fn transfer(
         extensions,
         products,
         topology,
+        dropped,
     } = graph;
     let attachment_owners = extensions
         .iter()
@@ -448,6 +450,7 @@ pub(crate) fn transfer(
             suppressed: bool_property(ctx, &owned, "Suppressed")?,
             refine: cleanup.refine,
             fuzzy: cleanup.fuzzy,
+            geometry: native_geometry(object, &owned, dropped, &payloads_by_property, payloads),
             operation,
             state: feature_state(ctx, object.id(), &owned)?,
             outputs,
@@ -1471,6 +1474,50 @@ fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> boo
     object.type_name == "App::FeaturePython"
         && property(properties, "Proxy")
             .is_some_and(|proxy| proxy.is_python_class("Path.Base.PropertyBag", "PropertyBag"))
+}
+
+fn native_geometry(
+    object: &ObjectRecord,
+    properties: &[&PropertyRecord],
+    dropped: &crate::persistence::DroppedGeometry,
+    payloads_by_property: &HashMap<&str, Vec<usize>>,
+    payloads: &[ShapePayloadMeta],
+) -> Option<cadmpeg_ir::design::feature::NativeGeometry> {
+    use cadmpeg_ir::design::feature::NativeGeometry;
+
+    use crate::native::PropertyFamily;
+
+    if dropped.shape_owners.contains(object.id().as_str()) {
+        return Some(NativeGeometry::Unread);
+    }
+    let mut shapes = properties
+        .iter()
+        .filter(|property| property.type_name == "Part::PropertyPartShape")
+        .peekable();
+    if shapes.peek().is_some() {
+        return shapes
+            .any(|shape| {
+                !payloads_by_property
+                    .get(shape.id.as_str())
+                    .is_some_and(|indices| {
+                        indices
+                            .iter()
+                            .any(|index| payloads[*index].root_count.is_some())
+                    })
+            })
+            .then_some(NativeGeometry::Unread);
+    }
+    (is_property_bag(object, properties)
+        && !dropped.other_owners.contains(object.id().as_str())
+        && properties.iter().all(|property| {
+            !matches!(
+                property.family,
+                PropertyFamily::Geometry | PropertyFamily::Link | PropertyFamily::Unknown
+            ) && !matches!(property.name.as_str(), "Shape" | "Geometry")
+                && property.type_name != "Part::PropertyTopoShapeList"
+                && !matches!(property.body, PropertyBody::Unreadable(_))
+        }))
+    .then_some(NativeGeometry::None)
 }
 
 /// Appends one scope-level parameter (`owner: None`) for each dynamic scalar
@@ -3172,7 +3219,7 @@ fn constraint_kind(kind: i64) -> &'static str {
     }
 }
 
-const SKETCH_NORMAL_AXIAL_TOLERANCE: f64 = 1e-9;
+use crate::native::PERPENDICULAR_TOLERANCE as SKETCH_NORMAL_AXIAL_TOLERANCE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConicSense {

@@ -1425,14 +1425,26 @@ fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSi
 /// chain length (4).
 const MIN_LOCAL_BODY_ENTRY_LEN: usize = 18;
 
-fn local_bodies_entry_flags(payload: &[u8]) -> Option<BTreeMap<usize, u32>> {
+/// One entry of a `Config-<N>-FeatureBodies/LocalBodies` section (spec §3.3).
+#[derive(Debug, PartialEq, Eq)]
+struct LocalBodyEntry {
+    /// The Imported feature that owns the body; `None` where the name is not
+    /// well-formed UTF-16.
+    feature: Option<String>,
+    /// The state flag.
+    flag: u32,
+}
+
+/// The entries of a `LocalBodies` section, by the offset of their streams.
+fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry>> {
     let entry_count = usize::try_from(View::u32_le_at(payload, 0)?).ok()?;
     if entry_count > payload.len() / MIN_LOCAL_BODY_ENTRY_LEN {
         return None;
     }
-    let mut flags = BTreeMap::new();
+    let mut entries = BTreeMap::new();
     let mut pos = 4usize;
     for _ in 0..entry_count {
+        let feature = crate::framed_string::text_at(payload, pos).map(|(name, _)| name);
         pos = crate::framed_string::text_range(payload, pos)?.end;
         let flag = View::u32_le_at(payload, pos)?;
         let pad = *payload.get(pos.checked_add(4)?)?;
@@ -1449,10 +1461,10 @@ fn local_bodies_entry_flags(payload: &[u8]) -> Option<BTreeMap<usize, u32>> {
         if next > payload.len() {
             return None;
         }
-        flags.insert(chain_len_at, flag);
+        entries.insert(chain_len_at, LocalBodyEntry { feature, flag });
         pos = next;
     }
-    (pos == payload.len()).then_some(flags)
+    (pos == payload.len()).then_some(entries)
 }
 
 /// The plain streams that hold the imported-feature bodies of
@@ -1487,11 +1499,11 @@ fn untouched_local_body_streams<'a>(
         if streams.is_empty() {
             continue;
         }
-        let Some(flags) = local_bodies_entry_flags(section.payload()) else {
+        let Some(entries) = local_bodies_entries(section.payload()) else {
             continue;
         };
         for stream in streams {
-            match flags.get(&stream.offset) {
+            match entries.get(&stream.offset).map(|entry| entry.flag) {
                 Some(0) => untouched.push((
                     format!("{}+{}", section.site_key(), stream.offset),
                     ActiveParasolidSite {
@@ -1551,6 +1563,23 @@ fn merge_local_stream_list(
         }
     }
     Ok(())
+}
+
+/// The Imported feature that owns the bodies of each imported-body site, by
+/// site key (spec §3.3).
+fn local_body_owners(scan: &ContainerScan<'_>) -> Vec<(String, String)> {
+    let mut owners = Vec::new();
+    for section in scan.sections() {
+        if !is_local_bodies_section(section.name().unwrap_or("")) {
+            continue;
+        }
+        for (offset, entry) in local_bodies_entries(section.payload()).unwrap_or_default() {
+            if let Some(feature) = entry.feature {
+                owners.push((format!("{}+{offset}", section.site_key()), feature));
+            }
+        }
+    }
+    owners
 }
 
 /// Add the untouched imported-feature bodies (stored flag `0`) of
@@ -3881,6 +3910,7 @@ fn build_ir(
                 body_modifiers: topology
                     .as_ref()
                     .map_or(&[][..], |topology| &topology.body_modifiers),
+                local_body_owners: &local_body_owners(scan),
                 length: length_unit,
                 equations,
                 length_places,

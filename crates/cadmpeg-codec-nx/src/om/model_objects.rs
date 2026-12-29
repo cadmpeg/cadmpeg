@@ -1588,19 +1588,10 @@ pub(crate) fn resolve_unique_model<T>(
     oid: u32,
     mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
 ) -> Option<T> {
-    let mut found = None;
-    for table in tables {
-        let Some(index) = table.index_by_oid(oid) else {
-            continue;
-        };
-        if let Some(value) = decode(table, index) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(value);
-        }
-    }
-    found
+    super::unique_candidate(tables.iter().filter_map(|table| {
+        let index = table.index_by_oid(oid)?;
+        decode(table, index)
+    }))
 }
 
 #[cfg(test)]

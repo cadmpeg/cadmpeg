@@ -127,10 +127,11 @@ pub(in crate::native) fn rm_display_color_assignments(
             let Some(color) = scan::preceding_color(record_area, row_offset) else {
                 continue;
             };
-            let mut matches = color_definitions
-                .iter()
-                .filter(|definition| definition.color_index == color);
-            let (Some(definition), None) = (matches.next(), matches.next()) else {
+            let Some(definition) = crate::om::unique_candidate(
+                color_definitions
+                    .iter()
+                    .filter(|definition| definition.color_index == color),
+            ) else {
                 continue;
             };
             let Some(frame) = encoding.and_then(|encoding| DisplayColorFrame::new(encoding, color))

@@ -1135,7 +1135,7 @@ fn repeated_linear_dimension_requires_disjoint_measurement_pairs() {
 
 mod presentation_frames;
 
-mod driven;
+pub(super) mod driven;
 
 mod repeated;
 

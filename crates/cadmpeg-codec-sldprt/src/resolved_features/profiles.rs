@@ -70,7 +70,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
 use crate::design_read::sketches::{
-    EllipseRadii, ListRecord, Sketch, SketchEntity, SketchEntityUse, SketchGeometry,
+    EllipseRadii, Helper, ListRecord, Sketch, SketchEntity, SketchEntityUse, SketchGeometry,
     SketchGeometryDefinition, SketchGeometryKind, SketchPlacement, SketchProfiles, SketchTextSize,
 };
 use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SKETCH_KEY};
@@ -87,6 +87,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::AnnotationBuilder;
@@ -252,6 +253,17 @@ impl ExactProfiles {
         let mut words = words.filter(|(end, _)| span.start < *end && *end <= span.end);
         let (_, first) = words.next()?;
         words.next().is_none().then_some(*first)
+    }
+
+    /// The one face move in `span` of the lane `lane`.
+    pub(crate) fn face_move(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::face_moves::FaceMove> {
+        let moves = self.walks.get(lane)?.surfaces.moves.iter();
+        let mut moves = moves.filter(|read| span.start < read.end && read.end <= span.end);
+        moves.next().filter(|_| moves.next().is_none())
     }
 
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
@@ -3900,9 +3912,12 @@ fn empty_sketch(
     inward: bool,
 ) -> Sketch {
     let placement = frame.and_then(|(origin, normal, u_axis)| {
-        let level = u_axis - normal.scale(normal.dot(u_axis) / normal.dot(normal));
-        let placed = |u_axis| SketchPlacement::try_resolved(origin, normal, u_axis).ok();
-        placed(u_axis).or_else(|| placed(level))
+        let placed = |axis| SketchPlacement::try_resolved(origin, normal, axis).ok();
+        placed(u_axis).or_else(|| {
+            let axis = UnitVector3::normalized(normal)?;
+            let level = axis.perpendicular_direction(u_axis)?;
+            placed(*level.as_raw())
+        })
     });
     Sketch {
         id,
@@ -4188,6 +4203,7 @@ fn marker_sketch_profiles(
     let curves = projected
         .iter()
         .filter(|entity| !outside_profile.contains(entity.id()))
+        .filter(|entity| entity.helper != Some(Helper::Deleted))
         .collect::<Vec<_>>();
     let closed = closed_marker_profiles(&curves);
     let read = curves

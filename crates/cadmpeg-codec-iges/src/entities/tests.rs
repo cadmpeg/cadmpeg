@@ -117,7 +117,7 @@ fn an_entity_that_needs_a_given_up_entity_is_dropped_with_it_and_others_keep_the
     let charged = losses
         .iter()
         .filter(|loss| gives_up(&loss.code))
-        .map(|loss| (super::entity_tag(loss).unwrap(), loss.code.clone()))
+        .map(|loss| (super::entry_of(loss).unwrap(), loss.code.clone()))
         .collect::<Vec<_>>();
     assert_eq!(
         charged,
@@ -132,7 +132,7 @@ fn an_entity_that_needs_a_given_up_entity_is_dropped_with_it_and_others_keep_the
     let whys = losses
         .iter()
         .filter(|loss| loss.code == crate::loss::IgesLossCode::GeometryNotProjected.kind())
-        .map(|loss| super::entity_tag(loss).unwrap())
+        .map(|loss| super::entry_of(loss).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(whys, [1, 7, 9, 13, 21]);
     let part = |sequence| ids.entity(entry(sequence)).unwrap();
