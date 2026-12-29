@@ -309,7 +309,7 @@ impl Outline {
             periods,
             |moved| encloses(self.corners.iter().copied(), moved),
         )
-        .map(|moved| [moved.u, moved.v])
+        .map(|moved| [moved.u - probe[0], moved.v - probe[1]])
     }
 }
 
