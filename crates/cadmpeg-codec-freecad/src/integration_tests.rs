@@ -31,6 +31,7 @@ mod metadata_recovery;
 mod missing_shapes;
 mod named_bindings;
 mod native_demand;
+mod native_geometry;
 mod nested_links;
 mod non_boundary_edges;
 mod pattern_stages;
