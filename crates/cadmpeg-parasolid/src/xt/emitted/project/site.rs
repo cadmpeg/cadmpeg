@@ -4662,6 +4662,43 @@ pub struct BoundaryCompletion {
     pub approximations: Vec<super::ApproximationEvent>,
 }
 
+impl BoundaryCompletion {
+    /// Formats the diagnostic messages for refined charts, blend cache issues
+    /// and drops, fitted surface-parameter curves, and derived refusals.
+    #[must_use]
+    pub fn messages(self) -> Vec<String> {
+        let mut messages = Vec::new();
+        if self.refined > 0 {
+            messages.push(format!(
+                "{} surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports",
+                self.refined
+            ));
+        }
+        messages.extend(self.blends.issues.iter().map(ToString::to_string));
+        if self.blends.dropped.support > 0 {
+            messages.push(format!(
+                "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
+                self.blends.dropped.support
+            ));
+        }
+        if self.blends.dropped.coedges > 0 {
+            messages.push(format!(
+                "{} coedge(s) of a face on a newly cached blend give up a pcurve that does not move to the cache parameters by inversion of the edge curve",
+                self.blends.dropped.coedges
+            ));
+        }
+        if self.fitted > 0 {
+            messages.push(format!(
+                "{} surface-parameter curve(s) carry a fitted cubic cache within {} mm",
+                self.fitted,
+                crate::xt::emitted::fit::FIT_TOLERANCE_MM
+            ));
+        }
+        messages.extend(self.derived.refusals);
+        messages
+    }
+}
+
 /// Completes the solved caches of a decoded transmit and derives its
 /// neutral boundary (`sldprt.md` §6, §7): the refined intersection charts,
 /// the blend and surface-parameter curve caches, the seams of complete
