@@ -78,9 +78,9 @@ fn non_finite_computed_values_are_refused() {
 fn placed_brep_refuses_near_singular_transform() {
     let ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
     let near_singular = cadmpeg_ir::transform::Transform::affine([
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0e-15, 0.0],
+        [1.0, 1.0, 0.0, 0.0],
+        [1.0, 1.0 + 1.0e-14, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
     ])
     .expect("finite affine transform");
     let err = super::super::placed_brep(&ir, near_singular)

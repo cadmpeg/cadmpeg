@@ -1206,11 +1206,15 @@ fn nested_instance_copy_limit_stops_exponential_expansion() {
         let result =
             crate::decode::seal_for_test(context.commit().expect("test decode commit"), false);
         assert!(result.ir().geometry.points.is_empty());
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("MAX_INSTANCE_COPY_ELEMENTS")));
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("MAX_INSTANCE_COPY_ELEMENTS")),
+            "losses: {:?}",
+            result.report().losses
+        );
     });
 }
 

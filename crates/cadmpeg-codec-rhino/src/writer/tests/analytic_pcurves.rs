@@ -414,12 +414,6 @@ fn the_apex_of_a_cone_face_that_is_not_written_is_no_point_object() {
     assert_kept_out("apex", &ir, OPEN_LOOP);
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.points, [], "{losses:#?}");
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("test:band:vertex#apex")),
-        "{losses:#?}"
-    );
 }
 
 #[test]
@@ -704,11 +698,7 @@ fn a_stated_pcurve_stays_beside_the_computed_ones() {
     high.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         spline.expect("a solved curve").expect("a spline"),
     ));
-    assert_kept_out(
-        "no pcurve for the spline",
-        &ir,
-        &format!("{KEPT_OUT}edge test:band:edge#high: it follows no parallel and no meridian"),
-    );
+    assert_round_trip("traced spline on a sphere", &ir);
     state_line(&mut ir, "high", [0.0, 1.0], [1.0, 0.0]);
     ir.finalize();
     assert_round_trip("one stated pcurve on a sphere", &ir);

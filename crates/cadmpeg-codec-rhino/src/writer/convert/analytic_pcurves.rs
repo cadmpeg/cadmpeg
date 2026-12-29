@@ -126,10 +126,7 @@ enum Path {
         projection: Projection,
     },
     /// A pcurve traced along an edge on a sphere or torus via `revolved_trace`.
-    Traced {
-        edge: EdgeId,
-        spline: HomogeneousSpline,
-    },
+    Traced(HomogeneousSpline),
     /// The pcurves that the coedge states, joined and run along it.
     Stated(HomogeneousSpline),
 }
@@ -148,7 +145,7 @@ impl Trace {
             Path::Line(line) => return line.ends(self.sense),
             Path::Stated(spline) => return super::spline_ends(spline).map(Point2::from),
             Path::Projected { projection, .. } => projection.ends(),
-            Path::Traced { spline, .. } => super::spline_ends(spline).map(Point2::from),
+            Path::Traced(spline) => super::spline_ends(spline).map(Point2::from),
         };
         self.sense.along([start, end])
     }
@@ -157,7 +154,7 @@ impl Trace {
         match &mut self.path {
             Path::Line(line) => line.shift(shift),
             Path::Projected { projection, .. } => projection.shift(shift[0]),
-            Path::Traced { spline, .. } | Path::Stated(spline) => {
+            Path::Traced(spline) | Path::Stated(spline) => {
                 super::shift_spline(spline, shift);
             }
         }
@@ -173,7 +170,7 @@ impl Trace {
                 ])
             }
             Path::Projected { projection, .. } => Some(projection.hull().into()),
-            Path::Traced { spline, .. } | Path::Stated(spline) => {
+            Path::Traced(spline) | Path::Stated(spline) => {
                 super::parameter_bounds(super::spline_points([spline]))
             }
         }
@@ -209,23 +206,13 @@ fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcur
     for _ in 0..=MAX_HULL_WIDENINGS {
         let mut pcurves = Vec::new();
         for trace in traces {
-            match &trace.path {
-                Path::Projected { edge, projection } => {
-                    let spline = projection
-                        .pcurve(u, trace.sense == Sense::Reversed)
-                        .map_err(|reason| format!("edge {}: {reason}", edge.as_str()))?;
-                    pcurves.push((trace.coedge.clone(), edge.clone(), spline));
-                }
-                Path::Traced { edge, spline } => {
-                    let spline = if trace.sense == Sense::Reversed {
-                        spline.clone().reversed()
-                    } else {
-                        spline.clone()
-                    };
-                    pcurves.push((trace.coedge.clone(), edge.clone(), spline));
-                }
-                Path::Line(_) | Path::Stated(_) => {}
-            }
+            let Path::Projected { edge, projection } = &trace.path else {
+                continue;
+            };
+            let spline = projection
+                .pcurve(u, trace.sense == Sense::Reversed)
+                .map_err(|reason| format!("edge {}: {reason}", edge.as_str()))?;
+            pcurves.push((trace.coedge.clone(), edge.clone(), spline));
         }
         let mut reach = u;
         for point in pcurves.iter().flat_map(|(_, _, spline)| spline.points()) {
@@ -276,7 +263,7 @@ fn face_pcurves(
     };
     if !traces
         .iter()
-        .any(|trace| matches!(trace.path, Path::Projected { .. } | Path::Traced { .. }))
+        .any(|trace| matches!(trace.path, Path::Projected { .. }))
     {
         return Ok(Ok((None, traces)));
     }
@@ -456,8 +443,25 @@ pub(super) fn state(
         .map(|(position, coedge)| (coedge.id.clone(), position))
         .collect::<HashMap<_, _>>();
     for trace in computed {
-        let Path::Line(line) = trace.path else {
-            continue;
+        let (nurbs, [from, to], isoparametric) = match trace.path {
+            Path::Line(line) => {
+                let Some(nurbs) = line.spline() else {
+                    continue;
+                };
+                (nurbs, line.range(), Some(true))
+            }
+            Path::Traced(spline) => {
+                let Ok(PcurveGeometry::Nurbs { nurbs }) = super::exact::pcurve_geometry(spline)
+                else {
+                    continue;
+                };
+                let knots = nurbs.knots().as_slice();
+                let (Some(&first), Some(&last)) = (knots.first(), knots.last()) else {
+                    continue;
+                };
+                (nurbs, [first, last], None)
+            }
+            Path::Projected { .. } | Path::Stated(_) => continue,
         };
         let Some(id) = super::derived_id(trace.coedge.as_str(), "pcurve", "analytic")
             .and_then(|id| PcurveId::try_from(id).ok())
@@ -467,8 +471,7 @@ pub(super) fn state(
         if pcurves.contains(&id) {
             continue;
         }
-        let [from, to] = line.range();
-        let (Some(nurbs), Some(range)) = (line.spline(), FiniteVector::new([from, to])) else {
+        let Some(range) = FiniteVector::new([from, to]) else {
             continue;
         };
         let parameter_range = match trace.sense {
@@ -480,7 +483,7 @@ pub(super) fn state(
         };
         let coedge = &mut ir.geometry.coedges[position];
         coedge.pcurves = vec![PcurveUse {
-            isoparametric: Some(true),
+            isoparametric,
             parameter_range,
             ..PcurveUse::new(id.clone())
         }];
@@ -619,12 +622,9 @@ impl FaceChart<'_, '_> {
                     solved_surface,
                     solved,
                     range,
-                    tolerance,
+                    0.5 * tolerance,
                 )? {
-                    return Ok(Ok(Path::Traced {
-                        edge: edge.id.clone(),
-                        spline: HomogeneousSpline::from(&nurbs),
-                    }));
+                    return Ok(Ok(Path::Traced(HomogeneousSpline::from(&nurbs))));
                 }
             }
         }
