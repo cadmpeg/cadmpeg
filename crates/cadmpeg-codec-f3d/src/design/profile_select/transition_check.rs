@@ -35,6 +35,9 @@ const CHORDS_PER_USE: u32 = 32;
 pub(super) enum Checked {
     Agrees,
     Assumed(PlanarProfileRef),
+    /// As `Assumed`, where curves that no stored ring names join curves of one
+    /// ring that no longer meet.
+    Rejoined(PlanarProfileRef),
     Stored(PlanarProfileRef),
     Refused,
     Unread,
@@ -595,14 +598,20 @@ fn compare(
             return Ok(Checked::Refused);
         }
     }
+    let named = stored.absent || adds_no_outline(&regions, &stored, sketch, resolution);
     if !holds_outline(&regions, &stored, sketch, resolution)
-        || !(stored.absent || adds_no_outline(&regions, &stored, sketch, resolution))
+        || !(named || rejoins_rings(&regions, &stored, sketch, resolution))
         || lies_on_other_sides(&regions, &stored, sketch, resolution)?
     {
         return Ok(Checked::Refused);
     }
+    let checked = if named {
+        Checked::Assumed
+    } else {
+        Checked::Rejoined
+    };
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
-        .map_or(Checked::Refused, Checked::Assumed))
+        .map_or(Checked::Refused, checked))
 }
 
 fn agrees(
@@ -981,6 +990,74 @@ fn adds_no_outline(
             .into_iter()
             .all(|curve| lies_on(curve, stored.named.iter(), resolution))
     })
+}
+
+/// Whether each outline curve that no stored ring names lies in a run of such
+/// curves between two curves that one stored exterior ring names and that no
+/// longer meet. The ring was closed there when it was stored.
+fn rejoins_rings(
+    regions: &[SketchProfileRegion],
+    stored: &Stored,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> bool {
+    let Some(outline) = outline_curves(regions, sketch) else {
+        return false;
+    };
+    let mut open = outline
+        .into_iter()
+        .filter(|curve| !lies_on(curve, stored.named.iter(), resolution))
+        .collect::<FastSet<_>>();
+    let unnamed = open.clone();
+    for region in regions {
+        let Some(rings) = boundary_rings(region, sketch, resolution) else {
+            return false;
+        };
+        for ring in &rings {
+            let curves = ring.iter().map(|use_| &use_.entity).collect::<Vec<_>>();
+            let Some(first) = curves.iter().position(|curve| !unnamed.contains(curve)) else {
+                return false;
+            };
+            let mut before = curves[first];
+            let mut joins = false;
+            let after_first = curves[first + 1..].iter().chain(&curves[..=first]);
+            for &curve in after_first {
+                if unnamed.contains(curve) {
+                    open.remove(curve);
+                    joins = true;
+                    continue;
+                }
+                if joins && !were_joined(before, curve, stored, resolution) {
+                    return false;
+                }
+                before = curve;
+                joins = false;
+            }
+        }
+    }
+    open.is_empty()
+}
+
+/// Whether one stored exterior ring names both curves, and they do not meet.
+fn were_joined(
+    left: &SketchEntityId,
+    right: &SketchEntityId,
+    stored: &Stored,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> bool {
+    let find = |id: &SketchEntityId| resolution.profile_work.find_entity(resolution.entities, id);
+    let (Some(left_curve), Some(right_curve)) = (find(left), find(right)) else {
+        return false;
+    };
+    let curves = [left_curve, right_curve];
+    let tolerance = resolution.linear_tolerance;
+    stored
+        .exteriors
+        .iter()
+        .any(|ring| ring.contains(left) && ring.contains(right))
+        && !entities_share_carrier(&curves, tolerance)
+        && detached_curves(&curves, tolerance, resolution.profile_work)
+            .is_some_and(|detached| detached == [true, true])
 }
 
 fn lies_on_other_sides(
