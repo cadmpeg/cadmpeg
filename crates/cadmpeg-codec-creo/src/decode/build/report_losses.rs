@@ -562,6 +562,7 @@ pub(super) fn push_unread_legacy_rows(
 
 pub(super) fn push_brep_transfer_note(
     losses: &mut Vec<LossNote>,
+    scan: &ContainerScan,
     diagnostics: &BrepTransferDiagnostics,
     geometry: &cadmpeg_ir::brep::Topology,
     geometry_section_count: usize,
@@ -646,6 +647,51 @@ pub(super) fn push_brep_transfer_note(
                 rejected_face_count,
             ),
         );
+    } else if diagnostics.emitted_face_count == 0
+        && !scan
+            .assembly
+            .as_ref()
+            .is_some_and(|components| !components.members().is_empty())
+        && scan.drawing.is_none()
+    {
+        if !scan.surfaces.rows.is_empty() {
+            CreoLossCode::BrepTransferIncomplete.push(
+                losses,
+                format_args!(
+                    "No B-rep face was emitted: {} typed surface row(s) were decoded without a \
+                     usable boundary. {geometry_section_count} PSB geometry section(s) were \
+                     preserved verbatim as unknown records.",
+                    scan.surfaces.rows.len(),
+                ),
+            );
+        } else if scan
+            .framing
+            .sections
+            .iter()
+            .any(|section| matches!(section.name(), "VisibGeom" | "NovisGeom"))
+        {
+            CreoLossCode::BrepTransferIncomplete.push(
+                losses,
+                format_args!(
+                    "No B-rep face was emitted: no surface or curve rows were decoded from the \
+                     geometry section(s) ({} layout, {} section(s)). {geometry_section_count} \
+                     PSB geometry section(s) were preserved verbatim as unknown records.",
+                    scan.framing.layout.token(),
+                    scan.framing.sections.len(),
+                ),
+            );
+        } else {
+            CreoLossCode::BrepTransferIncomplete.push(
+                losses,
+                format_args!(
+                    "No B-rep face was emitted: no geometry section was recognized in this \
+                     container ({} layout, {} section(s)). {geometry_section_count} PSB geometry \
+                     section(s) were preserved verbatim as unknown records.",
+                    scan.framing.layout.token(),
+                    scan.framing.sections.len(),
+                ),
+            );
+        }
     }
     let code = CreoLossCode::BrepTransferIncomplete.kind();
     losses.extend(
@@ -1111,7 +1157,10 @@ pub(super) fn push_structural_layer_notes(
         || !scan.topology.vertices.is_empty()
         || !scan.topology.face_components.is_empty();
     let has_faceless_loop = scan.topology.loops.iter().any(|lp| lp.face_id().is_none());
+    let has_surfaces_without_faces =
+        !scan.surfaces.rows.is_empty() && brep_diagnostics.emitted_face_count == 0;
     let has_topology_gaps = brep_has_gaps(brep_diagnostics)
+        || has_surfaces_without_faces
         || brep_diagnostics.boundary_curve_missing_incidence_count != 0
         || brep_diagnostics.boundary_curve_unsolved_vertex_count != 0
         || brep_diagnostics.legacy_nonvisible_face_reference_count != 0
@@ -1213,8 +1262,9 @@ mod tests {
             retained,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         ));
+        let scan = crate::test_support::empty_container_scan();
         let mut losses = Vec::new();
-        push_brep_transfer_note(&mut losses, &diagnostics, &geometry, 0)
+        push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0)
             .expect("the withheld face id composes");
         let charge = losses
             .iter()
@@ -1328,15 +1378,108 @@ mod tests {
 
     #[test]
     fn clean_brep_diagnostics_emit_no_incomplete_note() {
-        let diagnostics = BrepTransferDiagnostics::default();
+        let scan = crate::test_support::empty_container_scan();
+        let mut diagnostics = BrepTransferDiagnostics::default();
+        diagnostics.candidate_face_count = 1;
+        diagnostics.admitted_face_count = 1;
+        diagnostics.emitted_face_count = 1;
         let geometry = cadmpeg_ir::brep::Topology::default();
         let mut losses = Vec::new();
-        push_brep_transfer_note(&mut losses, &diagnostics, &geometry, 0).expect("note");
+        push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0).expect("note");
         assert!(
             !losses
                 .iter()
                 .any(|loss| loss.code == crate::loss::CreoLossCode::BrepTransferIncomplete.kind()),
             "unexpected BrepTransferIncomplete on clean diagnostics: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn surface_rows_without_topology_report_both_notes() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.surfaces.rows.push(crate::test_support::surface_row(
+            1,
+            crate::surface::SurfaceKind::Plane,
+            1,
+            0,
+        ));
+        let diagnostics = BrepTransferDiagnostics::default();
+        let geometry = cadmpeg_ir::brep::Topology::default();
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut losses = Vec::new();
+        push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0).expect("note");
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::BrepTransferIncomplete.kind()
+                    && loss.message.contains("without a usable boundary")
+            }),
+            "expected surface-without-boundary BrepTransferIncomplete: {losses:?}"
+        );
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "expected TopologyIncompleteComponents when surface rows have no face: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn empty_part_reports_brep_incomplete_without_topology_incomplete() {
+        let scan = crate::test_support::empty_container_scan();
+        let diagnostics = BrepTransferDiagnostics::default();
+        let geometry = cadmpeg_ir::brep::Topology::default();
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut losses = Vec::new();
+        push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0).expect("note");
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::BrepTransferIncomplete.kind()
+                    && loss.message.contains("no geometry section was recognized")
+            }),
+            "expected no-geometry-section BrepTransferIncomplete on empty part: {losses:?}"
+        );
+        assert!(
+            !losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "empty part without surface rows or topology must not emit TopologyIncompleteComponents: {losses:?}"
+        );
+    }
+
+    #[test]
+    fn assembly_with_components_reports_neither_no_face_note() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.assembly = Some(crate::assembly::Components::Table(
+            crate::assembly::MemberTable {
+                offset: 0,
+                declared: 1,
+                members: vec![crate::assembly::Member {
+                    offset: 0,
+                    id: 1,
+                    kind: crate::assembly::MemberKind::Part,
+                    name: "PART_A".to_owned(),
+                    family_name: String::new(),
+                    frame: None,
+                    suppressed: None,
+                    config_name: None,
+                }],
+                stop: None,
+            },
+        ));
+        let diagnostics = BrepTransferDiagnostics::default();
+        let geometry = cadmpeg_ir::brep::Topology::default();
+        let coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut losses = Vec::new();
+        push_brep_transfer_note(&mut losses, &scan, &diagnostics, &geometry, 0).expect("note");
+        super::push_structural_layer_notes(&mut losses, &scan, &coverage, &diagnostics);
+        assert!(
+            !losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::BrepTransferIncomplete.kind()
+                    || loss.code == crate::loss::CreoLossCode::TopologyIncompleteComponents.kind()
+            }),
+            "assembly with components must not emit no-face notes: {losses:?}"
         );
     }
 
