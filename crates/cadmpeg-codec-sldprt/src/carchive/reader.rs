@@ -1048,6 +1048,15 @@ impl WalkedEntity {
             _ => false,
         }
     }
+
+    /// Whether it names an edge.
+    pub(crate) fn names_edge(&self) -> bool {
+        match self {
+            Self::Edge(_) | Self::Beside(_) => true,
+            Self::Identity(hop) => hop.names_edge(),
+            _ => false,
+        }
+    }
 }
 
 const ENTITY_CLASSES: &[&str] = &[
