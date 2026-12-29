@@ -44,7 +44,7 @@ pub(super) fn project(
     ir: &mut CadIr,
     parameters: &[Parameter],
     owners: &Owners<'_>,
-    length_unit: Option<UnitSymbol>,
+    length_unit: UnitSymbol,
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -214,7 +214,7 @@ fn project_parameter(
     parameter: &Parameter,
     owners: &Owners<'_>,
     scope: &ProductDefinitionId,
-    length_unit: Option<UnitSymbol>,
+    length_unit: UnitSymbol,
     targets: &BTreeMap<&ParameterId, Target<'_>>,
 ) -> DesignParameter {
     let kind = kind(parameter);
@@ -340,14 +340,9 @@ fn quantity(unit: &Unit) -> Option<Quantity> {
     unit.canonical().map(|(_, quantity)| quantity)
 }
 
-fn stored_number(
-    reading: Option<&ParameterReading>,
-    length_unit: Option<UnitSymbol>,
-) -> Expression {
+fn stored_number(reading: Option<&ParameterReading>, length_unit: UnitSymbol) -> Expression {
     let literal = match reading {
-        Some(ParameterReading::Length(value)) => {
-            length_unit.and_then(|unit| Node::stored(value.get(), unit.into()))
-        }
+        Some(ParameterReading::Length(value)) => Node::stored(value.get(), length_unit.into()),
         Some(ParameterReading::Angle(value)) => Node::stored(value.get(), UnitSymbol::Rad.into()),
         Some(ParameterReading::Real(value)) => Node::stored(value.get(), Unit::default()),
         Some(ParameterReading::Text(_) | ParameterReading::Quantity(_)) | None => None,

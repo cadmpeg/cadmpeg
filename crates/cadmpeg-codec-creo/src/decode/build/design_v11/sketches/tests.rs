@@ -289,7 +289,9 @@ fn disagreeing_curve_endpoint_records_a_loss() {
     })
     .expect("project sketch");
     assert!(
-        !losses.is_empty(),
-        "expected a loss note when a curve endpoint disagrees with its stored point"
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::CreoLossCode::SectionEndpointUnjoined.kind()
+        }),
+        "expected SectionEndpointUnjoined when a curve endpoint disagrees with its stored point: {losses:?}"
     );
 }

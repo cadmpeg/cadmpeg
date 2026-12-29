@@ -153,7 +153,6 @@ pub(super) fn emit_model_features(
     let mut geometry_generator_feature_count = 0;
     let mut refreshed = 0;
     let mut positions = BTreeMap::new();
-    FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), 0);
     for generator in geometry_generator_features(scan) {
         let feature_id = generator.feature_id;
         let id = compose_feature_id(feature_id)?;

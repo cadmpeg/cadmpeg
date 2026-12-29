@@ -336,7 +336,6 @@ fn transfer_display_tessellations(
             ));
             continue;
         };
-        ctx.retain_bytes(vertex_bytes, "retain Creo display tessellation vertices")?;
         let mut positions = Vec::new();
         for position in strip.positions() {
             let mut point = Point3::from(position.get());
@@ -428,6 +427,7 @@ fn transfer_display_tessellations(
                 continue;
             }
         };
+        ctx.retain_bytes(vertex_bytes, "retain Creo display tessellation vertices")?;
         annotate(
             annotations,
             &id,
@@ -803,41 +803,17 @@ pub(in super::super) fn build_ir(
         &brep_diagnostics,
         &mut source_carriers,
     )?);
-    let length_unit_conflict = scan.framing.unit_heap_conflict.as_ref();
-    let binary_unit_conflict = scan.framing.binary_unit_conflict;
-    let has_length_parameters = source_carriers.parameters().iter().any(|parameter| {
-        matches!(
-            parameter.reading,
-            Some(crate::decode::parameter::ParameterReading::Length(_))
-        )
-    });
-    if (length_scale_mm.is_none() || length_unit_conflict.is_some() || binary_unit_conflict)
-        && (!ir.geometry.vertices.is_empty()
-            || !ir.geometry.curves.is_empty()
-            || !ir.geometry.surfaces.is_empty()
-            || !ir.model.tessellations.is_empty()
-            || !source_carriers.sections().is_empty()
-            || has_length_parameters
-            || ir
-                .model
-                .occurrences
-                .iter()
-                .any(|occurrence| occurrence.transform.is_some()))
-    {
-        let message = match length_unit_conflict {
-            Some(conflict) => format!(
-                "The model length unit has conflicting readings: {}; length values use the stored scale",
-                conflict.disagreement()
-            ),
-            None if binary_unit_conflict => {
-                "The model binary length unit declarations conflict; length values are interpreted as millimetres"
-                    .to_owned()
-            }
-            None => "The model length unit is unread; length values are interpreted as millimetres"
-                .to_owned(),
-        };
-        transfer_losses.push(CreoLossCode::GeometryLengthUnitAssumed.note(message));
-    }
+    let has_geometry = !ir.geometry.vertices.is_empty()
+        || !ir.geometry.curves.is_empty()
+        || !ir.geometry.surfaces.is_empty()
+        || !ir.model.tessellations.is_empty()
+        || !source_carriers.sections().is_empty()
+        || ir
+            .model
+            .occurrences
+            .iter()
+            .any(|occurrence| occurrence.transform.is_some());
+    push_length_unit_assumed_loss(scan, &source_carriers, has_geometry, &mut transfer_losses);
     collect_feature_coverage(
         scan,
         source_carriers.features(),
@@ -873,6 +849,57 @@ pub(in super::super) fn build_ir(
         transfer_losses,
         given_up,
     })
+}
+
+pub(super) fn push_length_unit_assumed_loss(
+    scan: &ContainerScan,
+    carriers: &SourceUnitCarriers,
+    has_geometry: bool,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    if losses
+        .iter()
+        .any(|loss| loss.code == CreoLossCode::GeometryLengthUnitAssumed.kind())
+    {
+        return;
+    }
+    let has_length_parameters = carriers.parameters().iter().any(|parameter| {
+        matches!(
+            parameter.reading,
+            Some(crate::decode::parameter::ParameterReading::Length(_))
+        )
+    });
+    if !has_geometry && !has_length_parameters {
+        return;
+    }
+    let unit_heap_conflict = scan.framing.unit_heap_conflict.as_ref();
+    let binary_unit_conflict = scan.framing.binary_unit_conflict;
+    let message = if let Some(conflict) = unit_heap_conflict {
+        format!(
+            "The model length unit has conflicting readings: {}; length values use the stored scale",
+            conflict.disagreement()
+        )
+    } else if let Some(unit) = scan.framing.principal_unit {
+        if unit.length_unit().is_some() && !binary_unit_conflict {
+            return;
+        }
+        if binary_unit_conflict {
+            "The model binary length unit declarations conflict; length values are interpreted as millimetres"
+                .to_owned()
+        } else {
+            format!(
+                "The model principal unit ({unit}) has no named length unit symbol; scaled length values are interpreted as millimetres"
+            )
+        }
+    } else if binary_unit_conflict {
+        "The model binary length unit declarations conflict; length values are interpreted as millimetres"
+            .to_owned()
+    } else if carriers.length_scale_mm().is_some() {
+        return;
+    } else {
+        "The model length unit is unread; length values are interpreted as millimetres".to_owned()
+    };
+    losses.push(CreoLossCode::GeometryLengthUnitAssumed.note(message));
 }
 
 #[cfg(test)]

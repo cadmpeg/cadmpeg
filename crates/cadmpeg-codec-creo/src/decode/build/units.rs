@@ -373,7 +373,7 @@ fn procedural_definition_parameter_scales(
     let directrix = |id| directrix_parameter_scale(ctx, ir, source_carriers, id, length_scale_mm);
     let support = match definition {
         // Sweep direction vectors are already scaled by length_scale_mm in
-        // scale_procedural_surface, so only the directrix parameter scales.
+        // scale_procedural_geometry, so only the directrix parameter scales.
         ProceduralSurfaceDefinition::Extrusion(payload) => {
             return Ok(Some([directrix(payload.directrix())?, 1.0]));
         }
@@ -476,7 +476,7 @@ mod tests {
                 )
         })
         .expect_err("overflow must refuse");
-        assert!(matches!(error, CodecError::NotImplemented(_)));
+        assert!(matches!(error, CodecError::Malformed(_)));
         assert!(ir.geometry.curves.is_empty());
     }
 

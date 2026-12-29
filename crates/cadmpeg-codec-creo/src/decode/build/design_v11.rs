@@ -62,34 +62,9 @@ pub(super) fn project(
     let length_unit = scan
         .framing
         .principal_unit
-        .map_or(Some(UnitSymbol::Mm), PrincipalUnitSystem::length_unit);
-    let has_length_parameters = carriers.parameters().iter().any(|parameter| {
-        matches!(
-            parameter.reading,
-            Some(crate::decode::parameter::ParameterReading::Length(_))
-        )
-    });
-    if has_length_parameters {
-        if let Some(unit) = scan.framing.principal_unit {
-            if unit.length_unit().is_none() {
-                losses.push(crate::loss::CreoLossCode::GeometryLengthUnitAssumed.note(format!(
-                    "The model principal unit ({unit}) has no named length unit symbol; length parameter expressions remain unread"
-                )));
-            }
-        } else {
-            let already_reported = losses.iter().any(|loss| {
-                loss.code == crate::loss::CreoLossCode::GeometryLengthUnitAssumed.kind()
-            });
-            if !already_reported {
-                let message = if scan.framing.binary_unit_conflict {
-                    "The model binary length unit declarations conflict; length values are interpreted as millimetres"
-                } else {
-                    "The model length unit is unread; length values are interpreted as millimetres"
-                };
-                losses.push(crate::loss::CreoLossCode::GeometryLengthUnitAssumed.note(message));
-            }
-        }
-    }
+        .and_then(PrincipalUnitSystem::length_unit)
+        .unwrap_or(UnitSymbol::Mm);
+    super::ir::push_length_unit_assumed_loss(scan, carriers, false, losses);
     let owners = sketches::Owners::new(scan, &timeline, carriers.sections())?;
     let mut names = names::Names::new(scan, timeline.iter().map(|record| &record.id));
     names.retain_witnesses(ir);

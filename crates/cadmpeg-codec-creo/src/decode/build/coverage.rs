@@ -489,33 +489,36 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 edge_dressup_incomplete(&chamfer.edges, chamfer.distance),
             );
         }
-        Operation::Draft { neutral } => tally.operation(
-            key::TRANSFERRED_DRAFT_FEATURE_COUNT,
-            key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
-            &[
-                (
-                    key::TRANSFERRED_UNRESOLVED_DRAFT_FACE_SELECTION_FEATURE_COUNT,
-                    true,
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_DRAFT_NEUTRAL_PLANE_FEATURE_COUNT,
-                    *neutral == Operand::Unread,
-                ),
-                (
-                    key::TRANSFERRED_NATIVE_DRAFT_NEUTRAL_PLANE_FEATURE_COUNT,
-                    matches!(neutral, Operand::Native(_)),
-                ),
-                (
-                    key::TRANSFERRED_UNRESOLVED_DRAFT_DIRECTION_FEATURE_COUNT,
-                    true,
-                ),
-                (key::TRANSFERRED_UNRESOLVED_DRAFT_ANGLE_FEATURE_COUNT, true),
-                (
-                    key::TRANSFERRED_UNRESOLVED_DRAFT_OUTWARD_FEATURE_COUNT,
-                    true,
-                ),
-            ],
-        ),
+        Operation::Draft { neutral } => {
+            tally.operation(
+                key::TRANSFERRED_DRAFT_FEATURE_COUNT,
+                key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT,
+                &[
+                    (
+                        key::TRANSFERRED_UNRESOLVED_DRAFT_FACE_SELECTION_FEATURE_COUNT,
+                        true,
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_DRAFT_NEUTRAL_PLANE_FEATURE_COUNT,
+                        *neutral == Operand::Unread,
+                    ),
+                    (
+                        key::TRANSFERRED_NATIVE_DRAFT_NEUTRAL_PLANE_FEATURE_COUNT,
+                        matches!(neutral, Operand::Native(_)),
+                    ),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_DRAFT_DIRECTION_FEATURE_COUNT,
+                        true,
+                    ),
+                    (key::TRANSFERRED_UNRESOLVED_DRAFT_ANGLE_FEATURE_COUNT, true),
+                    (
+                        key::TRANSFERRED_UNRESOLVED_DRAFT_OUTWARD_FEATURE_COUNT,
+                        true,
+                    ),
+                ],
+            );
+            tally.mark_incomplete(key::TRANSFERRED_INCOMPLETE_DRAFT_FEATURE_COUNT, true);
+        }
         Operation::Fill(boundary) => tally.operation(
             key::TRANSFERRED_FILLED_SURFACE_FEATURE_COUNT,
             key::TRANSFERRED_INCOMPLETE_FILLED_SURFACE_FEATURE_COUNT,

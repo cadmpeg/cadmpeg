@@ -213,14 +213,6 @@ pub(super) fn feature_sketch_record_id(
     definition_scoped_id(counts, definition, "creo:featdefs:sketch")
 }
 
-#[cfg(test)]
-pub(super) fn feature_sketch_record_id_in_scan(
-    scan: &ContainerScan,
-    definition: &crate::feature::definitions::FeatureDefinition,
-) -> String {
-    feature_sketch_record_id(&definition_id_counts(scan), definition)
-}
-
 pub(super) fn model_sketch_id_with_counts(
     counts: &BTreeMap<u32, usize>,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -231,14 +223,6 @@ pub(super) fn model_sketch_id_with_counts(
         "creo:model:sketch",
     ))
     .ok()
-}
-
-#[cfg(test)]
-pub(super) fn model_sketch_id(
-    scan: &ContainerScan,
-    definition: &crate::feature::definitions::FeatureDefinition,
-) -> Option<SketchId> {
-    model_sketch_id_with_counts(&definition_id_counts(scan), definition)
 }
 
 pub(super) fn sketch_identity_scope(sketch: &SketchId) -> &str {
@@ -348,14 +332,6 @@ pub(super) fn owning_feature_definition_ref_with_counts(
         definition,
         "creo:featdefs:feature_definition",
     ))
-}
-
-#[cfg(test)]
-pub(super) fn owning_feature_definition_ref(
-    scan: &ContainerScan,
-    feature_id: u32,
-) -> Option<String> {
-    owning_feature_definition_ref_with_counts(scan, &definition_id_counts(scan), feature_id)
 }
 
 #[cfg(test)]

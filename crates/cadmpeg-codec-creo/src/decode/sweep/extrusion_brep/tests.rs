@@ -120,8 +120,9 @@ fn closed_extrusion_reaches_brep_admission() {
     assert!(super::feature_is_first_material_operation(&scan, 7));
     let definition = &scan.features.definitions[0];
     let transform = &scan.features.section_transforms[0];
-    let sketch_id =
-        crate::decode::sketch_ids::model_sketch_id(&scan, definition).expect("sketch ID admitted");
+    let counts = crate::decode::sketch_ids::definition_id_counts(&scan);
+    let sketch_id = crate::decode::sketch_ids::model_sketch_id_with_counts(&counts, definition)
+        .expect("sketch ID admitted");
     crate::decode::with_service_context(|ctx| {
         assert!(super::resolved_feature_extrusion_span(
             &scan, &ir, &carriers, definition, transform

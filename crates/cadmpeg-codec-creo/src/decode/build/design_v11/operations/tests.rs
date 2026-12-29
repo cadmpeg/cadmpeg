@@ -355,19 +355,3 @@ fn hole_direction_tolerates_tiny_normalization_drift() {
         "parallel hole axes differing by 1e-15 should keep their direction"
     );
 }
-
-#[test]
-fn oblique_extrude_with_known_frame_emits_along_direction() {
-    let projected = project(extrude(
-        [0.0, 1.0, 1.0],
-        ExtrudeExtent::OneSided(depth(4.0)),
-    ));
-    let FeatureOperation::Extrude(extrude) = projected.operation else {
-        panic!("extrude");
-    };
-    assert!(
-        matches!(extrude.direction, Some(ExtrudeDirection::Along { .. })),
-        "expected ExtrudeDirection::Along, got {:?}",
-        extrude.direction
-    );
-}

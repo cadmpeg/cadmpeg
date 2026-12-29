@@ -63,7 +63,7 @@ fn project_all(
             &mut ir,
             parameters,
             &owners,
-            Some(length_unit),
+            length_unit,
             &scope(),
             &mut losses,
         )

@@ -294,9 +294,8 @@ impl SourceUnitCarriers {
     fn scale_product_translation(&self, transform: &mut Transform) -> Result<(), CodecError> {
         if let Some(scale) = self.length_scale_mm {
             *transform = transform.scaled_translation(scale).ok_or_else(|| {
-                CodecError::NotImplemented(
-                    "Creo product transform translation cannot be represented in millimeters"
-                        .into(),
+                CodecError::malformed(
+                    "Creo product transform translation cannot be represented in millimeters",
                 )
             })?;
         }
@@ -422,13 +421,6 @@ impl SourceUnitCarriers {
 
     pub(super) fn parameters(&self) -> &[Parameter] {
         &self.parameters
-    }
-
-    fn unrepresentable_length(error: CodecError) -> CodecError {
-        match error {
-            CodecError::Malformed(message) => CodecError::NotImplemented(message),
-            other => other,
-        }
     }
 
     pub(super) fn length_scale_mm(&self) -> Option<PositiveReal> {
@@ -563,8 +555,7 @@ impl SourceUnitCarriers {
         if let (Some(scale), SurfaceGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut surface.geometry)
         {
-            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)
-                .map_err(Self::unrepresentable_length)?;
+            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)?;
         }
         self.surfaces.insert(source_id.clone(), source_geometry);
         let index = ir.geometry.surfaces.len();
@@ -727,8 +718,7 @@ impl SourceUnitCarriers {
         if let (Some(scale), SurfaceGeometry::Solved(solved)) =
             (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)
-                .map_err(Self::unrepresentable_length)?;
+            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)?;
         }
         self.row_surface_tags.insert(source_id.clone(), tag);
         self.surfaces.insert(source_id, source_geometry);
@@ -749,8 +739,7 @@ impl SourceUnitCarriers {
         if let (Some(scale), CurveGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut curve.geometry)
         {
-            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)
-                .map_err(Self::unrepresentable_length)?;
+            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)?;
         }
         self.curves.insert(source_id, source_geometry);
         ir.geometry.curves.push(curve);
@@ -772,8 +761,7 @@ impl SourceUnitCarriers {
         let source_geometry = geometry.clone();
         if let (Some(scale), CurveGeometry::Solved(solved)) = (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)
-                .map_err(Self::unrepresentable_length)?;
+            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)?;
         }
         self.curves.insert(source_id, source_geometry);
         curve.geometry = geometry;
@@ -786,9 +774,10 @@ impl SourceUnitCarriers {
         mut point: Point,
     ) -> Result<(), CodecError> {
         if let Some(scale) = self.length_scale_mm {
-            let position = point.position().scaled(scale).ok_or_else(|| {
-                CodecError::NotImplemented("Creo scaled model point must be finite".into())
-            })?;
+            let position = point
+                .position()
+                .scaled(scale)
+                .ok_or_else(|| CodecError::malformed("Creo scaled model point must be finite"))?;
             point.set_position(position);
         }
         ir.geometry.points.push(point);
@@ -878,7 +867,7 @@ impl SourceUnitCarriers {
                 .flatten();
             if let Some(parameter_scale) = parameter_scale {
                 *interval = interval.scaled(parameter_scale).ok_or_else(|| {
-                    CodecError::NotImplemented("edge param_range must be finite and ordered".into())
+                    CodecError::malformed("edge param_range must be finite and ordered")
                 })?;
             }
         }
@@ -925,9 +914,7 @@ impl SourceUnitCarriers {
                     .parameter_range
                     .scaled(parameter_scale)
                     .ok_or_else(|| {
-                        CodecError::NotImplemented(
-                            "parameter_range must be finite and ordered".into(),
-                        )
+                        CodecError::malformed("parameter_range must be finite and ordered")
                     })?;
             }
         }
@@ -1582,7 +1569,7 @@ mod tests {
             carriers.admit_occurrence(&mut ir, source_occurrence(translation(f64::MAX, 0.0, 0.0)))
         }
         .expect_err("a non-finite translation has no transform");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(matches!(error, CodecError::Malformed(_)), "{error}");
         assert!(
             error.to_string().contains("transform translation"),
             "{error}"
@@ -1609,7 +1596,7 @@ mod tests {
             source_carriers.admit_surface(ctx, &mut ir, surface)
         })
         .expect_err("millimeter radius cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(matches!(error, CodecError::Malformed(_)), "{error}");
         assert!(ir.geometry.surfaces.is_empty());
     }
 
@@ -1630,7 +1617,7 @@ mod tests {
             source_carriers.admit_curve(ctx, &mut ir, curve)
         })
         .expect_err("millimeter origin cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(matches!(error, CodecError::Malformed(_)), "{error}");
         assert!(ir.geometry.curves.is_empty());
     }
 
@@ -1871,7 +1858,7 @@ mod tests {
             )
         })
         .expect_err("millimeter range overflows");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(matches!(error, CodecError::Malformed(_)), "{error}");
         assert!(ir.geometry.edges.is_empty());
     }
 
@@ -1900,7 +1887,7 @@ mod tests {
                     },
                 )
                 .expect_err("millimeter use range overflows");
-            assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+            assert!(matches!(error, CodecError::Malformed(_)), "{error}");
             assert!(ir.geometry.coedges.is_empty());
         });
     }
