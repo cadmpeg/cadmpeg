@@ -35,6 +35,7 @@ struct Exchange {
     index: usize,
     outgoing: State,
     incoming: Option<(EvaluationId, ResolvedState)>,
+    incoming_status: Option<EvaluationStatus>,
 }
 
 struct StateMove {
@@ -158,25 +159,53 @@ impl CadIr {
             containers.entry(container.id()).or_insert(container);
         }
         let mut stored: HashMap<&Evaluated, &EvaluationId> = HashMap::new();
+        let mut status_only: HashMap<&Evaluated, EvaluationStatus> = HashMap::new();
         for evaluation in &self.design.evaluations {
-            if &evaluation.scope == scope
-                && evaluation.configuration.as_ref() == Some(configuration)
-                && evaluation.content.is_some()
+            if &evaluation.scope != scope
+                || evaluation.configuration.as_ref() != Some(configuration)
             {
+                continue;
+            }
+            if evaluation.content.is_some() {
                 stored.entry(&evaluation.of).or_insert(&evaluation.id);
+            } else if matches!(
+                evaluation.status,
+                EvaluationStatus::Stale | EvaluationStatus::Failed
+            ) {
+                status_only.insert(&evaluation.of, evaluation.status);
             }
         }
         let mut states = self.evaluation_resolver();
         let mut exchanges = Vec::new();
+        let mut consumed_status: Vec<Evaluated> = Vec::new();
         for (index, current) in record.current.iter().enumerate() {
-            let incoming = stored
-                .get(&Evaluated::State(current.at.clone()))
-                .or_else(|| {
-                    let end = Self::unstated_end(&containers, &current.at)?;
-                    stored.get(&Evaluated::State(end))
-                })
-                .copied()
-                .cloned();
+            let exact = Evaluated::State(current.at.clone());
+            let fallback = Self::unstated_end(&containers, &current.at).map(Evaluated::State);
+            let (incoming, incoming_status) = match stored.get(&exact).copied() {
+                Some(id) => (Some(id.clone()), None),
+                None => match status_only.get(&exact).copied() {
+                    Some(status) => {
+                        consumed_status.push(exact.clone());
+                        (None, Some(status))
+                    }
+                    None => match fallback
+                        .as_ref()
+                        .and_then(|end| stored.get(end).copied().map(|id| (id, end)))
+                    {
+                        Some((id, _)) => (Some(id.clone()), None),
+                        None => match fallback
+                            .as_ref()
+                            .and_then(|end| status_only.get(end).copied().map(|s| (end, s)))
+                        {
+                            Some((end, status)) => {
+                                consumed_status.push(end.clone());
+                                (None, Some(status))
+                            }
+                            None => (None, None),
+                        },
+                    },
+                },
+            };
             let incoming = match incoming {
                 Some(id) => {
                     let state = states.resolve(&id, &ADMITTED_CHAINS)?;
@@ -188,6 +217,7 @@ impl CadIr {
                 index,
                 outgoing: self.extent(scope, current)?,
                 incoming,
+                incoming_status,
             });
         }
         let leaving: BTreeSet<BodyId> = exchanges
@@ -227,8 +257,20 @@ impl CadIr {
             }
             if exchange.incoming.is_none() {
                 self.design.scopes[scope_at].current[exchange.index].status =
-                    EvaluationStatus::Stale;
+                    exchange.incoming_status.unwrap_or(EvaluationStatus::Stale);
             }
+        }
+        if !consumed_status.is_empty() {
+            self.design.evaluations.retain(|evaluation| {
+                !(&evaluation.scope == scope
+                    && evaluation.configuration.as_ref() == Some(configuration)
+                    && evaluation.content.is_none()
+                    && matches!(
+                        evaluation.status,
+                        EvaluationStatus::Stale | EvaluationStatus::Failed
+                    )
+                    && consumed_status.contains(&evaluation.of))
+            });
         }
         self.drop_current_records(&leaving);
         for exchange in exchanges {
@@ -612,6 +654,54 @@ impl CadIr {
                 .sheet_metal_rules
                 .iter_mut()
                 .filter(|rule| &rule.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .welds
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .cable_routes
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .motion_studies
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .motion_traces
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .contact_sets
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
+            outgoing,
+            incoming,
+        )?;
+        all(
+            design
+                .configuration_rules
+                .iter_mut()
+                .filter(|record| &record.scope == scope),
             outgoing,
             incoming,
         )?;

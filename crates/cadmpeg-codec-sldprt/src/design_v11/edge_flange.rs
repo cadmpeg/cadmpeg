@@ -40,12 +40,12 @@ use super::parameters::Entries;
 use super::sheet_metal::{native_position, restate_native};
 use super::sketch::selection;
 use super::swept::Context;
-use super::typed::counted_note;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::edge_flanges::{Datum, EdgeFlange, Position};
 use crate::resolved_features::template_dimensions::TemplateDimensions;
+use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 
 mod sheet;
@@ -260,11 +260,9 @@ fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::design::ids::Sketch
     let Picks::Named(members) = &profile.picks else {
         return None;
     };
-    match members.as_slice() {
-        [only] => match &only.target {
-            PickTarget::Sketch(sketch) => Some(sketch),
-            _ => None,
-        },
+    let only = sole(members.as_slice())?;
+    match &only.target {
+        PickTarget::Sketch(sketch) => Some(sketch),
         _ => None,
     }
 }
@@ -671,15 +669,6 @@ pub(super) fn child_list_note(flanges: &[EdgeFlange], features: &[Feature]) -> O
         "operands of features that the decoder does not read: bend children of an edge flange \
          whose lanes name different children: {names}"
     )))
-}
-
-pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote> {
-    counted_note(
-        SldprtLossCode::DesignSheetFlangeUnread,
-        unprojected,
-        format_args!("sheet-metal edge flanges stay native"),
-        |(feature, why)| format!("{} ({why})", feature.as_str()),
-    )
 }
 
 #[cfg(test)]

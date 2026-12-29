@@ -11,7 +11,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::nested_override::NestedOverride;
-use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, Joint};
+use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, Joint, JointConnector};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, StepRef, Witness};
@@ -49,6 +49,8 @@ pub(super) struct AssemblyPlan {
     pub occurrence_records: Vec<Value>,
     pub has_grounded_occurrence: bool,
     pub hidden_occurrences: Vec<Vec<u64>>,
+    /// The occurrence of each hidden state whose path has a step without a record.
+    pub unwritten_hides: Vec<OccurrenceId>,
     /// Suppressed occurrences, and the occurrences inside omitted components.
     pub omitted_occurrences: BTreeSet<OccurrenceId>,
     /// Components that only suppressed occurrences reach. Each keeps its id in
@@ -274,26 +276,23 @@ impl AssemblyPlan {
             occurrence_records.push(json!({"id": id, "component": component, "parent": parent, "name": occurrence.name.as_deref().unwrap_or("Occurrence"), "transform": matrix, "grounded": grounded}));
         }
         let mut hides = BTreeMap::<u64, Vec<Vec<u64>>>::new();
+        let mut unwritten_hides = Vec::new();
         for occurrence in written() {
-            let unwritten = || {
-                CodecError::NotImplemented(format!(
-                    "occurrence {} hides an occurrence that is not written",
-                    occurrence.id
-                ))
-            };
-            let id = |occurrence: &OccurrenceId| {
-                occurrences.get(occurrence).copied().ok_or_else(unwritten)
-            };
+            let mut hide =
+                |below: Option<Vec<u64>>| match occurrences.get(&occurrence.id).copied().zip(below)
+                {
+                    Some((id, below)) => hides.entry(id).or_default().push(below),
+                    None => unwritten_hides.push(occurrence.id.clone()),
+                };
             if occurrence.visible == Some(false) {
-                hides.entry(id(&occurrence.id)?).or_default().push(vec![]);
+                hide(Some(Vec::new()));
             }
             for nested in &occurrence.overrides {
                 let steps = nested.path.0.iter().map(|step| match &step.occurrence {
-                    StepRef::Occurrence(step) => id(step),
-                    StepRef::Native(_) => Err(unwritten()),
+                    StepRef::Occurrence(step) => occurrences.get(step).copied(),
+                    StepRef::Native(_) => None,
                 });
-                let below = steps.collect::<Result<_, _>>()?;
-                hides.entry(id(&occurrence.id)?).or_default().push(below);
+                hide(steps.collect());
             }
         }
         let hidden_occurrences = hidden_occurrence_paths(&edges_by_parent, &hides)?;
@@ -310,6 +309,7 @@ impl AssemblyPlan {
             occurrence_records,
             has_grounded_occurrence,
             hidden_occurrences,
+            unwritten_hides,
             omitted_occurrences,
             omitted_components,
         })
@@ -357,6 +357,10 @@ impl AssemblyPlan {
         }
         match &feature.definition.operation {
             FeatureOperation::Place(place) => Ok(self.omitted_occurrences.get(&place.occurrence)),
+            FeatureOperation::MirrorComponents(mirror) => Ok(mirror
+                .results
+                .iter()
+                .find_map(|result| self.omitted_occurrences.get(&result.occurrence))),
             FeatureOperation::Joint(joint) => {
                 let mut named = BTreeSet::new();
                 string_values(&**joint, &mut |name| {
@@ -391,6 +395,12 @@ impl AssemblyPlan {
                 )),
             );
         }
+        losses.extend(self.unwritten_hides.iter().map(|id| {
+            SolidcraftLossCode::WriterHiddenOccurrenceOmitted.note(format!(
+                "The document does not state a hidden state that occurrence {id} gives. A step of its path has no record or is not resolved."
+            ))
+            .with_entity(id.as_str())
+        }));
         for product in &ir.model.product_definitions {
             if self.writes(product) {
                 continue;
@@ -469,6 +479,31 @@ fn coordinate(joint: &Joint, freedom: Freedom) -> Option<(CodecName, f64)> {
     Some((name, value))
 }
 
+/// The joint origin of `connector`, a frame on an occurrence.
+pub(super) fn joint_origin(
+    connector: &JointConnector,
+    plan: &AssemblyPlan,
+) -> Result<Value, &'static str> {
+    let (path, frame) = connector
+        .component_frame()
+        .ok_or("has a connector without a frame, which has no snap")?;
+    let Some(StepRef::Occurrence(component)) = path
+        .and_then(|path| path.0.last())
+        .map(|step| &step.occurrence)
+    else {
+        return Err("has a connector on no occurrence, which has no snap");
+    };
+    let occurrence = plan
+        .occurrences
+        .get(component)
+        .ok_or("names an occurrence that has no record")?;
+    let rows = frame.affine_rows();
+    let [x, z, origin] = [0, 2, 3].map(|column| rows.map(|row| row[column]));
+    Ok(
+        json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": origin, "x": x, "z": z}}),
+    )
+}
+
 pub(super) fn joint_record(
     joint: &Joint,
     id: u64,
@@ -476,31 +511,10 @@ pub(super) fn joint_record(
     plan: &AssemblyPlan,
     placement: impl Fn(&OccurrenceId) -> Option<Transform>,
 ) -> Result<(Value, Option<LossNote>), CodecError> {
-    use cadmpeg_ir::design::ops::shared::{JointConnector, JointKind, JointMotion};
-    use cadmpeg_ir::design::selection::StepRef;
+    use cadmpeg_ir::design::ops::shared::{JointKind, JointMotion};
     let refuse =
         |reason: &str| CodecError::NotImplemented(format!("joint {name} {reason} in SolidCraft"));
-    let connector = |connector: &JointConnector| -> Result<Value, CodecError> {
-        let (path, frame) = connector
-            .component_frame()
-            .ok_or_else(|| refuse("has a connector without a frame, which has no snap"))?;
-        let Some(StepRef::Occurrence(component)) = path
-            .and_then(|path| path.0.last())
-            .map(|step| &step.occurrence)
-        else {
-            return Err(refuse(
-                "has a connector on no occurrence, which has no snap",
-            ));
-        };
-        let occurrence = plan.occurrences.get(component);
-        let occurrence =
-            occurrence.ok_or_else(|| refuse("names an occurrence that has no record"))?;
-        let rows = frame.affine_rows();
-        let [x, z, origin] = [0, 2, 3].map(|column| rows.map(|row| row[column]));
-        Ok(
-            json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": origin, "x": x, "z": z}}),
-        )
-    };
+    let connector = |connector: &JointConnector| joint_origin(connector, plan).map_err(&refuse);
     let [a, b] = [&joint.connectors[0], &joint.connectors[1]].map(connector);
     let flip = joint.opposed(&placement) != Some(true);
     let mut record = json!({"id": id, "name": name, "a": a?, "b": b?, "flip": flip});

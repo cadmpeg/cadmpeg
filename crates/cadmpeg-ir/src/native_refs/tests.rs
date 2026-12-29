@@ -17,12 +17,17 @@ use crate::process::setup::{FunctionStep, NcFunction, ProgramStep, Step};
 use crate::process::tests::root_fixtures::processes;
 use crate::products::{Occurrence, ProductDefinition, Storage};
 
-const PLACES: [(&str, &str); 31] = [
+const PLACES: [(&str, &str); 38] = [
     ("Datum", "link"),
     ("Design", "arrangements"),
+    ("Design", "cable_routes"),
+    ("Design", "configuration_rules"),
     ("Design", "configurations"),
+    ("Design", "contact_sets"),
     ("Design", "evaluations"),
     ("Design", "features"),
+    ("Design", "motion_studies"),
+    ("Design", "motion_traces"),
     ("Design", "parameters"),
     ("Design", "sheet_metal_rules"),
     ("Design", "sketch_constraints"),
@@ -32,6 +37,7 @@ const PLACES: [(&str, &str); 31] = [
     ("Design", "spatial_sketch_entities"),
     ("Design", "spatial_sketches"),
     ("Design", "spreadsheets"),
+    ("Design", "welds"),
     ("DesignScope", "current"),
     ("FeatureOperation", "origin"),
     ("Model", "appearance_bindings"),
@@ -42,6 +48,7 @@ const PLACES: [(&str, &str); 31] = [
     ("Model", "pmi"),
     ("Model", "presentation_layers"),
     ("Model", "product_definitions"),
+    ("Model", "saved_views"),
     ("Process", "operations"),
     ("Process", "presets"),
     ("Process", "programs"),
@@ -188,7 +195,11 @@ fn model() -> Model {
         }))
         .unwrap(),
     );
+    model
+        .saved_views
+        .push(json::from_value(json!({"id": "test:model:saved-view#1", "home": false})).unwrap());
     name_targets!(model, "Model";
+        saved_views,
         pmi,
         presentation_layers,
         product_definitions,
@@ -216,6 +227,12 @@ fn design() -> Design {
         configurations,
         arrangements,
         evaluations,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
     );
     for state in design
         .scopes
@@ -296,11 +313,17 @@ fn the_walks_find_each_native_ref_of_a_document() {
         let target = target(owner, property);
         assert!(stated.contains(target.as_str()), "{target}");
     }
+    let mut expected = stated;
+    for toolpath in &process.toolpaths {
+        if let crate::process::toolpath::ToolpathContent::Native(record) = &toolpath.content {
+            expected.insert(record.as_str().to_owned());
+        }
+    }
     let found = targets(&model, &design, &process)
         .into_iter()
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();
-    assert_eq!(found, stated);
+    assert_eq!(found, expected);
 }
 
 /// A `native_ref` names a native record at any depth of a record, as a
@@ -329,5 +352,21 @@ fn a_native_ref_names_its_text_at_any_depth() {
             "test:native:b#1".to_owned(),
             "test:native:c#1".to_owned(),
         ])
+    );
+}
+
+#[test]
+fn toolpath_content_native_is_included_in_targets() {
+    let model = Model::default();
+    let design = Design::default();
+    let mut process = processes().remove(1);
+    let tp_target = "test:native:tp#missing";
+    process.toolpaths[0].content = crate::process::toolpath::ToolpathContent::Native(
+        cadmpeg_core::nonblank_literal!("test:native:tp#missing"),
+    );
+    let found = targets(&model, &design, &process);
+    assert!(
+        found.contains(tp_target),
+        "targets omitted ToolpathContent::Native({tp_target}): {found:?}"
     );
 }

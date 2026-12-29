@@ -24,13 +24,9 @@ impl<B> ThruCurveBranch<B> {
     }
 
     pub(crate) fn terminal_position(&self) -> u64 {
-        3 + self
-            .members
-            .as_slice()
-            .iter()
-            .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum::<u64>()
-            + 2
+        3 + super::branch_items::byte_len_sum(self.members.as_slice(), |(token, _)| {
+            token.raw().len()
+        }) + 2
             + cadmpeg_core::decode::u64_from_index(self.members.state_lane_len())
             + 3
     }

@@ -51,8 +51,8 @@ use crate::decode::operation::{Extrude, FillBoundary, Operation, Profile, Revolv
 use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::{Section, SectionCurve, SectionGeometry};
 use crate::decode::sketch_ids::{
-    feature_definition_has_sketch_design, model_sketch_id, section_owner_feature_id,
-    sketch_feature_id,
+    definition_id_counts, feature_definition_has_sketch_design, model_sketch_id_with_counts,
+    section_owner_feature_id, sketch_feature_id,
 };
 use crate::loss::CreoLossCode;
 use crate::uniqueness::exactly_one;
@@ -210,11 +210,12 @@ struct Join {
 
 fn joins(scan: &ContainerScan) -> Result<BTreeMap<SketchId, Join>, CodecError> {
     let mut joins = BTreeMap::new();
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
         }
-        let Some(sketch) = model_sketch_id(scan, definition) else {
+        let Some(sketch) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         let Some(row) = section_owner_feature_id(scan, definition.identity.id(), &sketch) else {
@@ -235,6 +236,7 @@ struct Dropped {
     single_point: Vec<String>,
     unplaced: Vec<String>,
     unread: Vec<String>,
+    unjoined: Vec<String>,
 }
 
 impl Dropped {
@@ -254,6 +256,11 @@ impl Dropped {
                 CreoLossCode::SectionRelationValueUnread,
                 self.unread,
                 "Section relations name a parameter that states no quantity; they state the value that the relation stores, or no value",
+            ),
+            (
+                CreoLossCode::SectionEndpointUnjoined,
+                self.unjoined,
+                "Curve endpoints disagree with their stored endpoint records and were left unjoined",
             ),
         ] {
             losses.extend(code.notes_naming(text, &ids));
@@ -299,7 +306,7 @@ pub(super) fn project(
             sketch.source_settings = options::source_settings(record)?;
         }
         ir.design.sketches.push(sketch);
-        let mut points = Points::new(section, at)?;
+        let mut points = Points::new(section, at, &mut dropped.unjoined)?;
         let first = ir.design.sketch_entities.len();
         for curve in &section.curves {
             ctx.charge_entities(1, "project Creo v11 sketch entity")?;
@@ -461,7 +468,7 @@ struct Points {
 }
 
 impl Points {
-    fn new(section: &Section, at: Anchor) -> Result<Self, CodecError> {
+    fn new(section: &Section, at: Anchor, unjoined: &mut Vec<String>) -> Result<Self, CodecError> {
         let mut points = Self {
             at,
             sketch: section.id.clone(),
@@ -516,6 +523,7 @@ impl Points {
                     Some((point, stored)) => {
                         if let (Some(stored), Some(position)) = (stored, position) {
                             if !agree(*stored, position) {
+                                unjoined.push(format!("{}:{} ({record})", entity.id, end.name()));
                                 continue;
                             }
                         }

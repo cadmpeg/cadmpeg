@@ -79,7 +79,7 @@ const SIDE_LABELS: [&str; 2] = [FACE_LABEL, "BrpBRedge"];
 const LIMITS: [&str; 3] = ["_Limits", "_BeginLimits", "_EndLimits"];
 
 // resource-cap: MAX_NAME_DEPTH = 2
-const MAX_NAME_DEPTH: usize = 32;
+const MAX_NAME_DEPTH: usize = 64;
 // resource-cap: MAX_NAME_NODES = 2
 const MAX_NAME_NODES: usize = 1024;
 // resource-cap: MAX_NAME_NODES_PER_MEMBER = 4
@@ -1060,17 +1060,47 @@ impl<'r, 'a> Names<'r, 'a> {
             .filter(|cell| !matches!(cell.as_ref(), Cell::Unnamed))
     }
 
-    /// The record that makes the cells of `entity`. A solid or a sheet-metal
-    /// topology store stands for its owner.
+    /// The record that makes the cells of `entity`. A solid, a sheet-metal
+    /// topology store, a stamp's `CATSm_ExtrudedHolePunch`, or a pattern's
+    /// internal `MechanicalShapeFeature` stands for its owner.
     fn maker(&self, entity: u32) -> Option<&'r NamedRecord<'a>> {
-        let record = self.named.record(self.graph, entity)?;
+        let mut record = self.named.record(self.graph, entity)?;
         if matches!(record.class(), SOLID | SURFACE_SOLID) {
             let owner = record.object.owner_entity_id()?;
+            record = self.named.record(self.graph, owner)?;
+        }
+        let id = record.entity.entity_id;
+        if record.class() == TOPO_STORAGE {
+            let owner = self.shm_owners.get(&id).copied().flatten()?;
             return self.named.record(self.graph, owner);
         }
-        if record.class() == TOPO_STORAGE {
-            let owner = self.shm_owners.get(&entity).copied().flatten()?;
-            return self.named.record(self.graph, owner);
+        if record.class() == "CATSm_ExtrudedHolePunch" {
+            if let Some(stamp) = record
+                .object
+                .owner_entity_id()
+                .and_then(|owner| self.named.record(self.graph, owner))
+                .filter(|stamp| {
+                    stamp.class() == "CATSmd_Stamp"
+                        && stamp.fields().entity("Stamp_Punch") == Some(id)
+                })
+            {
+                return Some(stamp);
+            }
+        }
+        if record.class() == "MechanicalShapeFeature"
+            && record.second_name().as_deref() == Some("InternalPattern")
+        {
+            if let Some(pattern) = record
+                .object
+                .owner_entity_id()
+                .and_then(|owner| self.named.record(self.graph, owner))
+                .filter(|pattern| {
+                    self.stated.features.contains_key(&pattern.entity.entity_id)
+                        && PATTERNS.contains(&pattern.class())
+                })
+            {
+                return Some(pattern);
+            }
         }
         Some(record)
     }
@@ -1816,6 +1846,7 @@ fn generates(class: &str) -> bool {
                 | Operation::Stiffener
                 | Operation::Loft
                 | Operation::Fill
+                | Operation::Shell
                 | Operation::OffsetSurface
                 | Operation::ThickSurface
                 | Operation::Wall
@@ -2192,49 +2223,52 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
 type Nodes<'t> = (Vec<Node<'t>>, Vec<Option<u32>>);
 
 fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<Nodes<'t>> {
-    enum Step {
-        Open(u32, Option<usize>),
-        Close(usize),
-    }
     let mut nodes = Vec::<Node<'t>>::new();
     let mut entities = Vec::new();
-    let mut steps = vec![Step::Open(root, None)];
-    let (mut depth, mut closed) = (0, 0);
-    while let Some(step) = steps.pop() {
-        match step {
-            Step::Open(id, parent) => {
-                let stored = read(id)?;
-                let index = nodes.len();
-                depth += 1;
-                let fits = index + stored.children.len() < MAX_NAME_NODES;
-                (fits && depth <= MAX_NAME_DEPTH).then_some(())?;
+    let mut closed = 0;
+    let mut room = MAX_NAME_NODES;
+    crate::naming_report::walk_location(
+        root,
+        &mut room,
+        MAX_NAME_DEPTH,
+        |id| {
+            let stored = read(id)?;
+            Some((
+                (stored.entity, stored.key),
+                stored.children.into_iter().map(Some),
+            ))
+        },
+        |event| match event {
+            crate::naming_report::WalkEvent::Open {
+                value: (entity, key),
+                parent,
+                index,
+            } => {
                 if let Some(parent) = parent {
                     nodes[parent].children.push(index);
                 }
-                let key = stored.key.text()?.into_owned();
-                let kind = match stored.entity {
+                let key = key.text()?.into_owned();
+                let kind = match entity {
                     Some(_) => Kind::Entity,
                     None if key.is_empty() => Kind::Merged,
                     None => return None,
                 };
-                entities.push(stored.entity);
+                entities.push(entity);
                 nodes.push(Node {
                     kind,
                     key: Cow::Owned(key),
                     children: Vec::new(),
                     closed: 0,
                 });
-                steps.push(Step::Close(index));
-                let children = stored.children.into_iter().rev();
-                steps.extend(children.map(|child| Step::Open(child, Some(index))));
+                Some(())
             }
-            Step::Close(index) => {
-                depth -= 1;
+            crate::naming_report::WalkEvent::Close { index } => {
                 closed += 1;
                 nodes[index].closed = closed;
+                Some(())
             }
-        }
-    }
+        },
+    )?;
     Some((nodes, entities))
 }
 

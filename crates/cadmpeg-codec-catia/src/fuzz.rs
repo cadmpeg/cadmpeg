@@ -47,14 +47,32 @@ pub fn geometry_surface_prefixes(data: &[u8]) {
 
 /// Exercise A5 freeform surface extraction.
 pub fn geometry_a5_surfaces(data: &[u8]) {
-    let _probe =
-        crate::families::a5a8::records::a5_surfaces(data, &mut crate::nurbs::LaneRefusals::new());
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::desktop();
+    let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
+    else {
+        return;
+    };
+    let _probe = crate::families::a5a8::records::a5_surfaces(
+        &ctx,
+        data,
+        &mut crate::nurbs::LaneRefusals::new(),
+    );
 }
 
 /// Exercise A8 NURBS surface extraction.
 pub fn geometry_a8_surfaces(data: &[u8]) {
-    let _probe =
-        crate::families::a5a8::records::a8_surfaces(data, &mut crate::nurbs::LaneRefusals::new());
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::desktop();
+    let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
+    else {
+        return;
+    };
+    let _probe = crate::families::a5a8::records::a8_surfaces(
+        &ctx,
+        data,
+        &mut crate::nurbs::LaneRefusals::new(),
+    );
 }
 
 /// Exercise the face boundaries of a standard or FBB-only spine, with every edge
@@ -77,7 +95,7 @@ pub fn standard_topology(data: &[u8]) {
     };
     let tables = crate::visualization_table::VisualizationTables::read(data);
     let owners = (0..edges).map(|_| [0, 0]).collect::<Vec<_>>();
-    let _probe = StoredBoundaries::read(&ctx, &tables, data, &owners);
+    let _probe = StoredBoundaries::read(&ctx, &tables, data, &owners, &[]);
 }
 
 /// Exercise `7C0B` value-block parsing.
@@ -124,7 +142,9 @@ pub fn legacy_run(data: &[u8]) {
     else {
         return;
     };
-    let streams = RunStreams::of(data);
+    let Ok(streams) = RunStreams::of_charged(&ctx, data) else {
+        return;
+    };
     let runs = streams.runs();
     for run in &runs {
         let _probe = run.at_file_offsets();

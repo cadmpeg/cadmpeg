@@ -32,7 +32,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use crate::feature_list::{
-    construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,
+    construction_function, feature_id, function_span, sketch_id, Kind, Listed, EXTRUDE_FUNCTION,
 };
 use crate::layout::{
     arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
@@ -159,6 +159,7 @@ fn profile_offsets(function: &str) -> &'static [usize] {
         "JMHoleFunction"
         | "JMFlangeFunction"
         | "JMBaseContourFlangeFunction"
+        | "JMContourFlangeFunction"
         | "JMFastPatternFunction" => &[PROFILE_AFTER_NAME_SHORT],
         _ => &[],
     }
@@ -285,13 +286,6 @@ pub(crate) fn extrusion_profiles(
         return Err("the extrusion lists a profile twice".to_owned());
     }
     Ok(profiles)
-}
-
-pub(crate) fn sketch_id(profile: u32) -> SketchId {
-    SketchId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch"),
-        profile,
-    )
 }
 
 pub(crate) fn sketch_profile_id(id: &SketchId) -> Option<u32> {
@@ -1901,6 +1895,11 @@ pub(crate) fn project(
             )),
         );
     }
+    let construction_ids: BTreeSet<_> = entities
+        .iter()
+        .filter(|entity| entity.construction == Some(true))
+        .map(|entity| entity.id.clone())
+        .collect();
     let entity_lookup: BTreeMap<SketchEntityId, PlanarCurve> = entities
         .iter()
         .filter_map(|entity| Some((entity.id.clone(), entity.definition.solved_curve()?.clone())))
@@ -1908,7 +1907,7 @@ pub(crate) fn project(
     let relation_contexts: Vec<relations::SketchContext> = contexts
         .into_iter()
         .map(|pending| {
-            let curves = pending
+            let curves: BTreeMap<_, _> = pending
                 .curve_members
                 .into_iter()
                 .filter_map(|(source_profile, member_id)| {
@@ -1921,7 +1920,13 @@ pub(crate) fn project(
                     Some((member_id, (id, curve)))
                 })
                 .collect();
+            let construction = curves
+                .iter()
+                .filter(|(_, (id, _))| construction_ids.contains(id))
+                .map(|(member, _)| *member)
+                .collect();
             relations::SketchContext {
+                construction,
                 profile: pending.primary_profile,
                 user_object: pending.user_object,
                 sketch: pending.sketch,
@@ -1949,6 +1954,14 @@ pub(crate) fn project(
                 }
             }
         }
+    }
+    if projected.assumed_dimensions > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionDrivingAssumed.note(format!(
+                "{} sketch dimensions use an assumed driving state",
+                projected.assumed_dimensions
+            )),
+        );
     }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(

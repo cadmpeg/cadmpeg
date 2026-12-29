@@ -9,7 +9,7 @@
 //! result does not join is a native operation. A joined mirror whose plane,
 //! orientation code, or placements do not read is unresolved.
 
-use cadmpeg_core::decode::{utf16le_units, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -26,7 +26,7 @@ use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
+use crate::framed_string::text_range;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 use crate::stored::millimetres;
@@ -39,9 +39,6 @@ const DATA_CLASS: &str = "moMirrorCompFeatData_c";
 const WORD_ARRAY_CLASS: &str = "su_CDWordArray";
 const PATTERN_COMPONENT_CLASS: &str = "moReferencePattern_c";
 const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
-/// The tag that opens a class declaration. A u16 class schema, the u16 name
-/// length, and the name follow it.
-const DECLARATION: [u8; 2] = [0xff, 0xff];
 const EPS_PLANE_FRAME: f64 = 1e-9;
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
 const EPS_RESULT_ROTATION: f64 = 1e-9;
@@ -67,7 +64,7 @@ pub(super) struct ListedMirror {
 struct Record {
     feature: u32,
     plane: Option<PlaneValue>,
-    code: u16,
+    code: u32,
     seed_stamps: Vec<u32>,
 }
 
@@ -89,24 +86,9 @@ pub(super) struct Streams<'a> {
 }
 
 fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)> {
-    let mut name = u16::try_from(class.len()).ok()?.to_le_bytes().to_vec();
-    name.extend_from_slice(class.as_bytes());
-    let head = DECLARATION.len() + 2;
-    bytes
-        .get(from..)?
-        .windows(head + name.len())
-        .position(|window| window.starts_with(&DECLARATION) && window[head..] == name)
-        .map(|at| (from + at, from + at + head + name.len()))
-}
-
-fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
-    let count = u8::try_from(units.len())
-        .ok()
-        .filter(|count| *count < u8::MAX)?;
-    let mut encoded = STRING_MARKER.to_vec();
-    encoded.push(count);
-    encoded.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-    Some(encoded)
+    crate::declaration::declarations(bytes.get(from..)?)
+        .find(|declaration| declaration.name == class)
+        .map(|declaration| (from + declaration.offset, from + declaration.body()))
 }
 
 /// The name units and object identifier of the named object whose class
@@ -115,7 +97,16 @@ fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
 fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
     let text = text_range(bytes, at.checked_add(2)?)?;
     let after = text.end;
-    let units = utf16le_units(bytes.get(text)?).collect();
+    let raw = bytes.get(text)?;
+    if raw.len() % 2 != 0 {
+        return None;
+    }
+    let units: Vec<u16> = (0..raw.len() / 2)
+        .map(|index| View::u16_le_at(raw, index * 2))
+        .collect::<Option<_>>()?;
+    if char::decode_utf16(units.iter().copied()).any(|unit| unit.is_err()) {
+        return None;
+    }
     if View::u32_le_at(bytes, after)? != 0 {
         return None;
     }
@@ -195,7 +186,7 @@ fn record(bytes: &[u8]) -> Option<Record> {
     let plane = declaration(bytes, PLANE_CLASS, header)
         .filter(|(start, _)| *start < data)
         .and_then(|(_, end)| only_plane(bytes.get(end..data)?));
-    let code = View::u16_le_at(bytes, data_class.checked_add(2)?)?;
+    let code = View::u32_le_at(bytes, data_class.checked_add(2)?)?;
     let (_, words) = declaration(bytes, WORD_ARRAY_CLASS, data_class)?;
     let count = usize::from(View::u16_le_at(bytes, words)?);
     let seed_stamps = (0..count)
@@ -218,7 +209,7 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
         return None;
     }
     let feature = View::u32_le_at(bytes, link + 8)?;
-    let mut instance = encoded_string(&name)?;
+    let mut instance = crate::framed_string::encode_units(&name)?;
     let at = instance.len();
     instance.extend_from_slice(&feature.to_le_bytes());
     let named = bytes
@@ -228,7 +219,7 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
     named.then_some((feature, component))
 }
 
-fn reversal_of(code: u16) -> Option<MirrorReversal> {
+fn reversal_of(code: u32) -> Option<MirrorReversal> {
     match code {
         0 => Some(MirrorReversal::Z),
         1 => Some(MirrorReversal::X),
@@ -330,6 +321,7 @@ pub(super) fn project(
                     FeatureOperation::Native {
                         kind: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), KEYWORD_TYPE)?,
                         marker: None,
+                        geometry: None,
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     },

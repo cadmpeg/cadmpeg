@@ -11,8 +11,8 @@ use cadmpeg_ir::codec::write::target::TargetRequest;
 use std::io::Cursor;
 
 use super::super::records::TopologyIndex;
-use super::write_at;
 use crate::test_support::decode;
+use crate::test_support::write_at;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};

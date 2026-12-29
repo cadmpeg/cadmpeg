@@ -9,12 +9,10 @@ use std::fs::File;
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::hash::finite_json::CanonicalJsonError;
 use cadmpeg_ir::{CadIr, DecodeOptions};
-use cadmpeg_registry::{
-    ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, DETECTION_PREFIX_LEN,
-};
+use cadmpeg_registry::{ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource};
 
 use crate::application::document::LoadedDocument;
 use crate::application::refusal::{prefer_resource_limit, ApplicationError};
@@ -49,7 +47,7 @@ impl QueryDecodeArgs {
         policy: crate::DecodePolicyArgs::DESKTOP,
     };
 
-    fn options(self) -> DecodeOptions {
+    pub(super) fn options(self) -> DecodeOptions {
         self.policy
             .options_for(cadmpeg_core::decode::DecodeDemand::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
@@ -146,14 +144,13 @@ fn classify<'a>(
     path: &Path,
 ) -> Result<crate::loader::ResolvedFile<'a>> {
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    let prefix =
-        cadmpeg_container::compound::read_detection_prefix(ctx, &mut file, DETECTION_PREFIX_LEN)?;
-    let source = inputs
-        .resolve_seekable_source(ctx, View::over_retained(&prefix), &mut file, None)
-        .map_err(|error| match error {
-            ResolveSourceError::Codec(error) => anyhow::Error::from(error),
-            unresolved => anyhow::Error::from(unresolved),
-        })?;
+    let (prefix, source) = cadmpeg_registry::read_and_resolve_seekable_source(
+        inputs, ctx, &mut file, None,
+    )
+    .map_err(|error| match error {
+        ResolveSourceError::Codec(error) => anyhow::Error::from(error),
+        unresolved => anyhow::Error::from(unresolved),
+    })?;
     Ok(crate::loader::ResolvedFile {
         file,
         prefix,
@@ -212,9 +209,7 @@ pub(super) fn refuse_native(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        is_json_artifact, load_query_input, QueryDecodeArgs, QueryInput, DETECTION_PREFIX_LEN,
-    };
+    use super::{is_json_artifact, load_query_input, QueryDecodeArgs, QueryInput};
     use crate::application::document::LoadedDocument;
     use crate::query::{detect, probe_rows, Artifact, CadirProbe};
     use cadmpeg_core::serde_erase::json;
@@ -222,6 +217,7 @@ mod tests {
     use cadmpeg_ir::native::NativeRecord;
     use cadmpeg_ir::CadIr;
     use cadmpeg_registry::InputCatalog;
+    use cadmpeg_registry::DETECTION_PREFIX_LEN;
     use std::path::Path;
 
     #[test]

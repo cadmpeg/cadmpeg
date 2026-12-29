@@ -1115,23 +1115,14 @@ pub(super) fn exact_combine_external_body_identity(
         return None;
     }
     let second_tail_value = View::u64_le_at(bytes, second_tail_value_at)?;
-    cursor = tail_at.checked_add(combine_tail::NESTED_TWO_REFERENCE)?;
-    let take_local = |cursor: &mut usize, expected| {
-        let reference = take_reference(bytes, cursor)?;
-        (reference.local()?.0 == u64::from(expected)).then_some(())
-    };
-    take_local(&mut cursor, record_index.checked_add(2)?)?;
-    if bytes.get(cursor..cursor.checked_add(2)?)? != [0; 2] {
-        return None;
-    }
-    cursor = cursor.checked_add(2)?;
-    take_local(&mut cursor, record_index.checked_add(1)?)?;
-    if bytes.get(cursor) != Some(&0) {
-        return None;
-    }
-    cursor = cursor.checked_add(1)?;
-    take_local(&mut cursor, scope_record_index)?;
-    if cursor != paired_at {
+    let close = crate::design::decode::operands::tail_marker::exact_selection_close(
+        bytes,
+        tail_at.checked_add(combine_tail::NESTED_TWO_REFERENCE)?,
+        record_index,
+        scope_record_index,
+        Some(paired_at),
+    )?;
+    if close.separator != [0, 0] {
         return None;
     }
     DesignCombineExternalBodyIdentity::try_from(DesignCombineExternalBodyIdentityWire {
@@ -1201,25 +1192,14 @@ fn legacy_external_body_reference(
     if !scalar.is_finite() || scalar < 0.0 {
         return None;
     }
-    let take_local = |cursor: &mut usize, expected: u32| {
-        let reference = take_reference(bytes, cursor)?;
-        (reference.local()?.0 == u64::from(expected)).then_some(())
-    };
-    let mut cursor = tail_field(tail::NESTED_TWO_REFERENCE)?;
-    take_local(&mut cursor, record_index.checked_add(2)?)?;
-    let separator = match bytes.get(cursor..)? {
-        [0, 0, 1, ..] => 2,
-        [1, 0, 0, 1, ..] => 3,
-        _ => return None,
-    };
-    cursor = cursor.checked_add(separator)?;
-    take_local(&mut cursor, record_index.checked_add(1)?)?;
-    if bytes.get(cursor) != Some(&0) {
-        return None;
-    }
-    cursor = cursor.checked_add(1)?;
-    take_local(&mut cursor, scope_record_index)?;
-    if cursor != paired_at {
+    let close = crate::design::decode::operands::tail_marker::exact_selection_close(
+        bytes,
+        tail_field(tail::NESTED_TWO_REFERENCE)?,
+        record_index,
+        scope_record_index,
+        Some(paired_at),
+    )?;
+    if !matches!(close.separator, [0, 0] | [1, 0, 0]) {
         return None;
     }
     let offset = |at: usize| u64::try_from(at).ok();

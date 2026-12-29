@@ -31,6 +31,12 @@ const MIN_OVERLAP_FRACTION_TOLERANCE: f64 = 1.0e-6;
 
 pub(super) const COVERAGE_GAP_TOLERANCE: f64 = 1.0e-4;
 
+#[derive(Clone, Copy)]
+pub(super) enum CircleSeams {
+    Include,
+    Omit,
+}
+
 pub(super) fn ring_holds(
     ring: &ArrangementRing,
     members: &[(SketchEntityUse, [u32; 2])],
@@ -38,70 +44,7 @@ pub(super) fn ring_holds(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, true)
-}
-
-pub(in crate::design) fn leaves_out_pieces(
-    ring: &[(&SketchEntityId, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-) -> bool {
-    let names_every_piece = |curve: &SketchEntityId, count: u32| {
-        (1..=count).all(|ordinal| ring.contains(&(curve, [ordinal, count])))
-    };
-    ring.iter()
-        .filter(|(curve, [_, count])| *count > 1 && !names_every_piece(curve, *count))
-        .any(|(curve, [_, count])| {
-            pieces_in_ring(curve, ring, entities, tolerance)
-                .is_none_or(|pieces| u32::try_from(pieces) == Ok(*count))
-        })
-}
-
-fn pieces_in_ring(
-    curve: &SketchEntityId,
-    ring: &[(&SketchEntityId, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-) -> Option<usize> {
-    let find = |id: &SketchEntityId| entities.iter().find(|entity| entity.id() == id);
-    let entity = find(curve)?;
-    let kind = ArrangementCurveKind::of(entity)?;
-    let mut cuts = Vec::new();
-    let mut met = HashSet::from([curve]);
-    for (other, _) in ring {
-        if met.insert(other)
-            && !kind.meet(
-                &ArrangementCurveKind::of(find(other)?)?,
-                tolerance,
-                &mut cuts,
-            )
-        {
-            return None;
-        }
-    }
-    Some(CurvePieces::of(entity, &cuts, tolerance)?.ranges.len())
-}
-
-pub(super) fn ring_holds_without_circle_seams(
-    ring: &ArrangementRing,
-    members: &[(SketchEntityUse, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    ring_holds_with_seams(ring, members, entities, tolerance, work, ctx, false)
-}
-
-fn ring_holds_with_seams(
-    ring: &ArrangementRing,
-    members: &[(SketchEntityUse, [u32; 2])],
-    entities: &[SketchEntity],
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-    use_circle_seams: bool,
+    seams: CircleSeams,
 ) -> Result<bool, CodecError> {
     let has_coincident = ring
         .fragments
@@ -191,7 +134,7 @@ fn ring_holds_with_seams(
         let Some(mut pieces) = CurvePieces::of(curves[curve_index], &cuts, tolerance) else {
             return Ok(false);
         };
-        if use_circle_seams
+        if matches!(seams, CircleSeams::Include)
             && usize::try_from(*count).ok() != Some(pieces.ranges.len())
             && !circle_seams.is_empty()
         {
@@ -220,7 +163,18 @@ fn ring_holds_with_seams(
                 pieces = with_ends;
             }
         }
-        let Some(piece) = pieces.numbered(*ordinal, *count) else {
+        let runs = |[low, high]: [f64; 2]| {
+            ring.fragments.iter().any(|fragment| {
+                fragment.curve.entity == member.entity
+                    && fragment
+                        .range
+                        .is_some_and(|[from, to]| (low..=high).contains(&f64::midpoint(from, to)))
+            })
+        };
+        let Some(piece) = pieces
+            .numbered(*ordinal, *count)
+            .or_else(|| pieces.numbered_through_ends(*ordinal, *count, runs))
+        else {
             return Ok(false);
         };
         member_pieces.push((
@@ -340,6 +294,47 @@ fn runs_piece(
         tolerance,
         ctx,
     )?)
+}
+
+pub(in crate::design) fn leaves_out_pieces(
+    ring: &[(&SketchEntityId, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+) -> bool {
+    let names_every_piece = |curve: &SketchEntityId, count: u32| {
+        (1..=count).all(|ordinal| ring.contains(&(curve, [ordinal, count])))
+    };
+    ring.iter()
+        .filter(|(curve, [_, count])| *count > 1 && !names_every_piece(curve, *count))
+        .any(|(curve, [_, count])| {
+            pieces_in_ring(curve, ring, entities, tolerance)
+                .is_none_or(|pieces| u32::try_from(pieces) == Ok(*count))
+        })
+}
+
+fn pieces_in_ring(
+    curve: &SketchEntityId,
+    ring: &[(&SketchEntityId, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+) -> Option<usize> {
+    let find = |id: &SketchEntityId| entities.iter().find(|entity| entity.id() == id);
+    let entity = find(curve)?;
+    let kind = ArrangementCurveKind::of(entity)?;
+    let mut cuts = Vec::new();
+    let mut met = HashSet::from([curve]);
+    for (other, _) in ring {
+        if met.insert(other)
+            && !kind.meet(
+                &ArrangementCurveKind::of(find(other)?)?,
+                tolerance,
+                &mut cuts,
+            )
+        {
+            return None;
+        }
+    }
+    Some(CurvePieces::of(entity, &cuts, tolerance)?.ranges.len())
 }
 
 /// Whether the fragments of a face ring and the resolved member pieces cover
@@ -562,6 +557,60 @@ fn whole_circle_touch(
                 .map(FinitePoint2::get)
         }
     }
+}
+
+/// As [`collect_near_cuts`], where a line that touches an open arc within
+/// `tolerance` meets it at the contact alone. The ends of the one on the other
+/// mark the contact. When rounding makes the two cross beside it, the crossings
+/// count as none.
+fn collect_contact_cuts(
+    left: &PlanarSegment,
+    right: &PlanarSegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    let Some(foot) = open_arc_touch(left, right, tolerance) else {
+        collect_near_cuts(left, right, tolerance, cuts);
+        return;
+    };
+    let ends_on = |of: &PlanarSegment, on: &PlanarSegment| {
+        let (start, end) = of.ends();
+        [start, end]
+            .into_iter()
+            .filter(|point| on.distance(*point) <= tolerance)
+            .collect::<Vec<_>>()
+    };
+    let ends = ends_on(right, left);
+    if !ends.is_empty() {
+        cuts.extend(ends);
+    } else if !ends_on(left, right).is_empty() {
+        // The contact is an end of `left` and divides it nowhere.
+    } else if [left, right]
+        .iter()
+        .all(|segment| segment.distance(foot) <= tolerance)
+    {
+        cuts.push(foot);
+    } else {
+        collect_near_cuts(left, right, tolerance, cuts);
+    }
+}
+
+/// The point where the infinite line through a segment touches the circle of
+/// an open arc within `tolerance`.
+fn open_arc_touch(left: &PlanarSegment, right: &PlanarSegment, tolerance: f64) -> Option<Point2> {
+    let ((line @ PlanarSegment::Line { .. }, arc) | (arc, line @ PlanarSegment::Line { .. })) =
+        (left, right)
+    else {
+        return None;
+    };
+    let PlanarSegment::Arc { center, radius, .. } = arc else {
+        return None;
+    };
+    if whole_circle(arc).is_some() {
+        return None;
+    }
+    let (start, end) = line.ends();
+    line_circle_touch(start, end, *center, radius.get(), tolerance).map(|(_, foot)| foot.get())
 }
 
 /// The center and the radius of an arc that is a whole circle.

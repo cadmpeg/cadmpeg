@@ -4,9 +4,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole};
@@ -24,9 +25,10 @@ use crate::history::face_recipe::own_name::{faces_with_full_name, named_faces};
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
+use crate::history::topology_rows;
 use cadmpeg_f3d_native::history_records::states::unique_history_state;
 use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
+    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
 };
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -128,9 +130,7 @@ fn names_own_face(operand: &DesignFaceOperand) -> bool {
 }
 
 fn selects_for(operand: &DesignFaceOperand, group: &DesignConstructionOperandGroup) -> bool {
-    operand.scope_record_index == group.scope_record_index
-        && operand.group_record_index() == Some(group.record_index)
-        && native_stream(&operand.id) == native_stream(&group.id)
+    super::in_group(operand, group)
 }
 
 /// The face in another occurrence that each start or termination group of
@@ -142,6 +142,7 @@ pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
     inputs: &Inputs<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<LimitFaces, CodecError> {
     let mut found = Vec::new();
     if inputs.places.is_empty() {
@@ -171,7 +172,13 @@ pub(crate) fn bind(
             let Some(operand) = sole(members) else {
                 continue;
             };
-            let face = inputs.face(extrusion, (group, places, limit), operand, &ordinals)?;
+            let face = inputs.face(
+                extrusion,
+                (group, places, limit),
+                operand,
+                &ordinals,
+                losses,
+            )?;
             // A start in another component keeps the face of its own one, for a
             // pick whose occurrence the design does not hold.
             let is_end = matches!(limit, FaceLimit::End(_));
@@ -217,6 +224,7 @@ impl Inputs<'_> {
         (group, places, limit): (&DesignConstructionOperandGroup, &LimitPlaces, FaceLimit),
         operand: &DesignFaceOperand,
         ordinals: &ScopeOrder<'_>,
+        losses: &mut Vec<LossNote>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
         if names_own_face(operand) && !places.same_component() {
             return Ok(None);
@@ -229,7 +237,7 @@ impl Inputs<'_> {
                 let history = &self.histories[state.history];
                 let entered = (history, &history.states()[state.previous]);
                 let limit = (group, places, limit);
-                let face = self.face_in(entered, extrusion, limit, (operand, withdrawn))?;
+                let face = self.face_in(entered, extrusion, limit, (operand, withdrawn), losses)?;
                 if face.is_some() {
                     return Ok(face);
                 }
@@ -237,9 +245,13 @@ impl Inputs<'_> {
         }
         let entered = self.entered(extrusion.scope, places, ordinals);
         match entered {
-            Some(entered) => {
-                self.face_in(entered, extrusion, (group, places, limit), (operand, None))
-            }
+            Some(entered) => self.face_in(
+                entered,
+                extrusion,
+                (group, places, limit),
+                (operand, None),
+                losses,
+            ),
             None => Ok(None),
         }
     }
@@ -250,6 +262,7 @@ impl Inputs<'_> {
         extrusion: &Extrusion<'_>,
         (group, places, limit): (&DesignConstructionOperandGroup, &LimitPlaces, FaceLimit),
         (operand, withdrawn): (&DesignFaceOperand, Option<i64>),
+        losses: &mut Vec<LossNote>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
         let Some((brep_source, topology)) =
             historical_brep_source(&history.id).zip(history.topology(state))
@@ -291,7 +304,13 @@ impl Inputs<'_> {
         // do not.
         let fully_named = if named.is_empty() && !places.same_component() {
             let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-            faces_with_full_name(&named_operand, &topology, &work).unwrap_or_default()
+            match faces_with_full_name(&named_operand, &topology, &work) {
+                Ok(faces) => faces,
+                Err(BudgetExhausted) => {
+                    losses.push(crate::history::deleted_named_face::work_exceeded(operand));
+                    BTreeSet::new()
+                }
+            }
         } else {
             BTreeSet::new()
         };
@@ -313,9 +332,13 @@ impl Inputs<'_> {
             .or_else(|| sole(named.iter().chain(&fully_named).copied()))
             .or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                recipes()
-                    .resolve_own_name(&named_operand, &topology, &work)
-                    .ok()?
+                match recipes().resolve_own_name(&named_operand, &topology, &work) {
+                    Ok(face) => face,
+                    Err(BudgetExhausted) => {
+                        losses.push(crate::history::deleted_named_face::work_exceeded(operand));
+                        None
+                    }
+                }
             })
             .or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
@@ -328,9 +351,14 @@ impl Inputs<'_> {
                 } else {
                     &named
                 };
-                let mut closest = recipes()
-                    .closest_named_faces(&named_operand, equal, &work)
-                    .ok()?;
+                let mut closest = match recipes().closest_named_faces(&named_operand, equal, &work)
+                {
+                    Ok(closest) => closest,
+                    Err(BudgetExhausted) => {
+                        losses.push(crate::history::deleted_named_face::work_exceeded(operand));
+                        return None;
+                    }
+                };
                 if closest.is_empty() {
                     closest.extend(if agreeing.is_empty() {
                         &fully_named
@@ -551,7 +579,7 @@ impl Inputs<'_> {
                 .filter_map(|slot| exact_plane(&before, *slot))
                 .collect::<Vec<_>>();
             let across = |plane: &AsmHistoricalPlane| {
-                (plane.normal.dot(sweep).abs() - 1.0).abs() <= self.angular_tolerance
+                super::aligned(plane.normal, sweep, self.angular_tolerance)
             };
             let planes = changed_faces(history, current, previous)?
                 .into_iter()
@@ -579,7 +607,7 @@ impl Inputs<'_> {
     ) -> bool {
         caps.iter().any(|cap| {
             let height = cap.origin.vector_from(origin).dot(normal);
-            (cap.normal.dot(normal).abs() - 1.0).abs() <= self.angular_tolerance
+            super::aligned(cap.normal, normal, self.angular_tolerance)
                 && (height - offset).abs() <= self.linear_tolerance
         })
     }
@@ -603,10 +631,10 @@ impl Inputs<'_> {
         let frame = profile_frame(&extrusion.profile, self.sketches)?;
         let sweep = frame.normal.get().unit()?;
         let travel = extrusion.travel.sign()? * length;
-        let along = outward.dot(sweep);
-        if (along.abs() - 1.0).abs() > self.angular_tolerance {
+        if !super::aligned(outward, sweep, self.angular_tolerance) {
             return None;
         }
+        let along = outward.dot(sweep);
         let has_cap = |height: f64| {
             caps.iter().any(|cap| {
                 (cap.origin.vector_from(origin).dot(sweep) - height).abs() <= self.linear_tolerance
@@ -629,12 +657,8 @@ fn outward_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<(Point3,
         .face_samples
         .iter()
         .find(|sample| sample.face == slot)?;
-    let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
-        return None;
-    };
-    let sense = if sample.reversed { -1.0 } else { 1.0 };
-    let normal = Vector3::from(*plane.frame().axis()).scale(sense);
-    Some((plane.origin().get(), normal))
+    let (origin, normal) = topology_rows::outward_plane(sample)?;
+    Some((origin, *normal.as_raw()))
 }
 
 fn moved((point, normal): (Point3, Vector3), placement: Transform) -> Option<(Point3, Vector3)> {

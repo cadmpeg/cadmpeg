@@ -56,6 +56,13 @@ pub(crate) const MAX_STATE_WORK: usize = 1 << 22;
 // resource-cap: MAX_INFLIGHT_BYTES = N
 pub(crate) const MAX_INFLIGHT_BYTES: u64 = 128 << 20;
 
+/// Per-history transient scratch budget for in-flight incremental wave steps.
+const WAVE_SCRATCH_BUDGET: u64 = 48 << 20;
+
+/// Unpinned Tier-2 archive residency cap retained when a large incremental
+/// history (`active_count > 50_000`) begins wave decoding.
+const HEAVY_WAVE_TIER2_TRIM_BYTES: u64 = 64 << 20;
+
 pub(crate) const STATE_WORK_PER_BYTE: usize = 4;
 
 pub(crate) struct StateReader {
@@ -959,7 +966,8 @@ impl StateReader {
             state_id: i64,
             active_slot_count: usize,
             delta_slots: Vec<i64>,
-            delta_changes: Vec<cadmpeg_asm::brep::incremental::AsmSlotChange>,
+            delta_changes: std::sync::Arc<[cadmpeg_asm::brep::incremental::AsmSlotChange]>,
+            step_pairs: Vec<(i64, Option<i64>)>,
             rev_tree: row_snapshot::SlotRevisionTree,
             ambiguous: Ambiguous,
             save_revs: bool,
@@ -971,6 +979,7 @@ impl StateReader {
             reservations: Vec<cadmpeg_asm::history::MemoryReservation>,
             batch_len: usize,
             eligible: bool,
+            lexed: bool,
         }
         enum CommitOutcome {
             AllCommitted,
@@ -998,10 +1007,33 @@ impl StateReader {
             engine::StateArchive::Lease { lease, .. } => Some(lease.archive().key()),
             engine::StateArchive::Legacy(_) => None,
         };
-        let owned_ledger = cadmpeg_asm::history::MemoryLedger::with_budget(MAX_INFLIGHT_BYTES);
-        let ledger = match factory.archive {
-            engine::StateArchive::Lease { ledger, .. } => ledger,
-            engine::StateArchive::Legacy(_) => &owned_ledger,
+        let pool_ledger = match factory.archive {
+            engine::StateArchive::Lease { ledger, .. } => Some(ledger),
+            engine::StateArchive::Legacy(_) => None,
+        };
+        let active_pool = super::archive_pool::active_pool();
+        if active_count > 50_000 {
+            if let Some((pool, _)) = &active_pool {
+                if pool.evictable_bytes() > HEAVY_WAVE_TIER2_TRIM_BYTES {
+                    pool.trim_unpinned_tier2(HEAVY_WAVE_TIER2_TRIM_BYTES);
+                }
+            }
+        }
+        let wave_budget_cap = WAVE_SCRATCH_BUDGET.min(MAX_INFLIGHT_BYTES);
+        let wave_ledger = cadmpeg_asm::history::MemoryLedger::with_budget(wave_budget_cap);
+        let is_ledger_pressured = || {
+            let pool_pinned_pressured = match (pool_ledger, active_pool.as_ref()) {
+                (Some(pl), Some((pool, _))) => {
+                    let budget = pl.budget_bytes();
+                    budget != u64::MAX
+                        && u128::from(pool.pinned_bytes()) * 100 > u128::from(budget) * 85
+                }
+                _ => false,
+            };
+            let wave_budget = wave_ledger.budget_bytes();
+            let wave_pressured = wave_budget != u64::MAX
+                && u128::from(wave_ledger.live_bytes()) * 4 > u128::from(wave_budget) * 3;
+            pool_pinned_pressured || wave_pressured
         };
 
         let decoder = factory.make(&self.work, 0, wave_width.max(1));
@@ -1022,7 +1054,7 @@ impl StateReader {
             let tree = row_snapshot::SlotRevisionTree::from_slot_versions(
                 versions,
                 archive_key,
-                Some(ledger),
+                pool_ledger,
             );
             revisions.insert(state_id);
             sink.revisions_tree(state_id, tree.clone());
@@ -1059,112 +1091,193 @@ impl StateReader {
         };
 
         let max_wave_len = if active_count > 50_000 {
-            wave_width.clamp(2, 12)
+            wave_width.clamp(4, 6)
         } else {
             wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16))
         };
         let max_dirty_slots_for_wave = usize::try_from(active_count).ok().map(|n| (n / 4).max(64));
         let mut walker_exhausted = false;
         let mut accumulated_delta_slots: Vec<i64> = Vec::new();
+        let mut stashed_item: Option<(PlannedPhysicalState, u64, bool)> = None;
         let mut wave_refusals_stopped = refusals.stopped.is_some();
 
-        let plan_next_wave = |walker: &mut EntityVersionWalker<'_>,
-                              undone: &mut Option<usize>,
-                              ambiguous: &mut Ambiguous,
-                              rev_tree: &mut Option<row_snapshot::SlotRevisionTree>,
-                              revisions: &mut FastSet<i64>,
-                              accumulated_delta_slots: &mut Vec<i64>,
-                              walker_exhausted: &mut bool,
-                              wave_eligible: bool,
-                              refusals_stopped: bool|
+        let lex_planned_wave = |wave: &mut PlannedWave,
+                                archive: engine::StateArchive<'_>,
+                                width: usize| {
+            if wave.lexed {
+                return;
+            }
+            let pairs: Vec<Vec<(i64, Option<i64>)>> = wave
+                .items
+                .iter_mut()
+                .map(|item| std::mem::take(&mut item.step_pairs))
+                .collect();
+            if wave.batch_len > 0 {
+                let mut batch_changes =
+                    engine::build_wave_delta_slot_changes(&pairs[..wave.batch_len], archive, width);
+                for (item, changes) in wave.items[..wave.batch_len]
+                    .iter_mut()
+                    .zip(batch_changes.drain(..))
+                {
+                    item.delta_changes = changes;
+                }
+            }
+            if wave.batch_len < wave.items.len() {
+                let mut tail_changes =
+                    engine::build_wave_delta_slot_changes(&pairs[wave.batch_len..], archive, width);
+                for (item, changes) in wave.items[wave.batch_len..]
+                    .iter_mut()
+                    .zip(tail_changes.drain(..))
+                {
+                    item.delta_changes = changes;
+                }
+            }
+            wave.lexed = true;
+        };
+
+        let plan_next_wave_meta = |walker: &mut EntityVersionWalker<'_>,
+                                   undone: &mut Option<usize>,
+                                   ambiguous: &mut Ambiguous,
+                                   rev_tree: &mut Option<row_snapshot::SlotRevisionTree>,
+                                   revisions: &mut FastSet<i64>,
+                                   accumulated_delta_slots: &mut Vec<i64>,
+                                   stashed_item: &mut Option<(PlannedPhysicalState, u64, bool)>,
+                                   walker_exhausted: &mut bool,
+                                   wave_eligible: bool,
+                                   refusals_stopped: bool,
+                                   allow_unreserved_single: bool|
          -> Option<PlannedWave> {
             let mut planned: Vec<PlannedPhysicalState> = Vec::with_capacity(max_wave_len);
-            let mut step_pairs: Vec<Vec<(i64, Option<i64>)>> = Vec::with_capacity(max_wave_len);
             let mut wave_reservations = Vec::new();
             let mut wave_inflight_bytes = 0_u64;
             let mut wave_batch_len = 0_usize;
-
-            while planned.len() < max_wave_len {
-                let Some(index) = walker.next_step() else {
-                    *walker_exhausted = true;
-                    break;
-                };
-                let versions = walker.versions();
-                if let Some(later) = undone.replace(index) {
-                    ambiguous.undo(&states[later]);
-                    for change in &states[later].changes {
-                        accumulated_delta_slots.push(change.slot());
-                    }
-                    if let Some(tree) = rev_tree.as_mut() {
-                        tree.apply_undo(&states[later], versions, Some(ledger));
-                    }
+            if let (Some(pl), Some((pool, _))) = (pool_ledger, active_pool.as_ref()) {
+                let budget = pl.budget_bytes();
+                if budget != u64::MAX
+                    && u128::from(pl.live_bytes()) * 4 > u128::from(budget) * 3
+                    && pool.evictable_bytes() > 0
+                {
+                    pool.evict_unpinned_to_fit(WAVE_SCRATCH_BUDGET);
                 }
-                let state_id = states[index].state_id;
-                let state_wants: Vec<WantRead<'_>> = head.wants(wanted, state_id).collect();
-                if state_wants.is_empty() {
-                    continue;
+                if active_count > 50_000 && pool.evictable_bytes() > HEAVY_WAVE_TIER2_TRIM_BYTES * 2
+                {
+                    pool.trim_unpinned_tier2(HEAVY_WAVE_TIER2_TRIM_BYTES);
                 }
+            }
+            let effective_max_wave_len = if is_ledger_pressured() {
+                1
+            } else {
+                max_wave_len
+            };
 
-                let mut delta_slots = std::mem::take(accumulated_delta_slots);
-                delta_slots.sort_unstable();
-                delta_slots.dedup();
-                let tree = rev_tree
-                    .get_or_insert_with(|| {
-                        row_snapshot::SlotRevisionTree::from_slot_versions(
-                            versions,
-                            archive_key,
-                            Some(ledger),
-                        )
-                    })
-                    .clone();
-                let tree_overhead = tree.reserved_bytes() / 64;
-                let est_step_bytes = u64_from_index(delta_slots.len())
-                    .checked_mul(4096)
-                    .and_then(|b| b.checked_add(tree_overhead))
-                    .map(|b| b.max(64 << 10));
-                let step_oversized = max_dirty_slots_for_wave
-                    .is_some_and(|limit| delta_slots.len() > limit)
-                    || est_step_bytes.is_none_or(|b| b > MAX_INFLIGHT_BYTES)
-                    || ambiguous.first().is_some();
-
-                let next_inflight = est_step_bytes.and_then(|b| wave_inflight_bytes.checked_add(b));
-                let reserved =
-                    if !step_oversized && next_inflight.is_some_and(|n| n <= MAX_INFLIGHT_BYTES) {
-                        est_step_bytes.and_then(|b| ledger.try_reserve(b))
-                    } else {
-                        None
+            while planned.len() < effective_max_wave_len {
+                let (item, est_bytes, step_oversized) = if let Some(stashed) = stashed_item.take() {
+                    stashed
+                } else {
+                    let Some(index) = walker.next_step() else {
+                        *walker_exhausted = true;
+                        break;
                     };
+                    let versions = walker.versions();
+                    if let Some(later) = undone.replace(index) {
+                        ambiguous.undo(&states[later]);
+                        for change in &states[later].changes {
+                            accumulated_delta_slots.push(change.slot());
+                        }
+                        if let Some(tree) = rev_tree.as_mut() {
+                            tree.apply_undo(&states[later], versions, pool_ledger);
+                        }
+                    }
+                    let state_id = states[index].state_id;
+                    let state_wants: Vec<WantRead<'_>> = head.wants(wanted, state_id).collect();
+                    if state_wants.is_empty() {
+                        continue;
+                    }
 
-                let save_revs = !refusals_stopped
-                    && wanted_states.contains(&state_id)
-                    && revisions.insert(state_id);
-                let pairs: Vec<(i64, Option<i64>)> = delta_slots
-                    .iter()
-                    .map(|&slot| (slot, versions.get(slot)))
-                    .collect();
-                step_pairs.push(pairs);
-                let item = PlannedPhysicalState {
-                    state_id,
-                    active_slot_count: versions.len(),
-                    delta_slots,
-                    delta_changes: Vec::new(),
-                    rev_tree: tree,
-                    ambiguous: ambiguous.clone(),
-                    save_revs,
-                    wants: state_wants.iter().map(|r| r.want.clone()).collect(),
-                    roles: state_wants.iter().map(|r| r.role).collect(),
+                    let mut delta_slots = std::mem::take(accumulated_delta_slots);
+                    delta_slots.sort_unstable();
+                    delta_slots.dedup();
+                    let tree = rev_tree
+                        .get_or_insert_with(|| {
+                            row_snapshot::SlotRevisionTree::from_slot_versions(
+                                versions,
+                                archive_key,
+                                pool_ledger,
+                            )
+                        })
+                        .clone();
+                    let tree_top_overhead = tree.reserved_bytes() / 1024;
+                    let est_step_bytes = u64_from_index(delta_slots.len())
+                        .checked_mul(512)
+                        .and_then(|b| b.checked_add(64 << 10))
+                        .and_then(|b| b.checked_add(tree_top_overhead));
+                    let step_oversized = max_dirty_slots_for_wave
+                        .is_some_and(|limit| delta_slots.len() > limit)
+                        || est_step_bytes.is_none_or(|b| b > wave_budget_cap)
+                        || ambiguous.first().is_some();
+
+                    let save_revs = !refusals_stopped
+                        && wanted_states.contains(&state_id)
+                        && revisions.insert(state_id);
+                    let pairs: Vec<(i64, Option<i64>)> = delta_slots
+                        .iter()
+                        .map(|&slot| (slot, versions.get(slot)))
+                        .collect();
+                    let item = PlannedPhysicalState {
+                        state_id,
+                        active_slot_count: versions.len(),
+                        delta_slots,
+                        delta_changes: std::sync::Arc::from([]),
+                        step_pairs: pairs,
+                        rev_tree: tree,
+                        ambiguous: ambiguous.clone(),
+                        save_revs,
+                        wants: state_wants.iter().map(|r| r.want.clone()).collect(),
+                        roles: state_wants.iter().map(|r| r.role).collect(),
+                    };
+                    (
+                        item,
+                        est_step_bytes.unwrap_or(wave_budget_cap + 1),
+                        step_oversized,
+                    )
                 };
-                if step_oversized || reserved.is_none() {
+
+                if step_oversized {
+                    if !planned.is_empty() {
+                        *stashed_item = Some((item, est_bytes, true));
+                        break;
+                    }
                     planned.push(item);
                     break;
                 }
+
+                let next_inflight = wave_inflight_bytes.checked_add(est_bytes);
+                let reserved = if next_inflight.is_some_and(|n| n <= wave_budget_cap) {
+                    wave_ledger.try_reserve(est_bytes)
+                } else {
+                    None
+                };
+
+                if reserved.is_none() {
+                    if planned.is_empty() && allow_unreserved_single {
+                        planned.push(item);
+                        break;
+                    }
+                    // Defer to the next wave instead of appending an un-batched tail item.
+                    *stashed_item = Some((item, est_bytes, false));
+                    if planned.is_empty() {
+                        return None;
+                    }
+                    break;
+                }
+
                 if let (Some(guard), Some(next_bytes)) = (reserved, next_inflight) {
                     wave_inflight_bytes = next_bytes;
                     wave_reservations.push(guard);
                 }
                 planned.push(item);
                 wave_batch_len = planned.len();
-                if planned.len() >= max_wave_len {
+                if planned.len() >= effective_max_wave_len {
                     break;
                 }
             }
@@ -1173,40 +1286,12 @@ impl StateReader {
                 return None;
             }
 
-            // Batch-lex all unique `(slot, rev)` pairs across the clean wave prefix
-            // in one slab pass (`materialize_slot_changes`).
-            if wave_batch_len > 0 {
-                let mut batch_changes = engine::build_wave_delta_slot_changes(
-                    &step_pairs[..wave_batch_len],
-                    factory.archive,
-                    wave_width,
-                );
-                for (item, changes) in planned[..wave_batch_len]
-                    .iter_mut()
-                    .zip(batch_changes.drain(..))
-                {
-                    item.delta_changes = changes;
-                }
-            }
-            if wave_batch_len < planned.len() {
-                let mut tail_changes = engine::build_wave_delta_slot_changes(
-                    &step_pairs[wave_batch_len..],
-                    factory.archive,
-                    wave_width,
-                );
-                for (item, changes) in planned[wave_batch_len..]
-                    .iter_mut()
-                    .zip(tail_changes.drain(..))
-                {
-                    item.delta_changes = changes;
-                }
-            }
-
             Some(PlannedWave {
                 items: planned,
                 reservations: wave_reservations,
                 batch_len: wave_batch_len,
                 eligible: wave_eligible,
+                lexed: false,
             })
         };
 
@@ -1220,20 +1305,22 @@ impl StateReader {
                 eng.is_initialized() && eng.has_no_unapplied()
             } && !wave_refusals_stopped;
 
-            let wave = if let Some(mut stashed) = stashed_wave.take() {
+            let mut wave = if let Some(mut stashed) = stashed_wave.take() {
                 stashed.eligible = wave_eligible;
                 stashed
-            } else if !walker_exhausted {
-                let Some(next) = plan_next_wave(
+            } else if !walker_exhausted || stashed_item.is_some() {
+                let Some(next) = plan_next_wave_meta(
                     &mut walker,
                     &mut undone,
                     &mut ambiguous,
                     &mut rev_tree,
                     &mut revisions,
                     &mut accumulated_delta_slots,
+                    &mut stashed_item,
                     &mut walker_exhausted,
                     wave_eligible,
                     wave_refusals_stopped,
+                    true,
                 ) else {
                     break;
                 };
@@ -1242,11 +1329,16 @@ impl StateReader {
                 break;
             };
 
+            if !wave.lexed {
+                lex_planned_wave(&mut wave, factory.archive, wave_width);
+            }
+
             let PlannedWave {
                 items: planned,
                 reservations: wave_reservations,
                 batch_len: wave_batch_len,
                 eligible: wave_eligible,
+                lexed: _,
             } = wave;
 
             // Execute subphase-barriered ASM wave over the clean prefix `planned[..wave_batch_len]`
@@ -1262,16 +1354,17 @@ impl StateReader {
                     None
                 }
             } else if wave_eligible && wave_batch_len >= 2 && wave_width > 1 {
-                let wave_changes: Vec<Vec<cadmpeg_asm::brep::incremental::AsmSlotChange>> = planned
-                    [..wave_batch_len]
+                let wave_changes: Vec<
+                    std::sync::Arc<[cadmpeg_asm::brep::incremental::AsmSlotChange]>,
+                > = planned[..wave_batch_len]
                     .iter()
-                    .map(|p| p.delta_changes.clone())
+                    .map(|p| std::sync::Arc::clone(&p.delta_changes))
                     .collect();
                 let source = decoder.unit_source();
                 decoder
                     .engine
                     .borrow_mut()
-                    .execute_asm_wave(ctx, wave_changes, &source, wave_width)
+                    .execute_asm_wave(ctx, &wave_changes, &source, wave_width)
                     .ok()
             } else {
                 None
@@ -1279,46 +1372,51 @@ impl StateReader {
 
             // 2-Stage Producer-Consumer Wave Pipelining: while the calling thread
             // commits Wave `W` (`accept_wave_step_output_consumer`, `retain_and_admit`,
-            // `Stepper::state_snapshot`, `CarryStop`), one WorkerPool helper executes
-            // Wave `W+1` (`execute_asm_wave_detached`) on the detached `AsmIncrementalEngine`.
+            // `Stepper::state_snapshot`, `CarryStop`), one WorkerPool helper lexes and
+            // executes Wave `W+1` (`build_wave_delta_slot_changes` + `execute_asm_wave_detached`)
+            // on the detached `AsmIncrementalEngine`.
             let can_pipeline = wave_output.is_some()
                 && wave_batch_len == planned.len()
-                && !walker_exhausted
+                && (!walker_exhausted || stashed_item.is_some())
                 && !sink.done()
                 && !wave_refusals_stopped
-                && wave_width > 1;
-            let next_wave = if can_pipeline {
-                plan_next_wave(
+                && wave_width > 1
+                && !is_ledger_pressured();
+            let mut next_wave = if can_pipeline {
+                plan_next_wave_meta(
                     &mut walker,
                     &mut undone,
                     &mut ambiguous,
                     &mut rev_tree,
                     &mut revisions,
                     &mut accumulated_delta_slots,
+                    &mut stashed_item,
                     &mut walker_exhausted,
                     true,
+                    false,
                     false,
                 )
             } else {
                 None
             };
 
-            if let (Some(wave_out), Some(nw)) = (&wave_output, next_wave.as_ref()) {
+            if let (Some(wave_out), Some(nw)) = (&wave_output, next_wave.as_mut()) {
                 if nw.batch_len >= 2 {
                     let detached_asm = decoder.engine.borrow_mut().take_asm();
                     if let Some(asm) = detached_asm {
-                        let next_changes: Vec<Vec<cadmpeg_asm::brep::incremental::AsmSlotChange>> =
-                            nw.items[..nw.batch_len]
-                                .iter()
-                                .map(|p| p.delta_changes.clone())
-                                .collect();
+                        let next_pairs: Vec<Vec<(i64, Option<i64>)>> = nw.items[..nw.batch_len]
+                            .iter_mut()
+                            .map(|p| std::mem::take(&mut p.step_pairs))
+                            .collect();
+                        let producer_archive = factory.archive;
                         let producer_bytes = factory.blob.bytes;
                         let producer_header = factory.header;
                         let producer_subtypes = factory.subtypes;
                         let producer_stream = factory.blob.stream;
                         let ctx_cp = ctx.checkpoint();
                         let producer_workers = (wave_width - 1).max(1);
-                        let next_changes_slot = std::sync::Mutex::new(Some(next_changes));
+                        let next_pairs_slot = std::sync::Mutex::new(Some(next_pairs));
+                        let next_lexed_slot = std::sync::Mutex::new(None);
                         let asm_slot = std::sync::Mutex::new(Some(asm));
                         let next_out_slot = std::sync::Mutex::new(None);
                         let producer = || {
@@ -1329,7 +1427,7 @@ impl StateReader {
                             else {
                                 return;
                             };
-                            let Some(next_changes) = next_changes_slot
+                            let Some(next_pairs) = next_pairs_slot
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .take()
@@ -1339,6 +1437,11 @@ impl StateReader {
                                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(asm);
                                 return;
                             };
+                            let next_changes = engine::build_wave_delta_slot_changes(
+                                &next_pairs,
+                                producer_archive,
+                                producer_workers,
+                            );
                             let producer_carriers =
                                 cadmpeg_asm::brep::carriers::StreamCarriers::new(producer_subtypes);
                             let producer_source = engine::UnitSource {
@@ -1350,10 +1453,14 @@ impl StateReader {
                             let res = engine::F3dIncrementalDecoder::execute_asm_wave_detached(
                                 &mut asm,
                                 &ctx_cp,
-                                next_changes,
+                                &next_changes,
                                 &producer_source,
                                 producer_workers,
                             );
+                            *next_lexed_slot
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                Some(next_changes);
                             *next_out_slot
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(res);
@@ -1554,6 +1661,26 @@ impl StateReader {
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                         {
                             decoder.engine.borrow_mut().restore_asm(asm);
+                        }
+                        if let Some(mut lexed) = next_lexed_slot
+                            .into_inner()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        {
+                            for (item, changes) in
+                                nw.items[..nw.batch_len].iter_mut().zip(lexed.drain(..))
+                            {
+                                item.delta_changes = changes;
+                            }
+                            nw.lexed = nw.batch_len == nw.items.len();
+                        } else if let Some(mut pairs) = next_pairs_slot
+                            .into_inner()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        {
+                            for (item, p) in
+                                nw.items[..nw.batch_len].iter_mut().zip(pairs.drain(..))
+                            {
+                                item.step_pairs = p;
+                            }
                         }
                         let next_res = next_out_slot
                             .into_inner()

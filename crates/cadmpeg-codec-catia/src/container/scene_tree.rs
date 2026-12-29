@@ -56,6 +56,7 @@ pub(crate) enum Symbol {
 pub(crate) struct SceneTree {
     nodes: Vec<SceneNode>,
     representations: Vec<Representation>,
+    pub(crate) truncated: bool,
 }
 
 impl SceneTree {
@@ -64,7 +65,12 @@ impl SceneTree {
             return None;
         }
         let mut tree = Self::default();
-        tree.node(mds, 6, 0, None)?;
+        if tree.node(mds, 6, 0, None).is_none() {
+            if tree.nodes.is_empty() {
+                return None;
+            }
+            tree.truncated = true;
+        }
         Some(tree)
     }
 
@@ -75,14 +81,13 @@ impl SceneTree {
     }
 
     pub(crate) fn chain_at(&self, offset: usize) -> Option<Vec<SceneNode>> {
-        let mut holding = self
+        let index = self
             .representations
-            .iter()
-            .filter(|representation| representation.span.contains(&offset));
-        let representation = holding.next()?;
-        holding
-            .next()
-            .is_none()
+            .partition_point(|representation| representation.span.end <= offset);
+        let representation = self.representations.get(index)?;
+        representation
+            .span
+            .contains(&offset)
             .then(|| self.chain(representation.node))
     }
 
@@ -467,5 +472,17 @@ mod tests {
                 end: Vector3::new(7.0, 0.0, 0.0),
             }
         );
+    }
+
+    #[test]
+    fn a_scene_tree_with_an_unknown_child_keeps_earlier_nodes() {
+        let mut body = build_bagrep_header(1, 0x00, 1, 2);
+        body.extend([0x00, 0x95, 0x04, 0, 0, 0, 0]);
+        body.extend([0x00, 0x61]);
+        let mds = mds_from_body(body);
+        let tree = SceneTree::read(&mds).expect("earlier node stays");
+        assert!(tree.truncated);
+        assert_eq!(tree.nodes.len(), 1);
+        assert_eq!(tree.representations.len(), 1);
     }
 }

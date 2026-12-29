@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::carchive::reader::{WalkedOffset, WalkedRow};
 use crate::test_support::records::feature_lane;
 use cadmpeg_test_support::bytes::push_fields;
+use cadmpeg_test_support::ids::mint;
 
 const LINE_TAG: u16 = 0x9cc8;
 const ARC_TAG: u16 = 0x9cc6;
@@ -485,4 +487,62 @@ fn handle_cells_stop_at_max_operands() {
     let (cells, after) = handle_cells(&lane.payload, 0);
     assert_eq!(cells.len(), MAX_OPERANDS);
     assert_eq!(after, MAX_OPERANDS * 12);
+}
+
+/// `docs/formats/sldprt.md`, "Sketch objects": a sketch can hold several offset dimensions, and an
+/// offset takes the value of the one that the sketch applies.
+#[test]
+fn an_offset_is_sized_by_the_dimension_that_the_sketch_applies() {
+    let words = [16_u16, 0, 2, 0, 0, 0, 0];
+    let mut payload = words.map(u16::to_le_bytes).concat();
+    let cells = payload.len();
+    payload.extend_from_slice(&[0; 32]);
+    let operand = |slot| ("sgLineHandle".to_owned(), Some(slot));
+    let row = WalkedRow {
+        at: 0,
+        cells,
+        place: Some((2, 7)),
+        applied: true,
+        index: 0,
+        operands: vec![operand(0), operand(1)],
+    };
+    let offset = |name: &str, applied| WalkedOffset {
+        name: name.to_owned(),
+        sketch: false,
+        applied,
+        operand: Some(7),
+    };
+    let sized = |offsets: &[WalkedOffset]| {
+        let row = RelationRow::walked(&payload, &row, offsets);
+        row.expect("a relation").size
+    };
+    let (other, own) = (offset("D1", false), offset("D2", true));
+    assert_eq!(sized(&[other.clone(), own]), Some("D2".to_owned()));
+    assert_eq!(sized(&[other]), None);
+}
+
+#[test]
+fn a_point_can_halve_an_arc() {
+    let operand = |kind, name: &str| {
+        let entity = mint::<SketchEntityId>(&format!("synthetic:test:id#{name}"));
+        Resolved {
+            kind: Some(kind),
+            tag: HandleTag::Declared(String::new()),
+            slot: 0,
+            record: None,
+            marker: None,
+            locus: Some(SketchLocus::Entity(entity.clone())),
+            entity: Some(entity),
+        }
+    };
+    let midpoint = Some(SketchConstraintDefinitionInput::Midpoint {
+        point: SketchLocus::Entity(mint("synthetic:test:id#point")),
+        entity: mint("synthetic:test:id#curve"),
+    });
+    for kind in [ArrayKind::Line, ArrayKind::Arc] {
+        let operands = [operand(ArrayKind::Point, "point"), operand(kind, "curve")];
+        assert_eq!(typed_definition(12, &operands), midpoint);
+        let [point, curve] = operands;
+        assert_eq!(typed_definition(12, &[curve, point]), midpoint);
+    }
 }

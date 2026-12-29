@@ -5,8 +5,8 @@ use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{
     Block, BodyOperand, ChamferRecord, ChamferSize, Counterbore, Cylinder, DatumKind, Definition,
     DraftRecord, EdgeBlend, Extrude, FaceOperand, Hole, HoleChamfer, HoleExtent, HoleHead,
-    HolePosition, MirrorFeatureRecord, PrimitiveMode, Revolve, ShellRecord, Sphere, Sweep,
-    SymbolicThread, ThickenSide, WaveSource,
+    HolePosition, MirrorFeatureRecord, PatternRecord, PrimitiveMode, Revolve, ShellRecord, Sphere,
+    Sweep, SymbolicThread, ThickenSide, WaveSource,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -567,20 +567,12 @@ pub(super) fn block_placement(
     let solid_bodies = &index.solid_bodies;
     let body = match outputs {
         [body] => body,
-        [] => {
-            let mut unique = None;
-            for candidate in index.bodies {
-                if solid_bodies
-                    .connected_solid_body_faces(&candidate.id)
-                    .is_some()
-                    && unique.replace(&candidate.id).is_some()
-                {
-                    return None;
-                }
-            }
-
-            unique?
-        }
+        [] => crate::om::unique_candidate(index.bodies.iter().filter_map(|candidate| {
+            solid_bodies
+                .connected_solid_body_faces(&candidate.id)
+                .is_some()
+                .then_some(&candidate.id)
+        }))?,
         _ => return None,
     };
     let faces = solid_bodies.connected_solid_body_faces(body)?;
@@ -649,17 +641,13 @@ pub(super) fn block_placement(
         [2, 0, 1],
         [2, 1, 0],
     ];
-    let mut matched = None;
-    for permutation in permutations {
-        if (0..3).all(|axis| {
-            let band = extents[permutation[axis]];
-            ((band.maximum - band.minimum) - dimensions[axis]).abs() <= linear_tolerance
-        }) && matched.replace(permutation).is_some()
-        {
-            return None;
-        }
-    }
-    let permutation = matched?;
+    let permutation =
+        crate::om::unique_candidate(permutations.into_iter().filter(|permutation| {
+            (0..3).all(|axis| {
+                let band = extents[permutation[axis]];
+                ((band.maximum - band.minimum) - dimensions[axis]).abs() <= linear_tolerance
+            })
+        }))?;
     let mut ordered = permutation.map(|index| extents[index]);
     if ordered[0]
         .normal
@@ -702,26 +690,16 @@ pub(super) fn sphere_body_projection(
     let solid_bodies = &index.solid_bodies;
     let body = match outputs {
         [body] => body,
-        [] => {
-            let mut unique = None;
-            for candidate in index.bodies {
-                let Some(faces) = solid_bodies.connected_solid_body_faces(&candidate.id) else {
-                    continue;
-                };
-                let [face] = &faces[..] else {
-                    continue;
-                };
-
-                if !index.sphere_surfaces.contains(&face.surface) {
-                    continue;
-                }
-                if unique.replace(&candidate.id).is_some() {
-                    return None;
-                }
-            }
-
-            unique?
-        }
+        [] => crate::om::unique_candidate(index.bodies.iter().filter_map(|candidate| {
+            let faces = solid_bodies.connected_solid_body_faces(&candidate.id)?;
+            let [face] = &faces[..] else {
+                return None;
+            };
+            index
+                .sphere_surfaces
+                .contains(&face.surface)
+                .then_some(&candidate.id)
+        }))?,
         _ => return None,
     };
     let faces = solid_bodies.connected_solid_body_faces(body)?;
@@ -850,6 +828,7 @@ pub(super) struct LabelSources<'a> {
     pub(super) mirror: MirrorFeatureRecord,
     pub(super) cylinder: Cylinder,
     pub(super) pattern: Option<crate::om::feature_constructions::ResolvedPattern>,
+    pub(super) pattern_record: Option<PatternRecord>,
     pub(super) thicken: Option<crate::om::feature_constructions::ResolvedThicken>,
 }
 
@@ -941,10 +920,12 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "Pattern Feature" => Definition::Pattern {
             geometry: false,
             resolved: sources.pattern,
+            repeats: sources.pattern_record,
         },
         "Pattern Geometry" => Definition::Pattern {
             geometry: true,
             resolved: sources.pattern,
+            repeats: None,
         },
         "Geometry Instance"
         | "Multi Instance Output"
@@ -952,6 +933,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         | "Instance Feature" => Definition::Pattern {
             geometry: false,
             resolved: None,
+            repeats: None,
         },
         "CPROJ_CMB" => Definition::CombinedProjection {
             parameters: sources.native_parameters,
@@ -1222,7 +1204,9 @@ pub(super) fn selected_hole_operations(
 
 #[derive(Default)]
 pub(super) struct HolePackageProjection {
-    pub(super) internal_operations: BTreeSet<String>,
+    /// Maps each absorbed internal `SIMPLE HOLE` operation label to its owning
+    /// `HOLE PACKAGE` operation label.
+    pub(super) internal_operations: BTreeMap<String, String>,
     pub(super) outputs: BTreeMap<String, Vec<BodyId>>,
     pub(super) diameters: BTreeMap<String, Length>,
     pub(super) chamfers: BTreeMap<String, ChamferSize>,
@@ -1309,12 +1293,11 @@ pub(super) fn hole_package_projection(
             .members
             .iter()
             .map(|member| &member.operation_label)
-            .any(|operation| projection.internal_operations.contains(operation))
+            .any(|operation| projection.internal_operations.contains_key(operation))
         {
             continue;
         }
         let mut requests_chamfer = true;
-        let mut requests_no_treatment = true;
         let mut complete_templates = true;
         for member in group.members.iter() {
             let Some(Some(template)) = templates_by_operation
@@ -1334,10 +1317,6 @@ pub(super) fn hole_package_projection(
                 == crate::native::features::holes::SimpleHoleEndTreatment::Chamfer
                 && template.end_treatment
                     == crate::native::features::holes::SimpleHoleEndTreatment::Chamfer;
-            requests_no_treatment &= template.start_treatment
-                == crate::native::features::holes::SimpleHoleEndTreatment::None
-                && template.end_treatment
-                    == crate::native::features::holes::SimpleHoleEndTreatment::None;
         }
         if !complete_templates {
             continue;
@@ -1372,51 +1351,39 @@ pub(super) fn hole_package_projection(
         {
             continue;
         }
-        if !requests_chamfer && !requests_no_treatment {
+        if !requests_chamfer {
             continue;
         }
-        let chamfer = if requests_chamfer {
-            let Some(chamfer) = group
-                .members
-                .first()
-                .map(|member| &member.operation_label)
-                .and_then(|operation| chamfers.get(operation))
-                .copied()
-            else {
-                continue;
-            };
-            if group
-                .members
-                .iter()
-                .map(|member| &member.operation_label)
-                .any(|operation| chamfers.get(operation).copied() != Some(chamfer))
-            {
-                continue;
-            }
-            Some(chamfer)
-        } else {
-            None
+        let Some(chamfer) = group
+            .members
+            .first()
+            .map(|member| &member.operation_label)
+            .and_then(|operation| chamfers.get(operation))
+            .copied()
+        else {
+            continue;
         };
+        if group
+            .members
+            .iter()
+            .map(|member| &member.operation_label)
+            .any(|operation| chamfers.get(operation).copied() != Some(chamfer))
+        {
+            continue;
+        }
         for member in group.members.iter() {
-            if projection
-                .internal_operations
-                .contains(&member.operation_label)
-            {
-                continue;
-            }
             projection
                 .internal_operations
-                .insert(member.operation_label.clone());
+                .entry(member.operation_label.clone())
+                .or_insert_with(|| use_.operation_label.clone());
         }
         insert_hole_output_body(&mut projection.outputs, &use_.operation_label, body);
         projection
             .diameters
             .insert(use_.operation_label.clone(), diameter);
-        if let Some(chamfer) = chamfer {
-            projection
-                .chamfers
-                .insert(use_.operation_label.clone(), chamfer);
-        }
+        projection
+            .chamfers
+            .insert(use_.operation_label.clone(), chamfer);
         let placements = axis_placements
             .entry(body)
             .or_insert_with(|| hole_axis_placements_for_body(geometry, body));
@@ -2003,25 +1970,20 @@ pub(super) fn counterbore_cylinders(
             {
                 continue;
             }
-            let mut common = None;
-            let mut multiple_common = false;
-            for (small_ordinal, small_station) in small.stations.iter().enumerate() {
-                for (large_ordinal, large_station) in large.stations.iter().enumerate() {
-                    if (small_station - large_station).abs() <= linear_tolerance
-                        && common
-                            .replace((small_ordinal, large_ordinal, *small_station))
-                            .is_some()
-                    {
-                        multiple_common = true;
-                    }
-                }
-            }
-            let Some((small_shared, large_shared, shared_station)) = common else {
+            let Some((small_shared, large_shared, shared_station)) =
+                crate::om::unique_candidate(small.stations.iter().enumerate().flat_map(
+                    |(small_ordinal, small_station)| {
+                        large.stations.iter().enumerate().filter_map(
+                            move |(large_ordinal, large_station)| {
+                                ((small_station - large_station).abs() <= linear_tolerance)
+                                    .then_some((small_ordinal, large_ordinal, *small_station))
+                            },
+                        )
+                    },
+                ))
+            else {
                 continue;
             };
-            if multiple_common {
-                continue;
-            }
             let small_other = small.stations[1 - small_shared];
             let large_other = large.stations[1 - large_shared];
             let depth = (large_other - shared_station).abs();
@@ -2211,15 +2173,12 @@ pub(super) fn hole_operations_by_body(
     }
 
     let solid_bodies = geometry.solid_bodies();
-    let mut selected = None;
-    for body in &ir.geometry.bodies {
-        if solid_bodies.connected_solid_body_faces(&body.id).is_some()
-            && selected.replace(body).is_some()
-        {
-            return None;
-        }
-    }
-    let body = selected?;
+    let body = crate::om::unique_candidate(
+        ir.geometry
+            .bodies
+            .iter()
+            .filter(|body| solid_bodies.connected_solid_body_faces(&body.id).is_some()),
+    )?;
 
     Some(BTreeMap::from([(body.id.clone(), operations.to_vec())]))
 }
@@ -2295,35 +2254,21 @@ pub(super) fn simple_hole_chamfers(
                 return Ok(BTreeMap::new());
             }
 
-            let mut matching_bore = None;
-            let mut multiple_bores = false;
-            for (ordinal, bore) in bores.iter().enumerate() {
-                let bore_origin = bore.line_origin;
-                let bore_axis = bore.axis;
-                if UnitVector3::normalized(*axis)
-                    .zip(UnitVector3::normalized(bore_axis))
-                    .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
-                    .is_none()
-                {
-                    continue;
-                }
-                let delta = Vector3::new(
-                    origin.x - bore_origin.x,
-                    origin.y - bore_origin.y,
-                    origin.z - bore_origin.z,
-                );
-                if delta.cross(bore_axis).norm() <= linear_tolerance
-                    && matching_bore.replace(ordinal).is_some()
-                {
-                    multiple_bores = true;
-                }
-            }
-            let Some(bore_ordinal) = matching_bore else {
+            let Some(bore_ordinal) = crate::om::unique_candidate(
+                bores.iter().enumerate().filter_map(|(ordinal, bore)| {
+                    UnitVector3::normalized(*axis)
+                        .zip(UnitVector3::normalized(bore.axis))
+                        .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))?;
+                    let delta = Vector3::new(
+                        origin.x - bore.line_origin.x,
+                        origin.y - bore.line_origin.y,
+                        origin.z - bore.line_origin.z,
+                    );
+                    (delta.cross(bore.axis).norm() <= linear_tolerance).then_some(ordinal)
+                }),
+            ) else {
                 return Ok(BTreeMap::new());
             };
-            if multiple_bores {
-                return Ok(BTreeMap::new());
-            }
             cone_counts[bore_ordinal] += 1;
 
             let mut radii = [None, None];
@@ -2408,13 +2353,11 @@ pub(super) fn unique_simple_hole_template(
     crate::native::features::holes::SimpleHoleEndTreatment,
     crate::native::features::holes::SimpleHoleEndTreatment,
 )> {
-    let mut candidates = payload_strings
-        .iter()
-        .copied()
-        .filter(|value| value.starts_with("Hole_"));
-    let candidate = candidates.next()?;
-    if candidates.next().is_some() {
-        return None;
-    }
+    let candidate = crate::om::unique_candidate(
+        payload_strings
+            .iter()
+            .copied()
+            .filter(|value| value.starts_with("Hole_")),
+    )?;
     crate::native::features::holes::parse_simple_hole_template(candidate)
 }

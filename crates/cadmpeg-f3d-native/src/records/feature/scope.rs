@@ -1283,8 +1283,8 @@ pub struct DesignParameterScope {
     /// What the scope reads of the history states before its feature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub input_states: Vec<super::input_state::DesignInputState>,
-    /// What the input records of a datum, or the point limits of an Extrude,
-    /// select.
+    /// What the input records of a datum, the point limits of an Extrude, or the
+    /// targets of a Decal select.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     /// The bodies that the feature makes or changes.
@@ -1332,6 +1332,10 @@ pub struct DesignParameterScope {
     /// on a scope that sweeps a profile and is no Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub operand_places: Vec<DesignProfilePlaces>,
+    /// The tools of a `Combine` whose selections store the entities of their
+    /// bodies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub combine_tool_entities: Vec<super::combine::DesignCombineToolEntity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     /// Family-specific construction records.
@@ -1500,6 +1504,8 @@ struct DesignParameterScopeSerde {
     group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     operand_places: Vec<DesignProfilePlaces>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    combine_tool_entities: Vec<super::combine::DesignCombineToolEntity>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -3261,6 +3267,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let profile_regions = std::mem::take(&mut wire.profile_regions);
         let group_profiles = std::mem::take(&mut wire.group_profiles);
         let operand_places = std::mem::take(&mut wire.operand_places);
+        let combine_tool_entities = std::mem::take(&mut wire.combine_tool_entities);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -3507,6 +3514,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.profile_regions = profile_regions;
         admitted.group_profiles = group_profiles;
         admitted.operand_places = operand_places;
+        admitted.combine_tool_entities = combine_tool_entities;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -3952,6 +3960,7 @@ impl DesignParameterScope {
             profile_regions: Vec::new(),
             group_profiles: Vec::new(),
             operand_places: Vec::new(),
+            combine_tool_entities: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,
@@ -4566,6 +4575,23 @@ impl DesignParameterScope {
             DesignScopePayload::ComponentInsert(value) => value.construction.as_ref(),
             _ => None,
         }
+    }
+
+    /// The occurrence key that the carrier of a `Component Insert` stores.
+    pub fn component_insert_occurrence_key(&self) -> Option<&str> {
+        self.component_insert_construction()
+            .map_or_else(
+                || self.component_insert_placement()?.occurrence_key.as_ref(),
+                |construction| construction.occurrence_key.as_ref(),
+            )
+            .map(|key| key.value.as_str())
+    }
+
+    /// Whether the occurrence key of a `Component Insert` yields to an equal key
+    /// of another record.
+    pub fn component_insert_key_yields(&self) -> bool {
+        self.component_insert_construction()
+            .is_none_or(|construction| construction.key_yields)
     }
 
     pub fn component_insert_placement(&self) -> Option<&DesignComponentInsertPlacement> {

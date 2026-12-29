@@ -6,8 +6,7 @@
 
 use super::instance::{read_status_instance, StatusInstance};
 use super::{
-    base, own_definition, positive, read_definition, BaseVersion, SchemaBase, SchemaPlan,
-    UnestablishedBase,
+    base, positive, read_definition, BaseVersion, SchemaBase, SchemaPlan, UnestablishedBase,
 };
 use crate::records::deltas::partition_prefix::PartitionPrefixState;
 use crate::records::deltas::pmark_state::PmarkState;
@@ -180,6 +179,7 @@ struct Header {
     state: TransmitState,
     embedded: bool,
     maximum: u16,
+    body_offset: usize,
 }
 
 enum HeaderRead {
@@ -193,69 +193,63 @@ enum HeaderRead {
     Stopped(StopReason),
 }
 
-fn header_fields<'a>(view: &mut View<'a>) -> Option<(&'a str, &'a str, bool)> {
-    let length = usize::try_from(view.u32_be()?).ok()?;
-    let description = std::str::from_utf8(view.take(length)?).ok()?;
-    let length = usize::try_from(view.u32_be()?).ok()?;
-    let schema = std::str::from_utf8(view.take(length)?).ok()?;
-    let token = crate::find_schema_token(schema.as_bytes())?;
-    (token.value() == schema).then_some(())?;
-    let embedded = match schema.split('_').count() {
-        3 => false,
-        4 => true,
-        _ => return None,
-    };
-    Some((description, schema, embedded))
+fn truncated_unestablished_base(source: &[u8]) -> Option<HeaderRead> {
+    let (description, token, schema_end, embedded) = crate::stream::read_transmit_schema(source)?;
+    std::str::from_utf8(description).ok()?;
+    let schema_base = SchemaBase::parse(token.value())?;
+    if schema_base == SchemaBase::Known(BaseVersion::V13006) {
+        return None;
+    }
+    let body_offset = schema_end
+        .checked_add(if embedded { 2 } else { 0 })
+        .and_then(|at| at.checked_add(4))?;
+    Some(HeaderRead::UnestablishedBase {
+        base: schema_base.number(),
+        body_offset,
+        embedded,
+    })
 }
 
-fn header(view: &mut View<'_>) -> HeaderRead {
-    if view.take(2) != Some(b"PS") {
+fn header(source: &[u8]) -> HeaderRead {
+    if !source.starts_with(b"PS") {
         return HeaderRead::Stopped(StopReason::MissingHeader);
     }
-    let Some((description, schema, embedded)) = header_fields(view) else {
+    let Some(parsed) = crate::stream::read(source, crate::stream::TransmitForm::Transmit) else {
+        return truncated_unestablished_base(source)
+            .unwrap_or(HeaderRead::Stopped(StopReason::InvalidHeader));
+    };
+    let (Some(description), Some(schema), Some(user_fields)) = (
+        std::str::from_utf8(parsed.description).ok(),
+        parsed.schema,
+        parsed.user_fields,
+    ) else {
         return HeaderRead::Stopped(StopReason::InvalidHeader);
     };
-    let Some(schema_base) = SchemaBase::parse(schema) else {
+    let Some(schema_base) = SchemaBase::parse(schema.value()) else {
         return HeaderRead::Stopped(StopReason::InvalidHeader);
     };
-    let body_offset = view
-        .position()
-        .checked_add(if embedded { 2 } else { 0 })
-        .and_then(|at| at.checked_add(4));
-    let Some(body_offset) = body_offset else {
-        return HeaderRead::Stopped(StopReason::InvalidHeader);
-    };
+    let body_offset = parsed.body_offset();
     if schema_base != SchemaBase::Known(BaseVersion::V13006) {
         return HeaderRead::UnestablishedBase {
             base: schema_base.number(),
             body_offset,
-            embedded,
+            embedded: parsed.embedded,
         };
     }
-    let maximum = if embedded {
-        let Some(maximum) = view.u16_be() else {
-            return HeaderRead::Stopped(StopReason::InvalidHeader);
-        };
-        maximum
-    } else {
-        base::maximum(BaseVersion::V13006)
-    };
-    let Some(user_fields) = view.u32_be() else {
-        return HeaderRead::Stopped(StopReason::InvalidHeader);
-    };
-    if maximum < 4 || user_fields != 0 {
-        return HeaderRead::Stopped(StopReason::InvalidHeader);
-    }
+    let maximum = parsed
+        .maximum
+        .unwrap_or_else(|| base::maximum(BaseVersion::V13006));
     match TransmitState::new(
         description.to_owned(),
-        schema.to_owned(),
+        schema.value().to_owned(),
         maximum,
         user_fields,
     ) {
         Ok(state) => HeaderRead::Accepted(Header {
             state,
-            embedded,
+            embedded: parsed.embedded,
             maximum,
+            body_offset,
         }),
         Err(_) => HeaderRead::Stopped(StopReason::InvalidHeader),
     }
@@ -271,11 +265,9 @@ fn first_definition(
         let Some(count) = view.u8() else {
             return Ok(None);
         };
-        read_definition(view, BaseVersion::V13006, kind, count)?
+        read_definition(view, BaseVersion::V13006, kind, count)
     } else {
-        base::fields(BaseVersion::V13006, kind)
-            .map(|fields| own_definition(kind, fields))
-            .transpose()?
+        super::base_plan(BaseVersion::V13006, None, kind)?
     };
     if let Some(plan) = plan {
         if plan
@@ -506,8 +498,7 @@ impl<'s> DeltasRecords<'s> {
     /// without framing the events of the Deltas stream.
     #[must_use]
     pub(crate) fn header_unestablished_base(source: &[u8]) -> Option<UnestablishedBase> {
-        let mut view = View::over_retained(source);
-        match header(&mut view) {
+        match header(source) {
             HeaderRead::UnestablishedBase {
                 base,
                 body_offset,
@@ -533,10 +524,13 @@ impl<'s> DeltasRecords<'s> {
     ///
     /// Returns an error when the prefix declares an invalid definition.
     pub fn has_partition_prefix(source: &'s [u8]) -> Result<bool, CodecError> {
-        let mut view = View::over_retained(source);
-        let HeaderRead::Accepted(header) = header(&mut view) else {
+        let HeaderRead::Accepted(header) = header(source) else {
             return Ok(false);
         };
+        let mut view = View::over_retained(source);
+        if view.seek(header.body_offset).is_none() {
+            return Ok(false);
+        }
         Ok(prefix(&mut view, header.embedded)?.is_some())
     }
 
@@ -553,8 +547,7 @@ impl<'s> DeltasRecords<'s> {
             end: DeltasEnd::Complete,
             unestablished_base: None,
         };
-        let mut view = View::over_retained(source);
-        let header = match header(&mut view) {
+        let header = match header(source) {
             HeaderRead::Accepted(header) => header,
             HeaderRead::UnestablishedBase {
                 base,
@@ -577,6 +570,14 @@ impl<'s> DeltasRecords<'s> {
                 return Ok(result);
             }
         };
+        let mut view = View::over_retained(source);
+        if view.seek(header.body_offset).is_none() {
+            result.end = DeltasEnd::Stopped {
+                offset: 0,
+                reason: StopReason::InvalidHeader,
+            };
+            return Ok(result);
+        }
         result.events.push(Event {
             range: 0..view.position(),
             content: EventContent::Header(header.state),
@@ -733,7 +734,6 @@ pub(crate) mod census;
 pub mod node;
 pub mod partition_prefix;
 pub mod pmark_state;
-pub(crate) mod record_kind;
 pub mod section;
 pub mod transmit_state;
 

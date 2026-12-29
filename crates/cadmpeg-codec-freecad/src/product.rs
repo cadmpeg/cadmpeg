@@ -52,6 +52,7 @@ pub(crate) struct ProductNodes {
     pub(crate) deferred: Vec<Deferred>,
     pub(crate) mirrors: Vec<copies::ComponentMirror>,
     pub(crate) patterns: Vec<array_layout::CopyPattern>,
+    pub(crate) consumed_path_arrays: HashSet<String>,
 }
 
 pub(crate) struct UnresolvedLink {
@@ -480,6 +481,7 @@ pub(crate) fn transfer(
         deferred,
         mirrors: Vec::new(),
         patterns: Vec::new(),
+        consumed_path_arrays: HashSet::new(),
     })
 }
 
@@ -929,6 +931,7 @@ pub(crate) fn definition_shape_owners<'a>(
         .collect())
 }
 
+/// Position residual (mm) and axis-matrix residual for matching object and body transforms.
 const EPS_RESIDUAL: f64 = 1.0e-9;
 const EPS_RESIDUAL_AXES: f64 = 1.0e-12;
 
@@ -2522,21 +2525,12 @@ fn vector_property(property: &PropertyRecord) -> Result<FiniteVector<3>, CodecEr
         "ScaleVector",
         "PropertyVector",
     )?;
-    let component = |name: &str| {
-        let Some(value) = value.attributes.get(name) else {
-            return Err(CodecError::malformed(format_args!(
-                "product property {} has no {name} vector component",
-                property.id
-            )));
-        };
-        parse_finite(value, property, "ScaleVector")
-    };
-    Ok([
-        component("valueX")?,
-        component("valueY")?,
-        component("valueZ")?,
-    ]
-    .into())
+    crate::facts::vector_value(value).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "product property {} has an invalid finite value for ScaleVector",
+            property.id
+        ))
+    })
 }
 
 fn parse_finite(

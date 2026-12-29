@@ -13,9 +13,11 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::units::Tolerances;
 
+use super::extrude_labels::extrude_labels;
 use super::model_objects::{
     parse_axis_object, parse_datum_plane, parse_direction_vector, parse_section_sketch_refs,
-    read_om_scalar, resolve_unique_model, ExpressionObjectTable, ExtLinkTable, ModelObjectTable,
+    read_om_scalar, resolve_unique_model, section_chain_rows, ChainRow, ChainSource,
+    ExpressionObjectTable, ExtLinkTable, ModelObjectTable,
 };
 use super::reference_index::PayloadIndexToken;
 use super::scalar::ShiftedBinary64;
@@ -87,6 +89,11 @@ pub(crate) struct ResolvedExtrude {
     pub(crate) direction: Option<UnitVector3>,
     pub(crate) limits: Option<ResolvedExtrudeLimits>,
     pub(crate) boolean: Option<FeatureBooleanMode>,
+    /// The sketch curves of the profile, by object id and in loop order. Empty
+    /// where one of them does not resolve.
+    pub(crate) curves: Vec<u32>,
+    /// The sketch curve that makes a face, by the label of the face.
+    pub(crate) sides: BTreeMap<u32, u32>,
 }
 
 impl ResolvedExtrude {
@@ -95,6 +102,7 @@ impl ResolvedExtrude {
             && self.direction.is_none()
             && self.limits.is_none()
             && self.boolean.is_none()
+            && self.sides.is_empty()
     }
 }
 
@@ -196,9 +204,22 @@ pub(crate) struct ResolvedThicken {
     pub(crate) second_offset_expression: String,
 }
 
-fn class_name<'a>(types: &[TypeDefinition<'a>], ordinal: u8) -> Option<&'a str> {
+pub(super) fn class_name<'a>(types: &[TypeDefinition<'a>], ordinal: u8) -> Option<&'a str> {
     let idx = usize::from(ordinal).checked_sub(1)?;
     types.get(idx).map(|def| def.name)
+}
+
+pub(super) fn resolve_unique_expression<'a, T>(
+    ref_index: u32,
+    ext_links: &ExtLinkTable,
+    exp_tables: &[ExpressionObjectTable<'a>],
+    mut decode: impl FnMut(&ExpressionObjectTable<'a>, usize) -> Option<T>,
+) -> Option<T> {
+    let link = ext_links.get(ref_index)?;
+    super::unique_candidate(exp_tables.iter().filter_map(|table| {
+        let idx = table.index_by_oid(link.object_id)?;
+        decode(table, idx)
+    }))
 }
 
 fn resolve_expression_name<'a>(
@@ -206,20 +227,9 @@ fn resolve_expression_name<'a>(
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'a>],
 ) -> Option<&'a str> {
-    let link = ext_links.get(ref_index)?;
-    let mut found = None;
-    for table in exp_tables {
-        let Some(idx) = table.index_by_oid(link.object_id) else {
-            continue;
-        };
-        if let Some(name) = table.expression_name(idx) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(name);
-        }
-    }
-    found
+    resolve_unique_expression(ref_index, ext_links, exp_tables, |table, idx| {
+        table.expression_name(idx)
+    })
 }
 
 fn resolve_constant_scalar(
@@ -227,20 +237,30 @@ fn resolve_constant_scalar(
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'_>],
 ) -> Option<f64> {
-    let link = ext_links.get(ref_index)?;
-    let mut found = None;
-    for table in exp_tables {
-        let Some(idx) = table.index_by_oid(link.object_id) else {
-            continue;
-        };
-        if let Some(value) = table.constant_scalar(idx) {
-            if found.is_some() {
-                return None;
+    resolve_unique_expression(ref_index, ext_links, exp_tables, |table, idx| {
+        table.constant_scalar(idx)
+    })
+}
+
+fn collect_linked_sketches(
+    oid: u32,
+    model_tables: &[ModelObjectTable<'_>],
+    curve_oid_to_sketch: &BTreeMap<u32, u64>,
+    sketches: &mut BTreeSet<u64>,
+) {
+    if let Some(&sketch_offset) = curve_oid_to_sketch.get(&oid) {
+        sketches.insert(sketch_offset);
+    }
+    if let Some(ref_oids) = resolve_unique_model(model_tables, oid, |table, idx| {
+        let refs = parse_section_sketch_refs(table, idx);
+        (!refs.is_empty()).then_some(refs)
+    }) {
+        for ref_oid in ref_oids {
+            if let Some(&sketch_offset) = curve_oid_to_sketch.get(&ref_oid) {
+                sketches.insert(sketch_offset);
             }
-            found = Some(value);
         }
     }
-    found
 }
 
 fn iter_payload_refs(payload: &[u8]) -> Vec<(usize, PayloadIndexToken)> {
@@ -335,23 +355,34 @@ pub(crate) fn parse_extrude_construction(
 
     let mut directions = Vec::new();
     let mut sketches = BTreeSet::new();
+    let mut chain_rows = BTreeMap::new();
     for (_, token) in iter_payload_refs(payload) {
         let Some(link) = ext_links.get(token.value()) else {
             continue;
         };
-        if let Some(&sketch_offset) = curve_oid_to_sketch.get(&link.object_id) {
-            sketches.insert(sketch_offset);
-        }
-        if let Some(ref_oids) = resolve_unique_model(model_tables, link.object_id, |table, idx| {
-            let refs = parse_section_sketch_refs(table, idx);
-            (!refs.is_empty()).then_some(refs)
-        }) {
-            for oid in ref_oids {
-                if let Some(&sketch_offset) = curve_oid_to_sketch.get(&oid) {
-                    sketches.insert(sketch_offset);
-                }
+        for row in resolve_unique_model(model_tables, link.object_id, |table, idx| {
+            let rows = section_chain_rows(table, idx);
+            (!rows.is_empty()).then_some(rows)
+        })
+        .unwrap_or_default()
+        {
+            if let Some(curve) = row.curve {
+                chain_rows
+                    .entry(curve)
+                    .and_modify(|known| {
+                        if *known != Some(row) {
+                            *known = None;
+                        }
+                    })
+                    .or_insert(Some(row));
             }
         }
+        collect_linked_sketches(
+            link.object_id,
+            model_tables,
+            curve_oid_to_sketch,
+            &mut sketches,
+        );
         if let Some(dir) = resolve_unique_model(model_tables, link.object_id, |table, idx| {
             let (bytes, _) = table.object(idx)?;
             parse_direction_vector(bytes)
@@ -370,7 +401,49 @@ pub(crate) fn parse_extrude_construction(
     if sketches.len() == 1 {
         out.sketch_label_offset = sketches.into_iter().next();
     }
+    if let Some(labels) = extrude_labels(payload, types) {
+        let row = |curve: u32| *chain_rows.get(&ext_links.get(curve)?.object_id)?;
+        let mut sources = BTreeMap::new();
+        for curves in &labels.loops {
+            for (curve, source) in curves.iter().zip(loop_sources(curves, row)) {
+                sources.insert(*curve, source);
+            }
+        }
+        out.curves = labels
+            .loops
+            .iter()
+            .flatten()
+            .map(|curve| *sources.get(curve)?)
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+        out.sides = labels
+            .sides
+            .into_iter()
+            .filter_map(|(label, curve)| Some((label, (*sources.get(&curve)?)?)))
+            .collect();
+    }
     out
+}
+
+/// The sketch curve of each curve of a loop. A row that states only its
+/// neighbours leaves its own curve to the rows of these.
+fn loop_sources(curves: &[u32], row: impl Fn(u32) -> Option<ChainRow>) -> Vec<Option<u32>> {
+    let rows = curves.iter().map(|curve| row(*curve)).collect::<Vec<_>>();
+    let len = rows.len();
+    (0..len)
+        .map(|at| match rows[at]?.source {
+            ChainSource::Curve(source) => source,
+            ChainSource::Between { .. } => {
+                let ChainSource::Between { next, .. } = rows[(at + len - 1) % len]?.source else {
+                    return None;
+                };
+                let ChainSource::Between { previous, .. } = rows[(at + 1) % len]?.source else {
+                    return None;
+                };
+                next.filter(|own| Some(*own) == previous)
+            }
+        })
+        .collect()
 }
 
 fn skip_compact_u15(bytes: &[u8], at: usize) -> Option<usize> {
@@ -550,21 +623,12 @@ pub(crate) fn parse_revolve_construction(
     let mut sketches = BTreeSet::new();
     for (_, token) in iter_payload_refs(payload) {
         if let Some(link) = ext_links.get(token.value()) {
-            if let Some(&sketch_offset) = curve_oid_to_sketch.get(&link.object_id) {
-                sketches.insert(sketch_offset);
-            }
-            if let Some(ref_oids) =
-                resolve_unique_model(model_tables, link.object_id, |table, idx| {
-                    let refs = parse_section_sketch_refs(table, idx);
-                    (!refs.is_empty()).then_some(refs)
-                })
-            {
-                for oid in ref_oids {
-                    if let Some(&sketch_offset) = curve_oid_to_sketch.get(&oid) {
-                        sketches.insert(sketch_offset);
-                    }
-                }
-            }
+            collect_linked_sketches(
+                link.object_id,
+                model_tables,
+                curve_oid_to_sketch,
+                &mut sketches,
+            );
         }
     }
     if sketches.len() == 1 {

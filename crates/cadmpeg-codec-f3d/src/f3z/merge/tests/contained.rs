@@ -343,7 +343,7 @@ fn placed_reference_edit(
         ..Default::default()
     };
     let mut losses = Vec::new();
-    let left_identity = super::super::place_contained_poses(
+    let left_identity = place_contained_poses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &mut ir,
         &table,
@@ -355,6 +355,78 @@ fn placed_reference_edit(
         losses.into_iter().map(|loss| loss.code).collect(),
         left_identity,
     )
+}
+
+fn place_contained_poses_in_members(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    table: &crate::xref::XrefTable,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+    scope: super::super::PoseScope<'_>,
+) -> Result<usize, cadmpeg_core::CodecError> {
+    let mut cached = None;
+    super::super::place_contained_poses_in_members_cached(
+        ctx,
+        ir,
+        table,
+        losses,
+        protected,
+        scope,
+        &mut cached,
+    )
+}
+
+pub(super) fn place_contained_poses_with_protected(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    table: &crate::xref::XrefTable,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+    pass: super::super::ContainedPass,
+    boundary: Option<&cadmpeg_ir::ids::OccurrenceId>,
+) -> Result<usize, cadmpeg_core::CodecError> {
+    place_contained_poses_in_members(
+        ctx,
+        ir,
+        table,
+        losses,
+        protected,
+        super::super::PoseScope {
+            token: cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            pass,
+            boundary,
+            instance_scopes: &super::super::InstanceScopes::new(),
+        },
+    )
+}
+
+fn place_contained_poses(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    table: &crate::xref::XrefTable,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<usize, cadmpeg_core::CodecError> {
+    let mut protected = std::collections::BTreeSet::new();
+    let ordered = place_contained_poses_with_protected(
+        ctx,
+        ir,
+        table,
+        losses,
+        &mut protected,
+        super::super::ContainedPass::Ordered,
+        None,
+    )?;
+    let nested = place_contained_poses_with_protected(
+        ctx,
+        ir,
+        table,
+        losses,
+        &mut protected,
+        super::super::ContainedPass::Nested,
+        None,
+    )?;
+    Ok(ordered + nested)
 }
 
 #[test]
@@ -491,10 +563,10 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
 }
 
 fn inline_local(target: u64, type_guid: &str) -> Vec<u8> {
-    use crate::test_support::lp_ascii;
+    use cadmpeg_test_support::bytes::push_lp;
     let mut bytes = vec![1];
     bytes.extend_from_slice(&target.to_le_bytes());
-    lp_ascii(&mut bytes, type_guid);
+    push_lp(&mut bytes, type_guid);
     bytes.extend_from_slice(&[0, 0]);
     bytes
 }
@@ -657,7 +729,7 @@ fn typed_contained_pose_without_an_own_carrier_composes_in_each_member_instance(
     let mut losses = Vec::new();
     for index in [0, 4] {
         let boundary = ir.model.occurrences[index].id.clone();
-        super::super::place_contained_poses_with_protected(
+        place_contained_poses_with_protected(
             &ctx,
             &mut ir,
             &table,
@@ -696,7 +768,7 @@ fn typed_contained_pose_without_an_own_carrier_composes_in_each_member_instance(
         .iter()
         .all(|loss| loss.code == F3dLossCode::XrefContainedPose.kind()));
     let absent = OccurrenceId::mint("f3d:model:occurrence#absent-source").unwrap();
-    assert!(super::super::place_contained_poses_with_protected(
+    assert!(place_contained_poses_with_protected(
         &ctx,
         &mut ir,
         &table,
@@ -770,7 +842,7 @@ fn placements_of_one_shared_member_each_take_their_own_contained_pose() {
         ..Default::default()
     };
     let mut losses = Vec::new();
-    super::super::place_contained_poses_in_members(
+    place_contained_poses_in_members(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &mut ir,
         &table,

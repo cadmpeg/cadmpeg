@@ -15,7 +15,7 @@ use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::shell_volume::{
-    largest_triangle_center, point_containment, ShellContainment,
+    bbox_encloses, largest_triangle_center, point_containment, ShellContainment,
 };
 use cadmpeg_ir::topology::{Body, BodyKind, Region};
 use cadmpeg_ir::CadIr;
@@ -35,6 +35,7 @@ impl EncoderBackend for StepWriter {
     const DEMAND: DecodeDemand = StepCodec::DEMAND;
     const REUSES_SOURCE: bool = StepCodec::REUSES_SOURCE;
     const EDIT_SUPPORT: EditSupport = StepCodec::EDIT_SUPPORT;
+    const USES_SPOOL: bool = StepCodec::USES_SPOOL;
     const COMPARES_UNEDITED: bool = StepCodec::COMPARES_UNEDITED;
     const APPLIES_DEACTIVATION: bool = StepCodec::APPLIES_DEACTIVATION;
     const DEFINITION_PER_FILE: bool = StepCodec::DEFINITION_PER_FILE;
@@ -307,12 +308,11 @@ impl MeasuredShell {
     }
 
     fn contains(&self, other: &Self) -> bool {
-        self.min.x <= other.min.x
-            && self.min.y <= other.min.y
-            && self.min.z <= other.min.z
-            && self.max.x >= other.max.x
-            && self.max.y >= other.max.y
-            && self.max.z >= other.max.z
+        bbox_encloses(
+            [other.min.into(), other.max.into()],
+            [self.min.into(), self.max.into()],
+            0.0,
+        )
     }
 
     fn box_volume(&self) -> f64 {

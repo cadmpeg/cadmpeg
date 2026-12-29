@@ -2,9 +2,9 @@
 //! Certify a Join whose blind end is buried in existing material.
 
 use super::{
-    face_cap, face_is_unchanged, oriented_loops, outlines_agree, parallel_plane, regions_where,
-    sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement, Cap,
-    HistoricalTopologyIndex, NetOutline, ParallelPlane, PlaneFrame, Sampled, Step, PARALLEL_CAP,
+    face_cap, face_is_unchanged, oriented_loops, outlines_agree, parallel_plane, parallel_vectors,
+    regions_where, sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement,
+    Cap, HistoricalTopologyIndex, NetOutline, ParallelPlane, PlaneFrame, Sampled, Step,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::atomic_sketch_regions;
@@ -27,7 +27,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::topology::BodyKind;
 
-const STRAIGHT_EDGE: f64 = 1.0e-9;
 // resource-cap: MAX_JOIN_ENVELOPE_COMPARISONS = 4
 const MAX_JOIN_ENVELOPE_COMPARISONS: usize = 50_000_000;
 
@@ -307,34 +306,6 @@ fn outside_segments(
     pieces
 }
 
-fn straight(
-    topology: &AsmHistoricalTopology,
-    edge: i64,
-    from: Point3,
-    to: Point3,
-    tolerance: f64,
-) -> bool {
-    let Some(binding) = unique(topology.edge_curves.iter().filter(|row| row.entity == edge)) else {
-        return false;
-    };
-    let Some(axis) = unique(
-        topology
-            .curve_axes
-            .iter()
-            .filter(|row| Some(row.curve) == binding.carrier),
-    ) else {
-        return false;
-    };
-    let direction = axis.direction;
-    let chord = to.vector_from(from);
-    direction.norm() > 0.0
-        && chord.norm() > tolerance
-        && direction.cross(chord).norm() <= STRAIGHT_EDGE * direction.norm() * chord.norm()
-        && [from, to].into_iter().all(|point| {
-            point.vector_from(axis.origin).cross(direction).norm() <= tolerance * direction.norm()
-        })
-}
-
 fn parity(
     pieces: &[PlanarSegment],
     tolerance: f64,
@@ -418,7 +389,7 @@ fn outside_agrees(
                 return false;
             };
             let index = match planes.iter().position(|row| {
-                (row.normal.dot(normal).abs() - 1.0).abs() <= PARALLEL_CAP
+                parallel_vectors(row.normal, normal)
                     && plane.origin.vector_from(row.origin).dot(normal).abs() <= tolerance
             }) {
                 Some(index) => index,
@@ -455,7 +426,7 @@ fn outside_agrees(
                 if prism.contains(envelope, tolerance) {
                     continue;
                 }
-                if straight(topology, edge, from, to, tolerance) {
+                if super::edge_is_straight(&topology_index, edge, from, to, tolerance) {
                     for (a, b) in outside_segments(from, to, frame, prism, tolerance) {
                         if a.vector_from(b).norm() > tolerance {
                             target.pieces[side].push(PlanarSegment::Line {

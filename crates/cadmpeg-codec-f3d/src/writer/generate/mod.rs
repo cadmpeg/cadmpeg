@@ -81,16 +81,13 @@ pub(super) fn write_new(
         None => rebased_features(target),
     };
     let target = features.as_ref().unwrap_or(target);
-    let staged = match missing_states {
+    let (staged, staged_loss) = match missing_states {
         MissingStateForm::HistoryTrue => {
             design::state_at_marker(token, target, &ctx.policy().limits)?
         }
-        MissingStateForm::GeometryTrue => None,
+        MissingStateForm::GeometryTrue => (None, None),
     };
-    let (target, staged_loss) = match &staged {
-        Some((staged, loss)) => (staged, loss.clone()),
-        None => (target, None),
-    };
+    let target = staged.as_ref().unwrap_or(target);
     let displayed = cadmpeg_ir::display::with_own_display(target);
     let target = displayed.as_ref().unwrap_or(target);
     let configuration_source = design::configurations::Source::new(ctx, token, target)?;
@@ -137,14 +134,16 @@ pub(super) fn write_new(
     let geometry_true = missing_states == MissingStateForm::HistoryTrue
         && reduction.drops_neutral_design()
         && !reduction.ir().geometry.bodies.is_empty()
-        && design::plan(
+        && match design::plan(
             reduction.ir(),
             MissingStateForm::HistoryTrue,
+            &ctx.policy().limits,
             &design::Fallback::default(),
-        )
-        .ok()
-        .flatten()
-        .is_some_and(|design| design.rolls_back());
+        ) {
+            Ok(design) => design.is_some_and(|design| design.rolls_back()),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => false,
+        };
     reduction.finish_configurations(matches!(
         coverage.design.configurations,
         ArenaDisposition::Written | ArenaDisposition::Reported
@@ -229,6 +228,7 @@ fn attempt(
         design::plan_with_expressions(
             target,
             missing_states,
+            &ctx.policy().limits,
             fallback,
             &configuration_source.expressions,
         )
@@ -904,6 +904,7 @@ fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) ->
         drawings: Omitted,
         tessellations: Dropped,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances,
         appearance_bindings: Omitted,
         attributes: Omitted,

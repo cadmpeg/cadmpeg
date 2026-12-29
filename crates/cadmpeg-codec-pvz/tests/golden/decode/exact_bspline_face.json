@@ -2,10 +2,15 @@
   "ir": {
     "design": {
       "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -18,7 +23,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -1795,6 +1801,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -1887,7 +1894,7 @@
             "namespace": "pvz"
           }
         },
-        "message": "1 appearance references carry a 17-byte tail whose meaning is an open item (PVZ-12); the tails were not transferred",
+        "message": "1 appearance references carry a 17-byte tail whose meaning is an open item (PVZ-12); the tails were not transferred; 1 §5.2 tails decoded (word 0xffffffff x1, 0x0 x0; flag 0 x1, 1 x0; all 12-byte trailers 0xff)",
         "severity": "info"
       }
     ],

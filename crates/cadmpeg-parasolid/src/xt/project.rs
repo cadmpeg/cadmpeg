@@ -35,8 +35,8 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
-use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, IncreasingParameterInterval};
+use cadmpeg_ir::topology::edge_balance::Boundaries;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex,
@@ -51,7 +51,7 @@ type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::identity_hash::Fas
 use super::carrier::geometry_work::GeometryWorkBudget;
 use super::carrier::pcurves::{
     attach_tolerant_edge_intersections_with_budget, check_fin_endpoints_with_workers,
-    complete_exact_boundary_intersection_pcurves_with_budget_and_workers,
+    complete_exact_boundary_intersection_pcurves_with_budget,
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget,
     ordered_parameter_range, pcurve_closes_on_ring,
     pcurve_matches_edge_range_with_index_and_budget, pcurve_parameter_range, DeferredFinPcurve,
@@ -2425,14 +2425,15 @@ pub(crate) fn emit_topology(
         completion_geometry_budget,
     )?;
     if host.derive_intersection_lanes {
-        complete_exact_boundary_intersection_pcurves_with_budget_and_workers(
-            ir,
-            annotations,
-            (procedural_start, completion_ledger),
-            exact_transfer_budget,
-            completion_geometry_budget,
-            topology_workers,
-        )?;
+        completion_geometry_budget.with_workers(topology_workers, || {
+            complete_exact_boundary_intersection_pcurves_with_budget(
+                ir,
+                annotations,
+                (procedural_start, completion_ledger),
+                exact_transfer_budget,
+                completion_geometry_budget,
+            )
+        })?;
     }
     intersection_index.complete_new_pcurves_from_stream(ir, intersection_starts.pcurves);
 
@@ -3339,7 +3340,7 @@ impl RingTrimPoints {
         if first > last {
             points.reverse();
         }
-        let null = super::driver::MISSING_TOLERANCE * 1000.0;
+        let null = crate::records::fields::NULL_REAL * 1000.0;
         if points.as_flattened().contains(&null) {
             return None;
         }
@@ -4270,6 +4271,111 @@ pub(crate) fn surface_refusals(si: usize, graph: &Graph) -> Vec<(&Node, Cause, S
         .collect()
 }
 
+pub(crate) struct ProceduralSurfaceSite {
+    pub(crate) surface_kind: XtIdentityKind,
+    pub(crate) construction_kind: XtIdentityKind,
+    pub(crate) annotation: XtAnnotationSite,
+    pub(crate) surface_projection: XtProjectionSite,
+    pub(crate) construction_projection: XtProjectionSite,
+    pub(crate) record_name: &'static str,
+}
+
+pub(crate) fn note_carrier(
+    annotations: &mut AnnotationBuilder,
+    projection: &dyn EmittedProjectionHost,
+    source_stream: &StreamHandle,
+    id: impl Into<cadmpeg_ir::annotations::AnnotationKey> + Copy,
+    pos: usize,
+    label: Option<&'static str>,
+    site: XtProjectionSite,
+) -> Result<(), CodecError> {
+    annotations.note(
+        id,
+        source_stream,
+        cadmpeg_core::decode::u64_from_index(pos),
+        label,
+    );
+    write_fields(annotations, projection, site, id)
+}
+
+pub(crate) struct CarrierEmitter<'a> {
+    pub(crate) ir: &'a mut CadIr,
+    pub(crate) annotations: &'a mut AnnotationBuilder,
+    pub(crate) scope: &'a XtIdScope,
+    pub(crate) source_stream: &'a StreamHandle,
+    pub(crate) codec_format: cadmpeg_ir::design::names::CodecId,
+    pub(crate) profiles: XtProfiles<'a>,
+    pub(crate) projection: &'a dyn EmittedProjectionHost,
+}
+
+impl CarrierEmitter<'_> {
+    pub(crate) fn procedural_surface(
+        &mut self,
+        site: &ProceduralSurfaceSite,
+        ordinal: usize,
+        xmt: u32,
+        pos: usize,
+    ) -> Result<(SurfaceId, ProceduralSurfaceId), CodecError> {
+        let procedural_id: ProceduralSurfaceId = self.scope.id_from_display_kind(
+            self.profiles.identity.kind(site.construction_kind),
+            self.profiles.identity.carrier_key(ordinal, Some(xmt)),
+        )?;
+        let surface_id: SurfaceId = self.scope.id_from_display_kind(
+            self.profiles.identity.kind(site.surface_kind),
+            self.profiles.identity.carrier_key(ordinal, Some(xmt)),
+        )?;
+        let label = Some(self.profiles.annotation.label(site.annotation));
+        note_carrier(
+            self.annotations,
+            self.projection,
+            self.source_stream,
+            &surface_id,
+            pos,
+            label,
+            site.surface_projection,
+        )?;
+        self.ir.geometry.surfaces.push(Surface {
+            source_object: Some(SourceObjectAssociation::new(
+                self.codec_format.clone(),
+                cadmpeg_core::text::NonBlankString::new(format!(
+                    "{}:{}-record#{xmt}",
+                    self.scope.prefix(),
+                    site.record_name,
+                ))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("source object_id must not be empty")
+                })?,
+            )),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Procedural {
+                    construction: procedural_id.clone(),
+                    cache: None,
+                },
+            )
+        });
+        note_carrier(
+            self.annotations,
+            self.projection,
+            self.source_stream,
+            &procedural_id,
+            pos,
+            label,
+            site.construction_projection,
+        )?;
+        Ok((surface_id, procedural_id))
+    }
+}
+
+const OFFSET_SURFACE_SITE: ProceduralSurfaceSite = ProceduralSurfaceSite {
+    surface_kind: XtIdentityKind::OffsetSurface,
+    construction_kind: XtIdentityKind::OffsetConstruction,
+    annotation: XtAnnotationSite::OffsetSurface,
+    surface_projection: XtProjectionSite::OffsetSurface,
+    construction_projection: XtProjectionSite::OffsetConstruction,
+    record_name: "offset-surface",
+};
+
 pub(crate) struct OffsetEmitter<'a> {
     pub(crate) ir: &'a mut CadIr,
     pub(crate) annotations: &'a mut AnnotationBuilder,
@@ -4295,66 +4401,36 @@ impl OffsetEmitter<'_> {
             return Ok(false);
         };
         let support = support_ref.clone();
-        let procedural_id: ProceduralSurfaceId = self.scope.id_from_display_kind(
-            profiles.identity.kind(XtIdentityKind::OffsetConstruction),
-            profiles.identity.carrier_key(oi, Some(offset.xmt)),
-        )?;
-        let (surface_id, cache_fit_tolerance) = if let Some((surface, fit_tolerance)) =
-            self.saved.get(&offset.xmt)
-        {
-            (surface.clone(), Some(*fit_tolerance))
-        } else {
-            let surface_id: SurfaceId = self.scope.id_from_display_kind(
-                profiles.identity.kind(XtIdentityKind::OffsetSurface),
-                profiles.identity.carrier_key(oi, Some(offset.xmt)),
-            )?;
-            self.annotations.note(
-                &surface_id,
-                self.source_stream,
-                cadmpeg_core::decode::u64_from_index(offset.pos),
-                Some(profiles.annotation.label(XtAnnotationSite::OffsetSurface)),
-            );
-            write_fields(
-                self.annotations,
-                self.projection,
-                XtProjectionSite::OffsetSurface,
-                &surface_id,
-            )?;
-
-            self.ir.geometry.surfaces.push(Surface {
-                source_object: Some(SourceObjectAssociation::new(
-                    self.codec_format.clone(),
-                    cadmpeg_core::text::NonBlankString::new(format!(
-                        "{}:offset-surface-record#{}",
-                        self.scope.prefix(),
-                        offset.xmt
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                )),
-                ..Surface::new(
-                    surface_id.clone(),
-                    SurfaceGeometry::Procedural {
-                        construction: procedural_id.clone(),
-                        cache: None,
-                    },
-                )
-            });
-            (surface_id, None)
+        let mut emitter = CarrierEmitter {
+            ir: self.ir,
+            annotations: self.annotations,
+            scope: self.scope,
+            source_stream: self.source_stream,
+            codec_format: self.codec_format.clone(),
+            profiles,
+            projection: self.projection,
         };
-        self.annotations.note(
-            &procedural_id,
-            self.source_stream,
-            cadmpeg_core::decode::u64_from_index(offset.pos),
-            Some(profiles.annotation.label(XtAnnotationSite::OffsetSurface)),
-        );
-        write_fields(
-            self.annotations,
-            self.projection,
-            XtProjectionSite::OffsetConstruction,
-            &procedural_id,
-        )?;
+        let (surface_id, procedural_id, cache_fit_tolerance) =
+            if let Some((surface, fit_tolerance)) = self.saved.get(&offset.xmt) {
+                let procedural_id: ProceduralSurfaceId = self.scope.id_from_display_kind(
+                    profiles.identity.kind(XtIdentityKind::OffsetConstruction),
+                    profiles.identity.carrier_key(oi, Some(offset.xmt)),
+                )?;
+                note_carrier(
+                    self.annotations,
+                    self.projection,
+                    self.source_stream,
+                    &procedural_id,
+                    offset.pos,
+                    Some(profiles.annotation.label(OFFSET_SURFACE_SITE.annotation)),
+                    OFFSET_SURFACE_SITE.construction_projection,
+                )?;
+                (surface.clone(), procedural_id, Some(*fit_tolerance))
+            } else {
+                let (surface_id, procedural_id) =
+                    emitter.procedural_surface(&OFFSET_SURFACE_SITE, oi, offset.xmt, offset.pos)?;
+                (surface_id, procedural_id, None)
+            };
         let distance = cadmpeg_ir::scalar::FiniteReal::new(
             offset.state.distance().get()
                 * crate::xt::carrier::offset::offset_distance_factor(
@@ -4816,106 +4892,27 @@ fn split_partial_hierarchy(
 /// Takes the kind of each body from its edge uses and faces, as for a body
 /// whose BODY record states none (`parasolid.md` §5.3).
 pub fn classify_body_kinds(ir: &mut CadIr) {
-    let body_count = ir.geometry.bodies.len();
-    let mut body_indices: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-        body_count,
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for (idx, body) in ir.geometry.bodies.iter().enumerate() {
-        body_indices.insert(body.id.as_str(), idx);
-    }
-    let owners = ir.geometry.body_owners();
-    let mut wire_bodies = vec![false; ir.geometry.bodies.len()];
-    let mut faced_bodies = vec![false; ir.geometry.bodies.len()];
-    let mut faced_shells: Membership<&str> = Membership::with_capacity_and_hasher(
-        ir.geometry.faces.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for face in &ir.geometry.faces {
-        faced_shells.insert(face.shell.as_str());
-    }
-    for shell in &ir.geometry.shells {
-        if let Some(&body) = owners
-            .of_shell(&shell.id)
-            .and_then(|id| body_indices.get(id.as_str()))
-        {
-            if shell.wire_edges().next().is_some() || shell.free_vertices().next().is_some() {
-                wire_bodies[body] = true;
-            }
-            if faced_shells.contains(shell.id.as_str()) {
-                faced_bodies[body] = true;
-            }
-        }
-    }
-    let mut face_bodies: Lookup<&FaceId, usize> = Lookup::with_capacity_and_hasher(
-        ir.geometry.faces.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    let mut open_bodies = vec![false; ir.geometry.bodies.len()];
-    let mut surfaces: Lookup<&str, &SurfaceGeometry> = Lookup::with_capacity_and_hasher(
-        ir.geometry.surfaces.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for surface in &ir.geometry.surfaces {
-        surfaces.insert(surface.id.as_str(), &surface.geometry);
-    }
-    let mut vertex_loops: Membership<&str> = Membership::with_capacity_and_hasher(
-        ir.geometry.loops.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for loop_ in &ir.geometry.loops {
-        if matches!(
-            loop_.boundary,
-            cadmpeg_ir::topology::LoopBoundary::Vertex { .. }
-        ) {
-            vertex_loops.insert(loop_.id.as_str());
-        }
-    }
-    for face in &ir.geometry.faces {
-        if let Some(&body) = owners
-            .of_face(face)
-            .and_then(|id| body_indices.get(id.as_str()))
-        {
-            face_bodies.insert(&face.id, body);
-            let closed = !face.loops.is_partial()
-                && face
-                    .loops
-                    .stated()
-                    .all(|loop_| vertex_loops.contains(loop_.as_str()))
-                && surfaces
-                    .get(face.surface.as_str())
-                    .is_some_and(|geometry| closed_surface(geometry));
-            if !closed {
-                open_bodies[body] = true;
-            }
-        }
-    }
-    let loop_bodies =
-        cadmpeg_ir::topology::owners::loops_from_faces(&face_bodies, &ir.geometry.loops);
-    let mut edge_uses: Vec<Lookup<&str, usize>> = (0..body_count)
-        .map(|_| Lookup::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default()))
+    let geometry = &mut ir.geometry;
+    let surfaces: Lookup<&str, &SurfaceGeometry> = (geometry.surfaces.iter())
+        .map(|surface| (surface.id.as_str(), &surface.geometry))
         .collect();
-    for coedge in &ir.geometry.coedges {
-        let Some(&body) = loop_bodies.get(&coedge.owner_loop) else {
-            continue;
-        };
-        *edge_uses[body].entry(coedge.edge.as_str()).or_insert(0) += 1;
+    let open_carriers: Membership<&FaceId> = (geometry.faces.iter())
+        .filter(|face| {
+            (surfaces.get(face.surface.as_str())).is_none_or(|geometry| !closed_surface(geometry))
+        })
+        .map(|face| &face.id)
+        .collect();
+    let kinds = Boundaries {
+        bodies: &geometry.bodies,
+        regions: &geometry.regions,
+        shells: &geometry.shells,
+        faces: &geometry.faces,
+        loops: &geometry.loops,
+        coedges: &geometry.coedges,
     }
-    for (idx, body) in ir.geometry.bodies.iter_mut().enumerate() {
-        body.kind = if wire_bodies[idx] {
-            if faced_bodies[idx] {
-                BodyKind::General
-            } else {
-                BodyKind::Wire
-            }
-        } else if !edge_uses[idx].is_empty()
-            && edge_uses[idx].values().all(|use_count| *use_count == 2)
-            || (faced_bodies[idx] && !open_bodies[idx] && edge_uses[idx].is_empty())
-        {
-            BodyKind::Solid
-        } else {
-            BodyKind::Sheet
-        };
+    .kinds(|face| open_carriers.contains(face), |_| false);
+    for (body, kind) in geometry.bodies.iter_mut().zip(kinds) {
+        body.kind = kind;
     }
 }
 

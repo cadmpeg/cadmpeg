@@ -32,18 +32,17 @@ impl MeshOperationRecords<'_> {
         ctx: &DecodeContext<'_>,
         index: u32,
     ) -> Result<Result<MeshConversionScope, MeshOperationFraming>, CodecError> {
-        let record = match self.record(
+        self.decode_record(
             index,
-            "conversion scope record",
-            "62B85DC3-27B5-47BA-9F13-B2527B72EE49",
-            "2EDC2536-D95B-4469-8ACA-DC07124D9C43",
-            "Fusion",
-            Some(4),
-        ) {
-            Ok(record) => record,
-            Err(error) => return Ok(Err(error)),
-        };
-        read_scope(ctx, record.window())
+            &super::RecordSpec {
+                label: "conversion scope record",
+                type_guid: "62B85DC3-27B5-47BA-9F13-B2527B72EE49",
+                base_type_guid: "2EDC2536-D95B-4469-8ACA-DC07124D9C43",
+                module: "Fusion",
+                version: Some(4),
+            },
+            |record| read_scope(ctx, record.window()),
+        )
     }
 
     pub(crate) fn conversion_input_group(&self, index: u32) -> Result<u32, MeshOperationFraming> {
@@ -60,11 +59,11 @@ impl MeshOperationRecords<'_> {
         if !zeros_in(record, input::ZERO_RUN_11..input::GROUP_REFERENCE) {
             return Err(MeshOperationFraming("conversion input wrapper prefix"));
         }
-        Cursor {
-            bytes: record,
-            at: input::GROUP_REFERENCE,
-            deviations: Vec::new(),
-        }
+        Cursor::at(
+            record,
+            input::GROUP_REFERENCE,
+            "conversion input group reference",
+        )?
         .reference("conversion input group reference")
     }
 
@@ -91,11 +90,7 @@ impl MeshOperationRecords<'_> {
         if !cadmpeg_core::text::is_guid_hyphenated(&guid) {
             return Err(MeshOperationFraming("conversion output body GUID"));
         }
-        let mut cursor = Cursor {
-            bytes: record,
-            at,
-            deviations: Vec::new(),
-        };
+        let mut cursor = Cursor::at(record, at, "conversion output control")?;
         let mut output = MeshConversionOutput {
             guid,
             control: None,
@@ -122,17 +117,13 @@ fn output_envelope(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
     let count = cadmpeg_core::decode::View::u32_le_at(bytes, at)?;
     let start = at.checked_add(4)?;
     let count = bounded_len(u64::from(count), 1, bytes.len().checked_sub(start)?)?;
-    let mut cursor = Cursor {
-        bytes,
-        at: start,
-        deviations: Vec::new(),
-    };
+    let mut cursor = Cursor::at(bytes, start, "conversion output wrapper reference").ok()?;
     for _ in 0..count {
         cursor
             .optional_reference("conversion output wrapper reference")
             .ok()?;
     }
-    let end = cursor.at;
+    let end = cursor.view.position();
     let guid = end.checked_add(8)?;
     if !zeros_in(bytes, end..guid) {
         return None;
@@ -151,10 +142,9 @@ fn read_scope(
     if !zeros_in(bytes, prefix::ZERO_RUN_9..prefix::FLAG) {
         return Ok(Err(MeshOperationFraming("conversion scope prefix")));
     }
-    let mut cursor = Cursor {
-        bytes,
-        at: prefix::FLAG,
-        deviations: Vec::new(),
+    let mut cursor = match Cursor::at(bytes, prefix::FLAG, "conversion scope flag") {
+        Ok(cursor) => cursor,
+        Err(error) => return Ok(Err(error)),
     };
     let prefix_word = match cursor.u8("conversion scope flag") {
         Ok(0) => None,
@@ -185,7 +175,7 @@ fn read_scope(
             Err(error) => return Ok(Err(error)),
         };
         parsed.input_count = Some(declared);
-        let Some(count) = bounded_count(u64::from(declared), 1, bytes.len() - cursor.at) else {
+        let Some(count) = bounded_count(u64::from(declared), 1, cursor.view.remaining()) else {
             return Ok(Err(MeshOperationFraming("conversion input count")));
         };
         parsed.input_wrappers = ctx.alloc_filled_bounded(count, 0, "F3D mesh conversion inputs")?;
@@ -199,9 +189,10 @@ fn read_scope(
             cursor.expect_u32("conversion-tail-word", 0xFFFF_FFFF)?;
             cursor.expect_u8("conversion-tail-byte:0", 0)?;
             cursor.expect_u8("conversion-tail-byte:1", 0)?;
-            let short = output_envelope(bytes, cursor.at);
+            let short = output_envelope(bytes, cursor.view.position());
             let long_at = cursor
-                .at
+                .view
+                .position()
                 .checked_add(4)
                 .ok_or(MeshOperationFraming("conversion output extent"))?;
             let long = output_envelope(bytes, long_at);
@@ -218,7 +209,9 @@ fn read_scope(
             Ok(envelope) => envelope,
             Err(error) => return Ok(Err(error)),
         };
-        cursor.at = start;
+        if cursor.view.seek(start).is_none() {
+            return Ok(Err(MeshOperationFraming("conversion output envelope")));
+        }
         parsed.output_wrappers = ctx.alloc_filled(count, 0, "F3D mesh conversion outputs")?;
         for output in &mut parsed.output_wrappers {
             match cursor.optional_reference("conversion output wrapper reference") {

@@ -787,6 +787,16 @@ fn parse_table(
     }
 }
 
+/// The mesh of the face table at `at`, in millimetres, and the offset after
+/// the table. `None` where no table stands there.
+pub(crate) fn face_table(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    at: usize,
+) -> Result<Option<(TessellationMesh, usize)>, cadmpeg_core::CodecError> {
+    Ok(parse_table(ctx, payload, at)?.map(|(table, end)| (table.mesh, end)))
+}
+
 pub(crate) fn section_display_faces(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
@@ -2305,11 +2315,8 @@ fn planar_boundary_samples_with_range(
         return None;
     }
     let endpoint_tolerance = tolerance.max(sampling_tolerance);
-    let (start_parameter, span) = if let Some([lower, upper]) = param_range {
-        let (t_start, t_end) = match sense {
-            Sense::Forward => (lower, upper),
-            Sense::Reversed => (upper, lower),
-        };
+    let (start_parameter, span) = if let Some(range) = param_range {
+        let [t_start, t_end] = sense.along(range);
         let span = t_end - t_start;
         if !span.is_finite()
             || span.abs() <= EPS_CYLINDER_ANGLE

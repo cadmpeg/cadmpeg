@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod missing_readings;
+
 mod construction_curves;
 mod construction_offsets;
 mod lofted_surfaces;
 mod open_protrusions;
 mod part_copies;
+mod reference_plane_parents;
 mod reference_planes;
 mod standalone_profiles;
 

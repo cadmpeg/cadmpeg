@@ -210,8 +210,8 @@ fn list_id_value(payload: &[u8], at: usize) -> Option<(Option<u32>, usize)> {
             ))
         }
         0xc0..=0xdf => {
-            let (value, end) = crate::psb::packed_compact_int(payload, at)?;
-            (value >= 0x4000).then_some((Some(value), end))
+            let (value, end) = crate::psb::canonical_packed_int(payload, at)?;
+            Some((Some(value), end))
         }
         0x00..=0xbf => {
             let (value, after) = crate::psb::compact_int(payload, at)?;

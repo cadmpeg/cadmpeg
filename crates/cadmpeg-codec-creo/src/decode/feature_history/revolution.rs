@@ -2,13 +2,12 @@
 //! Resolved revolution and extrusion surface and vertex-orbit transfer.
 
 use super::super::native::annotate;
-use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::geometry::{
     resolved_section_segment_geometry, saved_section_entity_geometry,
 };
 use super::super::sketch::radii::trim_segment_id;
-use super::super::sketch::skamp::complete_section_segment_rows;
-use super::super::sketch_ids::model_sketch_id;
+use super::super::sketch::skamp::section_segment_rows;
+use super::super::sketch_ids::{definition_id_counts, model_sketch_id_with_counts};
 use super::super::sweep::profiles::connected_sketch_profile_vertices;
 use super::super::sweep::surfaces::{
     extruded_section_line, revolved_nurbs_surface, revolved_section_circle,
@@ -82,6 +81,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
+    let counts = definition_id_counts(scan);
     let mut transferred = 0;
     for definition in &scan.features.definitions {
         let Some(feature_id) = definition.identity.owner_feature_id() else {
@@ -118,6 +118,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             ),
         );
     }
+    let resolved_sections = source_carriers.resolved_sections();
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
@@ -149,7 +150,11 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         else {
             continue;
         };
-        let points = resolved_section_points(ctx, definition)?;
+        let points = crate::decode::source_carriers::resolved_points_in_cache(
+            resolved_sections.as_deref(),
+            ctx,
+            definition,
+        )?;
         let mut generating_ids = BTreeSet::new();
         for id in definition
             .trim_entities
@@ -159,12 +164,17 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
         {
             insert_generating_segment_id(&mut generating_ids, id);
         }
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
+        let segments = definition
+            .segments
+            .as_ref()
+            .filter(|table| table.is_complete())
+            .map(|_| section_segment_rows(definition))
+            .unwrap_or_default();
         if let Some(section) = source_carriers.section(&sketch_id) {
-            let segments = complete_section_segment_rows(definition);
-            for id in profile_segment_ids(definition.identity.id(), &segments, &section.profiles) {
+            for id in profile_segment_ids(&sketch_id, &segments, &section.profiles) {
                 insert_generating_segment_id(&mut generating_ids, id);
             }
         }
@@ -175,7 +185,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 feature_id,
                 &scan.features.entity_tables,
                 order,
-                complete_section_segment_rows(definition)
+                segments
                     .iter()
                     .filter(|segment| {
                         generating_ids.contains(&segment.external_id)
@@ -211,7 +221,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 crate::surface::SurfaceKind::Spline,
             ),
         };
-        for segment in complete_section_segment_rows(definition)
+        for segment in segments
             .iter()
             .filter(|segment| generating_ids.contains(&segment.external_id))
         {
@@ -502,6 +512,7 @@ fn resolved_vertex_orbit_curves<S>(
         &S,
     ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError>,
 ) -> Result<Vec<VertexOrbit>, cadmpeg_core::CodecError> {
+    let counts = definition_id_counts(scan);
     let mut pending = Vec::new();
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
@@ -515,7 +526,7 @@ fn resolved_vertex_orbit_curves<S>(
         let Some(state) = prepare(feature_id, definition, transform)? else {
             continue;
         };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         for (profile_index, vertices) in

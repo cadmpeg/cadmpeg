@@ -2,6 +2,7 @@
 //! Section point, segment, and SKAMP locus resolution.
 
 use crate::decode::sketch::axis::SectionAxis;
+use crate::decode::sketch::geometry::{saved_arc_geometry, SectionArcCarrier};
 
 use super::super::feature_history::dimensions::feature_skamp_table_complete;
 use super::super::sketch::skamp::{
@@ -22,15 +23,10 @@ use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::numeric::planar::ccw_range;
 use cadmpeg_ir::scalar::FiniteVector;
 use std::collections::BTreeMap;
 
-const EPS_NONDEGENERATE_LINE: f64 = 0.000_000_000_001_f64;
 const EPS_LOCUS_COORDINATE: f64 = 1.0e-9;
-const EPS_LOCUS_RADIUS_NONZERO: f64 = 1.0e-12;
-const EPS_LOCUS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 enum PointLocusKind {
@@ -59,25 +55,22 @@ pub(super) fn section_point_locus(
                 crate::feature::definitions::FeatureSegmentKind::Point(id) if id == point_id => {
                     PointLocusKind::Entity
                 }
+                crate::feature::definitions::FeatureSegmentKind::Arc(_)
+                    if segment.arc_orientation != Some(0) =>
+                {
+                    return None
+                }
                 crate::feature::definitions::FeatureSegmentKind::Line([start, _])
+                | crate::feature::definitions::FeatureSegmentKind::Arc([start, _])
                     if start == point_id =>
                 {
                     PointLocusKind::Start
                 }
                 crate::feature::definitions::FeatureSegmentKind::Line([_, end])
+                | crate::feature::definitions::FeatureSegmentKind::Arc([_, end])
                     if end == point_id =>
                 {
                     PointLocusKind::End
-                }
-                crate::feature::definitions::FeatureSegmentKind::Arc([end, _])
-                    if end == point_id =>
-                {
-                    PointLocusKind::End
-                }
-                crate::feature::definitions::FeatureSegmentKind::Arc([_, start])
-                    if start == point_id =>
-                {
-                    PointLocusKind::Start
                 }
                 _ => return None,
             };
@@ -245,11 +238,10 @@ pub(in super::super) fn section_skamp_locus(
     if let Some(segment) = unique_decoded_section_segment(definition, item.entity_id) {
         return match (segment.kind, item.sense) {
             (_, 0) => Some(SketchLocus::Entity(entity)),
-            (crate::feature::definitions::FeatureSegmentKind::Arc(_), 2) => {
-                Some(SketchLocus::End(entity))
-            }
-            (crate::feature::definitions::FeatureSegmentKind::Arc(_), 3) => {
-                Some(SketchLocus::Start(entity))
+            (crate::feature::definitions::FeatureSegmentKind::Arc(_), 2 | 3)
+                if segment.arc_orientation != Some(0) =>
+            {
+                None
             }
             (crate::feature::definitions::FeatureSegmentKind::Arc(_), 4) => {
                 Some(SketchLocus::Center(entity))
@@ -311,10 +303,10 @@ pub(in super::super) fn section_skamp_locus(
             Some(SketchLocus::End(entity))
         }
         (crate::feature::definitions::FeatureSavedEntity::Arc(_), 2) => {
-            Some(SketchLocus::End(entity))
+            Some(SketchLocus::Start(entity))
         }
         (crate::feature::definitions::FeatureSavedEntity::Arc(_), 3) => {
-            Some(SketchLocus::Start(entity))
+            Some(SketchLocus::End(entity))
         }
         (
             crate::feature::definitions::FeatureSavedEntity::Arc(_)
@@ -992,20 +984,18 @@ pub(in super::super) fn section_skamp_line_midpoint_sources(
         else {
             return None;
         };
-        let scale = [first_u, first_v, second_u, second_v]
-            .into_iter()
-            .map(f64::abs)
-            .fold(1.0, f64::max);
         let midpoint = FiniteVector::new([
             f64::midpoint(first_u, second_u),
             f64::midpoint(first_v, second_v),
         ])?;
-        ((second_u - first_u).hypot(second_v - first_v) > EPS_NONDEGENERATE_LINE * scale).then_some(
-            [
-                SectionPointSource::Value(midpoint),
-                SectionPointSource::Value(midpoint),
-            ],
-        )
+        crate::decode::section::distinct_section_endpoints(
+            cadmpeg_ir::math::Point2::new(first_u, first_v),
+            cadmpeg_ir::math::Point2::new(second_u, second_v),
+        )?;
+        Some([
+            SectionPointSource::Value(midpoint),
+            SectionPointSource::Value(midpoint),
+        ])
     };
     let point = |item: &crate::feature::definitions::FeatureSkampItem| {
         section_skamp_incidence_point(definition, item)
@@ -1054,7 +1044,8 @@ fn section_skamp_arc_midpoint(
         let center = complete_section_coordinate(coordinates, segment.center_id?)?;
         let first = complete_section_coordinate(coordinates, segment.point_ids()[0])?;
         let second = complete_section_coordinate(coordinates, segment.point_ids()[1])?;
-        return oriented_arc_midpoint(center, first, second, None);
+        return SectionArcCarrier::from_endpoints(center, first, second, None)
+            .and_then(|carrier| carrier.midpoint(first, second));
     }
     if !saved_section_entity_fallback_allowed(definition, item.entity_id) {
         return None;
@@ -1087,46 +1078,14 @@ fn saved_arc_midpoint(
     else {
         return None;
     };
-    oriented_arc_midpoint(
+    saved_arc_geometry(arc)?;
+    SectionArcCarrier::from_endpoints(
         [center_u, center_v],
         [first_u, first_v],
         [second_u, second_v],
         arc.radius,
     )
-}
-
-fn oriented_arc_midpoint(
-    center: [f64; 2],
-    first: [f64; 2],
-    second: [f64; 2],
-    stored_radius: Option<f64>,
-) -> Option<FiniteVector<2>> {
-    let first_offset = [first[0] - center[0], first[1] - center[1]];
-    let second_offset = [second[0] - center[0], second[1] - center[1]];
-    let first_radius = first_offset[0].hypot(first_offset[1]);
-    let second_radius = second_offset[0].hypot(second_offset[1]);
-    let radius = stored_radius.unwrap_or(first_radius);
-    let scale = radius.max(first_radius).max(second_radius).max(1.0);
-    if !center
-        .into_iter()
-        .chain(first)
-        .chain(second)
-        .chain([first_radius, second_radius, radius])
-        .all(f64::is_finite)
-        || radius <= EPS_LOCUS_RADIUS_NONZERO
-        || (first_radius - second_radius).abs() > EPS_LOCUS_RADIUS_AGREEMENT * scale
-        || (radius - first_radius).abs() > EPS_LOCUS_RADIUS_AGREEMENT * scale
-    {
-        return None;
-    }
-    let [center_at, first, second] =
-        [center, first, second].map(|point| Point2::new(point[0], point[1]));
-    let [start, end] = ccw_range(center_at, second, first)?;
-    let angle = f64::midpoint(start.get(), end.get());
-    FiniteVector::new([
-        center[0] + radius * angle.cos(),
-        center[1] + radius * angle.sin(),
-    ])
+    .and_then(|carrier| carrier.midpoint([first_u, first_v], [second_u, second_v]))
 }
 
 pub(in super::super) fn section_skamp_active(status: u32) -> bool {
@@ -1152,12 +1111,23 @@ pub(in super::super) fn active_complete_section_skamps(
 #[cfg(test)]
 mod tests {
     use super::{
-        oriented_arc_midpoint, section_point_locus, section_skamp_arc_midpoint_source,
-        section_skamp_curve_entity, section_skamp_is_arc, section_skamp_is_line,
-        section_skamp_is_point, section_skamp_line_midpoint_sources, section_skamp_locus,
-        section_skamp_point_locus, section_skamp_same_coordinate_sources,
-        section_skamp_tangent_loci,
+        section_point_locus, section_skamp_arc_midpoint_source, section_skamp_curve_entity,
+        section_skamp_is_arc, section_skamp_is_line, section_skamp_is_point,
+        section_skamp_line_midpoint_sources, section_skamp_locus, section_skamp_point_locus,
+        section_skamp_same_coordinate_sources, section_skamp_tangent_loci,
     };
+    use crate::decode::sketch::geometry::SectionArcCarrier;
+    use cadmpeg_ir::scalar::FiniteVector;
+
+    fn arc_midpoint(
+        center: [f64; 2],
+        first: [f64; 2],
+        second: [f64; 2],
+        stored_radius: Option<f64>,
+    ) -> Option<FiniteVector<2>> {
+        SectionArcCarrier::from_endpoints(center, first, second, stored_radius)?
+            .midpoint(first, second)
+    }
     use crate::decode::sketch::skamp::SectionPointSource;
     use crate::decode::sketch_transfer::profiles::{
         unique_section_incidence_curve_family, SectionEntityIncidenceFamily,
@@ -1170,13 +1140,21 @@ mod tests {
 
     #[test]
     fn arc_midpoint_overflow_is_not_a_coordinate_source() {
-        assert!(oriented_arc_midpoint(
+        assert!(arc_midpoint(
             [f64::MAX, 0.0],
-            [f64::MAX, f64::MAX],
             [f64::MAX, -f64::MAX],
+            [f64::MAX, f64::MAX],
             None,
         )
         .is_none());
+    }
+
+    #[test]
+    fn a_small_arc_whose_ends_disagree_is_not_a_midpoint() {
+        let radius = 1.0e-4;
+        let first = [radius, 0.0];
+        let second = [0.0, radius + 5.0e-10];
+        assert!(arc_midpoint([0.0, 0.0], first, second, Some(radius)).is_none());
     }
 
     #[test]
@@ -1362,6 +1340,32 @@ mod tests {
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:30".to_string(),)
                     .expect("valid test fixture")
             ))
+        );
+        let entity = super::sketch_entity_id(&sketch, 30).expect("entity");
+        for (point, sense, expected) in [
+            (1, 2, SketchLocus::Start(entity.clone())),
+            (2, 3, SketchLocus::End(entity.clone())),
+        ] {
+            assert_eq!(
+                section_point_locus(&definition, &sketch, point),
+                Some(expected.clone())
+            );
+            let item = crate::feature::definitions::FeatureSkampItem {
+                entity_id: 30,
+                sense,
+            };
+            assert_eq!(
+                section_skamp_locus(&definition, &sketch, &item),
+                Some(expected)
+            );
+        }
+        let unsupported = crate::feature::definitions::FeatureSkampItem {
+            entity_id: 30,
+            sense: 1,
+        };
+        assert_eq!(
+            section_skamp_locus(&definition, &sketch, &unsupported),
+            None
         );
     }
 
@@ -1868,7 +1872,7 @@ mod tests {
             section_skamp_arc_midpoint_source(&definition, &arc_midpoint, &coordinates)
                 .expect("arc midpoint");
         assert!(matches!(point, SectionPointSource::Point(3)));
-        assert!(midpoint[0] < 0.0 && midpoint[1] < 0.0);
+        assert!(midpoint[0] > 0.0 && midpoint[1] > 0.0);
 
         let mut duplicate = definition.clone();
         duplicate.segments.as_mut().expect("segments").rows.insert(
@@ -1976,5 +1980,48 @@ mod tests {
             offset: 0,
         };
         assert!(section_skamp_line_midpoint_sources(&definition, &midpoint).is_none());
+    }
+
+    #[test]
+    fn arc_without_zero_orientation_gets_no_directed_locus() {
+        for orientation in [Some(1), None] {
+            let definition = crate::feature::definitions::FeatureDefinition {
+                segments: Some(crate::feature::definitions::FeatureSegmentTable {
+                    declared_count: 1,
+                    has_elided_prototype: false,
+                    entity_ref: None,
+                    rows: vec![crate::feature::definitions::FeatureSegment {
+                        kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
+                        directions: [None; 3],
+                        center_id: Some(3),
+                        arc_orientation: orientation,
+                        vertical_horizontal: None,
+                        radius_ref: None,
+                        radius2_ref: None,
+                        external_id: 10,
+                        body: Vec::new(),
+                        offset: 10,
+                    }]
+                    .into_iter()
+                    .map(crate::feature::segment_rows::SegmentRow::Ordinary)
+                    .collect(),
+                    offset: 0,
+                }),
+                ..blank_definition(917, None)
+            };
+            let sketch = SketchId::mint("creo:model:sketch#917".to_owned()).expect("sketch id");
+            let item = crate::feature::definitions::FeatureSkampItem {
+                entity_id: 10,
+                sense: 2,
+            };
+            assert!(
+                section_skamp_locus(&definition, &sketch, &item).is_none(),
+                "arc orientation {orientation:?} must not assign a directed locus"
+            );
+            assert!(
+                section_point_locus(&definition, &sketch, 1).is_none(),
+                "arc orientation {orientation:?} must not assign a directed point locus"
+            );
+        }
     }
 }

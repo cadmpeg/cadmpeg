@@ -36,9 +36,8 @@ impl<'r, 's> Census<'r, 's> {
             let EventContent::Instance(instance) = event.content() else {
                 continue;
             };
-            let family =
-                super::record_kind::RecordKind::try_from(instance.definition().plan().kind)
-                    .map_or("CUSTOM", |kind| kind.name());
+            let family = crate::records::node_type::name(instance.definition().plan().kind)
+                .unwrap_or("CUSTOM");
             *counts.entry(family).or_default() += 1;
         }
         counts

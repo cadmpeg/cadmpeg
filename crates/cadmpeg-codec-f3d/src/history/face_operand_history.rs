@@ -1098,17 +1098,8 @@ where
         let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
         let scope = *scope_index.get(&(stream, operand.scope_record_index))?;
         let scope = scope?;
-        let bound = match scope_histories.get(&scope.id) {
-            Some(name) => Some(lookup.named(name)?),
-            None => None,
-        };
-        let state_id = scope.history_state_id()?;
-        let previous = scope
-            .previous_history_state_id()
-            .or_else(|| lookup.previous(bound, state_id))?;
-        let (history_index, state_index, previous_index) =
-            lookup.pair(bound, state_id, previous)?;
-        Some((history_index, previous_index, scope, state_index))
+        let states = super::binding_histories::scope_states(scope, scope_histories, &lookup)?;
+        Some((states.history, states.previous, scope, states.state))
     };
     let workers = cadmpeg_core::parallelism();
     let chunk = (operands.len() / workers).clamp(16, 128);
@@ -1211,6 +1202,13 @@ impl FaceOperandPlan<'_> {
                 {
                     batch.withdrawals.losses.push(loss);
                 }
+                batch
+                    .withdrawals
+                    .losses
+                    .extend(super::deleted_named_face::bind_loft_section(
+                        operand,
+                        &transition,
+                    ));
                 select_tagged_face(
                     operand,
                     topology,
@@ -1600,6 +1598,12 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         held,
     } = transition;
     let previous_state_id = previous.state_id;
+    let deleted_cell = std::cell::OnceCell::new();
+    let deletions = || {
+        deleted_cell
+            .get_or_init(|| face_deletions_across_state_chain(history, state, previous_state_id))
+            .as_ref()
+    };
     let FaceOperandCaches {
         topology_queries,
         recipe_topologies,
@@ -1715,8 +1719,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             recipe_face = recipe_index.resolve_every_name(operand).filter(|face| {
                 scope.kind()
                     != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
-                    || face_deletions_across_state_chain(history, state, previous_state_id)
-                        .is_none_or(|deleted| deleted.contains(face))
+                    || deletions().is_none_or(|deleted| deleted.contains(face))
             });
             reading = RecipeReading::EveryName;
         }
@@ -1727,10 +1730,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             // The operation deletes the face, where a complete transition
             // interval shows its deletions.
             recipe_face = earlier_feature_face(operand, recipe_index, &mut withdrawals.losses)
-                .filter(|face| {
-                    face_deletions_across_state_chain(history, state, previous_state_id)
-                        .is_none_or(|deleted| deleted.contains(face))
-                });
+                .filter(|face| deletions().is_none_or(|deleted| deleted.contains(face)));
             reading = RecipeReading::EarlierFeatures;
         }
         if recipe_face.is_none()
@@ -1797,24 +1797,21 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     };
     if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace {
         if let Some(face) = recipe_face {
-            let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
-            if deleted
-                .as_ref()
-                .is_none_or(|deleted| deleted.contains(&face))
-            {
+            let deleted = deletions();
+            if deleted.is_none_or(|deleted| deleted.contains(&face)) {
                 select_recipe_face(operand, face, reading, withdrawals);
             } else {
                 let recipe_index =
                     face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
                 let named = own_name_face(operand, topology, recipe_index, withdrawals)
-                    .filter(|own| deleted.as_ref().is_some_and(|faces| faces.contains(own)));
+                    .filter(|own| deleted.is_some_and(|faces| faces.contains(own)));
                 if let Some(named) = named {
                     select_own_face(operand, named, withdrawals);
                 } else {
                     withdrawals.kept_readings.insert(operand.id.clone());
                 }
             }
-            keep_deleted_face(operand, deleted.as_ref(), withdrawals);
+            keep_deleted_face(operand, deleted, withdrawals);
             return Ok(());
         }
     }
@@ -2018,9 +2015,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         if scope.kind()
             == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace
         {
-            let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
+            let deleted = deletions();
             let names_faces = !operand.resolved_face_slots.is_empty();
-            keep_deleted_candidates(operand, deleted.as_ref(), withdrawals);
+            keep_deleted_candidates(operand, deleted, withdrawals);
             if names_faces && operand.resolved_face_slots.is_empty() {
                 withdrawals.kept_readings.insert(operand.id.clone());
             }
@@ -2302,19 +2299,18 @@ let mut groups=matching_groups();
     if scope.kind()
         == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace
     {
-        let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
-        select_removed_face(operand, deleted.as_ref(), withdrawals);
+        select_removed_face(operand, deletions(), withdrawals);
     }
     if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace {
-        let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
-        keep_deleted_face(operand, deleted.as_ref(), withdrawals);
+        let deleted = deletions();
+        keep_deleted_face(operand, deleted, withdrawals);
         if let Some(deleted) = deleted.filter(|_| operand.resolved_face_slots.is_empty()) {
             record_unselected_member(
                 operand,
                 member_name,
                 topology,
                 &changed_faces,
-                &deleted,
+                deleted,
                 withdrawals,
             );
         }

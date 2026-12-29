@@ -147,9 +147,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     ir.source = Some(SourceMeta::classified(layers, attributes));
     ir.finalize();
 
-    let geometry_transferred = !ir.model.tessellations.is_empty()
-        || !ir.model.point_clouds.is_empty()
-        || !ir.geometry.bodies.is_empty();
+    let geometry_transferred = ir.has_transferred_geometry() || !ir.geometry.bodies.is_empty();
 
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
     body.losses = losses;

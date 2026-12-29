@@ -1074,7 +1074,7 @@ fn plane_placement(group: &DesignConstructionOperandGroup) -> Option<Transform> 
     }
 }
 
-fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
+pub(super) fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
     let Some(placement) = placement.filter(|placement| *placement != Transform::identity()) else {
         return Some(plane);
     };
@@ -1133,7 +1133,9 @@ pub(super) fn path(
     let start_fraction = stored
         .and_then(|stored| stored.start_fraction.as_ref())
         .map(|fraction| fraction.value);
-    let displaced = start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
+    let alone = quantity == Some(1);
+    let displaced =
+        !alone && start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
     let step = stored
         .filter(|_| start_fraction.is_some() && displaced)
         .and_then(|stored| stored.first_distance.as_ref())
@@ -1201,6 +1203,13 @@ pub(super) fn path(
         native_options.insert(
             cadmpeg_ir::codec_name!("f3d:path_flipped"),
             NativeOption::Bool(Dimension::Literal(flipped)),
+        );
+    }
+    if let Some(fraction) = start_fraction.filter(|fraction| alone && *fraction != FiniteReal::ZERO)
+    {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:path_start_fraction"),
+            NativeOption::Real(Dimension::Literal(fraction)),
         );
     }
     let sides = if symmetric == Some(true) {

@@ -64,6 +64,7 @@ pub(crate) enum StepLossCode {
     UncertaintyLengthUnresolved,
     DocumentLengthUnitUnresolved,
     DocumentLengthUnitAssumed,
+    DocumentAngleUnitAssumed,
     DocumentAngleUnitUnresolved,
     LineParameterScaleUnresolved,
     TopologyAliasRootNameDropped,
@@ -267,6 +268,7 @@ pub(crate) enum StepLossCode {
     OccurrencePlacementInferred,
     CompositeOmitted,
     CsgPlantOrientationAmbiguous,
+    CsgPlantOrientationUnresolved,
     CsgSolidUnsynthesized,
     CsgBooleanUnevaluated,
     CsgProfileGapClosed,
@@ -347,6 +349,7 @@ impl StepLossCode {
             Self::UncertaintyLengthUnresolved => "geometry.uncertainty-length-unresolved",
             Self::DocumentLengthUnitUnresolved => "geometry.document-length-unit-unresolved",
             Self::DocumentLengthUnitAssumed => "geometry.document-length-unit-assumed",
+            Self::DocumentAngleUnitAssumed => "geometry.document-angle-unit-assumed",
             Self::DocumentAngleUnitUnresolved => "geometry.document-angle-unit-unresolved",
             Self::LineParameterScaleUnresolved => "geometry.line-parameter-scale-unresolved",
             Self::TopologyAliasRootNameDropped => "topology.alias-root-name-dropped",
@@ -546,6 +549,7 @@ impl StepLossCode {
             Self::OccurrencePlacementInferred => "product.occurrence-placement-inferred",
             Self::CompositeOmitted => "product.composite-omitted",
             Self::CsgPlantOrientationAmbiguous => "csg.plant-orientation-ambiguous",
+            Self::CsgPlantOrientationUnresolved => "csg.plant-orientation-unresolved",
             Self::CsgSolidUnsynthesized => "csg.solid-unsynthesized",
             Self::CsgBooleanUnevaluated => "csg.boolean-unevaluated",
             Self::CsgProfileGapClosed => "csg.profile-gap-closed",
@@ -586,6 +590,7 @@ impl StepLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::ByteAccountingUnclassified
+            | Self::AssemblyChildCountDiffers
             | Self::DocumentLengthUnitUnresolved
             | Self::DocumentAngleUnitUnresolved
             | Self::LineParameterScaleUnresolved
@@ -807,12 +812,15 @@ impl StepLossCode {
             Self::FaceMultipleOuterBounds
             | Self::ShellDisconnectedFaces
             | Self::EdgeVertexOffCarrier => LossTaxonomy::SourceTopologyInvalid,
-            Self::CsgPlantOrientationAmbiguous => LossTaxonomy::BodyTransformNotApplied,
+            Self::CsgPlantOrientationAmbiguous | Self::CsgPlantOrientationUnresolved => {
+                LossTaxonomy::BodyTransformNotApplied
+            }
             Self::CsgSolidUnsynthesized | Self::CsgBooleanUnevaluated => {
                 LossTaxonomy::GeometryNotTransferred
             }
             Self::CsgProfileGapClosed
             | Self::DocumentLengthUnitAssumed
+            | Self::DocumentAngleUnitAssumed
             | Self::AngleUnitFactorCorrected
             | Self::LengthUnitContradicted
             | Self::OccurrencePlacementInferred
@@ -1013,6 +1021,7 @@ mod tests {
                 "geometry.uncertainty-length-unresolved",
                 "geometry.document-length-unit-unresolved",
                 "geometry.document-length-unit-assumed",
+                "geometry.document-angle-unit-assumed",
                 "geometry.document-angle-unit-unresolved",
                 "geometry.line-parameter-scale-unresolved",
                 "topology.alias-root-name-dropped",
@@ -1194,6 +1203,7 @@ mod tests {
                 "product.occurrence-placement-inferred",
                 "product.composite-omitted",
                 "csg.plant-orientation-ambiguous",
+                "csg.plant-orientation-unresolved",
                 "csg.solid-unsynthesized",
                 "csg.boolean-unevaluated",
                 "csg.profile-gap-closed",

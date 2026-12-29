@@ -15,19 +15,18 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checksum_note, chunk_at, direct_checksum_note, kept, ArchiveVersion, BoundedReader,
-    FramingError, TCODE_CLASS_END, TCODE_ENDOFTABLE,
+    checksum_note, chunk_at, kept, long_chunk_at, open_long_chunk,
+    visit_children_through_class_end, ArchiveVersion, BoundedReader, FramingError,
+    TCODE_ENDOFTABLE,
 };
-use crate::class_wrapper::{parse_userdata, require_long, require_short_zero};
-use crate::container::{
-    give_up_retained, give_up_table_record, NativeInstall, Scan, TABLE_RECORD_PART,
-    VIEW_RECORD_PART,
-};
+use crate::class_wrapper::{parse_userdata, require_long};
+use crate::container::{give_up_part, NativeInstall, Scan, TABLE_RECORD_PART, VIEW_RECORD_PART};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{
-    plane, scaled_coordinate, utf16_deferred, utf16_retained, MillimeterScale, UnitBinding,
+    plane, read_scaled_length, scaled_framing_coordinate, utf16_deferred, utf16_retained,
+    MillimeterScale, UnitBinding,
 };
-use crate::wire::{flag_i32, uuid};
+use crate::wire::{flag_i32, read_finite_array, uuid};
 
 pub(crate) mod layouts;
 
@@ -319,12 +318,7 @@ fn scaled3_coordinate(
     scale: MillimeterScale,
     offset: usize,
 ) -> Result<FiniteReal, FramingError> {
-    scaled_coordinate(value, scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            offset,
-            "scaled view coordinate is invalid",
-        ))
-    })
+    scaled_framing_coordinate(value, scale, offset, "view coordinate")
 }
 
 fn image_reference<'a>(
@@ -365,18 +359,8 @@ fn parse_trace_image(
         ));
     }
     let legacy_file_path = utf16_deferred(&mut reader)?;
-    let width_mm = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            reader.position() - 8,
-            "trace width is invalid",
-        ))
-    })?;
-    let height_mm = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            reader.position() - 8,
-            "trace height is invalid",
-        ))
-    })?;
+    let width_mm = read_scaled_length(&mut reader, scale, "trace width")?;
+    let height_mm = read_scaled_length(&mut reader, scale, "trace height")?;
     let plane = plane(&mut reader)?.scaled(
         scale,
         body.start,
@@ -502,40 +486,19 @@ fn view_record_id(kind: ViewListKind, index: usize) -> String {
     format!("rhino:document:view#{}-{index:04}", kind.as_str())
 }
 
-fn give_up_list(
+fn give_up_presentation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
-    record: &Record,
+    part_kind: &'static str,
+    range: std::ops::Range<usize>,
     cause: Cause,
     message: std::fmt::Arguments<'_>,
 ) -> Result<GivenUpPart, CodecError> {
-    give_up_retained(
+    give_up_part(
         ctx,
         data,
-        TABLE_RECORD_PART,
-        record.range.clone(),
-        None,
-        cause,
-        format_args!(
-            "{}: {message}",
-            crate::loss::RhinoLossCode::PresentationRecordDropped.kind()
-        ),
-    )
-}
-
-fn give_up_view(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    data: &[u8],
-    view: &crate::chunks::Chunk,
-    cause: Cause,
-    message: std::fmt::Arguments<'_>,
-) -> Result<GivenUpPart, CodecError> {
-    give_up_retained(
-        ctx,
-        data,
-        VIEW_RECORD_PART,
-        view.range(),
-        None,
+        part_kind,
+        range,
         cause,
         format_args!(
             "{}: {message}",
@@ -558,20 +521,31 @@ fn push_view_loss(
     ));
 }
 
-fn view_checksum_tag(typecode: u32) -> &'static str {
-    match typecode {
-        VIEW_CPLANE => "VIEW/CPLANE",
-        VIEW_VIEWPORT => "VIEW/VIEWPORT",
-        VIEW_TARGET => "VIEW/TARGET",
-        VIEW_POSITION => "VIEW/POSITION",
-        VIEW_NAME => "VIEW/NAME",
-        VIEW_WALLPAPER => "VIEW/WALLPAPER",
-        VIEW_WALLPAPER_V3 => "VIEW/WALLPAPER",
-        VIEW_TRACE_IMAGE => "VIEW/TRACE_IMAGE",
-        VIEW_ATTRIBUTES => "VIEW/ATTRIBUTES",
-        VIEW_VIEWPORT_USERDATA => "VIEW/VIEWPORT_USERDATA",
-        _ => "VIEW/CHILD",
-    }
+struct ViewChildMeta {
+    kind: &'static str,
+    checksum_tag: &'static str,
+}
+
+fn view_child_meta(typecode: u32) -> ViewChildMeta {
+    let (kind, checksum_tag) = match typecode {
+        VIEW_CPLANE => ("construction_plane", "VIEW/CPLANE"),
+        VIEW_VIEWPORT => ("viewport", "VIEW/VIEWPORT"),
+        VIEW_SHOW_GRID => ("show_construction_grid", "VIEW/CHILD"),
+        VIEW_SHOW_AXES => ("show_construction_axes", "VIEW/CHILD"),
+        VIEW_SHOW_WORLD_AXES => ("show_world_axes", "VIEW/CHILD"),
+        VIEW_TRACE_IMAGE => ("trace_image", "VIEW/TRACE_IMAGE"),
+        VIEW_WALLPAPER => ("wallpaper_path", "VIEW/WALLPAPER"),
+        VIEW_WALLPAPER_V3 => ("wallpaper", "VIEW/WALLPAPER"),
+        VIEW_TARGET => ("target", "VIEW/TARGET"),
+        VIEW_V3_DISPLAY_MODE => ("legacy_display_mode", "VIEW/CHILD"),
+        VIEW_NAME => ("name", "VIEW/NAME"),
+        VIEW_POSITION => ("window_position", "VIEW/POSITION"),
+        VIEW_ATTRIBUTES => ("attributes", "VIEW/ATTRIBUTES"),
+        VIEW_VIEWPORT_USERDATA => ("viewport_userdata", "VIEW/VIEWPORT_USERDATA"),
+        TCODE_ENDOFTABLE => ("end", "VIEW/CHILD"),
+        _ => ("extension", "VIEW/CHILD"),
+    };
+    ViewChildMeta { kind, checksum_tag }
 }
 
 fn parse_cplane(
@@ -594,18 +568,8 @@ fn parse_cplane(
         "scaled view coordinate is invalid",
         "scaled plane equation is invalid",
     )?;
-    let grid_spacing_mm = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            reader.position() - 8,
-            "grid spacing is invalid",
-        ))
-    })?;
-    let snap_spacing_mm = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            reader.position() - 8,
-            "snap spacing is invalid",
-        ))
-    })?;
+    let grid_spacing_mm = read_scaled_length(&mut reader, scale, "grid spacing")?;
+    let snap_spacing_mm = read_scaled_length(&mut reader, scale, "snap spacing")?;
     let grid_line_count = reader.i32()?;
     let thick_line_frequency = reader.i32()?;
     let name = utf16_retained(ctx, &mut reader, "Rhino construction plane name")?;
@@ -646,15 +610,8 @@ fn parse_viewport(
     let projection = reader.i32()?;
     let camera_location = [reader.f64()?, reader.f64()?, reader.f64()?];
     let camera_location = scaled3(camera_location, scale, reader.position() - 24)?;
-    let vector = |reader: &mut BoundedReader<'_>| -> Result<[FiniteReal; 3], FramingError> {
-        let value = [reader.f64()?, reader.f64()?, reader.f64()?];
-        let [Some(x), Some(y), Some(z)] = value.map(FiniteReal::new) else {
-            return Err(FramingError::structural(
-                reader.position() - 24,
-                "viewport vector is invalid",
-            ));
-        };
-        Ok([x, y, z])
+    let vector = |reader: &mut BoundedReader<'_>| {
+        read_finite_array::<3, FiniteReal>(reader, "viewport vector")
     };
     let camera_direction = vector(&mut reader)?;
     let camera_up = vector(&mut reader)?;
@@ -663,12 +620,7 @@ fn parse_viewport(
     let camera_z_axis = vector(&mut reader)?;
     let mut frustum = [FiniteReal::ZERO; 6];
     for coordinate in &mut frustum {
-        *coordinate = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                reader.position() - 8,
-                "viewport frustum is invalid",
-            ))
-        })?;
+        *coordinate = read_scaled_length(&mut reader, scale, "viewport frustum")?;
     }
     let mut port = [0; 6];
     for coordinate in &mut port {
@@ -733,27 +685,6 @@ fn parse_viewport(
         camera_frame_valid,
         view_scale,
     })
-}
-
-fn child_kind(typecode: u32) -> &'static str {
-    match typecode {
-        VIEW_CPLANE => "construction_plane",
-        VIEW_VIEWPORT => "viewport",
-        VIEW_SHOW_GRID => "show_construction_grid",
-        VIEW_SHOW_AXES => "show_construction_axes",
-        VIEW_SHOW_WORLD_AXES => "show_world_axes",
-        VIEW_TRACE_IMAGE => "trace_image",
-        VIEW_WALLPAPER => "wallpaper_path",
-        VIEW_WALLPAPER_V3 => "wallpaper",
-        VIEW_TARGET => "target",
-        VIEW_V3_DISPLAY_MODE => "legacy_display_mode",
-        VIEW_NAME => "name",
-        VIEW_POSITION => "window_position",
-        VIEW_ATTRIBUTES => "attributes",
-        VIEW_VIEWPORT_USERDATA => "viewport_userdata",
-        TCODE_ENDOFTABLE => "end",
-        _ => "extension",
-    }
 }
 
 fn repair_window_span(mut start: f64, mut end: f64) -> [f64; 2] {
@@ -875,14 +806,14 @@ fn parse_attributes(
         section_behavior: None,
     };
     if version[1] >= 2 {
-        let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-        if chunk.typecode != 0x4000_8000 || chunk.short() {
-            return Err(FramingError::structural(
-                reader.position(),
-                "page-settings wrapper is invalid",
-            ));
-        }
-        let mut page = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+        let (chunk, mut page) = open_long_chunk(
+            data,
+            reader.position(),
+            reader.end(),
+            archive,
+            0x4000_8000,
+            "page-settings wrapper is invalid",
+        )?;
         let page_version = (page.i32()?, page.i32()?);
         if page_version.0 != 1 || page_version.1 < 0 {
             return Err(FramingError::unsupported(
@@ -910,7 +841,7 @@ fn parse_attributes(
         page.skip_remaining()?;
 
         checksum_children.push(chunk.range());
-        reader.skip(chunk.next_offset() - reader.position())?;
+        reader.advance_past(&chunk)?;
         result.page_settings = Some(PageSettings {
             page_number,
             width_mm,
@@ -931,14 +862,14 @@ fn parse_attributes(
                 FramingError::structural(count_offset, "clipping-plane count is invalid")
             })?;
         for _ in 0..count {
-            let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-            if chunk.typecode != 0x4000_8000 || chunk.short() {
-                return Err(FramingError::structural(
-                    reader.position(),
-                    "clipping-plane wrapper is invalid",
-                ));
-            }
-            let mut plane = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+            let (chunk, mut plane) = open_long_chunk(
+                data,
+                reader.position(),
+                reader.end(),
+                archive,
+                0x4000_8000,
+                "clipping-plane wrapper is invalid",
+            )?;
             let (major, minor) = (plane.i32()?, plane.i32()?);
             if major != 1 || minor < 0 {
                 return Err(FramingError::unsupported(
@@ -953,12 +884,12 @@ fn parse_attributes(
                     "clipping equation is invalid",
                 ));
             };
-            let d = scaled_coordinate(source_d.get(), scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    plane.position() - 8,
-                    "clipping equation is invalid",
-                ))
-            })?;
+            let d = scaled_framing_coordinate(
+                source_d.get(),
+                scale,
+                plane.position() - 8,
+                "clipping equation",
+            )?;
             let equation = [a, b, c, d];
             let id = uuid(&mut plane)?;
             let enabled = plane.bool()?;
@@ -970,12 +901,12 @@ fn parse_attributes(
                     (raw_depth, false)
                 };
                 (
-                    Some(scaled_coordinate(raw_depth, scale).map_err(|unscaled| {
-                        unscaled.charge(FramingError::structural(
-                            plane.position() - 8,
-                            "clipping depth is invalid",
-                        ))
-                    })?),
+                    Some(scaled_framing_coordinate(
+                        raw_depth,
+                        scale,
+                        plane.position() - 8,
+                        "clipping depth",
+                    )?),
                     enabled,
                 )
             } else {
@@ -996,7 +927,7 @@ fn parse_attributes(
             });
 
             checksum_children.push(chunk.range());
-            reader.skip(chunk.next_offset() - reader.position())?;
+            reader.advance_past(&chunk)?;
         }
     }
     if version[1] >= 5 {
@@ -1008,12 +939,7 @@ fn parse_attributes(
     }
     if version[1] >= 7 {
         result.focal_blur_distance_mm =
-            Some(scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    reader.position() - 8,
-                    "focal distance is invalid",
-                ))
-            })?);
+            Some(read_scaled_length(&mut reader, scale, "focal distance")?);
         result.focal_blur_aperture = Some(reader.f64()?);
         result.focal_blur_jitter = Some(reader.f64()?);
         result.focal_blur_sample_count = Some(reader.i32()?);
@@ -1036,72 +962,52 @@ fn scan_viewport_userdata(
     child_cap: usize,
     losses: &mut Vec<LossNote>,
 ) -> Result<ViewportUserdataScan, FramingError> {
-    let mut reader = BoundedReader::new(data, body.start, body.end)?;
-    let mut children = Vec::new();
     let mut has_untyped_content = false;
-    loop {
-        if reader.position() == reader.end() {
-            return Err(FramingError::structural(
-                reader.end(),
-                "view viewport userdata is missing its class end",
-            ));
-        }
-        let start = reader.position();
-        let child = chunk_at(data, start, reader.end(), archive, false)?;
-        if children.len() >= child_cap {
-            return Err(FramingError::InvalidLength {
-                offset: start,
-                value: i128::from(cadmpeg_core::decode::u64_from_index(children.len())),
-            });
-        }
-
-        children.push(child.range());
-        reader.skip(child.next_offset() - start)?;
-        match child.typecode {
-            CLASS_USERDATA => {
-                require_long(&child, CLASS_USERDATA)?;
-                let mut warnings = Diagnostics::new();
-                let parsed = parse_userdata(data, &child, archive, &mut warnings);
-                for warning in warnings {
-                    let code = warning
-                        .code
-                        .unwrap_or(crate::loss::RhinoLossCode::IntegrityFailure);
-                    push_view_loss(
-                        losses,
-                        code,
-                        child.header_start,
-                        "VIEW/VIEWPORT_USERDATA",
-                        format_args!(
-                            "viewport userdata at offset {}: {}",
-                            child.header_start, warning.message
-                        ),
-                    );
+    let children = visit_children_through_class_end(
+        data,
+        body,
+        archive,
+        child_cap,
+        "view viewport userdata",
+        |child| {
+            match child.typecode {
+                CLASS_USERDATA => {
+                    require_long(child, CLASS_USERDATA)?;
+                    let mut warnings = Diagnostics::new();
+                    let parsed = parse_userdata(data, child, archive, &mut warnings);
+                    for warning in warnings {
+                        let code = warning
+                            .code
+                            .unwrap_or(crate::loss::RhinoLossCode::IntegrityFailure);
+                        push_view_loss(
+                            losses,
+                            code,
+                            child.header_start,
+                            "VIEW/VIEWPORT_USERDATA",
+                            format_args!(
+                                "viewport userdata at offset {}: {}",
+                                child.header_start, warning.message
+                            ),
+                        );
+                    }
+                    parsed?;
+                    has_untyped_content = true;
                 }
-                parsed?;
-                has_untyped_content = true;
-            }
-            TCODE_CLASS_END => {
-                require_short_zero(&child, TCODE_CLASS_END).map_err(|error| match error {
-                    FramingError::Structural { .. } => FramingError::structural(
+                0 => {
+                    return Err(FramingError::structural(
                         child.header_start,
-                        "view viewport userdata class end must be a short zero chunk",
-                    ),
-                    other => other,
-                })?;
-                return Ok(ViewportUserdataScan {
-                    children,
-                    has_untyped_content,
-                });
+                        "view viewport userdata contains a zero typecode",
+                    ));
+                }
+                _ => has_untyped_content = true,
             }
-            0 => {
-                return Err(FramingError::structural(
-                    child.header_start,
-                    "view viewport userdata contains a zero typecode",
-                ));
-            }
-            _ => has_untyped_content = true,
-        }
-    }
+            Ok(())
+        },
+    )?;
+    Ok(ViewportUserdataScan {
+        children,
+        has_untyped_content,
+    })
 }
 
 fn parse_view(
@@ -1123,7 +1029,7 @@ fn parse_view(
         slot,
         (losses, &mut children),
     )?;
-    if let Some(warning) = direct_checksum_note(data, record, &children)? {
+    if let Some(warning) = checksum_note(data, record, &children)? {
         push_view_loss(
             losses,
             crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1174,12 +1080,12 @@ fn parse_view_children(
             child.typecode,
             VIEW_VIEWPORT | VIEW_CPLANE | VIEW_TARGET | VIEW_POSITION | VIEW_NAME | VIEW_WALLPAPER
         ) {
-            if let Some(warning) = checksum_note(data, &child)? {
+            if let Some(warning) = checksum_note(data, &child, &[])? {
                 push_view_loss(
                     losses,
                     crate::loss::RhinoLossCode::IntegrityFailure,
                     child.header_start,
-                    view_checksum_tag(child.typecode),
+                    view_child_meta(child.typecode).checksum_tag,
                     format_args!("{warning}"),
                 );
             }
@@ -1206,7 +1112,7 @@ fn parse_view_children(
                     let (value, file_reference_range) =
                         parse_trace_image(ctx, data, child.body().clone(), archive, scale, losses)?;
                     let nested_children = file_reference_range.as_slice();
-                    if let Some(warning) = direct_checksum_note(data, &child, nested_children)? {
+                    if let Some(warning) = checksum_note(data, &child, nested_children)? {
                         push_view_loss(
                             losses,
                             crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1233,7 +1139,7 @@ fn parse_view_children(
                     let (value, file_reference_range) =
                         parse_wallpaper(ctx, data, child.body().clone(), archive, losses)?;
                     let nested_children = file_reference_range.as_slice();
-                    if let Some(warning) = direct_checksum_note(data, &child, nested_children)? {
+                    if let Some(warning) = checksum_note(data, &child, nested_children)? {
                         push_view_loss(
                             losses,
                             crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1256,12 +1162,12 @@ fn parse_view_children(
                     let raw_point = [reader.f64()?, reader.f64()?, reader.f64()?];
                     let mut point = [FiniteReal::ZERO; 3];
                     for (coordinate, value) in point.iter_mut().zip(raw_point) {
-                        *coordinate = scaled_coordinate(value, scale).map_err(|unscaled| {
-                            unscaled.charge(FramingError::structural(
-                                reader.position() - 24,
-                                "scaled view target is invalid",
-                            ))
-                        })?;
+                        *coordinate = scaled_framing_coordinate(
+                            value,
+                            scale,
+                            reader.position() - 24,
+                            "view target",
+                        )?;
                     }
                     reader.skip_remaining()?;
                     target = Some(point);
@@ -1276,7 +1182,7 @@ fn parse_view_children(
                 VIEW_ATTRIBUTES if !child.short() => {
                     let (attributes, nested_children) =
                         parse_attributes(ctx, data, child.body().clone(), archive, scale)?;
-                    if let Some(warning) = direct_checksum_note(data, &child, &nested_children)? {
+                    if let Some(warning) = checksum_note(data, &child, &nested_children)? {
                         push_view_loss(
                             losses,
                             crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1308,8 +1214,7 @@ fn parse_view_children(
                             losses,
                         ) {
                             Ok(scan) => {
-                                if let Some(warning) =
-                                    direct_checksum_note(data, &child, &scan.children)?
+                                if let Some(warning) = checksum_note(data, &child, &scan.children)?
                                 {
                                     push_view_loss(
                                         losses,
@@ -1352,10 +1257,10 @@ fn parse_view_children(
             }
             Ok(())
         })();
-        let tag = view_checksum_tag(child.typecode);
+        let meta = view_child_meta(child.typecode);
         match parsed {
             Ok(()) => {
-                if child_kind(child.typecode) != "extension"
+                if meta.kind != "extension"
                     && child.typecode != VIEW_VIEWPORT_USERDATA
                     && !read_children.insert(child.typecode)
                 {
@@ -1363,7 +1268,7 @@ fn parse_view_children(
                         losses,
                         crate::loss::RhinoLossCode::DuplicateRecordResolved,
                         child.header_start,
-                        tag,
+                        meta.checksum_tag,
                         format_args!(
                             "duplicate view child {:#010x}; later record wins",
                             child.typecode
@@ -1374,12 +1279,12 @@ fn parse_view_children(
             Err(error @ FramingError::Resource(_)) => return Err(error),
             Err(error) => {
                 losses.truncate(losses_before);
-                let message = format!("{} dropped: {error}", child_kind(child.typecode));
+                let message = format!("{} dropped: {error}", meta.kind);
                 push_view_loss(
                     losses,
                     crate::loss::RhinoLossCode::PresentationRecordDropped,
                     child.header_start,
-                    tag,
+                    meta.checksum_tag,
                     format_args!("{message}"),
                 );
                 parse_warnings.push(message);
@@ -1388,7 +1293,7 @@ fn parse_view_children(
 
         children.push(ViewChild {
             typecode: format!("{:#010x}", child.typecode),
-            kind: child_kind(child.typecode),
+            kind: meta.kind,
             source_offset: cadmpeg_core::decode::u64_from_index(offset),
             byte_len: cadmpeg_core::decode::u64_from_index(child.next_offset() - offset),
             sha256: cadmpeg_core::text::lower_hex(&cadmpeg_ir::hash::sha256(
@@ -1444,10 +1349,11 @@ fn parse_list(
     let mut reader = match BoundedReader::new(data, record.body().start, record.body().end) {
         Ok(reader) => reader,
         Err(error) => {
-            let part = give_up_list(
+            let part = give_up_presentation(
                 ctx,
                 data,
-                record,
+                TABLE_RECORD_PART,
+                record.range.clone(),
                 error.cause(),
                 format_args!(
                     "{kind} view list at offset {} could not be framed: {error}",
@@ -1460,10 +1366,11 @@ fn parse_list(
     let signed_count = match reader.i32() {
         Ok(value) => value,
         Err(error) => {
-            let part = give_up_list(
+            let part = give_up_presentation(
                 ctx,
                 data,
-                record,
+                TABLE_RECORD_PART,
+                record.range.clone(),
                 error.cause(),
                 format_args!(
                     "{kind} view list at offset {} has no readable count: {error}",
@@ -1474,10 +1381,11 @@ fn parse_list(
         }
     };
     let Ok(count) = usize::try_from(signed_count) else {
-        let part = give_up_list(
+        let part = give_up_presentation(
             ctx,
             data,
-            record,
+            TABLE_RECORD_PART,
+            record.range.clone(),
             Cause::Unreadable,
             format_args!(
                 "{kind} view list at offset {} has a negative count {signed_count}",
@@ -1487,10 +1395,11 @@ fn parse_list(
         return Ok((Vec::new(), Vec::new(), vec![part]));
     };
     if count > 1 << 16 {
-        let part = give_up_list(
+        let part = give_up_presentation(
             ctx,
             data,
-            record,
+            TABLE_RECORD_PART,
+            record.range.clone(),
             Cause::Undecoded,
             format_args!(
                 "{kind} view list at offset {} exceeds the 65536-entry bound",
@@ -1521,10 +1430,11 @@ fn parse_list(
             }
         };
         if view.typecode != VIEW_RECORD || view.short() {
-            let part = give_up_view(
+            let part = give_up_presentation(
                 ctx,
                 data,
-                &view,
+                VIEW_RECORD_PART,
+                view.range(),
                 Cause::Unreadable,
                 format_args!(
                     "{kind} view list child at offset {child_offset} has unexpected typecode {:#010x}",
@@ -1534,11 +1444,12 @@ fn parse_list(
             given_up.push(part);
             break;
         }
-        if let Err(error) = reader.skip(view.next_offset() - child_offset) {
-            let part = give_up_view(
+        if let Err(error) = reader.advance_past(&view) {
+            let part = give_up_presentation(
                 ctx,
                 data,
-                &view,
+                VIEW_RECORD_PART,
+                view.range(),
                 error.cause(),
                 format_args!(
                     "{kind} view record at offset {child_offset} could not advance to its bounded end: {error}"
@@ -1561,10 +1472,11 @@ fn parse_list(
             &mut view_losses,
         );
         let value = kept(parsed, |error| {
-            given_up.push(give_up_view(
+            given_up.push(give_up_presentation(
                 ctx,
                 data,
-                &view,
+                VIEW_RECORD_PART,
+                view.range(),
                 error.cause(),
                 format_args!(
                     "{kind} view record at offset {child_offset} was omitted after child parsing failed: {error}"
@@ -1601,19 +1513,20 @@ fn parse_named_cplanes(
     let mut values = Vec::new();
     let mut losses = Vec::new();
     for index in 0..count {
-        let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-        if chunk.typecode != VIEW_CPLANE || chunk.short() {
-            return Err(FramingError::structural(
-                reader.position(),
-                "named construction-plane record is invalid",
-            ));
-        }
-        if let Some(warning) = checksum_note(data, &chunk)? {
+        let chunk = long_chunk_at(
+            data,
+            reader.position(),
+            reader.end(),
+            archive,
+            VIEW_CPLANE,
+            "named construction-plane record is invalid",
+        )?;
+        if let Some(warning) = checksum_note(data, &chunk, &[])? {
             push_view_loss(
                 &mut losses,
                 crate::loss::RhinoLossCode::IntegrityFailure,
                 chunk.header_start,
-                view_checksum_tag(VIEW_CPLANE),
+                view_child_meta(VIEW_CPLANE).checksum_tag,
                 format_args!("{warning}"),
             );
         }
@@ -1629,11 +1542,11 @@ fn parse_named_cplanes(
                 &mut losses,
                 crate::loss::RhinoLossCode::PresentationRecordDropped,
                 chunk.header_start,
-                view_checksum_tag(VIEW_CPLANE),
+                view_child_meta(VIEW_CPLANE).checksum_tag,
                 format_args!("named construction plane {index} dropped: {error}"),
             ),
         }
-        reader.skip(chunk.next_offset() - reader.position())?;
+        reader.advance_past(&chunk)?;
     }
     reader.skip_remaining()?;
     Ok((values, losses))
@@ -1648,10 +1561,11 @@ fn give_up_settings_record(
     cause: Cause,
     message: std::fmt::Arguments<'_>,
 ) -> Result<(), CodecError> {
-    installed.given_up.push(give_up_table_record(
+    installed.given_up.push(give_up_part(
         ctx,
         data,
-        record,
+        TABLE_RECORD_PART,
+        record.range.clone(),
         cause,
         format_args!(
             "{}: {message}",
@@ -1713,7 +1627,7 @@ impl ViewTables {
             (&mut losses, &mut checksum_children),
         )?;
         let chunk = chunk_at(data, view_chunk.start, view_chunk.end, archive, false)?;
-        if let Some(warning) = direct_checksum_note(data, &chunk, &checksum_children)? {
+        if let Some(warning) = checksum_note(data, &chunk, &checksum_children)? {
             push_view_loss(
                 &mut losses,
                 crate::loss::RhinoLossCode::IntegrityFailure,
@@ -2102,7 +2016,7 @@ mod tests {
         let archive = ArchiveVersion::V8;
         let cap = 3;
         let child = short_chunk(archive, crate::chunks::TCODE_SHORT | 7, 0);
-        let class_end = short_chunk(archive, super::TCODE_CLASS_END, 0);
+        let class_end = short_chunk(archive, crate::chunks::TCODE_CLASS_END, 0);
         let mut userdata_body = child.repeat(cap);
         userdata_body.extend(&class_end);
         let mut losses = Vec::new();

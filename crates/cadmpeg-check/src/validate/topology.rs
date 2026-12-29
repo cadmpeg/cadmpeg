@@ -1218,6 +1218,25 @@ pub(super) fn check_references_with<'ir>(
                         cadmpeg_ir::geometry::blends::VertexBlendBoundaryGeometry::Degenerate {
                             ..
                         } => {}
+                        cadmpeg_ir::geometry::blends::VertexBlendBoundaryGeometry::Exact {
+                            curve,
+                            offset_curve,
+                            ..
+                        } => {
+                            for target in [curve, offset_curve] {
+                                if ids
+                                    .curves(target.as_str(), cadmpeg_ir::index::StandardIndex)
+                                    .is_none()
+                                {
+                                    ref_error(
+                                        findings,
+                                        procedural.id.as_str(),
+                                        "curve",
+                                        target.as_str(),
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1648,29 +1667,36 @@ pub(super) fn check_references_with<'ir>(
         }
     }
     for procedural in &ir.geometry.procedural_curves {
+        if let Some((context, third)) = procedural.definition().support_context() {
+            for side in context.sides().iter().chain(third) {
+                if let Some(surface) = &side.surface {
+                    if ids
+                        .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
+                        .is_none()
+                    {
+                        ref_error(
+                            findings,
+                            procedural.id.as_str(),
+                            "surface",
+                            surface.as_str(),
+                        );
+                    }
+                }
+            }
+        }
         match procedural.definition() {
-            ProceduralCurveDefinition::Exact { .. } | ProceduralCurveDefinition::Helix(_) => {}
+            ProceduralCurveDefinition::Exact { .. }
+            | ProceduralCurveDefinition::Helix(_)
+            | ProceduralCurveDefinition::Intersection { .. }
+            | ProceduralCurveDefinition::ThreeSurfaceIntersection(_)
+            | ProceduralCurveDefinition::SurfaceCurve { .. }
+            | ProceduralCurveDefinition::Spring(_)
+            | ProceduralCurveDefinition::TwoSidedOffset(_) => {}
             ProceduralCurveDefinition::Law {
-                context,
                 primary,
                 additional,
                 ..
             } => {
-                for side in context.sides() {
-                    if let Some(surface) = &side.surface {
-                        if ids
-                            .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                            .is_none()
-                        {
-                            ref_error(
-                                findings,
-                                procedural.id.as_str(),
-                                "surface",
-                                surface.as_str(),
-                            );
-                        }
-                    }
-                }
                 for formula in std::iter::once(primary).chain(additional) {
                     for variable in formula.formula().variables() {
                         check_law_curves(ctx, variable, ids, procedural.id.as_str(), findings)?;
@@ -1697,23 +1723,6 @@ pub(super) fn check_references_with<'ir>(
                     }
                 }
             }
-            ProceduralCurveDefinition::Intersection { context, .. } => {
-                for side in context.sides() {
-                    if let Some(surface) = &side.surface {
-                        if ids
-                            .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                            .is_none()
-                        {
-                            ref_error(
-                                findings,
-                                procedural.id.as_str(),
-                                "surface",
-                                surface.as_str(),
-                            );
-                        }
-                    }
-                }
-            }
             ProceduralCurveDefinition::TolerantIntersection {
                 construction: intersection,
                 ..
@@ -1734,45 +1743,7 @@ pub(super) fn check_references_with<'ir>(
                     }
                 }
             }
-            ProceduralCurveDefinition::ThreeSurfaceIntersection(definition_payload) => {
-                let context = definition_payload.context();
-                let third = definition_payload.third();
-
-                for side in context.sides().iter().chain(std::iter::once(third)) {
-                    if let Some(surface) = &side.surface {
-                        if ids
-                            .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                            .is_none()
-                        {
-                            ref_error(
-                                findings,
-                                procedural.id.as_str(),
-                                "surface",
-                                surface.as_str(),
-                            );
-                        }
-                    }
-                }
-            }
-            ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
-                for side in family.context().sides() {
-                    if let Some(surface) = &side.surface {
-                        if ids
-                            .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                            .is_none()
-                        {
-                            ref_error(
-                                findings,
-                                procedural.id.as_str(),
-                                "surface",
-                                surface.as_str(),
-                            );
-                        }
-                    }
-                }
-            }
             ProceduralCurveDefinition::Silhouette(definition_payload) => {
-                let context = definition_payload.context();
                 let cast_surface = definition_payload.cast_surface();
                 if ids
                     .surfaces(cast_surface.as_str(), cadmpeg_ir::index::StandardIndex)
@@ -1785,100 +1756,30 @@ pub(super) fn check_references_with<'ir>(
                         cast_surface.as_str(),
                     );
                 }
-                for side in context.sides() {
-                    if let Some(surface) = &side.surface {
-                        if ids
-                            .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                            .is_none()
-                        {
-                            ref_error(
-                                findings,
-                                procedural.id.as_str(),
-                                "surface",
-                                surface.as_str(),
-                            );
-                        }
-                    }
-                }
             }
             ProceduralCurveDefinition::SurfaceOffset(definition_payload) => {
-                let context = definition_payload.context();
                 let base = definition_payload.base();
+                if ids
+                    .curves(base.as_str(), cadmpeg_ir::index::StandardIndex)
+                    .is_none()
                 {
-                    if ids
-                        .curves(base.as_str(), cadmpeg_ir::index::StandardIndex)
-                        .is_none()
-                    {
-                        ref_error(findings, procedural.id.as_str(), "curve", base.as_str());
-                    }
-                    for side in context.sides() {
-                        if let Some(surface) = &side.surface {
-                            if ids
-                                .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                                .is_none()
-                            {
-                                ref_error(
-                                    findings,
-                                    procedural.id.as_str(),
-                                    "surface",
-                                    surface.as_str(),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            ProceduralCurveDefinition::Spring(definition_payload) => {
-                for side in definition_payload.support_context().sides() {
-                    if let Some(surface) = &side.surface {
-                        if ids
-                            .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                            .is_none()
-                        {
-                            ref_error(
-                                findings,
-                                procedural.id.as_str(),
-                                "surface",
-                                surface.as_str(),
-                            );
-                        }
-                    }
+                    ref_error(findings, procedural.id.as_str(), "curve", base.as_str());
                 }
             }
             ProceduralCurveDefinition::Deformable(definition_payload) => {
-                let context = definition_payload.context();
-                let source = definition_payload.source();
+                if let cadmpeg_ir::geometry::procedural_curves::DeformableCurveSource::Curve {
+                    curve,
+                } = definition_payload.source()
                 {
-                    if let cadmpeg_ir::geometry::procedural_curves::DeformableCurveSource::Curve {
-                        curve,
-                    } = source
+                    if ids
+                        .curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)
+                        .is_none()
                     {
-                        if ids
-                            .curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)
-                            .is_none()
-                        {
-                            ref_error(findings, procedural.id.as_str(), "curve", curve.as_str());
-                        }
-                    }
-                    for side in context.sides() {
-                        if let Some(surface) = &side.surface {
-                            if ids
-                                .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                                .is_none()
-                            {
-                                ref_error(
-                                    findings,
-                                    procedural.id.as_str(),
-                                    "surface",
-                                    surface.as_str(),
-                                );
-                            }
-                        }
+                        ref_error(findings, procedural.id.as_str(), "curve", curve.as_str());
                     }
                 }
             }
             ProceduralCurveDefinition::Projection(definition_payload) => {
-                let context = definition_payload.context();
                 let source = definition_payload.source();
 
                 if ids
@@ -1886,21 +1787,6 @@ pub(super) fn check_references_with<'ir>(
                     .is_none()
                 {
                     ref_error(findings, procedural.id.as_str(), "curve", source.as_str());
-                }
-                for side in context.sides() {
-                    if let Some(surface) = &side.surface {
-                        if ids
-                            .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                            .is_none()
-                        {
-                            ref_error(
-                                findings,
-                                procedural.id.as_str(),
-                                "surface",
-                                surface.as_str(),
-                            );
-                        }
-                    }
                 }
             }
             ProceduralCurveDefinition::Offset(definition_payload) => {
@@ -1957,26 +1843,6 @@ pub(super) fn check_references_with<'ir>(
                         .is_none()
                     {
                         ref_error(findings, procedural.id.as_str(), "curve", source.as_str());
-                    }
-                }
-            }
-            ProceduralCurveDefinition::TwoSidedOffset(definition_payload) => {
-                let context = definition_payload.context();
-                {
-                    for side in context.sides() {
-                        if let Some(surface) = &side.surface {
-                            if ids
-                                .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
-                                .is_none()
-                            {
-                                ref_error(
-                                    findings,
-                                    procedural.id.as_str(),
-                                    "surface",
-                                    surface.as_str(),
-                                );
-                            }
-                        }
                     }
                 }
             }

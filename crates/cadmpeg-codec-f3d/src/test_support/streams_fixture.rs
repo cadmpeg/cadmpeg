@@ -4,9 +4,10 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::test_support::{
-    indexed_header, lp_ascii, lp_utf16, push_marked_reference, push_reference_u64,
-    write_indexed_header, write_marked_reference,
+    indexed_header, lp_utf16, push_marked_reference, push_reference_u64, write_indexed_header,
+    write_marked_reference,
 };
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(crate) fn design_metastream(types: &[(&str, &str, u32, &str, &[u64])]) -> Vec<u8> {
     design_metastream_with_records(types, &[])
@@ -21,7 +22,7 @@ pub(crate) fn design_metastream_with_records(
         "FusionDesignSegmentType",
         "Fusion",
         types,
-        records,
+        (records, &[]),
         1234,
     )
 }
@@ -31,12 +32,24 @@ pub(crate) fn design_metastream_with_magic(
     records: &[(u64, u64)],
     magic: u32,
 ) -> Vec<u8> {
+    design_metastream_with_index(types, (records, &[]), magic)
+}
+
+/// The `(entity id, offset)` rows of one record index.
+type IndexRows<'a> = &'a [(u64, u64)];
+
+/// `index` holds the primary and the secondary rows.
+pub(crate) fn design_metastream_with_index(
+    types: &[(&str, &str, u32, &str, &[u64])],
+    index: (IndexRows<'_>, IndexRows<'_>),
+    magic: u32,
+) -> Vec<u8> {
     segment_metastream(
         "Design",
         "FusionDesignSegmentType",
         "Fusion",
         types,
-        records,
+        index,
         magic,
     )
 }
@@ -46,11 +59,11 @@ fn segment_metastream(
     full_name: &str,
     add_in: &str,
     types: &[(&str, &str, u32, &str, &[u64])],
-    records: &[(u64, u64)],
+    (primary, secondary): (IndexRows<'_>, IndexRows<'_>),
     magic: u32,
 ) -> Vec<u8> {
     let mut out = Vec::new();
-    lp_ascii(&mut out, short_name);
+    push_lp(&mut out, short_name);
     out.extend_from_slice(&0u32.to_le_bytes());
     let asset_guid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
     out.extend_from_slice(
@@ -66,17 +79,17 @@ fn segment_metastream(
     } else {
         out.extend_from_slice(&[0; 4]);
     }
-    lp_ascii(&mut out, full_name);
-    lp_ascii(&mut out, add_in);
+    push_lp(&mut out, full_name);
+    push_lp(&mut out, add_in);
     out.extend_from_slice(&[0; 8]);
     out.extend_from_slice(
         &(u32::try_from(types.len()).expect("fixture value fits u32")).to_le_bytes(),
     );
     for (type_guid, base_type_guid, version, module, entity_ids) in types {
-        lp_ascii(&mut out, type_guid);
-        lp_ascii(&mut out, base_type_guid);
+        push_lp(&mut out, type_guid);
+        push_lp(&mut out, base_type_guid);
         out.extend_from_slice(&version.to_le_bytes());
-        lp_ascii(&mut out, module);
+        push_lp(&mut out, module);
         out.extend_from_slice(
             &(u32::try_from(entity_ids.len()).expect("fixture value fits u32")).to_le_bytes(),
         );
@@ -85,14 +98,15 @@ fn segment_metastream(
         }
     }
     out.extend_from_slice(&0_u32.to_le_bytes());
-    out.extend_from_slice(
-        &(u32::try_from(records.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    for (entity_id, bulk_offset) in records {
-        out.extend_from_slice(&entity_id.to_le_bytes());
-        out.extend_from_slice(&bulk_offset.to_le_bytes());
+    for records in [primary, secondary] {
+        out.extend_from_slice(
+            &(u32::try_from(records.len()).expect("fixture value fits u32")).to_le_bytes(),
+        );
+        for (entity_id, bulk_offset) in records {
+            out.extend_from_slice(&entity_id.to_le_bytes());
+            out.extend_from_slice(&bulk_offset.to_le_bytes());
+        }
     }
-    out.extend_from_slice(&0_u32.to_le_bytes());
     out.extend_from_slice(&[0; 16]);
     out
 }
@@ -587,7 +601,7 @@ pub(super) fn generated_act_metastream(records: &[(u64, u64)]) -> Vec<u8> {
         "FusionACTSegmentType",
         "Fusion",
         &types,
-        records,
+        (records, &[]),
         1234,
     )
 }
@@ -595,15 +609,15 @@ pub(super) fn generated_act_metastream(records: &[(u64, u64)]) -> Vec<u8> {
 pub(super) fn generated_act_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     let mut out = Vec::new();
     let mut records = vec![(2, u64_from_index(out.len()))];
-    lp_ascii(&mut out, "256");
+    push_lp(&mut out, "256");
     out.extend_from_slice(&2u32.to_le_bytes());
     out.extend_from_slice(b"decoy:ACTTable");
     out.extend_from_slice(&[0; 6]);
     records.push((1, u64_from_index(out.len())));
-    lp_ascii(&mut out, "268");
+    push_lp(&mut out, "268");
     out.extend_from_slice(&1u32.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
-    lp_ascii(&mut out, "ACTTable");
+    push_lp(&mut out, "ACTTable");
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&1u32.to_le_bytes());
     out.push(1);
@@ -620,11 +634,11 @@ pub(super) fn generated_act_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
         ("Appearance", "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"),
         ("PhysicalMaterial", "cccccccc-1111-2222-3333-dddddddddddd"),
     ] {
-        lp_ascii(&mut out, name);
+        push_lp(&mut out, name);
         lp_utf16(&mut out, guid);
     }
     records.push((9, u64_from_index(out.len())));
-    lp_ascii(&mut out, "267");
+    push_lp(&mut out, "267");
     out.extend_from_slice(&9u32.to_le_bytes());
     out.extend_from_slice(&[0u8; 10]);
     out.push(1);
@@ -642,7 +656,7 @@ pub(super) fn generated_act_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     out.extend_from_slice(&7u32.to_le_bytes());
     out.extend_from_slice(&[0u8; 6]);
     records.push((7, u64_from_index(out.len())));
-    lp_ascii(&mut out, "261");
+    push_lp(&mut out, "261");
     out.extend_from_slice(&7u32.to_le_bytes());
     out.extend_from_slice(&[0u8; 10]);
     out.extend_from_slice(&2u32.to_le_bytes());
@@ -650,7 +664,7 @@ pub(super) fn generated_act_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
         ("Appearance", "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"),
         ("PhysicalMaterial", "cccccccc-1111-2222-3333-dddddddddddd"),
     ] {
-        lp_ascii(&mut out, name);
+        push_lp(&mut out, name);
         lp_utf16(&mut out, guid);
     }
     lp_utf16(&mut out, "0_985");

@@ -105,6 +105,7 @@ pub(crate) fn decode_source<'a>(
     let mut geometry_transferred = false;
     let mut outputs = BTreeMap::new();
     let mut owners = BTreeMap::new();
+    let mut final_face_names = BTreeMap::new();
     let mut cached_history = None;
     let mut looks = None;
     let mut unread = Unread::nothing_read();
@@ -119,6 +120,7 @@ pub(crate) fn decode_source<'a>(
             unread.cache = outcome.unread;
             outputs = outcome.outputs;
             owners = outcome.components;
+            final_face_names = outcome.final_face_names;
             cached_history = outcome.history;
             looks = outcome.looks;
         }
@@ -135,16 +137,29 @@ pub(crate) fn decode_source<'a>(
                 &mut losses,
             )?;
             annotations.append(history.annotations.build())?;
-            let looks = looks.unwrap_or_else(|| Looks::without_bodies(&document.object));
-            if !looks.is_empty() {
-                unread.sections.insert("appearances", ArenaClass::Model);
+            let looks = match looks {
+                Some(looks) => looks,
+                None => Looks::without_bodies(&document.object, &mut ir)?,
+            };
+            let of_material = SolidcraftLossCode::MaterialDataUndecoded.kind();
+            for loss in &looks {
+                let section = if loss.code == of_material {
+                    "user_materials"
+                } else {
+                    "appearances"
+                };
+                unread.sections.insert(section, ArenaClass::Model);
             }
             losses.extend(looks);
             unread.document = history.unread;
+            if decodes_history {
+                crate::cache::name_final_faces(&mut ir, &final_face_names, &history.face_names);
+            }
             if let Some(cached) = cached_history.take() {
                 crate::cache::decode_evaluations(
                     ctx,
                     cached,
+                    &history.face_names,
                     &mut ir,
                     &mut annotations,
                     &mut losses,
@@ -160,6 +175,13 @@ pub(crate) fn decode_source<'a>(
                 unread
                     .sections
                     .insert("timeline_groups", ArenaClass::Design);
+            }
+            for name in crate::history::RECORD_SECTIONS {
+                if history.unread_sections.contains(name)
+                    || (!decodes_history && document.object.contains_key(*name))
+                {
+                    unread.sections.insert(name, ArenaClass::Design);
+                }
             }
             if let Some(counter) = document.object.get("next_component_color_index") {
                 if !counter.is_u64() && !counter.is_null() {
@@ -198,6 +220,18 @@ pub(crate) fn decode_source<'a>(
                 (
                     "point_clouds",
                     crate::points::clouds(ctx, package, &document.object, &mut ir)?,
+                ),
+                (
+                    "named_views",
+                    crate::views::views(ctx, &document.object, "named_views", &mut ir)?,
+                ),
+                (
+                    "home_view",
+                    crate::views::views(ctx, &document.object, "home_view", &mut ir)?,
+                ),
+                (
+                    "saved_sections",
+                    crate::views::views(ctx, &document.object, "saved_sections", &mut ir)?,
                 ),
             ] {
                 losses.extend(section.losses);
@@ -276,6 +310,14 @@ const DECODED_SECTIONS: &[&str] = &[
     "canvases",
     "timeline_groups",
     "next_component_color_index",
+    "named_views",
+    "home_view",
+    "saved_sections",
+    "welds",
+    "weld_bodies",
+    "weld_sequence",
+    "cable_routes",
+    "configs",
 ];
 
 const SECTION_RECORDS: &[&str] = &[
@@ -306,6 +348,13 @@ const SECTION_RECORDS: &[&str] = &[
     "visibility",
     "assembly",
     "named_views",
+    "home_view",
+    "saved_sections",
+    "welds",
+    "weld_bodies",
+    "weld_sequence",
+    "cable_routes",
+    "user_materials",
 ];
 
 /// The pending changes of `header` that this decoder does not read.
@@ -339,7 +388,7 @@ fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) 
         .iter()
         .map(String::as_str)
         .filter(|section| {
-            if *section == "timeline_groups" {
+            if *section == "timeline_groups" || crate::history::RECORD_SECTIONS.contains(section) {
                 !decodes_history
             } else {
                 !(decodes_model && DECODED_SECTIONS.contains(section))

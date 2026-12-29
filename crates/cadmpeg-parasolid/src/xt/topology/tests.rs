@@ -85,7 +85,7 @@ impl FixedLayout for FixtureLayout {
 fn a_spun_profile_range_is_stated_only_by_distinct_finite_bounds() {
     assert_eq!(super::spun_profile_range([0.5, 1.5]), Some([0.5, 1.5]));
     assert_eq!(super::spun_profile_range([1.5, 0.5]), Some([1.5, 0.5]));
-    let missing = crate::xt::driver::MISSING_TOLERANCE;
+    let missing = crate::records::fields::NULL_REAL;
     for unusable in [
         [0.5, 0.5],
         [0.0, -0.0],
@@ -861,6 +861,25 @@ fn last_face_shells_count_their_faces_from_the_shell_index() {
         let face = shell.xmt() + 1;
         assert_eq!(graph.shell_face_xmts(shell), Some(vec![face, face + 1]));
     }
+}
+
+/// `docs/formats/parasolid.md`: `face_anchor` heads the chain of the front faces of a sheet.
+#[test]
+fn a_sheet_shell_can_head_its_two_face_chains_with_two_faces() {
+    let faces = |anchor: u16| {
+        let mut stream = shell_record(0x100, 0x101, anchor);
+        stream.extend(face_record(0x101, 0x102, 0x100));
+        stream.extend(face_record(0x102, 1, 0x100));
+        stream.extend(face_record(0x103, 1, 0x200));
+        let graph = Graph::parse(&stream, &FixtureLayout);
+        let shells = graph.body_shape_shells().collect::<Vec<_>>();
+        let [shell] = shells[..] else {
+            return None;
+        };
+        graph.shell_face_xmts(shell)
+    };
+    assert_eq!(faces(0x102), Some(vec![0x101, 0x102]));
+    assert_eq!(faces(0x103), None, "a face of another shell");
 }
 
 #[test]

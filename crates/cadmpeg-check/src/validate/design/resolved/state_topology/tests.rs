@@ -45,9 +45,8 @@ fn loop_of(ir: &CadIr, face: usize) -> Loop {
 }
 
 fn messages(ir: &CadIr, rule: &str) -> Vec<(Option<String>, String)> {
-    design_findings(ir)
+    crate::validate::design::fixture::design_rule_findings(ir, rule, None)
         .into_iter()
-        .filter(|finding| finding.rule.as_str() == rule)
         .map(|finding| (finding.entity, finding.message))
         .collect()
 }
@@ -298,7 +297,7 @@ fn the_findings_of_resolved_states_do_not_depend_on_the_workers() {
     let with = |workers| {
         family_findings(&ir, Check::Design, |ctx, ir, ids, findings| {
             let records = DesignRecords::new(ir);
-            super::super::check_resolved_states(ctx, &records, ids, workers, findings)
+            super::super::check_resolved_states(ctx, &records, ids, None, workers, findings)
         })
     };
     let serial = with(1);

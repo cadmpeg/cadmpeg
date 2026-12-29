@@ -1648,12 +1648,14 @@ mod extrude_extents {
         let mut shared_marks = Vec::new();
         let mut shared_losses = Vec::new();
         let head_consumed = BTreeMap::new();
+        let placed_sources = BTreeSet::new();
         let requests: Vec<_> = scope_defs
             .iter()
             .map(|scope_definition| super::super::ScopePickRequest {
                 scope_definition,
                 inputs,
                 head_consumed: &head_consumed,
+                placed_sources: &placed_sources,
             })
             .collect();
         for picks in super::super::resolve_scopes(
@@ -1908,3 +1910,4 @@ mod sketch_derivation_candidates;
 mod surface_extend_tail;
 mod sweep_path;
 mod tangent_chain_set;
+mod tool_entities;

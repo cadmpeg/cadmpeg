@@ -439,7 +439,11 @@ mod flank {
     const QUARTERS: u32 = 96;
 
     pub(super) fn surface() -> SurfaceGeometry {
-        let drop = PITCH / 4.0;
+        surface_with(PITCH, RISE, 8.0, 10.0)
+    }
+
+    pub(super) fn surface_with(pitch: f64, rise: f64, inner: f64, outer: f64) -> SurfaceGeometry {
+        let drop = pitch / 4.0;
         let row = |radius: f64, lift: f64| {
             let mut poles = vec![Point3::new(radius, 0.0, lift)];
             for quarter in 0..QUARTERS {
@@ -473,7 +477,7 @@ mod flank {
                 NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
                 NurbsSurfaceAxis::new(2, knots, false),
                 NurbsSurfaceLanes::new(
-                    vec![row(8.0, 0.0), row(10.0, RISE)],
+                    vec![row(inner, 0.0), row(outer, rise)],
                     Some(vec![weights.clone(), weights]),
                 ),
                 false,
@@ -483,6 +487,17 @@ mod flank {
     }
 
     pub(super) fn point(u: f64, v: f64) -> Point3 {
+        point_with(PITCH, RISE, 8.0, 10.0, u, v)
+    }
+
+    pub(super) fn point_with(
+        pitch: f64,
+        rise: f64,
+        inner: f64,
+        outer: f64,
+        u: f64,
+        v: f64,
+    ) -> Point3 {
         let quarter = v.floor();
         let part = v - quarter;
         let basis = [
@@ -494,17 +509,21 @@ mod flank {
         let ahead = (basis[0] + basis[1]) / weight;
         let aside = (basis[1] + basis[2]) / weight;
         let start = quarter * FRAC_PI_2;
-        let radius = 8.0 + 2.0 * u;
-        let rise = (basis[1] * 0.5 + basis[2]) / weight;
+        let radius = inner + (outer - inner) * u;
+        let lift = (basis[1] * 0.5 + basis[2]) / weight;
         Point3::new(
             radius * (ahead * start.cos() - aside * start.sin()),
             radius * (ahead * start.sin() + aside * start.cos()),
-            u * RISE + (quarter + rise) * PITCH / 4.0,
+            u * rise + (quarter + lift) * pitch / 4.0,
         )
     }
 
     pub(super) fn cylinder() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(9.0))
+        cylinder_with(9.0)
+    }
+
+    pub(super) fn cylinder_with(radius: f64) -> SurfaceGeometry {
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(radius))
     }
 }
 
@@ -518,10 +537,18 @@ fn polyline(points: Vec<Point3>) -> NurbsCurve {
 
 #[test]
 fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
-    let (surface, cylinder) = (flank::surface(), flank::cylinder());
+    // Choose a steeper radial rise and inner-edge sample so even the span-
+    // midpoint restart picks a midpoint on the adjacent turn (~1.79 mm away),
+    // exercising `seed_on_supports` to recover the chart's own turn.
+    let (pitch, rise, inner, outer, u) = (4.0, 8.0, 16.0, 20.0, 0.1);
+    let radius = inner + (outer - inner) * u;
+    let (surface, cylinder) = (
+        flank::surface_with(pitch, rise, inner, outer),
+        flank::cylinder_with(radius),
+    );
     let supports = [Support::Analytic(&surface), Support::Analytic(&cylinder)];
     let points = (0..=8)
-        .map(|k| flank::point(0.5, 29.3 + f64::from(k) / 4.0))
+        .map(|k| flank::point_with(pitch, rise, inner, outer, u, 29.3 + f64::from(k) / 4.0))
         .collect::<Vec<_>>();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -548,8 +575,8 @@ fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
             .unwrap()
             .unwrap()
             .get();
-        assert!((p.x.hypot(p.y) - 9.0).abs() < 2.0e-5, "{at}: {p:?}");
-        let height = flank::point(0.5, 29.3 + at / 4.0).z;
+        assert!((p.x.hypot(p.y) - radius).abs() < 2.0e-5, "{at}: {p:?}");
+        let height = flank::point_with(pitch, rise, inner, outer, u, 29.3 + at / 4.0).z;
         assert!((p.z - height).abs() < 0.05, "{at}: {p:?}");
     }
 }

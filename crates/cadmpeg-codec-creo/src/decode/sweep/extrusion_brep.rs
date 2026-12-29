@@ -8,7 +8,7 @@ use super::super::feature_history::link::generated_profile_entry_is_admissible;
 use super::super::holes::placement::ExtrusionSpan;
 use super::super::native::annotate;
 use super::super::sketch::intersect::section_point_in_model;
-use super::super::sketch_ids::model_sketch_id;
+use super::super::sketch_ids::{definition_id_counts, model_sketch_id_with_counts};
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -47,7 +47,7 @@ use cadmpeg_ir::topology::{
     Vertex,
 };
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const GENERATED_EXTRUSION_SIDE_KINDS: &[crate::surface::SurfaceKind] = &[
     crate::surface::SurfaceKind::Plane,
@@ -111,7 +111,6 @@ fn copy_ring_coedges(ids: &[CoedgeId]) -> Result<Vec<CoedgeId>, cadmpeg_core::Co
 
 fn sketch_profiles_cover_generated_extrusion_sides(
     scan: &ContainerScan,
-    definition: &crate::feature::definitions::FeatureDefinition,
     feature_id: u32,
     section: &Section,
 ) -> bool {
@@ -134,9 +133,10 @@ fn sketch_profiles_cover_generated_extrusion_sides(
             let Some(external_id) = entry.source_entity_id() else {
                 continue;
             };
-            let entity = format!(
-                "creo:featdefs:sketch_entity#{}:{external_id}",
-                definition.identity.id()
+            let entity = super::super::sketch_ids::sketch_member_text(
+                &section.id,
+                "sketch_entity",
+                external_id,
             );
             let Some(matched) = profile_entity_set.get(entity.as_str()) else {
                 continue;
@@ -172,6 +172,7 @@ struct ExtrusionPlan {
 fn extrusion_plan(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
+    counts: &BTreeMap<u32, usize>,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     transform: &crate::placement::FeatureSectionTransform,
@@ -184,7 +185,7 @@ fn extrusion_plan(
             "the placed section has no single feature definition".to_owned()
         ));
     };
-    let Some(sketch_id) = model_sketch_id(scan, definition) else {
+    let Some(sketch_id) = model_sketch_id_with_counts(counts, definition) else {
         return Ok(Err("the section has no sketch".to_owned()));
     };
     let Some(span) =
@@ -205,7 +206,7 @@ fn extrusion_plan(
     let profiles = if let Some(circle) = circle {
         ProfileEntity::new(ctx, circle, false)?.map(|entity| vec![vec![entity]])
     } else if source_carriers.section(&sketch_id).is_some_and(|section| {
-        sketch_profiles_cover_generated_extrusion_sides(scan, definition, feature_id, section)
+        sketch_profiles_cover_generated_extrusion_sides(scan, feature_id, section)
     }) {
         resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 1)?
     } else {
@@ -299,6 +300,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
+    let counts = definition_id_counts(scan);
     let mut transferred = 0;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
@@ -330,7 +332,15 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
             span,
             profiles,
             cap_pcurves,
-        } = match extrusion_plan(ctx, scan, ir, source_carriers, transform, feature_id)? {
+        } = match extrusion_plan(
+            ctx,
+            scan,
+            &counts,
+            ir,
+            source_carriers,
+            transform,
+            feature_id,
+        )? {
             Ok(plan) => plan,
             Err(reason) => {
                 diagnostics

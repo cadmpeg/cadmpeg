@@ -3,12 +3,16 @@
 
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
+mod appearance;
 mod construction_planes;
 mod cylinder_rows;
 mod general_tolerance;
+mod hole_places;
 mod pmi;
+mod pmi_notes;
 mod revolved_rows;
 mod row_owners;
+mod sketch_arc_sense;
 
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::visible_surface;
@@ -85,6 +89,7 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     .expect("validate the model and fidelity");
     assert!(fidelity.is_ok(), "{fidelity:#?}");
     assert!(result.ir().native.namespace_any("creo").is_some());
+    sketch_arc_sense::nist_ctc_01_saved_arc_keeps_its_left_half(&result);
     nist_ctc_01_surface_frames_and_boundary_vertex_match_source(&result);
     nist_ctc_01_rounded_hexagon_has_oblique_cylinder_intersection(&result);
     nist_ctc_01_cylinder_intersections_have_surface_curves(&result);

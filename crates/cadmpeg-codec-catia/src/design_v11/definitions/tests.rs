@@ -166,6 +166,34 @@ fn a_sketch_places_a_plane_offset_from_a_face() {
 }
 
 #[test]
+fn an_offset_from_a_sketched_face_runs_against_the_outward_normal() {
+    let face = || NamedEntity::new(XY_PLANE, "FeatureRSUR");
+    for (orientation, kind, z, normal_z) in
+        [(0, "negated", -10.0, -1.0), (1, "parameter", 10.0, 1.0)]
+    {
+        let mut records = offset(orientation, face());
+        records.extend([
+            NamedEntity::new(9, "PRTSketch")
+                .named("Sketch")
+                .one("AbsoluteAxis", 10),
+            NamedEntity::new(10, "SketchSupport")
+                .one("GenerElts", XY_PLANE)
+                .property(
+                    "DataBloc",
+                    Property::Reals(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
+                ),
+        ]);
+        let result = part(&[ELEMENT, 9], records);
+        let (placed, unstated) = plane(&result, ELEMENT);
+        assert!(!unstated);
+        assert_eq!(placed["inputs"][0]["value"]["value"]["kind"], kind);
+        near(vector(&placed["resolved"]["origin"]), [0.0, 0.0, z]);
+        near(vector(&placed["resolved"]["normal"]), [0.0, 0.0, normal_z]);
+        assert!(!assumed(&result) && !unplaced(&result));
+    }
+}
+
+#[test]
 fn a_sketch_with_either_normal_places_a_plane_last() {
     let sketch = |first: u8, field: &'static str, normal: f64| {
         [
@@ -335,6 +363,44 @@ fn a_point_on_a_plane_has_two_coordinates() {
         assert_eq!(assumed(&result), open);
     }
     assert!(assumed(&point(Some([-1.0, 0.0, 0.0]), Some(40))));
+}
+
+#[test]
+fn a_plane_frame_is_perpendicular_for_the_near_parallel_pair() {
+    let s = 1.0 / 3.0_f64.sqrt();
+    let (plane_ratios, mut records) = coordinates(20, "Real", &[1.0, 1.0, 1.0]);
+    let (direction_ratios, direction_records) = coordinates(40, "Real", &[s + 1.0e-12, s, s]);
+    let (values, value_records) = coordinates(10, "LENGTH", &[1.0, 0.0]);
+    records.extend(direction_records);
+    records.extend(value_records);
+    records.extend([
+        scalar(30, "LENGTH", 0.0),
+        NamedEntity::new(7, "GSMPlane").one("TypeObject", 8),
+        NamedEntity::new(8, "GSMPlaneEquation")
+            .list("Ratio", &plane_ratios)
+            .one("Length", 30),
+        NamedEntity::new(9, "GSMDirection")
+            .one("RatioX", direction_ratios[0])
+            .one("RatioY", direction_ratios[1])
+            .one("RatioZ", direction_ratios[2]),
+        element("GSMPoint"),
+        NamedEntity::new(DEFINITION, "GSMPointOnPlane")
+            .one("Support", 7)
+            .one("Direction", 9)
+            .list("Values", &values)
+            .property("Position", Property::Reals(vec![1.0, -1.0, 0.0])),
+    ]);
+    let result = decode(
+        outer_container_catpart(&named_part(&[ELEMENT], records)).0,
+        &DecodeOptions::default(),
+    );
+    let (stated, _) = plane(&result, ELEMENT);
+    let resolved = &stated[0]["resolved"];
+    assert!(!resolved.is_null(), "the point was not placed");
+    let at = vector(resolved);
+    let along = at[0] * s + at[1] * s + at[2] * s;
+    assert!(along.abs() <= 1.0e-15, "|dot| = {along}, point = {at:?}");
+    assert_eq!(design_findings(&result), Vec::<String>::new());
 }
 
 #[test]

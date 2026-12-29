@@ -351,7 +351,7 @@ fn children<'a>(
         )
         .map_err(|error| malformed(&error))?;
         reader
-            .skip(child.next_offset() - reader.position())
+            .advance_past(&child)
             .map_err(|error| malformed(&error))?;
         if child.typecode == END_OF_TABLE {
             return Ok(());

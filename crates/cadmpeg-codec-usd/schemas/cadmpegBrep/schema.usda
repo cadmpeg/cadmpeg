@@ -1,0 +1,336 @@
+#usda 1.0
+(
+    """
+    Applied API schemas for the PrelimBrep prim of the preliminary
+    UsdSolid schema. They add facts to its elements. A reader that does
+    not know them reads the same B-rep.
+
+    SPDX-License-Identifier: Apache-2.0
+    """
+    subLayers = [
+        @usd/schema.usda@
+    ]
+)
+
+over "GLOBAL" (
+    customData = {
+        string libraryName = "cadmpegBrep"
+        string libraryPath = "."
+        bool skipCodeGeneration = true
+    }
+)
+{
+}
+
+class "CadmpegBrepElementAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "BrepElementAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    Identities, names, tolerances, and topological names of the elements
+    of one PrelimBrep. Each authored array is parallel to the elements of
+    its type.
+    """
+)
+{
+    uniform token cadmpeg:brepElement:bodyKind (
+        allowedTokens = [
+            "solid", "sheet", "wire", "general"
+        ]
+        doc = """
+        Kind of the body.
+        """
+    )
+
+    uniform string[] cadmpeg:brepElement:faceIds (
+        doc = """
+        Face identities. An identity stays the same in each stored
+        state of a design.
+        """
+    )
+
+    uniform string[] cadmpeg:brepElement:edgeIds (
+        doc = """
+        Edge identities, with the rule of faceIds.
+        """
+    )
+
+    uniform string[] cadmpeg:brepElement:vertexIds (
+        doc = """
+        Vertex identities, with the rule of faceIds.
+        """
+    )
+
+    uniform string[] cadmpeg:brepElement:faceNames (
+        doc = """
+        Face names that a user gave. An empty string is no name.
+        """
+    )
+
+    uniform string[] cadmpeg:brepElement:edgeNames (
+        doc = """
+        Edge names that a user gave. An empty string is no name.
+        """
+    )
+
+    uniform double[] cadmpeg:brepElement:faceTolerances (
+        doc = """
+        Face tolerances. A negative value is not stated, and
+        brep:intersectTol3d applies.
+        """
+    )
+
+    uniform double[] cadmpeg:brepElement:edgeTolerances (
+        doc = """
+        Edge tolerances, with the rule of faceTolerances.
+        """
+    )
+
+    uniform double[] cadmpeg:brepElement:vertexTolerances (
+        doc = """
+        Vertex tolerances, with the rule of faceTolerances.
+        """
+    )
+
+    rel cadmpeg:brepElement:topologyNames (
+        doc = """
+        The CadmpegTopologyNames prim that the name node arrays index.
+        """
+    )
+
+    uniform int[] cadmpeg:brepElement:faceNameNodes (
+        doc = """
+        Node index of the topological name of each face. -1 is none.
+        """
+    )
+
+    uniform int[] cadmpeg:brepElement:edgeNameNodes (
+        doc = """
+        Node index of the topological name of each edge. -1 is none.
+        """
+    )
+
+    uniform int[] cadmpeg:brepElement:vertexNameNodes (
+        doc = """
+        Node index of the topological name of each vertex. -1 is none.
+        """
+    )
+
+    uniform int[] cadmpeg:brepElement:addedLoops (
+        doc = """
+        Loops that the writer added to obey the rules of PrelimBrep.
+        The source has no such loop.
+        """
+    )
+
+    uniform int[] cadmpeg:brepElement:addedEdges (
+        doc = """
+        Edges that the writer added, for example seams. The source has
+        no such edge.
+        """
+    )
+
+    uniform int[] cadmpeg:brepElement:addedVertices (
+        doc = """
+        Vertices that the writer added, for example the vertex of a
+        closed edge. The source has no such vertex.
+        """
+    )
+}
+
+class "CadmpegBrepMeshAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "BrepMeshAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    Applied to a Mesh that a writer made from a PrelimBrep, so that a
+    reader does not read one shape two times. This API retires when
+    UsdSolid defines the relation.
+    """
+)
+{
+    rel cadmpeg:brepMesh:source (
+        doc = """
+        The PrelimBrep prim.
+        """
+    )
+}
+
+class "CadmpegBrepExactCarrierAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "BrepExactCarrierAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:brepExactCarrier"
+    }
+    doc = """
+    The exact analytic carriers of some elements of one type. The NURBS
+    carrier of the PrelimBrep stays authored and is the exact rational
+    form of the same carrier. One instance holds one carrier type. The
+    parameterizations are those of ISO 10303-42, and angles are in
+    radians, as in the analytic names that UsdSolid reserves. This API
+    retires when UsdSolid adopts analytic carriers.
+    """
+)
+{
+    uniform token elementType (
+        allowedTokens = [
+            "face", "edge", "wireEdge", "edgeuse"
+        ]
+        doc = """
+        Type of the elements. An edgeuse carrier is a parameter-space
+        curve; its points and vectors have z equal to 0.
+        """
+    )
+
+    uniform int[] elementIndices (
+        doc = """
+        Index of each element in the arrays of the PrelimBrep.
+        """
+    )
+
+    uniform token carrierType (
+        allowedTokens = [
+            "plane", "cylinder", "cone", "sphere", "torus",
+            "line", "circle", "ellipse", "parabola", "hyperbola"
+        ]
+        doc = """
+        Carrier type of each element of this instance.
+        """
+    )
+
+    uniform point3d[] origin (
+        doc = """
+        Origin or center of each carrier.
+        """
+    )
+
+    uniform vector3d[] axis (
+        doc = """
+        Unit axis or normal of each carrier. For a line, the unit
+        direction.
+        """
+    )
+
+    uniform vector3d[] refDirection (
+        doc = """
+        Unit reference direction of each carrier.
+        """
+    )
+
+    uniform double[] radius (
+        doc = """
+        Radius, major radius, radius along refDirection, or focal
+        distance of each carrier.
+        """
+    )
+
+    uniform double[] secondaryRadius (
+        doc = """
+        Minor radius, or radius along the second axis.
+        """
+    )
+
+    uniform double[] semiAngle (
+        doc = """
+        Semi-angle of each cone.
+        """
+    )
+
+    uniform double[] parameterMap (
+        doc = """
+        Pairs {scale, offset} that map the NURBS parameter to the
+        exact parameter of a curve when the map is affine.
+        """
+    )
+}
+
+class "CadmpegBrepConstructionAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "BrepConstructionAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:brepConstruction"
+    }
+    doc = """
+    The construction of the carrier of one element: for example an offset,
+    an extrusion, a blend, or an intersection curve. The carrier that the
+    PrelimBrep holds is the solved form. Operands that this API does not
+    name are additional properties below
+    cadmpeg:brepConstruction:<instance>:arg.
+    """
+)
+{
+    uniform token elementType (
+        allowedTokens = [
+            "face", "edge", "wireEdge", "edgeuse"
+        ]
+        doc = """
+        Type of the element.
+        """
+    )
+
+    uniform int[] elementIndices (
+        doc = """
+        Elements that share the construction.
+        """
+    )
+
+    uniform token construction (
+        doc = """
+        Construction, by its CADIR name in camel case.
+        """
+    )
+
+    rel operands (
+        doc = """
+        PrelimBrep prims that hold the operand carriers.
+        """
+    )
+
+    uniform int[] operandTargets (
+        doc = """
+        Index into operands for each operand.
+        """
+    )
+
+    uniform token[] operandElementTypes (
+        doc = """
+        Element type of each operand.
+        """
+    )
+
+    uniform int[] operandElementIndices (
+        doc = """
+        Element index of each operand.
+        """
+    )
+
+    uniform double distance (
+        doc = """
+        Offset distance, or blend radius.
+        """
+    )
+
+    uniform vector3d direction (
+        doc = """
+        Extrusion direction.
+        """
+    )
+
+    uniform point3d axisOrigin (
+        doc = """
+        Origin of the axis of revolution.
+        """
+    )
+
+    uniform vector3d axisDirection (
+        doc = """
+        Direction of the axis of revolution.
+        """
+    )
+}

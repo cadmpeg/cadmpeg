@@ -37,14 +37,15 @@ pub(super) fn parse(
     let width = size.width.get();
     let height = size.height.get();
     let view_box = numbers(root.attribute("viewBox").unwrap_or(""));
-    if root.tag_name().name() != "svg"
-        || root.tag_name().namespace() != Some(SVG_NAMESPACE)
-        || mm(root.attribute("width")) != Some(width)
-        || mm(root.attribute("height")) != Some(height)
-        || view_box.as_deref() != Some(&[0.0, 0.0, width, height])
+    if svg_element(root).is_none()
+        || !matches_length(length_mm(root.attribute("width")), width)
+        || !matches_length(length_mm(root.attribute("height")), height)
+        || !matches_view_box(view_box.as_deref(), width, height)
         || unsupported(root, &["width", "height", "viewBox", "id", "version"])
     {
-        return Err(CodecError::malformed("SVG needs a millimetre viewport and matching zero-origin viewBox without root presentation overrides"));
+        return Err(CodecError::malformed(
+            "SVG needs a sized viewport and a matching zero-origin viewBox without root presentation overrides",
+        ));
     }
     let mut output = TemplateGeometry::default();
     let mut pending = root
@@ -182,8 +183,54 @@ fn unsupported(node: Node<'_, '_>, allowed: &[&str]) -> bool {
     })
 }
 
-fn mm(text: Option<&str>) -> Option<f64> {
-    parse_finite(text?.strip_suffix("mm")?.trim())
+/// An `svg` root in the SVG namespace. Sheet size and geometry both require it.
+pub(super) fn svg_element<'a, 'input>(root: Node<'a, 'input>) -> Option<Node<'a, 'input>> {
+    (root.tag_name().name() == "svg" && root.tag_name().namespace() == Some(SVG_NAMESPACE))
+        .then_some(root)
+}
+
+/// Sheet size from the root `width` and `height`. `viewBox` is not a size.
+pub(super) fn sheet_size(root: Node<'_, '_>) -> Option<SheetSize> {
+    let root = svg_element(root)?;
+    Some(SheetSize {
+        width: PositiveLength::new(length_mm(root.attribute("width"))?)?,
+        height: PositiveLength::new(length_mm(root.attribute("height"))?)?,
+    })
+}
+
+/// A positive length in millimetres. The suffixes are `mm`, `cm`, `in`, `pt`, `pc`, and `px`.
+pub(super) fn length_mm(text: Option<&str>) -> Option<f64> {
+    let text = text?.trim();
+    for (unit, factor) in [
+        ("mm", 1.0),
+        ("cm", 10.0),
+        ("in", 25.4),
+        ("pt", 25.4 / 72.0),
+        ("pc", 25.4 / 6.0),
+        ("px", 25.4 / 96.0),
+    ] {
+        if let Some(number) = text.strip_suffix(unit) {
+            return parse_finite(number.trim()).map(|number| number * factor);
+        }
+    }
+    None
+}
+
+/// A view box within `1e-9` mm of the converted width and height is that viewport (`docs/formats/freecad_fcstd.md`).
+const VIEW_BOX_ABS_MM: f64 = 1e-9;
+
+fn matches_length(length: Option<f64>, expected: f64) -> bool {
+    length.is_some_and(|length| (length - expected).abs() <= VIEW_BOX_ABS_MM)
+}
+
+fn matches_view_box(view_box: Option<&[f64]>, width: f64, height: f64) -> bool {
+    let Some([x, y, box_width, box_height]) = view_box else {
+        return false;
+    };
+    matches_length(Some(*x), 0.0)
+        && matches_length(Some(*y), 0.0)
+        && matches_length(Some(*box_width), width)
+        && matches_length(Some(*box_height), height)
 }
 
 fn number(node: Node<'_, '_>, name: &str, default: Option<f64>) -> Option<f64> {
@@ -195,6 +242,14 @@ fn number(node: Node<'_, '_>, name: &str, default: Option<f64>) -> Option<f64> {
 
 fn point(x: f64, y: f64, height: f64) -> Option<FiniteVector<2>> {
     FiniteVector::new([x, height - y])
+}
+
+fn point_attr(node: Node<'_, '_>, x: &str, y: &str, height: f64) -> Option<FiniteVector<2>> {
+    point(
+        number(node, x, Some(0.0))?,
+        number(node, y, Some(0.0))?,
+        height,
+    )
 }
 
 fn rectangle(node: Node<'_, '_>, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
@@ -218,27 +273,15 @@ fn rectangle(node: Node<'_, '_>, height: f64) -> Option<Vec<DrawingCurveGeometry
 
 fn circle(node: Node<'_, '_>, height: f64) -> Option<DrawingCurveGeometry> {
     Some(DrawingCurveGeometry::Circle {
-        center: point(
-            number(node, "cx", Some(0.0))?,
-            number(node, "cy", Some(0.0))?,
-            height,
-        )?,
+        center: point_attr(node, "cx", "cy", height)?,
         radius: PositiveLength::new(number(node, "r", None)?)?,
     })
 }
 
 fn line(node: Node<'_, '_>, height: f64) -> Option<DrawingCurveGeometry> {
     Some(DrawingCurveGeometry::Line {
-        start: point(
-            number(node, "x1", Some(0.0))?,
-            number(node, "y1", Some(0.0))?,
-            height,
-        )?,
-        end: point(
-            number(node, "x2", Some(0.0))?,
-            number(node, "y2", Some(0.0))?,
-            height,
-        )?,
+        start: point_attr(node, "x1", "y1", height)?,
+        end: point_attr(node, "x2", "y2", height)?,
     })
 }
 
@@ -299,20 +342,39 @@ fn editable_key<'a>(node: Node<'a, '_>) -> Option<&'a str> {
 }
 
 fn path(text: &str, height: f64) -> Option<Vec<DrawingCurveGeometry>> {
-    let mut expanded = String::new();
-    for character in text.chars() {
-        if character.is_ascii_alphabetic() {
-            expanded.push(' ');
-            expanded.push(character);
-            expanded.push(' ');
-        } else {
-            expanded.push(character);
+    let bytes = text.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
+            i += 1;
         }
+        if i == bytes.len() {
+            break;
+        }
+        let start = i;
+        if bytes[i].is_ascii_alphabetic() {
+            i += 1;
+        } else {
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b',' {
+                if matches!(bytes[i], b'e' | b'E')
+                    && i > start
+                    && (bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.')
+                    && bytes
+                        .get(i + 1)
+                        .is_some_and(|next| next.is_ascii_digit() || matches!(next, b'+' | b'-'))
+                {
+                    i += 1 + usize::from(matches!(bytes[i + 1], b'+' | b'-'));
+                    continue;
+                }
+                if bytes[i].is_ascii_alphabetic() {
+                    break;
+                }
+                i += 1;
+            }
+        }
+        tokens.push(&text[start..i]);
     }
-    let tokens = expanded
-        .split(|c: char| c.is_ascii_whitespace() || c == ',')
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>();
     let mut index = 0;
     let mut command = "";
     let mut current = [0.0, 0.0];

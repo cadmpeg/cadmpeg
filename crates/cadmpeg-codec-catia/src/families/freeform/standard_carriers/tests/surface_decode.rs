@@ -53,7 +53,8 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_no_cache.extend_from_slice(&p30);
     let recs1 = crate::wire::records::consolidated_records(&stream_no_cache);
     let journal1 = AllocationJournal::new(&recs1);
-    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], 0)
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], 0, &mut refusal)
         .expect("b2 03 30 resolves plane skipping 0x05");
     assert!((plane1.origin().get().z - 5.0).abs() < 1.0e-9);
 
@@ -81,8 +82,15 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_with_cache.extend_from_slice(&p31);
     let recs2 = crate::wire::records::consolidated_records(&stream_with_cache);
     let journal2 = AllocationJournal::new(&recs2);
-    let plane2 = resolve_b2_plane(&stream_with_cache, &[], &journal2, &recs2[1], 0)
-        .expect("b2 03 30 with 0x31 cache");
+    let plane2 = resolve_b2_plane(
+        &stream_with_cache,
+        &[],
+        &journal2,
+        &recs2[1],
+        0,
+        &mut refusal,
+    )
+    .expect("b2 03 30 with 0x31 cache");
     assert!((plane2.origin().get().z - 5.0).abs() < 1.0e-9);
 }
 
@@ -527,6 +535,47 @@ fn u32_a34_non_positive_weight_and_closed_axis_are_reported() {
         surface.u_periodic() || refusal.note_count() > 0,
         "closed-axis marker [0x00, 0x00] must be kept or reported"
     );
+}
+
+#[test]
+fn u32_a34_refuses_a_non_finite_pole_with_a_loss() {
+    let mut payload = Vec::new();
+    for (degree, knots) in [(1_u32, [0.0_f64, 1.0]), (1_u32, [0.0_f64, 1.0])] {
+        payload.extend_from_slice(&degree.to_le_bytes());
+        payload.extend_from_slice(&2_u32.to_le_bytes());
+        payload.push(0x04);
+        for knot in knots {
+            payload.extend_from_slice(&knot.to_le_bytes());
+        }
+        payload.push(0x01);
+    }
+    payload.extend_from_slice(&[0x00, 0x00]);
+    for index in 0..4 {
+        let x = if index == 0 { f64::NAN } else { 1.0 };
+        for value in [x, 0.0_f64, 0.0_f64] {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    for ordinal in [1_u16, 1, 1, 1] {
+        payload.extend_from_slice(&ordinal.to_le_bytes());
+    }
+    for value in [0.0_f64, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    payload.extend_from_slice(&[0x00; 76]);
+    payload.extend_from_slice(&[0xfe, 0xff, 0xfe, 0xff]);
+    let mut record = vec![0xa5, 0x03, 0x34];
+    record.extend_from_slice(&u32::try_from(payload.len()).expect("len").to_le_bytes());
+    record.push(0x05);
+    record.extend_from_slice(&payload);
+    let records = crate::wire::records::consolidated_records(&record);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surface = crate::test_support::with_service_context(|ctx| {
+        super::super::decode_u32_nurbs_surface(ctx, &record, &[], &records[0], &mut refusal)
+    })
+    .expect("ok");
+    assert!(surface.is_none());
+    assert!(refusal.note_count() > 0);
 }
 
 #[test]

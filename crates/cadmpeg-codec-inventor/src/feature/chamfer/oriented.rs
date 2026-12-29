@@ -61,7 +61,9 @@ fn join<'a>(
         return None;
     }
     let mut joined = Vec::new();
-    for (edge_item, edge_source) in historical::listed_sources(edges, by_reference)? {
+    for (edge_item, edge_source) in
+        historical::sources(edges, by_reference, historical::EmptyItems::Skip)?
+    {
         let key = historical::EdgeKey::new(edge_item, edge_source)?;
         let edge = inventory
             .edge_inputs

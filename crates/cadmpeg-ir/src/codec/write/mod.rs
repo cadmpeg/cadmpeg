@@ -52,7 +52,7 @@ mod native;
 pub use loss::{
     edit_dropped_note, edit_unverified, face_partial, general_tolerance_dropped, listed_message,
     native_records_omitted, output_empty, partial_topology_omitted, record_invalid, rule_invalid,
-    solid_partial, ListedExportLoss,
+    solid_partial, sorted_unique_ids, ListedExportLoss,
 };
 #[doc(hidden)]
 pub mod partial;
@@ -60,6 +60,9 @@ pub mod partial;
 pub use partial::{
     leave_out, without_faces_and_bodies, without_partial_topology, LeftOut, NamedOutside,
 };
+mod released;
+#[doc(hidden)]
+pub use released::{record_ids, release_records, state_record_ids, ReleasedRecords};
 mod scene;
 pub mod target;
 
@@ -134,6 +137,17 @@ pub trait EncoderBackend {
     /// encoder writes such a state.
     const EDIT_SUPPORT: EditSupport;
 
+    /// Whether this encoder writes its primary payload through a caller-held
+    /// [`Spool`] for at least one target.
+    const USES_SPOOL: bool = false;
+
+    /// Whether this encoder writes its primary payload through a caller-held
+    /// [`Spool`] for `target`.
+    #[must_use]
+    fn uses_spool(_target: target::TargetRequest<'_>) -> bool {
+        Self::USES_SPOOL
+    }
+
     /// Whether the writer compares a document that its caller states
     /// unedited ([`EncodeInput::unedited`]) with the digests its decode
     /// recorded. Where it does not, the caller's decode records no digest.
@@ -195,6 +209,9 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// What this encoder plans from, [`EncoderBackend::DEMAND`].
     fn demand(&self) -> DecodeDemand;
 
+    /// [`EncoderBackend::uses_spool`].
+    fn uses_spool(&self, target: target::TargetRequest<'_>) -> bool;
+
     /// [`EncoderBackend::COMPARES_UNEDITED`].
     fn compares_unedited(&self) -> bool;
 
@@ -232,6 +249,10 @@ impl<E: EncoderBackend> Encoder for E {
 
     fn demand(&self) -> DecodeDemand {
         E::DEMAND
+    }
+
+    fn uses_spool(&self, target: target::TargetRequest<'_>) -> bool {
+        E::uses_spool(target)
     }
 
     fn compares_unedited(&self) -> bool {
@@ -2150,6 +2171,7 @@ impl EncoderBackend for CadirEncoder {
     const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
+    const USES_SPOOL: bool = true;
 
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;

@@ -1,8 +1,8 @@
 use super::{
-    annotation_settings, install, render_settings, render_userdata, ANONYMOUS, CLASS_END,
-    CLASS_USERDATA, SETTINGS_TABLE,
+    annotation_settings, install, render_settings, render_userdata, ANONYMOUS, CLASS_USERDATA,
+    SETTINGS_TABLE,
 };
-use crate::chunks::ArchiveVersion;
+use crate::chunks::{ArchiveVersion, TCODE_CLASS_END as CLASS_END};
 use crate::class_wrapper::{ClassUserdata, UserdataDescriptor};
 use crate::test_support::test_dump::{
     anonymous_chunk, crc_chunk, long_chunk, metadata_record, push_f64, push_i32, short_chunk,
@@ -421,5 +421,40 @@ fn malformed_render_userdata_before_render_settings_is_validated() {
             .iter()
             .any(|rec| rec.field("parse_error").is_some()),
         "{settings:?}"
+    );
+}
+
+#[test]
+fn length_reports_nonfinite_at_first_byte() {
+    let mut bytes = vec![0xa5; 3];
+    let offset = bytes.len();
+    bytes.extend(f64::NAN.to_le_bytes());
+    let mut reader =
+        crate::chunks::BoundedReader::new(&bytes, offset, bytes.len()).expect("reader");
+    let scale = crate::test_support::millimeter_scale(1.0);
+    let error = super::length(&mut reader, scale).expect_err("nonfinite length");
+    assert!(
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { offset: reported, .. } if reported == offset
+        ),
+        "expected offset {offset}, got {error:?}"
+    );
+}
+
+#[test]
+fn annotation_scale_reports_nonfinite_at_first_byte() {
+    let mut bytes = vec![0xa5; 3];
+    let offset = bytes.len();
+    bytes.extend(f64::NAN.to_le_bytes());
+    let mut reader =
+        crate::chunks::BoundedReader::new(&bytes, offset, bytes.len()).expect("reader");
+    let error = super::annotation_scale(&mut reader).expect_err("nonfinite annotation scale");
+    assert!(
+        matches!(
+            error,
+            crate::chunks::FramingError::Structural { offset: reported, .. } if reported == offset
+        ),
+        "expected offset {offset}, got {error:?}"
     );
 }

@@ -3,10 +3,9 @@
 //! which starts at zero, and the bend, which starts above it.
 
 use super::{PositionalCylinderFrame, EPS_SURFACE_AGREEMENT};
-use crate::vecmath::local_system_lanes;
+use crate::vecmath::{cross, local_system_lanes};
 use crate::{psb, scalar};
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::math::Vector3;
 
 struct Envelope {
     angular: [f64; 2],
@@ -80,7 +79,7 @@ impl Envelope {
     fn agrees(&self, frame: &PositionalCylinderFrame) -> bool {
         let axis = frame.frame().axis();
         let u = frame.frame().ref_direction();
-        let v = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(u)));
+        let v = cross(axis, u);
         let on_model_axes = u
             .into_iter()
             .chain(v)
@@ -94,16 +93,9 @@ impl Envelope {
             .chain([frame.radius().get()])
             .map(f64::abs)
             .fold(1.0, f64::max);
-        let [first, second] = self.corners;
-        let patch = frame.patch_box([self.angular, self.axial]);
+        let tol = EPS_SURFACE_AGREEMENT * scale;
         on_model_axes
-            && patch.into_iter().enumerate().all(|(i, computed)| {
-                let stored = [first[i].min(second[i]), first[i].max(second[i])];
-                computed
-                    .into_iter()
-                    .zip(stored)
-                    .all(|(a, b)| (a - b).abs() <= EPS_SURFACE_AGREEMENT * scale)
-            })
+            && frame.patch_box_matches_exactly([self.angular, self.axial], self.corners, tol)
     }
 
     fn inline_frame(
@@ -152,7 +144,7 @@ fn rotation_radius_splits<'a>(
         view.seek(close)?;
         (view.u8() == Some(psb::token::COMPOUND_CLOSE)).then_some(())?;
         let [u, _, v, origin] = local_system_lanes(slots);
-        let axis = <[f64; 3]>::from(Vector3::from(u).cross(Vector3::from(v)));
+        let axis = cross(u, v);
         Some(RotationRadiusSplit {
             origin,
             axis,
@@ -213,8 +205,5 @@ pub(crate) fn parameter_bounds(
 
 pub(super) fn named_boundary(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
     let envelope = Envelope::bend(body, cache)?;
-    let marker = b"\xe0\0srf_prim_ptr(cylinder)\0";
-    let mut view = View::over_retained(body);
-    view.seek(envelope.end)?;
-    (view.take(marker.len())? == marker).then_some(envelope.end)
+    super::starts_with_cylinder_prototype(body, envelope.end).then_some(envelope.end)
 }

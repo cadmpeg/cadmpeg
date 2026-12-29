@@ -33,6 +33,7 @@ mod parallel;
 mod parameters;
 mod records;
 mod recovery;
+pub(crate) mod reference;
 pub(crate) mod schema_identifier;
 mod short_names;
 mod signature;
@@ -665,6 +666,8 @@ pub(crate) enum ParseDiagnosticKind {
     EntityNameUnreadable,
     SchemaObjectIdentifierOutOfRange,
     ImplementationLevelUnverified,
+    /// A circular anchor reference or an unresolved `REFERENCE` entry became `$`.
+    ReferenceUnresolved,
 }
 
 impl ParseDiagnosticKind {
@@ -931,6 +934,7 @@ fn named_carrier_arities(name: &str) -> &'static [usize] {
         | "ANNOTATION_FILL_AREA_OCCURRENCE"
         | "ANNOTATION_PLANE"
         | "AXIS2_PLACEMENT_3D"
+        | "BOUNDED_SURFACE_CURVE"
         | "CONICAL_SURFACE"
         | "CURVE_BOUNDED_SURFACE"
         | "ELLIPSE"
@@ -1053,9 +1057,10 @@ impl Parser<'_, '_, '_> {
         ) {
             Ok(references) => references,
             Err(ValidationError::Invalid(message)) => {
-                push_header_metadata_diagnostic(
+                push_diagnostic(
                     &mut self.diagnostics,
                     header.first().map_or(0, |record| record.offset),
+                    ParseDiagnosticKind::HeaderMetadataNoncanonical,
                     format_args!("{message}"),
                 );
                 Vec::new()
@@ -1144,9 +1149,10 @@ impl Parser<'_, '_, '_> {
         if let Err(message) =
             validate_header_data_references(&header_data_references, &data_section_names)
         {
-            push_header_metadata_diagnostic(
+            push_diagnostic(
                 &mut self.diagnostics,
                 header.first().map_or(0, |record| record.offset),
+                ParseDiagnosticKind::HeaderMetadataNoncanonical,
                 format_args!("{message}"),
             );
         }
@@ -1208,7 +1214,13 @@ impl Parser<'_, '_, '_> {
             return self.err("input length overflows the expansion payload allowance");
         };
         if !anchors.is_empty() || !self.given_up_anchors.is_empty() {
-            null_circular_anchor_references(&mut anchors);
+            for (offset, message) in null_circular_anchor_references(&mut anchors) {
+                self.diagnostic(
+                    offset,
+                    ParseDiagnosticKind::ReferenceUnresolved,
+                    format_args!("{message}"),
+                );
+            }
             let values = anchor_values(&anchors, self.budget)?;
             let bounded = expand_items(
                 &mut AnchorResolver::new(
@@ -1226,21 +1238,25 @@ impl Parser<'_, '_, '_> {
             implementation_level
                 .class3_occurrence_restriction()
                 .filter(|_| {
-                    header
-                        .iter()
-                        .any(|record| record.parameters.iter().any(contains_class3_occurrence))
-                        || anchors.iter().any(|anchor| {
-                            contains_class3_occurrence(&anchor.value)
-                                || anchor
-                                    .tags
-                                    .iter()
-                                    .any(|tag| contains_class3_occurrence(&tag.value))
+                    header.iter().any(|record| {
+                        record
+                            .parameters
+                            .iter()
+                            .any(|value| value_contains(value, &is_class3_occurrence))
+                    }) || anchors.iter().any(|anchor| {
+                        value_contains(&anchor.value, &is_class3_occurrence)
+                            || anchor
+                                .tags
+                                .iter()
+                                .any(|tag| value_contains(&tag.value, &is_class3_occurrence))
+                    }) || records.values().any(|record| {
+                        record.partials.iter().any(|partial| {
+                            partial
+                                .parameters
+                                .iter()
+                                .any(|value| value_contains(value, &is_class3_occurrence))
                         })
-                        || records.values().any(|record| {
-                            record.partials.iter().any(|partial| {
-                                partial.parameters.iter().any(contains_class3_occurrence)
-                            })
-                        })
+                    })
                 });
         if let Some(restriction) = class3_restriction {
             self.diagnostic(
@@ -1251,17 +1267,24 @@ impl Parser<'_, '_, '_> {
         }
         if !reference_entries.is_empty() {
             let values = anchor_values(&anchors, self.budget)?;
-            let bounded = expand_items(
-                &mut ReferenceResolver::new(
-                    &reference_entries,
-                    &values,
-                    &self.given_up_anchors,
-                    payload_limit,
-                    self.budget,
-                ),
-                &mut anchors,
-                &mut records,
-            )?;
+            let mut resolver = ReferenceResolver::new(
+                &reference_entries,
+                &values,
+                &self.given_up_anchors,
+                payload_limit,
+                self.budget,
+            );
+            let bounded = expand_items(&mut resolver, &mut anchors, &mut records)?;
+            let unresolved = std::mem::take(&mut resolver.unresolved);
+            for reference in &reference_entries {
+                if let Some(reason) = unresolved.get(&reference.name) {
+                    self.diagnostic(
+                        reference.span.start,
+                        ParseDiagnosticKind::ReferenceUnresolved,
+                        format_args!("REFERENCE {} resolved to $: {reason}", reference.name),
+                    );
+                }
+            }
             self.omit_bounded_expansions(bounded, &mut anchors, &mut records, &mut omitted_spans);
         }
         if !draft {
@@ -1293,11 +1316,12 @@ impl Parser<'_, '_, '_> {
                             !matches!(value, Value::String(_) | Value::Omitted | Value::Derived)
                         })
                     {
-                        self.diagnostics.push(ParseDiagnostic {
-                            offset: record.span.start,
-                            kind: ParseDiagnosticKind::EntityNameUnreadable,
-                            message: format!("{} #{id} has a non-string name; parameter positions and exact source retained", partial.name),
-                        });
+                        push_diagnostic(
+                            &mut self.diagnostics,
+                            record.span.start,
+                            ParseDiagnosticKind::EntityNameUnreadable,
+                            format_args!("{} #{id} has a non-string name; parameter positions and exact source retained", partial.name),
+                        );
                     }
                 }
             }
@@ -1318,13 +1342,14 @@ impl Parser<'_, '_, '_> {
             &mut omitted_spans,
         )?;
         if let Some((offset, count)) = self.omitted_entity_names {
-            self.diagnostics.push(ParseDiagnostic {
+            push_diagnostic(
+                &mut self.diagnostics,
                 offset,
-                kind: ParseDiagnosticKind::OmittedEntityName,
-                message: format!(
+                ParseDiagnosticKind::OmittedEntityName,
+                format_args!(
                     "recovered {count} simple named carrier instance(s) with an omitted leading name attribute by inserting an empty name"
                 ),
-            });
+            );
         }
         header.shrink_to_fit();
         anchors.shrink_to_fit();
@@ -1445,16 +1470,16 @@ impl Parser<'_, '_, '_> {
                 .windows(2)
                 .all(|window| window[0].name < window[1].name)
             {
-                let message = format!(
-                    "complex partial records are not alphabetical: observed ({}), expected ({})",
-                    PartialNameList(&parts),
-                    SortedPartialNameList(&canonical_names),
+                push_diagnostic(
+                    &mut self.diagnostics,
+                    start,
+                    ParseDiagnosticKind::ComplexPartialsNotAlphabetical,
+                    format_args!(
+                        "complex partial records are not alphabetical: observed ({}), expected ({})",
+                        PartialNameList(&parts),
+                        SortedPartialNameList(&canonical_names),
+                    ),
                 );
-                self.diagnostics.push(ParseDiagnostic {
-                    offset: start,
-                    kind: ParseDiagnosticKind::ComplexPartialsNotAlphabetical,
-                    message,
-                });
             }
             parts
         } else {
@@ -1510,11 +1535,12 @@ impl Parser<'_, '_, '_> {
                 None => None,
             };
             if let Some((kind, what)) = literal {
-                self.diagnostics.push(ParseDiagnostic {
+                push_diagnostic(
+                    &mut self.diagnostics,
                     offset,
                     kind,
-                    message: format!("{name} contains {what}; exact record retained"),
-                });
+                    format_args!("{name} contains {what}; exact record retained"),
+                );
             }
         }
         let name = match self.entity_names.get(name.as_str()) {
@@ -1779,14 +1805,15 @@ fn invalid<T>(message: &'static str) -> Result<T, ValidationError> {
     Err(ValidationError::Invalid(message))
 }
 
-fn push_header_metadata_diagnostic(
+pub(super) fn push_diagnostic(
     diagnostics: &mut Vec<ParseDiagnostic>,
     offset: usize,
+    kind: ParseDiagnosticKind,
     message: std::fmt::Arguments<'_>,
 ) {
     diagnostics.push(ParseDiagnostic {
         offset,
-        kind: ParseDiagnosticKind::HeaderMetadataNoncanonical,
+        kind,
         message: message.to_string(),
     });
 }
@@ -1810,7 +1837,7 @@ fn validate_header(
             .zip(REQUIRED)
             .any(|(record, expected)| record.name != expected)
     {
-        push_header_metadata_diagnostic(&mut diagnostics, offset, format_args!("HEADER does not begin with FILE_DESCRIPTION, FILE_NAME, and FILE_SCHEMA; records read by name"));
+        push_diagnostic(&mut diagnostics, offset, ParseDiagnosticKind::HeaderMetadataNoncanonical, format_args!("HEADER does not begin with FILE_DESCRIPTION, FILE_NAME, and FILE_SCHEMA; records read by name"));
     }
     let mut descriptions = header
         .iter()
@@ -1827,20 +1854,24 @@ fn validate_header(
     };
     let declaration = DeclaredImplementationLevel::new(text);
     if declaration.is_unverified() {
-        let message = format!("FILE_DESCRIPTION implementation level {:?} has no implemented grammar; parsed with the 4;3 grammar", declaration.text());
-        diagnostics.push(ParseDiagnostic {
-            offset: description.map_or(offset, |record| record.offset),
-            kind: ParseDiagnosticKind::ImplementationLevelUnverified,
-            message,
-        });
+        push_diagnostic(
+            &mut diagnostics,
+            description.map_or(offset, |record| record.offset),
+            ParseDiagnosticKind::ImplementationLevelUnverified,
+            format_args!(
+                "FILE_DESCRIPTION implementation level {:?} has no implemented grammar; parsed with the 4;3 grammar",
+                declaration.text()
+            ),
+        );
     }
     let implementation_level = declaration.level();
     for name in ["FILE_DESCRIPTION", "FILE_NAME"] {
         let count = header.iter().filter(|record| record.name == name).count();
         if count != 1 {
-            push_header_metadata_diagnostic(
+            push_diagnostic(
                 &mut diagnostics,
                 offset,
+                ParseDiagnosticKind::HeaderMetadataNoncanonical,
                 format_args!("HEADER contains {count} {name} records; expected one"),
             );
         }
@@ -1855,9 +1886,10 @@ fn validate_header(
         };
         match result {
             Ok(()) => {}
-            Err(ValidationError::Invalid(message)) => push_header_metadata_diagnostic(
+            Err(ValidationError::Invalid(message)) => push_diagnostic(
                 &mut diagnostics,
                 record.offset,
+                ParseDiagnosticKind::HeaderMetadataNoncanonical,
                 format_args!("{message}"),
             ),
             Err(error @ ValidationError::Resource(_)) => return Err(error),
@@ -1878,16 +1910,17 @@ fn validate_header(
             _ => None,
         };
         let Some(identifier) = identifier.and_then(AdmittedSchemaIdentifier::admit) else {
-            push_header_metadata_diagnostic(&mut diagnostics, schema_record.offset, format_args!("FILE_SCHEMA contains an unusable identifier; schema selected from the readable identifiers"));
+            push_diagnostic(&mut diagnostics, schema_record.offset, ParseDiagnosticKind::HeaderMetadataNoncanonical, format_args!("FILE_SCHEMA contains an unusable identifier; schema selected from the readable identifiers"));
             continue;
         };
         let trimmed = identifier.text().trim();
 
         let normalized = trimmed.to_ascii_uppercase();
         if !normalized_identifiers.insert(normalized) {
-            push_header_metadata_diagnostic(
+            push_diagnostic(
                 &mut diagnostics,
                 schema_record.offset,
+                ParseDiagnosticKind::HeaderMetadataNoncanonical,
                 format_args!(
                     "FILE_SCHEMA repeats an identifier; duplicate excluded from schema selection"
                 ),
@@ -2117,8 +2150,10 @@ fn valid_schema_population(
             return false;
         };
         if decoded_bytes(address, implementation_level).is_none()
-            || !valid_optional_timestamp(time_stamp, implementation_level)
-            || !valid_optional_base64(digest, implementation_level)
+            || !valid_optional_string(time_stamp, implementation_level, valid_timestamp_text)
+            || !valid_optional_string(digest, implementation_level, |text| {
+                valid_base64_text(text.as_bytes())
+            })
         {
             return false;
         }
@@ -2264,11 +2299,16 @@ fn string_or_omitted_within_limit(
     string_within_limit(value, implementation_level, limit)
 }
 
-fn valid_optional_timestamp(value: &Value, implementation_level: ImplementationLevel) -> bool {
+fn valid_optional_string(
+    value: &Value,
+    implementation_level: ImplementationLevel,
+    check: impl FnOnce(&str) -> bool,
+) -> bool {
     match value {
         Value::Omitted => true,
-        Value::String(_) => decoded_string(value, implementation_level)
-            .is_some_and(|value| valid_timestamp_text(&value)),
+        Value::String(_) => {
+            decoded_string(value, implementation_level).is_some_and(|value| check(&value))
+        }
         _ => false,
     }
 }
@@ -2302,7 +2342,7 @@ fn valid_timestamp_text(value: &str) -> bool {
     if day == 0
         || day > days
         || minute > 59
-        || second > 60
+        || second > 59
         || hour > 24
         || (hour == 24 && (minute != 0 || second != 0))
     {
@@ -2313,10 +2353,12 @@ fn valid_timestamp_text(value: &str) -> bool {
     if matches!(bytes.get(at), Some(b'.' | b',')) {
         at += 1;
         let fraction_start = at;
+        let mut nonzero_fraction = false;
         while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            nonzero_fraction |= bytes[at] != b'0';
             at += 1;
         }
-        if at == fraction_start {
+        if at == fraction_start || (hour == 24 && nonzero_fraction) {
             return false;
         }
     }
@@ -2357,15 +2399,6 @@ fn parse_ascii_digits(bytes: &[u8]) -> usize {
     bytes
         .iter()
         .fold(0, |value, byte| value * 10 + usize::from(byte - b'0'))
-}
-
-fn valid_optional_base64(value: &Value, implementation_level: ImplementationLevel) -> bool {
-    match value {
-        Value::Omitted => true,
-        Value::String(_) => decoded_string(value, implementation_level)
-            .is_some_and(|value| valid_base64_text(value.as_bytes())),
-        _ => false,
-    }
 }
 
 fn valid_base64_text(bytes: &[u8]) -> bool {
@@ -2522,13 +2555,20 @@ fn is_anchor_item(value: &Value) -> bool {
     }
 }
 
-fn contains_class3_occurrence(value: &Value) -> bool {
+fn is_class3_occurrence(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::ExternalReference(_) | Value::ConstantEntity(_) | Value::ExpressValueConstant(_)
+    )
+}
+
+fn value_contains(value: &Value, matches: &impl Fn(&Value) -> bool) -> bool {
+    if matches(value) {
+        return true;
+    }
     match value {
-        Value::ExternalReference(_) | Value::ConstantEntity(_) | Value::ExpressValueConstant(_) => {
-            true
-        }
-        Value::List(values) => values.iter().any(contains_class3_occurrence),
-        Value::Typed(_, value) => contains_class3_occurrence(value),
+        Value::List(values) => values.iter().any(|value| value_contains(value, matches)),
+        Value::Typed(_, value) => value_contains(value, matches),
         _ => false,
     }
 }
@@ -2540,18 +2580,9 @@ fn holds_resource_value(record: &RawRecord) -> bool {
             let name_slot = index == 0
                 && (record.partials.len() == 1 || partial.name == "REPRESENTATION_ITEM")
                 && named_carrier_arities(&partial.name).contains(&partial.parameters.len());
-            !name_slot && contains_resource_value(value)
+            !name_slot && value_contains(value, &|value| matches!(value, Value::Resource(_)))
         })
     })
-}
-
-fn contains_resource_value(value: &Value) -> bool {
-    match value {
-        Value::Resource(_) => true,
-        Value::List(values) => values.iter().any(contains_resource_value),
-        Value::Typed(_, value) => contains_resource_value(value),
-        _ => false,
-    }
 }
 
 #[cfg(test)]

@@ -1647,3 +1647,236 @@ fn a_pcurve_that_meets_the_points_of_a_chord_edge_is_kept() {
     let written = round_trip::write_and_decode(&model, "encode", "round trip");
     assert_eq!(written.ir().geometry.pcurves.len(), expected);
 }
+
+#[test]
+fn sss_blend_spine_edit_patches_slice_curve_not_third_side() {
+    use cadmpeg_asm::kernel_header::RefWidth;
+    use cadmpeg_asm::nurbs::core::final_curve_patch_layout;
+    use cadmpeg_asm::test_support::sab::frame;
+
+    let smbh = crate::test_support::smbh_blends_fixture::synthetic_full_rolling_ball_smbh(
+        "sss_blend_spl_sur",
+    );
+    let third_at = smbh
+        .windows(5)
+        .position(|w| w == b"third")
+        .expect("third-side label in sss_blend_spl_sur fixture");
+    let start = smbh
+        .windows(11)
+        .position(|w| w == b"\x0d\x09asmheader")
+        .expect("asmheader in fixture");
+    let end = smbh
+        .windows(13)
+        .position(|w| w == b"\x0d\x0bdelta_state")
+        .expect("delta_state in fixture");
+    let parsed = frame(&smbh, start, end, RefWidth::Eight).expect("parse SAB records");
+    let spline = parsed
+        .iter()
+        .find(|record| record.head() == "spline")
+        .expect("spline record");
+    let layout = final_curve_patch_layout(spline.bytes_in(&smbh).expect("bytes"), RefWidth::Eight)
+        .expect("final curve patch layout");
+    let first_pole_at = spline.offset
+        + layout
+            .control_value_offsets()
+            .next()
+            .expect("first pole offset");
+    assert!(
+        first_pole_at < third_at,
+        "spine curve layout (offset {first_pole_at}) points into the third side (after offset {third_at})"
+    );
+}
+
+#[test]
+fn generated_source_less_sphere_lune_round_trips_pole_edges_without_curves() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
+    use cadmpeg_ir::geometry::pcurve::{
+        Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
+    };
+    use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::{
+        BodyId, CoedgeId, EdgeId, FaceId, LoopId, PcurveId, RegionId, ShellId, SurfaceId, VertexId,
+    };
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::topology::{
+        Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
+        LoopRing, PcurveUse, Region, Sense, Shell,
+    };
+    use cadmpeg_test_support::model::{id, push_edge, push_vertex};
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    let radius = 10.0;
+    let sweep = FRAC_PI_2;
+    let half = PI / 2.0;
+    let z_axis = Vector3::new(0.0, 0.0, 1.0);
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface", "face"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                z_axis,
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .unwrap(),
+        )),
+    ));
+    push_vertex(&mut ir, "south", Point3::new(0.0, 0.0, -radius));
+    push_vertex(&mut ir, "north", Point3::new(0.0, 0.0, radius));
+    for (name, angle) in [("start", 0.0_f64), ("end", sweep)] {
+        let meridian = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(angle.cos(), angle.sin(), 0.0).cross(z_axis),
+            Vector3::new(0.0, 0.0, -1.0),
+            radius,
+        )
+        .unwrap();
+        push_edge(
+            &mut ir,
+            name,
+            SolvedCurveGeometry::Circle(meridian),
+            [0.0, PI],
+            ["south", "north"],
+        );
+    }
+    for name in ["north", "south"] {
+        let vertex = id(VertexId::mint, "vertex", name);
+        ir.geometry.edges.push(Edge {
+            ends: Some(EdgeEnds::new(vertex.clone(), vertex)),
+            ..Edge::new(id(EdgeId::mint, "edge", name), EdgeCarrier::unbounded(None))
+        });
+    }
+    let mut make_pcurve = |name: &str, start: [f64; 2], end: [f64; 2], length: f64| {
+        let pcurve = id(PcurveId::mint, "pcurve", name);
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve.clone(),
+            geometry: PcurveGeometry::Nurbs {
+                nurbs: PcurveNurbs::new(
+                    1,
+                    vec![0.0, 0.0, length, length],
+                    PcurveNurbsPoles::Polynomial {
+                        points: vec![Point2::new(start[0], start[1]), Point2::new(end[0], end[1])],
+                    },
+                    false,
+                )
+                .unwrap(),
+            },
+            metadata: PcurveMetadata::general(None, None, None),
+        });
+        PcurveUse::new(pcurve)
+    };
+    let coedge_specs = [
+        ("end", Sense::Forward, [sweep, -half], [sweep, half], PI),
+        ("north", Sense::Forward, [sweep, half], [0.0, half], sweep),
+        ("start", Sense::Reversed, [0.0, half], [0.0, -half], PI),
+        (
+            "south",
+            Sense::Reversed,
+            [sweep, -half],
+            [0.0, -half],
+            sweep,
+        ),
+    ];
+    let loop_id = id(LoopId::mint, "loop", "face");
+    let mut coedge_ids = Vec::with_capacity(4);
+    for (name, sense, start, end, length) in coedge_specs {
+        let coedge_id = id(CoedgeId::mint, "coedge", name);
+        coedge_ids.push(coedge_id.clone());
+        let pcurve = make_pcurve(name, start, end, length);
+        ir.geometry.coedges.push(Coedge {
+            pcurves: vec![pcurve],
+            ..Coedge::new(
+                coedge_id.clone(),
+                loop_id.clone(),
+                id(EdgeId::mint, "edge", name),
+                coedge_id,
+                sense,
+            )
+        });
+    }
+    let face_id = id(FaceId::mint, "face", "face");
+    let shell_id = id(ShellId::mint, "shell", "sheet");
+    let region_id = id(RegionId::mint, "region", "sheet");
+    let body_id = id(BodyId::mint, "body", "sheet");
+    ir.geometry.loops.push(Loop {
+        id: loop_id.clone(),
+        face: face_id.clone(),
+        boundary: LoopBoundary::Ring(LoopRing::new(coedge_ids, Vec::new()).unwrap()),
+    });
+    ir.geometry.faces.push(Face::new(
+        face_id,
+        shell_id.clone(),
+        id(SurfaceId::mint, "surface", "face"),
+        Sense::Forward,
+        FaceLoops::classified(loop_id, Vec::new()),
+    ));
+    ir.geometry
+        .shells
+        .push(Shell::new(shell_id.clone(), region_id.clone()));
+    ir.geometry
+        .regions
+        .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
+    ir.geometry.bodies.push(Body::new(body_id, BodyKind::Sheet));
+    ir.finalize();
+
+    let written = round_trip::write_and_decode(
+        &ir,
+        "source-less sphere lune with pole edges encode",
+        "source-less sphere lune with pole edges round trip",
+    );
+    let geometry = &written.ir().geometry;
+    assert_eq!(geometry.faces.len(), 1);
+    assert_eq!(geometry.loops.len(), 1);
+    assert_eq!(geometry.coedges.len(), 4);
+    assert_eq!(geometry.edges.len(), 4);
+    assert_eq!(geometry.vertices.len(), 2);
+    let curve_of = |edge: &cadmpeg_ir::topology::Edge| {
+        let curve_id = edge.curve().expect("edge carrier");
+        geometry
+            .curves
+            .iter()
+            .find(|curve| &curve.id == curve_id)
+            .expect("curve record")
+            .geometry
+            .solved()
+            .expect("solved curve")
+    };
+    let point_of = |vertex_id: &VertexId| {
+        let vertex = geometry
+            .vertices
+            .iter()
+            .find(|vertex| &vertex.id == vertex_id)
+            .expect("vertex record");
+        geometry
+            .points
+            .iter()
+            .find(|point| point.id == vertex.point)
+            .expect("point record")
+            .position()
+            .get()
+    };
+    let mut pole_z = Vec::new();
+    let mut meridian_count = 0usize;
+    for edge in &geometry.edges {
+        let ends = edge.ends.as_ref().expect("edge endpoints");
+        match curve_of(edge) {
+            SolvedCurveGeometry::Degenerate(degenerate) => {
+                assert_eq!(ends.start, ends.end);
+                let at = point_of(&ends.start);
+                assert!(at.distance(degenerate.point().get()) < 1.0e-9);
+                pole_z.push(at.z);
+            }
+            SolvedCurveGeometry::Circle(_) => {
+                assert_ne!(ends.start, ends.end);
+                meridian_count += 1;
+            }
+            other => panic!("unexpected edge carrier after round trip: {other:?}"),
+        }
+    }
+    pole_z.sort_by(f64::total_cmp);
+    assert_eq!(pole_z.len(), 2);
+    assert!((pole_z[0] + radius).abs() < 1.0e-9);
+    assert!((pole_z[1] - radius).abs() < 1.0e-9);
+    assert_eq!(meridian_count, 2);
+}

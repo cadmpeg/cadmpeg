@@ -847,6 +847,14 @@ impl RawIndexedRecordHeader {
     }
 }
 
+/// `BulkStream` offsets the primary index names, by entity id.
+pub(crate) fn primary_header_offsets(primary: &[RecordIndexEntry]) -> FastMap<u64, usize> {
+    primary
+        .iter()
+        .filter_map(|entry| Some((entry.entity_id, usize::try_from(entry.bulk_offset).ok()?)))
+        .collect()
+}
+
 pub(crate) struct IndexedRecordOffsets {
     headers: Vec<RawIndexedRecordHeader>,
     offsets_pool: Vec<usize>,
@@ -905,6 +913,24 @@ impl IndexedRecordOffsets {
         self.by_record_index
             .get(&record_index)
             .map_or(&[], |&(start, len)| &self.offsets_pool[start..start + len])
+    }
+
+    /// Offset of the live sibling of `record_index`.
+    ///
+    /// `primary` maps an entity id to the `BulkStream` offset the primary index
+    /// names. That offset is the sibling. A header-shaped run at another offset
+    /// is payload. An entity the index does not name, or an empty index, keeps
+    /// the earliest header-shaped offset.
+    pub(crate) fn live_offset(
+        &self,
+        primary: &FastMap<u64, usize>,
+        record_index: u32,
+    ) -> Option<usize> {
+        let offsets = self.offsets(record_index);
+        match primary.get(&u64::from(record_index)) {
+            Some(&named) => offsets.iter().copied().find(|offset| *offset == named),
+            None => offsets.first().copied(),
+        }
     }
 
     pub(crate) fn records(&self) -> impl Iterator<Item = (u32, &[usize])> {
@@ -1011,8 +1037,9 @@ pub(crate) fn next_indexed_record_offset_with_index(
 #[cfg(test)]
 mod tests {
     use super::{MetaStream, RecordIndex, RecordIndexEntry};
+    use crate::test_support::lp_utf16;
     use crate::test_support::streams_fixture::design_metastream;
-    use crate::test_support::{lp_ascii, lp_utf16};
+    use cadmpeg_test_support::bytes::push_lp;
 
     use super::primary_record_frames;
 
@@ -1020,16 +1047,49 @@ mod tests {
 
     fn stream_prefix() -> Vec<u8> {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, "ACT");
+        push_lp(&mut bytes, "ACT");
         bytes.extend_from_slice(&0u32.to_le_bytes());
         lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
         bytes.extend_from_slice(&1234u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 12]);
-        lp_ascii(&mut bytes, "FusionACTSegmentType");
-        lp_ascii(&mut bytes, "Fusion");
+        push_lp(&mut bytes, "FusionACTSegmentType");
+        push_lp(&mut bytes, "Fusion");
         bytes.extend_from_slice(&[0; 8]);
         bytes.extend_from_slice(&[0; 16]);
         bytes
+    }
+
+    #[test]
+    fn live_offset_follows_the_primary_index_and_otherwise_the_earliest_header() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"690");
+        bytes.extend_from_slice(&7u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 5]);
+        let named = bytes.len();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"256");
+        bytes.extend_from_slice(&7u32.to_le_bytes());
+        let offsets = super::IndexedRecordOffsets::build(&bytes);
+        let primary = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 7,
+            bulk_offset: u64::try_from(named).unwrap(),
+        }]);
+        assert_eq!(offsets.live_offset(&primary, 7), Some(named));
+        assert_eq!(
+            offsets.live_offset(&super::primary_header_offsets(&[]), 7),
+            Some(0)
+        );
+        let other = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 9,
+            bulk_offset: u64::try_from(named).unwrap(),
+        }]);
+        assert_eq!(offsets.live_offset(&other, 7), Some(0));
+        let missing = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 7,
+            bulk_offset: 1,
+        }]);
+        assert_eq!(offsets.live_offset(&missing, 7), None);
     }
 
     #[test]
@@ -1077,10 +1137,10 @@ mod tests {
 
     fn two_records(first: u64, tag: &str) -> (Vec<u8>, MetaStream) {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, tag);
+        push_lp(&mut bytes, tag);
         bytes.extend_from_slice(&first.to_le_bytes());
         let second = u64::try_from(bytes.len()).unwrap();
-        lp_ascii(&mut bytes, "256");
+        push_lp(&mut bytes, "256");
         bytes.extend_from_slice(&9_u32.to_le_bytes());
         let row =
             |entities| crate::design::test_support::design_type(TYPE, None, 0, "Test", entities);

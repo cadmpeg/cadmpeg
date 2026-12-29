@@ -89,6 +89,7 @@ pub mod pmi;
 pub mod presentation;
 pub mod process;
 pub mod round_trip;
+pub mod scope_records;
 pub mod stand_ins;
 #[cfg(test)]
 pub(crate) mod sweep;
@@ -189,4 +190,19 @@ pub fn quarter_turn_z(x: f64, y: f64, z: f64) -> crate::transform::Transform {
         [0.0, 0.0, 1.0, z],
     ])
     .expect("finite quarter turn")
+}
+
+pub fn z_helix_frame(
+    center: crate::math::Point3,
+    radius: f64,
+    rise: f64,
+    handedness: f64,
+) -> crate::geometry::helix::HelixFrame {
+    crate::geometry::helix::HelixFrame {
+        center,
+        major: crate::math::Vector3::new(radius, 0.0, 0.0),
+        minor: crate::math::Vector3::new(0.0, radius * handedness, 0.0),
+        pitch: crate::math::Vector3::new(0.0, 0.0, rise),
+        axis: crate::math::Vector3::new(0.0, 0.0, 1.0),
+    }
 }

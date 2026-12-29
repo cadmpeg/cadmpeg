@@ -104,3 +104,41 @@ fn a_mesh_of_another_type_version_is_reported() {
         assert!(unread.next().is_none());
     }
 }
+
+#[test]
+fn a_mesh_record_with_a_broken_layout_is_reported() {
+    let mut bytes = f3d_with_inline_mesh(1, None);
+    let mut source = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+    for index in 0..source.len() {
+        let mut entry = source.by_index(index).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        let mut content = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut content).unwrap();
+        if name.contains("Design") && name.ends_with("BulkStream.dat") {
+            let needle = 1410_u32.to_le_bytes();
+            let at = content
+                .windows(11)
+                .position(|w| {
+                    w[..4] == 3_u32.to_le_bytes()
+                        && w[4..7].iter().all(u8::is_ascii_digit)
+                        && w[7..11] == needle
+                })
+                .expect("inline mesh header");
+            content[at + 109..at + 113].copy_from_slice(&u32::MAX.to_le_bytes());
+        }
+        zip.start_file(name, options).unwrap();
+        std::io::Write::write_all(&mut zip, &content).unwrap();
+    }
+    bytes = zip.finish().unwrap().into_inner();
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the generated design");
+    assert!(result.ir().model.tessellations.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::MeshInlineUndecoded.kind()));
+}

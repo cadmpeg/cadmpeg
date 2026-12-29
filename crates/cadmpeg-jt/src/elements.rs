@@ -184,54 +184,81 @@ pub fn read_object_ids(encoded: &[u8]) -> Vec<u32> {
         .collect()
 }
 
-/// Vertex-shape data version carried by a JT 9 tri-strip shape node.
+/// Schema version paired with the extra field introduced by version 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JtVertexVersion {
-    /// Version 1 (100-byte family block).
+pub enum JtVersioned<T> {
+    /// Version 1 without the version-2 field.
     One,
-    /// Version 2 (108-byte family block with repeated `vertex_bindings`).
-    Two(u64),
+    /// Version 2 carrying its required value.
+    Two(T),
 }
+
+impl<T> JtVersioned<T> {
+    /// Validates a `(version, optional_value)` wire pair.
+    ///
+    /// # Errors
+    /// Returns `err` for any version other than 1 (without value) or 2 (with a valid value).
+    pub fn from_wire<W>(
+        version: u16,
+        value: Option<W>,
+        parse: impl FnOnce(W) -> Result<T, &'static str>,
+        err: &'static str,
+    ) -> Result<Self, &'static str> {
+        match (version, value) {
+            (1, None) => Ok(Self::One),
+            (2, Some(value)) => Ok(Self::Two(parse(value)?)),
+            _ => Err(err),
+        }
+    }
+
+    /// Splits into `(version_number, optional_value)` for wire serialization.
+    #[must_use]
+    pub fn into_wire_with<W>(self, map: impl FnOnce(T) -> W) -> (u16, Option<W>) {
+        match self {
+            Self::One => (1, None),
+            Self::Two(value) => (2, Some(map(value))),
+        }
+    }
+}
+
+/// Vertex-shape data version carried by a JT 9 tri-strip shape node.
+pub type JtVertexVersion = JtVersioned<u64>;
 
 impl TryFrom<(u16, Option<u64>)> for JtVertexVersion {
     type Error = &'static str;
     fn try_from((version, bindings): (u16, Option<u64>)) -> Result<Self, Self::Error> {
-        match (version, bindings) {
-            (1, None) => Ok(Self::One),
-            (2, Some(bindings)) => Ok(Self::Two(bindings)),
-            _ => Err("vertex_version/version_2_vertex_bindings: version 1 has no repeated bindings and version 2 requires them"),
-        }
+        Self::from_wire(
+            version,
+            bindings,
+            Ok,
+            "vertex_version/version_2_vertex_bindings: version 1 has no repeated bindings and version 2 requires them",
+        )
     }
 }
 
 impl JtVertexVersion {
     /// Splits into `(version_number, optional_v2_bindings)` for wire serialization.
     #[must_use]
-    pub const fn into_wire(self) -> (u16, Option<u64>) {
-        match self {
-            Self::One => (1, None),
-            Self::Two(bindings) => (2, Some(bindings)),
-        }
+    pub fn into_wire(self) -> (u16, Option<u64>) {
+        self.into_wire_with(|bindings| bindings)
     }
 }
 
 /// Material-attribute schema version and optional version-2 reflectivity.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum JtMaterialVersion {
-    /// Version 1 (79-byte body, no reflectivity).
-    One,
-    /// Version 2 (83-byte body with unit reflectivity).
-    Two(UnitBinary32),
-}
+pub type JtMaterialVersion = JtVersioned<UnitBinary32>;
 
 impl TryFrom<(u16, Option<f32>)> for JtMaterialVersion {
     type Error = &'static str;
     fn try_from((version, reflectivity): (u16, Option<f32>)) -> Result<Self, Self::Error> {
-        match (version, reflectivity) {
-            (1, None) => Ok(Self::One),
-            (2, Some(value)) => Ok(Self::Two(UnitBinary32::try_from(value).map_err(|_| "reflectivity: expected a finite fraction in 0..=1")?)),
-            _ => Err("version/reflectivity: version 1 has no reflectivity and version 2 requires a finite fraction in 0..=1"),
-        }
+        Self::from_wire(
+            version,
+            reflectivity,
+            |value| {
+                UnitBinary32::try_from(value)
+                    .map_err(|_| "reflectivity: expected a finite fraction in 0..=1")
+            },
+            "version/reflectivity: version 1 has no reflectivity and version 2 requires a finite fraction in 0..=1",
+        )
     }
 }
 
@@ -239,10 +266,7 @@ impl JtMaterialVersion {
     /// Splits into `(version_number, optional_reflectivity)` for wire serialization.
     #[must_use]
     pub fn into_wire(self) -> (u16, Option<f32>) {
-        match self {
-            Self::One => (1, None),
-            Self::Two(value) => (2, Some(value.into())),
-        }
+        self.into_wire_with(Into::into)
     }
 }
 
@@ -691,13 +715,91 @@ pub fn parse_jt9_tri_strip_shape_node_body(body: &[u8]) -> Option<ParsedJtTriStr
     })
 }
 
+/// Axis-aligned bounding box stored on a JT partition node.
+///
+/// Partition nodes without geometry may store an uninitialized empty-box
+/// sentinel `[+s, +s, +s, -s, -s, -s]` where `s` is `f32::MAX` or `3.4e38_f32`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum JtPartitionBox {
+    /// Ordered finite bounding box (`min <= max` on every axis).
+    Bounds(JtBounds),
+    /// Uninitialized empty-box sentinel preserving its positive bound magnitude `s`.
+    Empty(FiniteBinary32),
+}
+
+impl JtPartitionBox {
+    /// Returns the raw `[[min_x, min_y, min_z], [max_x, max_y, max_z]]` array.
+    #[must_use]
+    pub fn get(self) -> [[f32; 3]; 2] {
+        match self {
+            Self::Bounds(bounds) => bounds.get(),
+            Self::Empty(sentinel) => {
+                let s = sentinel.get();
+                [[s, s, s], [-s, -s, -s]]
+            }
+        }
+    }
+
+    /// Returns the ordered bounds when present, or `None` for an empty-box sentinel.
+    #[must_use]
+    pub const fn bounds(self) -> Option<JtBounds> {
+        match self {
+            Self::Bounds(bounds) => Some(bounds),
+            Self::Empty(_) => None,
+        }
+    }
+
+    fn from_finite(bounds: [[FiniteBinary32; 3]; 2]) -> Option<Self> {
+        const F32_MAX_SENTINEL_BITS: u32 = f32::MAX.to_bits();
+        const ALT_SENTINEL_BITS: u32 = 3.4e38_f32.to_bits();
+        if let Some(ordered) = JtBounds::from_finite(bounds) {
+            return Some(Self::Bounds(ordered));
+        }
+        let min = bounds[0].map(|value| value.get().to_bits());
+        let max = bounds[1].map(|value| value.get().to_bits());
+        let sentinel_bits = min[0];
+        let is_empty = (sentinel_bits == F32_MAX_SENTINEL_BITS
+            || sentinel_bits == ALT_SENTINEL_BITS)
+            && min[1] == sentinel_bits
+            && min[2] == sentinel_bits
+            && max[0] == (sentinel_bits | 0x8000_0000)
+            && max[1] == (sentinel_bits | 0x8000_0000)
+            && max[2] == (sentinel_bits | 0x8000_0000);
+        is_empty.then_some(Self::Empty(bounds[0][0]))
+    }
+}
+
+impl TryFrom<[[f32; 3]; 2]> for JtPartitionBox {
+    type Error = &'static str;
+
+    fn try_from(bounds: [[f32; 3]; 2]) -> Result<Self, Self::Error> {
+        let [[x0, y0, z0], [x1, y1, z1]] = bounds;
+        let finite = |value| {
+            FiniteBinary32::new(value)
+                .ok_or("partition bounds: expected finite ordered corners or empty-box sentinel")
+        };
+        let bounds = [
+            [finite(x0)?, finite(y0)?, finite(z0)?],
+            [finite(x1)?, finite(y1)?, finite(z1)?],
+        ];
+        Self::from_finite(bounds)
+            .ok_or("partition bounds: expected finite ordered corners or empty-box sentinel")
+    }
+}
+
+impl From<JtPartitionBox> for [[f32; 3]; 2] {
+    fn from(value: JtPartitionBox) -> Self {
+        value.get()
+    }
+}
+
 /// Optional secondary bounding box carried by a JT partition node.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum JtPartitionBounds {
     /// Partition flag bit 0 is clear: reserved bounds precede transformed bounds.
-    Reserved(JtBounds),
+    Reserved(JtPartitionBox),
     /// Partition flag bit 0 is set: untransformed bounds follow the count ranges.
-    Untransformed(JtBounds),
+    Untransformed(JtPartitionBox),
 }
 
 /// Parsed JT partition node linking an LSG branch to a partition file.
@@ -709,8 +811,8 @@ pub struct ParsedJtPartitionNode {
     pub child_object_ids: Vec<u32>,
     /// Decoded partition filename.
     pub file_name: String,
-    /// Transformed axis-aligned bounding box.
-    pub transformed_bounds: JtBounds,
+    /// Transformed axis-aligned bounding box (or empty-box sentinel).
+    pub transformed_bounds: JtPartitionBox,
     /// Total descendant surface area in normalized coordinate space.
     pub area: JtArea,
     /// Minimum and maximum descendant vertex counts.
@@ -756,7 +858,7 @@ fn parse_partition_tail(
                     f32_at(offset + 20)?,
                 ],
             ];
-            JtBounds::from_finite(bounds)
+            JtPartitionBox::from_finite(bounds)
         };
         let first_bounds = bounds_at(name_end)?;
         let mut cursor = name_end.checked_add(24)?;
@@ -1407,9 +1509,74 @@ impl<'a> PacketChain<'a> {
     }
 }
 
+/// Frames a raw JT counted `u32` vector (`count:u32 LE, words[count]:u32 LE`).
+#[must_use]
+pub fn frame_raw_u32_vec(bytes: &[u8]) -> Option<PacketFrame> {
+    let count = View::u32_le_at(bytes, 0)?;
+    let byte_len = usize::try_from(count)
+        .ok()?
+        .checked_mul(4)?
+        .checked_add(4)?;
+    (byte_len <= bytes.len()).then_some((count, 0, byte_len))
+}
+
+/// Decodes a raw JT counted `u32` vector (`count:u32 LE, words[count]:u32 LE`)
+/// as wrapping two's-complement `i32` words for topology mask lanes.
+#[must_use]
+pub fn decode_raw_u32_vec(bytes: &[u8]) -> Option<(Vec<i32>, usize)> {
+    let (count, _, byte_len) = frame_raw_u32_vec(bytes)?;
+    let words = bytes
+        .get(4..byte_len)?
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| assemble_u32_le(*chunk).cast_signed())
+        .collect::<Vec<_>>();
+    (words.len() == cadmpeg_core::decode::index_from_u32(count)).then_some((words, byte_len))
+}
+
+fn matches_vertex_records_header(
+    representation: &[u8],
+    candidate_end: usize,
+    expected_vertex_bindings: u64,
+) -> bool {
+    let Some(header_end) = candidate_end.checked_add(20) else {
+        return false;
+    };
+    let Some(envelope) = representation.get(candidate_end..header_end) else {
+        return false;
+    };
+    let Some(bindings) = View::u64_le_at(envelope, 4) else {
+        return false;
+    };
+    let quantization = &envelope[12..16];
+    let Some(topological_vertex_count) = View::u32_le_at(envelope, 16) else {
+        return false;
+    };
+    let vertex_attribute_count = if topological_vertex_count == 0 {
+        0
+    } else {
+        let Some(count) = View::u32_le_at(representation, header_end) else {
+            return false;
+        };
+        count
+    };
+    bindings == expected_vertex_bindings
+        && quantization[0] <= 24
+        && quantization[1] <= 13
+        && quantization[2] <= 24
+        && quantization[3] <= 24
+        && i32::try_from(topological_vertex_count).is_ok()
+        && i32::try_from(vertex_attribute_count).is_ok()
+}
+
 /// Frames the complete JT 9 topological packet sequence by locating the unique
-/// high-degree lane count whose trailing vertex-records header matches
+/// high-degree lane framing whose trailing vertex-records header matches
 /// `expected_vertex_bindings`.
+///
+/// Supports both the standard counted raw `u32` high-degree mask vector
+/// (`codec = 0`, `count:u32 LE, words[count]:u32 LE`) and one or more
+/// `Int32CDP2`-framed high-degree lanes.
 pub fn jt9_topology_packet_frames(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -1418,8 +1585,29 @@ pub fn jt9_topology_packet_frames(
 ) -> Result<Option<Vec<PacketFrame>>, CodecError> {
     let probe = ArithmeticWorkBound::default();
     let mut chain = PacketChain::new(representation);
-    let lane_count =
-        jt9_topology_high_degree_lane_search(ctx, &probe, &mut chain, expected_vertex_bindings)?;
+    let Some(prefix_end) = chain.end_of(ctx, &probe, PREFIX_PACKET_COUNT - 1)? else {
+        work_bound.include(&probe);
+        return Ok(None);
+    };
+    if let Some(raw_frames) = jt9_topology_raw_high_degree_frames(
+        ctx,
+        &probe,
+        representation,
+        prefix_end,
+        expected_vertex_bindings,
+    )? {
+        let mut frames = chain.frames;
+        frames.truncate(PREFIX_PACKET_COUNT);
+        frames.extend(raw_frames);
+        return Ok(Some(frames));
+    }
+    let lane_count = jt9_topology_high_degree_lane_search(
+        ctx,
+        &probe,
+        &mut chain,
+        prefix_end,
+        expected_vertex_bindings,
+    )?;
     let Some(lane_count) = lane_count else {
         work_bound.include(&probe);
         return Ok(None);
@@ -1429,16 +1617,55 @@ pub fn jt9_topology_packet_frames(
     Ok(Some(frames))
 }
 
+fn jt9_topology_raw_high_degree_frames(
+    ctx: &DecodeContext<'_>,
+    work_bound: &ArithmeticWorkBound,
+    representation: &[u8],
+    prefix_end: usize,
+    expected_vertex_bindings: u64,
+) -> Result<Option<[PacketFrame; 3]>, CodecError> {
+    let Some(hd_frame) = representation.get(prefix_end..).and_then(frame_raw_u32_vec) else {
+        return Ok(None);
+    };
+    let Some(split0_start) = prefix_end.checked_add(hd_frame.2) else {
+        return Ok(None);
+    };
+    let Some(split0_frame) = representation
+        .get(split0_start..)
+        .map(|bytes| frame_int32_cdp2(ctx, work_bound, bytes))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let Some(split1_start) = split0_start.checked_add(split0_frame.2) else {
+        return Ok(None);
+    };
+    let Some(split1_frame) = representation
+        .get(split1_start..)
+        .map(|bytes| frame_int32_cdp2(ctx, work_bound, bytes))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let Some(candidate_end) = split1_start.checked_add(split1_frame.2) else {
+        return Ok(None);
+    };
+    Ok(
+        matches_vertex_records_header(representation, candidate_end, expected_vertex_bindings)
+            .then_some([hd_frame, split0_frame, split1_frame]),
+    )
+}
+
 fn jt9_topology_high_degree_lane_search(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     chain: &mut PacketChain<'_>,
+    mut cursor: usize,
     expected_vertex_bindings: u64,
 ) -> Result<Option<usize>, CodecError> {
     let representation = chain.representation;
-    let Some(mut cursor) = chain.end_of(ctx, work_bound, PREFIX_PACKET_COUNT - 1)? else {
-        return Ok(None);
-    };
     let mut match_count = 0usize;
     let mut matched_lane_count = 0usize;
     let mut lane_count = 0usize;
@@ -1453,38 +1680,13 @@ fn jt9_topology_high_degree_lane_search(
         else {
             continue;
         };
-        let Some(header_end) = candidate_end.checked_add(20) else {
-            continue;
-        };
-        let Some(envelope) = representation.get(candidate_end..header_end) else {
-            continue;
-        };
-        let Some(bindings) = View::u64_le_at(envelope, 4) else {
-            return Ok(None);
-        };
-        let quantization = &envelope[12..16];
-        let Some(topological_vertex_count) = View::u32_le_at(envelope, 16) else {
-            return Ok(None);
-        };
-        let vertex_attribute_count = if topological_vertex_count == 0 {
-            0
-        } else {
-            let Some(count) = View::u32_le_at(representation, header_end) else {
-                continue;
-            };
-            count
-        };
-        if bindings == expected_vertex_bindings
-            && quantization[0] <= 24
-            && quantization[1] <= 13
-            && quantization[2] <= 24
-            && quantization[3] <= 24
-            && i32::try_from(topological_vertex_count).is_ok()
-            && i32::try_from(vertex_attribute_count).is_ok()
-        {
+        if matches_vertex_records_header(representation, candidate_end, expected_vertex_bindings) {
             match_count += 1;
             matched_lane_count = lane_count;
         }
     }
     Ok((match_count == 1).then_some(matched_lane_count))
 }
+
+#[cfg(test)]
+mod tests;

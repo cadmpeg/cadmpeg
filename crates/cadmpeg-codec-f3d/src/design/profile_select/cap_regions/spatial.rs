@@ -11,8 +11,8 @@
 //! each other, carrier by carrier over their whole intervals.
 
 use super::{
-    face_outlines_cover_caps, far_caps, push_polyline, Cap, CapPlane, PlaneFrame, Step,
-    PARALLEL_CAP,
+    face_outlines_cover_caps, far_caps, parallel_sense, parallel_vectors, push_polyline, Cap,
+    CapPlane, PlaneFrame, Step,
 };
 use crate::design::geometry::loop_nesting::loops_lie_apart;
 use crate::design::geometry::signed_polygon_area;
@@ -72,35 +72,39 @@ fn profile_caps(
     let profile = |index: &u32| sketch.profiles.get(usize::try_from(*index).ok()?);
     let first = selected.first().and_then(profile)?;
     let frame = PlaneFrame::of_plane(first.origin.get(), Vector3::from(first.normal))?;
+    let mut by_id = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    cadmpeg_core::decode::extend_unique(
+        &mut by_id,
+        entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch.id)
+            .map(|entity| (entity.id(), entity)),
+    );
     let mut caps = Vec::new();
     for index in selected {
         let profile = profile(index)?;
-        if (Vector3::from(profile.normal).dot(frame.normal()).abs() - 1.0).abs() > PARALLEL_CAP
+        if !parallel_vectors(Vector3::from(profile.normal), frame.normal())
             || frame.height(profile.origin.get()).abs() > tolerance
         {
             return None;
         }
-        caps.push(profile_cap(&frame, sketch, profile, entities, tolerance)?);
+        caps.push(profile_cap(&frame, profile, &by_id, tolerance)?);
     }
     Some((frame, caps))
 }
 
 fn profile_cap(
     frame: &PlaneFrame,
-    sketch: &SpatialSketch,
     profile: &crate::design::sketches::SpatialSketchProfile,
-    entities: &[SpatialSketchEntity],
+    by_id: &cadmpeg_f3d_native::history_records::fast_map::FastMap<
+        &cadmpeg_ir::design::ids::SpatialSketchEntityId,
+        Option<&SpatialSketchEntity>,
+    >,
     tolerance: f64,
 ) -> Option<Cap> {
     let mut pieces = Vec::new();
     for use_ in &profile.boundary {
-        let mut matches = entities
-            .iter()
-            .filter(|entity| entity.sketch == sketch.id && entity.id() == &use_.entity);
-        let entity = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
+        let entity = by_id.get(&use_.entity).copied().flatten()?;
         pieces.push(boundary_piece(
             frame,
             &entity.geometry,
@@ -204,10 +208,8 @@ fn arc_piece(
     reversed: bool,
     tolerance: f64,
 ) -> Option<PlanarSegment> {
-    let normal = arc.normal.unit()?;
-    let alignment = normal.dot(frame.normal());
-    if (alignment.abs() - 1.0).abs() > PARALLEL_CAP
-        || frame.height(arc.center).abs() > tolerance
+    let sense = parallel_sense(arc.normal, frame.normal())?;
+    if frame.height(arc.center).abs() > tolerance
         || arc.radius.get().partial_cmp(&tolerance) != Some(std::cmp::Ordering::Greater)
         || arc.end.partial_cmp(&arc.start) != Some(std::cmp::Ordering::Greater)
     {
@@ -216,7 +218,10 @@ fn arc_piece(
     let center = frame.project(arc.center);
     let reference = frame.project(arc.center.translated(arc.reference, 1.0));
     let base = (reference.v - center.v).atan2(reference.u - center.u);
-    let turn = alignment.signum();
+    let turn = match sense {
+        cadmpeg_ir::topology::Sense::Forward => 1.0,
+        cadmpeg_ir::topology::Sense::Reversed => -1.0,
+    };
     let start = base + turn * arc.start;
     let piece = PlanarSegment::Arc {
         center,

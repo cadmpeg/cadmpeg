@@ -135,7 +135,7 @@ enum SurfacePlan {
 
 const VERTEX_LOOP_SENSE: u8 = b'?';
 
-const NULL_REAL: f64 = crate::xt::driver::MISSING_TOLERANCE;
+use crate::records::fields::NULL_REAL;
 
 const UNCHECKED_OFFSET: u8 = b'U';
 
@@ -313,11 +313,7 @@ fn fin_positions(
     coedge: &cadmpeg_ir::topology::Coedge,
 ) -> Option<[Point3; 2]> {
     let edge = index.edges(coedge.edge.as_str(), StandardIndex)?;
-    let [start, end] = edge_positions(index, edge)?;
-    Some(match coedge.sense {
-        Sense::Forward => [start, end],
-        Sense::Reversed => [end, start],
-    })
+    Some(coedge.sense.along(edge_positions(index, edge)?))
 }
 
 struct Sources<'a> {

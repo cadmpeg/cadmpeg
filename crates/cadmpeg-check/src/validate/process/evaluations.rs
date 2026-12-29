@@ -466,16 +466,18 @@ fn check_material_removal(records: &ProcessRecords<'_>, findings: &mut Vec<Findi
 
 /// Each stored process state, resolved through its chain of bases, is
 /// closed, and its entries name what it holds (§5.4, §7.9).
-pub(super) fn check_resolved_states(
+pub(super) fn check_resolved_states<'a>(
     ctx: &DecodeContext<'_>,
-    records: &ProcessRecords<'_>,
+    records: &ProcessRecords<'a>,
     ids: &ModelIndex<'_>,
+    extent: Option<&cadmpeg_ir::queries::ExtentIndex<'a>>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     crate::validate::design::resolved::check_process_states(
         ctx,
         &records.design,
         ids,
+        extent,
         |state| setup_of_state(records, state).and_then(|setup| records.scope_of_setup(setup)),
         cadmpeg_core::parallelism(),
         findings,

@@ -66,13 +66,9 @@ pub(super) fn state(
             ))
         }
         ReadElement::Line => {
-            if stating
-                .context
-                .scope
-                .source
-                .property(stating.object, "MapMode")
-                .and_then(crate::attachment::map_mode_name)
-                != Some("TwoPointLine")
+            if crate::attachment::effective_map_mode_name(|name| {
+                stating.context.scope.source.property(stating.object, name)
+            }) != Some("TwoPointLine")
             {
                 no_roles(&mut frame, stating, losses);
             }

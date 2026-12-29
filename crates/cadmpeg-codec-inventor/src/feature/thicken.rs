@@ -142,13 +142,18 @@ pub(crate) fn operation<'a>(
             return Err(NativeReason::Slot(slot));
         }
     }
-    if property_at(1).and_then(PmDcFeatureProperty::part_operation) != Some(3) {
+    let Some(part_operation @ (2 | 3)) =
+        property_at(1).and_then(PmDcFeatureProperty::part_operation)
+    else {
         return Err(NativeReason::Slot(1));
-    }
+    };
     let offset = match property_at(2).map(|property| &property.kind) {
         Some(PmDcFeaturePropertyKind::Boolean { value, .. }) => !value,
         _ => return Err(NativeReason::Slot(2)),
     };
+    if offset && part_operation != 3 {
+        return Err(NativeReason::Slot(1));
+    }
     for (slot, expected) in [(3, false), (4, false), (7, false), (10, false), (17, false)] {
         if !matches!(
             property_at(slot).map(|property| &property.kind),
@@ -226,7 +231,7 @@ pub(crate) fn operation<'a>(
         });
     }
     Ok(Operation::Thicken {
-        controls: None,
+        controls: (part_operation == 2).then_some((None, part_operation)),
         faces: FaceRead::Native(selections.id()),
         thickness,
     })
@@ -242,18 +247,37 @@ fn offset_distance<'a>(
         return Err(NativeReason::Version);
     }
     let slots = source.properties.references();
-    let Selected {
-        faces,
-        cached,
-        distance,
-    } = selected_length(source, &property, &parameter, dimension)?;
+    let Selected { faces, distance } = selected_length(source, &property, &parameter, dimension)?;
     let (raw, value) = parameter(slots[12]).ok_or(NativeReason::Slot(12))?;
     if raw.model_value.get() != 10.0
         || !matches!(value, ParameterValue::Real(value) if value.get() == 10.0)
     {
         return Err(NativeReason::Slot(12));
     }
-    let faces = members(&property, faces, PmDcFeatureReferenceFamily::FaceCollection)
+    validate_face_collection(&property, faces)?;
+    let results = members(
+        &property,
+        slots[15],
+        PmDcFeatureReferenceFamily::ObjectCollection,
+    )
+    .ok_or(NativeReason::Slot(15))?;
+    let [result] = results else {
+        return Err(NativeReason::Slot(15));
+    };
+    if !matches!(
+        property(*result).map(|p| &p.kind),
+        Some(PmDcFeaturePropertyKind::SurfaceBody { .. })
+    ) {
+        return Err(NativeReason::Slot(15));
+    }
+    Ok(distance.into())
+}
+
+fn validate_face_collection<'a>(
+    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+    faces: PmDcReference,
+) -> Result<(), NativeReason> {
+    let faces = members(property, faces, PmDcFeatureReferenceFamily::FaceCollection)
         .ok_or(NativeReason::Slot(0))?;
     let mut indices = HashSet::new();
     let mut references = HashSet::new();
@@ -279,25 +303,7 @@ fn offset_distance<'a>(
     {
         return Err(NativeReason::Slot(0));
     }
-    if Length::new(cached * MM_PER_CM) != Some(distance.into()) {
-        return Err(NativeReason::Slot(9));
-    }
-    let results = members(
-        &property,
-        slots[15],
-        PmDcFeatureReferenceFamily::ObjectCollection,
-    )
-    .ok_or(NativeReason::Slot(15))?;
-    let [result] = results else {
-        return Err(NativeReason::Slot(15));
-    };
-    if !matches!(
-        property(*result).map(|p| &p.kind),
-        Some(PmDcFeaturePropertyKind::SurfaceBody { .. })
-    ) {
-        return Err(NativeReason::Slot(15));
-    }
-    Ok(distance.into())
+    Ok(())
 }
 
 fn members<'a>(
@@ -316,7 +322,6 @@ fn members<'a>(
 
 struct Selected {
     faces: PmDcReference,
-    cached: f64,
     distance: PositiveLength,
 }
 
@@ -367,10 +372,13 @@ fn selected_length<'a>(
     let Some((raw, ParameterValue::Length(distance))) = parameter(dimension.parameter) else {
         return Err(NativeReason::Slot(9));
     };
+    let distance = PositiveLength::try_from(*distance).map_err(|_| NativeReason::Slot(9))?;
+    if Length::new(raw.model_value.get() * MM_PER_CM) != Some(distance.into()) {
+        return Err(NativeReason::Slot(9));
+    }
     Ok(Selected {
         faces: *faces,
-        cached: raw.model_value.get(),
-        distance: PositiveLength::try_from(*distance).map_err(|_| NativeReason::Slot(9))?,
+        distance,
     })
 }
 

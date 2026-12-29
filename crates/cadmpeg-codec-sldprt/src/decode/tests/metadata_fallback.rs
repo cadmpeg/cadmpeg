@@ -15,7 +15,6 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::container::sldprt_with_partition_and_deltas;
 use crate::test_support::container::synthetic_sldprt;
 use crate::test_support::history::resolved_features_payload_with_names;
-use crate::test_support::parasolid::legacy_probe_payload;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
@@ -189,12 +188,11 @@ fn decode_without_geometry_falls_back_to_metadata() {
 
 #[test]
 fn capped_parasolid_probe_reports_the_section() {
-    let stream = parasolid_with_body("partition body", "SCH_SW_33103_11000", &[0x31; 5000]);
     let mut source = outer_header();
     source.extend(make_block(
         0x20,
         "Contents/Config-0-Partition",
-        &legacy_probe_payload(&stream, crate::parasolid::PROBE_WORK_PER_PAYLOAD_BYTE + 1),
+        &crate::test_support::parasolid::legacy_quadratic_probe_payload(),
     ));
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())

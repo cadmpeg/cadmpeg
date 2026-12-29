@@ -9,33 +9,13 @@ use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
 #[repr(u8)]
+#[wire(repr = u8, error = "surface family must be 0x14 or 0x50")]
 pub(crate) enum SurfaceFamily {
     Form14 = 0x14,
     Form50 = 0x50,
-}
-
-impl From<SurfaceFamily> for u8 {
-    fn from(value: SurfaceFamily) -> Self {
-        match value {
-            SurfaceFamily::Form14 => 0x14,
-            SurfaceFamily::Form50 => 0x50,
-        }
-    }
-}
-
-impl TryFrom<u8> for SurfaceFamily {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x14 => Ok(Self::Form14),
-            0x50 => Ok(Self::Form50),
-            _ => Err("surface family must be 0x14 or 0x50"),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -131,12 +111,8 @@ impl<B> SurfaceBranch<B> {
     }
 
     fn terminal_relative_offset(&self) -> u64 {
-        let token_bytes = self
-            .members
-            .as_slice()
-            .iter()
-            .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum::<u64>();
+        let token_bytes =
+            super::branch_items::byte_len_sum(self.members.as_slice(), |(t, _)| t.raw().len());
         let state_bytes = if self.witnessed {
             u64::from(self.members.declared_count()) + 5
         } else {
@@ -163,13 +139,10 @@ impl SurfaceBranch<()> {
         file_base: u64,
         mut target: impl FnMut(PayloadIndexToken) -> B,
     ) -> Option<SurfaceBranch<B>> {
-        let offset = self.offset.checked_add(file_base)?;
-        let members = self
-            .members
-            .map_indexed(|_, (token, ())| (token, target(token)));
+        let members = self.members.resolve_tokens(&mut target);
         let terminal = (self.terminal.0, target(self.terminal.0));
         SurfaceBranch::new(
-            offset,
+            self.offset.checked_add(file_base)?,
             self.mode,
             self.witnessed,
             members,
@@ -335,53 +308,42 @@ pub(crate) fn surface_feature_payload_branches(
         _ => return None,
     };
     let mut search = BranchPathSearch::new(record.payload(), terminator);
-    let mut candidate = None;
-    for start in record
-        .payload()
-        .len()
-        .checked_sub(6)
-        .into_iter()
-        .flat_map(|last| 0..last)
-    {
-        if record.payload().get(start..start + 2) != Some(&[0xa0, 0x5a]) {
-            continue;
-        }
-        let Some(family) = record
+    super::unique_candidate(
+        record
             .payload()
-            .get(start + 2)
-            .copied()
-            .and_then(|byte| SurfaceFamily::try_from(byte).ok())
-        else {
-            continue;
-        };
-        let Some(header_code) = record.payload().get(start + 3).copied() else {
-            continue;
-        };
-        if record.payload().get(start + 4) != Some(&0x01) {
-            continue;
-        }
-        let Some(declared_group_count @ 1..) = record.payload().get(start + 5).copied() else {
-            continue;
-        };
-        if search.path_count(start + 6, declared_group_count) != 1 {
-            continue;
-        }
-        let Some(branches) =
-            search.unique_path(record.payload_offset(), start + 6, declared_group_count)
-        else {
-            continue;
-        };
-        let group = SurfaceFeaturePayloadBranches {
-            family,
-            header_code,
-            branches,
-        };
-        if candidate.is_some() {
-            return None;
-        }
-        candidate = Some(group);
-    }
-    candidate
+            .len()
+            .checked_sub(6)
+            .into_iter()
+            .flat_map(|last| 0..last)
+            .filter_map(|start| {
+                if record.payload().get(start..start + 2) != Some(&[0xa0, 0x5a]) {
+                    return None;
+                }
+                let family = record
+                    .payload()
+                    .get(start + 2)
+                    .copied()
+                    .and_then(|byte| SurfaceFamily::try_from(byte).ok())?;
+                let header_code = record.payload().get(start + 3).copied()?;
+                if record.payload().get(start + 4) != Some(&0x01) {
+                    return None;
+                }
+                let Some(declared_group_count @ 1..) = record.payload().get(start + 5).copied()
+                else {
+                    return None;
+                };
+                if search.path_count(start + 6, declared_group_count) != 1 {
+                    return None;
+                }
+                let branches =
+                    search.unique_path(record.payload_offset(), start + 6, declared_group_count)?;
+                Some(SurfaceFeaturePayloadBranches {
+                    family,
+                    header_code,
+                    branches,
+                })
+            }),
+    )
 }
 
 #[cfg(test)]

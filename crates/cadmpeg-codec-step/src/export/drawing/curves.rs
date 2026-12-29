@@ -97,9 +97,7 @@ pub(super) fn curve(e: &mut Emitter, geometry: &DrawingCurveGeometry, scale: f64
             let range = range.map(|range| range.map(Angle::get));
             match range {
                 Some([start, end]) if (end - start).abs() < std::f64::consts::TAU => {
-                    let trims =
-                        [start, end].map(|at| format!("PARAMETER_VALUE({})", Emitter::real(at)));
-                    trimmed(e, basis, trims, end > start, ".PARAMETER.")
+                    geometry::trimmed_parameter_curve(e, basis, start, end, end > start)
                 }
                 _ => basis,
             }

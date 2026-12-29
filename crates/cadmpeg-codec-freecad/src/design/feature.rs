@@ -33,6 +33,7 @@ pub(crate) struct ReadFeature {
     pub(super) refine: Option<bool>,
     pub(super) fuzzy: Option<ReadFuzzy>,
     pub(super) operation: ReadOperation,
+    pub(super) geometry: Option<cadmpeg_ir::design::feature::NativeGeometry>,
     pub(super) state: BTreeMap<NonBlankString, String>,
     pub(super) outputs: Vec<BodyId>,
     pub(super) dependencies: Vec<FeatureId>,
@@ -118,15 +119,12 @@ fn read_fuzzy(
     if property.type_name != "App::PropertyFloatConstraint" {
         return Ok(None);
     }
-    let value = required!(required!(super::direct_root_value(
+    let value = required!(super::direct_parsed_value(
         ctx,
         property,
         "Float",
-        "value",
-        str::parse::<f64>
-    )?)
-    .ok()
-    .and_then(FiniteReal::new));
+        |text| { text.parse::<f64>().ok().and_then(FiniteReal::new) }
+    )?);
     Ok(Some(match PositiveLength::from_assigned_real(value) {
         Some(explicit) => ReadFuzzy::Explicit(explicit),
         None if value.get() < 0.0 => ReadFuzzy::Automatic,

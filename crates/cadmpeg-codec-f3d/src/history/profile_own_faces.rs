@@ -11,7 +11,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::extrude_target::share_plane;
 use super::face_operand_history::{earlier_feature_face, FaceNames, OwnNameFace};
-use super::face_recipe::own_name::faces_with_full_name;
+use super::face_recipe::own_name::{deleted_face_with_every_name, faces_with_full_name};
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::fallback_face::{LaneFit, OperandLanes};
 use super::topology_cache::TopologyQueryCache;
@@ -100,7 +100,7 @@ pub(crate) fn bind(
             .flat_map(|transition| transition.topology.faces.deleted.iter().copied())
             .collect();
         let named = name_faces(&members, input, &topology, &deleted, losses);
-        let shared = take_shared_faces(&members, input, &topology);
+        let shared = take_shared_faces(&members, input, &topology, losses);
         if !named && shared.is_none() {
             continue;
         }
@@ -156,13 +156,26 @@ fn name_faces(
         for face in &operand.resolved_face_slots {
             insert_unique(&mut held, *face, ());
         }
-        if !operand.resolved_face_slots.is_empty()
-            || operand.resolved_active_face.is_some()
-            || !FaceRecipeIndex::reads(operand)
-        {
+        if !operand.resolved_face_slots.is_empty() || operand.resolved_active_face.is_some() {
             continue;
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        if !FaceRecipeIndex::reads(operand) {
+            match deleted_face_with_every_name(operand, topology, deleted, &work) {
+                Ok(face) => {
+                    let on_plane =
+                        |face: &i64| super::topology_rows::plane_of_face(topology, *face).is_some();
+                    if let Some(face) = face.filter(on_plane) {
+                        insert_unique(&mut held, face, ());
+                        named.push((*member, face, FaceNames::FirstOperand));
+                    }
+                }
+                Err(BudgetExhausted) => {
+                    losses.push(super::deleted_named_face::work_exceeded(operand));
+                }
+            }
+            continue;
+        }
         let index = recipes.get_or_insert_with(|| FaceRecipeIndex::new(topology));
         let own = index.resolve_deleted_own_name(operand, topology, deleted, &work);
         let (face, sole, names) = match own {
@@ -218,6 +231,7 @@ fn take_shared_faces(
     members: &[usize],
     input: &mut Inputs<'_>,
     topology: &AsmHistoricalTopology,
+    losses: &mut Vec<LossNote>,
 ) -> Option<BTreeSet<i64>> {
     let mut shared = None::<BTreeSet<i64>>;
     let mut held = BTreeSet::new();
@@ -225,7 +239,13 @@ fn take_shared_faces(
     for index in members {
         let operand = input.operands.get(*index)?;
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let named = faces_with_full_name(operand, topology, &work).ok()?;
+        let named = match faces_with_full_name(operand, topology, &work) {
+            Ok(named) => named,
+            Err(BudgetExhausted) => {
+                losses.push(super::deleted_named_face::work_exceeded(operand));
+                return None;
+            }
+        };
         if named.len() != members.len() || shared.as_ref().is_some_and(|faces| *faces != named) {
             return None;
         }

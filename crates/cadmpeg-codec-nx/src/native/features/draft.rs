@@ -3,7 +3,6 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::binary64_lane_from_wire;
 use super::payload_content::FeaturePayloadBlock;
 use super::payload_content::FeaturePayloadContent;
 use super::FeatureConstructionOwner;
@@ -29,15 +28,14 @@ use serde::Serialize;
 
 use super::offset_data_block_bytes;
 
+use super::borrowed_wires::Binary64LaneWire;
+use super::build_construction_payloads;
+use super::collect_resolved_feature_references;
+use super::construction_payload_scalar_lanes;
+use super::construction_printable_strings;
 use super::construction_records::format_offset_data_block_id;
-use super::construction_records::resolved_feature_payload_references;
 use super::construction_records::unique_offset_data_store;
-
-use super::construction_payload_frames;
-use super::construction_payload_strings;
-use super::format_feature_child_id;
 use super::format_feature_history_id;
-use super::printable_strings;
 use super::visit_feature_history_operation_records;
 
 use crate::om::draft_leading::DraftLeadingLane;
@@ -230,7 +228,7 @@ pub(in crate::native) struct FeatureDraftConstructionGraphPayload {
     construction_references: [String; 4],
     /// Ordered source blocks and the hash of their concatenated bytes.
     #[serde(flatten)]
-    content: FeaturePayloadContent<[FeaturePayloadBlock; 4]>,
+    pub(super) content: FeaturePayloadContent<[FeaturePayloadBlock; 4]>,
 }
 
 /// Complete shifted-binary64 lane in a reconstructed draft graph payload.
@@ -261,18 +259,8 @@ struct FeatureDraftConstructionBinary64LaneWire {
     graph_payload: String,
     /// Zero-based lane order in the reconstructed payload.
     ordinal: u32,
-    /// Ordered finite shifted-binary64 values.
-    values: Vec<f64>,
-    /// Exact eight-byte shifted-binary64 atoms.
-    raw_values: Vec<NativeBytes<[u8; 8]>>,
-    /// Payload-relative offset of the fixed discriminator.
-    payload_offset: u64,
-    /// Payload-relative offsets of the atom markers.
-    value_payload_offsets: Vec<u64>,
-    /// Absolute source offset of the fixed discriminator.
-    source_offset: u64,
-    /// Absolute source offsets of the atom markers.
-    value_source_offsets: Vec<u64>,
+    #[serde(flatten)]
+    lane: Binary64LaneWire,
 }
 
 #[cfg(test)]
@@ -283,21 +271,7 @@ impl From<FeatureDraftConstructionBinary64Lane> for FeatureDraftConstructionBina
             operation_label: record.operation_label,
             graph_payload: record.graph_payload,
             ordinal: record.ordinal,
-            values: record
-                .lane
-                .iter()
-                .map(|(_, atom, _)| atom.value().get())
-                .collect(),
-            raw_values: record
-                .lane
-                .iter()
-                .map(|(_, atom, _)| atom.raw())
-                .map(Into::into)
-                .collect(),
-            payload_offset: record.lane.offset(),
-            value_payload_offsets: record.lane.iter().map(|(offset, _, _)| offset).collect(),
-            source_offset: record.source_offset,
-            value_source_offsets: record.lane.iter().map(|(_, _, source)| *source).collect(),
+            lane: Binary64LaneWire::from_lane(&record.lane, record.source_offset),
         }
     }
 }
@@ -305,12 +279,7 @@ impl From<FeatureDraftConstructionBinary64Lane> for FeatureDraftConstructionBina
 impl TryFrom<FeatureDraftConstructionBinary64LaneWire> for FeatureDraftConstructionBinary64Lane {
     type Error = String;
     fn try_from(wire: FeatureDraftConstructionBinary64LaneWire) -> Result<Self, Self::Error> {
-        let lane = binary64_lane_from_wire(
-            wire.values,
-            wire.raw_values,
-            wire.payload_offset,
-            wire.value_payload_offsets,
-            wire.value_source_offsets,
+        let (lane, source_offset) = wire.lane.into_lane(
             "FeatureDraftConstructionBinary64Lane scalar columns must have equal lengths",
         )?;
         Ok(Self {
@@ -319,7 +288,7 @@ impl TryFrom<FeatureDraftConstructionBinary64LaneWire> for FeatureDraftConstruct
             graph_payload: wire.graph_payload,
             ordinal: wire.ordinal,
             lane,
-            source_offset: wire.source_offset,
+            source_offset,
         })
     }
 }
@@ -634,40 +603,28 @@ impl TryFrom<FeatureDraftConstructionTerminalLaneWire> for FeatureDraftConstruct
 pub(in crate::native) fn feature_draft_construction_references(
     container: &Container,
 ) -> Result<Vec<FeatureDraftConstructionReference>, cadmpeg_core::CodecError> {
-    let references = resolved_feature_payload_references(container, |record, base| {
-        Ok(
-            crate::om::draft_references::draft_feature_payload_references(record)
-                .and_then(|field| field.relocate(base))
-                .map(|field| field.references().into_iter().collect()),
-        )
-    })?;
-    let mut output = Vec::new();
-    for reference in references {
-        let operation_label = format_feature_history_id(
-            "operation-label",
-            &reference.section_key,
-            reference.operation_ordinal,
-            None,
-        );
-        let id = format_feature_history_id(
-            "draft-construction-reference",
-            &reference.section_key,
-            reference.operation_ordinal,
-            Some(reference.ordinal),
-        );
-
-        output.push(FeatureDraftConstructionReference {
-            id,
-            operation_label,
-            ordinal: u32::try_from(reference.ordinal).map_err(|_| {
-                CodecError::malformed("NX draft construction reference ordinal exceeds u32")
-            })?,
-            token: reference.token,
-            data_block: reference.data_block,
-            source_offset: reference.source_offset,
-        });
-    }
-    Ok(output)
+    collect_resolved_feature_references(
+        container,
+        "draft-construction-reference",
+        "NX draft construction reference ordinal exceeds u32",
+        |record, base| {
+            Ok(
+                crate::om::draft_references::draft_feature_payload_references(record)
+                    .and_then(|field| field.relocate(base))
+                    .map(|field| field.references().into_iter().collect()),
+            )
+        },
+        |id, operation_label, ordinal, token, data_block, source_offset| {
+            FeatureDraftConstructionReference {
+                id,
+                operation_label,
+                ordinal,
+                token,
+                data_block,
+                source_offset,
+            }
+        },
+    )
 }
 
 pub(in crate::native) fn feature_draft_construction_index_lanes(
@@ -736,35 +693,34 @@ pub(in crate::native) fn feature_draft_construction_payloads(
     container: &Container,
     lanes: &[FeatureDraftConstructionIndexLane],
 ) -> Result<Vec<FeatureConstructionPayload>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut output = Vec::new();
-    for lane in lanes {
-        let FeatureDraftConstructionIndices::Resolved(tokens) = &lane.indices else {
-            continue;
-        };
-        let data_blocks = tokens
-            .indices()
-            .map(|row| row.target.to_owned())
-            .collect::<Vec<_>>();
-        let Some(content) = FeaturePayloadContent::from_source(data_blocks, &blocks)? else {
-            continue;
-        };
-        let id = lane.id.replacen(
+    build_construction_payloads(
+        container,
+        lanes,
+        (
             "draft-construction-index-lane#",
             "draft-construction-payload#",
-            1,
-        );
-        let operation_label = lane.operation_label.clone();
-        let index_lane = lane.id.clone();
-
-        output.push(FeatureConstructionPayload {
+        ),
+        |lane| &lane.id,
+        |lane| {
+            let FeatureDraftConstructionIndices::Resolved(tokens) = &lane.indices else {
+                return None;
+            };
+            Some(
+                tokens
+                    .indices()
+                    .map(|row| row.target.to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        },
+        |lane, id, content| FeatureConstructionPayload {
             id,
-            operation_label,
-            owner: FeatureConstructionOwner::Draft { index_lane },
+            operation_label: lane.operation_label.clone(),
+            owner: FeatureConstructionOwner::Draft {
+                index_lane: lane.id.clone(),
+            },
             content,
-        });
-    }
-    Ok(output)
+        },
+    )
 }
 
 pub(in crate::native) fn feature_draft_construction_graph_payloads(
@@ -785,18 +741,14 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
         else {
             continue;
         };
-        let mut graph = references
-            .iter()
-            .filter(|reference| reference.operation_label == lane.operation_label)
-            .collect::<Vec<_>>();
-        graph.sort_by_key(|left| left.ordinal);
-        if graph
-            .iter()
-            .enumerate()
-            .any(|(ordinal, reference)| u32::try_from(ordinal) != Ok(reference.ordinal))
-        {
+        let Some(graph) = super::ordered_by_ordinal(
+            references,
+            &lane.operation_label,
+            |reference| &reference.operation_label,
+            |reference| reference.ordinal,
+        ) else {
             continue;
-        }
+        };
         let Ok(graph): Result<[&FeatureDraftConstructionReference; 4], _> = graph.try_into() else {
             continue;
         };
@@ -807,9 +759,8 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
         else {
             continue;
         };
-        if data_blocks
-            .iter()
-            .any(|block| crate::container::OffsetBlockId::store(block) != Some(store))
+        if !super::payload_content::blocks_share_one_store(&data_blocks)
+            || crate::container::OffsetBlockId::store(&data_blocks[0]) != Some(store)
         {
             continue;
         }
@@ -834,40 +785,26 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
 }
 
 pub(in crate::native) fn feature_draft_construction_binary64_lanes(
-    _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
     payloads: &[FeatureDraftConstructionGraphPayload],
 ) -> Result<Vec<FeatureDraftConstructionBinary64Lane>, cadmpeg_core::CodecError> {
-    construction_payload_frames(
+    construction_payload_scalar_lanes(
         container,
         payloads,
-        |payload| payload.content.block_ids(),
+        "-binary64-lane-",
+        "NX draft binary64 lane ordinal exceeds its local bound",
         crate::om::construction_binary64_lanes,
-        |payload, ordinal, lane, joined| {
-            let payload_offset = lane.offset();
-            let Some(lane) = lane.map_locations(|offset, ()| joined.source_offset(offset)) else {
-                return Ok(None);
-            };
-            let Some(source_offset) = joined.source_offset(payload_offset) else {
-                return Ok(None);
-            };
-            let id = format_feature_child_id(&payload.id, "-binary64-lane-", ordinal);
-            let operation_label = payload.operation_label.clone();
-            let graph_payload = payload.id.clone();
-            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "{} exceeds its local bound",
-                    "NX draft binary64 lane ordinal"
-                ))
-            })?;
-            Ok(Some(FeatureDraftConstructionBinary64Lane {
+        |payload, id, ordinal, lane, joined| {
+            let source_offset = joined.source_offset(lane.offset())?;
+            let lane = lane.map_locations(|offset, ()| joined.source_offset(offset))?;
+            Some(FeatureDraftConstructionBinary64Lane {
                 id,
-                operation_label,
-                graph_payload,
+                operation_label: payload.operation_label.clone(),
+                graph_payload: payload.id.clone(),
                 ordinal,
                 lane,
                 source_offset,
-            }))
+            })
         },
     )
 }
@@ -876,32 +813,23 @@ pub(in crate::native) fn feature_draft_construction_binary32_lanes(
     container: &Container,
     payloads: &[FeatureDraftConstructionGraphPayload],
 ) -> Result<Vec<FeatureDraftConstructionBinary32Lane>, cadmpeg_core::CodecError> {
-    construction_payload_frames(
+    construction_payload_scalar_lanes(
         container,
         payloads,
-        |payload| payload.content.block_ids(),
+        "-binary32-lane-",
+        "NX draft binary32 lane ordinal exceeds u32",
         crate::om::draft_construction_binary32_lanes,
-        |payload, ordinal, lane, joined| {
-            let payload_offset = lane.offset();
-            let Some(lane) = lane.map_locations(|offset, ()| joined.source_offset(offset)) else {
-                return Ok(None);
-            };
-            let Some(source_offset) = joined.source_offset(payload_offset) else {
-                return Ok(None);
-            };
-            let id = format_feature_child_id(&payload.id, "-binary32-lane-", ordinal);
-            let operation_label = payload.operation_label.clone();
-            let graph_payload = payload.id.clone();
-            let ordinal = u32::try_from(ordinal)
-                .map_err(|_| CodecError::malformed("NX draft binary32 lane ordinal exceeds u32"))?;
-            Ok(Some(FeatureDraftConstructionBinary32Lane {
+        |payload, id, ordinal, lane, joined| {
+            let source_offset = joined.source_offset(lane.offset())?;
+            let lane = lane.map_locations(|offset, ()| joined.source_offset(offset))?;
+            Some(FeatureDraftConstructionBinary32Lane {
                 id,
-                operation_label,
-                graph_payload,
+                operation_label: payload.operation_label.clone(),
+                graph_payload: payload.id.clone(),
                 ordinal,
                 lane,
                 source_offset,
-            }))
+            })
         },
     )
 }
@@ -910,59 +838,41 @@ pub(in crate::native) fn feature_draft_construction_graph_strings(
     container: &Container,
     payloads: &[FeatureDraftConstructionGraphPayload],
 ) -> Result<Vec<FeatureDraftConstructionGraphString>, CodecError> {
-    construction_payload_strings(
-        container,
-        payloads,
-        |payload| payload.content.block_ids(),
-        printable_strings,
-        |payload| &payload.id,
-        |payload, string| {
-            Ok(FeatureDraftConstructionGraphString {
-                id: string.id,
-                operation_label: payload.operation_label.clone(),
-                graph_payload: payload.id.clone(),
-                ordinal: string.ordinal,
-                value: PrintableString::new(string.text)
-                    .map_err(|error| CodecError::Malformed(error.into()))?,
-                payload_offset: string.payload_offset,
-                source_offset: string.source_offset,
-            })
-        },
-    )
+    construction_printable_strings(container, payloads, |payload, string, value| {
+        FeatureDraftConstructionGraphString {
+            id: string.id,
+            operation_label: payload.operation_label.clone(),
+            graph_payload: payload.id.clone(),
+            ordinal: string.ordinal,
+            value,
+            payload_offset: string.payload_offset,
+            source_offset: string.source_offset,
+        }
+    })
 }
 
 pub(in crate::native) fn feature_draft_construction_identity_frames(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
 ) -> Result<Vec<FeatureDraftConstructionIdentityFrame>, cadmpeg_core::CodecError> {
-    construction_payload_frames(
+    construction_payload_scalar_lanes(
         container,
         payloads,
-        |payload| payload.content.block_ids(),
+        "-identity-frame-",
+        "NX draft identity ordinal exceeds u32",
         crate::om::draft_construction_identity_frames,
-        |payload, ordinal, frame, joined| {
-            let payload_offset = frame.offset();
-            let identity_payload_offset = frame.identity_offset();
-            let (Some(source_offset), Some(identity_source_offset)) = (
-                joined.source_offset(payload_offset),
-                joined.source_offset(identity_payload_offset),
-            ) else {
-                return Ok(None);
-            };
-            let id = format_feature_child_id(&payload.id, "-identity-frame-", ordinal);
-            let operation_label = payload.operation_label.clone();
-            let draft_construction_payload = payload.id.clone();
-            let ordinal = u32::try_from(ordinal)
-                .map_err(|_| CodecError::malformed("NX draft identity ordinal exceeds u32"))?;
-            Ok(Some(FeatureDraftConstructionIdentityFrame {
+        |payload, id, ordinal, frame, joined| {
+            let source_offset = joined.source_offset(frame.offset())?;
+            let identity_source_offset = joined.source_offset(frame.identity_offset())?;
+            Some(FeatureDraftConstructionIdentityFrame {
                 id,
-                operation_label,
-                draft_construction_payload,
+                operation_label: payload.operation_label.clone(),
+                draft_construction_payload: payload.id.clone(),
                 ordinal,
                 frame,
                 source_offset,
                 identity_source_offset,
-            }))
+            })
         },
     )
 }
@@ -970,32 +880,19 @@ pub(in crate::native) fn feature_draft_construction_identity_frames(
 pub(in crate::native) fn feature_draft_construction_terminal_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureDraftConstructionTerminalLane>, cadmpeg_core::CodecError> {
-    let mut lanes = Vec::new();
-    visit_feature_history_operation_records(
+    super::collect_operation_lanes(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(lane) = crate::om::draft_terminal::scan(record.payload_view())
+        "draft-construction-terminal-lane",
+        |payload, entry_offset| {
+            crate::om::draft_terminal::scan(payload)
                 .and_then(|lane| lane.into_absolute(entry_offset))
-            else {
-                return;
-            };
-            let id = format_feature_history_id(
-                "draft-construction-terminal-lane",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-
-            lanes.push(FeatureDraftConstructionTerminalLane {
-                id,
-                operation_label,
-                lane,
-            });
         },
-    )?;
-    Ok(lanes)
+        |id, operation_label, _, lane| FeatureDraftConstructionTerminalLane {
+            id,
+            operation_label,
+            lane,
+        },
+    )
 }
 
 use super::deserialize_reference_lane_count;
