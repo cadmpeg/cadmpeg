@@ -266,6 +266,13 @@ reader!(
 reader!(SVG, cadmpeg_ir::format_id!("svg"), &["svg"], || Box::new(
     cadmpeg_codec_svg::SvgCodec
 ));
+#[cfg(feature = "topsolid")]
+reader!(
+    TOPSOLID,
+    cadmpeg_ir::format_id!("topsolid"),
+    &["topprt", "topasm", "top"],
+    || Box::new(cadmpeg_codec_topsolid::TopSolidCodec)
+);
 #[cfg(feature = "u3d")]
 reader!(U3D, cadmpeg_ir::format_id!("u3d"), &["u3d", "pdf"], || {
     Box::new(cadmpeg_codec_u3d::U3dCodec)
@@ -402,6 +409,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &super::STEP,
     #[cfg(feature = "svg")]
     &SVG,
+    #[cfg(feature = "topsolid")]
+    &TOPSOLID,
     #[cfg(feature = "u3d")]
     &U3D,
     #[cfg(feature = "usd")]

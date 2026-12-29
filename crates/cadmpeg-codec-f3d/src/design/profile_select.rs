@@ -241,6 +241,7 @@ mod stored_loop_cap;
 mod stored_rings;
 mod text_picks;
 mod transition_check;
+mod turned_profile;
 use transition_check::{Checked, ShownBy};
 
 #[derive(Clone, Copy)]
@@ -7760,6 +7761,13 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     }
                     losses.extend(assumed);
                 }
+            }
+            if let Some((shown, loss)) =
+                turned_profile::read(revolution, profile, resolution, scoped)?
+            {
+                *profile = ProfileRef::Planar(shown);
+                inferred.insert(revolution.group.clone());
+                losses.push(loss);
             }
             if let Some(reason) =
                 unresolved_revolve_reason(revolution.scope, profile, operand.as_ref(), resolution)

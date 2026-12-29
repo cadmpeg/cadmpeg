@@ -1293,7 +1293,7 @@ pub(crate) fn project(
             .single_point
             .into_iter()
             .chain(sketches.not_applied)
-            .chain(sketches.projection_rows)
+            .chain(sketches.stated_rows)
             .collect(),
         annotations: annotations.build(),
     })
