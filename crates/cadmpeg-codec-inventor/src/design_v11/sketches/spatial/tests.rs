@@ -9,6 +9,13 @@ fn point(x: f64, y: f64, z: f64) -> CurveShape {
 
 #[test]
 fn point_on_curve_agreement_tests_the_bounded_interval() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("ctx");
+    let agrees = |p: CurveShape, c: &CurveShape, tol: f64| {
+        point_on_curve_agrees(&ctx, &p, c, tol).expect("check")
+    };
     let tolerance = 1e-5;
     let arc = CurveShape::Arc {
         center: Point3::new(0.0, 0.0, 0.0),
@@ -20,23 +27,11 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         start_point: Point3::new(10.0, 0.0, 0.0),
         end_point: Point3::new(0.0, 10.0, 0.0),
     };
-    assert!(!point_on_curve_agrees(
-        &point(-10.0, 0.0, 0.0),
-        &arc,
-        tolerance
-    ));
-    assert!(point_on_curve_agrees(
-        &point(10.0, 0.0, 0.0),
-        &arc,
-        tolerance
-    ));
-    assert!(point_on_curve_agrees(
-        &point(0.0, 10.0, 0.0),
-        &arc,
-        tolerance
-    ));
-    assert!(point_on_curve_agrees(
-        &point(
+    assert!(!agrees(point(-10.0, 0.0, 0.0), &arc, tolerance));
+    assert!(agrees(point(10.0, 0.0, 0.0), &arc, tolerance));
+    assert!(agrees(point(0.0, 10.0, 0.0), &arc, tolerance));
+    assert!(agrees(
+        point(
             10.0 * std::f64::consts::FRAC_1_SQRT_2,
             10.0 * std::f64::consts::FRAC_1_SQRT_2,
             0.0
@@ -44,11 +39,7 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         &arc,
         tolerance
     ));
-    assert!(!point_on_curve_agrees(
-        &point(11.0, 0.0, 0.0),
-        &arc,
-        tolerance
-    ));
+    assert!(!agrees(point(11.0, 0.0, 0.0), &arc, tolerance));
 
     let ellipse = CurveShape::Ellipse {
         center: Point3::new(0.0, 0.0, 0.0),
@@ -61,21 +52,9 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         start_point: Point3::new(10.0, 0.0, 0.0),
         end_point: Point3::new(0.0, 5.0, 0.0),
     };
-    assert!(!point_on_curve_agrees(
-        &point(-10.0, 0.0, 0.0),
-        &ellipse,
-        tolerance
-    ));
-    assert!(point_on_curve_agrees(
-        &point(10.0, 0.0, 0.0),
-        &ellipse,
-        tolerance
-    ));
-    assert!(point_on_curve_agrees(
-        &point(0.0, 5.0, 0.0),
-        &ellipse,
-        tolerance
-    ));
+    assert!(!agrees(point(-10.0, 0.0, 0.0), &ellipse, tolerance));
+    assert!(agrees(point(10.0, 0.0, 0.0), &ellipse, tolerance));
+    assert!(agrees(point(0.0, 5.0, 0.0), &ellipse, tolerance));
 
     let flat = CurveShape::Ellipse {
         center: Point3::new(0.0, 0.0, 0.0),
@@ -89,20 +68,20 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         end_point: Point3::new(0.0, 10.0, 0.0),
     };
     let beyond = std::f64::consts::FRAC_PI_2 + 5e-7;
-    assert!(!point_on_curve_agrees(
-        &point(100.0 * beyond.cos(), 10.0 * beyond.sin(), 0.0),
+    assert!(!agrees(
+        point(100.0 * beyond.cos(), 10.0 * beyond.sin(), 0.0),
         &flat,
         tolerance
     ));
     let before = -5e-7_f64;
-    assert!(point_on_curve_agrees(
-        &point(100.0 * before.cos(), 10.0 * before.sin(), 0.0),
+    assert!(agrees(
+        point(100.0 * before.cos(), 10.0 * before.sin(), 0.0),
         &flat,
         tolerance
     ));
     let earlier = -2e-6_f64;
-    assert!(!point_on_curve_agrees(
-        &point(100.0 * earlier.cos(), 10.0 * earlier.sin(), 0.0),
+    assert!(!agrees(
+        point(100.0 * earlier.cos(), 10.0 * earlier.sin(), 0.0),
         &flat,
         tolerance
     ));
@@ -110,6 +89,10 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
 
 #[test]
 fn a_point_near_the_minor_vertex_is_measured_by_its_distance_to_the_ellipse() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("ctx");
     let flat = CurveShape::Ellipse {
         center: Point3::new(0.0, 0.0, 0.0),
         major_direction: Vector3::new(1.0, 0.0, 0.0),
@@ -123,7 +106,7 @@ fn a_point_near_the_minor_vertex_is_measured_by_its_distance_to_the_ellipse() {
     };
     for (height, agrees) in [(1.000_05, true), (0.999_95, true), (1.000_2, false)] {
         assert_eq!(
-            point_on_curve_agrees(&point(0.0, height, 0.0), &flat, 1e-4),
+            point_on_curve_agrees(&ctx, &point(0.0, height, 0.0), &flat, 1e-4).expect("check"),
             agrees,
             "{height}"
         );
@@ -282,7 +265,7 @@ fn duplicate_member_keys_are_refused_as_ambiguous() {
 
     let token = IdentityKey::encode_segment("seg");
     let finite = |v: f64| FiniteReal::new(v).expect("finite");
-    let make_arc = |radius: f64| {
+    let make_arc = |token: &IdentityKey, radius: f64| {
         Located::new(
             ArcPayload {
                 save_version_major: 20,
@@ -321,12 +304,12 @@ fn duplicate_member_keys_are_refused_as_ambiguous() {
             upper: [finite(10.0); 3],
         },
         RecordTypeId::from_bytes(TYPE),
-        token,
+        token.clone(),
         1,
     );
     let spatial = Inventory {
         records: vec![record.clone()],
-        arcs: vec![make_arc(1.0), make_arc(2.0)],
+        arcs: vec![make_arc(&token, 1.0), make_arc(&token, 2.0)],
         ..Inventory::default()
     };
     let owner = crate::record_identity::history_feature_id(&record.identity).expect("owner");
@@ -399,7 +382,7 @@ fn point_on_curve_constraint_matches_nurbs_interior() {
 
     let token = IdentityKey::encode_segment("seg");
     let finite = |v: f64| FiniteReal::new(v).expect("finite");
-    let work_point = |ordinal: u32, xyz: [f64; 3]| {
+    let work_point = |token: &IdentityKey, ordinal: u32, xyz: [f64; 3]| {
         Located::new(
             PmDcFeaturePropertyPayload {
                 save_version_major: 20,
@@ -508,15 +491,15 @@ fn point_on_curve_constraint_matches_nurbs_interior() {
             upper: [finite(2.0); 3],
         },
         RecordTypeId::from_bytes(TYPE),
-        token,
+        token.clone(),
         1,
     );
     let features = crate::feature::FeatureInventory {
         properties: vec![
-            work_point(10, [0.0, 0.0, 0.0]),
-            work_point(11, [2.0, 0.0, 0.0]),
+            work_point(&token, 10, [0.0, 0.0, 0.0]),
+            work_point(&token, 11, [2.0, 0.0, 0.0]),
             // Midpoint at t = 0.5 for quadratic Bezier (0,0,0), (1,2,0), (2,0,0) is (1,1,0).
-            work_point(12, [1.0, 1.0, 0.0]),
+            work_point(&token, 12, [1.0, 1.0, 0.0]),
         ],
         ..crate::feature::FeatureInventory::default()
     };

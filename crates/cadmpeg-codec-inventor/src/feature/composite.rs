@@ -193,12 +193,7 @@ fn current_body<'a>(
     carrier_ordinal: u32,
     keys: &'a [BodyNativeKey],
 ) -> Option<&'a BodyNativeKey> {
-    if link.header_value != 0
-        || link.state != SET_SELECTION_STATE
-        || link.identity.segment_token.as_str() != carrier_token
-        || !link.body.qualified()
-        || link.body.record_ordinal()? != carrier_ordinal
-    {
+    if link.state != SET_SELECTION_STATE || !link.targets_carrier(carrier_token, carrier_ordinal) {
         return None;
     }
     base::one(base::keyed_bodies(

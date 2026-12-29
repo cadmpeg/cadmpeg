@@ -123,12 +123,16 @@ fn partial_projection_emits_unread_selections_and_losses() {
         let mut inventory = FeatureInventory::default();
         inventory.features.push(source);
         inventory.properties.extend(properties);
+        let index = FinishIndex::new(
+            &inventory,
+            &[],
+            reads.parameters,
+            crate::design_v11::operations::selections::SketchData::default(),
+        );
         project(
             &ctx,
             &mut ir,
-            &inventory,
-            &[],
-            reads,
+            &index,
             &std::collections::BTreeMap::new(),
             &mut losses,
         )

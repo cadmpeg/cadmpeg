@@ -64,8 +64,7 @@ pub(crate) fn validate_native(
     );
     let valid_meta = metadata.iter().filter_map(|meta| {
         let entry = registry.get(meta.segment_id.as_str())?.as_ref()?;
-        let family =
-            family_for_segment(&meta.segment_id, &meta.kind, std::slice::from_ref(*entry))?;
+        let family = family_for_segment(&meta.kind, entry)?;
         Some((
             meta.token.as_str(),
             meta.segment_id.as_str(),
@@ -84,6 +83,7 @@ pub(crate) fn validate_native(
     let mut table_tokens = HashSet::new();
     for table in &tables {
         let valid = table.valid(ctx)?
+            && table.revision_counts_valid()
             && table_tokens.insert(table.segment_token.as_str())
             && table_meta.contains(&(
                 table.segment_token.as_str(),
@@ -262,18 +262,7 @@ pub(crate) fn validate_native(
     Ok(())
 }
 
-fn family_for_segment(
-    segment_id: &str,
-    kind: &str,
-    registry: &[SegmentRegistryRecord],
-) -> Option<crate::rse::Family> {
-    let mut matching = registry
-        .iter()
-        .filter(|entry| entry.segment_id == segment_id);
-    let entry = matching.next()?;
-    if matching.next().is_some() {
-        return None;
-    }
+fn family_for_segment(kind: &str, entry: &SegmentRegistryRecord) -> Option<crate::rse::Family> {
     let family = crate::rse::Family::from_type_name(&entry.type_name)?;
     (kind == family.type_name()).then_some(family)
 }

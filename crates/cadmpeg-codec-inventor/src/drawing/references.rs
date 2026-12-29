@@ -120,7 +120,37 @@ impl Tables {
         }
         let revision = self.entry(1, &self.revisions, external.revision_word)?;
         let pair = self.entry(0, &self.pairs, u32::from(revision.segment_pair_index))?;
+        if !self.revision_counts_valid() {
+            return Err(LinkFailure::Invalid);
+        }
         Ok((pair, external))
+    }
+
+    pub(super) fn revision_counts_valid(&self) -> bool {
+        if self.payloads[1].is_none() || self.payloads[2].is_none() {
+            return true;
+        }
+        let mut counts = std::collections::HashMap::<u32, u32>::new();
+        for entry in &self.external {
+            let Ok(index) = usize::try_from(entry.revision_word) else {
+                return false;
+            };
+            if index >= self.revisions.len() {
+                return false;
+            }
+            let count = counts.entry(entry.revision_word).or_insert(0);
+            let Some(next) = count.checked_add(1) else {
+                return false;
+            };
+            *count = next;
+        }
+        self.revisions.iter().enumerate().all(|(index, revision)| {
+            let count = u32::try_from(index)
+                .ok()
+                .and_then(|key| counts.get(&key).copied())
+                .unwrap_or(0);
+            u32::from(revision.reference_count) == count
+        })
     }
 
     fn entry<'r, T>(
@@ -300,6 +330,8 @@ pub(super) fn link_validator<'a>(
         };
         Some((record.segment_token.as_str(), id))
     }));
+    let view_type = crate::pmdc::type_id_string(super::records::VIEW);
+    let alternate_view_type = crate::pmdc::type_id_string(super::records::ALTERNATE_VIEW);
     move |record| {
         if let super::records::Fields::Sheet {
             views,
@@ -316,11 +348,11 @@ pub(super) fn link_validator<'a>(
             return views
                 .references()
                 .iter()
-                .all(|reference| local_view(reference, "5942cb22d111c557600037bd861c3cb0"))
+                .all(|reference| local_view(reference, &view_type))
                 && auxiliary_lists[2]
                     .references()
                     .iter()
-                    .all(|reference| local_view(reference, "c1965962d4114e8e600095873fa6fbb0"));
+                    .all(|reference| local_view(reference, &alternate_view_type));
         }
         let super::records::Fields::CachedView { view, .. } = record.fields else {
             return true;

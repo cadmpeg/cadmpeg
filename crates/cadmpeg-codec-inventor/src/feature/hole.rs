@@ -23,11 +23,11 @@ pub(super) const CENTERS_TYPE: [u8; 16] = [
 pub(super) fn termination(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-    depth: Length,
+    depth: impl FnOnce() -> Option<Length>,
 ) -> Option<HoleEnd> {
     match super::enum16(source, 9, PmDcFeatureEnumFamily::Extent, index)? {
         EXTENT_DISTANCE => Some(HoleEnd::Blind(
-            cadmpeg_ir::scalar::PositiveLength::try_from(depth).ok()?,
+            cadmpeg_ir::scalar::PositiveLength::try_from(depth()?).ok()?,
         )),
         // Hole extent 4 shares the extrusion code but keeps the through-next
         // meaning: no stored hole settles a first-face end.

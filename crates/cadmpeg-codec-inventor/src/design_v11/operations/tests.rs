@@ -133,16 +133,28 @@ fn project_patterns_over(
         .expect("history");
     let original = ir.model.clone();
     let mut losses = Vec::new();
+    let inventory = crate::feature::FeatureInventory {
+        features: records.to_vec(),
+        pattern_features: patterns.to_vec(),
+        properties: properties.to_vec(),
+        ..crate::feature::FeatureInventory::default()
+    };
+    let index = super::super::FinishIndex::new(
+        &inventory,
+        parameters,
+        reads.parameters,
+        selections::SketchData {
+            sketches: &reads.sketches.sketches,
+            entities: &reads.sketches.entities,
+            arrangements: None,
+        },
+    );
     project(
         &ctx,
         &mut ir.ir,
-        Records {
-            features: records,
-            patterns,
-            properties,
-        },
-        parameters,
-        reads,
+        &inventory.properties,
+        reads.nodes,
+        &index,
         &mut losses,
     )
     .expect("operations");

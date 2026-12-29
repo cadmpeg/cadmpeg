@@ -77,7 +77,8 @@ fn slot<'a>(
     slot: usize,
     records: &PropertyIndex<'a>,
 ) -> Option<&'a PmDcFeatureProperty> {
-    resolve(source, *source.properties.references().get(slot)?, records)
+    let reference = super::slot_reference(source, slot)?;
+    resolve(source, reference, records)
 }
 
 fn selection<'a>(
@@ -323,37 +324,19 @@ pub(super) fn project(
 #[cfg(test)]
 mod tests;
 
-pub(super) fn parser(type_id: [u8; 16]) -> Option<super::PropertyParser> {
+pub(super) fn parser(type_id: [u8; 16]) -> Option<super::PropertyDispatch> {
     match type_id {
-        TRANSFORM_LIST_TYPE => Some(parse_transform_list),
-        BODY_SELECTION_TYPE => Some(parse_body_selection),
-        MOTION_MODE_TYPE => Some(parse_mode),
+        TRANSFORM_LIST_TYPE => Some(super::PropertyDispatch::References(
+            PmDcFeatureReferenceFamily::TransformList,
+        )),
+        BODY_SELECTION_TYPE => Some(super::PropertyDispatch::References(
+            PmDcFeatureReferenceFamily::BodySelection,
+        )),
+        MOTION_MODE_TYPE => Some(super::PropertyDispatch::Enumeration(
+            PmDcFeatureEnumFamily::Motion,
+        )),
         _ => None,
     }
-}
-
-fn parse_transform_list(
-    _: &DecodeContext<'_>,
-    source: cadmpeg_core::decode::View<'_>,
-    version: u8,
-) -> Result<super::PmDcFeaturePropertyPayload, CodecError> {
-    super::parse_references(source, version, PmDcFeatureReferenceFamily::TransformList)
-}
-
-fn parse_body_selection(
-    _: &DecodeContext<'_>,
-    source: cadmpeg_core::decode::View<'_>,
-    version: u8,
-) -> Result<super::PmDcFeaturePropertyPayload, CodecError> {
-    super::parse_references(source, version, PmDcFeatureReferenceFamily::BodySelection)
-}
-
-fn parse_mode(
-    _: &DecodeContext<'_>,
-    source: cadmpeg_core::decode::View<'_>,
-    version: u8,
-) -> Result<super::PmDcFeaturePropertyPayload, CodecError> {
-    super::parse_enumeration(source, version, PmDcFeatureEnumFamily::Motion)
 }
 
 pub(crate) fn property_is_valid<'a>(

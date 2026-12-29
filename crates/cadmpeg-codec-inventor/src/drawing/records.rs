@@ -23,19 +23,19 @@ use crate::record_identity::RecordTypeId;
 use crate::records::RseRecordFrame;
 use crate::rse::Family;
 
-const SHEET: [u8; 16] = [
+pub(super) const SHEET: [u8; 16] = [
     0xcd, 0x90, 0x7c, 0xd3, 0xd0, 0x11, 0x16, 0xfa, 0x60, 0x00, 0x0d, 0xbd, 0x86, 0x1c, 0x3c, 0xb0,
 ];
-const VIEW: [u8; 16] = [
+pub(super) const VIEW: [u8; 16] = [
     0x59, 0x42, 0xcb, 0x22, 0xd1, 0x11, 0xc5, 0x57, 0x60, 0x00, 0x37, 0xbd, 0x86, 0x1c, 0x3c, 0xb0,
 ];
-const ALTERNATE_VIEW: [u8; 16] = [
+pub(super) const ALTERNATE_VIEW: [u8; 16] = [
     0xc1, 0x96, 0x59, 0x62, 0xd4, 0x11, 0x4e, 0x8e, 0x60, 0x00, 0x95, 0x87, 0x3f, 0xa6, 0xfb, 0xb0,
 ];
-const MODEL_REFERENCE: [u8; 16] = [
+pub(super) const MODEL_REFERENCE: [u8; 16] = [
     0x69, 0xa5, 0x6f, 0x6b, 0xd2, 0x11, 0x2c, 0x3d, 0x60, 0x00, 0xb5, 0x8d, 0x31, 0x25, 0xc3, 0xb0,
 ];
-const CACHED_VIEW: [u8; 16] = [
+pub(super) const CACHED_VIEW: [u8; 16] = [
     0x81, 0x13, 0x6d, 0x8a, 0xd1, 0x11, 0x56, 0x6b, 0x60, 0x00, 0x38, 0xbd, 0x86, 0x1c, 0x3c, 0xb0,
 ];
 
@@ -201,9 +201,7 @@ impl Record {
     }
 
     pub(super) fn definition_header(&self) -> Option<(u32, u16)> {
-        if self.family != Family::Sheet
-            || self.type_id.as_str() != "5942cb22d111c557600037bd861c3cb0"
-        {
+        if self.family != Family::Sheet || !crate::pmdc::type_id_eq(self.type_id.as_str(), VIEW) {
             return None;
         }
         let Fields::View { prefix, .. } = &self.fields else {
@@ -244,13 +242,11 @@ impl Record {
         if self.id != Self::identity(&self.segment_token, self.ordinal) {
             return Ok(false);
         }
-        let type_id = match self.type_id.as_str() {
-            "cd907cd3d01116fa60000dbd861c3cb0" => SHEET,
-            "5942cb22d111c557600037bd861c3cb0" => VIEW,
-            "c1965962d4114e8e600095873fa6fbb0" => ALTERNATE_VIEW,
-            "69a56f6bd2112c3d6000b58d3125c3b0" => MODEL_REFERENCE,
-            "81136d8ad111566b600038bd861c3cb0" => CACHED_VIEW,
-            _ => return Ok(false),
+        let Some(type_id) = [SHEET, VIEW, ALTERNATE_VIEW, MODEL_REFERENCE, CACHED_VIEW]
+            .into_iter()
+            .find(|&candidate| crate::pmdc::type_id_eq(self.type_id.as_str(), candidate))
+        else {
+            return Ok(false);
         };
         let fields = readable(parse(
             ctx,

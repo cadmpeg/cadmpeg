@@ -22,7 +22,7 @@ use cadmpeg_ir::scalar::UnitVector3;
 
 use super::historical::EdgeKey;
 use super::{EdgeName, Selector};
-use crate::units::MM_PER_CM;
+use crate::units::{point_mm, MM_PER_CM};
 
 use crate::units::{EPS_COARSE, EPS_EXACT, EPS_POINT_MM};
 
@@ -55,7 +55,7 @@ fn position(record: &Record) -> Option<FinitePoint3> {
     let Token::Position([x, y, z]) = record.chunk(3)? else {
         return None;
     };
-    FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
+    FinitePoint3::new(point_mm(&[*x, *y, *z]))
 }
 
 fn endpoints(
@@ -283,11 +283,11 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     let at = |t: f64| {
         let u = sign * t;
         let offset = major.scale(u.cos()) + minor.scale(u.sin());
-        FinitePoint3::new(Point3::new(
-            (center.x + offset.x) * MM_PER_CM,
-            (center.y + offset.y) * MM_PER_CM,
-            (center.z + offset.z) * MM_PER_CM,
-        ))
+        FinitePoint3::new(point_mm(&[
+            center.x + offset.x,
+            center.y + offset.y,
+            center.z + offset.z,
+        ]))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance
@@ -333,11 +333,11 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
         return None;
     }
     let at = |t: f64| {
-        FinitePoint3::new(Point3::new(
-            (x + sign * t * dx) * MM_PER_CM,
-            (y + sign * t * dy) * MM_PER_CM,
-            (z + sign * t * dz) * MM_PER_CM,
-        ))
+        FinitePoint3::new(point_mm(&[
+            x + sign * t * dx,
+            y + sign * t * dy,
+            z + sign * t * dz,
+        ]))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance

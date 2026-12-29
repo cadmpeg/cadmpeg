@@ -14,7 +14,7 @@ use super::operation::{operands::FaceRead, Operation};
 use super::{
     parse_enumeration, parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
-    PropertyParser,
+    PropertyDispatch,
 };
 use crate::pmdc::PmDcReference;
 use crate::units::MM_PER_CM;
@@ -29,13 +29,14 @@ pub(super) const CONTROL_14_TYPE: [u8; 16] = [
     0xc1, 0x1c, 0x7b, 0x63, 0xea, 0x4d, 0x84, 0x0b, 0x68, 0xb7, 0x6e, 0x8c, 0x67, 0xbc, 0xbc, 0x48,
 ];
 
-pub(super) fn property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
-    match type_id {
-        SELECTION_TYPE => Some(parse_selection),
-        CONTROL_13_TYPE => Some(parse_control_13),
-        CONTROL_14_TYPE => Some(parse_control_14),
-        _ => None,
-    }
+pub(super) fn property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
+    let parser = match type_id {
+        SELECTION_TYPE => parse_selection,
+        CONTROL_13_TYPE => parse_control_13,
+        CONTROL_14_TYPE => parse_control_14,
+        _ => return None,
+    };
+    Some(PropertyDispatch::Full(parser))
 }
 
 fn parse_selection(

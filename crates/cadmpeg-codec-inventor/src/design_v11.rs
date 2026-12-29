@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The v11 history of an Inventor part.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -107,6 +107,31 @@ pub(crate) fn project(
     )
 }
 
+pub(super) struct FinishIndex<'a> {
+    pub(super) sources: HashMap<String, Option<&'a crate::feature::PmDcFeature>>,
+    pub(super) patterns: HashMap<String, Option<&'a crate::feature::PmDcPatternFeature>>,
+    pub(super) properties: HashMap<(&'a str, u32), Option<&'a crate::feature::PmDcFeatureProperty>>,
+    pub(super) parameters: crate::design::ParameterIndex<'a>,
+    pub(super) sketches: operations::selections::SketchData<'a>,
+}
+
+impl<'a> FinishIndex<'a> {
+    pub(super) fn new(
+        features: &'a crate::feature::FeatureInventory,
+        parameters: &'a [crate::design::PmDcParameter],
+        read_parameters: &'a [crate::design::ReadParameter],
+        sketches: operations::selections::SketchData<'a>,
+    ) -> Self {
+        Self {
+            sources: crate::record_identity::records_by_id(&features.features),
+            patterns: crate::record_identity::records_by_id(&features.pattern_features),
+            properties: crate::record_identity::record_index(&features.properties),
+            parameters: crate::design::ParameterIndex::new(parameters, read_parameters),
+            sketches,
+        }
+    }
+}
+
 fn finish(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -119,44 +144,24 @@ fn finish(
     >,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    sheet_metal::project(ctx, ir, features, parameters, reads.parameters, losses)?;
-    operations::project(
-        ctx,
-        ir,
-        operations::Records {
-            features: &features.features,
-            patterns: &features.pattern_features,
-            properties: &features.properties,
-        },
-        parameters,
-        reads,
-        losses,
-    )?;
-    loft::project(
-        ctx,
-        ir,
-        features,
-        parameters,
-        reads,
-        selection_reads,
-        losses,
-    )?;
-    sweep::project(
-        ctx,
-        ir,
-        features,
-        parameters,
-        reads,
-        selection_reads,
-        losses,
-    )?;
-    sheet_metal::attachments::project(ir, features)?;
-    losses.extend(sheet_metal::feature_reliefs(
-        ir,
+    let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    let curves = reads.sketches.curve_entities();
+    let index = FinishIndex::new(
         features,
         parameters,
         reads.parameters,
-    ));
+        operations::selections::SketchData {
+            sketches: &reads.sketches.sketches,
+            entities: curves.as_ref(),
+            arrangements: Some(&arrangements),
+        },
+    );
+    sheet_metal::project(ctx, ir, features, parameters, &index, losses)?;
+    operations::project(ctx, ir, &features.properties, reads.nodes, &index, losses)?;
+    loft::project(ctx, ir, features, &index, selection_reads, losses)?;
+    sweep::project(ctx, ir, &index, selection_reads, losses)?;
+    sheet_metal::attachments::project(ir, features, &index)?;
+    losses.extend(sheet_metal::feature_reliefs(ir, features, &index));
     place_current_bodies(ir);
     Ok(())
 }

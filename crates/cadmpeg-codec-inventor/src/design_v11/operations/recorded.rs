@@ -373,6 +373,8 @@ fn project(
                 selections::path_read(path)?,
                 new::SweepControls {
                     orientation: Some(new::SweepOrientation::FollowPath),
+                    twist: Some(new::Twist::Angle(Dimension::Literal(Angle::ZERO))),
+                    scaling: Some(new::ScalingLaw::Taper(Dimension::Literal(Angle::ZERO))),
                     ..new::SweepControls::new()
                 },
                 new::SpineLimits::new(),

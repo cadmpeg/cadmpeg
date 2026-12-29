@@ -169,7 +169,7 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
     for version in [16, 23, 25, 28, 31] {
         let bytes = list_bytes(version, &[0x8000_0003, 2]);
         let parsed = parse(&bytes, |ctx, source| {
-            parser(ctx, source, version).expect("list")
+            parser.parse(ctx, source, version).expect("list")
         });
         assert!(matches!(parsed.kind, PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::LoftSections, items,
@@ -177,17 +177,17 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
             == [(3, true), (2, false)]));
         for length in 0..bytes.len() {
             parse(&bytes[..length], |ctx, source| {
-                assert!(parser(ctx, source, version).is_err());
+                assert!(parser.parse(ctx, source, version).is_err());
             });
         }
         let mut trailing = bytes;
         trailing.push(0);
         parse(&trailing, |ctx, source| {
-            assert!(parser(ctx, source, version).is_err());
+            assert!(parser.parse(ctx, source, version).is_err());
         });
         parse(&list_bytes(version, &[]), |ctx, source| {
             assert!(
-                matches!(parser(ctx, source, version).expect("empty list").kind,
+                matches!(parser.parse(ctx, source, version).expect("empty list").kind,
                 PmDcFeaturePropertyKind::References { items, .. } if items.references().is_empty())
             );
         });
@@ -197,7 +197,7 @@ fn section_list_dispatch_keeps_order_and_bounds_the_count() {
         excessive.extend_from_slice(&value.to_le_bytes());
     }
     parse(&excessive, |ctx, source| {
-        assert!(parser(ctx, source, 16).is_err());
+        assert!(parser.parse(ctx, source, 16).is_err());
     });
     let mut wrong_marker = stamped_content(2, 16, 0);
     for value in [0x3000_0007u32, 0] {

@@ -163,11 +163,8 @@ fn carrier_selection(
     };
     reference.index() != 0
         && !reference.qualified()
-        && link.header_value == 0
         && link.selection_source == wrapper.header.source_index
-        && link.identity.segment_token.as_str() == carrier_token
-        && link.body.qualified()
-        && link.body.record_ordinal() == Some(carrier_ordinal)
+        && link.targets_carrier(carrier_token, carrier_ordinal)
 }
 
 fn carrier_link(

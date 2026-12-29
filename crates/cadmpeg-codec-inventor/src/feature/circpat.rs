@@ -117,10 +117,7 @@ fn angle_at(
     ordinal: u32,
     index: &ProjectionIndex<'_>,
 ) -> Option<Angle> {
-    match index.parameter_value(source.identity.segment_token.as_str(), ordinal)? {
-        ParameterValue::Angle(value) => Some(*value),
-        _ => None,
-    }
+    index.angle_value(source.identity.segment_token.as_str(), ordinal)
 }
 
 fn axis_line(

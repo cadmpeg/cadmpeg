@@ -209,7 +209,13 @@ fn projected_document(
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut losses = Vec::new();
-    project(&ctx, &mut ir, &inventory, &parameters, &reads, &mut losses).expect("project");
+    let index = FinishIndex::new(
+        &inventory,
+        &parameters,
+        &reads,
+        crate::design_v11::operations::selections::SketchData::default(),
+    );
+    project(&ctx, &mut ir, &inventory, &parameters, &index, &mut losses).expect("project");
     (ir.design.sheet_metal_rules, losses)
 }
 
@@ -310,15 +316,15 @@ fn sheet_metal_binds_projected_length_parameters() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut losses = Vec::new();
-    project(
-        &ctx,
-        &mut ir,
+    let parameters = [raw];
+    let reads = [parameter_read];
+    let index = FinishIndex::new(
         &inventory,
-        &[raw],
-        &[parameter_read],
-        &mut losses,
-    )
-    .expect("projection");
+        &parameters,
+        &reads,
+        crate::design_v11::operations::selections::SketchData::default(),
+    );
+    project(&ctx, &mut ir, &inventory, &parameters, &index, &mut losses).expect("projection");
     assert_eq!(
         ir.design.sheet_metal_rules[0].thickness,
         Some(Dimension::Parameter(id.clone()))
@@ -368,12 +374,18 @@ fn relief_keeps_enumeration_pair_and_positive_dimensions() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let index = FinishIndex::new(
+        &inventory,
+        &parameters,
+        &reads,
+        crate::design_v11::operations::selections::SketchData::default(),
+    );
     project(
         &ctx,
         &mut ir,
         &inventory,
         &parameters,
-        &reads,
+        &index,
         &mut Vec::new(),
     )
     .expect("projection");
@@ -450,12 +462,18 @@ fn style_source_settings_capture_corner_relief_gap_remnant_and_transition() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let index = FinishIndex::new(
+        &inventory,
+        &parameters,
+        &reads,
+        crate::design_v11::operations::selections::SketchData::default(),
+    );
     project(
         &ctx,
         &mut ir,
         &inventory,
         &parameters,
-        &reads,
+        &index,
         &mut Vec::new(),
     )
     .expect("projection");
@@ -514,7 +532,13 @@ fn admitted_relief_dimensions_without_form_emit_no_native_loss() {
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let mut losses = Vec::new();
-    project(&ctx, &mut ir, &inventory, &parameters, &reads, &mut losses).expect("projection");
+    let index = FinishIndex::new(
+        &inventory,
+        &parameters,
+        &reads,
+        crate::design_v11::operations::selections::SketchData::default(),
+    );
+    project(&ctx, &mut ir, &inventory, &parameters, &index, &mut losses).expect("projection");
     let relief = ir.design.sheet_metal_rules[0]
         .bend
         .relief

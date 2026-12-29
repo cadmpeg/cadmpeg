@@ -487,7 +487,6 @@ pub(crate) fn bodies_outside_final_solid(
     else {
         return None;
     };
-    let source = format!("B{segment_token}:record:{record_ordinal}");
     let solid: HashSet<&BodyId> = geometry
         .bodies
         .iter()
@@ -496,20 +495,13 @@ pub(crate) fn bodies_outside_final_solid(
         .collect();
     let mut outside: HashSet<&BodyId> = HashSet::new();
     for link in links {
-        if link.identity.segment_token.as_str() != segment_token.as_str()
-            || link.header_value != 0
-            || link.state != OUTSIDE_FINAL_SOLID
-            || !link.body.qualified()
-            || link.body.record_ordinal() != Some(*record_ordinal)
+        if link.state != OUTSIDE_FINAL_SOLID
+            || !link.targets_carrier(segment_token.as_str(), *record_ordinal)
         {
             continue;
         }
-        let entity = u64::from(link.entity_id);
-        for key in keys {
-            if key.source_brep.as_deref() == Some(source.as_str())
-                && key.asm_body_key == Some(entity)
-                && solid.contains(&key.body)
-            {
+        for key in super::base::keyed_bodies(link, segment_token.as_str(), *record_ordinal, keys) {
+            if solid.contains(&key.body) {
                 outside.insert(&key.body);
             }
         }

@@ -396,14 +396,17 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
             endpoint_refs: vec!["shared-start".into(), "shared-end".into()],
         })
         .collect::<Vec<_>>();
-    let roles = endpoint_roles(&reads);
+    let placed = HashMap::new();
+    let roles = endpoint_roles(&reads, &placed);
     for (index, sketch) in sketches.iter().enumerate() {
+        let mut disagreed = 0;
         assert_eq!(
             roles_at(
                 &roles,
-                (sketch, "shared-start"),
+                (sketch, "shared-start", None),
                 FinitePoint2::new(Point2::new(0.0, 0.0)).expect("start"),
-                0.0
+                0.0,
+                &mut disagreed,
             ),
             vec![EntityRole {
                 of: entity_id(&format!("curve-{index}")),
@@ -413,15 +416,17 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
         assert_eq!(
             roles_at(
                 &roles,
-                (sketch, "shared-end"),
+                (sketch, "shared-end", None),
                 FinitePoint2::new(Point2::new(1.0, 0.0)).expect("end"),
-                0.0
+                0.0,
+                &mut disagreed,
             ),
             vec![EntityRole {
                 of: entity_id(&format!("curve-{index}")),
                 role: DefiningRole::End
             }]
         );
+        assert_eq!(disagreed, 0);
     }
 }
 
@@ -826,6 +831,11 @@ fn two_block_placements_keep_stored_point_endpoint_roles() {
     project_reads(&mut ir, Vec::new(), |reads| {
         reads.blocks.push(crate::sketch::read::ReadBlock {
             id: block_id.clone(),
+            record: crate::record_identity::RecordIdentity {
+                segment_token: cadmpeg_ir::ids::IdentityKey::encode_segment("seg"),
+                record_ordinal: 1,
+                type_id: crate::record_identity::RecordTypeId::from_bytes([0; 16]),
+            },
             owner: block_owner,
             name: Some("B".into()),
             folder: None,
@@ -840,11 +850,12 @@ fn two_block_placements_keep_stored_point_endpoint_roles() {
                     id: inst,
                     sketch: sketch_id(),
                     block: block_id.clone(),
-                    placement: cadmpeg_ir::math::Transform2::identity(),
-                    placed: vec![
+                    placement: cadmpeg_ir::transform::Transform2::identity(),
+                    placed: BTreeMap::from([
                         (entity_id(line_id), block_line.clone()),
                         (entity_id(pt_id), block_pt.clone()),
-                    ],
+                    ]),
+                    links: Vec::new(),
                     native_ref: format!("inventor:pmdc:instance#{line_id}"),
                 });
         }

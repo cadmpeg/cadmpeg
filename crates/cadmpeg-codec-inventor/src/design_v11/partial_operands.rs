@@ -11,11 +11,11 @@ use cadmpeg_ir::CadIr;
 
 use super::feature_options::parameter_option;
 use super::operations::boolean;
-use crate::design::{ParameterIndex, PmDcParameter, ReadParameter};
+use super::FinishIndex;
+use crate::design::ReadParameter;
 use crate::feature::operation::BodyBoolean;
 use crate::feature::{
-    FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::PmDcReference;
 
@@ -66,29 +66,17 @@ pub(super) struct Partial<'s, 'a, P> {
     pub(super) parameter: &'s dyn Fn(u32) -> Option<&'s ReadParameter>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Records<'a, 'r> {
-    pub(super) inventory: &'a FeatureInventory,
-    pub(super) parameters: &'r [PmDcParameter],
-    pub(super) reads: &'r [ReadParameter],
-}
-
 pub(super) fn project<'a, P>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    records: Records<'a, '_>,
+    index: &'a FinishIndex<'a>,
     kind: &Kind,
     admit: impl Fn(&'a PmDcFeature, &dyn Fn(u32) -> Option<&'a PmDcFeatureProperty>) -> Option<P>,
     mut operation: impl FnMut(Partial<'_, 'a, P>) -> Result<Option<FeatureOperation>, CodecError>,
 ) -> Result<(), CodecError> {
-    let Records {
-        inventory,
-        parameters,
-        reads,
-    } = records;
-    let sources = crate::record_identity::records_by_id(&inventory.features);
-    let properties = crate::record_identity::record_index(&inventory.properties);
-    let parameters = ParameterIndex::new(parameters, reads);
+    let sources = &index.sources;
+    let properties = &index.properties;
+    let parameters = &index.parameters;
     for feature in &mut ir.design.features {
         let FeatureOperation::Native {
             kind: native,
