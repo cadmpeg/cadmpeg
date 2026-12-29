@@ -23,18 +23,35 @@ fn references(bytes: &mut Vec<u8>, marker: u16, indices: &[u32]) {
     push_list(bytes, marker, metadata, &packed);
 }
 
-fn entity_prefix(ordinal: u32) -> Vec<u8> {
+/// A content header with the `stamps` that its segment version stores.
+fn stamped(ordinal: u32, stamps: usize) -> Vec<u8> {
     let mut bytes = content(ordinal);
+    for _ in 0..stamps {
+        push_u32(&mut bytes, u32::MAX);
+    }
+    bytes
+}
+
+fn entity_prefix(ordinal: u32, stamps: usize) -> Vec<u8> {
+    let mut bytes = stamped(ordinal, stamps);
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, 0x8000_0003);
     bytes
 }
 
 fn arc_envelope(listed: bool, radius: f64) -> Vec<u8> {
-    let mut transform = content(0);
+    primary_envelope_fixture_with_design(
+        &acis_sphere_kernel_stream(21_800),
+        &arc_records(listed, radius, 0),
+    )
+}
+
+/// A sketch of one arc: its transform is record 0 and its direction record 1.
+pub(super) fn arc_records(listed: bool, radius: f64, stamps: usize) -> Vec<([u8; 16], Vec<u8>)> {
+    let mut transform = stamped(0, stamps);
     push_u16(&mut transform, 0x8421);
     push_u16(&mut transform, 0x7bde);
-    let mut direction = content(1);
+    let mut direction = stamped(1, stamps);
     push_u32(&mut direction, 0);
     for value in [0.0_f64, 0.0, 0.0, 1.0] {
         direction.extend_from_slice(&value.to_le_bytes());
@@ -59,7 +76,7 @@ fn arc_envelope(listed: bool, radius: f64) -> Vec<u8> {
         .into_iter()
         .enumerate()
     {
-        let mut point = entity_prefix(u32::try_from(index).expect("point ordinal") + 3);
+        let mut point = entity_prefix(u32::try_from(index).expect("point ordinal") + 3, stamps);
         for value in position {
             point.extend_from_slice(&value.to_le_bytes());
         }
@@ -67,14 +84,14 @@ fn arc_envelope(listed: bool, radius: f64) -> Vec<u8> {
         references(&mut point, 2, &[]);
         records.push((planar_type(0xce52_df35), point));
     }
-    let mut arc = entity_prefix(6);
+    let mut arc = entity_prefix(6, stamps);
     references(&mut arc, 2, &[5, 6]);
     references(&mut arc, 2, &[]);
     push_u32(&mut arc, 0x8000_0004);
     arc.extend_from_slice(&radius.to_le_bytes());
     arc.push(0);
     records.push((planar_type(0xce52_df3b), arc));
-    primary_envelope_fixture_with_design(&acis_sphere_kernel_stream(21_800), &records)
+    records
 }
 
 #[test]

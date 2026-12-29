@@ -360,10 +360,10 @@ pub(crate) enum InventorLossCode {
     AssemblyConstraintNotSatisfied,
     AssemblyFeatureNative,
     AssemblyFeatureOperandsNative,
-    /// An assembly sketch that a face-placement record names stays in the
-    /// native records with its entities and constraints: the sketch sits on a
-    /// face of a body, and the join from that face to a transferred occurrence
-    /// is not established (AS-05).
+    /// An assembly sketch that a face-placement record names is stated at its
+    /// own stored frame. The face it sits on and the occurrence of that face
+    /// stay in the native records, because the join to them is not
+    /// established (AS-05).
     AssemblySketchFaceNative,
     AssemblyChangedSolidNative,
     /// The cosmetic welds of a weldment stay in the native records: their
