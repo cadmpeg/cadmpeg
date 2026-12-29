@@ -675,6 +675,27 @@ pub fn exact_intersection_point<'surface>(
     admit_point(intersection_point(supports, seed)?.ok_or(no_value)?)
 }
 
+/// As [`exact_intersection_point`], for a chart that its source states within
+/// `reach` of both surfaces. The point can be that far past the border of a
+/// surface, but not off the surface that goes on there.
+///
+/// # Errors
+///
+/// Returns `NoValue` for another surface, and where the point is further past
+/// the border of a surface.
+pub(super) fn exact_intersection_point_within<'surface>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    supports: [impl Into<SectionSupport<'surface>>; 2],
+    chart: &SmoothChart,
+    u: f64,
+    reach: f64,
+) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
+    let (seed, _) = chart.sample(u);
+    let supports = supports.map(|geometry| Support::from_section(admission, geometry.into()));
+    let point = intersection_point_within(supports, seed, reach)?;
+    admit_point(point.ok_or(EvaluationFailure::NoValue)?)
+}
+
 /// The point at `u` on the rail of a constant rolling ball where it touches support
 /// `side`, seeded by a chart of the rail.
 ///
@@ -778,7 +799,7 @@ pub fn exact_blend_cap_point<'surface>(
             .iter()
             .all(|value| value.abs() <= SECTION_RESIDUAL)
         {
-            return if reaches(point, other_foot) {
+            return if point.distance(other_foot) <= INTERSECTION_FOOT_DISTANCE {
                 admit_point(point)
             } else {
                 Err(no_value)
@@ -957,6 +978,7 @@ impl<'surface, 'ctx, 'arena> SurfaceIntersection<'surface, 'ctx, 'arena> {
                 operands[side].foot_and_normal(point)
             },
             seed,
+            INTERSECTION_FOOT_DISTANCE,
         )?;
         Ok(match meeting {
             Some(Meeting::Crossing(point, _)) => {
@@ -1308,31 +1330,46 @@ fn intersection_point(
     Ok(intersection_point_with_tangent(supports, seed)?.map(|(point, _)| point))
 }
 
+/// The point where two surfaces meet or touch nearest `seed`, up to `reach` past
+/// their borders.
+fn intersection_point_within(
+    mut supports: [Support<'_, '_, '_>; 2],
+    seed: Point3,
+    reach: f64,
+) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+    let foot = |side: usize, point| supports[side].foot_and_normal(point);
+    Ok(meeting_near(SECTION_ITERATIONS, foot, seed, reach)?
+        .map(|(Meeting::Crossing(point, _) | Meeting::Contact { point, .. })| point))
+}
+
 fn intersection_point_with_tangent(
     mut supports: [Support<'_, '_, '_>; 2],
     seed: Point3,
 ) -> Result<Option<(Point3, Option<Vector3>)>, EvaluationFailure<Point3>> {
     let foot = |side: usize, point| supports[side].foot_and_normal(point);
-    Ok(match meeting_near(SECTION_ITERATIONS, foot, seed)? {
-        Some(Meeting::Crossing(point, tangent)) => Some((point, Some(tangent))),
-        Some(Meeting::Contact {
-            point,
-            feet,
-            normal,
-        }) => {
-            let tangent = contact_tangent(&supports, feet, normal)?;
-            let on_both = tangent.is_some() || feet[0].distance(feet[1]) <= SECTION_RESIDUAL;
-            on_both.then_some((point, tangent))
-        }
-        None => None,
-    })
+    Ok(
+        match meeting_near(SECTION_ITERATIONS, foot, seed, INTERSECTION_FOOT_DISTANCE)? {
+            Some(Meeting::Crossing(point, tangent)) => Some((point, Some(tangent))),
+            Some(Meeting::Contact {
+                point,
+                feet,
+                normal,
+            }) => {
+                let tangent = contact_tangent(&supports, feet, normal)?;
+                let on_both = tangent.is_some() || feet[0].distance(feet[1]) <= SECTION_RESIDUAL;
+                on_both.then_some((point, tangent))
+            }
+            None => None,
+        },
+    )
 }
 
 enum Meeting {
     /// A point on both surfaces and the unit tangent of their intersection.
     Crossing(Point3, Vector3),
     /// The middle between two feet with one normal, not further apart than
-    /// [`CONTACT_GAP`].
+    /// [`CONTACT_GAP`]. Only along the surfaces can they be further apart, where
+    /// the search allows it.
     Contact {
         point: Point3,
         feet: [Point3; 2],
@@ -1341,12 +1378,20 @@ enum Meeting {
 }
 
 /// Where two surfaces meet nearest `seed`, within `iterations` steps. `foot`
-/// gives the closest point and the unit normal of one of the surfaces.
+/// gives the closest point and the unit normal of one of the surfaces. The
+/// place can be up to `reach` past the border of a surface. A contact has that
+/// room only where `reach` is longer than [`INTERSECTION_FOOT_DISTANCE`].
 fn meeting_near(
     iterations: usize,
     mut foot: impl FnMut(usize, Point3) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>>,
     seed: Point3,
+    reach: f64,
 ) -> Result<Option<Meeting>, EvaluationFailure<Point3>> {
+    let contact_reach = if reach > INTERSECTION_FOOT_DISTANCE {
+        reach
+    } else {
+        CONTACT_GAP
+    };
     let mut point = seed;
     let mut last_gap = f64::INFINITY;
     for _ in 0..iterations {
@@ -1362,7 +1407,8 @@ fn meeting_near(
         else {
             let gap = first.distance(second);
             point = offset(first, &[(0.5, difference(second, first))]);
-            if gap <= CONTACT_GAP {
+            let across = difference(second, first).dot(first_normal).abs();
+            if across <= CONTACT_GAP && gap <= contact_reach {
                 return Ok(Some(Meeting::Contact {
                     point,
                     feet: [first, second],
@@ -1384,7 +1430,7 @@ fn meeting_near(
             .iter()
             .all(|value| value.abs() <= SECTION_RESIDUAL)
         {
-            let on_both = reaches(point, first) && reaches(point, second);
+            let on_both = point.distance(first) <= reach && point.distance(second) <= reach;
             return Ok(on_both.then_some(Meeting::Crossing(point, tangent)));
         }
         let changes = residuals.map(|residual| -residual);
@@ -1394,10 +1440,6 @@ fn meeting_near(
         point = offset(point, &step);
     }
     Ok(None)
-}
-
-fn reaches(point: Point3, foot: Point3) -> bool {
-    point.distance(foot) <= INTERSECTION_FOOT_DISTANCE
 }
 
 /// The direction in which two surfaces that touch at `feet` stay in contact:
@@ -3328,6 +3370,30 @@ mod tests {
         let at = |z| intersection_point(supports(&geometry), Point3::new(0.0, 5.0, z)).unwrap();
         assert_eq!(at(49.5), Some(Point3::new(0.0, 5.0, 49.5)));
         assert_eq!(at(50.5), None);
+    }
+
+    #[test]
+    fn a_stated_reach_admits_a_point_past_a_border_but_not_off_a_surface() {
+        // Two flat patches with a slit of 0.01 between them.
+        let patch = |from: f64, to: f64, height: f64| {
+            let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+            let row = |x| vec![Point3::new(x, -1.0, height), Point3::new(x, 1.0, height)];
+            let rows = vec![row(from), row(to)];
+            let grid = NurbsPoleGrid::Polynomial { rows };
+            let surface = NurbsSurface::new(axis(), axis(), grid, false).unwrap();
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
+        };
+        let seed = Point3::new(0.004, 0.25, 0.002);
+        let near = |height, reach| {
+            let slit = [patch(-1.0, 0.0, 0.0), patch(0.01, 1.0, height)];
+            super::intersection_point_within(supports(&slit), seed, reach).unwrap()
+        };
+        let between = near(0.0, 0.02).unwrap();
+        assert!(distance(between, Point3::new(0.005, 0.25, 0.0)) < 1.0e-9);
+        assert_eq!(near(0.0, 0.005), None);
+        assert_eq!(near(0.0, super::INTERSECTION_FOOT_DISTANCE), None);
+        // The second patch lies above the first one.
+        assert_eq!(near(0.001, 0.02), None);
     }
 
     #[test]

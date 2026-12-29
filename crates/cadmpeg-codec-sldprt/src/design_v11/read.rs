@@ -241,15 +241,31 @@ impl<'a> Read<'a> {
     /// The record with the number `source`. Where an inserted part keeps the numbers of its own
     /// features, a node of the document can share one, and no operand names that node.
     pub(super) fn record_of_source(&self, source: u32) -> Option<&'a records::Feature> {
-        let numbered = |record: &records::Feature| record.source_value() == Some(source);
-        self.unique(numbered)
-            .or_else(|| self.unique(|record| numbered(record) && !is_document_node(record)))
+        record_of_source(self.histories, source)
     }
 
     fn unique(&self, holds: impl Fn(&records::Feature) -> bool) -> Option<&'a records::Feature> {
         let records = self.histories.iter().flat_map(|history| &history.features);
         crate::sole::sole(records.filter(|record| holds(record)))
     }
+}
+
+/// The record with the number `source`. Where an inserted part keeps the numbers of its own
+/// features, a node of the document can share one, and no operand names that node.
+pub(in crate::design_v11::read) fn record_of_source(
+    histories: &[FeatureHistory],
+    source: u32,
+) -> Option<&records::Feature> {
+    let unique = |holds: &dyn Fn(&records::Feature) -> bool| {
+        crate::sole::sole(
+            histories
+                .iter()
+                .flat_map(|history| &history.features)
+                .filter(|record| holds(record)),
+        )
+    };
+    let numbered = |record: &records::Feature| record.source_value() == Some(source);
+    unique(&numbered).or_else(|| unique(&|record| numbered(record) && !is_document_node(record)))
 }
 
 /// Whether `record` is a node of the feature tree that is no feature.

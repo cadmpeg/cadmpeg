@@ -1348,7 +1348,14 @@ fn parse_from_records_with_class21(
         }
         merge_pcurve_candidate(&mut pcurves, &mut conflicting_pcurves, candidate);
     }
-    curve_wrapper::complete_incidences(&edges, by_id, &pcurves, &mut parameter_incidences, refusal);
+    curve_wrapper::complete_incidences(
+        &edges,
+        by_id,
+        &surfaces,
+        &pcurves,
+        &mut parameter_incidences,
+        refusal,
+    );
     let stations = pcurve_stations(&parameter_incidences, by_id);
     let stations_of = |pcurve: u32| stations.get(&pcurve).map_or(&[][..], Vec::as_slice);
     for record in records
@@ -1497,7 +1504,16 @@ fn parse_from_records_with_class21(
             faces.push(face);
         }
     }
-    if scope != B5GraphScope::Carriers && (faces.is_empty() || loops.is_empty()) {
+    let has_whole_face = faces.iter().any(|face| {
+        face.loops.is_empty()
+            && matches!(
+                surfaces.get(&face.surface),
+                Some(B5Surface::Sphere { .. } | B5Surface::Torus { .. })
+            )
+    });
+    if scope != B5GraphScope::Carriers
+        && (faces.is_empty() || (loops.is_empty() && !has_whole_face))
+    {
         return Ok(None);
     }
     let mut vertex_incidence_links = BTreeMap::new();

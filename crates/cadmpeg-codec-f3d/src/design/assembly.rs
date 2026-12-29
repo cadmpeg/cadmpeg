@@ -1052,6 +1052,7 @@ pub(crate) fn project_assembly_joints_with_paths(
             continue;
         };
         let motion = scope_joint_motion(scope, stream, motions);
+        let paths = paths.of_scope(scope);
         match project_assembly_joint(scope, stream, &occurrences, scopes, inserts, motion, paths) {
             Ok(Some(mut joint)) => {
                 if scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Assemble
