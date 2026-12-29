@@ -687,28 +687,33 @@ pub(crate) fn zero_entity_ownership_roots_from_records(
 /// the decoder walks framed records.
 #[cfg(test)]
 fn zero_entity_surfaces(data: &[u8]) -> Vec<ZeroEntitySurface> {
-    zero_entity_surfaces_from_records(
-        data,
-        &zero_entity_records(data),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
+    crate::test_support::with_service_context(|ctx| {
+        zero_entity_surfaces_from_records(
+            ctx,
+            data,
+            &zero_entity_records(data),
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("zero-entity surfaces within service budget")
 }
 
 pub(super) fn zero_entity_surfaces_from_records(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     records: &[ZeroEntityRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Vec<ZeroEntitySurface> {
+) -> Result<Vec<ZeroEntitySurface>, CodecError> {
     let mut surfaces = Vec::new();
     for &record in records {
-        if let Some(geometry) = zero_entity_surface_at(data, record.pos, refusal) {
+        if let Some(geometry) = zero_entity_surface_at(ctx, data, record.pos, refusal)? {
             surfaces.push(ZeroEntitySurface {
                 pos: record.pos,
                 geometry,
             });
         }
     }
-    surfaces
+    Ok(surfaces)
 }
 
 #[cfg(test)]
@@ -735,7 +740,8 @@ pub(crate) fn zero_entity_support_runs_from_records(
     let mut index = 0usize;
     while index + 1 < records.len() {
         let carrier_record = records[index];
-        let Some(carrier_geometry) = zero_entity_surface_at(data, carrier_record.pos, refusal)
+        let Some(carrier_geometry) =
+            zero_entity_surface_at(ctx, data, carrier_record.pos, refusal)?
         else {
             index += 1;
             continue;
@@ -1829,11 +1835,12 @@ fn tagged_u32(data: &[u8], at: usize) -> Option<u32> {
 }
 
 fn zero_entity_surface_at(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     record: usize,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<SurfaceGeometry> {
-    let (tag, payload) = (|| {
+) -> Result<Option<SurfaceGeometry>, CodecError> {
+    let Some((tag, payload)) = (|| {
         let tag = [
             *data.get(record + a9_03::TAG_HI)?,
             *data.get(record + a9_03::TAG_LO_LENGTH_DRIVER)?,
@@ -1845,17 +1852,19 @@ fn zero_entity_surface_at(
             .checked_add(usize::from(*data.get(record + a9_03::TAG_LO_LENGTH_DRIVER)?) + 12)?;
         let payload = data.get(record + a9_03::LEN..payload_end)?;
         Some((tag, payload))
-    })()?;
+    })() else {
+        return Ok(None);
+    };
     if matches!(tag, [0x34, 0xc8 | 0x5e]) {
-        return zero_entity_nurbs_surface(data, record, refusal);
+        return zero_entity_nurbs_surface(ctx, data, record, refusal);
     }
-    match tag {
+    Ok(match tag {
         [0x27, 0x6a] => zero_entity_plane(payload),
         [0x28, 0x8a] => zero_entity_cylinder(payload),
         [0x29, 0xb8] => zero_entity_cone(payload),
         [0x2b, 0xc8] => zero_entity_torus(payload),
         _ => None,
-    }
+    })
 }
 
 fn zero_entity_surface_carrier_tag(tag: [u8; 2]) -> bool {
@@ -1879,27 +1888,41 @@ fn zero_entity_nurbs_shape(tag: [u8; 2]) -> Option<(usize, usize, usize)> {
 const ZERO_ENTITY_NURBS_SURFACE_PART: &str = "zero-entity-nurbs-surface";
 
 fn zero_entity_nurbs_surface(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     record: usize,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<SurfaceGeometry> {
-    let layout = zero_entity_nurbs_layout(data, record)?;
-    let pole_count = crate::nurbs_surface_control_count(
+) -> Result<Option<SurfaceGeometry>, CodecError> {
+    let Some(layout) = zero_entity_nurbs_layout(data, record) else {
+        return Ok(None);
+    };
+    let Some(pole_count) = crate::nurbs_surface_control_count(
         index_from_u32(layout.u_count),
         index_from_u32(layout.v_count),
-    )?;
-    let mut control_points = Vec::new();
-
-    for pole in 0..pole_count {
-        let at = pole
-            .checked_mul(24)
-            .and_then(|offset| layout.grid.checked_add(offset))?;
-        control_points.push(Point3::new(
-            View::f64_le_at(data, at)?,
-            View::f64_le_at(data, at.checked_add(8)?)?,
-            View::f64_le_at(data, at.checked_add(16)?)?,
-        ));
-    }
+    ) else {
+        return Ok(None);
+    };
+    let Some(pole_end) = pole_count
+        .checked_mul(24)
+        .and_then(|bytes| layout.grid.checked_add(bytes))
+    else {
+        return Ok(None);
+    };
+    let Some(mut pole_view) = View::over_retained(data).child(layout.grid, pole_end) else {
+        return Ok(None);
+    };
+    let Some(control_points) = crate::nurbs::read_surface_poles(
+        ctx,
+        &mut pole_view,
+        pole_count,
+        "catia_zero_entity_nurbs_poles",
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(bytes) = data.get(record..layout.end) else {
+        return Ok(None);
+    };
     let u_knots = zero_entity_expand_knots(
         layout.u_distinct.iter().map(|knot| knot.get()),
         &layout.u_mults,
@@ -1909,31 +1932,23 @@ fn zero_entity_nurbs_surface(
         &layout.v_mults,
     );
     let v_count = index_from_u32(layout.v_count);
-    let surface =
-        crate::nurbs::finite_poles("zero-entity surface poles", control_points).and_then(|poles| {
-            let mut rows = Vec::new();
-
-            for row in poles.chunks(v_count) {
-                rows.push(row.to_vec());
-            }
-            cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.u_degree, u_knots, false),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.v_degree, v_knots, false),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(rows, None),
-                false,
-            )
-        });
-    crate::nurbs::give_up_refused(
-        surface,
+    Ok(crate::nurbs::assemble_nurbs_surface(
+        [
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.u_degree, u_knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.v_degree, v_knots, false),
+        ],
+        v_count,
+        (control_points, None),
+        "zero-entity surface",
         refusal,
-        format_args!("zero-entity NURBS surface record at byte {record}"),
-        crate::nurbs::SourceFrame {
+        &format_args!("zero-entity NURBS surface record at byte {record}"),
+        Some(crate::nurbs::SourceFrame {
             kind: ZERO_ENTITY_NURBS_SURFACE_PART,
             offset: record,
-            bytes: data.get(record..layout.end)?,
-        },
-    )
-    .map(|surface| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)))
+            bytes,
+        }),
+    )?
+    .map(|surface| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))))
 }
 
 fn zero_entity_expand_knots(
