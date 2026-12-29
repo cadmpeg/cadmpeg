@@ -2209,7 +2209,6 @@ pub(crate) fn project_relation_bindings(
             lanes,
             context: super::lane_cache::CachedLaneContext::default(),
         },
-        &mut Vec::new(),
     )
 }
 
@@ -2472,7 +2471,7 @@ pub(crate) fn project_relation_bindings_with_cache(
     }
     Ok(super::relation_table::project_relation_tables_with_cache(
         input_lanes.context,
-        (constraints, &mut Vec::new()),
+        constraints,
         &placement.sketches_by_feature,
         sketch_entities,
         lanes,
