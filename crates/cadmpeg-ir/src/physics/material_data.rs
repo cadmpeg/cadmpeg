@@ -208,17 +208,10 @@ pub enum MaterialValue {
         /// Strain as a ratio.
         strain: NonNegativeReal,
     },
-    /// Proof stress at a stated offset strain.
+    /// Stress under the proof load of a fastener.
     ProofStress {
         /// Stress in pascals.
         pressure: PositiveReal,
-        /// Offset strain as a ratio.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_offset_strain"
-        )]
-        offset_strain: Option<PositiveReal>,
     },
     /// Hardness.
     Hardness {
@@ -502,7 +495,6 @@ cadmpeg_core::named_optional_field!(deserialize_license<T>, T, "license");
 cadmpeg_core::named_optional_field!(deserialize_load<T>, T, "load");
 cadmpeg_core::named_optional_field!(deserialize_method<T>, T, "method");
 cadmpeg_core::named_optional_field!(deserialize_moisture<T>, T, "moisture");
-cadmpeg_core::named_optional_field!(deserialize_offset_strain<T>, T, "offset_strain");
 cadmpeg_core::named_optional_field!(deserialize_product_form<T>, T, "product_form");
 cadmpeg_core::named_optional_field!(deserialize_reference<T>, T, "reference");
 cadmpeg_core::named_optional_field!(deserialize_source<T>, T, "source");

@@ -167,7 +167,7 @@ pub(super) const fn is_body(class: Class) -> bool {
 
 /// A placed part, or a body of one.
 pub(in crate::validate::design) const fn is_part(class: Class) -> bool {
-    is_body(class) || matches!(class, Class::Component | Class::Feature)
+    is_body(class) || matches!(class, Class::Component)
 }
 
 pub(super) const fn is_face(class: Class) -> bool {

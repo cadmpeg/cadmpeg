@@ -100,6 +100,21 @@ impl ConfigurationRule {
         found
     }
 
+    /// The parameters that the rule compares, sets, or restricts.
+    #[must_use]
+    pub fn parameters(&self) -> Vec<&ParameterId> {
+        let mut found: Vec<_> = self.values().into_iter().map(|(id, _)| id).collect();
+        match &self.effect {
+            RuleEffect::SetParameter { parameter, .. }
+            | RuleEffect::Range { parameter, .. }
+            | RuleEffect::Allowed { parameter, .. } => found.push(parameter),
+            RuleEffect::SetSuppression { .. } => {}
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
     /// The features whose suppression the rule reads or sets.
     #[must_use]
     pub fn features(&self) -> Vec<&FeatureId> {

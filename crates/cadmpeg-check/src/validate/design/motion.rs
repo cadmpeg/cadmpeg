@@ -282,5 +282,12 @@ mod tests {
             }),
             "design.contact-set-picks-no-part",
         );
+        assert_finding(
+            &changed(|picks| {
+                picks[1].target =
+                    cadmpeg_ir::design::selection::PickTarget::Feature(id("feature", "extrude"));
+            }),
+            "design.contact-set-picks-no-part",
+        );
     }
 }

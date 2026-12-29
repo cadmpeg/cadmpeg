@@ -241,8 +241,12 @@ impl Mechanism<'_> {
                             .or_else(|| make::length(ratio * TAU)),
                     },
                     "cam" if first.turns() && first.zero == 0.0 => {
-                        let lift =
-                            fields.all("lift", |value| FiniteReal::new(value.as_f64()? + shift))?;
+                        // A cam whose lift is not computed leaves it out.
+                        let lift = match fields.get("lift") {
+                            Some(_) => fields
+                                .all("lift", |value| FiniteReal::new(value.as_f64()? + shift))?,
+                            None => Vec::new(),
+                        };
                         // The lift is computed again, so what it is measured
                         // from is stated beside it.
                         offset = shift;
@@ -404,6 +408,8 @@ impl Mechanism<'_> {
         Some((track, unread))
     }
 
+    /// A study whose keys do not all read is no motion of the source, so it
+    /// does not read.
     fn study(&self, record: &Value) -> Option<(MotionStudy, Vec<String>)> {
         let fields = &mut Fields::of(record);
         let id = fields.take("id", Value::as_u64)?;
@@ -416,45 +422,31 @@ impl Mechanism<'_> {
         study.name = fields.text("name");
         let mut unread = Vec::new();
         let mut driven = BTreeSet::new();
-        for (record, index) in list_of(fields.get("keys")).iter().zip(0_usize..) {
-            let seen = (record.get("joint").cloned(), record.get("index").cloned());
-            match self.track(record, steps) {
-                Some((track, left)) if driven.insert((track.joint.clone(), track.axis)) => {
-                    unread.extend(left);
-                    study.joints.push(track);
-                }
-                _ => unread.push(format!("keys {index} of joint {seen:?}")),
+        for record in list_of(fields.get("keys")) {
+            let (track, left) = self.track(record, steps)?;
+            if !driven.insert((track.joint.clone(), track.axis)) {
+                return None;
             }
+            unread.extend(left);
+            study.joints.push(track);
         }
-        for (record, index) in list_of(fields.get("configs")).iter().zip(0_usize..) {
-            let key = || {
-                Some(ConfigurationKey {
-                    step: step(record, steps)?,
-                    configuration: ConfigurationRef::Named(make::text(
-                        record.get("config")?.as_str()?,
-                    )?),
-                })
-            };
-            match key() {
-                Some(key) => study.configurations.push(key),
-                None => unread.push(format!("configs {index}")),
-            }
+        for record in list_of(fields.get("configs")) {
+            study.configurations.push(ConfigurationKey {
+                step: step(record, steps)?,
+                configuration: ConfigurationRef::Named(make::text(
+                    record.get("config")?.as_str()?,
+                )?),
+            });
         }
-        for (record, index) in list_of(fields.get("params")).iter().zip(0_usize..) {
-            let key = || {
-                let (parameter, kind) = self.records.parameter(record.get("name")?)?;
-                Some(ParameterKey {
-                    step: step(record, steps)?,
-                    parameter,
-                    value: self
-                        .records
-                        .expression(record.get("value")?.as_str()?, kind),
-                })
-            };
-            match key() {
-                Some(key) => study.parameters.push(key),
-                None => unread.push(format!("params {index}")),
-            }
+        for record in list_of(fields.get("params")) {
+            let (parameter, kind) = self.records.parameter(record.get("name")?)?;
+            study.parameters.push(ParameterKey {
+                step: step(record, steps)?,
+                parameter,
+                value: self
+                    .records
+                    .expression(record.get("value")?.as_str()?, kind),
+            });
         }
         study.configurations.sort_by_key(|key| key.step);
         study.parameters.sort_by_key(|key| key.step);

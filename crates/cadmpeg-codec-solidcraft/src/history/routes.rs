@@ -93,8 +93,11 @@ fn route(records: &Records<'_>, record: &Value) -> Option<(CableRoute, Vec<Strin
             .map(|diameter| CableSection::Round { diameter });
     }
     route.span_lengths = fields
-        .all("lengths", |length| PositiveLength::new(length.as_f64()?))
-        .filter(|lengths| lengths.len() == gaps)
+        .take("lengths", |lengths| {
+            let lengths = lengths.as_array().filter(|lengths| lengths.len() == gaps)?;
+            let length = |length: &Value| PositiveLength::new(length.as_f64()?);
+            lengths.iter().map(length).collect::<Option<_>>()
+        })
         .unwrap_or_default();
     route.installed = fields.take("accepted", |value| {
         installed(value).filter(|installed| {

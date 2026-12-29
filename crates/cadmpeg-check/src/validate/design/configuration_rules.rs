@@ -47,6 +47,20 @@ pub(super) fn check(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
                 ),
                 _ => {}
             }
+            for parameter in rule.parameters() {
+                let held = index.parameters.get(parameter.as_str());
+                if held.is_some_and(|held| held.scope.as_str() != scope) {
+                    error(
+                        findings,
+                        id,
+                        cadmpeg_ir::rule!(
+                            "design.configuration-rule-parameter-other-scope",
+                            "a configuration rule names parameter {}, which another scope holds",
+                            parameter.as_str()
+                        ),
+                    );
+                }
+            }
             for feature in rule.features() {
                 let owner = index.scope_of(MemberKey::Feature(feature.as_str()));
                 if owner.is_some_and(|owner| owner != scope) {
@@ -70,7 +84,7 @@ mod tests {
     use crate::validate::design::fixture::{
         assert_finding, assert_no_finding, assert_warning, with_scope_records,
     };
-    use cadmpeg_ir::design::configuration_rules::RuleEffect;
+    use cadmpeg_ir::design::configuration_rules::{Comparison, RuleCondition, RuleEffect};
     use cadmpeg_ir::test_support::design::id;
 
     #[test]
@@ -92,6 +106,51 @@ mod tests {
             values: Vec::new(),
         };
         assert_finding(&ir, "design.configuration-rule-allows-no-value");
+    }
+
+    /// Part 10: a rule names parameters of its scope, also where its effect
+    /// states no value.
+    #[test]
+    fn a_rule_names_parameters_of_its_scope() {
+        const RULE: &str = "design.configuration-rule-parameter-other-scope";
+        let ir = with_scope_records();
+        assert_no_finding(&ir, RULE);
+        let own = ir.design.configuration_rules[0].rules[0].parameters()[0].clone();
+        let mut other = ir.clone();
+        let mut foreign = (ir.design.parameters.iter())
+            .find(|parameter| parameter.id == own)
+            .expect("the rule names a parameter")
+            .clone();
+        foreign.id = id("parameter", "foreign");
+        foreign.scope = id("definition", "other");
+        let foreign_id = foreign.id.clone();
+        other.design.parameters.push(foreign);
+        assert_no_finding(&other, RULE);
+        let value = ir.design.configuration_rules[0].rules[0].values()[0]
+            .1
+            .clone();
+        for effect in [
+            RuleEffect::SetParameter {
+                parameter: foreign_id.clone(),
+                value: value.clone(),
+            },
+            RuleEffect::Range {
+                parameter: foreign_id.clone(),
+                minimum: None,
+                maximum: None,
+            },
+        ] {
+            let mut changed = other.clone();
+            changed.design.configuration_rules[0].rules[0].effect = effect;
+            assert_finding(&changed, RULE);
+        }
+        let mut compared = other;
+        compared.design.configuration_rules[0].rules[0].condition = RuleCondition::Compare {
+            parameter: foreign_id,
+            operator: Comparison::Equal,
+            value,
+        };
+        assert_finding(&compared, RULE);
     }
 
     #[test]
