@@ -290,6 +290,23 @@ pub fn dropped_with(record: impl Into<Identity>, needs: impl Into<Identity>) -> 
 ///
 /// [`CodecError::Malformed`] when `map` returns text that is no id, or the
 /// error `map` returns.
+fn rewrite_give_up_message(
+    loss: &mut LossNote,
+    old_head: &str,
+    old_tail: &str,
+    new_head: &str,
+    new_tail: &str,
+) {
+    let Some(prefix) = loss
+        .message
+        .strip_suffix(old_tail)
+        .and_then(|without_tail| without_tail.strip_suffix(old_head))
+    else {
+        return;
+    };
+    loss.message = format!("{prefix}{new_head}{new_tail}");
+}
+
 pub fn rescope_give_up(
     loss: &mut LossNote,
     map: impl FnMut(&str) -> Result<String, CodecError>,
@@ -297,15 +314,9 @@ pub fn rescope_give_up(
     let Some((old_head, old_tail)) = loss.give_up.as_deref().map(give_up_text) else {
         return Ok(());
     };
-    let prefix = loss
-        .message
-        .strip_suffix(&old_tail)
-        .unwrap_or(&loss.message)
-        .strip_suffix(&old_head)
-        .map(str::to_owned);
     map_give_up(loss, map)?;
     if let Some((head, tail)) = loss.give_up.as_deref().map(give_up_text) {
-        loss.message = format!("{}{head}{tail}", prefix.as_deref().unwrap_or(""));
+        rewrite_give_up_message(loss, &old_head, &old_tail, &head, &tail);
     }
     Ok(())
 }
@@ -366,18 +377,9 @@ pub fn rescope_stream(loss: &mut LossNote, stream: Moved<'_>) -> Result<(), Code
     if let Some(GiveUpIds::Charge { named, head, tail }) = loss.give_up.as_deref_mut() {
         let old_head = head.render(named);
         let old_tail = tail_text(tail);
-        let prefix = loss
-            .message
-            .strip_suffix(&old_tail)
-            .unwrap_or(&loss.message)
-            .strip_suffix(&old_head)
-            .map(str::to_owned);
-        head.set_stream(new.as_str().to_owned());
-        loss.message = format!(
-            "{}{}{old_tail}",
-            prefix.as_deref().unwrap_or(""),
-            head.render(named)
-        );
+        head.set_stream(new.as_str().to_owned(), provenance.offset);
+        let new_head = head.render(named);
+        rewrite_give_up_message(loss, &old_head, &old_tail, &new_head, &old_tail);
     }
     provenance.set_stream(new);
     Ok(())
@@ -841,14 +843,25 @@ impl GivenUpPart {
             ..
         }) = loss.give_up.as_deref_mut()
         {
-            *charge_named = named.clone();
-            charge_head.set_stream(nested.as_str().to_owned());
+            *charge_named = named;
+            match charge_head {
+                ChargeHead::Custom { nested: slot, .. } => {
+                    *slot = Some((kind, nested.as_str().to_owned()));
+                }
+                other => other.set_stream(nested.as_str().to_owned(), offset),
+            }
             head = charge_head.render(charge_named);
         } else if gives_up(&loss.code) {
-            head = format!(
-                "part {kind} stream={:?} record={id}: {head}",
-                nested.as_str()
-            );
+            let charge_head = ChargeHead::Custom {
+                nested: Some((kind, nested.as_str().to_owned())),
+                text: head,
+            };
+            head = charge_head.render(&named);
+            loss.give_up = Some(Box::new(GiveUpIds::Charge {
+                named,
+                head: charge_head,
+                tail: tail.clone().unwrap_or_default(),
+            }));
         }
         loss.message = message(&head, tail.as_ref());
         ctx.retain_bytes(
@@ -909,6 +922,15 @@ impl GivenUpPart {
         {
             *named = Identity::from(self.stub.id.clone());
             *charge_tail = tail.clone();
+        } else {
+            self.loss.give_up = Some(Box::new(GiveUpIds::Charge {
+                named: Identity::from(self.stub.id.clone()),
+                head: ChargeHead::Custom {
+                    nested: None,
+                    text: self.head.clone(),
+                },
+                tail: tail.clone(),
+            }));
         }
         Ok(())
     }
@@ -1013,6 +1035,7 @@ impl GivenUpPart {
         if let Some(GiveUpIds::Charge { head, named, .. }) = self.loss.give_up.as_deref_mut() {
             let error = match head {
                 ChargeHead::Record { error, .. } | ChargeHead::Part { error, .. } => error,
+                ChargeHead::Custom { text, .. } => text,
             };
             error.push_str("; ");
             error.push_str(consequence);

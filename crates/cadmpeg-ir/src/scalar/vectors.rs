@@ -431,14 +431,12 @@ impl UnitVector3 {
             .filter_map(|value| value.map(|value| value.exponent))
             .max()?;
         let orientation = if reversed { -1.0 } else { 1.0 };
-        let scaled = values
-            .map(|value| value.map_or(0.0, |value| orientation * value.scaled_by(scale_exponent)));
-        let length = scaled.iter().map(|value| value * value).sum::<f64>().sqrt();
-        Some(Self(Vector3::new(
-            scaled[0] / length,
-            scaled[1] / length,
-            scaled[2] / length,
-        )))
+        let scaled = Vector3::new(
+            values[0].map_or(0.0, |value| orientation * value.scaled_by(scale_exponent)),
+            values[1].map_or(0.0, |value| orientation * value.scaled_by(scale_exponent)),
+            values[2].map_or(0.0, |value| orientation * value.scaled_by(scale_exponent)),
+        );
+        Some(Self(divided_by(scaled, square_sum_norm(scaled))))
     }
     /// Borrow the direction.
     pub const fn as_raw(&self) -> &Vector3 {

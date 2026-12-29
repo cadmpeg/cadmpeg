@@ -1175,15 +1175,6 @@ impl LoopRing {
         }
     }
 
-    /// Append a distinct coedge in traversal order.
-    pub fn try_push(&mut self, coedge: CoedgeId) -> Result<(), LoopRingError> {
-        if self.coedges.contains(&coedge) {
-            return Err(LoopRingError("loop ring coedges must be distinct"));
-        }
-        self.coedges.push(coedge);
-        Ok(())
-    }
-
     /// Build a ring, validating distinct coedges and vertex-use anchors.
     pub fn new(
         coedges: Vec<CoedgeId>,
@@ -1399,14 +1390,6 @@ pub struct Coedge {
 }
 
 entity_schema!(Coedge, Coedge);
-
-/// Next and previous coedge ids from the owning loop ring.
-#[must_use]
-pub fn coedge_ring_neighbors(loops: &[Loop], coedge: &Coedge) -> Option<(CoedgeId, CoedgeId)> {
-    loops
-        .iter()
-        .find_map(|loop_| loop_.ring_neighbors_of(coedge))
-}
 
 /// A coedge-local curve and its loop-traversal interval.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
@@ -1978,23 +1961,10 @@ mod tests {
     }
 
     use super::{
-        coedge_ring_neighbors, AnchoredVertexUse, BodyId, Coedge, CoedgeUseCurve, FaceLoops, Loop,
-        LoopBoundary, LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated,
-        ShellId, Unstated,
+        AnchoredVertexUse, BodyId, Coedge, CoedgeUseCurve, FaceLoops, Loop, LoopBoundary,
+        LoopBoundaryRole, LoopId, LoopRing, Region, RegionId, RegionUnstated, ShellId, Unstated,
     };
     use crate::scalar::DirectedParameterRange;
-
-    #[test]
-    fn incremental_loop_ring_keeps_order_and_rejects_duplicates() {
-        let first = super::CoedgeId::mint("test:model:coedge#0").unwrap();
-        let second = super::CoedgeId::mint("test:model:coedge#1").unwrap();
-        let mut ring = LoopRing::single(first.clone());
-        ring.try_push(second.clone()).unwrap();
-        assert_eq!(ring.coedges(), &[first.clone(), second]);
-        let before = ring.clone();
-        assert!(ring.try_push(first).is_err());
-        assert_eq!(ring, before);
-    }
 
     #[test]
     fn loop_ring_membership_checks_complete_text_and_keeps_source_order() {
@@ -2108,7 +2078,7 @@ mod tests {
             ),
         };
         assert_eq!(
-            coedge_ring_neighbors(std::slice::from_ref(&loop_), &coedge),
+            loop_.ring_neighbors_of(&coedge),
             Some((coedge.id.clone(), coedge.id.clone()))
         );
         let encoded = json::to_value(&coedge).unwrap();
@@ -2143,10 +2113,15 @@ mod tests {
         assert!(error.contains("next"), "{error}");
         assert_eq!(&json::from_value::<Coedge>(wire).unwrap(), coedge);
 
-        let before = coedge_ring_neighbors(&geometry.loops, coedge).expect("a ring neighbor pair");
+        let neighbors = |loops: &[Loop], coedge: &Coedge| {
+            loops
+                .iter()
+                .find_map(|loop_| loop_.ring_neighbors_of(coedge))
+        };
+        let before = neighbors(&geometry.loops, coedge).expect("a ring neighbor pair");
         let round_tripped: crate::brep::Topology =
             json::from_value(json::to_value(&geometry).unwrap()).unwrap();
-        let after = coedge_ring_neighbors(&round_tripped.loops, &round_tripped.coedges[0])
+        let after = neighbors(&round_tripped.loops, &round_tripped.coedges[0])
             .expect("a ring neighbor pair");
         assert_eq!(before, after);
     }

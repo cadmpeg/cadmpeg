@@ -118,7 +118,7 @@ enum Sheet {
     },
     Cylinder {
         origin: Point3,
-        axis: Vector3,
+        axis: cadmpeg_ir::scalar::UnitVector3,
         radius: f64,
     },
     Cone {
@@ -159,7 +159,9 @@ impl Sheet {
             },
             SolvedSurfaceGeometry::Cylinder(cylinder) => Self::Cylinder {
                 origin: point(cylinder.origin().get())?,
-                axis: vector(*cylinder.frame().axis().as_raw())?,
+                axis: cadmpeg_ir::scalar::UnitVector3::new(vector(
+                    *cylinder.frame().axis().as_raw(),
+                )?)?,
                 radius: cylinder.radius().get(),
             },
             SolvedSurfaceGeometry::Cone(cone) => {
@@ -208,7 +210,7 @@ impl Sheet {
                 origin,
                 axis,
                 radius,
-            } => (point.vector_from(origin).cross(axis).norm() - radius).abs(),
+            } => (point.vector_from(origin).cross(*axis.as_raw()).norm() - radius).abs(),
             Self::Cone {
                 origin,
                 axis,
@@ -280,10 +282,7 @@ impl Sheet {
                     axis,
                     radius,
                 } => {
-                    let across = |point: Point3| {
-                        let offset = point.vector_from(origin);
-                        offset - axis.scale(offset.dot(axis))
-                    };
+                    let across = |point: Point3| axis.perpendicular_part(point.vector_from(origin));
                     let reach = span(across(start), across(end));
                     return Some(off_radius(reach, radius) > tolerance);
                 }

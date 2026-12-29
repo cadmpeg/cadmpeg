@@ -182,11 +182,10 @@ impl UvMap {
 
 fn unit_frame(axis: Vector3, reference: Vector3) -> Result<(Vector3, Vector3), String> {
     let axis = UnitVector3::normalized(axis).ok_or("has a degenerate placed axis")?;
-    let axis = *axis.as_raw();
-    let reference = reference - axis.scale(reference.dot(axis));
+    let reference = axis.perpendicular_part(reference);
     let reference =
         UnitVector3::normalized(reference).ok_or("has a degenerate placed reference")?;
-    Ok((axis, *reference.as_raw()))
+    Ok((*axis.as_raw(), *reference.as_raw()))
 }
 
 fn placed_point(transform: Transform, point: FinitePoint3) -> Result<Point3, String> {

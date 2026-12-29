@@ -246,11 +246,12 @@ pub(super) fn allocate(sources: &mut Sources<'_>) -> Result<(), CodecError> {
 fn link_regions(sources: &mut Sources<'_>, links: &mut Links) -> Result<(), CodecError> {
     let ir = sources.ir;
     let bounding = bounding_shells(sources)?;
+    let child_lists = ir.geometry.child_lists();
     for body in &ir.geometry.bodies {
         let body_xmt = need(&sources.indices.bodies, &body.id, "body")?;
-        let regions: Vec<&Region> = ir.geometry.stated_body_regions(&body.id).collect();
+        let regions = child_lists.stated_body_regions(&body.id);
         let mut chain = Vec::new();
-        for region in &regions {
+        for region in regions {
             chain.push(need(&sources.indices.regions, &region.id, "region")?);
             let shells = region
                 .stated_shells()
@@ -259,11 +260,11 @@ fn link_regions(sources: &mut Sources<'_>, links: &mut Links) -> Result<(), Code
             links.chain(&shells);
         }
         match body.kind {
-            BodyKind::Solid if sides_are_stated(&bounding, &regions) => {
+            BodyKind::Solid if sides_are_stated(&bounding, regions) => {
                 let outside = sources.take()?;
                 chain.insert(0, outside);
                 let mut outside_shells = Vec::new();
-                for region in &regions {
+                for region in regions {
                     for (at, shell) in region.stated_shells().enumerate() {
                         let xmt = sources.take()?;
                         let void = if at == 0 {

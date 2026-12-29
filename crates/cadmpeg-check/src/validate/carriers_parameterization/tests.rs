@@ -645,6 +645,11 @@ fn periodic_pcurve_range_span_comparison_handles_width_overflow() {
         f64::MAX,
         [0.0, f64::MAX]
     ));
+    assert!(!super::periodic_pcurve_range_in_domain(
+        0.5,
+        0.5,
+        [0.0, std::f64::consts::TAU]
+    ));
 }
 
 fn use_curve_on_a_line_nurbs(knot_end: f64, range: [f64; 2], periodic: bool) -> Vec<String> {

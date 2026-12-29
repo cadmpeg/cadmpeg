@@ -234,10 +234,10 @@ fn within_one_period(
     if !start.is_finite() || !end.is_finite() {
         return false;
     }
-    if start >= end {
-        return true;
-    }
     if absolute_floor > 0.0 {
+        if start >= end {
+            return true;
+        }
         let [lower, upper] = domain.endpoints();
         let period = upper - lower;
         let tolerance = absolute_floor.max(period.abs() * relative_tolerance);

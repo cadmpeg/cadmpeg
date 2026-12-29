@@ -109,7 +109,7 @@ fn edge_near(
         }
         Motion::Turn(center, axis) => {
             let arm = borders[0].vector_from(center);
-            let radius = (arm - axis.scale(arm.dot(axis))).norm();
+            let radius = arm.cross(axis).norm();
             let circle = Circle {
                 center,
                 axis,

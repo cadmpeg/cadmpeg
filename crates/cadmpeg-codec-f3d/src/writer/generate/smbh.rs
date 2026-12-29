@@ -1018,7 +1018,6 @@ fn encode_body_records(
         let Some((next_id, previous_id)) = loop_positions
             .get(&coedge.owner_loop)
             .and_then(|position| geometry.loops[*position].ring_neighbors_of(coedge))
-            .or_else(|| cadmpeg_ir::topology::coedge_ring_neighbors(&geometry.loops, coedge))
         else {
             return Err(CodecError::malformed(format_args!(
                 "coedge {} is absent from its owning loop ring",

@@ -662,6 +662,10 @@ pub(crate) enum ChargeHead {
         length: u64,
         error: String,
     },
+    Custom {
+        nested: Option<(&'static str, String)>,
+        text: String,
+    },
 }
 
 impl ChargeHead {
@@ -700,13 +704,32 @@ impl ChargeHead {
                     "part {kind}{name} stream={stream:?} offset={offset} length={length} record={named}: {error}"
                 )
             }
+            Self::Custom {
+                nested: Some((kind, stream)),
+                text,
+            } => format!("part {kind} stream={stream:?} record={named}: {text}"),
+            Self::Custom { nested: None, text } => text.clone(),
         }
     }
 
-    pub(crate) fn set_stream(&mut self, new: String) {
+    pub(crate) fn set_stream(&mut self, new: String, offset: u64) {
         match self {
-            Self::Record { stream, .. } => *stream = Some(new),
-            Self::Part { stream, .. } => *stream = new,
+            Self::Record {
+                stream,
+                offset: head_offset,
+                ..
+            } => {
+                if stream.is_none() {
+                    *head_offset = offset;
+                }
+                *stream = Some(new);
+            }
+            Self::Part { stream, .. }
+            | Self::Custom {
+                nested: Some((_, stream)),
+                ..
+            } => *stream = new,
+            Self::Custom { nested: None, .. } => {}
         }
     }
 }
