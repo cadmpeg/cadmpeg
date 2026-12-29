@@ -455,12 +455,21 @@ fn text_losses(stream: &TextStream<'_>) -> Vec<LossNote> {
     });
     let assumed = stream.assumed;
     if assumed.any() {
-        losses.push(XtLossCode::KernelTextReadingAssumed.note(format!(
+        let base = format!(
             "the text stream reads {} variable-field transmit flag(s) as decimals, {} \
              declaration(s) of node types absent from the base schema with string names, and \
              {} interval, Hvec, or box value(s) whose leading null token states null reals",
             assumed.transmit_flags, assumed.new_types, assumed.null_composites
-        )));
+        );
+        let message = if assumed.comma_decimals > 0 {
+            format!(
+                "{base}, and {} real token(s) with a comma decimal separator",
+                assumed.comma_decimals
+            )
+        } else {
+            base
+        };
+        losses.push(XtLossCode::KernelTextReadingAssumed.note(message));
     }
     losses
 }
