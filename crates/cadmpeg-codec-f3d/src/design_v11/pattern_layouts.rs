@@ -578,10 +578,9 @@ fn axis_input(
     });
     let (pick, own, by_identity) = match named {
         Some(named) => {
-            let agrees = |own: &&AxisValue| line.is_some_and(|line| agree(own, line));
+            let agrees = |own: &AxisValue| line.is_some_and(|line| agree(own, line));
             let present = named.present_line();
-            let moved =
-                present.filter(agrees).is_none() && named.line.as_ref().filter(agrees).is_some();
+            let moved = !present.is_some_and(agrees) && named.line.as_ref().is_some_and(agrees);
             let own = if moved {
                 named.line.as_ref()
             } else {
