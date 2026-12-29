@@ -1392,6 +1392,35 @@ fn contains(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<bool>, CodecError> {
+    if let Some(rings) = boundary_rings(region, sketch, resolution) {
+        let carriers: Option<Vec<Vec<PlanarSegment>>> = rings
+            .iter()
+            .map(|ring| {
+                ring.iter()
+                    .map(|use_| {
+                        boundary_use_carrier(
+                            use_,
+                            resolution.entities,
+                            Some(resolution.profile_work),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        if let Some(carriers) = carriers {
+            let tolerance = resolution.linear_tolerance;
+            return Ok(Some(
+                carriers
+                    .iter()
+                    .filter(|ring| {
+                        super::cap_regions::carrier_pieces_contain(ring, point, tolerance)
+                    })
+                    .count()
+                    % 2
+                    == 1,
+            ));
+        }
+    }
     Ok(polygons(region, sketch, resolution)?.map(|rings| in_rings(point, &rings)))
 }
 
@@ -1512,15 +1541,7 @@ fn area_and_length(
                 boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work))?;
             let swept = segment.doubled_area(*about.get_or_insert(segment.ends().0));
             doubled += if use_.reversed { -swept } else { swept };
-            length += match segment {
-                PlanarSegment::Line { start, end } => (end.u - start.u).hypot(end.v - start.v),
-                PlanarSegment::Arc {
-                    radius,
-                    start_angle,
-                    end_angle,
-                    ..
-                } => radius.get() * (end_angle - start_angle).abs(),
-            };
+            length += segment.length();
         }
         let enclosed = 0.5 * doubled.abs();
         area += if position == 0 { enclosed } else { -enclosed };

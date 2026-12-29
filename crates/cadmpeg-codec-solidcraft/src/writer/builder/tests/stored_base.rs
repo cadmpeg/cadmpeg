@@ -443,6 +443,21 @@ fn a_stored_feature_without_a_prior_state_fails_closed() {
 }
 
 #[test]
+fn a_last_stored_feature_without_a_current_state_reports_the_assumption() {
+    let mut ir = design::cube();
+    let body = ir.geometry.bodies[0].id.clone();
+    design::push_feature(&mut ir, "Base", stored(vec![body]));
+    ir.design.scopes[0].current.clear();
+    let (_, _, _, _, losses) = document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == SolidcraftLossCode::WriterStoredCurrentAssumed.kind()),
+        "{losses:?}"
+    );
+}
+
+#[test]
 fn two_stored_features_use_distinct_step_blobs() {
     let mut ir = design::cube();
     let first = ir.geometry.bodies[0].id.clone();
@@ -719,12 +734,7 @@ fn face_offset_plate() -> Value {
 }
 
 fn body_named<'a>(report: &'a Value, name: &str) -> &'a Value {
-    report["bodies"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|body| body["name"] == name)
-        .unwrap_or_else(|| panic!("missing {name} in {report}"))
+    cadmpeg_test_support::wire::row(&report["bodies"], "name", name)
 }
 
 fn expect_boss(report: &Value, z0: f64, z1: f64, base_height: f64) {

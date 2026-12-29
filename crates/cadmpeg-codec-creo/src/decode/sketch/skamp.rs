@@ -394,25 +394,11 @@ pub(in crate::decode) fn unique_decoded_section_segment(
 pub(in crate::decode) fn section_segment_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<&crate::feature::definitions::FeatureSegment> {
-    let mut rows = Vec::new();
-    if let Some(table) = definition.segments.as_ref() {
-        rows.extend(table.rows.ordinary());
-    }
-    rows
-}
-
-pub(in crate::decode) fn complete_section_segment_rows(
-    definition: &crate::feature::definitions::FeatureDefinition,
-) -> Vec<&crate::feature::definitions::FeatureSegment> {
-    let mut rows = Vec::new();
-    if let Some(table) = definition
+    definition
         .segments
         .as_ref()
-        .filter(|table| table.is_complete())
-    {
-        rows.extend(table.rows.ordinary());
-    }
-    rows
+        .map(|table| table.rows.ordinary().collect())
+        .unwrap_or_default()
 }
 
 pub(super) fn section_skamp_point_entity_id(
@@ -494,27 +480,21 @@ pub(in crate::decode) fn section_skamp_selected_point_id_with_ordinary_segment(
     }
 }
 
-fn section_skamp_selected_point(
+pub(in crate::decode) fn section_skamp_incidence_point(
     definition: &crate::feature::definitions::FeatureDefinition,
     item: &crate::feature::definitions::FeatureSkampItem,
 ) -> Option<SectionPointSource> {
     section_skamp_selected_point_id(definition, item)
         .map(SectionPointSource::Point)
         .or_else(|| saved_section_point(definition, item).map(SectionPointSource::Value))
-}
-
-pub(in crate::decode) fn section_skamp_incidence_point(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    item: &crate::feature::definitions::FeatureSkampItem,
-) -> Option<SectionPointSource> {
-    section_skamp_selected_point(definition, item).or_else(|| {
-        section_skamp_selected_point_id_with_ordinary_segment(
-            definition,
-            item,
-            unique_decoded_section_segment(definition, item.entity_id),
-        )
-        .map(SectionPointSource::Point)
-    })
+        .or_else(|| {
+            section_skamp_selected_point_id_with_ordinary_segment(
+                definition,
+                item,
+                unique_decoded_section_segment(definition, item.entity_id),
+            )
+            .map(SectionPointSource::Point)
+        })
 }
 
 fn saved_section_point(

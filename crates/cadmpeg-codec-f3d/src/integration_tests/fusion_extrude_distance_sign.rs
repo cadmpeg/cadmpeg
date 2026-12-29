@@ -10,9 +10,7 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
-use crate::test_support::design_facts::{
-    feature, operation, picks, rows, scalar, sole_operation, wire,
-};
+use crate::test_support::design_facts::{feature, operation, picks, scalar, sole_operation, wire};
 use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
 use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeCapSide;
@@ -69,10 +67,11 @@ fn cut(bytes: &[u8]) -> ((f64, f64), f64) {
         panic!("one profile pick");
     };
     let sketch = &pick["target"]["value"]["sketch"];
-    let plane = &rows(&ir["design"]["sketches"])
-        .iter()
-        .find(|record| record["id"] == *sketch)
-        .unwrap_or_else(|| panic!("the sketch {sketch}"))["plane"]["resolved"];
+    let plane = &cadmpeg_test_support::wire::row(
+        &ir["design"]["sketches"],
+        "id",
+        sketch.as_str().expect("sketch id"),
+    )["plane"]["resolved"];
     let normal = &plane["z_axis"];
     assert!(
         (normal["z"].as_f64().expect("normal z") - 1.0).abs() < LENGTH_TOLERANCE,
@@ -187,10 +186,11 @@ fn a_positive_distance_follows_the_normal_of_a_redefined_sketch() {
         panic!("one profile pick");
     };
     let sketch = &pick["target"]["value"]["sketch"];
-    let plane = &rows(&ir["design"]["sketches"])
-        .iter()
-        .find(|record| record["id"] == *sketch)
-        .unwrap_or_else(|| panic!("the sketch {sketch}"))["plane"]["resolved"];
+    let plane = &cadmpeg_test_support::wire::row(
+        &ir["design"]["sketches"],
+        "id",
+        sketch.as_str().expect("sketch id"),
+    )["plane"]["resolved"];
     let normal = plane["z_axis"]["z"].as_f64().expect("normal z");
     assert!((normal + 1.0).abs() < LENGTH_TOLERANCE, "{plane}");
 }

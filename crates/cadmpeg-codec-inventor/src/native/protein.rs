@@ -4,7 +4,7 @@
 use cadmpeg_container::ZipCompression;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
-use serde::{de::Error as _, ser::SerializeStruct, Deserialize, Serialize};
+use serde::{ser::SerializeStruct, Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProteinRecord {
@@ -105,10 +105,10 @@ impl ProteinRecord {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &NativeNamespace,
     ) -> Result<Self, NativeConvertError> {
-        let wire: ProteinWire = super::single_state_record(ctx, namespace, "protein", "Protein")?;
-        let entries = namespace.arena_as_for_decode(ctx, "protein_entries")?;
-        wire.into_record(entries)
-            .map_err(|detail| serde_json::Error::custom(detail).into())
+        super::read_state_record(ctx, namespace, "protein", "Protein", |wire: ProteinWire| {
+            let entries = namespace.arena_as_for_decode(ctx, "protein_entries")?;
+            Ok(wire.into_record(entries))
+        })
     }
 }
 

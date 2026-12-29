@@ -6189,7 +6189,12 @@ fn resolve_profile_curve_arrangement_regions(
                 continue;
             }
             if let Some(union) = first_end.and_then(|first_end| {
-                group_union::remove_union_first_region(&mut regions, group_start, first_end)
+                group_union::remove_union_first_region(
+                    &mut regions,
+                    group_start,
+                    first_end,
+                    resolution.sketch_entities,
+                )
             }) {
                 unions.push(union);
             } else if subset_further {
