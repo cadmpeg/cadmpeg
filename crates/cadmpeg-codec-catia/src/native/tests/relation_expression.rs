@@ -152,3 +152,16 @@ fn a_comment_holds_no_symbol() {
     assert_eq!(symbols("/* \"#1_ */ #2_ = \"/*\" + #3_"), ["#2_", "#3_"]);
     assert_eq!(symbols("#1_ /* é #2_"), ["#1_"]);
 }
+
+#[test]
+fn relation_signature_whitespace_and_void_output_rules_agree() {
+    let legacy = super::super::legacy_relation_roles;
+    for padded in ["(#1_ : #In Length) : Length ", "( ) : Real", "() :  Real"] {
+        assert_eq!(signature(padded), None, "{padded}");
+        assert_eq!(legacy(padded), None, "{padded}");
+    }
+    for mismatch in ["(#1_ : #Out Real) : Length", "(#1_ : #In Real) : VoidType"] {
+        assert_eq!(signature(mismatch), None, "{mismatch}");
+        assert_eq!(legacy(mismatch), None, "{mismatch}");
+    }
+}

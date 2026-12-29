@@ -624,3 +624,29 @@ fn open_and_branched_contours_do_not_invent_closure() {
             .is_empty());
     });
 }
+
+#[test]
+fn remaining_line_intersection_scales_tolerance_with_coordinates() {
+    let base = 1.0e6;
+    let mut lines = polygon(
+        &[
+            (base, base),
+            (base + 10.0, base),
+            (base + 10.0, base + 10.0),
+            (base, base + 10.0),
+        ],
+        1,
+    );
+    let mut extra = lines[0].expect("fixture line");
+    extra.source_offset = 999;
+    extra.start_id = 999;
+    extra.end_id = 1000;
+    extra.start = Point2::new(base + 5.0, base - 5.0e-6);
+    extra.end = Point2::new(base + 5.0, base - 2.0);
+    lines.push(Some(extra));
+    crate::test_support::with_service_context(|ctx| {
+        assert!(components(ctx, &lines)
+            .expect("scaled extra-line check")
+            .is_empty());
+    });
+}
