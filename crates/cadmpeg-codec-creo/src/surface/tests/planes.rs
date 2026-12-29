@@ -251,6 +251,29 @@ fn an_oblique_frame_admits_corners_within_the_envelope_tolerance() {
 }
 
 #[test]
+fn plane_envelopes_record_loss_for_damaged_named_outline() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(b"\xe0\x02outline\0\xf9\x02\x03");
+    // Only 2 of 6 required scalar slots, then EOF.
+    payload.extend_from_slice(&[0x18, 0x18]);
+
+    let parsed_rows = crate::surface::rows(&payload);
+    assert_eq!(parsed_rows.len(), 1);
+    let mut losses = Vec::new();
+    let envelopes = super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::plane_envelopes_for_rows(ctx, &payload, &parsed_rows, &mut losses, |_| true)
+    });
+    assert!(envelopes.is_empty());
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.kind()),
+        "damaged named outline must record PlaneEnvelopeUnresolved"
+    );
+}
+
+#[test]
 fn decode_reports_a_plane_envelope_that_no_reading_reconciles_with_its_frame() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);

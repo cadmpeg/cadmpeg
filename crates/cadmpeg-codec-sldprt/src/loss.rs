@@ -126,6 +126,7 @@ pub(crate) enum SldprtLossCode {
     SketchBitmapOwnershipAssumed,
     SketchSplineRecordUnread,
     SketchSplineListClassAssumed,
+    SketchSplineValueAssumed,
     /// A curve record of an `sgSketch` object that no sketch marker stands on
     /// and that writes no object and is no helper gives no sketch curve: its
     /// selector has bit 0 set (open item EV-27), its form does not read, or a
@@ -585,6 +586,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationNotApplied,
     /// A relation to an entity outside its sketch that the design does not name.
     DesignSketchReferenceUnnamed,
+    /// A dimension of a sketch object that no relation of the design states.
+    DesignSketchDimensionUnstated,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -706,6 +709,7 @@ impl SldprtLossCode {
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
             Self::SketchSplineListClassAssumed => "sketch.spline-list-class-assumed",
+            Self::SketchSplineValueAssumed => "sketch.spline-value-assumed",
             Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
             Self::SketchRecordsUnread => "sketch.records-unread",
             Self::SketchRecordHeadUnread => "sketch.record-head-unread",
@@ -1115,6 +1119,7 @@ impl SldprtLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
             Self::DesignSketchReferenceUnnamed => "design.sketch-reference-unnamed",
+            Self::DesignSketchDimensionUnstated => "design.sketch-dimension-unstated",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1257,6 +1262,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchSplineRecordUnread
             | Self::SketchSplineListClassAssumed
+            | Self::SketchSplineValueAssumed
             | Self::SketchCurveRecordUnread
             | Self::SketchRecordsUnread
             | Self::SketchRecordHeadUnread
@@ -1525,6 +1531,7 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchReferenceUnnamed
+            | Self::DesignSketchDimensionUnstated
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1801,6 +1808,7 @@ impl SldprtLossCode {
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchReferenceUnnamed
+            | Self::DesignSketchDimensionUnstated
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1954,6 +1962,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchSplineRecordUnread
             | Self::SketchSplineListClassAssumed
+            | Self::SketchSplineValueAssumed
             | Self::SketchCurveRecordUnread
             | Self::SketchRecordsUnread
             | Self::SketchRecordHeadUnread
@@ -2188,6 +2197,7 @@ mod tests {
                 "sketch.bitmap-ownership-assumed",
                 "sketch.spline-record-unread",
                 "sketch.spline-list-class-assumed",
+                "sketch.spline-value-assumed",
                 "sketch.curve-record-unread",
                 "sketch.records-unread",
                 "sketch.record-head-unread",
@@ -2522,6 +2532,7 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
                 "design.sketch-reference-unnamed",
+                "design.sketch-dimension-unstated",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",

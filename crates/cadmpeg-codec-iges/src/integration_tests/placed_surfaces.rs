@@ -15,7 +15,7 @@ use cadmpeg_measure::test_support::round_trip::measures_agree;
 use cadmpeg_measure::value::Quantity;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::plan_at;
+use crate::test_support::write_at;
 use crate::{IgesCodec, IgesVersion};
 
 const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
@@ -65,9 +65,7 @@ fn written_at(
     version: IgesVersion,
     ir: &CadIr,
 ) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let plan = plan_at(version, ir, None).expect("plan the cube");
-    let mut output = Vec::new();
-    let report = plan.write_to(&mut output).expect("write the cube");
+    let (report, output) = write_at(ir, version);
     let decoded = IgesCodec
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .expect("decode the written cube");

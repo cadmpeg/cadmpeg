@@ -67,9 +67,14 @@ impl Restated {
     }
 }
 
-/// Take the bodies out of the operands that the losses of `id` name as omitted,
-/// and return whether they name another one.
-fn state_bodies(losses: &mut Vec<LossNote>, id: &FeatureId) -> bool {
+/// Rewrite comma-separated operand descriptions inside
+/// `FeatureDesignOperandOmitted` losses emitted for `id`. Returns whether any
+/// operand remains in a loss for `id`.
+pub(crate) fn rewrite_omitted_operands(
+    losses: &mut Vec<LossNote>,
+    id: &FeatureId,
+    mut rewrite: impl for<'s> FnMut(&'s str) -> Option<&'s str>,
+) -> bool {
     let omitted = F3dLossCode::FeatureDesignOperandOmitted;
     let prefix = format!("feature {id}: the design operation does not state ");
     let mut others = false;
@@ -83,7 +88,7 @@ fn state_bodies(losses: &mut Vec<LossNote>, id: &FeatureId) -> bool {
         };
         let kept = named
             .split(", ")
-            .filter(|operand| *operand != UNREAD_BODIES)
+            .filter_map(&mut rewrite)
             .collect::<Vec<_>>()
             .join(", ");
         if kept.is_empty() {
@@ -94,6 +99,14 @@ fn state_bodies(losses: &mut Vec<LossNote>, id: &FeatureId) -> bool {
         true
     });
     others
+}
+
+/// Take the bodies out of the operands that the losses of `id` name as omitted,
+/// and return whether they name another one.
+fn state_bodies(losses: &mut Vec<LossNote>, id: &FeatureId) -> bool {
+    rewrite_omitted_operands(losses, id, |operand| {
+        (operand != UNREAD_BODIES).then_some(operand)
+    })
 }
 
 pub(in crate::design_v11) fn restate(

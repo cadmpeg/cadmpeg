@@ -725,21 +725,13 @@ pub(crate) fn admit(
         if !crate::depth::delivers_native_arenas(ctx) {
             drawing.native_ref = None;
         }
-        if ctx
-            .admit_optional(0, 1, "admit IGES drawing record")
-            .is_err()
-        {
-            losses.push(
-                IgesLossCode::DrawingRecordNotProjected
-                    .note(
-                        "the record is not stated: the entities budget left by the model cannot \
-                         hold it",
-                    )
-                    .with_provenance(provenance),
-            );
-            continue;
+        if super::admit_last(ctx, losses, 1, "admit IGES drawing record", |reason| {
+            IgesLossCode::DrawingRecordNotProjected
+                .note(format!("the record {reason}"))
+                .with_provenance(provenance)
+        }) {
+            ir.model.drawings.push(drawing);
         }
-        ir.model.drawings.push(drawing);
     }
 }
 

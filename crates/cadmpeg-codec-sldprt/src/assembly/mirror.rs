@@ -330,6 +330,7 @@ pub(super) fn project(
                     FeatureOperation::Native {
                         kind: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), KEYWORD_TYPE)?,
                         marker: None,
+                        geometry: None,
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     },
