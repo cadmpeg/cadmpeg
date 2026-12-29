@@ -1519,7 +1519,8 @@ fn find_rdk_material_userdata<'a, U, T>(
     mut accept: impl FnMut(Result<U, FramingError>) -> Option<T>,
 ) -> Result<Option<T>, CodecError> {
     for value in records {
-        let result = crate::loss::admit_non_resource(parse(value.payload_range.clone()))?;
+        let result = crate::loss::admit_non_resource(parse(value.payload_range.clone()))
+            .map_err(crate::container::framing_error)?;
         if let Some(found) = accept(result) {
             return Ok(Some(found));
         }

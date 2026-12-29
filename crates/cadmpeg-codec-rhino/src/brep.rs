@@ -26,9 +26,7 @@ use crate::class_wrapper::{
 use crate::curves::DecodedGeometry;
 use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
-use crate::settings::{
-    bbox, interval, BoundingBox, CoordinateLane, Interval, MillimeterScale, Point3,
-};
+use crate::settings::{bbox, interval, BoundingBox, CoordinateLane, Interval, Point3};
 use crate::wire::{uuid, Uuid};
 
 pub(crate) const ON_BREP: Uuid = Uuid::from_canonical([

@@ -230,7 +230,7 @@ pub(crate) fn give_up_object_record(
 pub(crate) fn give_up_part(
     ctx: &DecodeContext<'_>,
     data: &[u8],
-    part_kind: &str,
+    part_kind: &'static str,
     range: std::ops::Range<usize>,
     cause: Cause,
     error: impl std::fmt::Display,

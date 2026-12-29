@@ -232,12 +232,6 @@ pub(crate) fn kept<T>(
     }
 }
 
-impl crate::loss::PartError for FramingError {
-    fn is_limit(&self) -> bool {
-        matches!(self, Self::Resource(_))
-    }
-}
-
 pub(crate) fn parse_header(bytes: &[u8]) -> Result<Header, FramingError> {
     // resource-cap: MAX_HEADER_SEARCH = 1
     const MAX_HEADER_SEARCH: usize = 33_554_432 + MAGIC.len();

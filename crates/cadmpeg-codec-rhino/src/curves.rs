@@ -1261,7 +1261,16 @@ mod tests {
         archive: ArchiveVersion,
         depth: usize,
     ) -> Result<DecodedCurve, GeometryError> {
-        with_test_context(|ctx| super::read_polycurve(ctx, data, reader, scale, archive, depth))
+        with_test_context(|ctx| {
+            super::read_polycurve(
+                ctx,
+                data,
+                reader,
+                super::CurveSpace::Model(scale),
+                archive,
+                depth,
+            )
+        })
     }
 
     fn mismatched_point_cloud_payload() -> Vec<u8> {

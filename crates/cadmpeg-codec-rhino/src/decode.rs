@@ -1150,11 +1150,7 @@ impl<'a> DecodeContext<'a> {
             MillimeterScale,
             ArchiveVersion,
         ) -> Result<T, crate::geometry_error::GeometryError>,
-        build: impl FnOnce(
-            crate::native_objects::NativeObjectBuilder<'_>,
-            &T,
-        )
-            -> Result<cadmpeg_ir::native::NativeObject, cadmpeg_core::CodecError>,
+        build: impl FnOnce(NativeObject<'a, 'a>, &T) -> Result<PendingNative, cadmpeg_core::CodecError>,
         unresolved: impl FnOnce(&T) -> &[crate::wire::Uuid],
     ) -> Result<(), cadmpeg_core::CodecError> {
         let Some(scale) = self.neutral_scale() else {
@@ -1186,7 +1182,7 @@ impl<'a> DecodeContext<'a> {
         match retention_loss {
             Some(loss) => self.mark_native_retained(source_order, loss),
             None => self.mark_decoded(source_order),
-        }
+        };
         Ok(())
     }
 
@@ -3509,7 +3505,6 @@ fn nurbs_surface_record(
 fn emit_procedural_surface<E>(
     (surface, procedure): (Surface, ProceduralSurface),
     links: &mut Vec<String>,
-    mut mark: impl FnMut(&str),
     push_and_attach: impl FnOnce(
         Surface,
         &cadmpeg_ir::ids::SurfaceId,
@@ -3517,8 +3512,6 @@ fn emit_procedural_surface<E>(
     ) -> Result<(), E>,
 ) -> Result<cadmpeg_ir::ids::SurfaceId, E> {
     let id = surface.id.clone();
-    mark(id.as_str());
-    mark(procedure.id.as_str());
     links.extend([id.to_string(), procedure.id.to_string()]);
     push_and_attach(surface, &id, procedure)?;
     Ok(id)
@@ -3532,18 +3525,15 @@ fn push_procedural_surface(
     links: &mut Vec<String>,
     records: (Surface, ProceduralSurface),
 ) -> Result<cadmpeg_ir::ids::SurfaceId, CandidateError> {
-    emit_procedural_surface(
-        records,
-        links,
-        |id| annotate_derived(annotations, id),
-        |surface, id, procedure| {
-            candidate.geometry.surfaces.push(surface);
-            candidate
-                .geometry
-                .add_procedural_surface(id, procedure)
-                .map_err(|error| error.to_string().into())
-        },
-    )
+    emit_procedural_surface(records, links, |surface, id, procedure| {
+        annotate_derived(annotations, id);
+        annotate_derived(annotations, &procedure.id);
+        candidate.geometry.surfaces.push(surface);
+        candidate
+            .geometry
+            .add_procedural_surface(id, procedure)
+            .map_err(|error| error.to_string().into())
+    })
 }
 
 struct CommittedExtrusionBoundary<'a> {
@@ -4960,8 +4950,9 @@ fn stage_brep_procedural_surface(
     emit_procedural_surface(
         records,
         &mut staged.links,
-        |id| staged.draft.exactness(id, Exactness::Derived),
         |surface, surface_id, procedure| {
+            staged.draft.exactness(surface_id, Exactness::Derived);
+            staged.draft.exactness(&procedure.id, Exactness::Derived);
             staged.draft.geometry_mut().surfaces.push(surface);
             procedural_admission
                 .add(staged.draft.geometry_mut(), surface_id, procedure)?

@@ -14,8 +14,8 @@ use cadmpeg_ir::scalar::{
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, checksum_note, long_chunk_at, open_anonymous, warn_checksum,
-    ArchiveVersion, BoundedReader, FramingError,
+    checked_count_bytes, checksum_note, open_anonymous, warn_checksum, ArchiveVersion,
+    BoundedReader, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataSource,
