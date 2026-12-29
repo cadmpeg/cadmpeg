@@ -1814,7 +1814,7 @@ pub struct CurveTransfer {
     pub procedural: Vec<(CurveId, ProceduralCurve)>,
 }
 
-fn transfer_items<'a, Item, Id, Out: Default>(
+fn transfer_items<'a, Item: 'a, Id, Out: Default>(
     payload: BrepPayloadRef<'a>,
     object_id: &str,
     kind: &str,

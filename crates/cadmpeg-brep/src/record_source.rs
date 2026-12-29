@@ -56,6 +56,14 @@ pub(super) trait RecordSource {
         }
         Ok(records)
     }
+    /// Reads `count` records sequentially.
+    fn read_many<T>(
+        &mut self,
+        count: usize,
+        mut read: impl FnMut(&mut Self) -> Result<T, CodecError>,
+    ) -> Result<Vec<T>, CodecError> {
+        self.read_indexed(count, |source, _| read(source))
+    }
     fn degree(&mut self, label: &str) -> Result<u32, CodecError>;
     /// A knot of a B-spline with its multiplicity.
     fn knot(&mut self) -> Result<(FiniteReal, usize), CodecError>;
