@@ -16,13 +16,16 @@ use std::collections::HashMap;
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
-const CIRCLES: [((f64, f64), f64); 6] = [
+const CIRCLES: [((f64, f64), f64); 9] = [
     ((0.0, 3.5), 1.0),
     ((20.0, 0.0), 2.0),
     ((30.0, 0.0), 2.0),
     ((0.0, 0.0), 5.0),
     ((0.0, 3.5), 1.2),
     ((0.0, 3.5), 0.5),
+    ((0.0, -2.0), 1.0),
+    ((1.0, -2.0), 1.0),
+    ((0.25, -2.0), 2.0),
 ];
 const LOOPS: usize = 4;
 
@@ -65,6 +68,7 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
         sides: FastMap::default(),
+        hole_sides: FastMap::default(),
         closed: closed.iter().copied().map(disc).collect(),
         assumed: Vec::new(),
         complete,
@@ -261,6 +265,42 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
         panic!("an assumption: the closed part");
     };
     assert_eq!(profile, regions(vec![region(3, &[4]), disc(4)]));
+}
+
+/// The part of circle 7 outside circle 6 lies in circle 8.
+#[test]
+fn a_region_that_touches_a_stored_hole_from_outside_can_lie_in_another_part_of_it() {
+    let arc = |index, end: f64, reversed| SketchProfileBoundaryUse {
+        entity: circle(index),
+        parameter_range: DirectedParameterRange::new([-end, end]).unwrap(),
+        reversed,
+    };
+    let third = std::f64::consts::FRAC_PI_3;
+    let crescent = SketchProfileRegion::trimmed(
+        vec![arc(7, 2.0 * third, false), arc(6, third, true)],
+        Vec::new(),
+    )
+    .unwrap();
+    let regions = |regions| PlanarProfileRef::sketch_regions(sketch_id(), regions).unwrap();
+    let both = || regions(vec![region(3, &[8]), crescent.clone()]);
+    for (holes, expected) in [
+        (&[6][..], both()),
+        (&[6, 8], regions(vec![region(3, &[8])])),
+    ] {
+        let rings = Stored {
+            absent: true,
+            holes: holes.iter().copied().map(circle).collect(),
+            hole_sides: holes
+                .iter()
+                .map(|index| (circle(*index), [false, true]))
+                .collect(),
+            ..stored(&[3], &[3], &[], false)
+        };
+        let Checked::Assumed(profile) = check(&both(), rings) else {
+            panic!("an assumption: {holes:?}");
+        };
+        assert_eq!(profile, expected);
+    }
 }
 
 #[test]

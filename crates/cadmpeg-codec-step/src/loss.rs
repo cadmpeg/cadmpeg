@@ -64,6 +64,7 @@ pub(crate) enum StepLossCode {
     UncertaintyLengthUnresolved,
     DocumentLengthUnitUnresolved,
     DocumentLengthUnitAssumed,
+    DocumentAngleUnitAssumed,
     DocumentAngleUnitUnresolved,
     LineParameterScaleUnresolved,
     TopologyAliasRootNameDropped,
@@ -348,6 +349,7 @@ impl StepLossCode {
             Self::UncertaintyLengthUnresolved => "geometry.uncertainty-length-unresolved",
             Self::DocumentLengthUnitUnresolved => "geometry.document-length-unit-unresolved",
             Self::DocumentLengthUnitAssumed => "geometry.document-length-unit-assumed",
+            Self::DocumentAngleUnitAssumed => "geometry.document-angle-unit-assumed",
             Self::DocumentAngleUnitUnresolved => "geometry.document-angle-unit-unresolved",
             Self::LineParameterScaleUnresolved => "geometry.line-parameter-scale-unresolved",
             Self::TopologyAliasRootNameDropped => "topology.alias-root-name-dropped",
@@ -817,6 +819,7 @@ impl StepLossCode {
             }
             Self::CsgProfileGapClosed
             | Self::DocumentLengthUnitAssumed
+            | Self::DocumentAngleUnitAssumed
             | Self::AngleUnitFactorCorrected
             | Self::LengthUnitContradicted
             | Self::OccurrencePlacementInferred
@@ -1017,6 +1020,7 @@ mod tests {
                 "geometry.uncertainty-length-unresolved",
                 "geometry.document-length-unit-unresolved",
                 "geometry.document-length-unit-assumed",
+                "geometry.document-angle-unit-assumed",
                 "geometry.document-angle-unit-unresolved",
                 "geometry.line-parameter-scale-unresolved",
                 "topology.alias-root-name-dropped",

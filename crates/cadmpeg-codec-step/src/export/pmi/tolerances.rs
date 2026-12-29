@@ -324,43 +324,9 @@ impl<'a> Writer<'_, 'a> {
 }
 
 fn needs_datums(kind: &GeometricToleranceKind) -> bool {
-    match kind {
-        GeometricToleranceKind::Coaxiality
-        | GeometricToleranceKind::Angularity
-        | GeometricToleranceKind::Perpendicularity
-        | GeometricToleranceKind::Parallelism
-        | GeometricToleranceKind::Concentricity
-        | GeometricToleranceKind::Symmetry
-        | GeometricToleranceKind::CircularRunout
-        | GeometricToleranceKind::TotalRunout => true,
-        GeometricToleranceKind::Straightness
-        | GeometricToleranceKind::Flatness
-        | GeometricToleranceKind::Roundness
-        | GeometricToleranceKind::Cylindricity
-        | GeometricToleranceKind::LineProfile
-        | GeometricToleranceKind::SurfaceProfile
-        | GeometricToleranceKind::Position
-        | GeometricToleranceKind::Native(_) => false,
-    }
+    pmi_words::tolerance_needs_datums(kind)
 }
 
 fn tolerance_entity(kind: &GeometricToleranceKind) -> Option<&'static str> {
-    Some(match kind {
-        GeometricToleranceKind::Straightness => "STRAIGHTNESS_TOLERANCE",
-        GeometricToleranceKind::Flatness => "FLATNESS_TOLERANCE",
-        GeometricToleranceKind::Roundness => "ROUNDNESS_TOLERANCE",
-        GeometricToleranceKind::Cylindricity => "CYLINDRICITY_TOLERANCE",
-        GeometricToleranceKind::Coaxiality => "COAXIALITY_TOLERANCE",
-        GeometricToleranceKind::LineProfile => "LINE_PROFILE_TOLERANCE",
-        GeometricToleranceKind::SurfaceProfile => "SURFACE_PROFILE_TOLERANCE",
-        GeometricToleranceKind::Angularity => "ANGULARITY_TOLERANCE",
-        GeometricToleranceKind::Perpendicularity => "PERPENDICULARITY_TOLERANCE",
-        GeometricToleranceKind::Parallelism => "PARALLELISM_TOLERANCE",
-        GeometricToleranceKind::Position => "POSITION_TOLERANCE",
-        GeometricToleranceKind::Concentricity => "CONCENTRICITY_TOLERANCE",
-        GeometricToleranceKind::Symmetry => "SYMMETRY_TOLERANCE",
-        GeometricToleranceKind::CircularRunout => "CIRCULAR_RUNOUT_TOLERANCE",
-        GeometricToleranceKind::TotalRunout => "TOTAL_RUNOUT_TOLERANCE",
-        GeometricToleranceKind::Native(_) => return None,
-    })
+    pmi_words::tolerance_entity(kind)
 }

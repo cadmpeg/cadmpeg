@@ -85,7 +85,7 @@ fn lineage_name(kind: NameKind, lineage: &EntityLineage) -> TopoName {
         })
 }
 
-pub(super) fn state(
+pub(crate) fn state(
     ir: &CadIr,
     history: &History,
     design: &mut Design,

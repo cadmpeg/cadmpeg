@@ -131,7 +131,8 @@ pub(super) fn operand_is_whole(
         .all(|group| matches!(group.members(), [member] if member.value == operand.record_index))
 }
 
-fn resolve_operand(
+/// The areas of the stored rings of `operand`.
+pub(super) fn resolve_operand(
     stream: &str,
     operand: &DesignSketchProfileOperand,
     path: &EntitySelectionPathResolution<'_>,
