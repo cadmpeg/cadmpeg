@@ -44,18 +44,7 @@ pub(super) fn measure(
         return Ok(measurements);
     }
     let measures = measure_views(ir, objects, properties);
-    let sources = super::reference::Sources::new(
-        &ir.geometry.curves,
-        &ir.geometry.edges,
-        &ir.geometry.vertices,
-        &ir.geometry.points,
-        &ir.geometry.surfaces,
-        &ir.geometry.faces,
-        ir.geometry
-            .bodies
-            .iter()
-            .all(|body| body.transform.is_none()),
-    );
+    let sources = super::reference::Sources::new(&ir.geometry);
     for object in dimensions {
         let owner = object.id().as_str();
         if property(properties, owner, "SavedGeometry")
@@ -242,7 +231,12 @@ fn measure_views(
 ) -> BTreeMap<String, MeasureView> {
     let parts = objects
         .iter()
-        .filter(|object| object.type_name == "TechDraw::DrawViewPart")
+        .filter(|object| {
+            matches!(
+                object.type_name.as_str(),
+                "TechDraw::DrawViewPart" | "TechDraw::DrawViewPartPython"
+            )
+        })
         .map(|object| object.id().as_str())
         .collect::<BTreeSet<_>>();
     let mut views = BTreeMap::new();
@@ -518,7 +512,10 @@ fn exact_reference(
             }
             let cross = first.x * second.y - first.y * second.x;
             let dot = first.x * second.x + first.y * second.y;
-            if dot != 0.0 || !cross.is_finite() || cross <= 0.0 {
+            let dot_tolerance = crate::native::PERPENDICULAR_TOLERANCE
+                * first.x.hypot(first.y)
+                * second.x.hypot(second.y);
+            if dot.abs() > dot_tolerance || !cross.is_finite() || cross <= 0.0 {
                 return Ok(None);
             }
             Some(Measurement {
@@ -683,10 +680,12 @@ Ed\n\
         ir.geometry.points.push(Point::new(
             pid0.clone(),
             FinitePoint3::new(Point3::new(start[0], start[1], start[2])).unwrap(),
+            None,
         ));
         ir.geometry.points.push(Point::new(
             pid1.clone(),
             FinitePoint3::new(Point3::new(end[0], end[1], end[2])).unwrap(),
+            None,
         ));
         ir.geometry.vertices.push(Vertex::new(vid0.clone(), pid0));
         ir.geometry.vertices.push(Vertex::new(vid1.clone(), pid1));
@@ -710,14 +709,7 @@ Ed\n\
                 start: vid0,
                 end: vid1,
             }),
-            ..Edge::new(
-                eid,
-                EdgeCarrier::new(
-                    Some(cid),
-                    Some([FiniteReal::ZERO, FiniteReal::new(len).unwrap()]),
-                )
-                .unwrap(),
-            )
+            ..Edge::new(eid, EdgeCarrier::new(Some(cid), Some([0.0, len])).unwrap())
         });
     }
 
@@ -766,13 +758,13 @@ Ed\n\
         let view = DrawingView {
             direction: NonzeroVector::new([0.0, 0.0, 1.0]),
             x_direction: NonzeroVector::new([1.0, 0.0, 0.0]),
-            ..DrawingView::new()
+            ..DrawingView::default()
         };
         let drawing = Drawing {
             native_ref: Some(Identity::new("obj:View").unwrap()),
             ..Drawing::new(
                 DrawingId::mint("dwg:View").unwrap(),
-                DrawingDefinition::View(view),
+                DrawingDefinition::View(Box::new(view)),
             )
         };
         ir.model.drawings.push(drawing);
@@ -795,14 +787,14 @@ Ed\n\
                 "e1.brp".to_owned(),
                 line_brep([-cx, -cy, 0.0], [d1[0], -d1[1], 0.0], 10.0),
             );
-            let link = serde_json::from_value(serde_json::json!({
+            let link = cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
                 "document": null,
                 "document_attribute": null,
                 "object": "obj:View",
                 "subelements": ["Edge1", "Edge0"]
             }))
             .unwrap();
-            let src = serde_json::from_value(serde_json::json!({
+            let src = cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
                 "document": null,
                 "document_attribute": null,
                 "object": "obj:Box",
@@ -864,14 +856,14 @@ Ed\n\
                 "e0.brp".to_owned(),
                 line_brep([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 10.0),
             );
-            let link = serde_json::from_value(serde_json::json!({
+            let link = cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
                 "document": null,
                 "document_attribute": null,
                 "object": "obj:View",
                 "subelements": ["Edge0"]
             }))
             .unwrap();
-            let src = serde_json::from_value(serde_json::json!({
+            let src = cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
                 "document": null,
                 "document_attribute": null,
                 "object": "obj:Box",

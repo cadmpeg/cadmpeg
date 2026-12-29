@@ -42,7 +42,7 @@ pub(super) fn read(
         "Part::Chamfer" => false,
         _ => return Ok(None),
     };
-    let (edges, values) = required!(part_edges(ctx, properties, entries, links)?);
+    let (edges, values) = required!(part_edges(properties, entries, links)?);
     let ReadEdges::Named {
         base,
         numbers: Some((rows, _)),
