@@ -412,9 +412,10 @@ fn decoded_counts(
         if let [left, right] = ends[..] {
             for (feature, datum) in [(left, right), (right, left)] {
                 let feature = exchange.records().get(feature).is_some_and(|record| {
-                    record.partials.iter().any(|part| {
-                        part.name == "DATUM_FEATURE" || part.name.ends_with("_WITH_DATUM_FEATURE")
-                    })
+                    record
+                        .partials
+                        .iter()
+                        .any(|part| super::is_datum_feature_name(&part.name))
                 });
                 if feature
                     && exchange

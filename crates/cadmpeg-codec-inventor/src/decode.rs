@@ -1987,14 +1987,12 @@ fn decode_container<'a>(
             }
             ProteinState::Absent | ProteinState::Empty { .. } | ProteinState::Malformed { .. } => {}
         }
-        losses.extend(InventorLossCode::AppearanceDefaultUnresolved.counted(
-            presentation_projection.unresolved_defaults,
-            |count| {
-                format!(
-                    "Could not resolve {count} PmApp document-default appearance assignment(s)."
-                )
-            },
-        ));
+        if let Some(cause) = presentation_projection.unresolved_default {
+            losses.push(InventorLossCode::AppearanceDefaultUnresolved.note(format!(
+                "Could not resolve PmApp document-default appearance assignment: {}.",
+                cause.description()
+            )));
+        }
         losses.extend(InventorLossCode::AppearanceAdditionalStyleNative.counted(
             presentation_projection.additional_style_bindings,
             |count| {
