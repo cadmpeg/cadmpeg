@@ -351,6 +351,26 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
     assert_eq!(wires.len(), 1);
     assert_eq!(wires[0].key, 7);
     assert!(wires[0].edges.is_empty());
+
+    let token = cadmpeg_ir::identity_key!("segment");
+    assert!(super::incomplete_wire_loss(&token, 4, super::IncompleteWires::default()).is_none());
+    let loss = super::incomplete_wire_loss(
+        &token,
+        4,
+        super::IncompleteWires {
+            missing_coedges: 2,
+            missing_vertices: 1,
+        },
+    )
+    .expect("incomplete wire loss");
+    assert_eq!(
+        loss.code,
+        crate::loss::InventorLossCode::FeatureProfileBodyUndecoded.kind()
+    );
+    assert_eq!(
+        loss.message,
+        "PmDc profile body segment:4: 2 loop(s) lacked a coedge and 1 wire(s) lacked an edge vertex."
+    );
 }
 
 #[test]
@@ -1200,13 +1220,27 @@ fn trimmed_marked_regions_honor_explicit_inner_marks() {
                 .map(|piece| piece.entity.as_str().to_owned())
                 .collect::<Vec<_>>();
             ids.sort();
-            (ids, holes.len())
+            let holes = holes
+                .into_iter()
+                .map(|hole| {
+                    let mut ids = hole
+                        .into_iter()
+                        .map(|piece| piece.entity.as_str().to_owned())
+                        .collect::<Vec<_>>();
+                    ids.sort();
+                    ids
+                })
+                .collect::<Vec<_>>();
+            (ids, holes)
         })
         .collect::<Vec<_>>();
     found.sort();
     let id = |ordinal| format!("inventor:design:sketch-entity#segment-{ordinal}");
     assert_eq!(
         found,
-        [(vec![id(11), id(13), id(14), id(16)], 0), (vec![id(15)], 0),]
+        [
+            (vec![id(11), id(13), id(14), id(16)], vec![vec![id(15)]]),
+            (vec![id(15)], vec![]),
+        ]
     );
 }

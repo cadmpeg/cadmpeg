@@ -103,16 +103,9 @@ pub(crate) fn decode_profile_bodies(
                 version,
             ) {
                 Ok(Ok((body, incomplete))) => {
-                    if incomplete.missing_coedges > 0 || incomplete.missing_vertices > 0 {
-                        decoded.bounded.push(
-                            crate::loss::InventorLossCode::FeatureProfileBodyUndecoded.note(
-                                format!(
-                                    "PmDc profile body {token}:{ordinal}: {} loop(s) lacked a coedge and {} wire(s) lacked an edge vertex.",
-                                    incomplete.missing_coedges, incomplete.missing_vertices
-                                ),
-                            ),
-                        );
-                    }
+                    decoded
+                        .bounded
+                        .extend(incomplete_wire_loss(token, ordinal, incomplete));
                     let mut bytes = 0_u64;
                     let mut entities = 1_u64;
                     for wire in &body.wires {
@@ -198,6 +191,19 @@ fn spline_bytes(curve: &NurbsCurve) -> u64 {
 struct IncompleteWires {
     missing_coedges: usize,
     missing_vertices: usize,
+}
+
+fn incomplete_wire_loss(
+    token: &IdentityKey,
+    ordinal: u32,
+    incomplete: IncompleteWires,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (incomplete.missing_coedges > 0 || incomplete.missing_vertices > 0).then(|| {
+        crate::loss::InventorLossCode::FeatureProfileBodyUndecoded.note(format!(
+            "PmDc profile body {token}:{ordinal}: {} loop(s) lacked a coedge and {} wire(s) lacked an edge vertex.",
+            incomplete.missing_coedges, incomplete.missing_vertices
+        ))
+    })
 }
 
 fn profile_wires(
@@ -1088,15 +1094,7 @@ fn nest_marked(nesting: &Nesting, inner: &[bool]) -> Option<Vec<(usize, Vec<usiz
         .then(|| {
             regions
                 .into_iter()
-                .map(|outer| {
-                    let holes = nesting
-                        .inside(outer)
-                        .iter()
-                        .copied()
-                        .filter(|child| inner[*child])
-                        .collect();
-                    (outer, holes)
-                })
+                .map(|outer| (outer, nesting.inside(outer).to_vec()))
                 .collect()
         })
 }
