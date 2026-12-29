@@ -2,7 +2,8 @@
 //! Operands of an Extrude over several Sketches, read from their stored rings.
 
 use super::*;
-use crate::design::profile_select::separate_operands::{read, OperandProfiles};
+use crate::design::geometry::profile_notes::ProfileNotes;
+use crate::design::profile_select::separate_operands::{close, read, OperandProfiles};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::json;
@@ -266,6 +267,25 @@ fn an_operand_with_a_ring_that_does_not_close_stays_unread() {
         let (profiles, codes) = read_operands(&parts, 43);
         assert!(profiles.is_empty() && codes.is_empty(), "{codes:?}");
     }
+}
+
+#[test]
+fn an_operand_charges_what_its_reading_skips_and_assumes() {
+    let codes = |states_a_profile| {
+        let work = ProfileGeometryWork::new();
+        let own = work.with_isolated_flags();
+        own.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+        own.note(ProfileNotes::PIECE_PARTITION);
+        own.note(ProfileNotes::COINCIDENT);
+        close(&work, &own, "stream:scope#7", states_a_profile);
+        assert_eq!(work.assumed(), ProfileNotes::NONE);
+        let losses = work.losses();
+        losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>()
+    };
+    let skipped = F3dLossCode::FeatureProfileArrangementCapped.kind();
+    let assumed = F3dLossCode::FeatureProfilePiecePartitionAssumed.kind();
+    assert_eq!(codes(false), [skipped.clone()]);
+    assert_eq!(codes(true), [skipped, assumed]);
 }
 
 #[test]

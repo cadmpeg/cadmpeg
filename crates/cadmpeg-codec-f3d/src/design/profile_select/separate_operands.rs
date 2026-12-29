@@ -57,11 +57,10 @@ pub(crate) fn read(
                 profile_work: &own,
                 ctx,
             };
-            let areas = resolve_operand(stream, operand, paths, resolution, Coincident::Assumed)?;
-            work.note_skips_of(&own);
-            let Some(profile) =
-                areas.filter(|profile| runs_whole_pieces(profile, paths, resolution))
-            else {
+            let profile = resolve_operand(stream, operand, paths, resolution, Coincident::Assumed)?
+                .filter(|profile| runs_whole_pieces(profile, paths, resolution));
+            close(work, &own, &scope.id, profile.is_some());
+            let Some(profile) = profile else {
                 continue;
             };
             if own.assumed().holds(ProfileNotes::COINCIDENT) {
@@ -74,6 +73,23 @@ pub(crate) fn read(
         }
     }
     Ok(losses)
+}
+
+/// Adds the reading `own` of an operand of `scope` to `work` as one selection:
+/// what it skipped, and what it assumes when it states a profile. The direction
+/// of coincident curves has a loss that names the operand.
+pub(super) fn close(
+    work: &ProfileGeometryWork,
+    own: &ProfileGeometryWork,
+    scope: &str,
+    states_a_profile: bool,
+) {
+    let before = work.counts();
+    work.note_skips_of(own);
+    let assumed = own.assumed().without(ProfileNotes::COINCIDENT);
+    work.note(assumed.when(states_a_profile));
+    work.finish_selection();
+    work.name_counted(scope, before);
 }
 
 /// Whether whole loops of its Sketch state the regions of `operand`.
