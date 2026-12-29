@@ -2347,9 +2347,16 @@ fn blend_section_frame_with_index_and_budget_and_options(
                 geometry_budget,
             )?;
         }
-        let (center, first, second) = match directions {
-            [Some(first), Some(second)] => (center, first, second),
-            directions => {
+        let non_analytic_spine = index
+            .curves(spine.as_str(), cadmpeg_ir::index::StandardIndex)
+            .is_some_and(|curve| match curve.geometry.solved() {
+                None => true,
+                Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.degree() == 1,
+                Some(_) => false,
+            });
+        let (center, first, second) = match (directions, non_analytic_spine) {
+            ([Some((first, true)), Some((second, true))], false) => (center, first, second),
+            (directions, _) => {
                 if let Some((recentered, [first, second])) =
                     recenter_ball_center_with_index_and_budget(
                         index,
@@ -2363,7 +2370,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
                 {
                     (recentered, first, second)
                 } else {
-                    let [Some(first), Some(second)] = directions else {
+                    let [Some((first, _)), Some((second, _))] = directions else {
                         return Ok(None);
                     };
                     (center, first, second)
@@ -2501,7 +2508,7 @@ fn section_contact_direction_with_index_and_budget(
     allow_offset_contact: bool,
     contact_seeds: &mut BlendContactSeedCache,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<(Vector3, bool)>, cadmpeg_core::decode::ResourceLimit> {
     let unit = |point: Point3| {
         FiniteVector3::new(point.vector_from(query.center)).and_then(FiniteVector3::unit_nonzero)
     };
@@ -2520,12 +2527,16 @@ fn section_contact_direction_with_index_and_budget(
     )?;
     if let Some(point) = spine_lane {
         if touches_ball(index, query.spine, (query.center, query.radius), point) {
-            return Ok(unit(point));
+            return Ok(unit(point).map(|direction| (direction, true)));
         }
     }
     let solved =
         solved_contact_direction_with_index_and_budget(index, query, depth, geometry_budget)?;
-    Ok(solved.or_else(|| spine_lane.and_then(unit)))
+    Ok(solved.map(|direction| (direction, true)).or_else(|| {
+        spine_lane
+            .and_then(unit)
+            .map(|direction| (direction, false))
+    }))
 }
 
 /// Whether `contact` lies one radius from the ball centre, within the tolerance

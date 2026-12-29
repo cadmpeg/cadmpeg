@@ -1529,8 +1529,8 @@ fn degree_1_spine_with_valid_contacts_skips_recentering() {
     };
     let (line_frame, line_work) = frame_work(&line_ir);
     let (deg1_frame, deg1_work) = frame_work(&deg1_ir);
-    assert!(
-        deg1_work <= line_work + 16,
+    assert_eq!(
+        deg1_work, line_work,
         "degree-1 spine with valid contacts must skip recentering: deg1_work={deg1_work}, line_work={line_work}"
     );
     assert!(Point3::distance(deg1_frame.0 .0, line_frame.0 .0) < 1.0e-12);
