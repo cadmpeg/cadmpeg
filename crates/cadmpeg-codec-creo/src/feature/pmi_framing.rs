@@ -190,7 +190,9 @@ pub(crate) fn dimension_attachments(
     let mut attachments = Vec::new();
     for offset in find_iter(lane.window(), &[COMPOUND_OPEN]) {
         let link = section.child(anchor.checked_add(offset)?, end)?;
-        if let Some(AttachmentPrefix::Inline { reference_type, id }) = attachment_prefix(link) {
+        if let Some(AttachmentPrefix::Inline { reference_type, id }) =
+            dimension_attachment_prefix(link)
+        {
             attachments.push((reference_type, id));
         }
     }
@@ -468,7 +470,21 @@ fn point(mut view: View<'_>) -> Option<View<'_>> {
     (coordinates == 3).then_some(view)
 }
 
-fn attachment_prefix(mut view: View<'_>) -> Option<AttachmentPrefix> {
+fn attachment_prefix(view: View<'_>) -> Option<AttachmentPrefix> {
+    parse_attachment_prefix(view, false)
+}
+
+/// Dimension `attach_ptr` links always carry a framed `att_offsets` array
+/// (`f8 <count> f7 <class> fb`). Requiring the class reference and array close
+/// keeps nested compounds inside `att_offsets` from matching as links.
+fn dimension_attachment_prefix(view: View<'_>) -> Option<AttachmentPrefix> {
+    parse_attachment_prefix(view, true)
+}
+
+fn parse_attachment_prefix(
+    mut view: View<'_>,
+    require_offsets_header: bool,
+) -> Option<AttachmentPrefix> {
     if view.unread().first() == Some(&NULL_ELEMENT) {
         return Some(AttachmentPrefix::Other);
     }
@@ -489,6 +505,13 @@ fn attachment_prefix(mut view: View<'_>) -> Option<AttachmentPrefix> {
     };
     skip_class_ref(&mut view, compact)?;
     expect(&mut view, &[ARRAY_OPEN])?;
+    if require_offsets_header {
+        let count = compact(&mut view)?;
+        if count > 0 {
+            class_reference(&mut view)?;
+            expect(&mut view, &[ARRAY_CLOSE])?;
+        }
+    }
     Some(AttachmentPrefix::Inline { reference_type, id })
 }
 
