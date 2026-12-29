@@ -33,6 +33,7 @@ mod face_references;
 mod loop_ring;
 mod planar_face_transfer;
 mod polar_paths;
+mod ruling_slits;
 mod semicircle;
 mod split_shells;
 mod stated_paths;
@@ -1365,7 +1366,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                 scalar_tokens: Vec::new(),
                 references: Vec::new(),
                 opaque_spans: Vec::new(),
-                reference_geometry: [0; 2],
+                reference_geometry: [Some(0); 2],
                 offset: 0,
                 body_offset: 0,
                 suffix_offset: 0,

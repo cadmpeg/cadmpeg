@@ -12,10 +12,6 @@ fn geometry_tables(rows: &[FeatureRow]) -> Vec<super::FeatureGeometryTable> {
     super::geometry_tables(rows).expect("geometry tables are admitted")
 }
 
-fn replay_affected_ids(rows: &[FeatureRow]) -> Vec<super::FeatureReplayAffectedIds> {
-    super::replay_affected_ids(rows).expect("replay affected ids are admitted")
-}
-
 fn loop_history_entries(
     rows: &[FeatureRow],
     tables: &[super::FeatureGeometryTable],
@@ -254,7 +250,7 @@ fn positional_round_replay_inherits_each_array_extent() {
     body[3] = 0xc8;
     rows[0].body = body.try_into().expect("row body");
 
-    let decoded = replay_affected_ids(&rows);
+    let decoded = super::replay_affected_ids(&rows);
 
     assert_eq!(decoded.len(), 3);
     assert_eq!(decoded[0].geometry_ids, vec![10, 11]);
@@ -303,6 +299,22 @@ fn schema_prefix_requires_complete_class_and_close() {
     for end in 0..payload.len() {
         assert!(rows(&payload[..end], &BTreeSet::from([9877]), 0).is_empty());
     }
+}
+
+#[test]
+fn section_owner_rows_retain_unlisted_datum_prototypes_and_refuse_truncated_heads() {
+    let bytes = b"#ND:0:AllFeatur:0\n\x28\x00\x00\xe3\xf6\x83\x95\xe1\x01\xe0\x00dtm_id_tab\0\xf8\x01\xf7\x4f\xfb\xe2\xe0\x01dtm_id\0\x29\xe3\x32\x00\x00\xe3\xf6\x83\x95\xe1\x01\xf8\x01\xf7\x4f\xfb\xe2\xf7\x50\x33\xf6";
+    let rows = super::section_owner_rows(bytes, 0);
+    let tables = super::geometry_tables(&rows).expect("datum tables");
+    assert_eq!(
+        tables
+            .iter()
+            .filter_map(|table| table.kind.datum_ids().map(|ids| (table.feature_id, ids)))
+            .collect::<Vec<_>>(),
+        [(40, &[41][..]), (50, &[51][..])]
+    );
+    let truncated = super::section_owner_rows(b"\x28\x00\x00\xe3\xf6\x83", 0);
+    assert!(truncated.is_empty());
 }
 
 #[test]
@@ -359,7 +371,14 @@ fn surface_merge_replay_resets_inherited_extents_after_skipped_row() {
         merge_row(2, &broken),
         merge_row(3, &inherited),
     ];
-    let decoded = super::surface_merge_replay_affected_ids(&rows, &[]).expect("surface merge");
+    let decoded = super::surface_merge_replay_affected_ids(&rows, &[]);
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].feature_id, 1);
+}
+
+#[test]
+fn a_round_replay_steps_over_a_high_cache_index() {
+    let body = [0x18, 0xe5, 0x18, 0x80, 0x07, 0x0f];
+    assert_eq!(super::round_replay_token_end(&body, 0, body.len()), Some(2));
+    assert_eq!(super::round_replay_token_end(&body, 2, body.len()), Some(5));
 }

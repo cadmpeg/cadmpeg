@@ -432,7 +432,7 @@ pub(crate) fn state_content_header(
     header_with_stamps(cursor, version, 0)
 }
 
-fn header_with_stamps(
+pub(crate) fn header_with_stamps(
     cursor: &mut Cursor<'_>,
     version: u8,
     stamp_count: usize,
