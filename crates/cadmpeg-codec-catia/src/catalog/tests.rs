@@ -160,7 +160,11 @@ fn failing_nested_candidates_stop_at_the_walk_allowance() {
     assert!(scan.bounded_candidates < LEVELS);
 
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    refusal.push_catalog_scan_bounded(scan.bounded_candidates);
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::Catalog,
+        scan.bounded_candidates,
+        super::MAX_CATALOG_WALK_BYTES_PER_INPUT_BYTE,
+    );
     let notes = refusal.take_notes();
     let [note] = notes.as_slice() else {
         panic!("one bounded catalog scan");
@@ -181,6 +185,10 @@ fn a_few_failing_nested_candidates_fit_the_walk_allowance() {
     assert_eq!(scan.bounded_candidates, 0);
 
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    refusal.push_catalog_scan_bounded(scan.bounded_candidates);
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::Catalog,
+        scan.bounded_candidates,
+        super::MAX_CATALOG_WALK_BYTES_PER_INPUT_BYTE,
+    );
     assert_eq!(refusal.note_count(), 0);
 }

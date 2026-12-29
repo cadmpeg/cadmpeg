@@ -949,3 +949,127 @@ fn xmt_txt_companion_stream_detects_inspects_and_decodes_like_x_t() {
         cadmpeg_core::serde_erase::json::to_value(&baseline.ir().geometry).unwrap()
     );
 }
+
+#[test]
+fn wire_only_closed_circle_reports_geometry_transferred() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+
+    let mut nodes = XtNodes::new();
+    nodes.circle(4, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.01);
+    let mut stream = b"PS".to_vec();
+    for text in [&b": TRANSMIT FILE (partition)"[..], b"SCH_999_999_13006"] {
+        stream.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        stream.extend_from_slice(text);
+    }
+    stream.extend_from_slice(&nodes.stream_body());
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    let model = &decoded.ir().geometry;
+    assert!(
+        model.faces.is_empty() && model.surfaces.is_empty() && model.points.is_empty(),
+        "expected curve-only fixture with no faces, surfaces, or points"
+    );
+    assert!(!model.curves.is_empty());
+    assert!(decoded.report().geometry_transferred());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != XtLossCode::GeometryFramedWithoutCarriers.kind()));
+}
+
+#[test]
+fn spindle_torus_face_states_its_sheet() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(2, 3, 3, 5)
+        .region(5, 2, 3, (1, 1), b'S')
+        .shell(3, 2, 5, 10);
+    nodes.torus(4, [0.0; 3], [0.0, 0.0, 1.0], 0.003, 0.005, [1.0, 0.0, 0.0]);
+    nodes.face(10, 3, 11, 4, true, (1, 1), 1);
+    nodes.loop_(11, 12, 10, 1);
+    nodes.fin(12, 11, 12, 12, 13, 1, 1, true).byte_at(22, b'?');
+    nodes.vertex(13, 12, 14).point(14, [0.008, 0.0, 0.0]);
+    let mut stream = b"PS".to_vec();
+    for text in [&b": TRANSMIT FILE (partition)"[..], b"SCH_999_999_13006"] {
+        stream.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        stream.extend_from_slice(text);
+    }
+    stream.extend_from_slice(&nodes.stream_body());
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    let [construction] = decoded.ir().geometry.procedural_surfaces.as_slice() else {
+        panic!(
+            "expected one degenerate torus construction, got {:?}",
+            decoded.ir().geometry.procedural_surfaces
+        );
+    };
+    assert!(matches!(
+        construction.definition(),
+        ProceduralSurfaceDefinition::DegenerateTorus { select_outer: true }
+    ));
+}
+
+#[test]
+fn off_contract_support_pcurve_is_cleared_and_reported() {
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let [start, end] = [[0.0; 3], [0.01, 0.0, 0.0]];
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(2, 3, 3, 5)
+        .region(5, 2, 3, (1, 1), b'S')
+        .shell(3, 2, 5, 10)
+        .face(10, 3, 20, 100, true, (1, 1), 1)
+        .loop_(20, 30, 10, 1)
+        .fin(30, 20, 31, 32, 50, 1, 40, true)
+        .fin(31, 20, 32, 30, 51, 1, 41, true)
+        .byte_at(18, 0)
+        .byte_at(19, 70)
+        .fin(32, 20, 30, 31, 52, 1, 42, true)
+        .edge(40, 30, 76)
+        .edge(41, 31, 80)
+        .edge(42, 32, 77)
+        .vertex(50, 30, 60)
+        .vertex(51, 31, 61)
+        .vertex(52, 32, 62)
+        .point(60, start)
+        .point(61, end)
+        .point(62, [0.0, 0.01, 0.0])
+        .line(76, [0.0, 0.01, 0.0], [0.0, -1.0, 0.0])
+        .line(77, end, [-half, half, 0.0])
+        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .plane(101, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
+        .chart(81, (0.0, 1.0), 1e-9, &[start, [0.005, 0.0, 0.0001], end])
+        .limit(82, b'L', start)
+        .limit(83, b'L', end)
+        .intersection(80, [100, 101], 81, (82, 83))
+        .planar_nurbs_curve(71, 72, 1, &[[0.0, 0.0], [0.01, 0.0]], &[0.0, 1.0], &[2, 2])
+        .sp_curve(70, 100, 71);
+    let mut stream = b"PS".to_vec();
+    for text in [&b": TRANSMIT FILE (partition)"[..], b"SCH_999_999_13006"] {
+        stream.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        stream.extend_from_slice(text);
+    }
+    stream.extend_from_slice(&nodes.stream_body());
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    let [curve] = decoded.ir().geometry.procedural_curves.as_slice() else {
+        panic!(
+            "expected one procedural curve, got {:?}",
+            decoded.ir().geometry.procedural_curves
+        );
+    };
+    let ProceduralCurveDefinition::Intersection { context, .. } = curve.definition() else {
+        panic!("expected an intersection construction");
+    };
+    let [triangle, wall] = context.sides();
+    assert!(triangle.pcurve.is_none());
+    assert!(wall.pcurve.is_some());
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == XtLossCode::GeometryPcurveNotTransferred.kind()
+            && loss.message.starts_with("1 intersection support pcurve(s)")
+    }));
+}

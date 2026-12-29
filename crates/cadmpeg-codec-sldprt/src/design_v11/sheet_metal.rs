@@ -112,7 +112,11 @@ pub(super) fn project(
     out.bound.extend(walls.bound);
     out.bound.extend(converted.bound.iter().cloned());
     out.notes.extend(convert::notes(&converted));
-    out.notes.extend(base_flange::note(&walls.unprojected));
+    out.notes.extend(note(
+        SldprtLossCode::DesignSheetWallUnread,
+        "base flanges stay native",
+        &walls.unprojected,
+    ));
     out.notes
         .extend(base_flange::first_flag_note(&walls.first_flag_unread));
     out
@@ -183,16 +187,16 @@ pub(super) fn typed(feature: &mut Feature, kind: SheetMetalKind) {
 
 /// The note of `code` that names the sheet-metal features that `what`
 /// describes, each with the reason or the operands beside it.
-pub(super) fn note(
+pub(super) fn note<S: AsRef<str>>(
     code: SldprtLossCode,
     what: &str,
-    features: &[(FeatureId, &str)],
+    features: &[(FeatureId, S)],
 ) -> Option<LossNote> {
     counted_note(
         code,
         features,
         format_args!("sheet-metal {what}"),
-        |(feature, why)| format!("{} ({why})", feature.as_str()),
+        |(feature, why)| format!("{} ({})", feature.as_str(), why.as_ref()),
     )
 }
 

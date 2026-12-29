@@ -301,17 +301,10 @@ fn attribute_value(value: StoredValue<'_>) -> Option<AttributeValue> {
 }
 
 fn activation(instance: &NamedRecord<'_>) -> Activation {
+    let props = instance.properties();
     Activation {
-        component: flag(instance, "_ComponentActivationState"),
-        bill_of_materials: flag(instance, "_ActivateBOM"),
-    }
-}
-
-fn flag(record: &NamedRecord<'_>, name: &str) -> Option<bool> {
-    match record.properties().integer(name)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
+        component: props.flag("_ComponentActivationState"),
+        bill_of_materials: props.flag("_ActivateBOM"),
     }
 }
 

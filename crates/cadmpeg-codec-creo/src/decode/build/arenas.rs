@@ -734,6 +734,7 @@ pub(super) fn emit_geometry_arenas(
         &feature_section_transforms,
     )?;
     let feature_placement_instructions = feature_placement_instruction_records(scan);
+    push_unread_placement_instruction_losses(&feature_placement_instructions, &mut losses);
     store_arena(
         ctx,
         token,
@@ -1123,15 +1124,85 @@ pub(super) fn emit_geometry_arenas(
     Ok(losses)
 }
 
+fn push_unread_placement_instruction_losses(
+    records: &[super::super::records::CreoFeaturePlacementInstructionRecord<'_>],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let unread: Vec<String> = records
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.offset_value,
+                crate::feature::definitions::PlacementInstructionOffset::Unread
+            )
+        })
+        .map(|record| record.id.clone())
+        .collect();
+    losses.extend(
+        crate::loss::CreoLossCode::FeatureConstructionIncomplete.notes_naming(
+            "Feature placement instructions whose scalar offset could not be decoded",
+            &unread,
+        ),
+    );
+}
+
 #[cfg(test)]
 mod tests {
-    use super::emit_geometry_arenas;
+    use super::{emit_geometry_arenas, push_unread_placement_instruction_losses};
+    use crate::decode::records::placement_instruction_test_record;
     use crate::decode::source_carriers::SourceUnitCarriers;
     use crate::decode::surfaces::brep::BrepTransferDiagnostics;
     use crate::loss::CreoLossCode;
     use cadmpeg_ir::codec::Codec;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::AnnotationBuilder;
+
+    #[test]
+    fn unread_placement_instruction_offset_charges_feature_construction_incomplete() {
+        let mut stray = vec![0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xff];
+        stray.extend_from_slice(b"place_instruction_ptrs\0\xf8\x00\xf7\x42\xfb\xe2");
+        stray.extend_from_slice(&[
+            0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xed, 1, 2, 3, 4, 5, 6, 7, 8,
+        ]);
+        let mut stray_def = crate::test_support::blank_definition(42, Some(42));
+        stray_def.body = stray;
+        let stray_records: Vec<_> = crate::feature::definitions::placement_instructions(&stray_def)
+            .map(|row| {
+                placement_instruction_test_record(
+                    &format!("creo:featdefs:placement_instruction#42:{}", row.offset),
+                    row.offset_value,
+                )
+            })
+            .collect();
+        let mut stray_losses = Vec::new();
+        push_unread_placement_instruction_losses(&stray_records, &mut stray_losses);
+        assert!(stray_records.is_empty());
+        assert!(stray_losses.is_empty());
+
+        let mut real = b"place_instruction_ptrs\0\xf8\x01\xf7\x42\xfb\xe2".to_vec();
+        real.extend_from_slice(&[
+            0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xed, 1, 2, 3, 4, 5, 6, 7, 8, 0xf6,
+            0xf6, 0x05, 0xf6, 0x00, 0x00,
+        ]);
+        let mut real_def = crate::test_support::blank_definition(42, Some(42));
+        real_def.body = real;
+        let records: Vec<_> = crate::feature::definitions::placement_instructions(&real_def)
+            .map(|row| {
+                placement_instruction_test_record(
+                    &format!("creo:featdefs:placement_instruction#42:{}", row.offset),
+                    row.offset_value,
+                )
+            })
+            .collect();
+        let mut losses = Vec::new();
+        push_unread_placement_instruction_losses(&records, &mut losses);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            CreoLossCode::FeatureConstructionIncomplete.kind()
+        );
+        assert!(losses[0].message.contains(&records[0].id));
+    }
 
     fn boundary_plane(
         surface_id: u32,

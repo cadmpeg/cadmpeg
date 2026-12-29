@@ -1272,3 +1272,33 @@ fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
         .expect("unread tail loss must be reported");
     assert!(loss.message.contains("truncated"), "{}", loss.message);
 }
+
+#[test]
+fn wire_only_closed_circle_reports_geometry_transferred() {
+    let source = b"700 0 1 0\n1 T 4 ACIS 1 D\n1 0.01 0.001\n\
+body $-1 -1 $-1 $1 $-1 $-1 #\n\
+lump $-1 -1 $-1 $-1 $2 $0 #\n\
+shell $-1 -1 $-1 $-1 $-1 $-1 $3 $1 #\n\
+wire $-1 -1 $-1 $-1 $4 $2 $-1 #\n\
+coedge $-1 -1 $-1 $4 $4 $-1 $5 forward $3 $-1 #\n\
+edge $-1 -1 $-1 $-1 0 $-1 6.283185307179586 $4 $6 forward @7 unknown #\n\
+ellipse-curve $-1 -1 $-1 0 0 0 0 0 1 10 0 0 1 I I #\n\
+End-of-ACIS-data\n";
+    let result = decode_bytes(source);
+    assert!(
+        result.ir().geometry.faces.is_empty()
+            && result.ir().geometry.surfaces.is_empty()
+            && result.ir().geometry.points.is_empty(),
+        "expected wire-only fixture with no faces, surfaces, or points"
+    );
+    assert!(
+        !result.ir().geometry.curves.is_empty(),
+        "expected decoded circle curve"
+    );
+    assert!(result.report().geometry_transferred());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != SatLossCode::GeometryFramedWithoutCarriers.kind()));
+}

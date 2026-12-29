@@ -136,10 +136,9 @@ fn field_identity_does_not_resolve_in_another_graph() {
     let native = super::super::CatiaNative::decode(&bytes);
     assert_eq!(native.object_graphs.len(), 2);
     assert_eq!(native.inline_fields.len(), 1);
-    assert!(matches!(
-        native.inline_fields[0].anchor_field.reference,
-        CatiaEntityReference::Unresolved { entity_id: 8 }
-    ));
+    let reference = &native.inline_fields[0].anchor_field.reference;
+    assert_eq!(reference.entity_id(), 8);
+    assert!(!reference.is_null() && reference.entity().is_none());
 }
 
 #[test]
@@ -201,10 +200,7 @@ fn compact_inline_field_resolves_owner_class_storage_anchor() {
     };
     assert_eq!(field.owner_field.reference.entity_id(), 2);
     assert_eq!(field.anchor_field.reference.entity_id(), 1);
-    assert!(matches!(
-        field.anchor_field.reference,
-        CatiaEntityReference::Resolved { .. }
-    ));
+    assert!(field.anchor_field.reference.entity().is_some());
     assert_eq!(field.anchor_field.body_offset, 7);
     assert_eq!(field.value_field, None);
     assert_eq!(field.schema, InlineSchema::Compact);
