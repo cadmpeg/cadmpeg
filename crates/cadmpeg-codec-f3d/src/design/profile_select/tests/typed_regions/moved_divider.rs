@@ -157,19 +157,20 @@ fn picked_parts_hold_when_their_common_outline_shows_the_curve_that_left() {
 }
 
 /// The bottom side of the block takes the place of the curve that left. When a
-/// ring names it, it was there at the pick.
+/// ring names it, it was there at the pick, and the transition shows no edit. The
+/// reading of rings with changed curves then takes the parts.
 #[test]
-fn a_named_curve_in_the_place_of_a_ring_curve_keeps_the_pick() {
+fn a_named_curve_in_the_place_of_a_ring_curve_shows_no_edit_of_the_outline() {
     let mut named = LEFT_PART.to_vec();
     named.push((BLOCK_BOTTOM, 0, [1, 1]));
-    let (profile, losses) = bind(&named);
+    let (_, losses) = bind(&named);
+    let charges = |code: F3dLossCode| losses.iter().any(|loss| loss.code == code.kind());
     assert!(
-        matches!(
-            profile,
-            ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
-        ),
-        "{profile:?}"
+        !charges(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+        "{losses:?}"
     );
-    let code = F3dLossCode::FeatureProfileRegionUnresolved.kind();
-    assert!(losses.iter().any(|loss| loss.code == code));
+    assert!(
+        charges(F3dLossCode::FeatureProfileChangedCurveAssumed),
+        "{losses:?}"
+    );
 }
