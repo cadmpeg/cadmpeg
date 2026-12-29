@@ -510,7 +510,7 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
             encoder: target.encoder,
             selection: target.selection,
             assets: crate::loader::companions::Directory::beside(Path::new("input")),
-            destination: ResolvedDestination::Stdout,
+            destination: ResolvedDestination::File(PathBuf::from("out.fcstd")),
             allow_binary_stdout: false,
             spool: None,
             write_strictness: reject_errors(true).write(),
