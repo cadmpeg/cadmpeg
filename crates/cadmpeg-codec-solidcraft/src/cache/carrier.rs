@@ -324,6 +324,8 @@ impl Turn {
     /// to `end`: the axis is this plane's or its reverse, whichever the turn
     /// runs counterclockwise about.
     fn through(&self, start: f64, middle: V3, end: V3, closed: bool) -> Option<(V3, f64)> {
+        // A full turn makes `arc_runs_forward` see a sweep of zero.
+        const SLACK: f64 = 1.0e-12;
         let axis = unit(self.axis)?;
         let transverse = cross(axis, self.reference);
         let relative = |p: V3| {
@@ -340,8 +342,6 @@ impl Turn {
         if full {
             end_turn = TAU;
         }
-        // A full turn makes `arc_runs_forward` see a sweep of zero.
-        const SLACK: f64 = 1.0e-12;
         let forward = if full {
             (middle_turn > SLACK && middle_turn < TAU - SLACK).then_some(true)
         } else {

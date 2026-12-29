@@ -225,9 +225,10 @@ pub(super) fn emit(
     }
     sink.tally.add(SolidcraftLossCode::FaceShared, shared);
 
-    let mut stated_rings: Vec<(EdgeId, Vec<(usize, usize, usize)>)> = Vec::new();
+    type UseKey = (usize, usize, usize);
+    let mut stated_rings: Vec<(EdgeId, Vec<UseKey>)> = Vec::new();
     for (edge, record) in brep.edges.iter().enumerate() {
-        let mut uses: Vec<(usize, usize, usize)> = Vec::with_capacity(record.uses.len());
+        let mut uses: Vec<UseKey> = Vec::with_capacity(record.uses.len());
         let mut valid = !record.uses.is_empty();
         for edge_use in &record.uses {
             let Ok(face) = index(edge_use.face, brep.faces.len(), "face") else {
