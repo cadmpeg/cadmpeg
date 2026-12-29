@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! B-rep records: the carriers and topology of one body, converted from and
-//! to the IR, and encoded as a `BrepArray` (spec §17).
+//! to the IR, and encoded as a B-rep prim (spec §17).
 
 pub(crate) mod convert;
 pub(crate) mod lift;

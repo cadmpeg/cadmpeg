@@ -461,6 +461,93 @@ fn the_end_of_an_arc_that_touches_a_line_cuts_it() {
     }
 }
 
+/// The arc over two uprights runs on past the end of the left one, which it
+/// touches. When the arc is a little too large, it crosses this side just
+/// before the end. The side can also end a little past the contact.
+#[test]
+fn a_side_that_ends_where_it_touches_an_arc_is_one_piece() {
+    let ring = [vec![
+        (1, [0, 1, 1]),
+        (2, [0, 1, 1]),
+        (3, [0, 1, 2]),
+        (4, [0, 1, 1]),
+    ]];
+    for (radius, top, lengths) in [
+        (5.0, 5.0, Some(vec![4])),
+        (5.0 + 5.0e-11, 5.0, Some(vec![4])),
+        (5.0 + 5.0e-11, 5.0 + 3.0e-4, Some(vec![4])),
+        (5.0 - 5.0e-11, 5.0, Some(vec![4])),
+        (5.0 + 1.0e-6, 5.0, None),
+        (5.0 - 1.0e-6, 5.0, None),
+    ] {
+        let outline = [
+            Shape::Line((0.0, 0.0), (10.0, 0.0)),
+            Shape::Line((10.0, 0.0), (10.0, 5.0)),
+            Shape::Arc((5.0, 5.0), radius, [0.0, std::f64::consts::PI + 0.5]),
+            Shape::Line((0.0, top), (0.0, 0.0)),
+        ];
+        assert_eq!(
+            loop_lengths(outline, &[], &ring, Coincident::Assumed),
+            (lengths, false),
+            "radius {radius}, top {top}"
+        );
+    }
+}
+
+/// The last side of the ring is a short chord of the arc. The arc runs on along
+/// it to its end, and the first end of the chord divides the arc.
+#[test]
+fn both_ends_of_a_chord_that_an_arc_runs_along_divide_the_arc() {
+    let half = 1.5e-4_f64;
+    let v = 5.0 * half.sin();
+    // The chord misses the arc, or crosses it twice between its ends.
+    for (beyond, pieces, lengths) in [
+        (6.0e-8, 2, Some(vec![4])),
+        (6.0e-8, 3, None),
+        (5.5e-8, 2, Some(vec![4])),
+    ] {
+        let u = 5.0 * half.cos() + beyond;
+        let outline = [
+            Shape::Arc((0.0, 0.0), 5.0, [-FRAC_PI_2, half]),
+            Shape::Line((u, -v), (u, v)),
+            Shape::Line((u, v), (0.0, v)),
+            Shape::Line((0.0, v), (0.0, -5.0)),
+        ];
+        let ring = [vec![
+            (1, [0, 1, pieces]),
+            (2, [0, 1, 1]),
+            (3, [0, 1, 1]),
+            (4, [0, 1, 1]),
+        ]];
+        assert_eq!(
+            loop_lengths(outline, &[], &ring, Coincident::Assumed).0,
+            lengths,
+            "{beyond} beyond, {pieces} pieces"
+        );
+    }
+}
+
+/// The corner between two sides and an open arc that touches them away from
+/// its ends.
+#[test]
+fn a_side_that_touches_an_open_arc_divides_both_once() {
+    let corner = [vec![(1, [0, 1, 2]), (4, [0, 2, 2]), (5, [1, 2, 3])]];
+    for (radius, lengths) in [
+        (5.0, Some(vec![3])),
+        (5.0 - 5.0e-8, Some(vec![3])),
+        (5.0 + 5.0e-8, Some(vec![3])),
+        (5.0 - 1.0e-6, None),
+        (5.0 + 1.0e-6, None),
+    ] {
+        let arc = (Shape::Arc((5.0, 5.0), radius, [2.0, 6.0]), OLDER);
+        assert_eq!(
+            loop_lengths(SIDES, &[arc], &corner, Coincident::Assumed),
+            (lengths, false),
+            "radius {radius}"
+        );
+    }
+}
+
 /// The corner between two sides and the circle that touches them.
 #[test]
 fn a_side_that_touches_a_circle_within_the_tolerance_divides_both_once() {

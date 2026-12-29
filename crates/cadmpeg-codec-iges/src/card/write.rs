@@ -48,19 +48,17 @@ impl CardWriter {
     }
 
     pub(crate) fn start_line(&mut self, line: &[u8]) -> Result<(), CodecError> {
-        for data in line
-            .chunks(CARD_DATA_WIDTH)
+        line.chunks(CARD_DATA_WIDTH)
             .chain(line.is_empty().then_some(line))
-        {
-            push_card(
-                &mut self.leading,
-                data,
-                b'S',
-                &mut self.start_count,
-                self.fault,
-            )?;
-        }
-        Ok(())
+            .try_for_each(|data| {
+                push_card(
+                    &mut self.leading,
+                    data,
+                    b'S',
+                    &mut self.start_count,
+                    self.fault,
+                )
+            })
     }
 
     pub(crate) fn global(&mut self, text: &[u8]) -> Result<(), CodecError> {
@@ -84,16 +82,18 @@ impl CardWriter {
     }
 
     pub(crate) fn directory(&mut self, fields: &[[u8; 8]; 18]) -> Result<(), CodecError> {
-        for data in fields.as_flattened().chunks_exact(CARD_DATA_WIDTH) {
-            push_card(
-                &mut self.leading,
-                data,
-                b'D',
-                &mut self.directory_count,
-                self.fault,
-            )?;
-        }
-        Ok(())
+        fields
+            .as_flattened()
+            .chunks_exact(CARD_DATA_WIDTH)
+            .try_for_each(|data| {
+                push_card(
+                    &mut self.leading,
+                    data,
+                    b'D',
+                    &mut self.directory_count,
+                    self.fault,
+                )
+            })
     }
 
     pub(crate) fn parameters(&mut self, text: &[u8], owner: u32) -> Result<(), CodecError> {

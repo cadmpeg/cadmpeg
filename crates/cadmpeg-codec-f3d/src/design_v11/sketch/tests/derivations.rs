@@ -20,9 +20,11 @@ fn derivation(projected: bool, kind: u32, results: &[u32]) -> SketchDerivation {
         results: results.iter().copied().map(Some).collect(),
         resolved_source: None,
         resolved_sketch_source: None,
+        datum_source: None,
         sibling_candidates: Vec::new(),
         sibling_occurrence_records: Vec::new(),
         assumed_source: None,
+        source_places: None,
     }
 }
 

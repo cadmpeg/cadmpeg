@@ -88,11 +88,13 @@ pub(in crate::validate::design) fn named<O: MemberOrder>(
     }
 }
 
-pub(super) fn count<O: MemberOrder>(selection: &Selection<O>) -> Option<usize> {
+pub(in crate::validate::design) fn count<O: MemberOrder>(
+    selection: &Selection<O>,
+) -> Option<usize> {
     named(selection).map(<[Picked]>::len)
 }
 
-pub(super) fn is_empty<O: MemberOrder>(selection: &Selection<O>) -> bool {
+pub(in crate::validate::design) fn is_empty<O: MemberOrder>(selection: &Selection<O>) -> bool {
     match &selection.picks {
         Picks::Unread => false,
         Picks::Named(members) => members.as_slice().is_empty(),
@@ -161,6 +163,11 @@ pub(super) const fn is_body(class: Class) -> bool {
         class,
         Class::Name(NameKind::Body) | Class::FeatureResult | Class::ContainerResult
     )
+}
+
+/// A placed part, or a body of one.
+pub(in crate::validate::design) const fn is_part(class: Class) -> bool {
+    is_body(class) || matches!(class, Class::Component)
 }
 
 pub(super) const fn is_face(class: Class) -> bool {

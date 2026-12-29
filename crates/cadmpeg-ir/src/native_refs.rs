@@ -63,6 +63,7 @@ pub fn of_model<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a Identit
         declared_measures,
         assets,
         drawings,
+        saved_views,
     );
 }
 
@@ -108,6 +109,12 @@ pub fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(&'a str, &'a Iden
         configurations,
         arrangements,
         evaluations,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
     );
 }
 

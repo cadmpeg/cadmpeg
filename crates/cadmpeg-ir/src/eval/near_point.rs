@@ -367,6 +367,66 @@ pub(super) fn nurbs_surface_parameter_and_partials_near_point_cached(
     )
 }
 
+fn restart_near_point(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    surface: &NurbsSurface,
+    point: Point3,
+    search: &FootSearch<2>,
+    reach: f64,
+    (span_hint, patch): (&mut SpanHint, &mut Option<LocalSpanPatch>),
+) -> Result<Option<FootWithPartials>, EvaluationRefusal> {
+    let (Some(u_deg), Some(v_deg)) = (
+        usize::try_from(surface.u_degree()).ok(),
+        usize::try_from(surface.v_degree()).ok(),
+    ) else {
+        return Ok(None);
+    };
+    let (u_knots, v_knots) = (surface.u_knots().as_slice(), surface.v_knots().as_slice());
+    let dense = |knots, deg, count| {
+        crate::geometry::nurbs::nonzero_knot_spans(knots, deg, count)
+            .is_some_and(|spans| spans.take(COARSE_AXIS).count() == COARSE_AXIS)
+    };
+    if !dense(u_knots, u_deg, surface.u_count()) && !dense(v_knots, v_deg, surface.v_count()) {
+        return Ok(None);
+    }
+    let mid = |knots: &[f64], first: usize, deg: usize| {
+        crate::scalar::interpolate(*knots.get(first + deg)?, *knots.get(first + deg + 1)?, 0.5)
+    };
+    let mut best_seed: Option<(FinitePoint2, f64)> = None;
+    let visited = super::pole_hull_bounds::visit_spans_near(
+        surface,
+        point,
+        reach,
+        |count| admission.work(count),
+        |[u_first, v_first], current_reach| {
+            let Some((u, v)) = mid(u_knots, u_first, u_deg).zip(mid(v_knots, v_first, v_deg))
+            else {
+                return Ok(());
+            };
+            let at = FinitePoint2::from_coordinates(u, v);
+            admission.work(1)?;
+            let Some(candidate) = finite_or_refusal(nurbs_surface_point_with_hint(
+                admission, surface, at, span_hint,
+            ))?
+            else {
+                return Ok(());
+            };
+            let distance = candidate.distance(point);
+            if best_seed.is_none_or(|(_, best)| distance < best) {
+                best_seed = Some((at, distance));
+                if distance.is_finite() && distance < *current_reach {
+                    *current_reach = distance;
+                }
+            }
+            Ok(())
+        },
+    )?;
+    let (Some(()), Some((seed, _))) = (visited, best_seed) else {
+        return Ok(None);
+    };
+    nurbs_surface_foot(admission, surface, point, seed, span_hint, patch, search)
+}
+
 /// The foot that a search from `seed` reaches, or from the place that
 /// `best_seed` gives over the domains of the surface.
 fn nurbs_surface_near_point(
@@ -384,6 +444,7 @@ fn nurbs_surface_near_point(
     const MAX_ITERATIONS: usize = 24;
     // resource-cap: MAX_LINE_SEARCH_STEPS = 4
     const MAX_LINE_SEARCH_STEPS: usize = 12;
+    const RESTART_DISTANCE: f64 = 1.0e-6;
     (|| {
         if !point.is_finite() {
             return Ok(None);
@@ -416,7 +477,28 @@ fn nurbs_surface_near_point(
             trials: MAX_LINE_SEARCH_STEPS,
             reach: 0.0,
         };
-        nurbs_surface_foot(admission, surface, point, start, span_hint, patch, &search)
+        let mut best =
+            nurbs_surface_foot(admission, surface, point, start, span_hint, patch, &search)?;
+        let best_dist = best.as_ref().map(|(_, pt, _)| pt.distance(point));
+        if seed.is_none() && best_dist.is_none_or(|d| d > RESTART_DISTANCE) {
+            match restart_near_point(
+                admission,
+                surface,
+                point,
+                &search,
+                best_dist.unwrap_or(f64::INFINITY),
+                (span_hint, patch),
+            ) {
+                Ok(Some(candidate))
+                    if best_dist.is_none_or(|prev| candidate.1.distance(point) < prev) =>
+                {
+                    best = Some(candidate);
+                }
+                Ok(_) | Err(EvaluationRefusal::WorkExhausted) => {}
+                Err(limit @ EvaluationRefusal::ResourceLimit(_)) => return Err(limit),
+            }
+        }
+        Ok(best)
     })()
     .or_else(EvaluationRefusal::absent)
 }
