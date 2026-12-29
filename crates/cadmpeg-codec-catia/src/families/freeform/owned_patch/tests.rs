@@ -70,3 +70,53 @@ fn resolved_visible_body_roster_keeps_pool_surfaces_as_scoped_supports() {
         }
     }
 }
+
+#[test]
+fn bridge_radius_enforces_backward_distance_and_sheet_control_pairings() {
+    let payload = |middle: [u8; 2], terminal: [u8; 2]| {
+        let mut bytes = vec![0x85, 0x15, 0x11, 0x0d, 0x09, 0x05, 0x11, 0x05];
+        bytes.extend_from_slice(&2.5_f64.to_le_bytes());
+        bytes.extend_from_slice(&middle);
+        bytes.extend_from_slice(&0.0_f64.to_le_bytes());
+        bytes.extend_from_slice(&terminal);
+        bytes
+    };
+    assert_eq!(
+        super::bridge_radius(&payload([0x03, 0x05], [0x01, 0x05]), false).map(|(_, r)| r),
+        Some(2.5)
+    );
+    for (middle, terminal) in [
+        ([0x05, 0x05], [0x01, 0x05]),
+        ([0x03, 0x05], [0x05, 0x05]),
+        ([0x01, 0x03], [0x01, 0x09]),
+    ] {
+        assert!(
+            super::bridge_radius(&payload(middle, terminal), false).is_none(),
+            "backward-distance accepted middle={middle:x?}, terminal={terminal:x?}"
+        );
+    }
+    for (middle, terminal) in [
+        ([0x01, 0x03], [0x01, 0x09]),
+        ([0x01, 0x03], [0x01, 0x05]),
+        ([0x01, 0x05], [0x01, 0x05]),
+        ([0x03, 0x05], [0x01, 0x05]),
+        ([0x05, 0x03], [0x01, 0x05]),
+    ] {
+        assert_eq!(
+            super::bridge_radius(&payload(middle, terminal), true).map(|(_, r)| r),
+            Some(2.5),
+            "sheet rejected middle={middle:x?}, terminal={terminal:x?}"
+        );
+    }
+    for (middle, terminal) in [
+        ([0x01, 0x03], [0x05, 0x05]),
+        ([0x03, 0x05], [0x05, 0x05]),
+        ([0x05, 0x05], [0x05, 0x05]),
+        ([0x03, 0x05], [0x01, 0x09]),
+    ] {
+        assert!(
+            super::bridge_radius(&payload(middle, terminal), true).is_none(),
+            "sheet accepted middle={middle:x?}, terminal={terminal:x?}"
+        );
+    }
+}

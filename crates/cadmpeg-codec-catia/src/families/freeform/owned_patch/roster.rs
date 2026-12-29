@@ -85,17 +85,9 @@ pub(super) fn wide_roster(bytes: &[u8], flags: u8) -> Option<(Vec<usize>, &[u8])
 
 pub(super) fn sheet_references(
     bytes: &[u8],
-    family: Family,
     flags: u8,
 ) -> Option<(Vec<crate::wire::bytes::AllocationReference>, &[u8])> {
-    let (count, mut at) = match (*bytes.first()?, family) {
-        (0x18, Family::A | Family::B) => (usize::from(View::u16_le_at(bytes, 1)?), 3),
-        (0x08, Family::A | Family::B) => (usize::from(*bytes.get(1)?), 2),
-        (lead, _) => (usize::from(lead.checked_sub(0x80)?), 1),
-    };
-    if count == 0 {
-        return None;
-    }
+    let (count, mut at) = crate::wire::bytes::leading_count(bytes)?;
     View::over_retained(bytes.get(at..)?).counted(u64::try_from(count).ok()?, 1)?;
     let references = (0..count)
         .map(|_| allocation_reference(bytes, &mut at))
