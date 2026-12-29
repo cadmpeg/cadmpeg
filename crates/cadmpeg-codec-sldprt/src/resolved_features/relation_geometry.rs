@@ -2200,7 +2200,7 @@ pub(crate) fn project_relation_bindings(
 ) -> Result<RowRelations, cadmpeg_core::CodecError> {
     project_relation_bindings_with_cache(
         ctx,
-        constraints,
+        (constraints, &mut Vec::new()),
         sketches,
         nodes,
         sketch_entities,
@@ -2215,13 +2215,15 @@ pub(crate) fn project_relation_bindings(
 
 pub(crate) fn project_relation_bindings_with_cache(
     ctx: &DecodeContext<'_>,
-    constraints: &mut Vec<SketchConstraint>,
+    (constraints, losses): (
+        &mut Vec<SketchConstraint>,
+        &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ),
     sketches: &[Sketch],
     nodes: &[Node],
     sketch_entities: &[SketchEntity],
     parameters: &[Parameter],
     input_lanes: super::lane_cache::CachedLanes<'_, '_, '_>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<RowRelations, cadmpeg_core::CodecError> {
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
@@ -2311,8 +2313,7 @@ pub(crate) fn project_relation_bindings_with_cache(
                             },
                             markers_by_id,
                             &loci_by_marker,
-                            Some(profile_axis),
-                            losses,
+                            (Some(profile_axis), losses),
                         )
                     })
                     .transpose()?
@@ -2328,8 +2329,7 @@ pub(crate) fn project_relation_bindings_with_cache(
                     },
                     markers_by_id,
                     &loci_by_marker,
-                    None,
-                    losses,
+                    (None, losses),
                 )?,
             };
             let typed_definition = typed_definition
@@ -2472,7 +2472,7 @@ pub(crate) fn project_relation_bindings_with_cache(
     }
     Ok(super::relation_table::project_relation_tables_with_cache(
         input_lanes.context,
-        constraints,
+        (constraints, &mut Vec::new()),
         &placement.sketches_by_feature,
         sketch_entities,
         lanes,

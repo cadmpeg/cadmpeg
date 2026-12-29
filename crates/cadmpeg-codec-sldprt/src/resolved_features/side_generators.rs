@@ -205,7 +205,7 @@ impl SurfaceClasses {
         let mut side_inline = None;
         let mut end = false;
         for (cell, &(_, inline_at, name)) in cells.into_iter().zip(&inline) {
-            if !first_use.get(&cell).is_some_and(|first| *first > inline_at) {
+            if first_use.get(&cell).is_none_or(|first| *first <= inline_at) {
                 return None;
             }
             let is_side = SIDE_CLASSES.contains(&name);

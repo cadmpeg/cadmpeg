@@ -2288,8 +2288,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             },
         },
         &feature_frames,
-        &mut plane_bindings,
-        losses,
+        (&mut plane_bindings, losses),
     );
     let node_positions = NodePositions::new(nodes);
     let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
@@ -4591,8 +4590,10 @@ fn project_detached_legacy_config_sketches_with_cache(
     native_features: &crate::records::HistoryFeatures<'_>,
     input_lanes: super::lane_cache::CachedLanes<'_, '_, '_>,
     feature_frames: &HashMap<String, SupportFrame>,
-    plane_bindings: &mut PlaneBindings,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    (plane_bindings, losses): (
+        &mut PlaneBindings,
+        &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ),
 ) {
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;

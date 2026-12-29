@@ -290,8 +290,7 @@ pub(super) fn typed_relation_definition(
         },
         markers_by_id,
         loci_by_marker,
-        None,
-        &mut Vec::new(),
+        (None, &mut Vec::new()),
     )
 }
 
@@ -302,8 +301,10 @@ pub(super) fn typed_relation_definition_with_profile_axis(
     profile: SketchRelationEntities<'_>,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &MarkerLoci,
-    profile_axis: Option<ProfileAxis>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    (profile_axis, losses): (
+        Option<ProfileAxis>,
+        &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ),
 ) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
     use FeatureInputRelationFamily::{
         Angle, CircleDiameter, LineLineDistance, PointLineDistance, PointPointDistance,

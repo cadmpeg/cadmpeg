@@ -380,16 +380,19 @@ pub(super) fn reference_planes(
             plane.frame = votes
                 .settle(id, &read.collect::<Vec<_>>())
                 .filter(|(_, normal, u_axis)| valid_plane_frame(*normal, *u_axis));
-            plane.frame_disagreed = plane.frame.is_none() && had_readings;
+            let disagreed = plane.frame.is_none() && had_readings;
             own.retain(|(_, reading)| Some(reading.frame) == plane.frame);
             plane.constructed = !own.is_empty()
                 && own.iter().all(|(_, reading)| {
                     reading.u_axis == SketchPlaneUAxisSource::ConstructedMidPlane
                 });
-            plane.frame_form = own
-                .iter()
-                .find_map(|(_, reading)| reading.tagged)
-                .unwrap_or_default();
+            plane.frame_form = if disagreed {
+                PlaneDataForm::Disagreed
+            } else {
+                own.iter()
+                    .find_map(|(_, reading)| reading.tagged)
+                    .unwrap_or_default()
+            };
         }
     }
     Ok(planes)

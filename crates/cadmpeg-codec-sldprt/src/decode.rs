@@ -3333,7 +3333,7 @@ fn build_ir(
         let rows =
             crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
                 ctx,
-                &mut read.sketch_constraints,
+                (&mut read.sketch_constraints, &mut pmi_losses),
                 &read.sketches,
                 &read.nodes,
                 &read.sketch_entities,
@@ -3346,7 +3346,6 @@ fn build_ir(
                         exact: Some(&exact_profiles),
                     },
                 },
-                &mut pmi_losses,
             )?;
         read.row_relations.extend(rows);
         crate::resolved_features::relation_geometry::project_spatial_relation_bindings(

@@ -409,8 +409,7 @@ fn collinear_pieces_pick_the_first_line_pair_and_charge_a_loss() {
         },
         &markers_by_id,
         &MarkerLoci::new(loci, &markers_by_id),
-        None,
-        &mut losses,
+        (None, &mut losses),
     )
     .unwrap();
     assert!(matches!(

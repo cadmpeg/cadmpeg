@@ -142,11 +142,9 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
     let datum = || (reader.feature.id.clone(), reader.feature.name.clone());
     let losses = &mut reader.out.datums;
     let silent = states_nothing(&element);
-    let frame_disagreed = read
-        .datums
-        .planes
-        .get(&record.id)
-        .is_some_and(|plane| plane.frame_disagreed);
+    let frame_disagreed = read.datums.planes.get(&record.id).is_some_and(|plane| {
+        plane.frame_form == crate::resolved_features::datums::PlaneDataForm::Disagreed
+    });
     if silent {
         if frame_disagreed {
             losses.disagreed.push(datum());
