@@ -1883,6 +1883,7 @@ fn placement_instruction_rows(
     definition_offset: usize,
 ) -> impl Iterator<Item = FeaturePlacementInstruction> + '_ {
     let table_class = named_array_class(payload, b"place_instruction_ptrs\0", 0, payload.len());
+    let cache = scalar::ScalarCache::default();
     (0..payload.len()).filter_map(move |marker| {
         let table_class = table_class?;
         if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
@@ -1899,13 +1900,20 @@ fn placement_instruction_rows(
         let (zero_offset, after_offset) = if payload.get(cursor) == Some(&0x18) {
             (true, cursor + 1)
         } else {
-            let (value, next) = decode_variable_scalar(
-                payload,
-                cursor,
-                payload.len(),
-                &scalar::ScalarCache::default(),
-            );
-            let next = if next > cursor { next } else { cursor + 1 };
+            let (value, next) = decode_variable_scalar(payload, cursor, payload.len(), &cache);
+            if next <= cursor {
+                return Some(FeaturePlacementInstruction {
+                    kind,
+                    zero_offset: false,
+                    dimension_id: None,
+                    reference_id: None,
+                    geometry1_id: None,
+                    geometry2_id: None,
+                    member1: 0,
+                    member2: 0,
+                    offset: definition_offset + marker,
+                });
+            }
             (value.value() == Some(0.0), next)
         };
         cursor = after_offset;

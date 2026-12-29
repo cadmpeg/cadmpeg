@@ -182,7 +182,7 @@ fn close_placement(left: f64, right: f64) -> bool {
     (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
 }
 
-fn vectors_close_placement(left: [f64; 3], right: [f64; 3]) -> bool {
+pub(super) fn vectors_close_placement(left: [f64; 3], right: [f64; 3]) -> bool {
     left.into_iter()
         .zip(right)
         .all(|(left, right)| close_placement(left, right))
@@ -277,9 +277,7 @@ fn generated_cylinder_section_transform(
             .flat_map(|(local, model, _, _)| local.iter().chain(model))
             .map(|value| value.abs())
             .fold(1.0, f64::max);
-        let close = |left: f64, right: f64| {
-            (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
-        };
+        let close = close_placement;
         correspondences
             .iter()
             .all(|(_, _, axis, _)| {

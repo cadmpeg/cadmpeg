@@ -152,10 +152,10 @@ const SYMMETRIC_ANGLE_CHOICES: &[u8] = b"\x00\x00\xeb\x20\x04\x00\x00\xf6\xf6\xf
 #[test]
 fn symmetric_angle_mode_reads_its_angular_dimension() {
     let row = revolution_row(SYMMETRIC_ANGLE_CHOICES);
-    let degrees = super::super::partial_revolution_degrees(
+    let angle = super::super::partial_revolution_angle(
         std::slice::from_ref(&row),
         &[angular_dimension(17, Some(90.0), 500)],
         17,
     );
-    assert_eq!(degrees, Some(90.0));
+    assert_eq!(angle, Some(super::super::RevolutionAngle::Symmetric(90.0)));
 }

@@ -2765,11 +2765,20 @@ pub(crate) fn scan_bytes<'a>(
                 .collect::<Vec<_>>(),
         ),
     );
+    let shared_legacy_offsets: Vec<usize> = legacy_ascii
+        .map(|framing| {
+            let mut offsets: Vec<usize> =
+                crate::legacy::ObjectTree::new(&framing.persistence.objects)
+                    .shared_offsets()
+                    .collect();
+            offsets.sort_unstable();
+            offsets
+        })
+        .unwrap_or_default();
     local_work_cap_losses.extend(
         crate::loss::CreoLossCode::LegacyGeometryUnread.notes_naming(
             "Legacy object offsets shared by more than one record, so only those objects are withheld",
-            &legacy_rounds
-                .shared_offsets
+            &shared_legacy_offsets
                 .iter()
                 .map(|offset| format!("offset {offset}"))
                 .collect::<Vec<_>>(),

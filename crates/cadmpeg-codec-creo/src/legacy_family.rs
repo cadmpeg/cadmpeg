@@ -711,6 +711,10 @@ mod tests {
             object("overlap_a", "other_a", None, ObjectPayload::Arrow, 99),
             object("overlap_b", "other_b", None, ObjectPayload::Arrow, 99),
         ]);
+        let shared: Vec<_> = legacy::ObjectTree::new(&persistence.objects)
+            .shared_offsets()
+            .collect();
+        assert_eq!(shared, [99]);
         let parsed = parse(&persistence)
             .expect("shared offset outside family table should not reject whole tree")
             .expect("family table present");

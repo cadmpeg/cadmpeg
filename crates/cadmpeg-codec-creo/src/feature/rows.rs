@@ -1626,18 +1626,21 @@ fn to_angle_degrees(
     if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH) {
         return None;
     }
-    let symmetric =
-        if row.body.get(angle_start..angle_start + TO_ANGLE_MODE.len()) == Some(TO_ANGLE_MODE) {
-            false
-        } else if row
-            .body
-            .get(angle_start..angle_start + SYMMETRIC_MODE.len())
-            == Some(SYMMETRIC_MODE)
-        {
-            true
-        } else {
-            return None;
-        };
+    let symmetric = if row
+        .body
+        .get(angle_start..angle_start.checked_add(TO_ANGLE_MODE.len())?)
+        == Some(TO_ANGLE_MODE)
+    {
+        false
+    } else if row
+        .body
+        .get(angle_start..angle_start.checked_add(SYMMETRIC_MODE.len())?)
+        == Some(SYMMETRIC_MODE)
+    {
+        true
+    } else {
+        return None;
+    };
     let mut angles = dimensions.iter().filter(|dimension| {
         dimension.feature_id == Some(row.feature_id) && dimension.dim_type == ANGULAR_DIMENSION_TYPE
     });
@@ -1689,15 +1692,6 @@ pub(crate) fn partial_revolution_angle(
     crate::uniqueness::all_equal(angles)
         .flatten()
         .filter(|angle| angle.degrees() > 0.0 && angle.degrees() < FULL_TURN_DEGREES)
-}
-
-#[cfg(test)]
-pub(crate) fn partial_revolution_degrees(
-    rows: &[FeatureRow],
-    dimensions: &[ModelDimension],
-    feature_id: u32,
-) -> Option<f64> {
-    partial_revolution_angle(rows, dimensions, feature_id).map(RevolutionAngle::degrees)
 }
 
 #[cfg(test)]

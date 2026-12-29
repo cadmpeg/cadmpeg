@@ -25,8 +25,6 @@ pub(crate) struct LegacyFeatureScan {
     pub(crate) rounds: Vec<LegacyRoundFeature>,
     /// Feature identities that more than one round states.
     pub(crate) repeated_ids: Vec<u32>,
-    /// Object offsets that more than one legacy record shares.
-    pub(crate) shared_offsets: Vec<usize>,
 }
 
 type IntegerIndex<'a> = legacy::ValueIndex<'a, legacy::IntegerCode>;
@@ -92,13 +90,8 @@ pub(crate) fn scan(
         return LegacyFeatureScan::default();
     }
     let index = Index::build(persistence);
-    let mut shared_offsets: Vec<usize> = index.objects.shared_offsets().collect();
-    shared_offsets.sort_unstable();
     let Some(features_root) = index.objects.child(None, "Sld_Features") else {
-        return LegacyFeatureScan {
-            shared_offsets,
-            ..LegacyFeatureScan::default()
-        };
+        return LegacyFeatureScan::default();
     };
     let dimensions = full_data_dimensions(&index);
     let feature_nodes = index
@@ -127,10 +120,7 @@ pub(crate) fn scan(
         };
         Some((feature_id, round))
     });
-    let mut scan = LegacyFeatureScan {
-        shared_offsets,
-        ..LegacyFeatureScan::default()
-    };
+    let mut scan = LegacyFeatureScan::default();
     for (feature_id, round) in unique_btree_index(rounds) {
         match round {
             Some(round) => scan.rounds.push(round),

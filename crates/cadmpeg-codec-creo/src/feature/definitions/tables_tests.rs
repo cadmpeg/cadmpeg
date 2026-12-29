@@ -153,13 +153,20 @@ fn equation_table_keeps_prior_rows_when_f8_count_is_truncated() {
 #[test]
 fn depdb_definitions_sorts_gsec2d_starts_before_claiming_s2d_markers() {
     let mut payload = b"gsec2d_ptr\0\xe0\x00name\0S2D5\0\xe3".to_vec();
+    let feat_defs = payload.len();
     payload.extend_from_slice(b"feat_defs_9\0\xe0\x01feat_id\0\x09\xe3S2D5\0\xe3");
+    let second_marker = payload
+        .iter()
+        .rposition(|&b| b == b'S')
+        .expect("second S2D5 marker");
+    assert!(second_marker > feat_defs);
     let definitions = super::depdb_definitions(&payload).expect("depdb definitions");
     assert!(
-        definitions.iter().all(|definition| definition.offset
-            != payload.iter().position(|&b| b == b'S').unwrap() - 1
-            || definition.offset < 10),
-        "S2D marker inside feat_defs_9 must not start a separate definition: {:?}",
+        definitions
+            .iter()
+            .all(|definition| definition.offset != second_marker
+                && definition.offset != second_marker - 1),
+        "S2D marker inside feat_defs_9 (offset {second_marker}) must not start a separate definition: {:?}",
         definitions.iter().map(|d| d.offset).collect::<Vec<_>>()
     );
 }
@@ -187,8 +194,13 @@ fn placement_instructions_keeps_nonzero_scalar_offset_row() {
         0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0x2f, 0x14, 0x00, 0xf6, 0xf6, 0x05, 0xf6,
         0x00, 0x00,
     ]);
+    // Row 3: undecodable scalar offset 0xff stays as an unread non-zero row without shifting.
+    payload.extend_from_slice(&[0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xff]);
     let rows: Vec<_> = super::placement_instruction_rows(&payload, 0).collect();
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     assert!(rows[0].zero_offset);
     assert!(!rows[1].zero_offset);
+    assert!(!rows[2].zero_offset);
+    assert_eq!(rows[2].dimension_id, None);
+    assert_eq!(rows[2].geometry1_id, None);
 }
