@@ -878,42 +878,68 @@ fn a_history_true_write_decodes_each_stored_state_and_a_base_feature_rewrite_cha
 fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
     use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimits};
     use cadmpeg_core::CodecError;
+    use std::collections::BTreeMap;
     let (ir, _) = with_a_second_extrude(Boolean::NewBody);
     let (_, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
-    let Position::After(Member::Feature(second)) = &decoded.design.scopes[0].current[0].at else {
-        panic!("expected current state after second extrude");
-    };
-    let second = second.clone();
-    let mut partial = decoded;
-    partial
-        .design
-        .features
-        .iter_mut()
-        .find(|feature| feature.id == second)
-        .expect("second extrude")
-        .unstated = Some(Unstated::Members);
-    let plan = |max_state_chain_depth| {
-        crate::writer::generate::design::plan(
-            &partial,
-            MissingStateForm::HistoryTrue,
-            &ResourceLimits {
-                max_state_chain_depth,
-                ..ResourceLimits::desktop()
-            },
-            &crate::writer::generate::design::Fallback::default(),
-        )
-    };
-    let refused = plan(0);
+    let scope = decoded.root_scope().expect("root scope");
+    let features = crate::writer::generate::design::scope_features(&decoded, scope);
+    let sketches =
+        crate::writer::generate::design::sketch_plan(&decoded, &features, None, &BTreeMap::new());
+    let mut parameters = crate::writer::generate::design::parameters::plan(
+        &decoded,
+        &scope.definition,
+        &BTreeMap::new(),
+    );
+    let extrudes = built_extrudes(&decoded);
+    let end = features
+        .iter()
+        .position(|feature| *feature == extrudes[0])
+        .expect("built extrude")
+        + 1;
+    let decision = crate::writer::generate::design::item::plan(
+        &decoded,
+        scope,
+        crate::writer::generate::design::item::Run {
+            features: &features[..end],
+            ends: true,
+        },
+        &sketches,
+        &mut parameters,
+        None,
+        1,
+    );
+    let items = decision.items();
+    assert!(!items.is_empty(), "{decision:?}");
+    let mut losses = Vec::new();
+    let refused = crate::writer::generate::design::restated(
+        &decoded,
+        scope,
+        items,
+        &sketches,
+        &ResourceLimits {
+            max_state_chain_depth: 0,
+            ..ResourceLimits::desktop()
+        },
+        &mut losses,
+    );
     let Err(CodecError::ResourceLimit(limit)) = &refused else {
-        panic!(
-            "a restated evaluation chain past the ceiling refuses the write: {:?}",
-            refused.err()
-        );
+        panic!("a restated evaluation chain past the ceiling refuses the write: {refused:?}");
     };
     assert_eq!(limit.scope, LimitScope::Session);
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert_eq!((limit.limit, limit.additional), (0, 1));
-    assert!(plan(1).is_ok(), "the ceiling admits the chain");
+    assert!(crate::writer::generate::design::restated(
+        &decoded,
+        scope,
+        items,
+        &sketches,
+        &ResourceLimits {
+            max_state_chain_depth: 1,
+            ..ResourceLimits::desktop()
+        },
+        &mut losses,
+    )
+    .is_ok());
 }
 
 #[test]
