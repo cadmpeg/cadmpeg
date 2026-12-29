@@ -43,19 +43,15 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::default();
         let (ctx, root) = DecodeContext::from_root_bytes(&[0; 16], &arena, &policy).unwrap();
+        let child_arena = DecodeArena::new();
+        let child_ctx = ctx.checkpoint().resume(&child_arena);
+        let _ = child_ctx
+            .register_slice(root, ByteRange { start: 0, end: 4 })
+            .unwrap();
+        let trace = child_ctx.take_trace();
         let _ = ctx
             .register_slice(root, ByteRange { start: 0, end: 4 })
             .unwrap();
-        let _ = ctx
-            .register_slice(root, ByteRange { start: 4, end: 8 })
-            .unwrap();
-        let child_arena = DecodeArena::new();
-        let (child_ctx, child_root) =
-            DecodeContext::from_root_bytes(&[0; 16], &child_arena, &policy).unwrap();
-        let _ = child_ctx
-            .register_slice(child_root, ByteRange { start: 0, end: 4 })
-            .unwrap();
-        let trace = child_ctx.take_trace();
         let mut decoded = Ok(Decoded {
             ir: CadIr::empty(),
             body: {
