@@ -1104,4 +1104,28 @@ mod tests {
         );
         assert!(FidelityDiff::between(&left, &left).is_empty());
     }
+
+    #[test]
+    fn listing_verbose_flag_does_not_leak_across_calls() {
+        use cadmpeg_ir::report::decode::DecodeReport;
+        use cadmpeg_ir::report::loss::LossNote;
+        use cadmpeg_ir::report::Severity;
+
+        let report = DecodeReport::of_cadir_read(
+            vec![LossNote::new(
+                cadmpeg_ir::source_fidelity::sidecar_stale_kind(),
+                "synthetic loss message",
+            )
+            .with_severity(Severity::Warning)],
+            cadmpeg_core::decode::DecodeDepth::Design,
+        );
+        super::listing::set_verbose(true);
+        let mut out = Vec::new();
+        super::print_decode_report(&mut out, &report, super::FullReport::default()).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("--verbose lists them"),
+            "expected summary line unaffected by prior global set_verbose(true), got:\n{text}"
+        );
+    }
 }

@@ -359,3 +359,63 @@ fn f3d_inspect_states_each_dialect_once_and_names_the_dump_command() {
     assert!(text.contains("run `cadmpeg dump` to resolve"), "{text}");
     assert!(!text.contains("run `decode`"), "{text}");
 }
+
+#[test]
+fn inspect_checks_report_path_before_reading_input() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing.bin");
+    let report = dir.path().join("report.json");
+    std::fs::write(&report, b"keep").unwrap();
+
+    let output = cadmpeg()
+        .args([
+            "inspect",
+            missing.to_str().unwrap(),
+            "--report",
+            report.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("pass --force to overwrite"),
+        "expected report path refusal before opening input, got: {stderr}"
+    );
+    assert_eq!(std::fs::read(&report).unwrap(), b"keep");
+}
+
+#[test]
+fn inspect_writes_failed_report_for_operational_errors() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing.bin");
+    let report = dir.path().join("out.json");
+
+    let output = cadmpeg()
+        .args([
+            "inspect",
+            missing.to_str().unwrap(),
+            "--report",
+            report.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        report.exists(),
+        "expected failed report file at {}",
+        report.display()
+    );
+    let bytes = std::fs::read(&report).unwrap();
+    let value: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    assert_eq!(value["command"], "inspect");
+    assert_eq!(value["status"], "failed");
+    assert!(
+        value["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("missing.bin")),
+        "{value}"
+    );
+    assert_eq!(output.stdout, bytes);
+}

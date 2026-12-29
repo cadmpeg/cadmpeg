@@ -2084,4 +2084,37 @@ mod tests {
     fn container_id(side: &str, key: &str) -> ContainerId {
         id(side, "container", key)
     }
+
+    #[test]
+    fn unprintable_expression_differs_from_absent_expression() {
+        use cadmpeg_ir::design::expr::{Function, Node};
+
+        let mut left = model("left")
+            .length("w", "w", 10.0, millimeters(), literal("10[mm]"))
+            .build();
+        left.design.parameters[0].definition =
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Call {
+                function: Function::Sin,
+                args: Vec::new(),
+            })));
+        left.finalize();
+
+        let mut right = model("right")
+            .length("w", "w", 10.0, millimeters(), literal("10[mm]"))
+            .build();
+        right.design.parameters[0].definition = ParameterDefinition::Unset;
+        right.finalize();
+
+        let report = compared(&left, &right);
+        assert_eq!(report.parameters.matched.len(), 1);
+        let width = &report.parameters.matched[0];
+        assert!(
+            width.expression_differs,
+            "unprintable expression must not collapse to empty string equal to absent expression: {width:?}"
+        );
+        assert!(
+            !width.a_expr.is_empty(),
+            "expected non-empty error marker for unprintable expression, got empty string"
+        );
+    }
 }
