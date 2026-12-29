@@ -1,35 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Protein appearance catalog projection without inferred topology bindings.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::AppearanceId;
+use cadmpeg_ir::ids::{AppearanceId, PhysicalMaterialId};
+use cadmpeg_ir::physics::PhysicalMaterial;
 use cadmpeg_protein::appearance::{appearance_catalog, AppearanceCatalog};
+use cadmpeg_protein::catalog::DefinitionCatalog;
+use cadmpeg_protein::guid_identity_key;
+use cadmpeg_protein::physics::{
+    insert_physical_material_def, physical_materials, DecodedPhysicalMaterial,
+};
 
 use crate::protein::ProteinInstanceRecords;
 
 pub(crate) fn project_catalog(
     ctx: &DecodeContext<'_>,
     instances: &[ProteinInstanceRecords],
+    definitions: &DefinitionCatalog,
     admitted_entities: &mut u64,
-) -> Result<AppearanceCatalog, CodecError> {
+) -> Result<(AppearanceCatalog, Vec<PhysicalMaterial>, Vec<String>), CodecError> {
     let records = instances
         .iter()
         .enumerate()
         .flat_map(|(ordinal, instance)| {
             instance.records.iter().map(move |record| (ordinal, record))
         });
-    appearance_catalog(records, |instance, record| {
-        let next_entity = admitted_entities
-            .checked_add(1)
-            .ok_or_else(|| CodecError::Malformed("Inventor entity count overflows".into()))?;
-        ctx.admit_entities(
-            next_entity,
-            admitted_entities,
-            "Inventor neutral appearance",
-        )?;
+    let mut catalog = appearance_catalog(records, |instance, record| {
+        admit_entity(ctx, admitted_entities, "Inventor neutral appearance")?;
         Ok(appearance_id(instance, record.ordinal))
-    })
+    })?;
+    definitions.apply_to_appearances(&mut catalog.appearances);
+    let mut phys_defs = BTreeMap::<String, DecodedPhysicalMaterial>::new();
+    let mut conflicts = Vec::new();
+    for instance in instances {
+        for material in physical_materials(&instance.records, definitions) {
+            let guid = material.guid.clone();
+            if insert_physical_material_def(&mut phys_defs, material).is_err() {
+                conflicts.push(guid);
+            }
+        }
+    }
+    let mut physical = Vec::with_capacity(phys_defs.len());
+    for (guid, def) in phys_defs {
+        admit_entity(ctx, admitted_entities, "Inventor neutral physical material")?;
+        let id = physical_material_id(&guid);
+        physical.push(PhysicalMaterial {
+            name: def.name,
+            density: def.density,
+            ..PhysicalMaterial::new(id)
+        });
+    }
+    Ok((catalog, physical, conflicts))
+}
+
+fn admit_entity(
+    ctx: &DecodeContext<'_>,
+    admitted_entities: &mut u64,
+    operation: &'static str,
+) -> Result<(), CodecError> {
+    let next_entity = admitted_entities
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed("Inventor entity count overflows".into()))?;
+    ctx.admit_entities(next_entity, admitted_entities, operation)
+}
+
+fn physical_material_id(guid: &str) -> PhysicalMaterialId {
+    let namespace = cadmpeg_ir::identity_namespace!("inventor", "protein", "physical-material");
+    PhysicalMaterialId::compose(&namespace, guid_identity_key(guid))
 }
 
 fn appearance_id(instance_ordinal: usize, record_ordinal: u64) -> AppearanceId {
@@ -56,7 +96,13 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())?;
         let mut admitted_entities = 0;
-        project_catalog(&ctx, instances, &mut admitted_entities)
+        project_catalog(
+            &ctx,
+            instances,
+            &super::DefinitionCatalog::default(),
+            &mut admitted_entities,
+        )
+        .map(|(catalog, _, _)| catalog)
     }
 
     fn one_float_appearance() -> [ProteinInstanceRecords; 1] {
@@ -134,7 +180,7 @@ mod tests {
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("fixture fits input limit");
         assert!(matches!(
-            project_catalog(&ctx, &instances, &mut 0),
+            project_catalog(&ctx, &instances, &super::DefinitionCatalog::default(), &mut 0),
             Err(cadmpeg_core::CodecError::ResourceLimit(limit))
                 if limit.dimension == ResourceDimension::Entities
                     && limit.operation == "Inventor neutral appearance"

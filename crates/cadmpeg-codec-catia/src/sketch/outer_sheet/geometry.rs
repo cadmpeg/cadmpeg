@@ -3,9 +3,9 @@
 
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
-use crate::checked::{ExactDeviation, ExactHypotUnitVector3, UnitFrame3, UnitVector2};
+use crate::checked::{is_unit_pair, ExactDeviation, ExactHypotUnitVector3, UnitFrame3};
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::wire::tokens::{ordinal_entry, tag_entry};
 
@@ -36,7 +36,7 @@ pub(super) fn line(
     data_bloc_index: u32,
 ) -> Option<(Point2, Point2, [f64; 2])> {
     let values = selected_values::<7>(entity, data_bloc_index, 0x07e4, 8)?;
-    UnitVector2::<ExactDeviation>::from_hypot([values[2], values[3]])?;
+    is_unit_pair::<ExactDeviation>([values[2], values[3]]).then_some(())?;
     let interval = IncreasingParameterInterval::new([values[4], values[5]])?;
     (values[6] == 1.0).then_some((
         Point2::new(values[0], values[1]),

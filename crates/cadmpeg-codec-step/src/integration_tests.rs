@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integration contracts over synthesized STEP Part 21 exchanges.
 
+mod anchors;
 mod ap242_editions;
 mod assembly_bodies;
 mod body_names;
 mod closed_faces;
 mod context_uncertainties;
+mod control_counts;
 mod csg_solids;
 mod declared_measures;
 mod general_tolerance;
@@ -164,6 +166,7 @@ fn writer_pipeline_round_trips_the_full_cube_across_schemas_and_refuses_lossy_st
 }
 
 mod dimension_limits;
+mod dimension_presentation_check;
 mod tolerance_order;
 
 mod near_coincident_edges;

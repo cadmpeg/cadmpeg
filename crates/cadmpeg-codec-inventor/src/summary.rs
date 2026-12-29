@@ -12,8 +12,8 @@ use cadmpeg_ir::ContainerSummary;
 
 use crate::container::{deviation_losses, InventorContainer};
 use crate::rse::{
-    band_storage, database_band, segment_stream_child, SegmentBulkState, SegmentMetaState,
-    StorageBand,
+    band_storage, database_band, segment_stream_child, DocumentKind, SegmentBulkState,
+    SegmentMetaState, StorageBand,
 };
 
 pub(crate) fn summary(
@@ -65,38 +65,47 @@ pub(crate) fn summary(
             }
         }
     }
-    let recovery = crate::dialect::DialectRecovery::of(container);
-    let matched = recovery.classify();
+    let classified = crate::dialect::classify_container(container)?;
     let skipped = container.streams.damaged().collect::<Vec<_>>();
     let mut losses = deviation_losses(&container.snapshot, &skipped);
     let mut parts = container.give_ups(ctx, true)?;
     parts.extend(container.protein.read_instances(ctx)?.give_ups(ctx)?);
     parts.extend(crate::drawing::inventory(ctx, container, None)?.section_give_ups(ctx, true)?);
     losses.extend(parts.iter().map(GivenUpPart::loss));
-    if let Some(loss) = crate::dialect::dialect_loss(&matched, &recovery) {
-        losses.push(loss);
-    }
-    let dialects = crate::dialect::layers(&matched, &container.rse.active_carrier)?;
-    if let Some(kernel) = dialects
-        .iter()
-        .find(|matched| matched.format() == cadmpeg_asm::dialect::registry_ids::FORMAT)
-    {
-        if let Some(loss) = crate::dialect::kernel_dialect_loss(kernel) {
-            losses.push(loss);
-        }
-    }
+    losses.extend(classified.losses);
+    let dialects = classified.layers;
     let note = format!(
         "CFB v{} with {} RSe segment pair(s) and {} versioned database(s)",
         container.snapshot.major_version(),
         container.rse.segments.len(),
         container.rse.databases.len(),
     );
-    Ok(ContainerSummary::classified(
+    let mut notes = vec![note];
+    match container.document_kind() {
+        DocumentKind::Drawing => {
+            notes.push(
+                "Autodesk Inventor drawing document (.idw): container, RSe segments, OLE \
+                 properties, and model references are inspectable; 2D sheets, views, and \
+                 annotations remain unmodeled"
+                    .to_owned(),
+            );
+        }
+        DocumentKind::Presentation => {
+            notes.push(
+                "Autodesk Inventor presentation document (.ipn): container, RSe segments, OLE \
+                 properties, and model references are inspectable; exploded-view tweaks, \
+                 trails, and storyboards remain unmodeled"
+                    .to_owned(),
+            );
+        }
+        _ => {}
+    }
+    Ok(ContainerSummary::new(
         dialects,
         cadmpeg_ir::ContainerKind::Cfb,
         entries,
         losses,
-        vec![note],
+        notes,
     ))
 }
 

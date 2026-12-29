@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NamedCount;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -15,7 +16,6 @@ use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
@@ -218,6 +218,28 @@ pub(super) fn project<'a>(
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
+        face_by_id: scope
+            .geometry
+            .faces
+            .iter()
+            .map(|row| (&row.id, row))
+            .collect(),
+        surface_by_id: scope
+            .geometry
+            .surfaces
+            .iter()
+            .map(|row| (&row.id, row))
+            .collect(),
+        identities_by_producer: {
+            let mut by_producer =
+                HashMap::<u32, Vec<&crate::brep::attrib::NativeIdentity<_>>>::new();
+            for identity in names.identities() {
+                if let Some(&producer) = identity.values.get(1) {
+                    by_producer.entry(producer).or_default().push(identity);
+                }
+            }
+            by_producer
+        },
     };
     let untyped = timeline.features.clone();
     let mut operations = ops::project(&mut timeline.features, &context);
@@ -228,6 +250,28 @@ pub(super) fn project<'a>(
         .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
     operations.bound.extend(walls);
     let corner_breaks = ops::break_corners(&timeline.features, &context, &mut operations);
+    let mut rows = ops::outside::rows(
+        &timeline.features,
+        &context,
+        (&sketches.rows, &stated.row_relations),
+        &sketches.constraints,
+        &mut operations,
+    );
+    ops::relation_groups::state(
+        &timeline.features,
+        &context,
+        &stated.row_relations,
+        &mut operations,
+        &mut rows,
+    );
+    let sized = ops::dimensions::state(
+        &timeline.features,
+        &context,
+        (&sketches.dimensions, &stated.row_relations),
+        &sketches.constraints,
+        &mut operations,
+        &mut rows,
+    );
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
@@ -323,6 +367,11 @@ pub(super) fn project<'a>(
     for (parameter, kind) in configured_kinds {
         bound.entry(parameter).or_insert(Some(kind));
     }
+    let unsized_offsets = std::mem::take(&mut rows.unsized_offsets);
+    sketches.state_rows(rows);
+    sketches.constraints.extend(sized.added);
+    sketches.unstated_dimensions = sized.unstated;
+    sketches.unstated_dimensions.extend(unsized_offsets);
     let loss = loss(&sketches.unprojected);
     let state_construction = sketches.outside_profile.clone();
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
@@ -395,6 +444,7 @@ pub(super) fn project<'a>(
                 )),
             );
     }
+    sketches.measure();
     let measured = std::mem::take(&mut sketches.measured);
     let references = std::mem::take(&mut sketches.references);
     Ok(Typed {
@@ -525,6 +575,16 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
+    let unstated_dimensions = sketches
+        .unstated_dimensions
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
+    let unnamed_references = sketches
+        .unnamed_references
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
     let unplaced = sketches
         .unplaced
         .iter()
@@ -596,6 +656,8 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         native_relations,
         single_point,
         not_applied,
+        unnamed_references,
+        unstated_dimensions,
         ambiguous: sketches.ambiguous.clone(),
         rest: notes,
     }
@@ -610,6 +672,8 @@ pub(super) struct SketchNotes {
     native_relations: Vec<String>,
     single_point: Vec<String>,
     not_applied: Vec<String>,
+    unnamed_references: Vec<String>,
+    unstated_dimensions: Vec<String>,
     ambiguous: Vec<AmbiguousText>,
     rest: Vec<LossNote>,
 }
@@ -637,6 +701,7 @@ impl SketchNotes {
         let native_relations = present(self.native_relations);
         let single_point = present(self.single_point);
         let not_applied = present(self.not_applied);
+        let unnamed_references = present(self.unnamed_references);
         let ambiguous = self
             .ambiguous
             .into_iter()
@@ -689,11 +754,29 @@ impl SketchNotes {
         }
         if !not_applied.is_empty() {
             notes.push(SldprtLossCode::DesignSketchRelationNotApplied.note(format!(
-                "{} rows of sketch relation tables have row flag 1, which the decoder takes for \
-                 a relation that the sketch does not apply; the design holds no relation for \
-                 them: {}",
+                "{} rows of sketch relation tables have row flag 1, or are dimensions whose \
+                 parameter word has bit 0 set, which the decoder takes for a relation that the \
+                 sketch does not apply; the design holds no relation for them: {}",
                 not_applied.len(),
                 NamedCount::of(not_applied),
+            )));
+        }
+        if !self.unstated_dimensions.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchDimensionUnstated.note(format!(
+                "{} dimensions of sketch objects have no relation in the design, or an offset that \
+                 states its distance without them: the geometry does not have the stored value, \
+                 the design does not name an operand or the parameter, or the class has no known \
+                 relation: {}",
+                self.unstated_dimensions.len(),
+                NamedCount::of(self.unstated_dimensions),
+            )));
+        }
+        if !unnamed_references.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchReferenceUnnamed.note(format!(
+                "{} rows of sketch relation tables relate an entity to one outside the sketch \
+                 that the design does not name, and state it by its native record: {}",
+                unnamed_references.len(),
+                NamedCount::of(unnamed_references),
             )));
         }
         if !ambiguous.is_empty() {
@@ -709,6 +792,18 @@ impl SketchNotes {
         notes.extend(self.rest);
         notes
     }
+}
+
+/// One note naming the Origin features of inserted parts, which the first Origin places.
+pub(super) fn further_origins(origins: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
+    counted_note(
+        SldprtLossCode::DesignDatumSupportAssumed,
+        origins,
+        format_args!(
+            "Origin features of inserted parts are assumed to lie on the origin of the part"
+        ),
+        |(feature, name)| named(feature, name.as_deref()),
+    )
 }
 
 pub(super) fn counted_note<T>(
@@ -947,7 +1042,7 @@ mod tests {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::options::Boolean;
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_test_support::design::{
         cube, feature_id, frame, line, polygon, push_extrusion, push_sketch, sketch_id,
     };

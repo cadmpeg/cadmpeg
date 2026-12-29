@@ -11,7 +11,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::extrude_target::share_plane;
 use super::face_operand_history::{earlier_feature_face, FaceNames, OwnNameFace};
-use super::face_recipe::own_name::faces_with_full_name;
+use super::face_recipe::own_name::{deleted_face_with_every_name, faces_with_full_name};
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::fallback_face::{LaneFit, OperandLanes};
 use super::topology_cache::TopologyQueryCache;
@@ -21,6 +21,7 @@ use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::{OperandPlaces, ScopeGroups};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::chain::interval::StateInterval;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -47,12 +48,14 @@ pub(crate) fn bind(
     input: &mut Inputs<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let groups = ScopeGroups::of(input.groups);
+    let places = OperandPlaces::of(input.operands);
     for extrusion in extrusions {
         let ProfileRef::Planar(PlanarProfileRef::Native(native)) = &extrusion.profile else {
             continue;
         };
         let scope = extrusion.scope;
-        let Some(roots) = extrude_profile_group_roots(ctx, scope, input.groups)? else {
+        let Some(roots) = extrude_profile_group_roots(ctx, scope, &groups)? else {
             continue;
         };
         let [root] = roots.as_slice() else {
@@ -61,8 +64,12 @@ pub(crate) fn bind(
         if root.id != *native {
             continue;
         }
-        let Some(members) =
-            extrude_profile_group_operand_indices(ctx, root, input.groups, input.operands)?
+        let Some(members) = extrude_profile_group_operand_indices(
+            ctx,
+            root,
+            &groups,
+            &places.list(input.operands),
+        )?
         else {
             continue;
         };
@@ -149,13 +156,26 @@ fn name_faces(
         for face in &operand.resolved_face_slots {
             insert_unique(&mut held, *face, ());
         }
-        if !operand.resolved_face_slots.is_empty()
-            || operand.resolved_active_face.is_some()
-            || !FaceRecipeIndex::reads(operand)
-        {
+        if !operand.resolved_face_slots.is_empty() || operand.resolved_active_face.is_some() {
             continue;
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        if !FaceRecipeIndex::reads(operand) {
+            match deleted_face_with_every_name(operand, topology, deleted, &work) {
+                Ok(face) => {
+                    let on_plane =
+                        |face: &i64| super::topology_rows::plane_of_face(topology, *face).is_some();
+                    if let Some(face) = face.filter(on_plane) {
+                        insert_unique(&mut held, face, ());
+                        named.push((*member, face, FaceNames::FirstOperand));
+                    }
+                }
+                Err(BudgetExhausted) => {
+                    losses.push(super::deleted_named_face::work_exceeded(operand));
+                }
+            }
+            continue;
+        }
         let index = recipes.get_or_insert_with(|| FaceRecipeIndex::new(topology));
         let own = index.resolve_deleted_own_name(operand, topology, deleted, &work);
         let (face, sole, names) = match own {

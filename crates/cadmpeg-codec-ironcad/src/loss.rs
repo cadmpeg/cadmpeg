@@ -37,6 +37,7 @@ pub(crate) enum IronCadLossCode {
     HelixAxisAssumed,
     IntersectionWayAssumed,
     GeometrySupportChartUnresolved,
+    GeometrySharedPcurveUnitConflict,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
     PlacementUnbound,
@@ -49,6 +50,12 @@ pub(crate) enum IronCadLossCode {
     UnitsUnrecognized,
     UnitsScaleConflict,
     SceneStreamsPending,
+    DrawingSheetsNotTransferred,
+    DrawingViewsNotTransferred,
+    DrawingDimensionsNotTransferred,
+    DrawingAnnotationsNotTransferred,
+    DrawingReferencedScenesExternal,
+    DrawingStreamsPending,
 }
 }
 
@@ -154,6 +161,10 @@ impl IronCadLossCode {
                 "geometry.support-chart-unresolved",
                 LossTaxonomy::GeometryNotTransferred,
             ),
+            Self::GeometrySharedPcurveUnitConflict => (
+                "geometry.shared-pcurve-unit-conflict",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::PlacementBoundByOrder => {
                 ("placement.bound-by-order", LossTaxonomy::DecodeDiagnostic)
             }
@@ -188,6 +199,30 @@ impl IronCadLossCode {
             }
             Self::SceneStreamsPending => (
                 "scene.decode-pending",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingSheetsNotTransferred => (
+                "drawing.sheets-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingViewsNotTransferred => (
+                "drawing.views-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingDimensionsNotTransferred => (
+                "drawing.dimensions-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingAnnotationsNotTransferred => (
+                "drawing.annotations-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingReferencedScenesExternal => (
+                "drawing.referenced-scenes-external",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::DrawingStreamsPending => (
+                "drawing.decode-pending",
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
         };

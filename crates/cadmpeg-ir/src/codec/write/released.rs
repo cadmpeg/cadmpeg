@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The removal of the records that a target does not hold.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use crate::give_up::{Arena, Seed};
+use crate::arenas::{Arena, Seed};
 use crate::CadIr;
 
 /// The records that a release changed.
@@ -16,6 +16,43 @@ pub struct ReleasedRecords {
     pub dropped: BTreeSet<String>,
     /// The ids of the records that lost a member.
     pub marked: BTreeSet<String>,
+    /// The ids that each changed record named and that went.
+    needs: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl ReleasedRecords {
+    /// The part of the release that each group of `gone` caused, one for each
+    /// group. A record that needs ids of two groups belongs to the first.
+    #[must_use]
+    pub fn shares(&self, gone: &[BTreeSet<String>]) -> Vec<Self> {
+        let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (record, needed) in &self.needs {
+            for id in needed {
+                dependents.entry(id).or_default().push(record);
+            }
+        }
+        let mut seen: BTreeSet<&str> = gone.iter().flatten().map(String::as_str).collect();
+        gone.iter()
+            .map(|group| {
+                let mut share = Self::default();
+                let mut open: Vec<&str> = group.iter().map(String::as_str).collect();
+                while let Some(id) = open.pop() {
+                    for record in dependents.get(id).into_iter().flatten() {
+                        if !seen.insert(record) {
+                            continue;
+                        }
+                        if self.dropped.contains(*record) {
+                            share.dropped.insert((*record).to_owned());
+                            open.push(record);
+                        } else if self.marked.contains(*record) {
+                            share.marked.insert((*record).to_owned());
+                        }
+                    }
+                }
+                share
+            })
+            .collect()
+    }
 }
 
 /// Removes from `ir` each record whose id `gone` holds, and releases each id
@@ -56,6 +93,7 @@ pub fn release_records(
     Ok(ReleasedRecords {
         dropped: released.dropped,
         marked: released.marked,
+        needs: released.needs,
     })
 }
 
@@ -93,4 +131,34 @@ pub fn state_record_ids(ir: &CadIr) -> BTreeSet<String> {
         })
         .map(str::to_owned)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn each_released_record_belongs_to_the_first_cause_that_reaches_it() {
+        let released = ReleasedRecords {
+            dropped: ids(&["a1", "a2", "both"]),
+            marked: ids(&["mark"]),
+            needs: BTreeMap::from([
+                ("a1".to_owned(), ids(&["a"])),
+                ("a2".to_owned(), ids(&["a1"])),
+                ("both".to_owned(), ids(&["a2", "b"])),
+                ("mark".to_owned(), ids(&["b"])),
+            ]),
+        };
+        let shares = released.shares(&[ids(&["a"]), ids(&["b"]), ids(&["c"])]);
+        assert_eq!(shares.len(), 3);
+        assert_eq!(shares[0].dropped, ids(&["a1", "a2", "both"]));
+        assert_eq!(shares[0].marked, ids(&[]));
+        assert_eq!(shares[1].dropped, ids(&[]));
+        assert_eq!(shares[1].marked, ids(&["mark"]));
+        assert_eq!(shares[2], ReleasedRecords::default());
+    }
 }

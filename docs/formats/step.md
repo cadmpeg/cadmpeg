@@ -442,17 +442,65 @@ explicit file qualifier that fails to resolve never falls back to searching
 other loaded members, and an ambiguous match in one member is never discarded
 when searching unqualified targets across members. Unrecognized tolerance or
 size subtypes report `step/decode.opaque-record-preserved`, malformed or
-negative magnitudes report `step/pmi.tolerance-magnitude-unread`, unresolved
-datum systems (including invalid explicit precedence ranks rather than falling
+negative magnitudes (as well as incomplete diameter deviation pairs or range
+limits where one bound is supplied and its partner is absent, without
+inventing zero or symmetry) report `step/pmi.tolerance-magnitude-unread`,
+duplicate XML `uid` definitions within the same document scope refuse to
+select any candidate and report `step/container.reference-unresolved` naming
+the conflicting `uid` and affected references while leaving targets unresolved,
+unresolved datum systems (including invalid explicit precedence ranks rather than falling
 back to document order) report `step/pmi.datum-system-unresolved`, and
 unresolved or non-length explicit unit references (without falling back to an
 enclosing unit or document default) report `step/pmi.length-unit-unresolved`.
+For `AxisPlacement` placement pairs, a genuinely omitted `<RefDirection>`
+keeps the deterministic orthogonal basis, while a present but damaged
+`<Position>`, `<Axis>`, or `<RefDirection>` (empty, malformed, non-finite,
+zero/degenerate, or parallel to `<Axis>`) is never collapsed to absence or
+replaced with a silent fallback orientation; it leaves the occurrence placement
+unresolved and reports `step/product.nauo-placement-unresolved` naming the
+occurrence, placement `uid`, and field without altering sibling occurrences.
 The codec does not discover a same-stem XML
 file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
 `Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
 composes separate documents outside a package must provide the explicit
 resource binding, the declared XML schema edition, an identity map for the
 domain fields it chooses to connect, and a conflict policy.
+
+CADIR decision (writer): `StepCodec` also exposes two separate AP242 XML
+write targets — `step:ap242-bo-model-xml` (ISO/TS 10303-3001 BO-Model XML)
+and `step:ap242-domain-model-xml` (ISO/TS 10303-4442 Domain Model XML) —
+configured through `StepWriteOptions::xml` (`StepXmlWriteOptions`). By default
+each target writes a deterministic ZIP package containing `stpa.ini` (declaring
+the root XML member under `[root files] Names`), the root `<Uos>` XML document
+(`Header` elements in schema sequence order followed by
+`DataContainer xsi:type="n0:AP242DataContainer"`), and one linked Part 21 `.stp`
+member per shared leaf part definition that carries geometry bodies. Setting
+`standalone_xml` returns only the root XML bytes and reports
+`step/container.reference-unresolved` for each unbundled external Part 21
+member.
+
+The XML schema version (`Ap242XmlSchemaVersion`, defaulting to
+`10303-3001-ed-2` for BO-Model and `10303-4442-ed-5` for Domain Model, or
+preserving a matching source `xml_schema_version`), the application protocol
+edition (`application_protocol_edition`), and the linked Part 21 member schema
+edition (`part21_schema`, preserving each part's writable source Part 21 dialect
+or defaulting to `step:ap242-e3`) are kept strictly independent; requesting an
+XML schema version from the opposite model family is rejected. In BO-Model XML,
+`DigitalFile` links use `Locations/ExternalItem` and Domain Model semantic PMI
+is omitted with an explicit `step/pmi.annotation-not-written` loss per
+annotation. In Domain Model XML, `DigitalFile` links use
+`FileLocations/FileLocationIdentification`, and the selected semantic PMI
+subset (`DiameterSize`, `PositionTolerance`, `Datum` / `DatumFeature`, and
+`DatumSystem` with ordered precedence ranks) is anchored to the exact emitted
+Part 21 `#id` entity label via an explicit file-qualified
+`ExternalElementReference` (`<ExternalFile uidRef="..."/>` plus
+`<EntityLabel>`). Unsupported PMI definitions, missing targets, or reduced
+fields/modifiers report `step/pmi.annotation-not-written`,
+`step/pmi.annotation-reduced`, or `step/container.reference-unresolved`.
+Because every cross-file reference carries an explicit file qualifier, removing
+a linked Part 21 member keeps the assembly placements and reports an unresolved
+link without ever falling back to a different member sharing the same local
+face identifier.
 
 CADIR decision: a source holds one Part 21 exchange in one of three forms. The
 first form that the source has applies:
@@ -1018,6 +1066,18 @@ an anchor value is circular when the anchor that it names leads back to the
 anchor that holds it; each such reference is `$`, and the other parts of the
 values stay. Resource references in tag values use the same recursive resolution
 rules as anchor values.
+
+CADIR decision: an ANCHOR name on a DATA entity is an external persistent
+identifier. CADIR has no member for a set of these identifiers with their
+scheme. The reader reports `step/metadata.anchor-name-not-transferred` once
+per target entity kind, with the number of names and the first five names in
+ANCHOR order. Separate names on the same entity count separately. A complex
+entity has one kind formed from its partial entity names. The rule applies to
+typed and opaque targets; each anchor name counts once. Resource forwarding
+and literal-valued anchors keep their reference and value treatment. A STEP
+to STEP conversion carries this loss in its decode report. `UUID_ATTRIBUTE`,
+`V4_UUID_ATTRIBUTE`, `V5_UUID_ATTRIBUTE`, and `ID_ATTRIBUTE` keep their named
+opaque record treatment.
 
 CADIR decision: after ANCHOR values and local REFERENCE occurrences resolve,
 the reader salvages a single-partial record only when its entity name is in the
@@ -2375,6 +2435,15 @@ bound has a pcurve, and none of the circles has the sphere's axis. A bound then
 goes round the sphere, and its direction states which side of the circle the
 face covers.
 
+CADIR decision: a circle revolved about its diameter is written as a
+`SPHERICAL_SURFACE`. Its axis is the axis of the first bound that is one full
+circle. Where no bound is one, the axis passes through an opening of the face:
+one bound at least goes round it once, and no bound meets it. A bound at one
+vertex states no opening. A face for which neither gives an axis keeps the
+revolution, with a loss. A pcurve of such a face uses the revolution's chart:
+the writer omits it with `pcurve.on-revolved-sphere`, and the face boundary
+stays exact through the 3D edge curves.
+
 An `ADVANCED_FACE` in an advanced BREP retains the nonempty `FACE.bounds`
 cardinality. A whole spherical face can have a `VERTEX_LOOP` at a pole. A
 whole ring-torus face can have one seam loop: two closed edges meet at one
@@ -3301,8 +3370,9 @@ representation may list a supported triangulated item directly or through a
 tessellated geometric set. A product-linked shape representation supplies a
 declaration. CADIR seeds the product-linked representation set from
 `SHAPE_DEFINITION_REPRESENTATION` whose definition is a
-`PRODUCT_DEFINITION_SHAPE`, then follows the undirected endpoint graph of
-`SHAPE_REPRESENTATION_RELATIONSHIP` records. A plain
+`PRODUCT_DEFINITION_SHAPE`, then follows the undirected endpoint graph of untransformed
+`SHAPE_REPRESENTATION_RELATIONSHIP` records (`REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`
+links are excluded, consistent with product ownership resolution). A plain
 `REPRESENTATION_RELATIONSHIP` does not extend this set. This remains true when
 its endpoints are shape representations, because the generic relationship
 does not assign product ownership. A complex typed instance uses the endpoint
@@ -3366,9 +3436,11 @@ set in that state belongs to no presentation.
 CADIR placement admission requires the location reference to resolve to an
 `AXIS2_PLACEMENT_3D` whose location is a valid three-dimensional point. A
 missing slot, wrong entity type, or invalid placement location is unresolved.
-In that case, the leaf remains in its inherited or source coordinate frame, the
-repositioned wrapper remains native data, and
-`tessellation.placement-unresolved` is recorded. The decoder never substitutes
+In that case, the leaf remains in its inherited or source coordinate frame
+(an unresolved inner repositioning does not apply an outer placement alone; a
+valid inner placement remains valid for its own occurrence), the repositioned
+wrapper remains native data, and `tessellation.placement-unresolved` is
+recorded. The decoder never substitutes
 an identity placement or selects a placement by source order. A Part 21
 reference to an absent local instance is a structural reference error and does
 not reach this decoder decision.
@@ -3485,10 +3557,39 @@ owns the body. On one of them the display colour stands before a binding, and
 the first binding stands before the later ones. The `COLOUR_RGB` name is that of
 the appearance with this colour. A binding with another base colour or another
 name is not written, and `appearance.binding-target-conflict` names it with its
-target. A binding with a `path` or a `state` holds in one placed instance or one
-state only. The writer styles no single instance, so it does not write such a
-binding, and `appearance.binding-instance-omitted` names it. A styled item is
-hidden where any binding on its face or on the body hides it.
+target.
+
+On every target schema that defines presentation overrides (AP203 edition 2,
+AP214, and AP242 editions 1, 2, and 3), the writer emits a binding with an
+occurrence `path` and no `state` or step `configuration` as a
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` whose `style_context` is the
+root-to-leaf list of `REPRESENTATION_RELATIONSHIP` entities from the
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` records along the path, overriding the
+target's base `STYLED_ITEM` (or a `NULL_STYLE` base `STYLED_ITEM` when the
+target has no unscoped style). When a body has an occurrence-scoped override,
+the writer places the body's base `STYLED_ITEM` on the body item itself rather
+than copying it onto uncoloured faces, so face colours keep precedence on every
+occurrence and the override applies to the body in that occurrence alone. A
+conflicting second override on the same target and path reports
+`appearance.binding-target-conflict`. On AP203 edition 1, or when a binding
+has a `state` or step `configuration`, a dangling or discontinuous path, or a
+path whose final prototype does not own the targeted entity, the writer fails
+closed rather than styling the shared definition, and
+`appearance.binding-instance-omitted` names it. Configuration-specific styles
+remain separate from occurrence-specific overrides. A styled item is hidden
+where any binding on its face or on the body hides it.
+
+For presentation layers, when a layer item names an occurrence `path` and no
+`state` or step `configuration` on a schema that supports
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`, and the paths for that item do not
+cover every emitted direct occurrence of its owning definition, the writer
+emits a `NULL_STYLE` `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` scoped to
+that path and assigns it to `PRESENTATION_LAYER_ASSIGNMENT` so both layer
+membership and `INVISIBILITY` remain restricted to that occurrence without
+creating a colour binding. Where all direct occurrences of a definition share
+the item, where the target schema is AP203 edition 1, or where a path cannot
+be resolved strictly, the writer assigns the definition's item and reports
+`layer.item-instance-widened` naming the affected item and path.
 
 Visibility remains binding-level and does not change visibility on a shared
 geometry carrier. The writer emits binding-specific `INVISIBILITY` records for
@@ -3717,6 +3818,23 @@ the tolerance. Those of the bounds of a `TOLERANCE_VALUE` are
 dimension, where the bounds agree. Orientations or formats that disagree transfer none
 and report `pmi.orientation-ambiguous` or `pmi.value-format-disagreed`.
 
+On AP242 Edition 2 and Edition 3 targets, a product definition's general
+tolerance rule is written as a `PROPERTY_DEFINITION` named `general tolerance`
+attached to that definition's `PRODUCT_DEFINITION_SHAPE`, associated with a
+matching `GENERAL_PROPERTY` and represented by `COMPOUND_REPRESENTATION_ITEM`
+entries (`linear uniform`, `linear iso 2768`, `linear by decimals`,
+`angular uniform`, and `angular by decimals`). A dimension that inherits the
+rule carries a `DESCRIPTIVE_REPRESENTATION_ITEM('dimensional note','general tolerance')`
+in its `SHAPE_DIMENSION_REPRESENTATION` (and, for `by_decimals` rules, a
+`PROPERTY_DEFINITION` named `general tolerance decimals` holding its lookup
+key), keeping inherited, explicit local-override, and unspecified dimensions
+distinct. On AP242 Edition 1 targets, resolvable general-tolerance dimensions
+are flattened to `PLUS_MINUS_TOLERANCE` with `TOLERANCE_VALUE` and the loss of
+inheritance is reported as `export:general_tolerance.dropped` naming the
+dimension and product definition. Missing tables, unsupported nominal ranges,
+and ambiguous or conflicting definitions fail closed without inventing a
+default.
+
 `GEOMETRIC_TOLERANCE.toleranced_shape_aspect` identifies the tolerance's
 target. An `ALL_AROUND_SHAPE_ASPECT` target specifies all-around scope and
 inherits the four explicit `SHAPE_ASPECT` attributes. This scope is separate
@@ -3799,6 +3917,15 @@ The measure item names distinguish the quantities:
 Names are case-insensitive. Area and volume values use their explicit measure
 units; point coordinates use the representation context's length unit. Derived
 unit factors have total length exponents two for area and three for volume.
+For `VOLUME_MEASURE` and `AREA_MEASURE`, `DeclaredMeasure.precision` is half a
+unit in the last stored decimal digit of the real literal token (scaled by the
+measure unit). For `CARTESIAN_POINT` centroids, `DeclaredMeasure.precision` is
+a single per-axis bound, so the reader states it only when all coordinate
+literals share the same decimal precision (scaled by the length unit) and leaves
+it `None` when they differ, because taking the coarsest literal would loosen
+higher-precision axes while taking the finest would overstate coarser ones.
+Precision literals are read from Part 21 lexer tokens so quoted labels,
+whitespace before `(`, and comments cannot interfere.
 Simple instances list inherited attributes in schema order. Complex
 instances place each attribute in its declaring partial. `REPRESENTATION`
 carries items and context; `REPRESENTATION_ITEM` carries the item name;
@@ -3815,6 +3942,47 @@ empty, and each quantity occurs at most once for a model element. A repeated
 reference to one item is one set member. Item order does not select a value.
 A validation point belongs to the property; it is also model geometry only
 when another geometric record references it.
+
+Control counts use an `INTEGER_REPRESENTATION_ITEM` in the representation of a
+validation property. The item name selects the count. A nonnegative whole
+value can use an integer token or a real token with zero fractional part.
+Names are trimmed and compared without case sensitivity. The target is a
+product definition or its `PRODUCT_DEFINITION_SHAPE`.
+
+| Property name | Item name | Count scope |
+| --- | --- | --- |
+| `geometric validation property` or `assembly validation property` | `number of children` | Direct occurrences owned by the assembly definition |
+| `pmi validation property` | `number of annotations` | Presentation annotations of the part |
+| `pmi validation property` | `number of dimensional locations` | Semantic location dimensions of the part |
+| `pmi validation property` | `number of dimensional sizes` | Semantic size dimensions of the part |
+| `pmi validation property` | `number of geometric tolerances` | Semantic tolerance records, including composite segments |
+| `pmi validation property` | `number of composite tolerances` | Distinct upper segments with decoded lower segments |
+| `pmi validation property` | `number of datums` or `number of datum features` | Distinct datums established by datum features |
+| `pmi validation property` | `number of datum targets` | Semantic datum targets of the part |
+
+A datum established only by datum targets is not in the datum count; its
+targets are in the datum-target count. `number of semantic pmi elements` has
+no single scope: exporters differ in whether they include notes and in how they
+count a composite tolerance. It stays opaque and is not compared. Representation membership, annotation planes, representation maps,
+and the mechanical-design and draughting relationship associate presentation
+annotations with the part. A repeated reference to one item is one set member.
+Each stated count is a separate assertion, including contradictory assertions.
+
+Reader capability: after product structure and PMI decoding, each supported
+count is compared with the records decoded for its target definition. An equal
+count is consumed. A difference emits `assembly.child-count-differs` for children
+or `pmi.count-differs` for PMI, with warning severity, the definition, the count
+type, and both numbers. A difference permits decode to continue. An unresolved
+target or an unreadable, negative, or fractional count keeps the existing opaque
+record loss. Saved views remain outside this comparison: `number of views` and
+counts attached to saved-view records remain opaque. Counts add no CADIR member.
+
+Writer capability: schemas that support validation properties receive
+`number of children` for each emitted assembly definition, including an empty
+assembly. The writer counts the usage occurrences that it emits and writes a
+geometric validation property of the definition shape. AP203 edition 1 omits
+these properties, as it does geometric validation measures. PMI counts remain
+outside the writer capability.
 
 A material property is a `PROPERTY_DEFINITION` named `material property`
 whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.
@@ -4032,6 +4200,30 @@ it hides some of the contents, `pmi.callout-visibility-mixed` reports it.
 Annotation placeholder occurrences are occurrences of the same model. They draw
 nothing: the visibility of a callout is that of its other contents.
 
+CADIR export decision: when a written presentation depicts a written semantic
+dimension, the writer checks whether explicit text agrees with the resolved
+semantic nominal without inferring any value from strokes or meshes. The
+`DRAUGHTING_MODEL_ITEM_ASSOCIATION` is retained in every case:
+
+- **Consistent explicit text:** If the presentation writes a single numeric
+  `TEXT_LITERAL` whose value (after canonical unit conversion for `mm`, `cm`,
+  `m`, `in`/`"`, `°`/`deg`, or `rad`, with optional compatible `Ø`, `⌀`, `∅`,
+  `R`, `SØ`, `S⌀`, `S∅`, or `SR` prefix) matches the semantic nominal within
+  relative tolerance `1e-9`, no verification loss is reported. Camera,
+  saved-view, and annotation-plane changes leave consistent text clean.
+- **Conflicting explicit text:** If explicit text parses as a single value in a
+  compatible unit and prefix that disagrees with the semantic nominal, the
+  writer never silently blesses it and reports `pmi.presentation-text-conflict`
+  naming both the presentation ID and the dimension ID.
+- **Unchecked presentation:** If the presentation carries no explicit text
+  (stroke-only or mesh-only geometry), if its explicit text was not written for
+  lack of placement, if the dimension states no nominal, if the display is
+  marked negated, or if the text is empty, multi-line, multi-number, non-numeric,
+  carries a mismatched prefix, or uses an unknown or incompatible unit, the
+  writer fails closed and reports `pmi.presentation-unchecked` naming both the
+  presentation ID and the dimension ID without assuming whether the source was
+  edited.
+
 CADIR export decision: the writer writes PMI to the AP242 editions. It writes
 what a document states, so that the file reads back to equal annotations. An
 annotation with no STEP spelling is not written and reports
@@ -4048,8 +4240,37 @@ dimension whose characteristic is only the nearest one reports
 An annotation is written to one product definition: the one that its targets
 name, which for a surface is that of its faces. A datum whose targets name none
 is of the definition of the datum targets that name it, and the zone of a
-tolerance is of that of its aspect. An annotation whose targets name several
-definitions is not written. In a document with several definitions, an
+tolerance is of that of its aspect. An assembly-level requirement whose targets
+lie in different component definitions, or in distinct occurrences of one
+definition, is owned by the assembly `PRODUCT_DEFINITION_SHAPE` when every
+target is occurrence-qualified from that assembly; each target is emitted as a
+`COMPONENT_PATH_SHAPE_ASPECT` (or through a `MULTI_LEVEL_REFERENCE_DESIGNATOR`
+for nested paths) referencing the prototype's `SHAPE_ASPECT`, and no component
+definition acquires a local copy of the requirement. Occurrence binding follows
+the referenced `NEXT_ASSEMBLY_USAGE_OCCURRENCE` identity rather than declaration
+order, so reordering component declarations does not shift a target to another
+instance. A cross-component geometric tolerance whose datum system refers to
+datums in components requires those datums and the toleranced feature to share
+the assembly `PRODUCT_DEFINITION_SHAPE` (occurrence-qualified datums and
+feature); a tolerance whose datum system belongs to a different product
+definition is not written and `pmi.annotation-not-written` reports the
+requirement, target endpoints, and datum-system scope. An annotation whose
+targets directly name several definitions without common occurrence
+qualification is not written and `pmi.annotation-not-written` reports the
+requirement and each conflicting endpoint and definition. When a target
+occurrence is missing or disconnected from the assembly, the writer retains the
+known scope and omits the requirement (or side) with
+`pmi.annotation-not-written` naming the requirement, scope, missing side, and
+missing endpoint/occurrence—never rebinding to a sibling occurrence or
+duplicating the requirement. On read, deleting a referenced occurrence record
+causes the parser to omit the dependent `COMPONENT_PATH_SHAPE_ASPECT` and
+requirement with `record.unreadable` naming the unresolved reference; when the
+usage record is present but not decoded, the reader preserves the unresolved
+occurrence reference as a native path step and reports `pmi.aspect-unresolved`
+naming the aspect, requirement, and missing occurrence. In a schema without
+semantic PMI (AP203, AP214), each cross-component requirement is reported with
+`pmi.annotation-not-written` naming the requirement and each lost endpoint
+without duplicating or rebinding it. In a document with several definitions, an
 annotation whose targets name none is written to the only one with bodies, or
 else to the root, and is reported; a datum target that names none is of the
 definition of its datum. A target with a
@@ -4261,6 +4482,7 @@ An omitted drawing record reports `presentation.drawing-records-omitted`, and an
 - **Sheets and sets:** A sheet exports as a `DRAWING_SHEET_REVISION` whose lower-left corner sits at the origin of a plane context in millimetres and radians. Because `presentation_area` WR1 requires an explicit size, a sheet that neither defines a size nor inherits one from its template is omitted, with its size box placed as an item in the sheet context. A drawing set exports as a `DRAWING_REVISION` of its `DRAWING_DEFINITION`; sets sharing one number and type become revisions of the same definition when their identifiers differ. To satisfy `drawing_sheet_revision_usage` UR1 (unique sheet numbers per set), the first sheet in a set without a number takes the blank number, and any further unnumbered sheet receives a generated number and reports the adjustment.
 - **Views, groups, clips, and templates:** A view exports as a `PRESENTATION_VIEW`. A positioned listing becomes a `MAPPED_ITEM` of the view's map, whereas an unpositioned listing becomes a `REPRESENTATION_RELATIONSHIP` from the sheet to the view. Because STEP has no group, clip, or template entities, views inside a group or clip are placed directly on the sheet at the sum of their listings, and template curves and texts become items of the sheet.
 - **View cameras and curves:** A view records its scale, direction, and shown geometry via a `CAMERA_IMAGE_3D_WITH_SCALE` referencing the `SHAPE_REPRESENTATION` of the product whose coordinates it uses. When that product contains bodies outside the view, the image references an unlinked `SHAPE_REPRESENTATION` containing only the shown bodies so importers do not duplicate the bodies. Views referencing occurrences or paths that contribute no shown items have no camera. The camera z-axis points toward the viewer, the view plane lies at the origin, and both window and image center on the view-frame origin. Because STEP requires a window, front plane, and model point under the view origin, the writer computes a window enclosing the view's shown geometry using untrimmed face and edge carriers; when no model point is provided, it uses the center of the bounding box of the vertices, edge sample points, and any full-face spheres and tori (or the circle box for a detail view), names the camera `origin assumed`, and reports `presentation.drawing-camera-assumed`. A view missing axes, scale, extent, or written shape—or a section view without a plane—is exported without a camera (reporting the omission) and places its curves in sheet units at scale `1`. Views hiding all four hidden-line classes use `CAMERA_MODEL_D3_WITH_HLHSR`, section views with a plane use `CAMERA_MODEL_D3_MULTI_CLIPPING`, and views requiring both use a complex instance; cameras are collected in one `DRAUGHTING_MODEL`. Each curve exports as the sole member of a `GEOMETRIC_CURVE_SET` because `styled_curve` WR1 requires a curve style and documents supply none.
+- **Saved views:** A view that no drawing record lists exports to AP242 as a camera in its own `DRAUGHTING_MODEL`, named by a `MODEL_GEOMETRIC_VIEW`. Draughting-model names are unique; view records retain the source name. The draughting model of an unnamed view has a made-up name, which reads back as the name of the view; `presentation.drawing-reduced` reports it. A default view uses `DEFAULT_MODEL_GEOMETRIC_VIEW` for one product shape; a further default for that shape reports `presentation.drawing-reduced`. Supported targets become mapped shapes or dimension presentations. Unsupported or unwritten targets, source settings, scales, and curves report `presentation.drawing-reduced` for the view. The camera carries parallel or perspective projection, one section plane, and hidden-line removal. View visibility uses `INVISIBILITY`. Computed windows and clipping planes, and absent origins, report `presentation.drawing-camera-assumed`. Views without usable axes or extents, views whose computed camera lengths do not define a finite valid volume, and all views for AP203 or AP214 report `presentation.drawing-records-omitted` with their identities.
 - **Text presentations:** A text presentation on a sheet, view, group, or clip exports as an occurrence placed with an `AXIS2_PLACEMENT_2D` inside that sheet or view, linked via a `DRAUGHTING_MODEL_ITEM_ASSOCIATION` naming the sheet or view; offset presentations use the sum of the two points. Presentations placed at multiple sheet locations or lacking text are omitted. Because `item_identified_representation_usage` UR1 and UR2 forbid duplicate links from one sheet or view to the same item or definition, any second link is omitted and reports `pmi.annotation-reduced`.
 
 `DRAUGHTING_MODEL` carries a presentation model with its set of items and context;

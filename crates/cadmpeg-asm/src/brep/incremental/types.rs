@@ -350,7 +350,7 @@ pub enum ArenaKind {
     BodyNativeKeys,
     /// Emitted [`cadmpeg_ir::attributes::SourceAttribute`] rows.
     Attributes,
-    /// Emitted [`cadmpeg_ir::unknown::UnknownRecord`] rows.
+    /// Emitted [`cadmpeg_ir::native::unknown::UnknownRecord`] rows.
     Unknowns,
     /// Emitted [`crate::brep::UnboundedFace`] rows.
     UnboundedFaces,

@@ -2,7 +2,7 @@
 //! Dimension rows from the binary `FullMData` and `BasFullData` `dim_array`
 //! and the round design-radius join shared with the legacy ASCII graph.
 
-use crate::psb::{array_header, complete_compact, expect, framing};
+use crate::psb::{array_header, complete_compact, consume_if, expect, framing};
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -10,7 +10,12 @@ use cadmpeg_ir::scalar::PositiveReal;
 const ROUND_DIMENSION_KIND: u32 = 3;
 const CHAMFER_DISTANCE_DIMENSION_KIND: u32 = 9;
 const SHELL_WALL_DIMENSION_KIND: u32 = 209;
+const SWEEP_DEPTH_DIMENSION_KIND: u32 = 62;
 pub(crate) const ANGULAR_DIMENSION_TYPE: u32 = 21;
+
+pub(crate) fn sweep_depth(dimensions: &[ModelDimension], feature_id: u32) -> Option<PositiveReal> {
+    sole_dimension_of_kind(dimensions, feature_id, SWEEP_DEPTH_DIMENSION_KIND)
+}
 
 const DIM_ARRAY_FIELD: &[u8] = b"\xe0\x00dim_array\x00";
 const NAMED_ITEM_LABEL: &[u8] = b"\xe0\x00dtl_named_item\x00\xe2";
@@ -118,7 +123,20 @@ pub(crate) fn shell_thickness(
     dimensions: &[ModelDimension],
     feature_id: u32,
 ) -> Option<PositiveReal> {
-    sole_owned_dimension(dimensions, feature_id, SHELL_WALL_DIMENSION_KIND)
+    sole_dimension_of_kind(dimensions, feature_id, SHELL_WALL_DIMENSION_KIND)
+}
+
+fn sole_dimension_of_kind(
+    dimensions: &[ModelDimension],
+    feature_id: u32,
+    kind: u32,
+) -> Option<PositiveReal> {
+    let mut owned = dimensions
+        .iter()
+        .filter(|row| row.feature_id == Some(feature_id) && row.dim_type == kind);
+    let row = owned.next()?;
+    owned.next().is_none().then_some(())?;
+    PositiveReal::new(row.value?)
 }
 
 fn sole_owned_dimension(
@@ -140,7 +158,7 @@ fn slots(payload: &[u8], field: usize) -> Option<Vec<(ElementSpan, Option<ModelD
     let mut view = View::over_retained(payload);
     view.seek(field.checked_add(DIM_ARRAY_FIELD.len())?)?;
     optional_token(&mut view)?;
-    let count = array_header(&mut view, complete_compact)?.count;
+    let count = array_header(&mut view, complete_compact).ok()?.count.get();
     let mut elements = Vec::new();
     let mut layout = None;
     for slot in 0..count {
@@ -223,7 +241,7 @@ fn prototype_fields(view: &mut View<'_>) -> Option<(ModelDimension, Layout)> {
     let dim_type = complete_compact(view)?;
     expect(view, b"\xe0\x01feat_id\x00")?;
     framing(view)?;
-    let feature_id = if null_feature(view)? {
+    let feature_id = if consume_if(view, NULL_FEATURE)? {
         None
     } else {
         Some(complete_compact(view)?)
@@ -290,7 +308,7 @@ fn positional_fields(view: &mut View<'_>, layout: Layout) -> Option<ModelDimensi
     }
     expect(view, &[DIMENSION_TYPE])?;
     let dim_type = complete_compact(view)?;
-    let feature_id = if null_feature(view)? {
+    let feature_id = if consume_if(view, NULL_FEATURE)? {
         None
     } else {
         Some(complete_compact(view)?)
@@ -337,14 +355,6 @@ fn optional_token(view: &mut View<'_>) -> Option<()> {
 fn value(view: &mut View<'_>) -> Option<f64> {
     let head = view.u8()?;
     crate::scalar::frame_scalar(head, view)
-}
-
-fn null_feature(view: &mut View<'_>) -> Option<bool> {
-    let null = view.unread().first() == Some(&NULL_FEATURE);
-    if null {
-        view.skip(1)?;
-    }
-    Some(null)
 }
 
 fn labeled_byte(view: &mut View<'_>, byte: u8) -> Option<()> {

@@ -7,7 +7,8 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::eval::decode::pcurve_uv;
-use cadmpeg_ir::eval::{finite_or_refusal, nurbs_pcurve_parameter_domain};
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -24,9 +25,9 @@ use crate::pmdc::{
 };
 use crate::reader::Cursor;
 
-const OPEN_ARRAY_TOLERANCE: f64 = 1.0e-9;
+const OPEN_ARRAY_TOLERANCE: f64 = crate::units::EPS_EXACT;
 const OPEN_POLE_TOLERANCE: f64 = 1.0e-12;
-pub(super) const EPS_SPLINE_END_ON_POLE_CM: f64 = 1.0e-6;
+pub(super) const EPS_SPLINE_END_ON_POLE_CM: f64 = crate::units::EPS_POINT_CM;
 /// The first word of a type-2 list, read as one little-endian u32.
 const LIST_MARKER_WORD: u32 = 0x3000_0002;
 
@@ -443,7 +444,7 @@ pub(super) fn native_reason(
         .map(CurveRefusal::message)
 }
 
-pub(super) const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = 1.0e-5;
+pub(super) const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = crate::units::EPS_POINT_MM;
 
 pub(super) fn point_matches_polynomial_at(
     ctx: &DecodeContext<'_>,

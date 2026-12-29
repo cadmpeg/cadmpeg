@@ -8,7 +8,7 @@ use crate::layout::local_component_occurrence_leading_flag_body as leading_body;
 use crate::layout::local_component_occurrence_leading_flag_prefix as leading_prefix;
 use crate::layout::local_component_occurrence_prefix as fixed_prefix;
 use crate::layout::local_component_occurrence_sourced_prefix as sourced_prefix;
-use crate::records::identity::{Located, IDENTITY_MATRIX};
+use crate::records::identity::Located;
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
@@ -331,80 +331,47 @@ impl DesignComponentInsertConstruction {
     }
 }
 
-/// External occurrence and placement joined through a `Component Insert` scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignComponentInsertConstructionWire {
-    /// Scope-owned relation record.
-    relation_record_index: u32,
-    /// Grouped occurrence carrier named by the relation record.
-    carrier_record_index: u32,
-    /// Eight-byte occurrence identity carried by the scope prologue.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_occurrence_identity"
-    )]
-    occurrence_identity: Option<u64>,
-    /// Occurrence-role GUID joining the carrier to the external-reference table.
-    /// The role also accepts a GUID prefix followed by an underscore and URN, beyond relaxed GUID text.
-    neutron_role: String,
-    /// Byte offset of the occurrence-role string payload.
-    neutron_role_offset: u64,
-    /// Source occurrence key of an attributed legacy carrier.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_occurrence_key"
-    )]
-    occurrence_key: Option<DesignRelaxedGuidText>,
-    /// Byte offset of the source occurrence key's string payload.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_occurrence_key_offset"
-    )]
-    occurrence_key_offset: Option<u64>,
-    /// Row-major local occurrence transform in centimetres.
-    transform: SketchPlacementMatrix,
-    /// Byte offset of the first scope-local transform scalar. `None` is the
-    /// stored identity form, which has no scalar block.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform_offset"
-    )]
-    transform_offset: Option<u64>,
-    /// Byte offset of the equal transform's first scalar in the grouped
-    /// carrier; absent when the carrier stores no scalar block.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_carrier_transform_offset"
-    )]
-    carrier_transform_offset: Option<u64>,
+crate::wire_forms::wire_forms! {
+    /// External occurrence and placement joined through a `Component Insert` scope.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignComponentInsertConstructionWire;
+    #[derive(Serialize)]
+    struct DesignComponentInsertConstructionWireRef<'a>;
+    {
+        /// Scope-owned relation record.
+        relation_record_index: u32,
+        /// Grouped occurrence carrier named by the relation record.
+        carrier_record_index: u32,
+        /// Eight-byte occurrence identity carried by the scope prologue.
+        #[serde(default, deserialize_with = "deserialize_occurrence_identity", skip_serializing_if = "Option::is_none")]
+        occurrence_identity: Option<u64>,
+        /// Occurrence-role GUID joining the carrier to the external-reference table.
+        /// The role also accepts a GUID prefix followed by an underscore and URN, beyond relaxed GUID text.
+        neutron_role: String => &'a str,
+        /// Byte offset of the occurrence-role string payload.
+        neutron_role_offset: u64,
+        /// Source occurrence key of an attributed legacy carrier.
+        #[serde(default, deserialize_with = "deserialize_occurrence_key", skip_serializing_if = "Option::is_none")]
+        occurrence_key: Option<DesignRelaxedGuidText> => Option<&'a DesignRelaxedGuidText>,
+        /// Byte offset of the source occurrence key's string payload.
+        #[serde(default, deserialize_with = "deserialize_occurrence_key_offset", skip_serializing_if = "Option::is_none")]
+        occurrence_key_offset: Option<u64>,
+        /// Row-major local occurrence transform in centimetres.
+        transform: SketchPlacementMatrix,
+        /// Byte offset of the first scope-local transform scalar. `None` is the
+        /// stored identity form, which has no scalar block.
+        #[serde(default, deserialize_with = "deserialize_transform_offset", skip_serializing_if = "Option::is_none")]
+        transform_offset: Option<u64>,
+        /// Byte offset of the equal transform's first scalar in the grouped
+        /// carrier; absent when the carrier stores no scalar block.
+        #[serde(default, deserialize_with = "deserialize_carrier_transform_offset", skip_serializing_if = "Option::is_none")]
+        carrier_transform_offset: Option<u64>,
+    }
 }
 
 impl Serialize for DesignComponentInsertConstruction {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            relation_record_index: u32,
-            carrier_record_index: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            occurrence_identity: Option<u64>,
-            neutron_role: &'a str,
-            neutron_role_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            occurrence_key: Option<&'a DesignRelaxedGuidText>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            occurrence_key_offset: Option<u64>,
-            transform: SketchPlacementMatrix,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            transform_offset: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            carrier_transform_offset: Option<u64>,
-        }
-        WireRef {
+        DesignComponentInsertConstructionWireRef {
             relation_record_index: self.relation_record_index,
             carrier_record_index: self.carrier_record_index,
             occurrence_identity: self.occurrence_identity,
@@ -423,30 +390,16 @@ impl Serialize for DesignComponentInsertConstruction {
 impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertConstruction {
     type Error = String;
     fn try_from(wire: DesignComponentInsertConstructionWire) -> Result<Self, Self::Error> {
-        let placement = match (wire.transform_offset, wire.carrier_transform_offset) {
-            (Some(offset), carrier_offset) => Some(DesignComponentInsertMatrix {
-                scope: Located {
-                    value: wire.transform,
-                    offset,
-                },
-                carrier_offset,
-            }),
-            (None, None) => {
-                if wire
-                    .transform
-                    .iter()
-                    .flatten()
-                    .zip(IDENTITY_MATRIX.iter().flatten())
-                    .any(|(value, identity)| value.to_bits() != identity.to_bits())
-                {
-                    return Err("transform must be identity when transform_offset is absent".into());
-                }
-                None
-            }
-            (None, Some(_)) => {
-                return Err("carrier_transform_offset requires transform_offset".into())
-            }
-        };
+        let placement = wire
+            .transform
+            .stored_at(wire.transform_offset)?
+            .map(|scope| DesignComponentInsertMatrix {
+                scope,
+                carrier_offset: wire.carrier_transform_offset,
+            });
+        if placement.is_none() && wire.carrier_transform_offset.is_some() {
+            return Err("carrier_transform_offset requires transform_offset".into());
+        }
         let occurrence_key = match (wire.occurrence_key, wire.occurrence_key_offset) {
             (Some(value), Some(offset)) => Some(Located { value, offset }),
             (None, None) => None,
@@ -461,27 +414,6 @@ impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertCon
             occurrence_key,
             placement,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignComponentInsertConstruction> for DesignComponentInsertConstructionWire {
-    fn from(record: DesignComponentInsertConstruction) -> Self {
-        let transform = *record.transform();
-        let transform_offset = record.transform_offset();
-        let carrier_transform_offset = record.carrier_transform_offset();
-        Self {
-            relation_record_index: record.relation_record_index,
-            carrier_record_index: record.carrier_record_index,
-            occurrence_identity: record.occurrence_identity,
-            neutron_role: record.neutron_role,
-            neutron_role_offset: record.neutron_role_offset,
-            occurrence_key: record.occurrence_key.as_ref().map(|key| key.value.clone()),
-            occurrence_key_offset: record.occurrence_key.as_ref().map(|key| key.offset),
-            transform,
-            transform_offset,
-            carrier_transform_offset,
-        }
     }
 }
 
@@ -1246,51 +1178,48 @@ impl DesignComponentOccurrence {
         self.byte_offset
     }
 
-    pub fn component_guid_offset(&self) -> u64 {
-        match &self.frame {
-            DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 48,
-            DesignComponentOccurrenceFrame::EmptyAttributes => self.byte_offset
-                + cadmpeg_core::decode::u64_from_index(
+    fn guid_offsets(&self) -> (u64, u64) {
+        use cadmpeg_core::decode::u64_from_index;
+        let (base, component, occurrence) = match &self.frame {
+            DesignComponentOccurrenceFrame::Fixed => (self.byte_offset, 48, 124),
+            DesignComponentOccurrenceFrame::EmptyAttributes => (
+                self.byte_offset,
+                u64_from_index(
                     crate::layout::local_component_occurrence_empty_attributes_prefix::CARRIER_GUID
                         + 4,
                 ),
-            DesignComponentOccurrenceFrame::FixedTyped { .. } => {
-                self.byte_offset
-                    + cadmpeg_core::decode::u64_from_index(
-                        crate::layout::local_component_occurrence_typed_prefix::CARRIER_GUID + 4,
-                    )
+                u64_from_index(
+                    crate::layout::local_component_occurrence_empty_attributes_prefix::OCCURRENCE_GUID
+                        + 4,
+                ),
+            ),
+            DesignComponentOccurrenceFrame::FixedTyped { .. } => (
+                self.byte_offset,
+                u64_from_index(
+                    crate::layout::local_component_occurrence_typed_prefix::CARRIER_GUID + 4,
+                ),
+                u64_from_index(
+                    crate::layout::local_component_occurrence_typed_prefix::OCCURRENCE_GUID + 4,
+                ),
+            ),
+            DesignComponentOccurrenceFrame::Attributed(frame) => {
+                return (frame.component_guid_offset, frame.occurrence_guid_offset);
             }
-            DesignComponentOccurrenceFrame::Attributed(frame) => frame.component_guid_offset,
-            DesignComponentOccurrenceFrame::LeadingFlag(frame) => {
-                self.byte_offset
-                    + Self::leading_flag_body_offset(&self.placement, frame)
-                    + cadmpeg_core::decode::u64_from_index(leading_body::CARRIER_GUID + 4)
-            }
-        }
+            DesignComponentOccurrenceFrame::LeadingFlag(frame) => (
+                self.byte_offset + Self::leading_flag_body_offset(&self.placement, frame),
+                u64_from_index(leading_body::CARRIER_GUID + 4),
+                u64_from_index(leading_body::OCCURRENCE_GUID + 4),
+            ),
+        };
+        (base + component, base + occurrence)
+    }
+
+    pub fn component_guid_offset(&self) -> u64 {
+        self.guid_offsets().0
     }
 
     fn occurrence_guid_offset(&self) -> u64 {
-        match &self.frame {
-            DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 124,
-            DesignComponentOccurrenceFrame::EmptyAttributes => {
-                self.byte_offset + cadmpeg_core::decode::u64_from_index(crate::layout::local_component_occurrence_empty_attributes_prefix::OCCURRENCE_GUID + 4)
-            }
-            DesignComponentOccurrenceFrame::FixedTyped { .. } => {
-                self.byte_offset
-                    + cadmpeg_core::decode::u64_from_index(
-                        crate::layout::local_component_occurrence_typed_prefix::OCCURRENCE_GUID + 4,
-                    )
-            }
-            DesignComponentOccurrenceFrame::Attributed(frame) => frame.occurrence_guid_offset,
-            DesignComponentOccurrenceFrame::LeadingFlag(frame) => {
-                self.byte_offset
-                    + Self::leading_flag_body_offset(&self.placement, frame)
-                    + cadmpeg_core::decode::u64_from_index(
-                        leading_body::OCCURRENCE_GUID
-                            + 4,
-                    )
-            }
-        }
+        self.guid_offsets().1
     }
 
     fn owner_entity_offset(&self) -> u64 {
@@ -1381,105 +1310,66 @@ impl DesignComponentOccurrence {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct DesignComponentOccurrenceWire {
-    /// Stable native record identity.
-    id: String,
-    /// Indexed-record class carrying this occurrence.
-    class_tag: String,
-    /// Indexed carrier record.
-    record_index: u32,
-    /// Byte offset of the indexed header.
-    byte_offset: u64,
-    /// Referenced component-definition record.
-    component_record_index: u64,
-    /// Carrier GUID at frame offset 44.
-    component_guid: DesignRelaxedGuidText,
-    /// Byte offset of the component GUID payload.
-    component_guid_offset: u64,
-    /// Stable placed-occurrence identity: a GUID or a decimal key.
-    occurrence_guid: DesignOccurrenceKey,
-    /// Byte offset of the occurrence GUID payload.
-    occurrence_guid_offset: u64,
-    /// One-based occurrence ordinal within the component definition.
-    occurrence_ordinal: u32,
-    /// Explicit local-to-model placement for placed occurrences.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform"
-    )]
-    transform: Option<SketchPlacementMatrix>,
-    /// Byte offset of the explicit placement.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform_offset"
-    )]
-    transform_offset: Option<u64>,
-    /// Root entity of the component naming space that contains this occurrence.
-    owner_entity: u64,
-    /// Byte offset of the owner-entity value.
-    owner_entity_offset: u64,
-    /// Members of an attributed frame; absent for the fixed frames.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_attributed_frame"
-    )]
-    attributed: Option<DesignAttributedOccurrenceWire>,
-    /// Members of a leading-flag frame; absent for the other frames.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_leading_flag_frame"
-    )]
-    leading_flag: Option<DesignLeadingFlagOccurrenceFrame>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_fixed_path_discriminator"
-    )]
-    path_discriminator: Option<NonZeroU32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_occurrence_owner_type_guid"
-    )]
-    owner_type_guid: Option<DesignRelaxedGuidText>,
-    /// Non-empty role string of a typed frame.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_occurrence_role"
-    )]
-    role: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_occurrence_current_pose"
-    )]
-    current_pose: Option<crate::records::xref::XrefCurrentPose>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_occurrence_operation_pose"
-    )]
-    operation_pose: Option<crate::records::xref::XrefOperationPose>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_occurrence_instance_name"
-    )]
-    instance_name: Option<String>,
-    /// Source record of a fixed untyped frame; an attributed frame states its
-    /// own in `attributed`.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_fixed_source_record_index"
-    )]
-    source_record_index: Option<NonZeroU64>,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    struct DesignComponentOccurrenceWire;
+    #[derive(Serialize)]
+    struct DesignComponentOccurrenceWireRef<'a>;
+    {
+        /// Stable native record identity.
+        id: String => &'a str,
+        /// Indexed-record class carrying this occurrence.
+        class_tag: String => &'a str,
+        /// Indexed carrier record.
+        record_index: u32,
+        /// Byte offset of the indexed header.
+        byte_offset: u64,
+        /// Referenced component-definition record.
+        component_record_index: u64,
+        /// Carrier GUID at frame offset 44.
+        component_guid: DesignRelaxedGuidText => &'a DesignRelaxedGuidText,
+        /// Byte offset of the component GUID payload.
+        component_guid_offset: u64,
+        /// Stable placed-occurrence identity: a GUID or a decimal key.
+        occurrence_guid: DesignOccurrenceKey => &'a DesignOccurrenceKey,
+        /// Byte offset of the occurrence GUID payload.
+        occurrence_guid_offset: u64,
+        /// One-based occurrence ordinal within the component definition.
+        occurrence_ordinal: u32,
+        /// Explicit local-to-model placement for placed occurrences.
+        #[serde(default, deserialize_with = "deserialize_transform", skip_serializing_if = "Option::is_none")]
+        transform: Option<SketchPlacementMatrix>,
+        /// Byte offset of the explicit placement.
+        #[serde(default, deserialize_with = "deserialize_transform_offset", skip_serializing_if = "Option::is_none")]
+        transform_offset: Option<u64>,
+        /// Root entity of the component naming space that contains this occurrence.
+        owner_entity: u64,
+        /// Byte offset of the owner-entity value.
+        owner_entity_offset: u64,
+        /// Members of an attributed frame; absent for the fixed frames.
+        #[serde(default, deserialize_with = "deserialize_attributed_frame", skip_serializing_if = "Option::is_none")]
+        attributed: Option<DesignAttributedOccurrenceWire>,
+        /// Members of a leading-flag frame; absent for the other frames.
+        #[serde(default, deserialize_with = "deserialize_leading_flag_frame", skip_serializing_if = "Option::is_none")]
+        leading_flag: Option<DesignLeadingFlagOccurrenceFrame> => Option<&'a DesignLeadingFlagOccurrenceFrame>,
+        #[serde(default, deserialize_with = "deserialize_fixed_path_discriminator", skip_serializing_if = "Option::is_none")]
+        path_discriminator: Option<NonZeroU32>,
+        #[serde(default, deserialize_with = "deserialize_occurrence_owner_type_guid", skip_serializing_if = "Option::is_none")]
+        owner_type_guid: Option<DesignRelaxedGuidText> => Option<&'a DesignRelaxedGuidText>,
+        /// Non-empty role string of a typed frame.
+        #[serde(default, deserialize_with = "deserialize_occurrence_role", skip_serializing_if = "Option::is_none")]
+        role: Option<String> => Option<&'a str>,
+        #[serde(default, deserialize_with = "deserialize_occurrence_current_pose", skip_serializing_if = "Option::is_none")]
+        current_pose: Option<crate::records::xref::XrefCurrentPose> => Option<&'a crate::records::xref::XrefCurrentPose>,
+        #[serde(default, deserialize_with = "deserialize_occurrence_operation_pose", skip_serializing_if = "Option::is_none")]
+        operation_pose: Option<crate::records::xref::XrefOperationPose> => Option<&'a crate::records::xref::XrefOperationPose>,
+        #[serde(default, deserialize_with = "deserialize_occurrence_instance_name", skip_serializing_if = "Option::is_none")]
+        instance_name: Option<String> => Option<&'a str>,
+        /// Source record of a fixed untyped frame; an attributed frame states its
+        /// own in `attributed`.
+        #[serde(default, deserialize_with = "deserialize_fixed_source_record_index", skip_serializing_if = "Option::is_none")]
+        source_record_index: Option<NonZeroU64>,
+    }
 }
 
 cadmpeg_core::named_optional_field!(
@@ -1594,45 +1484,8 @@ cadmpeg_core::named_optional_field!(
 
 impl Serialize for DesignComponentOccurrence {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            class_tag: &'a str,
-            record_index: u32,
-            byte_offset: u64,
-            component_record_index: u64,
-            component_guid: &'a DesignRelaxedGuidText,
-            component_guid_offset: u64,
-            occurrence_guid: &'a DesignOccurrenceKey,
-            occurrence_guid_offset: u64,
-            occurrence_ordinal: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            transform: Option<SketchPlacementMatrix>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            transform_offset: Option<u64>,
-            owner_entity: u64,
-            owner_entity_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            attributed: Option<DesignAttributedOccurrenceWire>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            leading_flag: Option<&'a DesignLeadingFlagOccurrenceFrame>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            path_discriminator: Option<NonZeroU32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            owner_type_guid: Option<&'a DesignRelaxedGuidText>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            role: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            current_pose: Option<&'a crate::records::xref::XrefCurrentPose>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            operation_pose: Option<&'a crate::records::xref::XrefOperationPose>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            instance_name: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            source_record_index: Option<NonZeroU64>,
-        }
         let transform = self.transform();
-        WireRef {
+        DesignComponentOccurrenceWireRef {
             id: &self.id,
             class_tag: self.class_tag.as_str(),
             record_index: self.record_index,
@@ -1658,45 +1511,6 @@ impl Serialize for DesignComponentOccurrence {
             source_record_index: self.fixed_source_record_index,
         }
         .serialize(serializer)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignComponentOccurrence> for DesignComponentOccurrenceWire {
-    fn from(value: DesignComponentOccurrence) -> Self {
-        let occurrence_ordinal = value.occurrence_ordinal();
-        let attributed = value.attributed_wire();
-        let leading_flag = value.leading_flag_frame().cloned();
-        let component_guid_offset = value.component_guid_offset();
-        let occurrence_guid_offset = value.occurrence_guid_offset();
-        let owner_entity_offset = value.owner_entity_offset();
-        let transform = value.transform();
-        let role = value.typed_role().map(str::to_owned);
-        Self {
-            id: value.id,
-            class_tag: value.class_tag.into(),
-            record_index: value.record_index,
-            byte_offset: value.byte_offset,
-            component_record_index: value.component_record_index,
-            component_guid: value.component_guid,
-            component_guid_offset,
-            occurrence_guid: value.occurrence_guid,
-            occurrence_guid_offset,
-            occurrence_ordinal,
-            transform: transform.map(|frame| frame.value),
-            transform_offset: transform.map(|frame| frame.offset),
-            owner_entity: value.owner_entity,
-            owner_entity_offset,
-            attributed,
-            leading_flag,
-            path_discriminator: value.path_discriminator,
-            owner_type_guid: value.owner_type_guid,
-            role,
-            current_pose: value.current_pose,
-            operation_pose: value.operation_pose,
-            instance_name: value.instance_name,
-            source_record_index: value.fixed_source_record_index,
-        }
     }
 }
 

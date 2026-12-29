@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::View;
 
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
-use crate::families::parameter_map::{interpolated_image, site_image, AffineMap};
+use crate::families::parameter_map::{interpolated_image, is_identity_map, site_image, AffineMap};
 use crate::layout::consolidated_vertex_wide_roster as wide_roster;
 use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::{
@@ -17,7 +17,6 @@ use crate::wire::records::{
 use super::payload;
 
 const STATION_TOLERANCE: f64 = 1.0e-9;
-const SAMPLED_IDENTITY_ROUNDOFF: f64 = 4.0 * f64::EPSILON;
 
 #[derive(Clone, Copy)]
 pub(super) struct Domain<'a> {
@@ -388,15 +387,7 @@ fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Optio
         }
         Class25SourceRelation::Sampled { samples, .. } => {
             let pairs = samples.pairs().map(|pair| [pair[axis], pair[1 - axis]]);
-            site_image(pairs, t).or_else(|| {
-                samples
-                    .pairs()
-                    .all(|[a, b]| {
-                        let roundoff = SAMPLED_IDENTITY_ROUNDOFF * a.abs().max(b.abs());
-                        (a - b).abs() <= STATION_TOLERANCE.max(roundoff)
-                    })
-                    .then_some(t)
-            })
+            site_image(pairs.clone(), t).or_else(|| is_identity_map(pairs).then_some(t))
         }
         Class25SourceRelation::Absent => None,
     }
@@ -446,19 +437,22 @@ fn arc_parameter(
     first_arc: usize,
     extrapolation_sites: usize,
 ) -> Option<f64> {
-    let arc = usize::from(code.checked_sub(1)? / 4)
-        .checked_add(extrapolation_sites)?
-        .checked_sub(first_arc)?;
+    let shifted = i64::from(code.checked_sub(1)? / 4)
+        .checked_add(1)?
+        .checked_add(i64::try_from(extrapolation_sites).ok()?)?
+        .checked_sub(i64::try_from(first_arc).ok()?)?;
+    let arc = crate::families::knot_lane::arc_start(0, u32::try_from(shifted).ok()?)?;
     parameter_on_arc(t, knots, arc)
 }
 
 fn parameter_on_arc(t: f64, knots: &[f64], arc: usize) -> Option<f64> {
-    let a = *knots.get(arc)?;
-    let b = *knots.get(arc + 1)?;
-    if !t.is_finite() || t < -STATION_TOLERANCE || t > (b - a) + STATION_TOLERANCE {
-        return None;
-    }
-    Some(a + t.clamp(0.0, b - a))
+    crate::families::knot_lane::arc_local(
+        *knots.get(arc)?,
+        *knots.get(arc + 1)?,
+        t,
+        STATION_TOLERANCE,
+        true,
+    )
 }
 
 fn incidence_parameter(

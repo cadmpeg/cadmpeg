@@ -486,6 +486,78 @@ impl AttributeItem {
     }
 }
 
+impl ObjectAttributes {
+    fn with_defaults(
+        source_range: Range<usize>,
+        version: (u8, u8),
+        object_id: Uuid,
+        layer_index: i32,
+    ) -> Self {
+        Self {
+            source: SourceRange {
+                range: source_range,
+            },
+            version,
+            object_id,
+            layer_index,
+            material_index: -1,
+            color: [0; 4],
+            obsolete_line_style: 0,
+            obsolete_line_style_index: 0,
+            obsolete_thickness: FiniteReal::ZERO,
+            obsolete_scale: FiniteReal::ONE,
+            visible: true,
+            color_source: ColorSource::Layer,
+            linetype_source: 0,
+            material_source: 0,
+            plot_color_source: 0,
+            plot_weight_source: 0,
+            linetype_index: -1,
+            plot_color: [0; 4],
+            plot_weight: FiniteReal::ZERO,
+            object_mode: 0,
+            decoration: 0,
+            wire_density: 1,
+            name: String::new(),
+            url: String::new(),
+            rendering: None,
+            groups: Vec::new(),
+            display_materials: Vec::new(),
+            active_space: 1,
+            model_space: true,
+            viewport_id: Uuid::nil(),
+            display_order: 0,
+            clip_participation_source: 0,
+            clipping: ObjectClippingFlags {
+                proof: false,
+                selective_list: false,
+            },
+            clipping_plane_ids: Vec::new(),
+            section_attributes_source: 0,
+            hatch_pattern_index: -1,
+            section_hatch_scale: FiniteReal::ONE,
+            section_hatch_rotation: FiniteReal::ZERO,
+            linetype_pattern_scale: FiniteReal::ONE,
+            hatch_background: [0; 4],
+            display: ObjectDisplayFlags {
+                hatch_boundary_visible: false,
+                detail_background_visible: false,
+            },
+            object_frame: None,
+            section_fill_rule: 0,
+            line_cap_source: 0,
+            line_cap_style: 0,
+            line_join_source: 0,
+            line_join_style: 0,
+            clipping_plane_label_style: 0,
+            embedded_linetype: None,
+            embedded_section_style: None,
+            custom_render_mesh: None,
+            mesh_modifiers: None,
+        }
+    }
+}
+
 pub(crate) fn parse_attributes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -603,13 +675,9 @@ pub(crate) fn parse_attributes(
         )?;
         let obsolete_scale = finite(obsolete_scale_offset, obsolete_scale, "obsolete scale")?;
         reader.skip_remaining()?;
+        let model_space = active_space != 1;
+        let canonical_active_space = if model_space { 1 } else { 2 };
         return Ok(ObjectAttributes {
-            source: SourceRange {
-                range: source_range.clone(),
-            },
-            version,
-            object_id,
-            layer_index,
             material_index,
             color,
             obsolete_line_style,
@@ -637,37 +705,10 @@ pub(crate) fn parse_attributes(
             } else {
                 explicit_display_materials
             },
-            active_space,
-            model_space: active_space != 1,
+            active_space: canonical_active_space,
+            model_space,
             viewport_id: page_viewport_id,
-            display_order: 0,
-            clip_participation_source: 0,
-            clipping: ObjectClippingFlags {
-                proof: false,
-                selective_list: false,
-            },
-            clipping_plane_ids: Vec::new(),
-            section_attributes_source: 0,
-            hatch_pattern_index: -1,
-            section_hatch_scale: FiniteReal::ONE,
-            section_hatch_rotation: FiniteReal::ZERO,
-            linetype_pattern_scale: FiniteReal::ONE,
-            hatch_background: [0; 4],
-            display: ObjectDisplayFlags {
-                hatch_boundary_visible: false,
-                detail_background_visible: false,
-            },
-            object_frame: None,
-            section_fill_rule: 0,
-            line_cap_source: 0,
-            line_cap_style: 0,
-            line_join_source: 0,
-            line_join_style: 0,
-            clipping_plane_label_style: 0,
-            embedded_linetype: None,
-            embedded_section_style: None,
-            custom_render_mesh: None,
-            mesh_modifiers: None,
+            ..ObjectAttributes::with_defaults(source_range, version, object_id, layer_index)
         });
     }
     if version.0 != 2 || archive.value() < 50 {
@@ -678,68 +719,8 @@ pub(crate) fn parse_attributes(
     }
     let object_id = uuid(&mut reader)?;
     let layer_index = reader.i32()?;
-    let mut attributes = ObjectAttributes {
-        source: SourceRange {
-            range: source_range,
-        },
-        version,
-        object_id,
-        layer_index,
-        material_index: -1,
-        color: [0; 4],
-        obsolete_line_style: 0,
-        obsolete_line_style_index: 0,
-        obsolete_thickness: FiniteReal::ZERO,
-        obsolete_scale: FiniteReal::ONE,
-        visible: true,
-        color_source: ColorSource::Layer,
-        linetype_source: 0,
-        material_source: 0,
-        plot_color_source: 0,
-        plot_weight_source: 0,
-        linetype_index: -1,
-        plot_color: [0; 4],
-        plot_weight: FiniteReal::ZERO,
-        object_mode: 0,
-        decoration: 0,
-        wire_density: 1,
-        name: String::new(),
-        url: String::new(),
-        rendering: None,
-        groups: Vec::new(),
-        display_materials: Vec::new(),
-        active_space: 0,
-        model_space: true,
-        viewport_id: Uuid::nil(),
-        display_order: 0,
-        clip_participation_source: 0,
-        clipping: ObjectClippingFlags {
-            proof: false,
-            selective_list: false,
-        },
-        clipping_plane_ids: Vec::new(),
-        section_attributes_source: 0,
-        hatch_pattern_index: -1,
-        section_hatch_scale: FiniteReal::ONE,
-        section_hatch_rotation: FiniteReal::ZERO,
-        linetype_pattern_scale: FiniteReal::ONE,
-        hatch_background: [0; 4],
-        display: ObjectDisplayFlags {
-            hatch_boundary_visible: false,
-            detail_background_visible: false,
-        },
-        object_frame: None,
-        section_fill_rule: 0,
-        line_cap_source: 0,
-        line_cap_style: 0,
-        line_join_source: 0,
-        line_join_style: 0,
-        clipping_plane_label_style: 0,
-        embedded_linetype: None,
-        embedded_section_style: None,
-        custom_render_mesh: None,
-        mesh_modifiers: None,
-    };
+    let mut attributes =
+        ObjectAttributes::with_defaults(source_range, version, object_id, layer_index);
     let mut last_item = None;
     while reader.remaining() > 0 {
         let item = reader.u8()?;
@@ -748,13 +729,19 @@ pub(crate) fn parse_attributes(
             return Ok(attributes);
         }
         let Some(attribute_item) = AttributeItem::from_raw(item) else {
-            reader.skip_remaining()?;
+            let remaining = reader.skip_remaining()?;
+            warnings.push(format_args!(
+                "object attributes stopped at unknown item {item}; skipped {remaining} trailing bytes"
+            ));
             return Ok(attributes);
         };
         if last_item.is_some_and(|last| attribute_item <= last)
             || version.1 < attribute_item.minimum_minor()
         {
-            reader.skip_remaining()?;
+            let remaining = reader.skip_remaining()?;
+            warnings.push(format_args!(
+                "object attributes stopped at out-of-order or unsupported item {item}; skipped {remaining} trailing bytes"
+            ));
             return Ok(attributes);
         }
         last_item = Some(attribute_item);
@@ -917,7 +904,7 @@ pub(crate) fn parse_attribute_userdata(
             }
             break;
         }
-        if item.typecode != CLASS_USERDATA || item.short() {
+        if require_long(&item, CLASS_USERDATA).is_err() {
             warnings.push(format_args!(
                 "unknown attribute userdata chunk {:#x} at {}",
                 item.typecode, item.header_start
@@ -1134,26 +1121,23 @@ fn resolve_identity(
 ) -> Result<SourceIdentity, cadmpeg_core::CodecError> {
     let attributes = descriptor.attributes.parsed();
     let object_id = attributes.map_or(Uuid::nil(), |value| value.object_id);
+    let record_id = crate::records::object_record_id(source_order);
     let layer_index = attributes.map_or(-1, |value| value.layer_index);
-    let layer = match layers.resolve(layer_index) {
-        LayerMatch::Unique(layer) => Some(layer),
-        LayerMatch::Ambiguous => {
-            if attributes.is_some() {
-                warnings.push_coded(crate::loss::RhinoLossCode::DuplicateRecordResolved, format_args!(
-                    "object {object_id} references ambiguous layer index {layer_index}; layer binding withheld"
-                ));
-            }
-            None
+    let layer = layers.resolve(layer_index);
+    if attributes.is_some() {
+        if layer.is_none() {
+            warnings.push(format_args!(
+                "object {record_id} ({object_id}) references missing layer index {layer_index}"
+            ));
+        } else if layers.is_repeated(layer_index) {
+            warnings.push_coded(
+                crate::loss::RhinoLossCode::DuplicateRecordResolved,
+                format_args!(
+                    "object {record_id} ({object_id}) references repeated layer index {layer_index}; binding resolves to the first layer record per openNURBS"
+                ),
+            );
         }
-        LayerMatch::Missing => {
-            if attributes.is_some() {
-                warnings.push(format_args!(
-                    "object {object_id} references missing layer index {layer_index}"
-                ));
-            }
-            None
-        }
-    };
+    }
     let object_color = attributes.map(|value| value.color);
     let object_visible = attributes.is_none_or(|value| value.visible);
     let visible = object_visible && layer.is_none_or(|value| value.visible);
@@ -1171,7 +1155,7 @@ fn resolve_identity(
         ColorSource::Material => None,
         ColorSource::Parent if definition_member => {
             warnings.push(format_args!(
-                "object {object_id} parent color remains unresolved"
+                "object {record_id} ({object_id}) parent color remains unresolved"
             ));
             None
         }
@@ -1179,7 +1163,7 @@ fn resolve_identity(
         ColorSource::Invalid(raw) => {
             warnings.push_coded(
                 crate::loss::RhinoLossCode::EnumerationValueDegraded,
-                format_args!("object {object_id} has invalid color source {raw}"),
+                format_args!("object {record_id} ({object_id}) has invalid color source {raw}"),
             );
             None
         }
@@ -1217,68 +1201,87 @@ fn resolve_identity(
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TrailerState {
-    Start,
-    AfterAttributes,
-    AfterUserdata,
-    Closed,
+pub(crate) struct TrailerSpec {
+    pub(crate) attributes: u32,
+    pub(crate) attributes_userdata: u32,
+    pub(crate) history: Option<u32>,
+    pub(crate) end: u32,
+    pub(crate) allow_unknown: bool,
+    pub(crate) label: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TrailerKind {
-    Attributes,
-    Userdata,
-    History,
-    LongOther,
-    ShortOther,
+pub(crate) struct RecordTrailer {
+    pub(crate) attributes_chunk: Option<Chunk>,
+    pub(crate) attributes_userdata_body_range: Option<Range<usize>>,
+    pub(crate) history_chunk: Option<Chunk>,
+    pub(crate) unknown_trailer: Vec<Range<usize>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TrailerAction {
-    KeepAttributes,
-    KeepUserdata,
-    ParseHistory,
-    KeepOpaque,
-}
-
-fn trailer_kind(typecode: u32, short: bool) -> TrailerKind {
-    match typecode {
-        OBJECT_RECORD_ATTRIBUTES => TrailerKind::Attributes,
-        OBJECT_RECORD_ATTRIBUTES_USERDATA => TrailerKind::Userdata,
-        OBJECT_RECORD_HISTORY => TrailerKind::History,
-        _ if short => TrailerKind::ShortOther,
-        _ => TrailerKind::LongOther,
+pub(crate) fn walk_record_trailer(
+    bytes: &[u8],
+    mut offset: usize,
+    end: usize,
+    archive: ArchiveVersion,
+    spec: &TrailerSpec,
+) -> Result<RecordTrailer, FramingError> {
+    let out_of_order = |chunk: &Chunk| {
+        FramingError::structural(
+            chunk.header_start,
+            format!("{} trailer child is out of order or malformed", spec.label),
+        )
+    };
+    let mut attributes_chunk = None;
+    let mut attributes_userdata_body_range = None;
+    let mut history_chunk = None;
+    let mut unknown_trailer = Vec::new();
+    let mut phase = 0_u8;
+    let mut end_seen = false;
+    while offset < end {
+        let item = chunk_at(bytes, offset, end, archive, false)?;
+        if item.typecode == spec.end {
+            require_short_zero(&item, spec.end)?;
+            if item.next_offset() != end {
+                return Err(FramingError::structural(
+                    item.header_start,
+                    format!("{} end is not final", spec.label),
+                ));
+            }
+            offset = item.next_offset();
+            end_seen = true;
+            break;
+        }
+        if item.typecode == spec.attributes && phase == 0 {
+            require_long(&item, spec.attributes)?;
+            attributes_chunk = Some(item.clone());
+            phase = 1;
+        } else if item.typecode == spec.attributes_userdata && phase <= 1 {
+            require_long(&item, spec.attributes_userdata)?;
+            attributes_userdata_body_range = Some(item.body().clone());
+            phase = 2;
+        } else if spec.history == Some(item.typecode) && phase <= 2 {
+            require_long(&item, item.typecode)?;
+            history_chunk = Some(item.clone());
+            phase = 3;
+        } else if spec.allow_unknown && !item.short() {
+            unknown_trailer.push(item.range());
+            phase = 3;
+        } else {
+            return Err(out_of_order(&item));
+        }
+        offset = item.next_offset();
     }
-}
-
-fn trailer_route(state: TrailerState, kind: TrailerKind) -> Option<(TrailerAction, TrailerState)> {
-    use TrailerAction::{KeepAttributes, KeepOpaque, KeepUserdata, ParseHistory};
-    use TrailerKind::{Attributes, History, LongOther, ShortOther, Userdata};
-    use TrailerState::{AfterAttributes, AfterUserdata, Closed, Start};
-    match (state, kind) {
-        (Start, Attributes) => Some((KeepAttributes, AfterAttributes)),
-        (AfterAttributes, Attributes) => Some((KeepOpaque, Closed)),
-        (AfterUserdata, Attributes) => Some((KeepOpaque, Closed)),
-        (Closed, Attributes) => Some((KeepOpaque, Closed)),
-        (Start, Userdata) => Some((KeepUserdata, AfterUserdata)),
-        (AfterAttributes, Userdata) => Some((KeepUserdata, AfterUserdata)),
-        (AfterUserdata, Userdata) => Some((KeepOpaque, Closed)),
-        (Closed, Userdata) => Some((KeepOpaque, Closed)),
-        (Start, History) => Some((ParseHistory, Closed)),
-        (AfterAttributes, History) => Some((ParseHistory, Closed)),
-        (AfterUserdata, History) => Some((ParseHistory, Closed)),
-        (Closed, History) => Some((KeepOpaque, Closed)),
-        (_, LongOther) => Some((KeepOpaque, Closed)),
-        (_, ShortOther) => None,
+    if !end_seen || offset != end {
+        return Err(FramingError::structural(
+            end,
+            format!("{} record is missing record end", spec.label),
+        ));
     }
-}
-
-fn trailer_out_of_order(chunk: &Chunk) -> FramingError {
-    FramingError::structural(
-        chunk.header_start,
-        "object trailer child is out of order or malformed",
-    )
+    Ok(RecordTrailer {
+        attributes_chunk,
+        attributes_userdata_body_range,
+        history_chunk,
+        unknown_trailer,
+    })
 }
 
 pub(crate) fn parse_object_record(
@@ -1318,75 +1321,47 @@ pub(crate) fn parse_object_record(
         class_uuid,
         class_data_range,
     } = descriptor;
-    offset = class.next_offset();
-    let mut attributes_chunk = None;
-    let mut attributes_userdata_body_range = None;
-    let mut history = None;
-    let mut unknown_trailer = Vec::new();
-    let mut state = TrailerState::Start;
-    let mut object_end_seen = false;
-    while offset < record.body().end {
-        let item = chunk_at(bytes, offset, record.body().end, archive, false)?;
-        if item.typecode == OBJECT_RECORD_END {
-            require_short_zero(&item, OBJECT_RECORD_END)?;
-            if item.next_offset() != record.body().end {
-                return Err(FramingError::structural(
-                    item.header_start,
-                    "object end is not final",
-                ));
+    let RecordTrailer {
+        attributes_chunk,
+        attributes_userdata_body_range,
+        history_chunk,
+        unknown_trailer,
+    } = walk_record_trailer(
+        bytes,
+        class.next_offset(),
+        record.body().end,
+        archive,
+        &TrailerSpec {
+            attributes: OBJECT_RECORD_ATTRIBUTES,
+            attributes_userdata: OBJECT_RECORD_ATTRIBUTES_USERDATA,
+            history: Some(OBJECT_RECORD_HISTORY),
+            end: OBJECT_RECORD_END,
+            allow_unknown: true,
+            label: "object",
+        },
+    )?;
+    let history = if let Some(item) = history_chunk.as_ref() {
+        let descriptor = parse_history(bytes, item, archive)?;
+        let checksum = match (&descriptor.header_range, &descriptor.data_range) {
+            (Some(header), Some(data)) => {
+                direct_checksum_note(bytes, item, &[header.clone(), data.clone()])?
             }
-            offset = item.next_offset();
-            object_end_seen = true;
-            break;
+            (Some(header), None) => {
+                direct_checksum_note(bytes, item, std::slice::from_ref(header))?
+            }
+            (None, Some(data)) => direct_checksum_note(bytes, item, std::slice::from_ref(data))?,
+            (None, None) => direct_checksum_note(bytes, item, &[])?,
+        };
+        if let Some(note) = checksum {
+            warnings.push_coded(
+                crate::loss::RhinoLossCode::IntegrityFailure,
+                format_args!("{note}"),
+            );
         }
-        let (action, next) = trailer_route(state, trailer_kind(item.typecode, item.short()))
-            .ok_or_else(|| trailer_out_of_order(&item))?;
-        match action {
-            TrailerAction::KeepAttributes => {
-                require_long(&item, OBJECT_RECORD_ATTRIBUTES)?;
-                attributes_chunk = Some(item.clone());
-            }
-            TrailerAction::KeepUserdata => {
-                require_long(&item, OBJECT_RECORD_ATTRIBUTES_USERDATA)?;
-                attributes_userdata_body_range = Some(item.body().clone());
-            }
-            TrailerAction::ParseHistory => {
-                require_long(&item, OBJECT_RECORD_HISTORY)?;
-                let descriptor = parse_history(bytes, &item, archive)?;
-                let checksum = match (&descriptor.header_range, &descriptor.data_range) {
-                    (Some(header), Some(data)) => {
-                        direct_checksum_note(bytes, &item, &[header.clone(), data.clone()])?
-                    }
-                    (Some(header), None) => {
-                        direct_checksum_note(bytes, &item, std::slice::from_ref(header))?
-                    }
-                    (None, Some(data)) => {
-                        direct_checksum_note(bytes, &item, std::slice::from_ref(data))?
-                    }
-                    (None, None) => direct_checksum_note(bytes, &item, &[])?,
-                };
-                if let Some(note) = checksum {
-                    warnings.push_coded(
-                        crate::loss::RhinoLossCode::IntegrityFailure,
-                        format_args!("{note}"),
-                    );
-                }
-                history = Some(descriptor);
-            }
-            TrailerAction::KeepOpaque if item.short() => {
-                return Err(trailer_out_of_order(&item));
-            }
-            TrailerAction::KeepOpaque => unknown_trailer.push(item.range()),
-        }
-        state = next;
-        offset = item.next_offset();
-    }
-    if !object_end_seen || offset != record.body().end {
-        return Err(FramingError::structural(
-            record.body().end,
-            "object record is missing object end",
-        ));
-    }
+        Some(descriptor)
+    } else {
+        None
+    };
     let mut attributes = if let Some(chunk) = attributes_chunk.as_ref() {
         let parsed = parse_attributes(
             ctx,
@@ -1528,10 +1503,7 @@ pub(crate) fn resolve_material_colors(
         if attributes.color_source != ColorSource::Material {
             continue;
         }
-        let layer = match layers.resolve(attributes.layer_index) {
-            LayerMatch::Unique(layer) => Some(layer),
-            LayerMatch::Ambiguous | LayerMatch::Missing => None,
-        };
+        let layer = layers.resolve(attributes.layer_index);
         let definition_member = attributes.object_mode & 0x0f == IDEF_OBJECT_MODE;
         let material_index = match attributes.material_source {
             0 => layer.map(|value| value.render_material_index),
@@ -1541,13 +1513,14 @@ pub(crate) fn resolve_material_colors(
             _ => None,
         };
         let object_id = attributes.object_id;
+        let record_id = descriptor.identity.record_id();
         descriptor.identity.effective_color = match material_index
             .and_then(|index| materials.get(&index).copied())
         {
             Some(Some(diffuse)) => Some(diffuse),
             Some(None) => {
                 let message = format!(
-                        "object {object_id} references ambiguous material index; color remains unresolved"
+                        "object {record_id} ({object_id}) references ambiguous material index; color remains unresolved"
                     );
                 warnings.push_coded(
                     crate::loss::RhinoLossCode::DuplicateRecordResolved,
@@ -1560,7 +1533,8 @@ pub(crate) fn resolve_material_colors(
                 None
             }
             None => {
-                let message = format!("object {object_id} material color remains unresolved");
+                let message =
+                    format!("object {record_id} ({object_id}) material color remains unresolved");
                 warnings.push(format_args!("{message}"));
                 descriptor.warnings.push(format_args!("{message}"));
                 None
@@ -1582,32 +1556,35 @@ pub(crate) fn resolve_identities_with_materials(
 }
 
 struct LayerLookup<'a> {
-    entries: HashMap<i32, Option<&'a crate::settings::LayerRecord>>,
-}
-
-enum LayerMatch<'a> {
-    Unique(&'a crate::settings::LayerRecord),
-    Ambiguous,
-    Missing,
+    entries: HashMap<i32, &'a crate::settings::LayerRecord>,
+    repeated: HashSet<i32>,
 }
 
 impl<'a> LayerLookup<'a> {
     fn new() -> Self {
         Self {
             entries: HashMap::new(),
+            repeated: HashSet::new(),
         }
     }
 
     fn insert(&mut self, layer: &'a crate::settings::LayerRecord) {
-        cadmpeg_core::decode::insert_unique(&mut self.entries, layer.index, layer);
+        match self.entries.entry(layer.index) {
+            std::collections::hash_map::Entry::Occupied(_) => {
+                self.repeated.insert(layer.index);
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(layer);
+            }
+        }
     }
 
-    fn resolve(&self, index: i32) -> LayerMatch<'a> {
-        match self.entries.get(&index) {
-            None => LayerMatch::Missing,
-            Some(Some(layer)) => LayerMatch::Unique(layer),
-            Some(None) => LayerMatch::Ambiguous,
-        }
+    fn resolve(&self, index: i32) -> Option<&'a crate::settings::LayerRecord> {
+        self.entries.get(&index).copied()
+    }
+
+    fn is_repeated(&self, index: i32) -> bool {
+        self.repeated.contains(&index)
     }
 }
 

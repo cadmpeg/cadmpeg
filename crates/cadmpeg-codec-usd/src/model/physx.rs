@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 use cadmpeg_ir::physics::PhysicsScene;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::schema::physx::{Dim, Freedom, Holder, Read};
 use crate::stage::Prim;
@@ -180,13 +180,17 @@ impl super::Builder<'_, '_, '_, '_> {
                                 dimension: dim.dimension(),
                             })
                     }
-                    Read::Targets(paths) => paths
-                        .iter()
-                        .map(|path| self.physx_target(path, &occurrences))
-                        .collect::<Option<Vec<_>>>()
-                        .map(|targets| SolverValue::Targets {
-                            targets: targets.into_iter().map(Into::into).collect(),
-                        }),
+                    Read::Targets(paths) => (!paths.is_empty())
+                        .then(|| {
+                            paths
+                                .iter()
+                                .map(|path| self.physx_target(path, &occurrences))
+                                .collect::<Option<Vec<_>>>()
+                                .map(|targets| SolverValue::Targets {
+                                    targets: targets.into_iter().map(Into::into).collect(),
+                                })
+                        })
+                        .flatten(),
                 };
                 match value {
                     Some(value) => {

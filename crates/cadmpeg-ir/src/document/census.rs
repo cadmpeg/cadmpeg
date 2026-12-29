@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use super::CensusKey;
+use crate::document::native_view::NativeView;
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::native::view::NativeView;
+use crate::report::CensusKey;
 
 macro_rules! define_census {
     ($( $field:ident: $element:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; )*) => {

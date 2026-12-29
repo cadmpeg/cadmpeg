@@ -7,7 +7,7 @@
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::Builder;
 use crate::loss::{measure_not_written, StepLossCode};
@@ -35,6 +35,27 @@ fn held_items(items: Vec<(Ref, Ref)>) -> Vec<(Ref, Vec<Ref>)> {
 }
 
 impl Builder<'_> {
+    pub(super) fn emit_child_count(&mut self, shape: Ref, context: Ref, count: usize) {
+        if self.schema == StepSchema::Ap203Edition1 {
+            return;
+        }
+        let item = self.emitter.emit(
+            "INTEGER_REPRESENTATION_ITEM",
+            &format!("'number of children',{count}"),
+        );
+        let representation = self
+            .emitter
+            .emit("REPRESENTATION", &format!("'',({item}),{context}"));
+        let property = self.emitter.emit(
+            "PROPERTY_DEFINITION",
+            &format!("'geometric validation property','',{shape}"),
+        );
+        self.emitter.emit(
+            "PROPERTY_DEFINITION_REPRESENTATION",
+            &format!("{property},{representation}"),
+        );
+    }
+
     pub(super) fn emit_validation_properties(&mut self, context: Ref) {
         let ir = self.ir;
         for measure in &ir.model.declared_measures {
@@ -229,14 +250,7 @@ impl Builder<'_> {
 
     fn validation_point(&mut self, name: &str, point: &FinitePoint3) -> Ref {
         let point = point.get();
-        self.emitter.emit(
-            "CARTESIAN_POINT",
-            &format!(
-                "'{name}',({},{},{})",
-                Emitter::real(point.x),
-                Emitter::real(point.y),
-                Emitter::real(point.z)
-            ),
-        )
+        self.emitter
+            .named_coordinates("CARTESIAN_POINT", name, [point.x, point.y, point.z])
     }
 }

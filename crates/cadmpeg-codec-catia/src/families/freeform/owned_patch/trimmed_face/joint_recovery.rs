@@ -3,8 +3,8 @@
 
 use std::convert::Infallible;
 
-use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
 use super::{delta, Trim, ROOT_STEPS, TRIM_STEPS};
 
@@ -446,16 +446,15 @@ pub(super) fn world_join(
     sides: [&Trim; 2],
     stations: [Option<f64>; 2],
     world: impl Fn([f64; 2]) -> Option<Point3>,
+    bounded_ranges: bool,
 ) -> Option<[f64; 2]> {
-    world_join_with_tolerance(sides, stations, &world, KNOWN_VERTEX_JOIN_MM, false)
-}
-
-pub(super) fn bounded_world_join(
-    sides: [&Trim; 2],
-    stations: [Option<f64>; 2],
-    world: impl Fn([f64; 2]) -> Option<Point3>,
-) -> Option<[f64; 2]> {
-    world_join_with_tolerance(sides, stations, &world, KNOWN_VERTEX_JOIN_MM, true)
+    world_join_with_tolerance(
+        sides,
+        stations,
+        &world,
+        KNOWN_VERTEX_JOIN_MM,
+        bounded_ranges,
+    )
 }
 
 fn world_join_with_tolerance(

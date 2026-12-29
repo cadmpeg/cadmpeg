@@ -99,9 +99,41 @@ pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<
     scalar(prim, name, issues, "expected one token", Typed::texts)
 }
 
+/// Reads a token that must be one of `choices`, and names one that is not.
+pub(crate) fn choice<T: Copy>(
+    prim: &Prim<'_>,
+    name: &str,
+    choices: &[(&str, T)],
+    issues: &mut Issues,
+    unread: &mut Vec<String>,
+) -> Option<T> {
+    let stated = token(prim, name, issues)?;
+    let found = choices.iter().find(|(token, _)| *token == stated);
+    if found.is_none() {
+        unread.push(format!("{name} ({stated})"));
+    }
+    found.map(|(_, value)| *value)
+}
+
 pub(crate) fn tokens(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<String>> {
     read_attribute(prim, name, issues, "expected a token array", |value| {
         value.texts().filter(|_| value.array).map(<[_]>::to_vec)
+    })
+}
+
+fn read_slice<T: Clone>(
+    prim: &Prim<'_>,
+    name: &str,
+    issues: &mut Issues,
+    array: bool,
+    width: usize,
+    expected: impl std::fmt::Display,
+    slice: impl FnOnce(&Typed) -> Option<&[T]>,
+) -> Option<Vec<T>> {
+    read_attribute(prim, name, issues, expected, |value| {
+        slice(value)
+            .filter(|_| value.array == array && value.width() == width)
+            .map(<[_]>::to_vec)
     })
 }
 
@@ -110,12 +142,15 @@ pub(crate) fn integer(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Optio
 }
 
 pub(crate) fn integers(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<i128>> {
-    read_attribute(prim, name, issues, "expected an integer array", |value| {
-        value
-            .integers()
-            .filter(|_| value.array && value.width() == 1)
-            .map(<[_]>::to_vec)
-    })
+    read_slice(
+        prim,
+        name,
+        issues,
+        true,
+        1,
+        "expected an integer array",
+        Typed::integers,
+    )
 }
 
 pub(crate) fn integer_tuples(
@@ -125,12 +160,7 @@ pub(crate) fn integer_tuples(
     issues: &mut Issues,
 ) -> Option<Vec<i128>> {
     let expected = format_args!("expected an array of {width}-component integers");
-    read_attribute(prim, name, issues, expected, |value| {
-        value
-            .integers()
-            .filter(|_| value.array && value.width() == width)
-            .map(<[_]>::to_vec)
-    })
+    read_slice(prim, name, issues, true, width, expected, Typed::integers)
 }
 
 pub(crate) fn boolean(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<bool> {
@@ -148,12 +178,7 @@ pub(crate) fn reals(
     issues: &mut Issues,
 ) -> Option<Vec<f64>> {
     let expected = format_args!("expected an array of {width}-component reals");
-    read_attribute(prim, name, issues, expected, |value| {
-        value
-            .reals()
-            .filter(|_| value.array && value.width() == width)
-            .map(<[_]>::to_vec)
-    })
+    read_slice(prim, name, issues, true, width, expected, Typed::reals)
 }
 
 pub(crate) fn vector(
@@ -163,12 +188,7 @@ pub(crate) fn vector(
     issues: &mut Issues,
 ) -> Option<Vec<f64>> {
     let expected = format_args!("expected a {width}-component tuple");
-    read_attribute(prim, name, issues, expected, |value| {
-        value
-            .reals()
-            .filter(|_| !value.array && value.width() == width)
-            .map(<[_]>::to_vec)
-    })
+    read_slice(prim, name, issues, false, width, expected, Typed::reals)
 }
 
 pub(crate) fn vectors3(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<[f64; 3]>> {

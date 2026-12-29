@@ -370,7 +370,7 @@ fn companion_interval_ends_only_at_members_another_scope_lists() {
             record_index: 10,
             scope_record_index: 12,
             local_ordinal: 0,
-            evaluated_value: 1.0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 12,
             owned_ordinal: 0,
@@ -685,6 +685,7 @@ fn a_recipe_name_joins_only_the_tag_with_its_discriminator() {
 mod metadata;
 mod null_locus;
 mod null_owner_parameter;
+mod own_radius;
 mod registered_frame;
 mod registered_null_locus;
 mod unscoped_owner;

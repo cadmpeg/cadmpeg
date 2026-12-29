@@ -5,8 +5,11 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 
 use super::*;
 use crate::design::feature_project::paste_copy::tests::paste_scope;
+use crate::design_v11::records::BodySlotIndex;
 use crate::test_support::stored_states::{base, body, document, id};
-use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseSource;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::identity::Located;
 
 fn slots(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
@@ -42,7 +45,14 @@ fn noted(
         &ctx,
         ir,
         scope,
-        &[(id("base"), unbound)].into(),
+        &[(
+            id("base"),
+            vec![Reported {
+                id: id("base"),
+                unbound,
+            }],
+        )]
+        .into(),
         &inferred.iter().map(|key| id(key)).collect(),
     );
     let mut losses = losses.to_vec();
@@ -72,6 +82,12 @@ fn a_slot_whose_body_the_state_after_the_feature_holds_is_not_reported() {
         let left = noted(&held, unbound, &[], &[slots(feature, keys.len())]);
         assert_eq!(left, Vec::from_iter(expected), "{keys:?}");
     }
+    let unbound = Unbound::Derived {
+        changed: bodies(&["a", "c"]),
+        inserted: Vec::new(),
+    };
+    let left = noted(&held, unbound, &[], &[slots(feature, 2)]);
+    assert_eq!(left, [unstated(feature, 1)]);
     // A slot whose id is not known has no body in the states.
     let unbound = Unbound::Slots(bodies(&["a"]));
     let left = noted(&held, unbound, &[], &[slots(feature, 2)]);
@@ -165,7 +181,11 @@ fn read(
         .iter()
         .map(|(suffix, key)| ((stream.clone(), *suffix), Some(body(key))))
         .collect();
-    unbound(&records, &scope, &pairs).remove(&id("base"))
+    let mut found =
+        unbound(&records, &scope, &Tails::new(), &pairs, &HashMap::new()).remove(&id("base"))?;
+    let Reported { id: of, unbound } = found.pop()?;
+    assert!(found.is_empty() && of == id("base"));
+    Some(unbound)
 }
 
 #[test]
@@ -187,6 +207,68 @@ fn the_records_give_the_unbound_slots_of_a_feature() {
 }
 
 #[test]
+fn the_records_give_the_consumed_bodies_of_a_derived_base() {
+    for kind in ["Derived Base Feature", "DerivedBaseFeature"] {
+        let mut derived = DesignParameterScope::try_empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#11",
+            DesignFeatureKind::native(kind),
+            11,
+        )
+        .unwrap();
+        assert!(read(derived.clone(), &[], &[]).is_none());
+        derived.unbound_outputs = bodies(&["a"]);
+        let Some(Unbound::Derived { changed, inserted }) = read(derived.clone(), &[], &[]) else {
+            panic!("expected the bodies")
+        };
+        assert_eq!((changed, inserted), (bodies(&["a"]), Vec::new()));
+        let located = |value| Located { value, offset: 0 };
+        derived.derived_base_source = Some(DesignDerivedBaseSource {
+            parameter_body: located(1),
+            result_body: located(7),
+            owner_record: located(9),
+            source_body: located(2),
+            result_repeat_offset: 0,
+            snapshot: None,
+        });
+        let found = read(derived, &[], &[]);
+        assert!(matches!(found, Some(Unbound::Slots(_))));
+    }
+}
+
+#[test]
+fn a_body_that_a_derived_base_revises_is_not_one_that_it_inserts() {
+    let history =
+        crate::test_support::history::state_pair("f3d:BREP.part.smbh:asm-history#1", 11, 10);
+    let mut derived = DesignParameterScope::try_empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#11",
+        DesignFeatureKind::native("Derived Base Feature"),
+        11,
+    )
+    .unwrap();
+    crate::test_support::history::set_history_state(&mut derived, 11);
+    derived.unbound_outputs = bodies(&["3", "4"]);
+    let mut slots = BodySlotIndex::build(&[history], &[], &[], None);
+    // A state before the pair inserts body 3, and the scope revises it.
+    slots.histories[0].states[0].inserted = vec![3];
+    slots.histories[0].states[1].inserted = vec![4];
+    let records = Records {
+        body_slots: slots,
+        ..Default::default()
+    };
+    let bound = |history: &str| HashMap::from([(derived.id.clone(), history.to_owned())]);
+    for (histories, expected) in [
+        (HashMap::new(), &["4"][..]),
+        (bound("f3d:BREP.part.smbh:asm-history#1"), &["4"][..]),
+        (bound("f3d:BREP.other.smbh:asm-history#2"), &[][..]),
+    ] {
+        assert_eq!(
+            inserted_outputs(&records, &derived, &histories),
+            bodies(expected)
+        );
+    }
+}
+
+#[test]
 fn the_body_map_pairs_give_each_body_of_a_base_feature() {
     let mut paste = paste_scope(&[], &[20, 30]);
     let pairs = [(20, "a"), (30, "b")];
@@ -198,4 +280,79 @@ fn the_body_map_pairs_give_each_body_of_a_base_feature() {
     assert!(read(paste.clone(), &pairs[..1], &[]).is_none());
     paste.history_inferred = true;
     assert!(read(paste, &pairs, &["a"]).is_none());
+}
+
+/// The losses of the hole `base` and of its thread that the states after the
+/// timeline items leave, where the hole and the thread read `histories`.
+fn left_of_tapped(
+    histories: [&'static str; 2],
+    change: impl Fn(&mut DesignParameterScope, &mut DesignParameterScope),
+) -> Vec<LossNote> {
+    let mut scopes = crate::design_v11::thread::tests::tapped();
+    for scope in &mut scopes {
+        scope.output_bodies.clear();
+        scope.unbound_outputs = bodies(&["a"]);
+    }
+    let [hole, thread] = &mut scopes;
+    change(hole, thread);
+    let mut losses = vec![
+        slots(id("base").as_str(), 1),
+        slots(crate::record_ids::neutral_feature_id(thread).as_str(), 1),
+    ];
+    let of_hole = hole.id.clone();
+    let stream = cadmpeg_f3d_native::ids::native_stream(&of_hole)
+        .unwrap()
+        .to_owned();
+    let item = (stream, u64::from(hole.record_index));
+    let records = Records {
+        design_parameter_scopes: scopes.into(),
+        ..Default::default()
+    };
+    let (ir, scope) = document(base(&[]), &[("before", &[]), ("base", &["a"])]);
+    let scope = Scope::of_items(scope.definition, scope.members, [(id("base"), item)].into());
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let tails = crate::design_v11::StateTailsIndex::new(&records)
+        .tails(|id| Some(histories[usize::from(id != of_hole)]));
+    let unbound = unbound(
+        &records,
+        &scope,
+        &tails,
+        &PairBodies::new(),
+        &HashMap::new(),
+    );
+    StatedOutputs::read(&ctx, &ir, &scope, &unbound, &BTreeSet::new()).note(&mut losses);
+    losses
+}
+
+#[test]
+fn the_thread_of_a_hole_reports_in_the_state_after_the_hole() {
+    assert_eq!(left_of_tapped(["one", "one"], |_, _| ()), []);
+    let thread = |left: Vec<LossNote>| {
+        assert_eq!(left.len(), 1);
+        left[0].message.contains(":40 has 1 affected")
+    };
+    // Without a linked-scope table, the hole takes the state of its thread only
+    // where both are one result.
+    assert!(thread(left_of_tapped(["one", "two"], |_, _| ())));
+    let same_id = |_: &mut DesignParameterScope, thread: &mut DesignParameterScope| {
+        let edit = thread.try_edit(|draft| draft.history_state_id = Some(2));
+        edit.unwrap();
+        thread.unbound_outputs = bodies(&["a"]);
+    };
+    assert!(thread(left_of_tapped(["one", "two"], same_id)));
+    assert!(thread(left_of_tapped(["one", "one"], |_, thread| {
+        thread.unbound_outputs = bodies(&["a", "b"]);
+    })));
+    // A pair with a current body is one result also where a history is inferred.
+    let current = |inferred: bool| {
+        left_of_tapped(["one", "one"], |hole, thread| {
+            hole.output_bodies = bodies(&["c"]);
+            thread.output_bodies = bodies(&["c"]);
+            thread.history_inferred = inferred;
+        })
+    };
+    assert_eq!(current(false), []);
+    assert!(thread(current(true)));
 }

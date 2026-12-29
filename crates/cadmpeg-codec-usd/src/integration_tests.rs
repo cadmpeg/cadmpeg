@@ -204,6 +204,7 @@ fn a_cylinder_with_no_tessellation_is_written_as_an_inscribed_mesh() {
 }
 
 const ROUND_TRIP_DIGITS: usize = 12;
+const ROUND_TRIP_ZERO: f64 = 1e-16;
 
 fn rounded(text: &str) -> String {
     use std::fmt::Write as _;
@@ -212,9 +213,8 @@ fn rounded(text: &str) -> String {
     let flush = |token: &mut String, out: &mut String| {
         let real = token.contains(['.', 'e']);
         match token.parse::<f64>() {
-            Ok(_) if token == "-0" => out.push('0'),
+            Ok(value) if value.abs() < ROUND_TRIP_ZERO => out.push('0'),
             Ok(value) if real => {
-                let value = if value == 0.0 { 0.0 } else { value };
                 write!(
                     out,
                     "{value:.precision$e}",
@@ -249,14 +249,7 @@ fn the_written_layer_is_stable_under_a_second_round_trip() {
         };
         let (once, _) = encode(decode(text).ir());
         let (twice, _) = encode(decode(&once).ir());
-        if name == "intrinsics" {
-            // The first layer adds the edges of a sphere, whose range on their
-            // exact circles the reader puts in the first turn.
-            let (thrice, _) = encode(decode(&twice).ir());
-            assert_eq!(rounded(&twice), rounded(&thrice), "{name}");
-        } else {
-            assert_eq!(rounded(&once), rounded(&twice), "{name}");
-        }
+        assert_eq!(rounded(&once), rounded(&twice), "{name}");
     }
 }
 

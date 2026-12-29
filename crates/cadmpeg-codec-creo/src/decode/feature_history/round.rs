@@ -2,7 +2,7 @@
 //! Round and chamfer radius reconstruction from support geometry.
 
 use super::super::surfaces::prototypes::{prototype_scalar, unique_surface_prototype_associations};
-use super::selections::agreed_feature_geometry_ids;
+use super::selections::affected_geometry;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::{
     circular_cone, solve_planes, ConeEquation, CylinderEquation,
@@ -395,7 +395,13 @@ pub(in super::super) fn round_constant_radius(
     match dimension_radius {
         RoundDimensionRadius::Constant(radius) => {
             if !dimension_radius_agrees(scan, ir, source_carriers, feature_id, radius) {
-                return Ok(None);
+                source_carriers.push_round_radius_assumed(
+                    feature_id,
+                    format!(
+                        "Round feature {feature_id} keeps stated design radius {} over disagreeing generated surface radii",
+                        radius.get()
+                    ),
+                );
             }
             return Ok(Some(radius.get()));
         }
@@ -409,7 +415,13 @@ pub(in super::super) fn round_constant_radius(
         if complete_direct_placed_cylinder_radius_agreement(scan, ir, source_carriers, feature_id)
             .is_some_and(|agrees| !agrees)
         {
-            return Ok(None);
+            source_carriers.push_round_radius_assumed(
+                feature_id,
+                format!(
+                    "Round feature {feature_id} keeps direct radius {} over disagreeing placed cylinder radii",
+                    radius.get()
+                ),
+            );
         }
         return Ok(Some(radius.get()));
     }
@@ -641,11 +653,12 @@ fn round_cap_and_support_ids<'a>(
     scan: &'a ContainerScan<'_>,
     feature_id: u32,
 ) -> Option<([u32; 2], &'a [u32])> {
-    let affected_ids = agreed_feature_geometry_ids(
+    let affected_ids = affected_geometry(
         &scan.features.affected_ids,
         &scan.features.replay_affected_ids,
         feature_id,
-    )?;
+    )
+    .map(|(ids, _)| ids)?;
     let [first_cap_id, second_cap_id, support_ids @ ..] = affected_ids else {
         return None;
     };
@@ -1027,11 +1040,12 @@ pub(in super::super) fn chamfer_constant_distance(
         };
         cones.push(cone);
     }
-    let Some(affected_ids) = agreed_feature_geometry_ids(
+    let Some(affected_ids) = affected_geometry(
         &scan.features.affected_ids,
         &scan.features.replay_affected_ids,
         feature_id,
-    ) else {
+    )
+    .map(|(ids, _)| ids) else {
         return Ok(None);
     };
     let local_planes = placed_planes(scan)?;

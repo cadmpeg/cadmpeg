@@ -23,22 +23,16 @@ use cadmpeg_core::graph::{Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
+use crate::records::node_type::{ASSEMBLY, BODY, INSTANCE, POSITIVE_INSTANCE, TRANSFORM};
 use crate::records::primary::Node;
-use crate::records::{PrimaryRead, PrimaryRecords};
+use crate::records::{PrimaryRead, PrimaryRecords, NULL_XMT};
 use crate::xt::identity::{XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 
-const ASSEMBLY: u16 = 10;
-const INSTANCE: u16 = 11;
-const BODY: u16 = 12;
-const TRANSFORM: u16 = 100;
-const NULL_XMT: u32 = 1;
-const POSITIVE_INSTANCE: u8 = 1;
 const UNIT_SCALE: f64 = 1.0;
 const MILLIMETRES_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 

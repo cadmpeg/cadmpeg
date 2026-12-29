@@ -1,38 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed wire views for persistent work geometry.
 
-use cadmpeg_ir::native::bytes::NativeBytes;
-
 use super::{
-    DesignRecipeReference, DesignVertexRecipe, DesignWorkPlaneConstruction, DesignWorkPointInput,
+    DesignVertexRecipe, DesignWorkPlaneConstruction, DesignWorkPointInput,
     DesignWorkPointInputCarrier, DesignWorkPointOriginPlaneSelection,
-    DesignWorkPointPlaneSelection, DesignWorkPointSketchPointIdentityForm,
-    DesignWorkPointSketchPointSelection,
+    DesignWorkPointPlaneSelection, DesignWorkPointSketchPointSelection, OriginPlaneSelectionRef,
+    PlaneSelectionRef, SketchPointSelectionRef, VertexRecipeRef, WorkPointInputRef,
 };
 use serde::{Serialize, Serializer};
-
-#[derive(Serialize)]
-struct VertexRecipeRef<'a> {
-    record_index: u32,
-    byte_offset: u64,
-    class_tag: &'a str,
-    paired_byte_offset: u64,
-    paired_class_tag: &'a str,
-    recipe_record_index: u32,
-    recipe_record_byte_offset: u64,
-    recipe_id: &'a str,
-    recipe_prefix_offset: u64,
-    recipe_prefix_bytes: NativeBytes<&'a [u8]>,
-    recipe_references: &'a [DesignRecipeReference],
-    recipe_program_offset: u64,
-    recipe_program: &'a [i32],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    recipe_state_id: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    resolved_vertex_slot: Option<i64>,
-    next_record_index: u32,
-    next_byte_offset: u64,
-}
 
 impl Serialize for DesignVertexRecipe {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -62,16 +37,8 @@ impl Serialize for DesignVertexRecipe {
 }
 
 #[derive(Serialize)]
-struct WorkPointInputRef<'a> {
-    record_index: u32,
-    reference_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    carrier: Option<WorkPointCarrierRef<'a>>,
-}
-
-#[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-enum WorkPointCarrierRef<'a> {
+pub(super) enum WorkPointCarrierRef<'a> {
     EdgeRecipe {
         operand_id: &'a str,
     },
@@ -89,114 +56,39 @@ enum WorkPointCarrierRef<'a> {
     },
 }
 
-#[derive(Serialize)]
-struct OriginPlaneSelectionRef<'a> {
-    class_tag: &'a str,
-    asset_id: &'a super::DesignRelaxedGuidText,
-    asset_id_offset: u64,
-    context_id: &'a super::DesignRelaxedGuidText,
-    context_id_offset: u64,
-    identity_record_index: u32,
-    identity_record_offset: u64,
-    primary_identity: u64,
-    primary_identity_offset: u64,
-    plane: u8,
-    next_record_index: u32,
-    next_byte_offset: u64,
-}
-
 impl<'a> OriginPlaneSelectionRef<'a> {
     fn new(selection: &'a DesignWorkPointOriginPlaneSelection, record_index: u32) -> Self {
         Self {
-            class_tag: selection.class_tag.as_str(),
-            asset_id: selection.asset_id(),
-            asset_id_offset: selection.asset_id_offset(),
-            context_id: selection.context_id(),
-            context_id_offset: selection.context_id_offset(),
-            identity_record_index: record_index + 3,
-            identity_record_offset: selection.identity_record_offset(),
+            header: selection.header.wire_ref(record_index, 29),
             primary_identity: selection.primary_identity,
             primary_identity_offset: selection.primary_identity_offset(),
             plane: selection.plane,
-            next_record_index: record_index + 4,
-            next_byte_offset: selection.next_byte_offset(),
         }
     }
-}
-
-#[derive(Serialize)]
-struct PlaneSelectionRef<'a> {
-    class_tag: &'a str,
-    asset_id: &'a super::DesignRelaxedGuidText,
-    asset_id_offset: u64,
-    context_id: &'a super::DesignRelaxedGuidText,
-    context_id_offset: u64,
-    identity_record_index: u32,
-    identity_record_offset: u64,
-    primary_identity: u64,
-    primary_identity_offset: u64,
-    work_plane_scope_record_index: u32,
-    next_record_index: u32,
-    next_byte_offset: u64,
 }
 
 impl<'a> PlaneSelectionRef<'a> {
     fn new(selection: &'a DesignWorkPointPlaneSelection, record_index: u32) -> Self {
         Self {
-            class_tag: selection.class_tag.as_str(),
-            asset_id: &selection.asset_id,
-            asset_id_offset: selection.asset_id_offset,
-            context_id: &selection.context_id,
-            context_id_offset: selection.context_id_offset,
-            identity_record_index: record_index + 3,
-            identity_record_offset: selection.identity_record_offset,
+            header: selection.header.wire_ref(record_index, 29),
             primary_identity: selection.primary_identity,
             primary_identity_offset: selection.primary_identity_offset(),
             work_plane_scope_record_index: selection.work_plane_scope_record_index,
-            next_record_index: record_index + 4,
-            next_byte_offset: selection.next_byte_offset(),
         }
     }
 }
 
-#[derive(Serialize)]
-struct SketchPointSelectionRef<'a> {
-    class_tag: &'a str,
-    asset_id: &'a super::DesignRelaxedGuidText,
-    asset_id_offset: u64,
-    context_id: &'a super::DesignRelaxedGuidText,
-    context_id_offset: u64,
-    identity_record_index: u32,
-    identity_record_offset: u64,
-    #[serde(skip_serializing_if = "crate::history_records::is_default")]
-    identity_form: DesignWorkPointSketchPointIdentityForm,
-    sketch_record_index: u32,
-    sketch_record_index_offset: u64,
-    point_persistent_id: u64,
-    point_persistent_id_offset: u64,
-    point_native_id: &'a str,
-    next_record_index: u32,
-    next_byte_offset: u64,
-}
-
 impl<'a> SketchPointSelectionRef<'a> {
     fn new(selection: &'a DesignWorkPointSketchPointSelection, record_index: u32) -> Self {
+        let frame_len = cadmpeg_core::decode::u64_from_index(selection.identity_form.len());
         Self {
-            class_tag: selection.class_tag.as_str(),
-            asset_id: &selection.asset_id,
-            asset_id_offset: selection.asset_id_offset,
-            context_id: &selection.context_id,
-            context_id_offset: selection.context_id_offset,
-            identity_record_index: record_index + 3,
-            identity_record_offset: selection.identity_record_offset,
+            header: selection.header.wire_ref(record_index, frame_len),
             identity_form: selection.identity_form,
             sketch_record_index: selection.sketch_record_index,
             sketch_record_index_offset: selection.sketch_record_index_offset(),
             point_persistent_id: selection.point_persistent_id,
             point_persistent_id_offset: selection.point_persistent_id_offset(),
             point_native_id: &selection.point_native_id,
-            next_record_index: record_index + 4,
-            next_byte_offset: selection.next_byte_offset(),
         }
     }
 }
@@ -257,17 +149,16 @@ impl Serialize for DesignWorkPlaneConstruction {
 #[cfg(test)]
 mod tests {
     use super::{DesignVertexRecipe, DesignWorkPlaneConstruction, DesignWorkPointInput};
-    use cadmpeg_core::serde_erase::json;
-    use serde::Serialize;
+    use serde::{Deserialize, Serialize};
 
-    #[derive(Serialize)]
-    struct Record<'a, T> {
-        id: &'static str,
-        value: &'a T,
+    #[derive(Serialize, Deserialize)]
+    struct Record<T> {
+        id: String,
+        value: T,
     }
 
-    fn vertex_recipe() -> DesignVertexRecipe {
-        json::from_value(cadmpeg_core::json!({
+    fn vertex_recipe() -> serde_json::Value {
+        cadmpeg_core::json!({
             "record_index": 2,
             "byte_offset": 10,
             "class_tag": "369",
@@ -283,69 +174,46 @@ mod tests {
             "recipe_program": [0],
             "next_record_index": 7,
             "next_byte_offset": 50
-        }))
-        .expect("vertex recipe wire")
-    }
-
-    #[test]
-    fn vertex_recipe_borrowed_json_bytes_match_owned_wire() {
-        let recipe = vertex_recipe();
-        let owned = super::super::DesignVertexRecipeWire::from(recipe.clone());
-        assert_eq!(
-            json::to_vec(&recipe).expect("borrowed wire"),
-            json::to_vec(&owned).expect("owned wire")
-        );
+        })
     }
 
     #[track_caller]
-    fn assert_refused_before_clone<T: Serialize, Owned: Serialize>(
-        id: &'static str,
-        value: &T,
-        owned: &Owned,
+    fn assert_stored_form<T: Serialize + serde::de::DeserializeOwned>(
+        id: &str,
+        value: &serde_json::Value,
     ) {
-        let record = Record { id, value };
-        cadmpeg_test_support::native_serialization::assert_native_limit(
-            &record,
-            cadmpeg_core::json!({"id": record.id, "value": owned}),
+        cadmpeg_test_support::native_serialization::assert_native_limit_of::<Record<T>>(
+            cadmpeg_core::json!({"id": id, "value": value}),
         );
     }
 
     #[test]
-    fn vertex_recipe_native_writer_refuses_retained_limit_before_clone() {
+    fn a_vertex_recipe_keeps_its_stored_form() {
+        assert_stored_form::<DesignVertexRecipe>("f3d:design:vertex-recipe#1", &vertex_recipe());
+    }
+
+    #[test]
+    fn a_work_point_input_keeps_its_stored_form() {
+        assert_stored_form::<DesignWorkPointInput>(
+            "f3d:design:work-point-input#1",
+            &cadmpeg_core::json!({
+                "record_index": 2,
+                "reference_offset": 12,
+                "carrier": {"kind": "vertex_recipe", "recipe": vertex_recipe()}
+            }),
+        );
+    }
+
+    #[test]
+    fn a_work_plane_construction_keeps_its_stored_form() {
         let recipe = vertex_recipe();
-        let owned = super::super::DesignVertexRecipeWire::from(recipe.clone());
-        assert_refused_before_clone("f3d:design:vertex-recipe#1", &recipe, &owned);
-    }
-
-    #[test]
-    fn work_point_input_borrowed_json_bytes_match_owned_wire() {
-        let input = DesignWorkPointInput::try_new(
-            2,
-            12,
-            Some(Box::new(super::DesignWorkPointInputCarrier::VertexRecipe {
-                recipe: vertex_recipe(),
-            })),
-        )
-        .expect("work point input");
-        let owned = super::super::DesignWorkPointInputWire::from(input.clone());
-        assert_eq!(
-            json::to_vec(&input).expect("borrowed wire"),
-            json::to_vec(&owned).expect("owned wire")
+        assert_stored_form::<DesignWorkPlaneConstruction>(
+            "f3d:design:work-plane-construction#1",
+            &cadmpeg_core::json!({
+                "kind": "three_point",
+                "placement_record_index": 9,
+                "inputs": [recipe, recipe, recipe]
+            }),
         );
-        assert_refused_before_clone("f3d:design:work-point-input#1", &input, &owned);
-    }
-
-    #[test]
-    fn work_plane_construction_borrowed_json_bytes_match_owned_wire() {
-        let recipe = vertex_recipe();
-        let inputs = Box::new([recipe.clone(), recipe.clone(), recipe]);
-        let plane = DesignWorkPlaneConstruction::try_new(9, inputs)
-            .expect("three unresolved vertex recipes");
-        let owned = super::super::DesignWorkPlaneConstructionWire::from(plane.clone());
-        assert_eq!(
-            json::to_vec(&plane).expect("borrowed wire"),
-            json::to_vec(&owned).expect("owned wire")
-        );
-        assert_refused_before_clone("f3d:design:work-plane-construction#1", &plane, &owned);
     }
 }

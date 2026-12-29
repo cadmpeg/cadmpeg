@@ -4,8 +4,17 @@
 //! The writer takes each operand that a row names out of the record, and the
 //! reader puts it back, so an operand has one form.
 
+use std::num::NonZeroI8;
+
 use cadmpeg_core::json;
+use cadmpeg_ir::design::dimension::ParameterRef;
+use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use serde_json::{Map, Value};
+
+/// The applied schema of the formula of a parameter.
+pub(crate) const EXPRESSION_API: &str = "CadmpegExpressionAPI:value";
 
 /// The form of an operand in the record and in its property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +27,7 @@ pub(crate) enum Form {
     LengthDimension,
     /// Radians in the record, and degrees in the property.
     AngleDimension,
+    RatioDimension,
     CountDimension,
     BooleanDimension,
     Point,
@@ -214,7 +224,22 @@ const REVOLVE: [Row; 3] = [
     ),
 ];
 
-const FILLET: [Row; 6] = [
+macro_rules! conic {
+    ($kind:literal) => {
+        when(
+            row(
+                "CadmpegFilletAPI:set#",
+                "cadmpeg:fillet:set#:conicRho",
+                "sets/#/section/profile/value/value/rho",
+                Form::RatioDimension,
+            ),
+            "sets/#/section/profile/value/kind",
+            $kind,
+        )
+    };
+}
+
+const FILLET: [Row; 9] = [
     row(
         "CadmpegFilletAPI:set#",
         "cadmpeg:fillet:set#:selectionType",
@@ -275,6 +300,14 @@ const FILLET: [Row; 6] = [
         "sets/#/section/size/kind",
         "offsets",
     ),
+    row(
+        "CadmpegFilletAPI:set#",
+        "cadmpeg:fillet:set#:profile",
+        "sets/#/section/profile/kind",
+        Form::Token(&["circular", "conic", "curvatureContinuous", "native"]),
+    ),
+    conic!("rho"),
+    conic!("center_and_rho"),
 ];
 
 macro_rules! chamfer {
@@ -292,7 +325,7 @@ macro_rules! chamfer {
     };
 }
 
-const CHAMFER: [Row; 10] = [
+const CHAMFER: [Row; 13] = [
     row(
         "CadmpegChamferAPI:set#",
         "cadmpeg:chamfer:set#:sizeType",
@@ -326,6 +359,19 @@ const CHAMFER: [Row; 10] = [
     chamfer!("angle", "/angle", Form::AngleDimension, "width_angle"),
     chamfer!("distance", "/height", Form::LengthDimension, "height_angle"),
     chamfer!("angle", "/angle", Form::AngleDimension, "height_angle"),
+    chamfer!("distance", "/0/distance", Form::LengthDimension, "vertex"),
+    chamfer!(
+        "secondDistance",
+        "/1/distance",
+        Form::LengthDimension,
+        "vertex"
+    ),
+    chamfer!(
+        "thirdDistance",
+        "/2/distance",
+        Form::LengthDimension,
+        "vertex"
+    ),
 ];
 
 const HOLE: [Row; 11] = [
@@ -662,28 +708,92 @@ const FIRST_RUN: [Row; 4] = run!("first", "first/run", Form::LengthDimension);
 const SECOND_RUN: [Row; 4] = run!("second", "second/run", Form::LengthDimension);
 const ANGULAR_RUN: [Row; 4] = run!("first", "angular", Form::AngleDimension);
 
+/// The canonical unit of a quantity of `exponents` of length, mass, angle,
+/// and time.
+fn canonical_unit(exponents: [i32; 4]) -> Option<Unit> {
+    const SYMBOLS: [UnitSymbol; 4] = [
+        UnitSymbol::Mm,
+        UnitSymbol::Kg,
+        UnitSymbol::Rad,
+        UnitSymbol::S,
+    ];
+    let factors = SYMBOLS
+        .into_iter()
+        .zip(exponents)
+        .filter(|(_, exponent)| *exponent != 0)
+        .map(|(symbol, exponent)| {
+            let power = NonZeroI8::new(i8::try_from(exponent).ok()?)?;
+            Some(UnitFactor { symbol, power })
+        });
+    factors.collect::<Option<Vec<_>>>().map(Unit)
+}
+
 /// Defines the parameter `record`, which states a value and no definition, by
 /// a literal of that value.
-pub(crate) fn put_literal_definition(record: &mut Value) {
-    let Some(stated) = at(record, "value/value").cloned() else {
-        put(record, "definition/kind", json!("unset"));
-        return;
+pub(crate) fn put_literal_definition(record: &mut Value) -> Result<(), String> {
+    let literal: Node<ParameterRef> = match at(record, "value/value") {
+        None => {
+            put(record, "definition/kind", json!("unset"));
+            return Ok(());
+        }
+        Some(Value::Bool(value)) => Node::Boolean(*value),
+        Some(Value::String(text)) => Node::Text(text.clone()),
+        Some(value) => {
+            let unit = canonical_unit(super::exponents(record).unwrap_or_default())
+                .ok_or("the dimension of the parameter has an exponent out of range")?;
+            value
+                .as_f64()
+                .and_then(|value| Node::literal(value, unit))
+                .ok_or("the value of the parameter has no literal")?
+        }
     };
-    let unit = match super::exponents(record) {
-        None | Some([0, 0, 0, 0]) => "",
-        Some([1, 0, 0, 0]) => "[mm]",
-        Some([0, 0, 1, 0]) => "[rad]",
-        Some(_) => return,
-    };
-    if !stated.is_number() {
-        return;
-    }
-    let expression = json!({ "text": format!("{stated}{unit}"), "refs": [], "measures": [] });
-    put(
-        record,
-        "definition",
-        json!({ "kind": "expression", "value": { "kind": "neutral", "value": expression } }),
-    );
+    let definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(literal)));
+    let definition = cadmpeg_core::serde_erase::json::to_value(&definition)
+        .map_err(|error| error.to_string())?;
+    put(record, "definition", definition);
+    Ok(())
+}
+
+/// The unit of a quantity of `exponents` that `symbol` names.
+pub(crate) fn display_unit(symbol: &str, exponents: [i32; 4]) -> Option<Value> {
+    let named: UnitSymbol =
+        cadmpeg_core::serde_erase::json::from_value(Value::from(symbol)).ok()?;
+    let unit = Unit::from(named);
+    let (_, of) = unit.canonical()?;
+    let same = [of.length, of.mass, of.angle, of.time].map(i32::from) == exponents;
+    same.then(|| cadmpeg_core::serde_erase::json::to_value(&unit).ok())?
+}
+
+/// The symbol of the unit `value` of one symbol to the first power.
+pub(crate) fn unit_symbol(value: &Value) -> Option<String> {
+    let unit: Unit = cadmpeg_core::serde_erase::json::from_value(value.clone()).ok()?;
+    let symbol = cadmpeg_core::serde_erase::json::to_value(unit.symbol()?).ok()?;
+    symbol.as_str().map(str::to_owned)
+}
+
+/// Whether the reader takes the properties of the applied schema `schema` of a
+/// design prim.
+pub(crate) fn reads_schema(schema: &str) -> bool {
+    const GROUPS: &[&[Row]] = &[
+        &LENGTH_LIMITS,
+        &RESULT,
+        &EXTRUDE,
+        &REVOLVE,
+        &FILLET,
+        &CHAMFER,
+        &HOLE,
+        &DRAFT,
+        &PRIMITIVE,
+        &LAYOUT,
+        &DATUM_TYPE,
+    ];
+    let name = |schema: &'_ str| schema.split(':').next().unwrap_or_default().to_owned();
+    schema == EXPRESSION_API
+        || GROUPS
+            .iter()
+            .copied()
+            .flatten()
+            .any(|row| name(row.schema) == name(schema))
 }
 
 /// The members of the record of `operation` that a record may leave unstated
@@ -743,7 +853,8 @@ pub(crate) fn complete(operation: &str, sets: usize, value: &mut Value) {
     }
 }
 
-/// Puts into each fillet set that rounds edges the hold lines it leaves out.
+/// Puts into each fillet set the members that its other members imply: the
+/// hold lines of a set that rounds edges, and the sizing of its profile.
 pub(crate) fn complete_sets(operation: &str, value: &mut Value) {
     if operation != "fillet" {
         return;
@@ -753,7 +864,44 @@ pub(crate) fn complete_sets(operation: &str, value: &mut Value) {
         if at(set, "kind").and_then(Value::as_str) == Some("edges") && at(set, "hold").is_none() {
             put(set, "hold", json!([null, null]));
         }
+        if at(set, "section/profile/value").is_none() {
+            let implied = match at(set, "section/profile/kind").and_then(Value::as_str) {
+                Some("conic") => json!({ "kind": "rho", "value": {} }),
+                Some("curvature_continuous") => json!({}),
+                _ => continue,
+            };
+            put(set, "section/profile/value", implied);
+        }
     }
+}
+
+/// Puts into fillet set `index` the radii in millimetres at the fractions
+/// `stations` of its edge chain, where the record states no stations.
+pub(crate) fn put_stations(
+    value: &mut Value,
+    index: usize,
+    stations: &[f64],
+    radii: &[f64],
+) -> bool {
+    let size = format!("sets/{index}/section/size");
+    let variable = at(value, &format!("{size}/kind")).and_then(Value::as_str) == Some("variable");
+    let points = format!("{size}/value/points");
+    if !variable || stations.len() != radii.len() || at(value, &points).is_some() {
+        return false;
+    }
+    let literal = |value: f64| json!({ "kind": "literal", "value": value });
+    let stated = stations
+        .iter()
+        .zip(radii)
+        .map(|(station, radius)| {
+            let place = json!({ "along": { "kind": "chain" }, "fraction": literal(*station) });
+            json!({
+                "at": { "kind": "parameter", "value": place },
+                "value": literal(*radius),
+            })
+        })
+        .collect();
+    put(value, &points, stated)
 }
 
 /// The rows of `operation`, whose record is `value`.
@@ -928,6 +1076,7 @@ pub(crate) fn operand(form: Form, value: &Value, length: f64) -> Option<Operand>
             driven(value).or_else(|| Some(Operand::Real(literal()?.as_f64()? / length)))?
         }
         Form::AngleDimension => real(180.0 / std::f64::consts::PI)?,
+        Form::RatioDimension => real(1.0)?,
         Form::CountDimension => {
             driven(value).or_else(|| Some(Operand::Count(literal()?.as_i64()?)))?
         }
@@ -945,6 +1094,7 @@ pub(crate) fn restored(form: Form, operand: Operand, length: f64) -> Value {
         (_, Operand::Token(token)) => Value::from(snake(&token)),
         (_, Operand::Text(text)) => Value::from(text),
         (Form::AngleDimension, Operand::Real(value)) => literal(Value::from(value.to_radians())),
+        (Form::RatioDimension, Operand::Real(value)) => literal(Value::from(value)),
         (_, Operand::Real(value)) => literal(Value::from(value * length)),
         (_, Operand::Count(value)) => literal(Value::from(value)),
         (_, Operand::Bool(value)) => literal(Value::from(value)),

@@ -10,6 +10,7 @@ use crate::design::profile_select::{
     SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -428,7 +429,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: if case.form == Form::Nested {
                             &[]
                         } else {
@@ -796,6 +797,77 @@ fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
             })
             .assert_native();
         }
+    }
+}
+
+const CUT: u64 = 121;
+const BACK: u64 = 124;
+
+/// The ring of the left part runs from its left side along a cut to x 5 and
+/// back. Two lines lie on the cut, and the ring lists each of them once.
+fn bind_cut(form: Form, held: &[Segment], cut: &[Stored]) -> Bound {
+    let left = [&LEFT_PART[..], cut].concat();
+    let right = right_part((DIVIDER, true, [1, 1]));
+    bind(Case {
+        form,
+        segments: &[&RECTANGLE[..], held].concat(),
+        loops: &[(true, &OUTLINE)],
+        parts: &[&left, &right],
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    })
+}
+
+#[test]
+fn doubled_curves_along_a_cut_into_a_part_leave_the_outline() {
+    let both: [Stored; 2] = [(CUT, false, [1, 1]), (BACK, false, [1, 1])];
+    let inside: Segment = (CUT, (0.0, 5.0), (5.0, 5.0));
+    let on_the_edge: Segment = (CUT, (0.0, 0.0), (5.0, 0.0));
+    let outside: Segment = (CUT, (0.0, 20.0), (5.0, 20.0));
+    for form in [Form::Nested, Form::CurveSelection] {
+        bind_cut(form, &[], &both).assert_outline(Some("{115, 121, 124}"));
+        bind_cut(form, &[inside], &both).assert_outline(Some("{115, 124}"));
+        bind_cut(form, &[], &both[..1]).assert_native();
+        bind_cut(form, &[], &[both[0], both[0]]).assert_native();
+        for held in [on_the_edge, outside] {
+            bind_cut(form, &[held], &both).assert_native();
+        }
+    }
+}
+
+#[test]
+fn two_held_curves_along_a_cut_lie_on_one_another() {
+    let both: [Stored; 2] = [(CUT, false, [1, 1]), (BACK, false, [1, 1])];
+    let cut: Segment = (CUT, (0.0, 5.0), (5.0, 5.0));
+    for form in [Form::Nested, Form::CurveSelection] {
+        let back: Segment = (BACK, (5.0, 5.0), (0.0, 5.0));
+        bind_cut(form, &[cut, back], &both).assert_outline(Some("{115}"));
+        for apart in [
+            (BACK, (5.0, 3.0), (0.0, 3.0)),
+            (BACK, (9.0, 5.0), (6.0, 5.0)),
+        ] {
+            bind_cut(form, &[cut, apart], &both).assert_native();
+        }
+    }
+}
+
+/// The outline does not hold the third part, whose ring has no curve of
+/// another one.
+#[test]
+fn a_ring_of_its_own_is_no_cut() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let apart: [Stored; 2] = [(CUT, false, [1, 1]), (BACK, false, [1, 1])];
+    for form in [Form::Nested, Form::CurveSelection] {
+        bind(Case {
+            form,
+            loops: &[(true, &OUTLINE)],
+            parts: &[&LEFT_PART, &right, &apart],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+        .assert_native();
     }
 }
 

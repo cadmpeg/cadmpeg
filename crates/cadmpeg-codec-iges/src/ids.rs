@@ -11,8 +11,8 @@ use std::fmt;
 
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey,
-    LoopId, PcurveId, PmiId, PointId, ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    LoopId, OccurrenceId, PcurveId, PmiId, PointId, ProceduralCurveId, ProceduralSurfaceId,
+    ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
 
 pub(crate) fn directory_lookup_key<'a>(
@@ -86,14 +86,16 @@ pub(crate) enum Word {
     ImplicitOuter,
     LegacySingleParent,
     PlacedDirectrix,
+    PlacedFirstRail,
     PlacedGeneratrix,
+    PlacedSecondRail,
     PlacedSource,
     ReversedRail,
     Start,
 }
 
 impl Word {
-    const fn text(self) -> &'static str {
+    pub(crate) const fn text(self) -> &'static str {
         match self {
             Self::Body => "body",
             Self::BoundedPlane => "bounded-plane",
@@ -103,7 +105,9 @@ impl Word {
             Self::ImplicitOuter => "implicit-outer",
             Self::LegacySingleParent => "legacy-single-parent",
             Self::PlacedDirectrix => "placed-directrix",
+            Self::PlacedFirstRail => "placed-first-rail",
             Self::PlacedGeneratrix => "placed-generatrix",
+            Self::PlacedSecondRail => "placed-second-rail",
             Self::PlacedSource => "placed-source",
             Self::ReversedRail => "reversed-rail",
             Self::Start => "start",
@@ -254,6 +258,52 @@ impl fmt::Display for Stem {
     }
 }
 
+/// One part of a key that a [`Stem`] spells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyPart<'a> {
+    Directory(u32),
+    Number(usize),
+    Text(&'a str),
+}
+
+impl<'a> KeyPart<'a> {
+    pub(crate) fn all(key: &'a str) -> impl Iterator<Item = Self> {
+        key.split([':', '-']).map(|text| {
+            if let Some(sequence) = text.strip_prefix('D').and_then(|text| text.parse().ok()) {
+                Self::Directory(sequence)
+            } else if let Ok(number) = text.parse() {
+                Self::Number(number)
+            } else {
+                Self::Text(text)
+            }
+        })
+    }
+}
+
+/// The id of a record of `kind` that the writer derives from the record
+/// `source`. A `part` that starts with `@` tells one copy from another.
+pub(crate) fn writer_id(kind: &str, source: &str, part: impl fmt::Display) -> String {
+    format!("iges:writer:{kind}#{}{part}", source.replace('#', "/"))
+}
+
+/// The decoded record of which `id` is a copy, through the copies that
+/// [`writer_id`] names, or `id` itself.
+pub(crate) fn decoded_source(id: &str) -> Option<String> {
+    let mut id = id.to_owned();
+    loop {
+        if id.starts_with("iges:model:") {
+            return Some(id);
+        }
+        let (kind, copied) = id.strip_prefix("iges:writer:")?.split_once('#')?;
+        let copied = copied.rsplit_once('@').map_or(copied, |(copied, _)| copied);
+        let source = copied.replacen('/', "#", 1);
+        if source.split(':').nth(2)?.split_once('#')?.0 != kind {
+            return None;
+        }
+        id = source;
+    }
+}
+
 /// Declare one minter over a const-admitted `iges:{scope}:{kind}` namespace.
 macro_rules! minter {
     ($(#[$meta:meta])* $name:ident, $ty:ty, $scope:literal, $kind:literal) => {
@@ -291,7 +341,7 @@ minter!(
 minter!(
     /// The drawing record named by this key.
     drawing,
-    cadmpeg_ir::drawings::DrawingId,
+    cadmpeg_ir::ids::DrawingId,
     "model",
     "drawing"
 );
@@ -315,6 +365,13 @@ minter!(
     LoopId,
     "model",
     "loop"
+);
+minter!(
+    /// The occurrence named by this key.
+    occurrence,
+    OccurrenceId,
+    "model",
+    "occurrence"
 );
 minter!(
     /// The pcurve named by this key.
@@ -343,6 +400,13 @@ minter!(
     ProceduralSurfaceId,
     "model",
     "procedural-surface"
+);
+minter!(
+    /// The product definition named by this key.
+    product_definition,
+    ProductDefinitionId,
+    "model",
+    "product-definition"
 );
 minter!(
     /// The region named by this key.
@@ -405,9 +469,18 @@ minter!(
 #[derive(Clone, Copy)]
 pub(crate) struct DirectoryId(pub(crate) u32);
 
+impl DirectoryId {
+    const NAMESPACE: &str = "iges:entity:directory#";
+
+    /// The sequence that `id` names, where it is such an id.
+    pub(crate) fn sequence(id: &str) -> Option<u32> {
+        id.strip_prefix(Self::NAMESPACE)?.parse().ok()
+    }
+}
+
 impl fmt::Display for DirectoryId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "iges:entity:directory#{}", self.0)
+        write!(formatter, "{}{}", Self::NAMESPACE, self.0)
     }
 }
 
@@ -423,7 +496,7 @@ pub(crate) fn directory_entity(sequence: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::directory_lookup_key;
+    use super::{curve, decoded_source, directory_lookup_key, writer_id, KeyPart, Stem, Word};
 
     #[test]
     fn directory_lookup_key_uses_stack_storage_for_full_u32_range() {
@@ -439,6 +512,45 @@ mod tests {
         let mut short = [0_u8; 3];
         assert_eq!(
             directory_lookup_key("iges:model:edge#D", 1, &mut short),
+            None
+        );
+    }
+
+    #[test]
+    fn the_parts_of_a_key_are_those_of_its_stem() {
+        let parts = |stem: Stem| {
+            let key = stem.to_string();
+            KeyPart::all(&key)
+                .map(|part| match part {
+                    KeyPart::Directory(sequence) => format!("directory {sequence}"),
+                    KeyPart::Number(number) => format!("number {number}"),
+                    KeyPart::Text(text) => format!("text {text}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parts(
+                Stem::directory(1_u32)
+                    .child(3_u32)
+                    .slot(2_usize)
+                    .tail(Word::End)
+            ),
+            ["directory 1", "directory 3", "number 2", "text end"]
+        );
+        assert_eq!(
+            parts(Stem::word_directory(Word::BoundedPlane, 5_u32).tail_index(1_usize)),
+            ["text bounded", "text plane", "directory 5", "number 1"]
+        );
+    }
+
+    #[test]
+    fn a_copy_of_a_copy_has_the_source_of_the_first() {
+        let source = curve(&Stem::directory(7_u32));
+        let copy = writer_id("curve", source.as_str(), "@use0");
+        let again = writer_id("curve", &copy, "@use1");
+        assert_eq!(decoded_source(&again).as_deref(), Some(source.as_str()));
+        assert_eq!(
+            decoded_source(&writer_id("pcurve", source.as_str(), "")),
             None
         );
     }

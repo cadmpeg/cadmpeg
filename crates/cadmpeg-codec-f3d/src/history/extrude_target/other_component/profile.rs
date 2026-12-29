@@ -21,7 +21,7 @@ use crate::history::recipe_index::RecipeTopologyCache;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
-use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
@@ -113,14 +113,9 @@ fn names(message: &str, name: &str) -> bool {
 }
 
 pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
-    for (id, face) in faces {
-        let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
-            continue;
-        };
-        if let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() {
-            extrude.extrude_profile_faces.push(face);
-        }
-    }
+    crate::history::extrude_target::apply_extrude_state(scopes, faces, |extrude, face| {
+        extrude.extrude_profile_faces.push(face);
+    });
 }
 
 impl Inputs<'_> {

@@ -13,7 +13,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::bytes::local_reference_len;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
-use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::records::identity::{located_references_at, Located};
 
 use super::assembly_alignment::exact_assembly_alignment_with_types;
@@ -100,6 +100,7 @@ use crate::layout::marked_reciprocal_hole_tail_end as marked_tail_end;
 use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::reciprocal_hole_tail as hole_tail;
 use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -108,8 +109,9 @@ use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::ids;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::scope_layout::{
-    fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid, sole,
+    common_scope_tail_length, fixed_tail_previous_history_offset, sole,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
     RigidGroupLayout, TYPED_CLOSING_REFERENCE_EXTRA,
 };
@@ -322,7 +324,11 @@ fn read_streams(
             .map(|(code, row)| (*code, (row.type_guid.as_str(), row.version)))
             .collect::<HashMap<_, _>>();
         let body_owners = if full_history_payloads {
-            timeline_body_owners(bytes, &records, class_types.values().copied())
+            timeline_body_owners(
+                bytes,
+                &records,
+                crate::design::decode::meta::bulk_stream_types(types, &entry.name),
+            )
         } else {
             HashMap::new()
         };
@@ -330,7 +336,11 @@ fn read_streams(
             && body_owners
                 .values()
                 .flatten()
-                .any(TimelineBodyOwner::keeps_sources);
+                .any(TimelineBodyOwner::pastes);
+        let moves_bodies = body_owners
+            .values()
+            .flatten()
+            .any(|owner| owner.pastes() && !owner.keeps_sources());
         let metadata = if full_history_payloads
             && (needs_browser_metadata
                 || class_types.values().any(|row| {
@@ -382,6 +392,12 @@ fn read_streams(
             groups: paste_metadata
                 .and_then(|metadata| {
                     super::base_feature::paste_groups::group_sources(stream_view, metadata).ok()
+                })
+                .unwrap_or_default(),
+            moves: paste_metadata
+                .filter(|_| moves_bodies)
+                .and_then(|metadata| {
+                    super::base_feature::paste_groups::move_groups(stream_view, metadata).ok()
                 })
                 .unwrap_or_default(),
         };
@@ -509,15 +525,22 @@ fn read_streams(
             identity_joint_origins,
             &mut losses,
         );
+        super::geometric_relationship::bind_numbered_paths(
+            stream_view,
+            &records,
+            &stream_types,
+            scan,
+            &mut out[stream_scope_start..],
+        )?;
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            losses.extend(records_without_scope(
-                bytes,
-                &records,
-                &stream_types,
-                &out[stream_scope_start..],
-                &entry.name,
-            ));
+            let unread =
+                records_without_scope(bytes, &records, &stream_types, &out[stream_scope_start..]);
+            losses.extend(
+                unread.iter().filter_map(|(family, records)| {
+                    unread_records_loss(family, records, &entry.name)
+                }),
+            );
         }
     }
     Ok(DecodedParameterScopes {
@@ -528,20 +551,25 @@ fn read_streams(
     })
 }
 
-/// One loss for each feature type with records that have no admitted scope. The
-/// type table of the stream gives the type, because tables inside other records
-/// store class tags in the form of a record header. A rigid-group frame that is
-/// kept as undecoded is reported there.
+/// The records of each feature type that have no admitted scope. The type table
+/// of the stream gives the type, because tables inside other records store
+/// class tags in the form of a record header. A rigid-group frame that is kept
+/// as undecoded is reported there. A paste object whose owned scope is read is
+/// read with that scope.
 fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &crate::design::decode::meta::StreamTypes<'_>,
     scopes: &[DesignParameterScope],
-    stream: &str,
-) -> Vec<LossNote> {
+) -> BTreeMap<String, BTreeSet<u32>> {
     let admitted = scopes
         .iter()
-        .map(|scope| scope.record_index)
+        .flat_map(|scope| {
+            let owner = scope
+                .base_feature_construction()
+                .and_then(DesignBaseFeatureConstruction::timeline_owner);
+            std::iter::once(scope.record_index).chain(owner)
+        })
         .collect::<HashSet<_>>();
     let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
     for (entity, (guid, _)) in types {
@@ -565,20 +593,25 @@ fn records_without_scope(
         }
     }
     unread
-        .into_iter()
-        .filter_map(|(family, unread)| {
-            let code = if family == "Position" {
-                crate::loss::F3dLossCode::PositionEnvelopeUnparsed
-            } else {
-                crate::loss::F3dLossCode::FeatureScopeEnvelopeUnparsed
-            };
-            Some(code.note(format!(
-                "{} {family} record(s) of {stream}, the first of them record {}, have no admitted scope frame; their features are not read.",
-                unread.len(),
-                unread.first()?
-            )))
-        })
-        .collect()
+}
+
+/// The loss for the `records` of one feature type that have no admitted scope.
+fn unread_records_loss(family: &str, records: &BTreeSet<u32>, stream: &str) -> Option<LossNote> {
+    let mut named = NamedRecords::default();
+    for record in records {
+        named.push(&record.to_string());
+    }
+    let code = if family == "Position" {
+        crate::loss::F3dLossCode::PositionEnvelopeUnparsed
+    } else {
+        crate::loss::F3dLossCode::FeatureScopeEnvelopeUnparsed
+    };
+    (!named.is_empty()).then(|| {
+        code.note(format!(
+            "{} {family} record(s) of {stream} have no admitted scope frame; their features are not read. Records: {named}.",
+            named.count()
+        ))
+    })
 }
 
 fn decode_header_chunk(
@@ -1444,17 +1477,18 @@ fn decode_header_chunk(
                 *slot = construction;
             }
         }
-        let legacy_form = scope
+        let legacy_carriers = scope
             .assembly_alignment()
             .and_then(|alignment| {
-                let assembly::DesignAssemblyAlignmentForm::SolvedOnly {
+                let assembly::DesignAssemblyAlignmentForm::Solved {
                     solved_frame,
-                    limits,
+                    carriers: None,
+                    ..
                 } = alignment.form.as_ref()?
                 else {
                     return None;
                 };
-                let carriers = match exact_legacy_as_built_421_operands(
+                let operands = match exact_legacy_as_built_421_operands(
                     ctx,
                     bytes,
                     records,
@@ -1463,24 +1497,27 @@ fn decode_header_chunk(
                     recipes,
                     solved_frame,
                 ) {
-                    Ok((carriers, input_loss)) => {
+                    Ok((operands, input_loss)) => {
                         losses.extend(input_loss);
-                        carriers?
+                        operands?
                     }
                     Err(error) => return Some(Err(error)),
                 };
-                Some(Ok(
-                    assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
-                        carriers,
-                        solved_frame: solved_frame.clone(),
-                        limits: limits.clone(),
-                        frames_field_present: true,
-                    },
-                ))
+                Some(Ok(assembly::DesignAssemblyLegacyCarriers {
+                    operands,
+                    frames_field_present: true,
+                }))
             })
             .transpose()?;
-        if let (Some(alignment), Some(form)) = (scope.assembly_alignment_mut(), legacy_form) {
-            alignment.form = Some(form);
+        if let (
+            Some(assembly::DesignAssemblyAlignment {
+                form: Some(assembly::DesignAssemblyAlignmentForm::Solved { carriers, .. }),
+                ..
+            }),
+            Some(legacy),
+        ) = (scope.assembly_alignment_mut(), legacy_carriers)
+        {
+            *carriers = Some(legacy);
         }
         {
             let construction = component_insert_construction(bytes, records, &scope, losses)?;
@@ -1583,6 +1620,13 @@ fn decode_header_chunk(
                 super::geometric_relationship::read(stream_view, records, &scope, stream_types);
             if let Some(relationship) = &relationship {
                 losses.extend(super::geometric_relationship::assumption_losses(
+                    relationship,
+                ));
+                losses.extend(super::geometric_relationship::pose_losses(
+                    stream_view,
+                    records,
+                    &scope,
+                    stream_types,
                     relationship,
                 ));
             }
@@ -2040,14 +2084,21 @@ fn compare_scope_variant_payloads(
     left: &DesignParameterScope,
     right: &DesignParameterScope,
 ) -> Result<EnvelopeComparison, CodecError> {
+    let scales = [left, right].map(DesignParameterScope::scale_operation);
     let (Ok(mut left), Ok(mut right)) = (
         cadmpeg_core::serde_erase::to_json_value(left),
         cadmpeg_core::serde_erase::to_json_value(right),
     ) else {
         return Ok(EnvelopeComparison::Different);
     };
-    strip_scope_variant_provenance(ctx, &mut left, true)?;
-    strip_scope_variant_provenance(ctx, &mut right, true)?;
+    for (value, scale) in [&mut left, &mut right].into_iter().zip(scales) {
+        strip_scope_variant_provenance(ctx, value, true)?;
+        let stored = value.get_mut("scale_operation");
+        if let (Some(scale), Some(serde_json::Value::Object(stored))) = (scale, stored) {
+            let assumed = scale.assumed_beside_plain_group.into();
+            stored.insert("assumed_layout".to_owned(), assumed);
+        }
+    }
     if left == right {
         return Ok(EnvelopeComparison::Equivalent);
     }
@@ -2579,20 +2630,27 @@ fn parse_registered_parameter_scope(
         let move_face_frame = type_family.as_ref().map_or_else(
             || {
                 kind_offsets.clone().any(|at| {
-                    cadmpeg_f3d_native::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
-                        .is_some_and(|(kind_view, _)| {
-                            let kind = kind_view.to_owned_string();
-                            scope_feature_kind(&kind, None)
-                                == Some(scope::DesignFeatureKind::MoveFace)
-                        })
+                    cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+                        bytes,
+                        at,
+                        1..=256,
+                        Utf16Controls::Reject,
+                    )
+                    .is_some_and(|(kind_view, _)| {
+                        let kind = kind_view.to_owned_string();
+                        scope_feature_kind(&kind, None) == Some(scope::DesignFeatureKind::MoveFace)
+                    })
                 })
             },
             |family| *family == scope::DesignFeatureKind::MoveFace,
         );
         for at in kind_offsets {
-            let Some((kind_view, kind_end)) =
-                cadmpeg_f3d_native::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
-            else {
+            let Some((kind_view, kind_end)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+                bytes,
+                at,
+                1..=256,
+                Utf16Controls::Reject,
+            ) else {
                 continue;
             };
             let Some(tail_length) = paired_at.checked_sub(kind_end) else {
@@ -2629,7 +2687,7 @@ fn parse_registered_parameter_scope(
             {
                 continue;
             }
-            let fixed_tail = matches!(tail_length, 72 | 76 | 77 | 78 | 82 | 87 | 88 | 104 | 110)
+            let fixed_tail = common_scope_tail_length(tail_length)
                 || (kind == "Canvas"
                     && (exact_canvas_scope_tail(bytes.get(kind_end..paired_at)?, record_index)
                         || exact_typed_canvas_scope_tail(bytes.get(kind_end..paired_at)?)));
@@ -2638,7 +2696,6 @@ fn parse_registered_parameter_scope(
                     && reciprocal_hole_tail(bytes.get(kind_end..paired_at)?, record_index)
                         .is_some());
             if fixed_tail
-                && parameter_scope_tail_length_is_valid(kind, tail_length)
                 && fixed_candidate
                     .replace((at, kind_end, tail_length, ScopeTailForm::Fixed, 0))
                     .is_some()
@@ -2718,9 +2775,8 @@ fn parse_registered_parameter_scope(
             paste_table_at.is_none_or(|table_at| table_at.checked_add(4 + 11 + 4) == Some(kind_at))
         });
         let kind = scope_feature_kind(&kind_text, type_family.as_ref())?;
-        let source_kind = (kind_text != kind.as_str()
-            || kind == scope::DesignFeatureKind::PathPattern)
-            .then_some(kind_text);
+        let source_kind =
+            (kind_text != kind.as_str() || kind.is_selected_by_type()).then_some(kind_text);
         let label_bytes = label_units.checked_mul(2)?;
         let label = if label_units > 0 {
             let (value, _) = tail_label(bytes.get(..paired_at)?, kind_end)?;
@@ -3370,14 +3426,7 @@ fn bind_reciprocal_hole_thread_suppression(
         .collect::<Vec<_>>();
     let mut forms = std::collections::HashMap::<u32, Option<(u32, bool, bool)>>::new();
     for (_, thread, _, _, form) in &members {
-        forms
-            .entry(*thread)
-            .and_modify(|agreed| {
-                if *agreed != Some(*form) {
-                    *agreed = None;
-                }
-            })
-            .or_insert(Some(*form));
+        cadmpeg_core::collections::insert_consistent(&mut forms, *thread, *form);
     }
     for (hole, thread, flag_at, suppressed, _) in members {
         let mut bound = false;
@@ -3718,10 +3767,9 @@ pub(in crate::design) fn scope_feature_kind(
     let literal = scope::DesignFeatureKind::try_from(stored.to_owned()).ok()?;
     Some(match (literal, type_family) {
         (_, Some(family)) => family.clone(),
-        (
-            scope::DesignFeatureKind::PathPattern | scope::DesignFeatureKind::SilhouetteSplit,
-            None,
-        ) => scope::DesignFeatureKind::native(stored),
+        (literal, None) if literal.is_selected_by_type() => {
+            scope::DesignFeatureKind::native(stored)
+        }
         (literal, None) => literal,
     })
 }

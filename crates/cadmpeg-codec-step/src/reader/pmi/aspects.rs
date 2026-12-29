@@ -8,13 +8,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{CurveId, OccurrenceId, PointId, SurfaceId};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::TessellationId;
 
-use super::super::source_entities::{topology_entities, SourceEntity};
+use super::super::source_entities::{source_entities, topology_entities, SourceEntity};
 use super::super::topology::TopologyData;
 use super::super::{
     entity_type, named_parameter, source_numeric_id, step_source_id, RecordExt, ValueExt,
@@ -73,15 +73,10 @@ impl Carriers {
     }
 
     fn of_record(&self, id: u64) -> impl Iterator<Item = SourceEntity> + '_ {
-        let points = self.points.get(&id).into_iter().flatten();
-        let curves = self.curves.get(&id).into_iter().flatten();
-        let surfaces = self.surfaces.get(&id).into_iter().flatten();
         let mesh = TessellationId::from(ids::tessellation(kind!("mesh"), id));
-        points
-            .cloned()
-            .map(SourceEntity::Point)
-            .chain(curves.cloned().map(SourceEntity::Curve))
-            .chain(surfaces.cloned().map(SourceEntity::Surface))
+        source_entities(&self.points, id, SourceEntity::Point)
+            .chain(source_entities(&self.curves, id, SourceEntity::Curve))
+            .chain(source_entities(&self.surfaces, id, SourceEntity::Surface))
             .chain(
                 self.meshes
                     .contains(&mesh)
@@ -101,6 +96,7 @@ pub(in crate::reader) struct Aspects<'a> {
     target_features: HashMap<u64, Link>,
     claims: HashSet<u64>,
     charged: BTreeSet<u64>,
+    missing_occurrences: BTreeSet<(u64, u64)>,
     assumed: BTreeSet<u64>,
     losses: Vec<LossNote>,
 }
@@ -180,6 +176,7 @@ impl<'a> Aspects<'a> {
             target_features: datum_target_features(exchange),
             claims: HashSet::new(),
             charged: BTreeSet::new(),
+            missing_occurrences: BTreeSet::new(),
             assumed: BTreeSet::new(),
             losses: Vec::new(),
         })
@@ -370,7 +367,7 @@ impl<'a> Aspects<'a> {
         if let Some(component) = component_path(record) {
             let place = Place {
                 location: component.location,
-                path: self.occurrence_path(component.location),
+                path: self.occurrence_path(aspect, component.location),
             };
             let by_targets = self.collect(component.aspect, Some(&place), found, ctx)?;
             self.claims.insert(aspect);
@@ -586,12 +583,12 @@ impl<'a> Aspects<'a> {
             .collect()
     }
 
-    fn occurrence_path(&self, location: u64) -> OccurrencePath {
+    fn occurrence_path(&mut self, aspect: u64, location: u64) -> OccurrencePath {
         let record = self.exchange.records().get(location);
         let multi = record.and_then(|record| {
             introduced(record, "MULTI_LEVEL_REFERENCE_DESIGNATOR", 6, 0).and_then(ValueExt::list)
         });
-        let usages = match multi {
+        let usages: Vec<u64> = match multi {
             Some(usages) => usages.iter().filter_map(ValueExt::reference).collect(),
             None => vec![location],
         };
@@ -599,7 +596,13 @@ impl<'a> Aspects<'a> {
         let mut held = true;
         for usage in usages {
             let id = occurrence_id(usage);
-            held &= self.occurrences.contains(&id);
+            let present = self.occurrences.contains(&id);
+            held &= present;
+            if !held && self.missing_occurrences.insert((aspect, usage)) {
+                self.losses.push(StepLossCode::PmiAspectUnresolved.note(format!(
+                    "COMPONENT_PATH_SHAPE_ASPECT #{aspect} references occurrence #{usage}, which is not a decoded occurrence of the assembly"
+                )));
+            }
             steps.push(PathStep::new(if held {
                 StepRef::Occurrence(id)
             } else {

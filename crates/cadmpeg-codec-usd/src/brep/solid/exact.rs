@@ -407,10 +407,18 @@ impl Carriers {
     }
 
     /// Gives each face and edge of `brep` its exact carrier when the carrier
-    /// agrees with the NURBS form, and returns the number that do not agree.
-    /// `faces` and `edges` are the array elements of the records of `brep`.
-    pub(crate) fn apply(&self, brep: &mut Brep, faces: &[usize], edges: &[usize]) -> usize {
+    /// agrees with the NURBS form, and returns the number that do not agree
+    /// and the oriented edges whose pcurve has other parameters than the exact
+    /// surface and was taken out. `faces` and `edges` are the array elements of
+    /// the records of `brep`.
+    pub(crate) fn apply(
+        &self,
+        brep: &mut Brep,
+        faces: &[usize],
+        edges: &[usize],
+    ) -> (usize, Vec<usize>) {
         let mut refused = 0;
+        let mut untrimmed = Vec::new();
         for (record, element) in edges.iter().enumerate() {
             let Some(exact) = self.edges.get(element) else {
                 continue;
@@ -459,15 +467,16 @@ impl Carriers {
                 .all(|use_| traces(brep, exact, *use_) == Some(true))
             {
                 for use_ in uses {
-                    if let Some(oriented) = brep.oriented_edges.get_mut(use_) {
-                        oriented.pcurve = None;
+                    let oriented = brep.oriented_edges.get_mut(use_);
+                    if oriented.is_some_and(|oriented| oriented.pcurve.take().is_some()) {
+                        untrimmed.push(use_);
                     }
                 }
             }
             brep.analytic_surfaces.push(exact.clone());
             brep.faces[record].surface = (Catalog::Analytic, brep.analytic_surfaces.len() - 1);
         }
-        refused
+        (refused, untrimmed)
     }
 }
 

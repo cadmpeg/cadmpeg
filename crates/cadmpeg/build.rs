@@ -9,6 +9,9 @@
 //! are emitted, because printing a missing path is cargo's always-rerun
 //! trick. A ref that is only packed still misses the first commit that
 //! creates its loose file; that gap is accepted.
+//!
+//! Also gives the Windows binary the main-thread stack that Linux and macOS
+//! give it.
 
 fn git(args: &[&str]) -> Option<String> {
     std::process::Command::new("git")
@@ -37,7 +40,28 @@ fn stamp_inputs() -> Vec<String> {
     head.into_iter().chain(reference).collect()
 }
 
+/// The main thread of a Windows program gets 1 MiB unless the binary asks for
+/// more, and the check of a large part needs more than that in a debug build.
+/// The worker threads of `cadmpeg-core` and the main thread on Linux and macOS
+/// have 8 MiB.
+const WINDOWS_STACK_BYTES: usize = 8 << 20;
+
+fn windows_stack_argument() -> Option<String> {
+    let target = |name: &str| std::env::var(format!("CARGO_CFG_TARGET_{name}")).ok();
+    if target("OS")? != "windows" {
+        return None;
+    }
+    Some(if target("ENV")? == "msvc" {
+        format!("/STACK:{WINDOWS_STACK_BYTES}")
+    } else {
+        format!("-Wl,--stack,{WINDOWS_STACK_BYTES}")
+    })
+}
+
 fn main() {
+    if let Some(argument) = windows_stack_argument() {
+        println!("cargo:rustc-link-arg-bins={argument}");
+    }
     let revision = git(&["rev-parse", "--short=12", "HEAD"]);
     if revision.is_some() {
         for path in stamp_inputs() {

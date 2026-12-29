@@ -2,7 +2,7 @@
 //! The relations and dimensions of the planar sketches of a part, as their
 //! records state them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -10,6 +10,8 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Planar, RadialMeasure};
 use cadmpeg_ir::design::stated_relation::{Place, SketchLocus, StatedRelation, StoredOperand};
 use cadmpeg_ir::scalar::PositiveAngle;
+
+use crate::carchive::reader::{WalkedGroup, WalkedProjection};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchConstraint {
@@ -394,5 +396,102 @@ impl TryFrom<SketchConstraintDefinitionInput> for SketchConstraintDefinition {
             return Err("a sketch relation must name its operands");
         }
         Ok(Self(kind))
+    }
+}
+
+/// The array of a sketch's records that a handle selects from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ArrayKind {
+    Point,
+    Line,
+    Arc,
+    Ellipse,
+    Spline,
+    Parabola,
+}
+
+/// An operand of a relation-table row: a place of the sketch, or what the record of an entity
+/// projected from outside the sketch names, where the walk read it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum RowPlace {
+    Own(SketchLocus),
+    Outside(Option<WalkedProjection>),
+}
+
+/// A row of flag `0` whose operands are each a place of the sketch or an entity outside it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowRelation {
+    pub(crate) code: u32,
+    pub(crate) operands: Vec<(ArrayKind, RowPlace)>,
+    /// The name of the dimension that sizes the relation.
+    pub(crate) size: Option<String>,
+}
+
+/// A dimension of `sketch`, with its operands.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowDimension {
+    pub(crate) id: SketchConstraintId,
+    pub(crate) sketch: SketchId,
+    pub(crate) class: String,
+    /// The name of its parameter.
+    pub(crate) name: String,
+    pub(crate) measure: Option<u32>,
+    /// The operands, or none where a handle names no record that has a place.
+    pub(crate) operands: Option<Vec<(ArrayKind, RowPlace)>>,
+}
+
+/// The polygons and the patterns of one relation group of `sketch`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowGroup {
+    pub(crate) sketch: SketchId,
+    /// The key of the lane whose offsets the members have.
+    pub(crate) lane: String,
+    /// The center of each entry of the group.
+    pub(crate) centers: Vec<Option<RowPlace>>,
+    pub(crate) group: WalkedGroup,
+}
+
+/// The rows of the relation tables that name entities outside their sketch, and the records that
+/// the handles of the sketches select.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct RowRelations {
+    pub(crate) rows: HashMap<SketchConstraintId, RowRelation>,
+    pub(crate) slots: HashMap<(SketchId, ArrayKind, u16), SketchEntityId>,
+    pub(crate) groups: Vec<RowGroup>,
+    pub(crate) dimensions: Vec<RowDimension>,
+    /// The relation instances whose dimension the sketch does not apply, by id.
+    pub(crate) unapplied: HashSet<String>,
+    /// The lanes whose rows are those that the walk of the archive read, by lane id, each with the
+    /// rows that belong to no known sketch.
+    pub(crate) unowned: HashMap<String, Vec<UnownedRow>>,
+}
+
+/// A row that belongs to no known sketch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnownedRow {
+    pub(crate) id: String,
+    /// The feature that owns most records of the block of the row.
+    pub(crate) feature: Option<String>,
+}
+
+impl RowRelations {
+    pub(crate) fn extend(&mut self, read: Self) {
+        self.rows.extend(read.rows);
+        for (slot, entity) in read.slots {
+            self.slots.entry(slot).or_insert(entity);
+        }
+        self.unapplied.extend(read.unapplied);
+        for dimension in read.dimensions {
+            let known = |known: &RowDimension| known.id == dimension.id;
+            if !self.dimensions.iter().any(known) {
+                self.dimensions.push(dimension);
+            }
+        }
+        self.unowned.extend(read.unowned);
+        for group in read.groups {
+            if !self.groups.contains(&group) {
+                self.groups.push(group);
+            }
+        }
     }
 }

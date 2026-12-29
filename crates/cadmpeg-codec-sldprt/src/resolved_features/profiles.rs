@@ -78,7 +78,7 @@ use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
-use crate::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::word::{class_tag_at, CLASS_TAG_BIT};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -86,9 +86,9 @@ use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{HashMap, HashSet};
@@ -239,6 +239,32 @@ impl ExactProfiles {
     ) -> &[crate::carchive::references::ReferenceList] {
         let lists = self.slice(lane, |walk| &walk.reference_lists);
         in_span(lists, span, |list, at| list.at < at)
+    }
+
+    /// The closing words of the one surface feature in `span` of the lane
+    /// `lane`.
+    pub(crate) fn surface_words(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<crate::carchive::surface_words::SurfaceWords> {
+        let words = self.walks.get(lane)?.surfaces.words.iter();
+        let mut words = words.filter(|(end, _)| span.start < *end && *end <= span.end);
+        let (_, first) = words.next()?;
+        words.next().is_none().then_some(*first)
+    }
+
+    /// The boxes of pieces in `span` of the lane `lane`, in stream order.
+    pub(crate) fn piece_boxes(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::surface_words::PieceBox] {
+        let surfaces = self.walks.get(lane).map(|walk| &walk.surfaces);
+        let boxes = surfaces.map_or(&[][..], |surfaces| surfaces.boxes.as_slice());
+        let first = boxes.partition_point(|piece| piece.at < span.start);
+        let last = boxes.partition_point(|piece| piece.at < span.end);
+        boxes.get(first..last).unwrap_or_default()
     }
 
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
@@ -596,13 +622,12 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.fills, |fill| span.contains(&fill.at))
     }
 
-    pub(crate) fn mirror_plane(
+    pub(crate) fn mirror(
         &self,
         lane: &str,
         name: &str,
-    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+    ) -> Option<&crate::carchive::reader::WalkedMirror> {
         sole::sole_in(&self.walks.get(lane)?.mirrors, |held| held.name == name)
-            .map(|held| &held.plane)
     }
 
     /// The points at which the references of the lane `lane` name a face of the Hole Wizard feature
@@ -727,15 +752,9 @@ impl ExactProfiles {
     ) -> Option<&str> {
         let long = end
             .checked_sub(6)
-            .filter(|&at| View::u16_le_at(payload, at) == Some(LONG_TAG_WORD))
-            .and_then(|at| View::u32_le_at(payload, at + 2))
-            .filter(|index| index & LONG_CLASS_TAG_BIT != 0)
-            .and_then(|index| {
-                self.walks
-                    .get(lane)?
-                    .long_tags
-                    .get(&(index & !LONG_CLASS_TAG_BIT))
-            });
+            .and_then(|at| class_tag_at(payload, at))
+            .filter(|&(_, tag_end)| tag_end == end)
+            .and_then(|(index, _)| self.walks.get(lane)?.long_tags.get(&index));
         if let Some(class) = long {
             return Some(class);
         }
@@ -854,6 +873,52 @@ impl ExactProfiles {
         self.walks.get(lane).map(|walk| &walk.known_tags)
     }
 
+    /// What the sketch record whose object pointer stands at `at` names outside its sketch, where
+    /// the walk of the lane read it.
+    pub(crate) fn projection(
+        &self,
+        lane: &str,
+        at: usize,
+    ) -> Option<&crate::carchive::reader::WalkedProjection> {
+        let projections = self.slice(lane, |walk| &walk.projections);
+        let index = projections.binary_search_by_key(&at, |projection| projection.at);
+        projections.get(index.ok()?)
+    }
+
+    /// The sketch object that the profile feature `name` of the lane `lane` has in the earlier
+    /// stream `config`.
+    pub(crate) fn shared_sketch(
+        &self,
+        lane: &str,
+        config: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedSketch> {
+        let shared = self.slice(lane, |walk| &walk.shared_sketches);
+        let (_, index) = sole::sole_in(shared, |(feature, _)| feature == name)?;
+        let sketches = self.slice(config, |walk| &walk.sketches);
+        sole::sole_in(sketches, |sketch| sketch.index == Some(*index))
+    }
+
+    /// The first record of each sketch object of the earlier stream `config` that profile features
+    /// of the lane `lane` have, with the name of the feature.
+    pub(crate) fn shared_sketch_owners(&self, lane: &str, config: &str) -> Vec<(usize, &str)> {
+        let shared = self.slice(lane, |walk| &walk.shared_sketches).iter();
+        let owned = shared.filter_map(|(name, _)| {
+            let sketch = self.shared_sketch(lane, config, name)?;
+            Some((sketch.records.first()?.0, name.as_str()))
+        });
+        owned.collect()
+    }
+
+    /// The sketches of the lane, where the walk reached its end.
+    pub(crate) fn walked_sketches(
+        &self,
+        lane: &str,
+    ) -> Option<&[crate::carchive::reader::WalkedSketch]> {
+        let walk = self.walks.get(lane)?;
+        walk.stop().is_none().then_some(&walk.sketches[..])
+    }
+
     pub(crate) fn walk_stop(&self, lane: &str) -> Option<crate::carchive::WalkStop> {
         self.walks.get(lane)?.stop()
     }
@@ -947,6 +1012,119 @@ struct UnreadRecords<'a> {
     lists: &'a SketchRecordLists,
     markers: &'a SortedOffsets,
     classes: Option<&'a HashMap<u16, String>>,
+}
+
+/// The sketch object of a profile feature that the `Config-N` stream of its lane holds.
+struct SharedObject<'a> {
+    lane: &'a FeatureInputLane,
+    sketch: &'a crate::carchive::reader::WalkedSketch,
+    lists: SketchRecordLists,
+    classes: Option<&'a HashMap<u16, String>>,
+}
+
+/// What the records of a shared sketch object give.
+#[derive(Default)]
+struct SharedEntities {
+    entities: Vec<SketchEntity>,
+    outside_profile: HashSet<SketchEntityId>,
+    /// The records that give no entity.
+    unread: Vec<usize>,
+}
+
+impl<'a> SharedObject<'a> {
+    fn of(
+        context: super::lane_cache::CachedLaneContext<'_, 'a>,
+        lanes: &'a [FeatureInputLane],
+        lane: &FeatureInputLane,
+        feature: &crate::records::Feature,
+    ) -> Option<Self> {
+        let exact = context.exact?;
+        let mut configs = lanes.iter().filter(|other| {
+            is_supplemental_config_lane(other) && other.configuration == lane.configuration
+        });
+        let (config, None) = (configs.next()?, configs.next()) else {
+            return None;
+        };
+        let sketch = exact.shared_sketch(&lane.id, &config.id, &feature.name)?;
+        Some(Self {
+            lane: config,
+            sketch,
+            lists: SketchRecordLists::new(&config.native_payload),
+            classes: exact.known_tags(&config.id),
+        })
+    }
+
+    fn entities(
+        &self,
+        sketch: &SketchId,
+        ordinal: u32,
+        project: &impl Fn([f64; 2]) -> Option<Point2>,
+    ) -> SharedEntities {
+        let payload = &self.lane.native_payload;
+        let lane = self.lane.key();
+        let mut read = SharedEntities::default();
+        for &(offset, _) in &self.sketch.records {
+            if super::sketch_lists::external_record(payload, offset) {
+                continue;
+            }
+            let listed = listed_entity(
+                payload,
+                &self.lists,
+                offset,
+                &|_| true,
+                project,
+                ChordTest::Required,
+                self.classes,
+            );
+            let Some(Ok(listed)) = listed else {
+                read.unread.push(offset);
+                continue;
+            };
+            let Ok(id) = SketchEntityId::mint(format!(
+                "sldprt:model:sketch-entity#markers:{lane}:{ordinal}:record:{offset}"
+            )) else {
+                continue;
+            };
+            let construction = marker_is_construction(
+                payload,
+                &self.lists,
+                offset,
+                &listed.geometry,
+                listed.construction,
+            );
+            let mut entity = SketchEntity::new(id, sketch.clone(), listed.geometry)
+                .with_read_construction(construction);
+            entity.helper = helper_record(payload, &self.lists, offset, self.classes);
+            entity.list_record = Some(ListRecord {
+                lane: lane.to_owned(),
+                offset,
+            });
+            if listed.outside_profile {
+                read.outside_profile.insert(entity.id().clone());
+            }
+            read.entities.push(entity);
+        }
+        read
+    }
+
+    /// The loss of the curve records that give no entity.
+    fn unread(
+        &self,
+        read: &SharedEntities,
+        project: &impl Fn([f64; 2]) -> Option<Point2>,
+        owner: &str,
+    ) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        let records = UnreadRecords {
+            payload: &self.lane.native_payload,
+            lists: &self.lists,
+            markers: &SortedOffsets::new([]),
+            classes: self.classes,
+        };
+        let curves = read.unread.iter().copied();
+        let curves = curves
+            .filter(|&offset| super::sketch_lists::curve_record(&self.lane.native_payload, offset));
+        unread_curve_records_loss(&records, curves, project, owner)
+    }
 }
 
 fn unread_curve_records_loss(
@@ -1984,7 +2162,7 @@ fn collect_marker_arc_centers(
         }
         let Some([u, v]) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -2449,6 +2627,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 .map(|marker| (marker.offset(), marker.id()))
                 .collect::<HashMap<_, _>>();
             let owns = |at: usize| object_marker_ids.contains_key(&u64_from_index(at));
+            let in_object = |at: usize| {
+                let offset = u64_from_index(at);
+                owns(at) || (start..end).contains(&offset) && !marker_offsets.contains(offset)
+            };
             let reads_from_record = |marker: &SketchInputEntity| {
                 index_from_u64(marker.offset())
                     .and_then(|offset| {
@@ -2634,6 +2816,25 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             &|position: [f64; 2]| transform?.place(native_cell(position)),
                             texts,
                         );
+                        let mut sketch = sketch;
+                        if let Some(shared) =
+                            SharedObject::of(cached_context, lanes, lane, native_feature)
+                        {
+                            let place =
+                                |position: [f64; 2]| transform?.place(native_cell(position));
+                            let read = shared.entities(&sketch_id, native_feature.ordinal, &place);
+                            let owner =
+                                format!("Sketch {sketch_id} (feature {})", native_feature.name);
+                            losses.extend(shared.unread(&read, &place, &owner));
+                            let closed = marker_sketch_profiles(
+                                &read.entities,
+                                |_| true,
+                                &read.outside_profile,
+                            );
+                            sketch.profiles = SketchProfiles::try_from(closed).unwrap_or_default();
+                            sketch_entities.extend(read.entities);
+                            held_geometry.outside_profile.extend(read.outside_profile);
+                        }
                         sketches.push(sketch);
                         plane_bindings.record(&sketch_id, binding);
                     }
@@ -2807,9 +3008,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                         extended_linked_inline_line_endpoints,
                                         extended_identity_inline_line_endpoints,
                                     ];
-                                    let stored = |ends: [cadmpeg_ir::units::FiniteVector<2>; 2]| {
-                                        ends.map(cadmpeg_ir::units::FiniteVector::get)
-                                    };
+                                    let stored =
+                                        |ends: [cadmpeg_ir::scalar::FiniteVector<2>; 2]| {
+                                            ends.map(cadmpeg_ir::scalar::FiniteVector::get)
+                                        };
                                     let mut endpoints = readers
                                         .iter()
                                         .find_map(|read| {
@@ -3324,7 +3526,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     record_lists,
                     offset,
-                    &owns,
+                    &in_object,
                     &project_coordinates,
                     ChordTest::Required,
                     classes,
@@ -3346,9 +3548,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     .endpoints
                     .into_iter()
                     .flatten()
-                    .filter_map(|at| object_marker_ids.get(&u64_from_index(at)))
-                    .map(|id| (*id).to_owned())
-                    .collect();
+                    .map(|at| object_marker_ids.get(&u64_from_index(at)))
+                    .map(|id| id.map(|id| (*id).to_owned()))
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default();
                 let Some(bit) = listed.construction else {
                     continue;
                 };
@@ -5185,7 +5388,7 @@ mod detached_legacy_sketch_tests {
             constructed_marker = constructed_marker.with_test_identity(object_index, None);
             constructed_marker.state_value = None;
             constructed_marker.coordinates_m =
-                coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+                coordinates_m.and_then(cadmpeg_ir::scalar::FiniteVector::new);
             constructed_marker.links = None;
             constructed_marker
         }

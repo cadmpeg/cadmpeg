@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer-loss vocabulary and attributable loss notes.
 
+use crate::ids::Identity;
 use std::fmt;
 
 use crate::provenance::SourceProvenance;
@@ -627,6 +628,23 @@ impl fmt::Display for LossKind {
     }
 }
 
+/// The ids of a give-up that its loss carries, from which the decode
+/// wrapper names the records dropped with each give-up (§3.3). The report's
+/// wire form leaves them out: its text states them.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum GiveUpIds {
+    Charge { named: Identity, tail: Tail },
+    Needs { record: Identity, needs: Identity },
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Tail {
+    pub(crate) dropped: Vec<String>,
+    pub(crate) marked: Option<Vec<String>>,
+    pub(crate) stated: Vec<String>,
+    pub(crate) lost: Vec<String>,
+}
+
 /// One attributable instance of incomplete or approximate transfer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -663,12 +681,17 @@ pub struct LossNote {
     /// wrapper reads (CADIR §3.3). The wire form leaves them out.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
-    pub(crate) give_up: Option<Box<crate::unknown::part::GiveUpIds>>,
+    pub(crate) give_up: Option<Box<crate::report::loss::GiveUpIds>>,
     /// What the note is about, in the words of the codec that charges it, so
     /// that [`withdraw`] finds it. The wire form leaves it out.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     subject: Option<Box<str>>,
+    /// The field names this note reports, when a later step narrows them
+    /// without parsing [`Self::message`]. The wire form leaves them out.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    fields: Option<Box<[Box<str>]>>,
 }
 
 impl LossNote {
@@ -684,6 +707,7 @@ impl LossNote {
             entity: None,
             give_up: None,
             subject: None,
+            fields: None,
         }
     }
 
@@ -721,6 +745,32 @@ impl LossNote {
         self.subject = Some(subject.to_string().into());
         self
     }
+
+    /// Returns whether this note is [about](Self::about) `subject`.
+    #[must_use]
+    pub fn is_about(&self, subject: impl fmt::Display) -> bool {
+        let subject = subject.to_string();
+        self.subject.as_deref() == Some(subject.as_str())
+    }
+
+    /// Attaches the field names this note reports so a later step can narrow
+    /// them without parsing [`Self::message`].
+    #[must_use]
+    pub fn with_fields(mut self, fields: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        self.fields = Some(
+            fields
+                .into_iter()
+                .map(|field| Box::from(field.as_ref()))
+                .collect(),
+        );
+        self
+    }
+
+    /// Returns the field names attached with [`Self::with_fields`].
+    #[must_use]
+    pub fn fields(&self) -> Option<&[Box<str>]> {
+        self.fields.as_deref()
+    }
 }
 
 /// Takes back each note of kind `code` that is [about](LossNote::about)
@@ -734,6 +784,10 @@ cadmpeg_core::named_optional_field!(deserialize_strict_floor, Severity, "strict_
 cadmpeg_core::named_optional_field!(deserialize_provenance, SourceProvenance, "provenance");
 cadmpeg_core::named_optional_field!(deserialize_count, u64, "count");
 cadmpeg_core::named_optional_field!(deserialize_entity, String, "entity");
+
+#[doc(hidden)]
+pub mod decode;
+pub(crate) mod read;
 
 #[cfg(test)]
 mod tests;

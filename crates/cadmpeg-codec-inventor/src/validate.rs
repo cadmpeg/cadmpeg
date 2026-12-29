@@ -962,6 +962,19 @@ fn add_property_references(
             references.extend([*entity_link, *condition, *option]);
             references.extend(parameters);
         }
+        PmDcFeaturePropertyKind::LoftFaceLoopParticipant {
+            face_item,
+            edge_items,
+            group,
+            ..
+        } => {
+            references.extend([*face_item, *group]);
+            references.extend(edge_items.references());
+        }
+        PmDcFeaturePropertyKind::LoftFaceLoopGroup { items, owner, .. } => {
+            references.extend(items.references());
+            references.push(*owner);
+        }
         PmDcFeaturePropertyKind::MappedPoint { curve, .. } => references.push(*curve),
         PmDcFeaturePropertyKind::Placement {
             transform,
@@ -1692,7 +1705,7 @@ fn validate_segments(data: &NativeData, findings: &mut Vec<Finding>) {
                     != Some(section.long_references.len())
                 || metadata_by_token
                     .get(section.token.as_str())
-                    .is_none_or(|meta| meta.header_values[5] & 0xff != 10))
+                    .is_none_or(|meta| crate::rse::meta_version_major(&meta.header_values) != 10))
         {
             findings.push(finding(Check::NativeLinks,
                 "Long metadata references require section 7, segment major 10, and the declared entry count".into(),
@@ -2093,27 +2106,22 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
             .map(|occurrence| occurrence.occurrence_id),
         "UFRxDoc occurrence id",
     );
-    let assembly_ids = data
-        .assembly_occurrences
-        .iter()
-        .map(|occurrence| occurrence.occurrence_id)
-        .collect::<HashSet<_>>();
-    let mut actual_counts = HashMap::new();
-    let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
+    let recorded = recorded_occurrences(data);
     let assembly_document = is_assembly_document(ir);
+    let joined = joined_occurrences(ir, data);
+    let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
     for occurrence in data
         .ufrx
         .occurrences()
         .iter()
         .filter(|occurrence| !occurrence.is_document_entry())
     {
-        let reference = resolve(occurrence);
-        if let Some(reference) = reference {
-            *actual_counts.entry(reference.reference_id).or_insert(0_u64) += 1;
-        }
-        if reference.is_none()
-            || (assembly_document && !assembly_ids.contains(&occurrence.occurrence_id))
-        {
+        let resolved = resolve(occurrence).is_some_and(|reference| {
+            !assembly_document
+                || recorded.contains(&occurrence.occurrence_id)
+                || reference.sets_state_2000()
+        });
+        if !resolved {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor UFRxDoc occurrence does not resolve to its file and assembly records"
@@ -2123,13 +2131,11 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         }
     }
     for reference in data.ufrx.external_references() {
-        let joined = actual_counts
+        let joined = joined
             .get(&reference.reference_id)
             .copied()
             .unwrap_or_default();
-        if checked_declared_count(reference, &actual_counts)
-            .is_some_and(|declared| declared != joined)
-        {
+        if !joined.agree_with(reference) {
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor external-reference occurrence count does not match its typed records"
@@ -2140,9 +2146,56 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
     }
 }
 
-fn joined_occurrence_counts(data: &NativeData) -> HashMap<u32, u64> {
+/// The `UFRxDoc` occurrences that join one external reference.
+#[derive(Debug, Default, Clone, Copy)]
+struct JoinedOccurrences {
+    listed: u64,
+    /// Those of `listed` that have an `AmDc` occurrence. A document that is not an assembly stores
+    /// none and counts them all.
+    recorded: u64,
+}
+
+impl JoinedOccurrences {
+    /// Whether the declared count of `reference` agrees with the listed occurrences. A reference
+    /// with state bit `0x2000` and no recorded occurrence can declare more than the document
+    /// lists.
+    fn agree_with(self, reference: &ExternalReferenceRecord) -> bool {
+        let declared = u64::from(reference.occurrence_count);
+        if reference.sets_state_2000() && self.recorded == 0 {
+            declared >= self.listed
+        } else {
+            declared == self.listed
+        }
+    }
+
+    /// The number of `AmDc` occurrences that the declared count of `reference` calls for. An
+    /// occurrence without one is allowed when the reference sets state bit `0x2000`.
+    fn declared_records(self, reference: &ExternalReferenceRecord) -> u64 {
+        let declared = u64::from(reference.occurrence_count);
+        if !reference.sets_state_2000() {
+            declared
+        } else if self.recorded == 0 {
+            0
+        } else {
+            let unrecorded = self.listed - self.recorded;
+            declared.max(unrecorded) - unrecorded
+        }
+    }
+}
+
+/// The ids of the occurrences that have an `AmDc` occurrence.
+fn recorded_occurrences(data: &NativeData) -> HashSet<u32> {
+    data.assembly_occurrences
+        .iter()
+        .map(|occurrence| occurrence.occurrence_id)
+        .collect()
+}
+
+fn joined_occurrences(ir: &CadIr, data: &NativeData) -> HashMap<u32, JoinedOccurrences> {
+    let recorded = recorded_occurrences(data);
+    let assembly_document = is_assembly_document(ir);
     let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
-    let mut counts = HashMap::new();
+    let mut joined = HashMap::<_, JoinedOccurrences>::new();
     for occurrence in data
         .ufrx
         .occurrences()
@@ -2150,26 +2203,14 @@ fn joined_occurrence_counts(data: &NativeData) -> HashMap<u32, u64> {
         .filter(|occurrence| !occurrence.is_document_entry())
     {
         if let Some(reference) = resolve(occurrence) {
-            *counts.entry(reference.reference_id).or_default() += 1;
+            let counts = joined.entry(reference.reference_id).or_default();
+            counts.listed += 1;
+            if !assembly_document || recorded.contains(&occurrence.occurrence_id) {
+                counts.recorded += 1;
+            }
         }
     }
-    counts
-}
-
-/// External-reference state bit `0x2000`. Its role is unknown. A reference that sets it and that
-/// no occurrence joins can keep a nonzero occurrence count.
-const UNJOINED_COUNT_STATE: u16 = 0x2000;
-
-/// The declared count that the joined occurrences must match. A reference with state bit
-/// `0x2000` that no occurrence joins keeps a declared count without an occurrence record and is
-/// exempt.
-fn checked_declared_count(
-    reference: &ExternalReferenceRecord,
-    joined: &HashMap<u32, u64>,
-) -> Option<u64> {
-    let unjoined = !joined.contains_key(&reference.reference_id);
-    let exempt = reference.state[0] & UNJOINED_COUNT_STATE != 0;
-    (!(unjoined && exempt)).then_some(u64::from(reference.occurrence_count))
+    joined
 }
 
 fn validate_assembly(
@@ -2219,12 +2260,18 @@ fn validate_assembly(
         }
     }
     if is_assembly_document(ir) && !data.ufrx.external_references().is_empty() {
-        let actual_counts = joined_occurrence_counts(data);
+        let joined = joined_occurrences(ir, data);
         let declared = data
             .ufrx
             .external_references()
             .iter()
-            .filter_map(|reference| checked_declared_count(reference, &actual_counts))
+            .map(|reference| {
+                joined
+                    .get(&reference.reference_id)
+                    .copied()
+                    .unwrap_or_default()
+                    .declared_records(reference)
+            })
             .sum::<u64>();
         if declared != cadmpeg_core::decode::u64_from_index(data.assembly_occurrences.len()) {
             findings.push(finding(
@@ -2276,6 +2323,8 @@ fn validate_assembly(
                     visibility_off: &data.design_view_visibility,
                     groundings: &data.assembly_groundings,
                     record_ordinals: Some(&record_ordinals),
+                    // Decides only the cause of an occurrence that is left out.
+                    every_record_read: false,
                 },
             )?
         };
@@ -2296,8 +2345,6 @@ fn validate_assembly(
     Ok(())
 }
 
-const META_HEADER_REGISTRY_MAJOR: usize = 5;
-
 fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
     let unique_segments = cadmpeg_core::decode::unique_keys(
         data.registry.iter().map(|entry| entry.segment_id.as_str()),
@@ -2306,8 +2353,10 @@ fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
         .iter()
         .filter(|meta| unique_segments.contains(meta.segment_id.as_str()))
         .map(|meta| {
-            let [major, _] = meta.header_values[META_HEADER_REGISTRY_MAJOR].to_le_bytes();
-            (meta.token.as_str(), major)
+            (
+                meta.token.as_str(),
+                crate::rse::meta_version_major(&meta.header_values),
+            )
         })
         .collect()
 }

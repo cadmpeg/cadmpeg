@@ -241,3 +241,23 @@ fn dimension_attachments_require_one_owner_reference() {
     assert_eq!(attachments_of(&dimension_element(0, b"")), None);
     assert_eq!(attachments_of(&dimension_element(2, b"")), None);
 }
+
+#[test]
+fn dimension_attachments_ignore_nested_offset_compounds_without_header() {
+    let mut bytes =
+        b"\xe3\xe2\xe2\xe1\x08\x05\xf6\xe3\x80\xdb\x8f\x2e\xe1\xe1\x0a\xf6\xf6\x29\xe3\x33"
+            .to_vec();
+    // First attach_ptr link with 3 offset entries, the third carrying a compound
+    // whose array lacks the `f7 <class> fb` header of a top-level `att_offsets`.
+    bytes.extend_from_slice(b"\xe3\x25\x85\xe9\xf8\x03\xf7\x46\xfb");
+    bytes.extend_from_slice(b"\xe3\xf7\x47\x2e\x18\x18");
+    bytes.extend_from_slice(b"\xf1\xf7\x46\xe3\x2f\x79\x00");
+    bytes.extend_from_slice(b"\xe3\x57\x88\x85\xf8\x14\x8a\x56\x32");
+    bytes.extend_from_slice(b"\xf2\xf7\x49\xf7\x80\xa9");
+    // Second attach_ptr link.
+    bytes.extend_from_slice(b"\xe3\x25\x85\xe9\xf8\x02\xf7\x46\xfb\xe3\xf7\x47\x2e\x18\x18");
+    assert_eq!(
+        attachments_of(&bytes),
+        Some(vec![(0x25, 0x05e9), (0x25, 0x05e9)])
+    );
+}

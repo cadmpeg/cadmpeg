@@ -2,22 +2,26 @@
 //! The geometry of the solved model and of the stored states of one scope, by
 //! entity id, and the entities that each body reaches.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::{CurveGeometry, InlineCurve, InlineSurface, SurfaceGeometry};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::geometry::{
+    Curve, InlineCurve, InlineSurface, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, VertexId};
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeEnds, Face, Loop, LoopBoundary, Point, Sense, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::transform::Transform;
 
 use super::{EntityPool, LiveState, PagedBits};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
 pub(super) struct BaseGeometry<'a> {
     pub(super) layer: TopoLayer<'a>,
+    pub(super) geometry: &'a Topology,
     pub(super) reach: Reach<'a>,
 }
 
@@ -26,25 +30,11 @@ impl<'a> BaseGeometry<'a> {
         let mut layer = TopoLayer::default();
         layer.record(geometry);
         let reach = Reach::new(geometry);
-        Self { layer, reach }
-    }
-}
-
-struct CarrierRow<'a, G, I> {
-    geometry: &'a G,
-    inline: OnceLock<Option<I>>,
-}
-
-impl<'a, G, I: Clone> CarrierRow<'a, G, I> {
-    const fn new(geometry: &'a G) -> Self {
         Self {
+            layer,
             geometry,
-            inline: OnceLock::new(),
+            reach,
         }
-    }
-
-    fn inline(&self, form: impl FnOnce(&'a G) -> Option<I>) -> Option<I> {
-        self.inline.get_or_init(|| form(self.geometry)).clone()
     }
 }
 
@@ -52,8 +42,8 @@ impl<'a, G, I: Clone> CarrierRow<'a, G, I> {
 pub(super) struct TopoLayer<'a> {
     points: FastMap<&'a str, &'a Point>,
     vertices: FastMap<&'a str, &'a Vertex>,
-    curves: FastMap<&'a str, CarrierRow<'a, CurveGeometry, InlineCurve>>,
-    surfaces: FastMap<&'a str, CarrierRow<'a, SurfaceGeometry, InlineSurface>>,
+    curves: FastMap<&'a str, &'a Curve>,
+    surfaces: FastMap<&'a str, &'a SurfaceGeometry>,
     edges: FastMap<&'a str, &'a Edge>,
     coedges: FastMap<&'a str, &'a Coedge>,
     loops: FastMap<&'a str, &'a Loop>,
@@ -66,17 +56,13 @@ impl<'a> TopoLayer<'a> {
             .extend(topology.points.iter().map(|row| (row.id.as_str(), row)));
         self.vertices
             .extend(topology.vertices.iter().map(|row| (row.id.as_str(), row)));
-        self.curves.extend(
-            topology
-                .curves
-                .iter()
-                .map(|row| (row.id.as_str(), CarrierRow::new(&row.geometry))),
-        );
+        self.curves
+            .extend(topology.curves.iter().map(|row| (row.id.as_str(), row)));
         self.surfaces.extend(
             topology
                 .surfaces
                 .iter()
-                .map(|row| (row.id.as_str(), CarrierRow::new(&row.geometry))),
+                .map(|row| (row.id.as_str(), &row.geometry)),
         );
         self.edges
             .extend(topology.edges.iter().map(|row| (row.id.as_str(), row)));
@@ -103,6 +89,8 @@ impl<'a> TopoLayer<'a> {
 pub(super) struct TopoIndex<'a> {
     base: &'a TopoLayer<'a>,
     pub(super) changed: TopoLayer<'a>,
+    /// The solved model and the records of each stored state.
+    pub(super) stored: Vec<&'a Topology>,
 }
 
 impl<'a> TopoIndex<'a> {
@@ -110,6 +98,7 @@ impl<'a> TopoIndex<'a> {
         Self {
             base,
             changed: TopoLayer::default(),
+            stored: Vec::new(),
         }
     }
 
@@ -143,7 +132,9 @@ impl<'a> TopoIndex<'a> {
 
     fn inline_curve(&self, curve: &CurveId) -> Option<InlineCurve> {
         self.row(|layer| &layer.curves, curve.as_str())?
-            .inline(|geometry| geometry.solved().and_then(InlineCurve::from_solved))
+            .geometry
+            .solved()
+            .and_then(InlineCurve::from_solved)
     }
 
     pub(super) fn edge_inline_curve(&self, edge: &EdgeId, forward: bool) -> Option<InlineCurve> {
@@ -161,19 +152,24 @@ impl<'a> TopoIndex<'a> {
         Some(if forward { [start, end] } else { [end, start] })
     }
 
-    pub(super) fn edge_direction(&self, edge: &EdgeId, forward: bool) -> Option<UnitVector3> {
-        let [start, end] = self.edge_endpoints(edge, forward)?;
-        let (start, end) = (start.get(), end.get());
-        let direction = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
-            end.x - start.x,
-            end.y - start.y,
-            end.z - start.z,
-        ))?;
-        matches!(
-            self.edge_inline_curve(edge, forward),
-            Some(InlineCurve::Line(_))
-        )
-        .then_some(direction)
+    pub(super) fn edge_witness(
+        &self,
+        edge: &EdgeId,
+        forward: bool,
+    ) -> Option<cadmpeg_ir::design::selection::Witness> {
+        let edge_row = self.edge(edge)?;
+        let curve = edge_row
+            .carrier
+            .curve()
+            .and_then(|id| self.row(|layer| &layer.curves, id.as_str()))
+            .copied();
+        let endpoints = self.edge_endpoints(edge, forward);
+        let mut witness =
+            cadmpeg_ir::design::selection::Witness::of_edge(edge_row, curve, endpoints).ok()?;
+        if !forward {
+            witness.direction = witness.direction.map(UnitVector3::reversed);
+        }
+        Some(witness)
     }
 
     pub(super) fn single_loop_face_boundary(
@@ -211,7 +207,8 @@ impl<'a> TopoIndex<'a> {
 
     fn inline_surface(&self, face: &Face) -> Option<InlineSurface> {
         self.row(|layer| &layer.surfaces, face.surface.as_str())?
-            .inline(|geometry| geometry.solved().and_then(InlineSurface::from_solved))
+            .solved()
+            .and_then(InlineSurface::from_solved)
     }
 
     pub(super) fn face_surface(&self, face: &FaceId) -> Option<(InlineSurface, Sense)> {
@@ -223,16 +220,68 @@ impl<'a> TopoIndex<'a> {
         &self,
         face: &FaceId,
     ) -> Option<(cadmpeg_ir::math::Point3, UnitVector3)> {
-        let (InlineSurface::Plane(plane), sense) = self.face_surface(face)? else {
+        let face = self.face(face)?;
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = self
+            .row(|layer| &layer.surfaces, face.surface.as_str())?
+            .solved()
+        else {
             return None;
         };
         let normal = *plane.frame().axis();
-        let outward = if sense == Sense::Forward {
+        let outward = if face.sense == Sense::Forward {
             normal
         } else {
             normal.reversed()
         };
         Some((plane.origin().get(), outward))
+    }
+
+    /// The normal of `face` in each stored state. An operation can turn a face
+    /// that keeps its identity. `None` where the face is not a plane in every
+    /// state, or a transform places its body.
+    pub(super) fn stored_plane_normals(&self, face: &FaceId) -> Option<Vec<UnitVector3>> {
+        let stored = self.stored.as_slice();
+        let mut normals = Vec::new();
+        for face in stored
+            .iter()
+            .flat_map(|state| state.faces.iter())
+            .filter(|row| row.id == *face)
+        {
+            let placed = stored
+                .iter()
+                .flat_map(|state| state.shells.iter())
+                .filter(|shell| shell.id == face.shell)
+                .flat_map(|shell| {
+                    stored
+                        .iter()
+                        .flat_map(|state| state.regions.iter())
+                        .filter(move |region| region.id == shell.region)
+                })
+                .flat_map(|region| {
+                    stored
+                        .iter()
+                        .flat_map(|state| state.bodies.iter())
+                        .filter(move |body| body.id == region.body)
+                })
+                .filter_map(|body| body.transform)
+                .any(|transform| transform != Transform::identity());
+            if placed {
+                return None;
+            }
+            for surface in stored
+                .iter()
+                .flat_map(|state| state.surfaces.iter())
+                .filter(|row| row.id == face.surface)
+            {
+                let InlineSurface::Plane(plane) =
+                    InlineSurface::from_solved(surface.geometry.solved()?)?
+                else {
+                    return None;
+                };
+                normals.push(*plane.frame().axis());
+            }
+        }
+        Some(normals)
     }
 
     pub(super) fn face_loop_info(&self, face: &FaceId) -> Option<(bool, usize)> {

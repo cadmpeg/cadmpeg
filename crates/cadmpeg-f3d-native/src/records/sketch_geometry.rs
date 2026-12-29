@@ -9,10 +9,11 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
 };
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 cadmpeg_core::named_optional_field!(deserialize_anchor, Point2, "anchor");
 cadmpeg_core::named_optional_field!(deserialize_planar_z_noise, [f64; 3], "planar_z_noise");
@@ -84,44 +85,9 @@ pub struct SketchText {
 
 impl Serialize for SketchText {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            record_index: u32,
-            owner_reference: u32,
-            class_tag: &'a str,
-            class_version: u32,
-            byte_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            entity_genesis: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            persistent_id: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            base_id: Option<u64>,
-            text: &'a str,
-            font_family: &'a str,
-            font_weight: i32,
-            height: f64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            width_factor: Option<f64>,
-            color: Color,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            anchor: Option<Point2>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            rotation: Option<f64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            horizontal_alignment: Option<u32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            vertical_alignment: Option<u32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            first_reference: Option<u32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            second_reference: Option<u32>,
-            raw_bytes: NativeBytes<&'a [u8]>,
-        }
         let placement = self.placement();
         let alignment = self.alignment();
-        WireRef {
+        SketchTextSerdeRef {
             id: &self.id,
             record_index: self.record_index,
             owner_reference: self.owner_reference,
@@ -202,80 +168,45 @@ impl SketchText {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct SketchTextSerde {
-    id: String,
-    record_index: u32,
-    owner_reference: u32,
-    class_tag: String,
-    class_version: u32,
-    byte_offset: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_entity_genesis"
-    )]
-    entity_genesis: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_persistent_id"
-    )]
-    persistent_id: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_base_id"
-    )]
-    base_id: Option<u64>,
-    text: String,
-    font_family: String,
-    font_weight: i32,
-    height: f64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_width_factor"
-    )]
-    width_factor: Option<f64>,
-    color: Color,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_anchor"
-    )]
-    anchor: Option<Point2>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_rotation"
-    )]
-    rotation: Option<f64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_horizontal_alignment"
-    )]
-    horizontal_alignment: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_vertical_alignment"
-    )]
-    vertical_alignment: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_first_reference"
-    )]
-    first_reference: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_second_reference"
-    )]
-    second_reference: Option<u32>,
-    raw_bytes: NativeBytes<Vec<u8>>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct SketchTextSerde;
+    #[derive(Serialize)]
+    struct SketchTextSerdeRef<'a>;
+    {
+        id: String => &'a str,
+        record_index: u32,
+        owner_reference: u32,
+        class_tag: String => &'a str,
+        class_version: u32,
+        byte_offset: u64,
+        #[serde(default, deserialize_with = "deserialize_entity_genesis", skip_serializing_if = "Option::is_none")]
+        entity_genesis: Option<u64>,
+        #[serde(default, deserialize_with = "deserialize_persistent_id", skip_serializing_if = "Option::is_none")]
+        persistent_id: Option<u64>,
+        #[serde(default, deserialize_with = "deserialize_base_id", skip_serializing_if = "Option::is_none")]
+        base_id: Option<u64>,
+        text: String => &'a str,
+        font_family: String => &'a str,
+        font_weight: i32,
+        height: f64,
+        #[serde(default, deserialize_with = "deserialize_width_factor", skip_serializing_if = "Option::is_none")]
+        width_factor: Option<f64>,
+        color: Color,
+        #[serde(default, deserialize_with = "deserialize_anchor", skip_serializing_if = "Option::is_none")]
+        anchor: Option<Point2>,
+        #[serde(default, deserialize_with = "deserialize_rotation", skip_serializing_if = "Option::is_none")]
+        rotation: Option<f64>,
+        #[serde(default, deserialize_with = "deserialize_horizontal_alignment", skip_serializing_if = "Option::is_none")]
+        horizontal_alignment: Option<u32>,
+        #[serde(default, deserialize_with = "deserialize_vertical_alignment", skip_serializing_if = "Option::is_none")]
+        vertical_alignment: Option<u32>,
+        #[serde(default, deserialize_with = "deserialize_first_reference", skip_serializing_if = "Option::is_none")]
+        first_reference: Option<u32>,
+        #[serde(default, deserialize_with = "deserialize_second_reference", skip_serializing_if = "Option::is_none")]
+        second_reference: Option<u32>,
+        raw_bytes: NativeBytes<Vec<u8>> => NativeBytes<&'a [u8]>,
+    }
 }
 
 impl TryFrom<SketchTextSerde> for SketchText {
@@ -346,53 +277,6 @@ impl TryFrom<SketchTextSerde> for SketchText {
             layout,
             raw_bytes: (wire.raw_bytes),
         })
-    }
-}
-
-#[cfg(test)]
-impl From<SketchText> for SketchTextSerde {
-    fn from(text: SketchText) -> Self {
-        let (width_factor, alignment, first_reference, second_reference, placement) =
-            match text.layout {
-                SketchTextLayout::TxtTag { placement } => (None, None, None, None, Some(placement)),
-                SketchTextLayout::TextexTag {
-                    width_factor,
-                    alignment,
-                    first_reference,
-                    second_reference,
-                    placement,
-                } => (
-                    Some(width_factor.get()),
-                    alignment,
-                    first_reference,
-                    second_reference,
-                    placement,
-                ),
-            };
-        Self {
-            id: text.id,
-            record_index: text.record_index,
-            owner_reference: text.owner_reference,
-            class_tag: text.class_tag.into(),
-            class_version: text.class_version,
-            byte_offset: text.byte_offset,
-            entity_genesis: text.entity_genesis,
-            persistent_id: text.persistent_id,
-            base_id: text.base_id,
-            text: text.text,
-            font_family: text.font_family,
-            font_weight: text.font_weight,
-            height: text.height.get(),
-            width_factor,
-            color: text.color,
-            anchor: placement.map(|value| value.anchor.get()),
-            rotation: placement.map(|value| value.rotation.get()),
-            horizontal_alignment: alignment.map(|value| value.horizontal),
-            vertical_alignment: alignment.map(|value| value.vertical),
-            first_reference,
-            second_reference,
-            raw_bytes: (text.raw_bytes),
-        }
     }
 }
 
@@ -690,41 +574,66 @@ impl SketchPointRecordForm<FiniteReal> {
 }
 
 impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
-    pub fn depth(&self) -> f64 {
+    fn versioned_header(&self) -> Option<(u32, f64, u64)> {
         match *self {
-            Self::Version0 { .. } => 0.0,
-            Self::Version8 { depth, .. }
-            | Self::Version10 { depth, .. }
-            | Self::Version10InlineTyped { depth, .. }
-            | Self::Version11 { depth, .. }
-            | Self::Version11InlineTyped { depth, .. } => depth.into(),
+            Self::Version0 { .. } => None,
+            Self::Version8 {
+                depth,
+                persistent_id,
+                ..
+            } => Some((8, depth.into(), persistent_id.get())),
+            Self::Version10 {
+                depth,
+                persistent_id,
+                ..
+            }
+            | Self::Version10InlineTyped {
+                depth,
+                persistent_id,
+                ..
+            } => Some((10, depth.into(), persistent_id.get())),
+            Self::Version11 {
+                depth,
+                persistent_id,
+                ..
+            }
+            | Self::Version11InlineTyped {
+                depth,
+                persistent_id,
+                ..
+            } => Some((11, depth.into(), persistent_id.get())),
         }
     }
 
-    pub fn class_version(&self) -> u32 {
-        match self {
-            Self::Version0 { .. } => 0,
-            Self::Version8 { .. } => 8,
-            Self::Version10 { .. } | Self::Version10InlineTyped { .. } => 10,
-            Self::Version11 { .. } | Self::Version11InlineTyped { .. } => 11,
-        }
-    }
-
-    fn companion_prefix_present_zero(&self) -> bool {
+    fn v11_fields(&self) -> Option<(Option<u64>, bool)> {
         match *self {
             Self::Version11 {
+                entity_genesis,
                 companion_prefix_present_zero,
                 ..
             }
             | Self::Version11InlineTyped {
+                entity_genesis,
                 companion_prefix_present_zero,
                 ..
-            } => companion_prefix_present_zero,
+            } => Some((entity_genesis, companion_prefix_present_zero)),
             Self::Version0 { .. }
             | Self::Version8 { .. }
             | Self::Version10 { .. }
-            | Self::Version10InlineTyped { .. } => false,
+            | Self::Version10InlineTyped { .. } => None,
         }
+    }
+
+    pub fn depth(&self) -> f64 {
+        self.versioned_header().map_or(0.0, |(_, depth, _)| depth)
+    }
+
+    pub fn class_version(&self) -> u32 {
+        self.versioned_header().map_or(0, |(version, _, _)| version)
+    }
+
+    fn companion_prefix_present_zero(&self) -> bool {
+        self.v11_fields().is_some_and(|(_, present)| present)
     }
 
     pub fn with_companion_prefix_present_zero(self, present_zero: bool) -> Option<Self> {
@@ -777,14 +686,7 @@ impl<T: Copy + Into<f64>> SketchPointRecordForm<T> {
     }
 
     pub fn persistent_id(&self) -> Option<u64> {
-        match *self {
-            Self::Version0 { .. } => None,
-            Self::Version8 { persistent_id, .. }
-            | Self::Version10 { persistent_id, .. }
-            | Self::Version10InlineTyped { persistent_id, .. }
-            | Self::Version11 { persistent_id, .. }
-            | Self::Version11InlineTyped { persistent_id, .. } => Some(persistent_id.get()),
-        }
+        self.versioned_header().map(|(_, _, id)| id)
     }
 
     fn stored_flags(&self) -> &[bool] {
@@ -855,10 +757,15 @@ pub struct SketchPointCompanionRef<'a> {
     pub incident_curves: &'a [u32],
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct SketchPointCompanionWire {
-    #[serde(default)]
-    incident_curves: Vec<u32>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    struct SketchPointCompanionWire;
+    #[derive(Serialize)]
+    struct CompanionRef<'a>;
+    {
+        #[serde(default)]
+        incident_curves: Vec<u32> => &'a [u32],
+    }
 }
 
 fn sketch_point_flags_are_zero<T: AsRef<[u8]>>(flags: &T) -> bool {
@@ -895,35 +802,6 @@ pub struct SketchPoint {
 
 impl Serialize for SketchPoint {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct CompanionRef<'a> {
-            incident_curves: &'a [u32],
-        }
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            record_index: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            owner_reference: Option<u32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            geometry_group: Option<u32>,
-            class_tag: &'a str,
-            byte_offset: u64,
-            coordinate_offset: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            entity_genesis: Option<u64>,
-            record_form: SketchPointRecordFormSerde,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            persistent_id: Option<u64>,
-            paired_reference: u32,
-            #[serde(skip_serializing_if = "sketch_point_flags_are_zero")]
-            flags: NativeBytes<[u8; 8]>,
-            coordinates: Point2,
-            depth: f64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            closure: Option<SketchPointClosureSerde>,
-            companion: CompanionRef<'a>,
-        }
         let record_form = match self.record_form {
             SketchPointRecordForm::Version0 { .. } => SketchPointRecordFormSerde::Version0,
             SketchPointRecordForm::Version8 { .. } => SketchPointRecordFormSerde::Version8,
@@ -950,7 +828,7 @@ impl Serialize for SketchPoint {
                 companion_prefix_present_zero,
             },
         };
-        WireRef {
+        SketchPointSerdeRef {
             id: &self.id,
             record_index: self.record_index,
             owner_reference: self.owner_reference,
@@ -1022,8 +900,21 @@ impl SketchPoint {
     }
 }
 
+/// The curves of a document by record index.
+pub fn curves_by_record(curves: &[SketchCurveIdentity]) -> HashMap<u32, Vec<&SketchCurveIdentity>> {
+    let mut by_record = HashMap::<_, Vec<_>>::new();
+    for curve in curves {
+        by_record.entry(curve.record_index).or_default().push(curve);
+    }
+    by_record
+}
+
 impl SketchPoint {
-    pub fn validate_for_write(&self, curves: &[SketchCurveIdentity]) -> Result<(), String> {
+    /// `curves` comes from [`curves_by_record`].
+    pub fn validate_for_write(
+        &self,
+        curves: &HashMap<u32, Vec<&SketchCurveIdentity>>,
+    ) -> Result<(), String> {
         const CENTER_RELATIVE_TOLERANCE: f64 = 1e-7;
         let flags = self.flags();
         if self.record_form.class_version() == 0 {
@@ -1047,10 +938,11 @@ impl SketchPoint {
             return Err("sketch point flag lane 7 requires version 11, closure (0,1), and one incident curve".into());
         }
         let stream = self.id.rsplit_once(':').map(|(prefix, _)| prefix);
-        let mut incident = curves.iter().filter(|curve| {
-            curve.record_index == self.companion.incident_curves[0]
-                && curve.id.rsplit_once(':').map(|(prefix, _)| prefix) == stream
-        });
+        let mut incident = curves
+            .get(&self.companion.incident_curves[0])
+            .into_iter()
+            .flatten()
+            .filter(|curve| curve.id.rsplit_once(':').map(|(prefix, _)| prefix) == stream);
         let curve = incident.next().ok_or_else(|| {
             "sketch point flag lane 7 has no matching incident circular curve".to_owned()
         })?;
@@ -1107,14 +999,9 @@ impl SketchPoint {
     }
 
     pub fn entity_genesis(&self) -> Option<u64> {
-        match self.record_form {
-            SketchPointRecordForm::Version11 { entity_genesis, .. }
-            | SketchPointRecordForm::Version11InlineTyped { entity_genesis, .. } => entity_genesis,
-            SketchPointRecordForm::Version0 { .. }
-            | SketchPointRecordForm::Version8 { .. }
-            | SketchPointRecordForm::Version10 { .. }
-            | SketchPointRecordForm::Version10InlineTyped { .. } => None,
-        }
+        self.record_form
+            .v11_fields()
+            .and_then(|(genesis, _)| genesis)
     }
 
     pub fn persistent_id(&self) -> Option<u64> {
@@ -1182,52 +1069,37 @@ enum SketchPointRecordFormSerde {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(super) struct SketchPointSerde {
-    id: String,
-    record_index: u32,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_owner_reference"
-    )]
-    owner_reference: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_geometry_group"
-    )]
-    geometry_group: Option<u32>,
-    class_tag: String,
-    byte_offset: u64,
-    coordinate_offset: u32,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_entity_genesis"
-    )]
-    entity_genesis: Option<u64>,
-    #[serde(default)]
-    record_form: SketchPointRecordFormSerde,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_persistent_id"
-    )]
-    persistent_id: Option<u64>,
-    paired_reference: u32,
-    #[serde(default, skip_serializing_if = "sketch_point_flags_are_zero")]
-    flags: NativeBytes<[u8; 8]>,
-    coordinates: Point2,
-    #[serde(default)]
-    pub(super) depth: f64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_closure"
-    )]
-    closure: Option<SketchPointClosureSerde>,
-    companion: SketchPointCompanionWire,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub(super) struct SketchPointSerde;
+    #[derive(Serialize)]
+    struct SketchPointSerdeRef<'a>;
+    {
+        id: String => &'a str,
+        record_index: u32,
+        #[serde(default, deserialize_with = "deserialize_owner_reference", skip_serializing_if = "Option::is_none")]
+        owner_reference: Option<u32>,
+        #[serde(default, deserialize_with = "deserialize_geometry_group", skip_serializing_if = "Option::is_none")]
+        geometry_group: Option<u32>,
+        class_tag: String => &'a str,
+        byte_offset: u64,
+        coordinate_offset: u32,
+        #[serde(default, deserialize_with = "deserialize_entity_genesis", skip_serializing_if = "Option::is_none")]
+        entity_genesis: Option<u64>,
+        #[serde(default)]
+        record_form: SketchPointRecordFormSerde,
+        #[serde(default, deserialize_with = "deserialize_persistent_id", skip_serializing_if = "Option::is_none")]
+        persistent_id: Option<u64>,
+        paired_reference: u32,
+        #[serde(default, skip_serializing_if = "sketch_point_flags_are_zero")]
+        flags: NativeBytes<[u8; 8]>,
+        coordinates: Point2,
+        #[serde(default)]
+        pub(super) depth: f64,
+        #[serde(default, deserialize_with = "deserialize_closure", skip_serializing_if = "Option::is_none")]
+        closure: Option<SketchPointClosureSerde>,
+        companion: SketchPointCompanionWire => CompanionRef<'a>,
+    }
 }
 
 impl Default for SketchPointRecordFormSerde {
@@ -1373,64 +1245,6 @@ impl TryFrom<SketchPointSerde> for SketchPoint {
             paired_reference: wire.paired_reference,
             coordinates: wire.coordinates,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<SketchPoint> for SketchPointSerde {
-    fn from(point: SketchPoint) -> Self {
-        let depth = point.depth();
-        let entity_genesis = point.entity_genesis();
-        let persistent_id = point.persistent_id();
-        let flags = point.flags();
-        let closure = point.closure().map(SketchPointClosureSerde::from);
-        let record_form = match point.record_form {
-            SketchPointRecordForm::Version0 { .. } => SketchPointRecordFormSerde::Version0,
-            SketchPointRecordForm::Version8 { .. } => SketchPointRecordFormSerde::Version8,
-            SketchPointRecordForm::Version10 { .. } => SketchPointRecordFormSerde::Version10,
-            SketchPointRecordForm::Version10InlineTyped {
-                trailing_reference, ..
-            } => SketchPointRecordFormSerde::Version10InlineTyped { trailing_reference },
-            SketchPointRecordForm::Version11 {
-                padded_paired_reference,
-                derived_type,
-                companion_prefix_present_zero,
-                ..
-            } => SketchPointRecordFormSerde::Version11 {
-                padded_paired_reference,
-                derived_type,
-                companion_prefix_present_zero,
-            },
-            SketchPointRecordForm::Version11InlineTyped {
-                trailing_reference,
-                companion_prefix_present_zero,
-                ..
-            } => SketchPointRecordFormSerde::Version11InlineTyped {
-                trailing_reference,
-                companion_prefix_present_zero,
-            },
-        };
-        let companion = SketchPointCompanionWire {
-            incident_curves: point.companion.incident_curves,
-        };
-        Self {
-            id: point.id,
-            record_index: point.record_index,
-            owner_reference: point.owner_reference,
-            geometry_group: point.geometry_group,
-            class_tag: point.class_tag.into(),
-            byte_offset: point.byte_offset,
-            coordinate_offset: point.coordinate_offset,
-            entity_genesis,
-            record_form,
-            persistent_id,
-            paired_reference: point.paired_reference,
-            flags: (flags).into(),
-            coordinates: point.coordinates.get(),
-            depth,
-            closure,
-            companion,
-        }
     }
 }
 
@@ -1702,42 +1516,9 @@ pub struct SketchSurface {
     pub geometry: SketchSurfaceGeometry,
 }
 
-struct SurfaceControlRow<'a>(&'a [FinitePoint3]);
-
-impl Serialize for SurfaceControlRow<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|point| point.get()))
-    }
-}
-
-struct SurfaceControlGrid<'a>(&'a [Vec<FinitePoint3>]);
-
-impl Serialize for SurfaceControlGrid<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|row| SurfaceControlRow(row)))
-    }
-}
-
 impl Serialize for SketchSurface {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            record_index: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            owner_reference: Option<u32>,
-            class_tag: &'a DesignClassTag,
-            byte_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            entity_genesis: Option<u64>,
-            persistent_id: std::num::NonZeroU64,
-            u_degree: u32,
-            v_degree: u32,
-            u_knots: SliceColumn<'a, FiniteReal, f64>,
-            v_knots: SliceColumn<'a, FiniteReal, f64>,
-            control_points: SurfaceControlGrid<'a>,
-        }
-        WireRef {
+        SketchSurfaceWireRef {
             id: &self.id,
             record_index: self.record_index,
             owner_reference: self.owner_reference,
@@ -1749,7 +1530,9 @@ impl Serialize for SketchSurface {
             v_degree: self.geometry.v_degree.get(),
             u_knots: SliceColumn::new(&self.geometry.u_knots, |knot| knot.get()),
             v_knots: SliceColumn::new(&self.geometry.v_knots, |knot| knot.get()),
-            control_points: SurfaceControlGrid(&self.geometry.control_points),
+            control_points: SliceColumn::new(&self.geometry.control_points, |row| {
+                SliceColumn::new(row, |point| point.get())
+            }),
         }
         .serialize(serializer)
     }
@@ -1851,30 +1634,27 @@ impl SketchSurfaceGeometry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct SketchSurfaceWire {
-    id: String,
-    record_index: u32,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_owner_reference"
-    )]
-    owner_reference: Option<u32>,
-    class_tag: DesignClassTag,
-    byte_offset: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_entity_genesis"
-    )]
-    entity_genesis: Option<u64>,
-    persistent_id: std::num::NonZeroU64,
-    u_degree: u32,
-    v_degree: u32,
-    u_knots: Vec<f64>,
-    v_knots: Vec<f64>,
-    control_points: Vec<Vec<Point3>>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct SketchSurfaceWire;
+    #[derive(Serialize)]
+    struct SketchSurfaceWireRef<'a>;
+    {
+        id: String => &'a str,
+        record_index: u32,
+        #[serde(default, deserialize_with = "deserialize_owner_reference", skip_serializing_if = "Option::is_none")]
+        owner_reference: Option<u32>,
+        class_tag: DesignClassTag => &'a DesignClassTag,
+        byte_offset: u64,
+        #[serde(default, deserialize_with = "deserialize_entity_genesis", skip_serializing_if = "Option::is_none")]
+        entity_genesis: Option<u64>,
+        persistent_id: std::num::NonZeroU64,
+        u_degree: u32,
+        v_degree: u32,
+        u_knots: Vec<f64> => SliceColumn<'a, FiniteReal, f64>,
+        v_knots: Vec<f64> => SliceColumn<'a, FiniteReal, f64>,
+        control_points: Vec<Vec<Point3>> => SliceColumn<'a, Vec<FinitePoint3>, SliceColumn<'a, FinitePoint3, Point3>>,
+    }
 }
 
 impl TryFrom<SketchSurfaceWire> for SketchSurface {
@@ -1897,41 +1677,6 @@ impl TryFrom<SketchSurfaceWire> for SketchSurface {
                 wire.control_points,
             )?,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<SketchSurface> for SketchSurfaceWire {
-    fn from(surface: SketchSurface) -> Self {
-        Self {
-            id: surface.id,
-            record_index: surface.record_index,
-            owner_reference: surface.owner_reference,
-            class_tag: surface.class_tag,
-            byte_offset: surface.byte_offset,
-            entity_genesis: surface.entity_genesis,
-            persistent_id: surface.persistent_id,
-            u_degree: surface.geometry.u_degree.get(),
-            v_degree: surface.geometry.v_degree.get(),
-            u_knots: surface
-                .geometry
-                .u_knots
-                .into_iter()
-                .map(FiniteReal::get)
-                .collect(),
-            v_knots: surface
-                .geometry
-                .v_knots
-                .into_iter()
-                .map(FiniteReal::get)
-                .collect(),
-            control_points: surface
-                .geometry
-                .control_points
-                .into_iter()
-                .map(|row| row.into_iter().map(FinitePoint3::get).collect())
-                .collect(),
-        }
     }
 }
 
@@ -2148,10 +1893,15 @@ impl Serialize for SketchCurveGeometry {
 
 const EPS_SKETCH_LINE_FRAME: f64 = 1.0e-9;
 const EPS_SKETCH_ARC_FRAME: f64 = 1.0e-9;
-const EPS_SKETCH_ARC_SWEEP: f64 = 1.0e-12;
 const EPS_SKETCH_ELLIPSE_AXES: f64 = 1.0e-9;
-const EPS_SKETCH_ELLIPSE_TURN: f64 = 1.0e-9;
-const EPS_SKETCH_ELLIPSE_SWEEP: f64 = 1.0e-12;
+const EPS_SKETCH_TURN: f64 = 1.0e-9;
+const EPS_SKETCH_SWEEP: f64 = 1.0e-12;
+
+/// Whether a circular or elliptic arc sweeps some part of one turn, or all of it.
+fn sweeps_one_turn(start: Angle, end: Angle) -> bool {
+    (EPS_SKETCH_SWEEP..=std::f64::consts::TAU + EPS_SKETCH_TURN)
+        .contains(&(end.get() - start.get()).abs())
+}
 
 impl SketchCurveGeometry {
     pub fn line_from_parts(
@@ -2224,7 +1974,7 @@ impl SketchCurveGeometry {
         }
         if start_angle.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ARC_FRAME
             || end_angle.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ARC_FRAME
-            || (end_angle.get() - start_angle.get()).abs() < EPS_SKETCH_ARC_SWEEP
+            || !sweeps_one_turn(start_angle, end_angle)
         {
             return Err("arc sweep is outside the source domain".into());
         }
@@ -2273,11 +2023,9 @@ impl SketchCurveGeometry {
         if minor_radius.get() > major_radius.get() {
             return Err("ellipse minor radius exceeds its major radius".into());
         }
-        let sweep = (end_parameter.get() - start_parameter.get()).abs();
-        if start_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
-            || end_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
-            || !(EPS_SKETCH_ELLIPSE_SWEEP..=std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN)
-                .contains(&sweep)
+        if start_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_TURN
+            || end_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_TURN
+            || !sweeps_one_turn(start_parameter, end_parameter)
         {
             return Err("ellipse parameter range is outside the source domain".into());
         }
@@ -2381,6 +2129,9 @@ impl SketchNurbsGeometry {
         if knots.len() > 100_000 || poles.point_count() > 100_000 || poles.weights().len() > 100_000
         {
             return Err("sketch NURBS lane count exceeds source limit");
+        }
+        if degree == 0 {
+            return Err("sketch NURBS degree is zero");
         }
         let expected_knots = poles
             .point_count()
@@ -2601,96 +2352,6 @@ impl TryFrom<SketchCurveGeometryWire> for SketchCurveGeometry {
     }
 }
 
-#[cfg(test)]
-impl From<SketchCurveGeometry> for SketchCurveGeometryWire {
-    fn from(geometry: SketchCurveGeometry) -> Self {
-        match geometry {
-            SketchCurveGeometry::Line {
-                start,
-                end,
-                direction,
-                normal,
-            } => Self::Line {
-                start: start.get(),
-                end: end.get(),
-                direction: *direction.as_raw(),
-                normal: *normal.as_raw(),
-            },
-            SketchCurveGeometry::Arc {
-                center,
-                normal,
-                reference_direction,
-                radius,
-                start_angle,
-                end_angle,
-            } => Self::Arc {
-                center: center.get(),
-                normal: *normal.as_raw(),
-                reference_direction: *reference_direction.as_raw(),
-                radius: radius.get(),
-                start_angle: start_angle.get(),
-                end_angle: end_angle.get(),
-            },
-            SketchCurveGeometry::Ellipse {
-                center,
-                major_direction,
-                minor_direction,
-                major_radius,
-                minor_radius,
-                start_parameter,
-                end_parameter,
-            } => Self::Ellipse {
-                center: center.get(),
-                major_direction: *major_direction.as_raw(),
-                minor_direction: *minor_direction.as_raw(),
-                major_radius: major_radius.get(),
-                minor_radius: minor_radius.get(),
-                start_parameter: start_parameter.get(),
-                end_parameter: end_parameter.get(),
-            },
-            SketchCurveGeometry::Nurbs {
-                carrier_reference,
-                subtype_class_tag,
-                subtype_record_index,
-                geometry,
-            } => {
-                let (control_points, weights) = match geometry.poles {
-                    SketchNurbsPoles::Polynomial(points) => (
-                        points.into_iter().map(FinitePoint3::get).collect(),
-                        Vec::new(),
-                    ),
-                    SketchNurbsPoles::Rational(poles) => poles
-                        .into_iter()
-                        .map(|pole| (pole.point.get(), pole.weight.get()))
-                        .unzip(),
-                };
-                Self::Nurbs {
-                    carrier_reference,
-                    subtype_class_tag: subtype_class_tag.into(),
-                    subtype_record_index,
-                    degree: geometry.degree,
-                    fit_tolerance: geometry.fit_tolerance.get(),
-                    scalar_width: 8,
-                    knots: geometry.knots,
-                    weights,
-                    control_points,
-                }
-            }
-            SketchCurveGeometry::Conic { rho, geometry } => {
-                let control_points = geometry.poles.points().copied().collect();
-                let weights = geometry.poles.weights().collect();
-                Self::Conic {
-                    rho: rho.get(),
-                    degree: geometry.degree,
-                    knots: geometry.knots,
-                    weights,
-                    control_points,
-                }
-            }
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub enum SketchNurbsPoles {
     Polynomial(Vec<FinitePoint3>),
@@ -2860,23 +2521,66 @@ mod tests {
                 "radius": 1.0, "start_angle": 0.0, "end_angle": 1.0}
         }))
         .unwrap();
+        let by_record = super::curves_by_record(std::slice::from_ref(&curve));
+        assert!(point.validate_for_write(&by_record).is_ok());
         assert!(point
-            .validate_for_write(std::slice::from_ref(&curve))
-            .is_ok());
-        assert!(point.validate_for_write(&[]).is_err());
+            .validate_for_write(&super::curves_by_record(&[]))
+            .is_err());
         let mut wrong_stream = curve.clone();
         wrong_stream.id = "f3d:other:sketch-curve#7".into();
-        assert!(point.validate_for_write(&[wrong_stream]).is_err());
+        assert!(point
+            .validate_for_write(&super::curves_by_record(&[wrong_stream]))
+            .is_err());
         let mut moved = point.clone();
         moved
             .try_set_coordinates(cadmpeg_ir::math::Point2 { u: 2.5, v: 3.0 })
             .unwrap();
-        assert!(moved
-            .validate_for_write(std::slice::from_ref(&curve))
-            .is_err());
+        assert!(moved.validate_for_write(&by_record).is_err());
         wire["closure"] = json!({"selector": 4, "state": 0});
         let wrong_closure: SketchPoint = json::from_value(wire).unwrap();
-        assert!(wrong_closure.validate_for_write(&[curve]).is_err());
+        assert!(wrong_closure.validate_for_write(&by_record).is_err());
+    }
+
+    #[test]
+    fn an_arc_sweeps_at_most_one_turn() {
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use std::f64::consts::TAU;
+
+        let arc = |start, end| {
+            SketchCurveGeometry::arc(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+                start,
+                end,
+            )
+        };
+        for (start, end) in [(0.0, TAU), (TAU, 0.0), (-1.0, 1.0)] {
+            assert!(arc(start, end).is_ok(), "{start} {end}");
+        }
+        for (start, end) in [(-1.0, TAU), (TAU, -TAU), (1.0, 1.0)] {
+            assert!(arc(start, end).is_err(), "{start} {end}");
+        }
+    }
+
+    #[test]
+    fn a_native_nurbs_curve_has_a_degree() {
+        for (degree, knots, holds) in [
+            (1, vec![0.0, 0.0, 1.0, 1.0], true),
+            (0, vec![0.0, 0.5, 1.0], false),
+        ] {
+            let geometry = json::from_value::<SketchCurveGeometry>(json!({
+                "kind": "nurbs", "carrier_reference": 1, "subtype_class_tag": "123",
+                "subtype_record_index": 2, "degree": degree, "fit_tolerance": 0.0,
+                "scalar_width": 8, "knots": knots, "weights": [],
+                "control_points": [
+                    {"x": 0.0, "y": 0.0, "z": 0.0},
+                    {"x": 1.0, "y": 0.0, "z": 0.0}
+                ]
+            }));
+            assert_eq!(geometry.is_ok(), holds, "{geometry:?}");
+        }
     }
 
     fn native_conic_wire() -> serde_json::Value {
@@ -2898,10 +2602,5 @@ mod tests {
     fn native_conic_wire_reads_back_and_matches_the_owned_wire() {
         let geometry: SketchCurveGeometry = json::from_value(native_conic_wire()).unwrap();
         assert_eq!(json::to_value(&geometry).unwrap(), native_conic_wire());
-        let owned = super::SketchCurveGeometryWire::from(geometry.clone());
-        assert_eq!(
-            json::to_vec(&geometry).unwrap(),
-            json::to_vec(&owned).unwrap()
-        );
     }
 }

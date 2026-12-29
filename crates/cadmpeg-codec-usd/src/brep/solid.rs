@@ -725,6 +725,10 @@ pub(crate) struct Decoded {
     pub(crate) untransferred: usize,
     /// Exact carriers that are unread or do not agree with their NURBS form.
     pub(crate) carriers: usize,
+    pub(crate) underived_pcurves: usize,
+    /// Stated trim curves that do not have the parameters of the exact
+    /// surface that the face took.
+    pub(crate) untraced_pcurves: usize,
 }
 
 fn ranges(counts: &[u32]) -> Vec<std::ops::Range<usize>> {
@@ -814,7 +818,12 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
     let trims = match &packed.trim_curves {
         Some(trims) => {
             let unpacked = trims.unpack_stated("BrepCurveUvNurbAPI")?;
-            (unpacked.len() == packed.edgeuse_edge.len()).then_some(unpacked)
+            if unpacked.len() != packed.edgeuse_edge.len() {
+                return Err(Fault::broken(
+                    "BrepCurveUvNurbAPI does not have one curve for each edgeuse",
+                ));
+            }
+            Some(unpacked)
         }
         None => None,
     };
@@ -1028,12 +1037,13 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
                 }
             }
         }
-        if brep
+        let stated: Vec<bool> = brep
             .oriented_edges
             .iter()
-            .any(|record| record.pcurve.is_none())
-        {
-            super::convert::derive_pcurves(&mut brep);
+            .map(|record| record.pcurve.is_some())
+            .collect();
+        if stated.contains(&false) {
+            out.underived_pcurves += super::convert::derive_pcurves(&mut brep);
         }
         let places = |map: BTreeMap<usize, usize>| {
             let mut places: Vec<(usize, usize)> = map
@@ -1048,7 +1058,9 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
             edges: places(edge_map),
             vertices: places(vertex_map),
         };
-        out.carriers += packed.exact.apply(&mut brep, &places.faces, &places.edges);
+        let (refused, untrimmed) = packed.exact.apply(&mut brep, &places.faces, &places.edges);
+        out.carriers += refused;
+        out.untraced_pcurves += untrimmed.iter().filter(|use_| stated[**use_]).count();
         out.places.push(places);
         out.breps.push(brep);
     }

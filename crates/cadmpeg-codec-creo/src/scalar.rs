@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::bytes::{assemble_f32_be, assemble_f64_be};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 use crate::axis::Axis;
 use crate::psb::{compact_int, short_form_float};
@@ -92,8 +92,8 @@ pub(crate) struct DimensionedScalarHeader {
 
 pub(crate) fn dimensioned_scalar_header(body: &[u8]) -> Option<DimensionedScalarHeader> {
     (body.first() == Some(&crate::psb::token::SCALAR_BODY)).then_some(())?;
-    let (dimensions, cursor) = crate::psb::complete_compact_int(body, 1)?;
-    let (count, values_start) = crate::psb::complete_compact_int(body, cursor)?;
+    let (dimensions, cursor) = crate::psb::compact_int(body, 1)?;
+    let (count, values_start) = crate::psb::compact_int(body, cursor)?;
     let slot_count = usize::try_from(dimensions)
         .ok()?
         .checked_mul(usize::try_from(count).ok()?)?;
@@ -106,10 +106,7 @@ pub(crate) fn dimensioned_scalar_header(body: &[u8]) -> Option<DimensionedScalar
 }
 
 fn repeat_scalar_slots(values: &mut [f64], slot: &mut usize, token: u8) -> Option<()> {
-    let count = match token {
-        0xe4..=0xe6 => usize::from(token - 0xe3),
-        _ => return None,
-    };
+    let (count, _) = crate::psb::repeat_run(std::slice::from_ref(&token), 0, |_, _| None)?;
     let previous = *values.get(slot.checked_sub(1)?)?;
     let end = slot.checked_add(count)?;
     values.get_mut(*slot..end)?.fill(previous);
@@ -144,9 +141,9 @@ fn compact_rotation<const N: usize>(
                 repeated = true;
             }
             0xe7 => {
-                let (count, end) = crate::psb::reference_id(body, view.read_len()).ok()?;
-                let count = usize::try_from(count).ok()?;
-                (count > 0).then_some(())?;
+                let head_at = view.read_len().checked_sub(1)?;
+                let (count, end) =
+                    crate::psb::repeat_run(body, head_at, crate::psb::reference_repeat_count)?;
                 let previous = *slots.get(filled.checked_sub(1)?)?;
                 let next = filled.checked_add(count)?;
                 (previous == 0.0 && zero_run_ends_at(next, end)).then_some(())?;
@@ -208,6 +205,13 @@ pub(crate) fn decode_compact_plane_rotation(
 ) -> Option<Result<FiniteVector<12>, &'static str>> {
     decode_compact_plane_rotation_impl(body, cache, true)
         .map(|result| result.map(|(values, _)| values))
+}
+
+pub(crate) fn decode_compact_plane_rotation_prefix(
+    body: &[u8],
+    cache: &ScalarCache,
+) -> Option<(FiniteVector<12>, usize)> {
+    decode_compact_plane_rotation_impl(body, cache, false)?.ok()
 }
 
 fn decode_compact_plane_rotation_impl(
@@ -351,6 +355,17 @@ const GENERIC_LANE_OPENERS: &[u8] = &[
     0xdf, 0xe4, 0xe6, 0xe8,
 ];
 
+/// The index at `offset` of a section-cache reference, and the offset after it.
+///
+/// A control byte opens no compact integer. After `18` it is the index itself,
+/// unless the lane defines it as the start of a scalar form.
+pub(crate) fn cache_index(data: &[u8], offset: usize) -> Option<(u32, usize)> {
+    match *data.get(offset)? {
+        index @ 0xc0..=0xff => Some((u32::from(index), offset + 1)),
+        _ => compact_int(data, offset),
+    }
+}
+
 pub(crate) fn decode_in_lane(
     data: &[u8],
     offset: usize,
@@ -364,8 +379,8 @@ pub(crate) fn decode_in_lane(
             {
                 return Some((0.0, offset + 1));
             }
-            let (index, end) = compact_int(data, offset + 1);
-            (end > offset + 1).then(|| cache.value(index).map(|value| (value, end)))?
+            let (index, end) = cache_index(data, offset + 1)?;
+            Some((cache.value(index)?, end))
         }
         0x9e | 0xa3 => {
             let tail = data.get(offset + 1..offset + 7)?;
@@ -635,17 +650,6 @@ pub(crate) fn decode_two_chart_second_coordinate(
     ieee7_dict(data, offset, head)
 }
 
-pub(crate) fn decode_datum_outline_coordinate(
-    data: &[u8],
-    offset: usize,
-    cache: &ScalarCache,
-) -> Option<(f64, usize)> {
-    if matches!(data.get(offset), Some(0x45 | 0x5c)) {
-        return None;
-    }
-    decode_second_coordinate_lane(data, offset, cache)
-}
-
 fn decode_second_coordinate_lane(
     data: &[u8],
     offset: usize,
@@ -715,6 +719,9 @@ pub(crate) fn decode_named_local_system_coordinate(
     }
     if slot == 6 && data.get(offset) == Some(&0x41) {
         return ieee8(data, offset, 0xbf);
+    }
+    if data.get(offset) == Some(&0x52) {
+        return ieee7_dict(data, offset, positive_dict_head(0x52)?);
     }
     if data.get(offset) == Some(&0x5d) {
         return ieee7_dict(data, offset, 0xbfd2);
@@ -798,7 +805,7 @@ pub(crate) fn decode_named_positive_dict_scalar(
 pub(crate) fn is_named_local_system_coordinate_opener(byte: u8) -> bool {
     matches!(
         byte,
-        0x0e | 0x28 | 0x2c | 0x41 | 0x45 | 0x4c..=0x4d | 0x50 | 0x54 | 0x5c..=0xdf
+        0x0e | 0x28 | 0x2c | 0x41 | 0x45 | 0x4c..=0x4d | 0x50 | 0x52 | 0x54 | 0x5c..=0xdf
     )
 }
 
@@ -851,7 +858,7 @@ pub(crate) fn decode_feature_local_system_slots(
 pub(crate) fn decode_saved_conic_local_system_prefix(
     body: &[u8],
     cache: &ScalarCache,
-) -> Option<(cadmpeg_ir::units::FiniteVector<12>, usize)> {
+) -> Option<(cadmpeg_ir::scalar::FiniteVector<12>, usize)> {
     body.starts_with(&crate::psb::token::LOCAL_SYSTEM_PREFIX)
         .then_some(())?;
     let mut cursor = crate::psb::token::LOCAL_SYSTEM_PREFIX.len();
@@ -871,7 +878,7 @@ pub(crate) fn decode_saved_conic_local_system_prefix(
         *value = decoded;
         cursor = next;
     }
-    Some((cadmpeg_ir::units::FiniteVector::new(values)?, cursor))
+    Some((cadmpeg_ir::scalar::FiniteVector::new(values)?, cursor))
 }
 
 pub(crate) fn decode_positional_plane_local_system_slots(
@@ -1158,18 +1165,14 @@ fn walk_inline_origin(
         found.readings.push((*values, cursor));
         return Ok(());
     }
-    if let Some(token @ 0xe4..=0xe6) = body.get(cursor).copied() {
-        let next_slot = slot + usize::from(token - 0xe3);
+    if matches!(body.get(cursor), Some(0xe4..=0xe6)) {
+        let Some((count, end)) = crate::psb::repeat_run(body, cursor, |_, _| None) else {
+            return Ok(());
+        };
+        let next_slot = slot + count;
         if let Some(repeated) = values.get_mut(slot..next_slot) {
             repeated.fill(previous);
-            walk_inline_origin(
-                ctx,
-                body,
-                cache,
-                (next_slot, cursor + 1, previous),
-                values,
-                found,
-            )?;
+            walk_inline_origin(ctx, body, cache, (next_slot, end, previous), values, found)?;
         }
         return Ok(());
     }
@@ -1781,13 +1784,13 @@ fn decode_positional_torus_local_system_slots(
     let mut saw_zero_slot_prefix = false;
     while cursor < body.len() && count < values.len() {
         let token = *body.get(cursor)?;
-        if let token @ 0xe4..=0xe6 = token {
-            let repeat = usize::from(token - 0xe3);
+        if matches!(token, 0xe4..=0xe6) {
+            let (repeat, end) = crate::psb::repeat_run(body, cursor, |_, _| None)?;
             let value = previous?;
-            let end = count.checked_add(repeat)?;
-            values.get_mut(count..end)?.fill(value);
-            count = end;
-            cursor += 1;
+            let next = count.checked_add(repeat)?;
+            values.get_mut(count..next)?.fill(value);
+            count = next;
+            cursor = end;
             continue;
         }
         let (value, next) = if token == 0x18
@@ -2534,7 +2537,10 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(body);
     view.seek(cursor)?;
     let old_constant = |tag| match tag {
-        0x0e => Some(0.5_f64),
+        0x03 => Some(0.125_f64),
+        0x0c => Some(0.1_f64),
+        0x0d => Some(0.25_f64),
+        0x0e => Some(0.5),
         0x0f => Some(1.0),
         0x10 => Some(-1.0),
         0x11 => Some(std::f64::consts::PI),
@@ -2543,7 +2549,10 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
         _ => None,
     };
     let expanded_constant = |tag| match tag {
+        0x03 => Some(0.125),
         0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+        0x0c => Some(0.1),
+        0x0d => Some(0.25),
         0x0e => Some(0.5_f64),
         0x0f => Some(1.0),
         0x10 => Some(-1.0),
@@ -2588,49 +2597,14 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
 }
 
 fn grouped_lattice_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
-    let head = *data.get(offset)?;
-    if !(0x19..=0x4a).contains(&head) {
-        return None;
-    }
-    let (base, first_lead) = if head < 0x32 {
-        (0x19_u8, 0x3c_u8)
-    } else {
-        (0x32_u8, 0xbc_u8)
-    };
-    let rank = head - base;
-    let lead = first_lead.checked_add(rank / 5)?;
+    let mut view = View::over_retained(data).child(offset, data.len())?;
+    let head = view.u8()?;
     let mut raw = [0_u8; 8];
-    raw[0] = lead;
-    let (end, fill) = match rank % 5 {
-        0 => {
-            raw[1..].copy_from_slice(data.get(offset + 1..offset + 8)?);
-            (offset + 8, None)
-        }
-        1 => {
-            let tail = data.get(offset + 1..offset + 3)?;
-            raw[1] = tail[0];
-            (offset + 3, Some(tail[1]))
-        }
-        2 => {
-            let tail = data.get(offset + 1..offset + 3)?;
-            raw[1..3].copy_from_slice(tail);
-            (offset + 3, None)
-        }
-        3 => {
-            raw[1..4].copy_from_slice(data.get(offset + 1..offset + 4)?);
-            (offset + 4, None)
-        }
-        4 => {
-            raw[1..7].copy_from_slice(data.get(offset + 1..offset + 7)?);
-            (offset + 7, None)
-        }
-        _ => return None,
-    };
-    if let Some(fill) = fill {
-        raw[2..].fill(fill);
-    }
+    decode_grouped_ieee(head, &mut view, &mut raw)?;
     let value = be_f64(raw);
-    value.is_finite().then_some((value, end))
+    value
+        .is_finite()
+        .then_some((value, offset.checked_add(view.read_len())?))
 }
 
 pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
@@ -2641,7 +2615,10 @@ pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(
         return None;
     }
     let base = match view.u8()? {
+        0x03 => 0.125,
         0x04 => f64::from_bits(0x3fef_ffff_ffff_ffff),
+        0x0c => 0.1,
+        0x0d => 0.25,
         0x0e => 0.5,
         0x0f => 1.0,
         0x10 => -1.0,
@@ -2859,7 +2836,10 @@ pub(crate) fn decode_stateful_scalar_run(
         return Some((0.25, 1, cursor + 1));
     }
     let run = match token {
-        0xe4..=0xe6 => (previous?, usize::from(token - 0xe3), cursor + 1),
+        0xe4..=0xe6 => {
+            let (count, end) = crate::psb::repeat_run(body, cursor, |_, _| None)?;
+            (previous?, count, end)
+        }
         0xe7 if matches!(
             kind,
             StatefulScalarKind::Pcurve
@@ -2867,9 +2847,9 @@ pub(crate) fn decode_stateful_scalar_run(
                 | StatefulScalarKind::RevolutionEndpoint
         ) =>
         {
-            let (count, end) = compact_int(body, cursor + 1);
-            (end > cursor + 1 && count > 0).then_some(())?;
-            (previous?, usize::try_from(count).ok()?, end)
+            let (count, end) =
+                crate::psb::repeat_run(body, cursor, crate::psb::compact_repeat_count)?;
+            (previous?, count, end)
         }
         0x18 => (0.0, 1, cursor + 1),
         0xea if matches!(
@@ -2885,6 +2865,19 @@ pub(crate) fn decode_stateful_scalar_run(
                 f64::from_be_bytes([bytes[0], bytes[1], bytes[2], 0, 0, 0, 0, 0]),
                 1,
                 cursor + 4,
+            )
+        }
+        0xeb if matches!(
+            kind,
+            StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+        ) =>
+        {
+            let bytes = body.get(cursor + 1..cursor + 5)?;
+            (
+                // endian-exception: reconstructed-scalar
+                f64::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3], 0, 0, 0, 0]),
+                1,
+                cursor + 5,
             )
         }
         0x12 if matches!(
@@ -3133,7 +3126,7 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
         }
         0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}
-        0x19..=0x4a => grouped(head, view, &mut raw)?,
+        0x19..=0x4a => decode_grouped_ieee(head, view, &mut raw)?,
         0xa4 => {
             raw[..2].copy_from_slice(&0xbfc0_u16.to_be_bytes());
             raw[2..].copy_from_slice(view.take(6)?);
@@ -3161,15 +3154,23 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
 
 /// The lattice `19..4a`: five forms for each leading IEEE byte `3c..40`
 /// (`19..31`) and `bc..c0` (`32..4a`).
-fn grouped(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
+pub(crate) fn grouped_ieee_variant(head: u8) -> Option<(u8, u8)> {
+    if !(0x19..=0x4a).contains(&head) {
+        return None;
+    }
     let (base, first_lead) = if head < 0x32 {
-        (0x19, 0x3c)
+        (0x19_u8, 0x3c_u8)
     } else {
-        (0x32, 0xbc)
+        (0x32_u8, 0xbc_u8)
     };
-    let rank = head - base;
-    raw[0] = first_lead + rank / 5;
-    match rank % 5 {
+    let rank = head.checked_sub(base)?;
+    Some((first_lead.checked_add(rank / 5)?, rank % 5))
+}
+
+pub(crate) fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
+    let (lead, variant) = grouped_ieee_variant(head)?;
+    raw[0] = lead;
+    match variant {
         0 => raw[1..].copy_from_slice(view.take(7)?),
         1 => {
             let [second, fill] = view.array::<2>()?;

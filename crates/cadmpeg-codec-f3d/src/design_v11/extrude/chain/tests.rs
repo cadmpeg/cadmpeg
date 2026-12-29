@@ -6,7 +6,7 @@ use std::f64::consts::FRAC_PI_2;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::{is_open, wall_sides};
 
@@ -199,4 +199,32 @@ fn an_open_chain_is_open_in_any_order_and_sense_of_its_curves() {
         assert_eq!(open(&curves), Some(false), "{curves:?}");
     }
     assert_eq!(open(&[PlanarCurve::Point(at(0.0, 0.0))]), None);
+}
+
+#[test]
+fn closed_loop_with_ellipse_arc_is_not_open() {
+    let major = cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).expect("major axis");
+    let ellipse_arc = PlanarCurve::Ellipse {
+        center: at(0.0, 0.0),
+        major,
+        radii: [
+            cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),
+            cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
+        ],
+        range: Some([
+            cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).unwrap(),
+        ]),
+    };
+    let closing = line([-2.0, 0.0], [2.0, 0.0]);
+    assert_eq!(is_open(&[&ellipse_arc, &closing]), Some(false));
+}
+
+#[test]
+fn wall_sides_ignores_gap_lever_from_origin() {
+    let curves = [
+        line([1.0e5, 0.0], [1.0e5 + 0.5, -1.0e-5]),
+        line([1.0e5 + 0.5, -1.0e-5 + 5.0e-10], [1.0e5 + 1.0, 0.0]),
+    ];
+    assert_eq!(side(&curves), Some(WallSide::Left));
 }

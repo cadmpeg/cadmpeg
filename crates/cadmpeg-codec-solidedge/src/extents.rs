@@ -7,10 +7,11 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod open_join;
 mod open_side;
 mod sheet_cut;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{
@@ -21,7 +22,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
@@ -34,12 +35,12 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 
 use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
 use crate::layout::{
@@ -51,8 +52,7 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
 use crate::slots::ScalarSlot::{Double, JDim, Measure};
 use crate::slots::{
-    is, named, scalar_value, unit_axis, vec3_at, ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG,
-    SIDE_BOTH,
+    is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at, ScalarSlot, MARK_REF,
 };
 use crate::units::MM_PER_M;
 
@@ -74,7 +74,7 @@ pub(crate) const KIND_FINITE: f64 = 13.0;
 pub(crate) const KIND_THROUGH_NEXT: f64 = 14.0;
 pub(crate) const KIND_FROM_TO: f64 = 15.0;
 const KIND_FULL_TURN: f64 = 17.0;
-const KIND_KEY_POINT: f64 = 72.0;
+pub(crate) const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 const SIDE_BOTH_THROUGH: f64 = 6.0;
 
@@ -308,13 +308,17 @@ pub(crate) fn positive_depth(metres: f64, what: &str) -> Result<Dimension<Length
 }
 
 /// A length stored in metres that can be zero, in millimetres.
+pub(crate) fn nonnegative_mm(metres: f64, what: &str) -> Result<NonNegativeLength, String> {
+    NonNegativeLength::new(metres * MM_PER_M)
+        .ok_or_else(|| format!("the {what} {metres} is not a length of zero or more"))
+}
+
+/// [`nonnegative_mm`] as a literal dimension.
 pub(crate) fn nonnegative_length(
     metres: f64,
     what: &str,
 ) -> Result<Dimension<NonNegativeLength>, String> {
-    NonNegativeLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a length of zero or more"))
+    nonnegative_mm(metres, what).map(Dimension::Literal)
 }
 
 /// Map a stored extent-kind code (`13`, `14`, or `16`) to a one-sided
@@ -336,16 +340,46 @@ pub(crate) fn simple_limit(
     })
 }
 
-fn key_point_limit(
+/// The charges of an extrusion that ends at a key point (§6.2).
+pub(crate) fn charge_key_point(
+    operation: &FeatureOperation,
+    object: u32,
+    losses: &mut Vec<LossNote>,
+) {
+    let FeatureOperation::Extrude(extrude) = operation else {
+        return;
+    };
+    let at_point = |limit: &Limit<Length>| matches!(limit, Limit::ToPoint(_));
+    let (key_point, both) = match &extrude.span {
+        Some(Span::Between { start, end }) => (at_point(start) || at_point(end), false),
+        Some(Span::Symmetric {
+            limit: Some(limit), ..
+        }) => (at_point(limit), true),
+        _ => (false, false),
+    };
+    if key_point && both {
+        losses.push(SolidEdgeLossCode::FeatureKeyPointSidesAssumed.note(format!(
+            "feature object {object:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other"
+        )));
+    }
+    if key_point {
+        losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(format!(
+            "feature object {object:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved"
+        )));
+    }
+}
+
+pub(crate) fn key_point_limit(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
+    after: usize,
 ) -> Result<Limit<Length>, String> {
     let extent = named_of_class(
         cluster,
         types,
-        slot(object, end, DEPTH_AFTER_NAME)?,
+        slot(object, end, after)?,
         "key point extent",
         "CLSID_JMKeyPointExtent",
     )?;
@@ -648,26 +682,16 @@ fn extrude(
     .is_err();
     let kind = slots.scalar(KIND_AFTER_NAME, "extent kind", Double)?;
     if is(kind, KIND_FROM_TO) {
-        let side = slots.optional_scalar(SIDE_AFTER_NAME, "side", Double)?;
-        if side.is_some_and(|side| !is(side, SIDE_ALONG) && !is(side, SIDE_AGAINST)) {
-            return Err("the side of extent kind 15 is not 1 or 2".to_owned());
-        }
+        let side = slots
+            .optional_scalar(SIDE_AFTER_NAME, "side", Double)?
+            .map(single_side)
+            .transpose()?;
         let (span, limit_note) = profile_geometry
             .first()
             .filter(|_| profile_geometry.len() == run.sketch_count)
             .map(|profile| &profile.frame)
             .ok_or_else(|| "the profile plane has no position".to_owned())
-            .and_then(|frame| {
-                between_planes(
-                    cluster,
-                    types,
-                    object,
-                    end,
-                    frame,
-                    run,
-                    side.map(|side| is(side, SIDE_AGAINST)),
-                )
-            })
+            .and_then(|frame| between_planes(cluster, types, object, end, frame, run, side))
             .map_err(|reason| {
                 format!("the limiting planes of extent kind 15 do not read: {reason}")
             })?;
@@ -686,7 +710,7 @@ fn extrude(
         profile_side(side)?
     };
     let span = if is(kind, KIND_KEY_POINT) {
-        let limit = key_point_limit(cluster, types, object, end)?;
+        let limit = key_point_limit(cluster, types, object, end, DEPTH_AFTER_NAME)?;
         if both {
             Span::symmetric_limit(limit)
         } else {
@@ -713,14 +737,11 @@ fn extrude(
     })
 }
 
-/// Whether an extent with the side value `side` runs against the profile normal,
-/// and whether it runs to both sides (§6.2).
-pub(crate) fn profile_side(side: f64) -> Result<(bool, bool), String> {
-    let (against, both) = (is(side, SIDE_AGAINST), is(side, SIDE_BOTH));
-    if !against && !both && !is(side, SIDE_ALONG) {
-        return Err(format!("the side value {side} is not 1, 2 or 3"));
-    }
-    Ok((against, both))
+/// Checks that an extent-kind code is finite (`13`, §6.2).
+pub(crate) fn finite_kind(kind: f64) -> Result<(), String> {
+    is(kind, KIND_FINITE)
+        .then_some(())
+        .ok_or_else(|| format!("the extent kind {kind} is not 13"))
 }
 
 /// The depth in the slot `depth_after` of an extrusion whose extent kind, in
@@ -730,10 +751,7 @@ pub(crate) fn finite_depth(
     kind_after: usize,
     depth_after: usize,
 ) -> Result<Dimension<Length>, String> {
-    let kind = slots.scalar(kind_after, "extent kind", Double)?;
-    if !is(kind, KIND_FINITE) {
-        return Err(format!("the extent kind {kind} is not 13"));
-    }
+    finite_kind(slots.scalar(kind_after, "extent kind", Double)?)?;
     positive_depth(slots.scalar(depth_after, "depth", Measure)?, "depth")
 }
 
@@ -968,11 +986,9 @@ fn profile_from_iter<'a>(
             && filter.as_ref().is_none_or(|set| set.contains(&entity.id))
     });
     let curves = entities
-        .filter_map(|entity| match &entity.definition {
-            EntityDefinition::Free(PlanarCurve::Point(_)) | EntityDefinition::Defined { .. } => {
-                None
-            }
-            EntityDefinition::Free(curve) => Some(curve.clone()),
+        .filter_map(|entity| match entity.definition.solved_curve()? {
+            PlanarCurve::Point(_) => None,
+            curve => Some(curve.clone()),
         })
         .collect();
     Some(Profile { frame, curves })
@@ -1051,6 +1067,12 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let legacy_storage = types.has_legacy_feature_storage();
+    let active_older = listed
+        .iter()
+        .filter(|entry| legacy_storage && entry.suppressed == Some(false))
+        .map(|entry| entry.object)
+        .collect::<BTreeSet<_>>();
     let sketch_indices = ir
         .design
         .sketches
@@ -1168,8 +1190,12 @@ pub(crate) fn project(
                         crate::sketches::profile_is_closed_complete(cluster, types, *profile)
                     });
                 if let FeatureOperation::Extrude(extrude) = &mut operation {
+                    let ends = open_join::extrusion_ends(extrude.span.as_ref());
                     let target = &mut extrude.native_options;
-                    open_side::state(side, object.id, !cut, target, losses);
+                    let open = open_side::state(side, object.id, !cut, target, losses);
+                    if open && !cut && active_older.contains(&object_id) {
+                        open_join::state(object, &run, ends, target, losses);
+                    }
                 }
                 if profile_side_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
@@ -1202,28 +1228,7 @@ pub(crate) fn project(
                         object.id
                     )));
                 }
-                let (key_point, both) = match &operation {
-                    FeatureOperation::Extrude(extrude) => match &extrude.span {
-                        Some(Span::Between { end, .. }) => {
-                            (matches!(end.as_ref(), Limit::ToPoint(_)), false)
-                        }
-                        Some(Span::Symmetric {
-                            limit: Some(limit), ..
-                        }) => (matches!(limit.as_ref(), Limit::ToPoint(_)), true),
-                        _ => (false, false),
-                    },
-                    _ => (false, false),
-                };
-                if key_point && both {
-                    losses.push(SolidEdgeLossCode::FeatureKeyPointSidesAssumed.note(format!(
-                        "feature object {object_id:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other"
-                    )));
-                }
-                if key_point {
-                    losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(
-                        format!("feature object {object_id:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved")
-                    ));
-                }
+                charge_key_point(&operation, object_id, losses);
                 if profiles.len() > 1 {
                     losses.push(
                         SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(format!(
@@ -1283,8 +1288,12 @@ pub(crate) fn project(
                             let profiles = stored.as_slice();
                             let side =
                                 open_side::read(ir, cluster, types, object, end, profiles, &run);
+                            let ends = open_join::revolution_ends(definition.span.as_ref());
                             let target = &mut definition.native_options;
-                            open_side::state(side, object.id, true, target, losses);
+                            let open = open_side::state(side, object.id, true, target, losses);
+                            if open && !cut && active_older.contains(&object_id) {
+                                open_join::state(object, &run, ends, target, losses);
+                            }
                         }
                         (operation, false)
                     },

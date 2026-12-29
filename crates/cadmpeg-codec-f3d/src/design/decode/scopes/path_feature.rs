@@ -194,7 +194,8 @@ fn two_sided_revolve_construction(
     // The form without a Project Axis flag stores a full turn as `2π` and zero.
     let full_turn = prologue.project_axis.is_none()
         && opposite.evaluated_value().get() == 0.0
-        && (travel.get() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE;
+        && (travel.get() - std::f64::consts::TAU).abs()
+            <= crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE;
     if symmetric && !full_turn && angle.evaluated_value() != opposite.evaluated_value() {
         return None;
     }
@@ -232,8 +233,6 @@ fn two_sided_revolve_construction(
     ))
 }
 
-const FULL_TURN_TOLERANCE: f64 = 1e-9;
-
 const SECOND_REFERENCE_TAIL: u64 = 88;
 
 const SECOND_REFERENCE_PREVIOUS_STATE: u64 = 41;
@@ -262,11 +261,7 @@ pub(super) fn tail_second_reference(bytes: &[u8], scope: &DesignParameterScope) 
         return None;
     }
     let target = View::u64_le_at(bytes, marker.checked_add(1)?)?;
-    (!scope
-        .reference_members()
-        .values()
-        .any(|&member| u64::from(member) == target))
-    .then_some(target)
+    (!u32::try_from(target).is_ok_and(|target| scope.names_record(target))).then_some(target)
 }
 
 pub(super) fn referenced_revolve_reference_loss(
@@ -295,6 +290,16 @@ pub(super) fn referenced_revolve_reference_loss(
     let length = parameter_scope_payload_length(scope)?;
     let one_body_length = one_body_revolve_length(bytes, scope)?;
     construction.solid?;
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    if solid_flag_before_angle(
+        bytes,
+        start + revolve::SOLID,
+        construction.angle_record_index,
+    )
+    .is_some()
+    {
+        return None;
+    }
     let operation = construction
         .operation_offset
         .checked_sub(scope.byte_offset())?;
@@ -347,11 +352,7 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
     }
     let ordered = |at: usize| {
         let target = marked_record_reference(bytes, at)?;
-        scope
-            .reference_members()
-            .values()
-            .any(|&member| member == target)
-            .then_some(())
+        scope.names_record(target).then_some(())
     };
     let word = |at: usize, value: u32| (View::u32_le_at(bytes, at)? == value).then_some(());
     let slot = |at: usize| {
@@ -503,7 +504,8 @@ fn referenced_angle_revolve_construction(
     )?;
     // Direction kind 1 is read for a full turn, whose swept solid is the same in each direction (DR-657).
     if bytes.get(start + referenced_revolve::DIRECTION_KIND) == Some(&1)
-        && (angle.evaluated_value().get().abs() - std::f64::consts::TAU).abs() > FULL_TURN_TOLERANCE
+        && (angle.evaluated_value().get().abs() - std::f64::consts::TAU).abs()
+            > crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE
     {
         return None;
     }
@@ -539,8 +541,25 @@ fn signed_travel(angle: f64) -> Option<(path_features::DesignRevolveTravel, bool
     ))
 }
 
-/// A typed-reference one-sided fixed-angle `Revolve` scope: the unmarked u32-one
-/// prologue with its angle-owner reference in the 51-byte typed spelling. The
+/// The solid flag of a one-sided fixed-angle prologue without a Project Axis flag.
+/// Zero Symmetric and Two Sides flags, the null opposite-angle slot, and the
+/// reference to the angle owner `angle_record_index` follow it.
+fn solid_flag_before_angle(bytes: &[u8], at: usize, angle_record_index: u32) -> Option<bool> {
+    let solid = match bytes.get(at)? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let mut reference = at.checked_add(revolve::LEN - revolve::SOLID)?;
+    if bytes.get(at + 1..reference)? != [0; 3] {
+        return None;
+    }
+    let (target, _) = cadmpeg_f3d_native::bytes::take_reference(bytes, &mut reference)?.local()?;
+    (target == u64::from(angle_record_index)).then_some(solid)
+}
+
+/// A typed-reference one-sided fixed-angle `Revolve` scope: the unmarked prologue
+/// without a Project Axis flag, with its angle-owner reference in the 51-byte typed spelling. The
 /// table of a Boolean operation lists two more references, the body-operand group
 /// and its member.
 fn typed_unmarked_u32_one_revolve_construction(
@@ -555,7 +574,6 @@ fn typed_unmarked_u32_one_revolve_construction(
         ) != Some(&[0; 10])
         || View::u32_le_at(bytes, start + typed_unmarked_u32_one::EXTENT_KIND) != Some(2)
         || bytes.get(start + typed_unmarked_u32_one::DIRECTION_KIND) != Some(&0)
-        || View::u32_le_at(bytes, start + typed_unmarked_u32_one::U32_ONE) != Some(1)
     {
         return None;
     }
@@ -574,11 +592,7 @@ fn typed_unmarked_u32_one_revolve_construction(
         bytes,
         start + typed_unmarked_u32_one::ANGLE_REFERENCE,
     )?;
-    if !scope
-        .reference_members()
-        .values()
-        .any(|&member| member == angle_record_index)
-    {
+    if !scope.names_record(angle_record_index) {
         return None;
     }
     let angle = revolve_angle_owner(
@@ -588,7 +602,12 @@ fn typed_unmarked_u32_one_revolve_construction(
         0,
         RevolveAngleRule::Any,
     )?;
-    one_sided_revolve(bytes, operation_offset, angle, None)
+    let solid = solid_flag_before_angle(
+        bytes,
+        start + typed_unmarked_u32_one::SOLID,
+        angle_record_index,
+    )?;
+    one_sided_revolve(bytes, operation_offset, angle, Some(solid))
 }
 
 const TYPED_UNMARKED_U32_ONE_REVOLVE_LENGTH: u64 = 900;
@@ -738,7 +757,13 @@ fn marker_one_revolve_prologue(bytes: &[u8], scope: &DesignParameterScope, start
         && View::u32_le_at(bytes, start + revolve::ZERO_VALUE) == Some(0)
         && View::u32_le_at(bytes, start + revolve::EXTENT_KIND) == Some(2)
         && bytes.get(start + revolve::DIRECTION_KIND) == Some(&0)
-        && View::u32_le_at(bytes, start + revolve::STRUCTURAL_CONSTANT) == Some(1)
+        && match View::u32_le_at(bytes, start + revolve::SOLID) {
+            Some(1) => true,
+            Some(0) => scope.reference_members().values().any(|&member| {
+                solid_flag_before_angle(bytes, start + revolve::SOLID, member).is_some()
+            }),
+            _ => false,
+        }
 }
 
 pub(super) fn marker_one_revolve_assumed_length(
@@ -860,7 +885,7 @@ struct LoftEnd {
 
 fn loft_end_condition(
     bytes: &[u8],
-    members: &[&u32],
+    scope: &DesignParameterScope,
     at: &mut usize,
     stated: bool,
 ) -> Option<LoftEnd> {
@@ -873,7 +898,7 @@ fn loft_end_condition(
         let target = cadmpeg_f3d_native::bytes::take_reference(bytes, at)?
             .local()
             .and_then(|(target, _)| u32::try_from(target).ok())
-            .filter(|target| members.contains(&target));
+            .filter(|target| scope.names_record(*target));
         listed &= target.is_some();
         Some(target)
     };
@@ -903,10 +928,9 @@ fn loft_end_condition(
 }
 
 fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> Option<LoftBody> {
-    let members = scope.reference_members().values().collect::<Vec<_>>();
     let counted = |at: &mut usize| -> Option<Vec<u32>> {
         let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
-        if count > members.len() {
+        if count > scope.reference_members().len() {
             return None;
         }
         *at += 4;
@@ -919,14 +943,14 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
     };
     let reading = |stated: bool| -> Option<LoftBody> {
         let mut at = body;
-        let last_condition = loft_end_condition(bytes, &members, &mut at, stated)?.condition;
+        let last_condition = loft_end_condition(bytes, scope, &mut at, stated)?.condition;
         let rails = counted(&mut at)?;
         let trailer = at;
         at = at.checked_add(loft_trailer::LEN)?;
         cadmpeg_f3d_native::bytes::take_reference(bytes, &mut at)?;
         let sections = counted(&mut at)?;
         let in_table =
-            |record: Option<u32>| record.is_some_and(|record| members.contains(&&record));
+            |record: Option<u32>| record.is_some_and(|record| scope.names_record(record));
         (sections.len() >= 2
             && rails.iter().all(|rail| in_table(Some(*rail)))
             && sections
@@ -936,7 +960,7 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
             sections,
             rails,
             trailer,
-            first_condition: loft_end_condition(bytes, &members, &mut at, stated)
+            first_condition: loft_end_condition(bytes, scope, &mut at, stated)
                 .and_then(|end| end.condition),
             last_condition,
         })
@@ -958,7 +982,7 @@ pub(super) fn exact_path_feature_construction(
         .ok()
         .and_then(|end| bytes.get(..end))
         .unwrap_or_default();
-    let one_sided = |operation: usize, angle_record_index: Option<u32>| {
+    let one_sided = |operation: usize, solid: usize, angle_record_index: Option<u32>| {
         let angle = revolve_angle_owner(
             scope,
             parameter_owners,
@@ -966,7 +990,8 @@ pub(super) fn exact_path_feature_construction(
             0,
             RevolveAngleRule::Any,
         )?;
-        one_sided_revolve(bytes, start + operation, angle, None)
+        let solid = solid_flag_before_angle(bytes, start + solid, angle.record_index());
+        one_sided_revolve(bytes, start + operation, angle, solid)
             .map(DesignPathFeatureConstruction::Revolve)
     };
     if let Some(construction) = two_sided_revolve_construction(bytes, scope, parameter_owners) {
@@ -990,7 +1015,7 @@ pub(super) fn exact_path_feature_construction(
                     referenced_boolean_revolve_frame(length, scope.reference_members().len())
                 }) =>
         {
-            one_sided(revolve::OPERATION, None)
+            one_sided(revolve::OPERATION, revolve::SOLID, None)
         }
         DesignFeatureFamily::Revolve
             if parameter_scope_payload_length(scope) == Some(372)
@@ -1040,7 +1065,10 @@ pub(super) fn exact_path_feature_construction(
                 ) == Some(&[0; 10])
                 && View::u32_le_at(bytes, start + unmarked_u32_one::EXTENT_KIND) == Some(2)
                 && bytes.get(start + unmarked_u32_one::DIRECTION_KIND) == Some(&0)
-                && View::u32_le_at(bytes, start + unmarked_u32_one::U32_ONE) == Some(1)
+                && matches!(
+                    View::u32_le_at(bytes, start + unmarked_u32_one::SOLID),
+                    Some(0 | 1)
+                )
                 && bytes.get(start + unmarked_u32_one::ANGLE_REFERENCE_MARKER) == Some(&1)
                 && bytes.get(
                     start + unmarked_u32_one::TRAILING_ZERO..start + unmarked_u32_one::LEN,
@@ -1054,7 +1082,11 @@ pub(super) fn exact_path_feature_construction(
             if scope.reference_members().values().nth(6) != Some(&angle_record_index) {
                 return None;
             }
-            one_sided(unmarked_u32_one::OPERATION, Some(angle_record_index))
+            one_sided(
+                unmarked_u32_one::OPERATION,
+                unmarked_u32_one::SOLID,
+                Some(angle_record_index),
+            )
         }
         DesignFeatureFamily::Revolve
             if parameter_scope_payload_length(scope) == Some(373)
@@ -1065,20 +1097,21 @@ pub(super) fn exact_path_feature_construction(
                 ) == Some(&[0; 10])
                 && View::u32_le_at(bytes, start + direction_pair_revolve::EXTENT_KIND)
                     == Some(2)
-                && bytes.get(
-                    start + direction_pair_revolve::DIRECTION_KIND
-                        ..start + direction_pair_revolve::ZERO_RUN_3,
-                ) == Some(&[0, 1])
-                && bytes.get(
-                    start + direction_pair_revolve::ZERO_RUN_3
-                        ..start + direction_pair_revolve::ANGLE_REFERENCE_MARKER,
-                ) == Some(&[0; 3]) =>
+                && bytes.get(start + direction_pair_revolve::DIRECTION_KIND) == Some(&0)
+                && matches!(
+                    View::u32_le_at(bytes, start + direction_pair_revolve::SOLID),
+                    Some(0 | 1)
+                ) =>
         {
             let angle_record_index = marked_record_reference(
                 bytes,
                 start + direction_pair_revolve::ANGLE_REFERENCE_MARKER,
             )?;
-            one_sided(direction_pair_revolve::OPERATION, Some(angle_record_index))
+            one_sided(
+                direction_pair_revolve::OPERATION,
+                direction_pair_revolve::SOLID,
+                Some(angle_record_index),
+            )
         }
         DesignFeatureFamily::Revolve => {
             typed_unmarked_u32_one_revolve_construction(bytes, scope, parameter_owners, start)

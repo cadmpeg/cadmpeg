@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId, SpatialSketchId};
 
 use crate::design_read::nodes::Node;
 use crate::design_read::parameters::Parameter;
-use crate::design_read::relations::SketchConstraint;
+use crate::design_read::relations::{RowDimension, RowRelation, SketchConstraint};
 use crate::design_read::sketches::{Sketch, SketchEntity, SketchText};
 use crate::design_read::spatial_sketches::{
     SpatialSketch, SpatialSketchConstraint, SpatialSketchEntity,
@@ -90,6 +90,27 @@ impl<'a> Records<'a> {
             planar,
             spatial,
         }
+    }
+
+    /// The row of a relation table that the relation `id` states.
+    pub(super) fn row(&self, id: &SketchConstraintId) -> Option<&'a RowRelation> {
+        self.read.row_relations.rows.get(id)
+    }
+
+    /// Whether `relation` is a dimension that its sketch does not apply.
+    pub(super) fn unapplied(&self, relation: &SketchConstraint) -> bool {
+        let unapplied = &self.read.row_relations.unapplied;
+        let native = relation.native_ref.as_deref();
+        native.is_some_and(|native| unapplied.contains(native))
+    }
+
+    /// The dimensions that the object of the sketch `id` stores.
+    pub(super) fn dimensions<'s>(
+        &'s self,
+        id: &'s SketchId,
+    ) -> impl Iterator<Item = &'a RowDimension> + 's {
+        let dimensions = self.read.row_relations.dimensions.iter();
+        dimensions.filter(move |dimension| &dimension.sketch == id)
     }
 
     pub(super) fn node(&self, id: &FeatureId) -> Option<&'a Node> {

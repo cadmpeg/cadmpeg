@@ -22,6 +22,7 @@ mod design;
 mod dialect;
 mod drawing;
 mod drawing_content;
+mod drawing_formats;
 mod drawing_roles;
 mod element_map;
 mod enumeration;
@@ -49,14 +50,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, Product, View};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
 use cadmpeg_ir::process::toolpath::ToolpathContent;
 use cadmpeg_ir::report::{
@@ -65,8 +68,8 @@ use cadmpeg_ir::report::{
 };
 use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_ir::SourceMeta;
 
 use native::EntryFacts as _;
 
@@ -84,6 +87,8 @@ pub struct FcstdCodec;
 pub use builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 #[doc(hidden)]
 pub use mutation::FcstdPropertyOwner;
+#[doc(hidden)]
+pub use writer::plan_brep_file;
 
 impl FcstdCodec {
     /// The carrier census of each exact-shape payload that the retained
@@ -565,6 +570,7 @@ fn native_findings(
         .chain(ir.geometry.loops.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.faces.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.shells.iter().map(|entity| entity.id.as_str()))
+        .chain(ir.geometry.regions.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.bodies.iter().map(|entity| entity.id.as_str()))
         .collect::<HashSet<_>>();
     for map in &element_maps {
@@ -1063,7 +1069,7 @@ impl CodecBackend for FcstdCodec {
             if keeps_native {
                 namespace.set_arena(ctx, "attachments", &attachments)?;
             }
-            shapes_read.install_tables(&mut ir)?;
+            shapes_read.install_tables(&mut ir);
             geometry_transferred =
                 !ir.geometry.curves.is_empty() || !ir.geometry.surfaces.is_empty();
             geometry_transferred |= application_geometry::transfer(
@@ -1075,6 +1081,14 @@ impl CodecBackend for FcstdCodec {
             )?;
             let (shape_payloads, topology_occurrences) =
                 shapes_read.install_topology(&mut ir, &mut transfer_losses);
+            let link_selections = product::selections::project(
+                ctx,
+                &mut ir,
+                product_nodes,
+                &graph.properties,
+                &entry_records,
+                &mut transfer_losses,
+            )?;
             let (mut entry_records, mut archived) = native::entry_read::Archived::split(
                 entry_records,
                 &scan.data,
@@ -1168,6 +1182,7 @@ impl CodecBackend for FcstdCodec {
                     payloads: &shape_payloads,
                     bodies: &ir.geometry.bodies,
                     tessellations: &ir.model.tessellations,
+                    selections: &link_selections,
                 },
                 deferred,
                 &mut transfer_losses,
@@ -1306,6 +1321,7 @@ impl CodecBackend for FcstdCodec {
                                 graph: &graph,
                                 read: &read,
                                 features: &read_features,
+                                entries: &scan.data,
                             },
                             &design::v11::Assembly {
                                 nodes: &product_layer,
@@ -1332,6 +1348,7 @@ impl CodecBackend for FcstdCodec {
                 source_fidelity.annotations = builder.build();
                 let read = process::project(
                     &mut ir,
+                    graph.schema,
                     &graph.objects,
                     &graph.properties,
                     &entry_records,
@@ -1369,6 +1386,7 @@ impl CodecBackend for FcstdCodec {
                     &mut ir,
                     &intermediate,
                     &design::v11::states::NameSources {
+                        schema: graph.schema,
                         objects: &graph.objects,
                         properties: &graph.properties,
                         element_maps: &element_maps,
@@ -1572,7 +1590,7 @@ impl CodecBackend for FcstdCodec {
         ir.state_root_definition(
             ctx,
             native::document_definition_id()?,
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         design::v11::state_unproduced(&mut ir);
         let mut body = {

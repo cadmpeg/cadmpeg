@@ -14,13 +14,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance};
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
 use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::{
-    DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits, Movable,
-    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, DimensionModifier, GeometricToleranceKind, Movable, PmiAnnotation,
+    PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
@@ -38,10 +39,12 @@ use super::StageOutcome;
 
 mod annotations;
 mod aspects;
+pub(super) mod counts;
 mod datum_references;
 mod datum_targets;
 pub(crate) mod dimensions;
 mod frames;
+mod general_tolerance;
 mod notes;
 mod presentations;
 mod qualifications;
@@ -86,7 +89,11 @@ pub(super) fn decode(
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<Outcome>, CodecError> {
     let notes = notes::properties(exchange);
-    if notes.is_empty() && !exchange.has_entity_matching(is_pmi_entity_name) {
+    let has_general_tolerance = general_tolerance::has_properties(exchange);
+    if notes.is_empty()
+        && !has_general_tolerance
+        && !exchange.has_entity_matching(is_pmi_entity_name)
+    {
         return Ok(StageOutcome {
             value: Outcome::default(),
             claims: Claims::default(),
@@ -97,6 +104,15 @@ pub(super) fn decode(
     let mut typed = HashSet::new();
     let mut losses = Vec::new();
     let mut annotations = Annotations::default();
+    let decoded_general = general_tolerance::Reader {
+        exchange,
+        geometry,
+        by_shape: products,
+        by_definition: prototypes,
+        typed: &mut typed,
+        losses: &mut losses,
+    }
+    .read(ir, ctx)?;
     let mut parameters =
         datum_targets::parameters(exchange, geometry, &mut typed, &mut losses, ctx)?;
     let characteristic_values =
@@ -424,7 +440,7 @@ pub(super) fn decode(
         if name_is_kind && definition.dimension == kind {
             name = None;
         }
-        let dimension_targets = dimension_targets(id, record, aspects, ctx)?;
+        let dimension_targets = dimension_targets(id, record, aspects, &mut losses, ctx)?;
         definition.first_side = dimension_targets.first_side;
         if matches!(definition.dimension, PmiDimensionKind::CurveLength { .. }) {
             let path = match dimensions::path(record) {
@@ -659,10 +675,18 @@ pub(super) fn decode(
     }
 
     let mut theoretical = BTreeMap::<u64, &str>::new();
+    let mut general_marked = BTreeSet::<u64>::new();
     for (&id, values) in &characteristic_values {
         let mut notes = values.modifiers.iter();
         if let Some(note) = notes.find(|note| pmi_words::is_theoretical(note)) {
             theoretical.insert(id, note);
+        }
+        if values
+            .modifiers
+            .iter()
+            .any(|note| pmi_words::is_general_tolerance_note(note))
+        {
+            general_marked.insert(id);
         }
         if values.limited {
             stated.insert(id);
@@ -685,6 +709,14 @@ pub(super) fn decode(
             state_theoretical(annotation, text, stated.contains(&id));
         }
     }
+    general_tolerance::apply_to_dimensions(
+        &decoded_general,
+        &general_marked,
+        &stated,
+        &annotations,
+        ir,
+        &mut losses,
+    );
 
     for id in exchange.matching_entity_ids(|name| tolerance_kind(Some(name)).is_some()) {
         let Some(record) = exchange.records().get(id) else {
@@ -1074,7 +1106,9 @@ fn admit_dimension(
     }
     dimension.modifiers = notes
         .iter()
-        .filter(|note| !pmi_words::is_theoretical(note))
+        .filter(|note| {
+            !pmi_words::is_theoretical(note) && !pmi_words::is_general_tolerance_note(note)
+        })
         .filter_map(|note| pmi_words::dimension_modifier(note))
         .collect();
     Ok(AdmittedDimension {
@@ -1176,6 +1210,7 @@ fn dimension_targets(
     id: u64,
     record: &RawRecord,
     aspects: &mut Aspects<'_>,
+    losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<DimensionTargets, CodecError> {
     let stated = dimensions::sides(record);
@@ -1189,17 +1224,17 @@ fn dimension_targets(
             aspects.is_aspect(*relating) && aspects.is_aspect(*related)
         }
     });
-    match sides {
-        Some(Sides::Size(aspect)) => Ok(DimensionTargets {
+    let result = match sides {
+        Some(Sides::Size(aspect)) => DimensionTargets {
             targets: aspects.resolve(aspect, ctx)?,
             first_side: None,
             unstated: None,
-        }),
-        Some(Sides::Location(relating, related)) if relating == related => Ok(DimensionTargets {
+        },
+        Some(Sides::Location(relating, related)) if relating == related => DimensionTargets {
             targets: aspects.resolve(relating, ctx)?,
             first_side: None,
             unstated: Some(SidesUnstated::OneAspect),
-        }),
+        },
         Some(Sides::Location(relating, related)) => {
             let mut targets = aspects.resolve(relating, ctx)?;
             let first = targets.len();
@@ -1212,11 +1247,11 @@ fn dimension_targets(
                 .ok()
                 .and_then(NonZeroU32::new)
                 .filter(|_| first < targets.len());
-            Ok(DimensionTargets {
+            DimensionTargets {
                 targets,
                 first_side,
                 unstated: None,
-            })
+            }
         }
         None => {
             let mut targets = Vec::new();
@@ -1228,12 +1263,65 @@ fn dimension_targets(
                     }
                 }
             }
-            Ok(DimensionTargets {
+            DimensionTargets {
                 targets,
                 first_side: None,
                 unstated: Some(unaspected),
-            })
+            }
         }
+    };
+    charge_missing_path_occurrences("dimension", id, &result.targets, losses);
+    Ok(result)
+}
+
+fn charge_missing_path_occurrences(
+    kind: &str,
+    id: u64,
+    targets: &[InstanceTarget<PmiTarget>],
+    losses: &mut Vec<LossNote>,
+) {
+    let mut seen = BTreeSet::new();
+    for target in targets {
+        let Some(path) = &target.path else {
+            continue;
+        };
+        for step in &path.0 {
+            if let cadmpeg_ir::design::selection::StepRef::Native(name) = &step.occurrence {
+                let occ = match &name.value {
+                    cadmpeg_ir::design::names::NativeNameValue::Text(text) => {
+                        text.as_str().to_owned()
+                    }
+                    other => format!("{other:?}"),
+                };
+                if seen.insert(occ.clone()) {
+                    let entity = target_summary(&target.entity);
+                    losses.push(StepLossCode::PmiAspectUnresolved.note(format!(
+                        "{kind} #{id} references missing occurrence {occ} on target {entity}"
+                    )));
+                }
+            }
+        }
+    }
+}
+
+fn target_summary(target: &PmiTarget) -> String {
+    match target {
+        PmiTarget::Body { body } => format!("body {body}"),
+        PmiTarget::Face { face } => format!("face {face}"),
+        PmiTarget::Edge { edge } => format!("edge {edge}"),
+        PmiTarget::Vertex { vertex } => format!("vertex {vertex}"),
+        PmiTarget::Point { point } => format!("point {point}"),
+        PmiTarget::Curve { curve } => format!("curve {curve}"),
+        PmiTarget::Surface { surface } => format!("surface {surface}"),
+        PmiTarget::Tessellation { tessellation } => format!("tessellation {tessellation}"),
+        PmiTarget::Product { product } => format!("product {product}"),
+        PmiTarget::Occurrence { occurrence } => format!("occurrence {occurrence}"),
+        PmiTarget::Annotation { annotation } => format!("annotation {annotation}"),
+        PmiTarget::Feature { feature } => format!("feature {feature}"),
+        PmiTarget::ViewElement { view, .. } => format!("view element in {view}"),
+        PmiTarget::Subd { subd } => format!("subd {subd}"),
+        PmiTarget::External { document, object } => format!("external {document}#{object}"),
+        PmiTarget::Unresolved { native } => format!("unresolved {native:?}"),
     }
 }
 
@@ -1270,12 +1358,14 @@ fn tolerance_targets(
             )));
         }
         return Ok(match named {
-            Some(dimension) => dimension_targets(target, dimension, aspects, ctx)?.targets,
+            Some(dimension) => dimension_targets(target, dimension, aspects, losses, ctx)?.targets,
             None => Vec::new(),
         });
     }
     if is(is_shape_aspect_name) {
-        return aspects.resolve(target, ctx);
+        let targets = aspects.resolve(target, ctx)?;
+        charge_missing_path_occurrences("geometric tolerance", id, &targets, losses);
+        return Ok(targets);
     }
     losses.push(StepLossCode::PmiProductTargetUnresolved.note(format!(
         "geometric tolerance #{id} names #{target}, which is no shape aspect and no decoded product"

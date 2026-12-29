@@ -21,21 +21,19 @@ use super::ids::{ContainerId, PublicationId};
 use super::names::{CodecName, NameKind, NativeName, TopoName};
 use super::ops::sketch::{Planar, SketchEntity};
 use super::refs::{ConfigurationRef, EntityRef, Position};
+use crate::brep::Topology;
 use crate::design::ids::FeatureId;
 use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
-use crate::document::Topology;
-use crate::geometry::parallel::planes;
 use crate::geometry::{InlineCurve, InlineSurface};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::math::Point3;
 use crate::members::BodySelectionError;
+use crate::scalar::UnitVector3;
 use crate::scalar::{Angle, FiniteReal, Length};
+use crate::scalar::{FinitePoint2, FinitePoint3};
 use crate::structural_order::StructuralOrd;
+use crate::topology::parallel::planes;
 use crate::topology::Sense;
-use crate::units::UnitVector3;
-use crate::units::{FinitePoint2, FinitePoint3};
-
-mod witness;
 
 mod sealed {
     pub trait Order {}
@@ -791,6 +789,15 @@ impl OccurrencePath {
     pub fn names<'a>(&self, occurrences: impl IntoIterator<Item = &'a OccurrenceId>) -> bool {
         self.past(occurrences).is_some_and(<[PathStep]>::is_empty)
     }
+
+    /// The occurrence id of every step, or `None` if any step is `Native`.
+    #[must_use]
+    pub fn occurrence_ids(&self) -> Option<Vec<&OccurrenceId>> {
+        self.0
+            .iter()
+            .map(|step| step.occurrence.occurrence_id())
+            .collect()
+    }
 }
 
 /// The path through occurrences of this document, outermost first, each read
@@ -844,6 +851,17 @@ pub enum StepRef {
     /// The source's own key for an occurrence that the document does not
     /// hold. Every step after a `Native` step is `Native`.
     Native(NativeName),
+}
+
+impl StepRef {
+    /// The occurrence id of this step, or `None` if it is `Native`.
+    #[must_use]
+    pub const fn occurrence_id(&self) -> Option<&OccurrenceId> {
+        match self {
+            Self::Occurrence(id) => Some(id),
+            Self::Native(_) => None,
+        }
+    }
 }
 
 /// An origin plane, axis, point, or frame.
@@ -1467,8 +1485,8 @@ impl<'de> Deserialize<'de> for NativeSelections {
 mod tests {
     use super::PrincipalEntity;
     use crate::math::Point3;
+    use crate::scalar::UnitVector3;
     use crate::topology::Sense;
-    use crate::units::UnitVector3;
 
     #[test]
     fn a_principal_plane_gives_the_sense_and_distance_of_a_parallel_plane() {

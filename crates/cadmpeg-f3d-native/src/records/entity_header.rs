@@ -7,6 +7,7 @@ use super::feature::scope::DesignScopeTailFlags;
 use super::identity::{DesignEntityId, Located, NativeRecordId, ReferenceRun};
 use super::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use super::references::DesignClassTag;
+use super::serde_column::{RunOffsets, RunValues, SliceColumn};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_base_type_guid, String, "base_type_guid");
@@ -65,25 +66,14 @@ impl BaseTypeGuid {
     }
 
     fn from_wire(value: Option<String>, offset: Option<u64>) -> Result<Self, String> {
-        match (value, offset) {
-            (None, None) => Ok(Self::Absent),
-            (Some(value), Some(offset)) if value.is_empty() => Ok(Self::EmptyRoot { offset }),
-            (Some(value), Some(offset)) => Ok(Self::Guid {
+        match Located::from_wire(value, offset, "base_type_guid")? {
+            None => Ok(Self::Absent),
+            Some(Located { value, offset }) if value.is_empty() => Ok(Self::EmptyRoot { offset }),
+            Some(Located { value, offset }) => Ok(Self::Guid {
                 value: DesignRelaxedGuidText::try_from(value)
                     .map_err(|error| format!("base_type_guid: {error}"))?,
                 offset,
             }),
-            (Some(_), None) => Err("base_type_guid requires base_type_guid_offset".into()),
-            (None, Some(_)) => Err("base_type_guid_offset requires base_type_guid".into()),
-        }
-    }
-
-    #[cfg(test)]
-    fn into_wire(self) -> (Option<String>, Option<u64>) {
-        match self {
-            Self::Absent => (None, None),
-            Self::EmptyRoot { offset } => (Some(String::new()), Some(offset)),
-            Self::Guid { value, offset } => (Some(value.into()), Some(offset)),
         }
     }
 }
@@ -202,39 +192,6 @@ pub fn registered_row<'a>(
         .then_some(row)
 }
 
-struct SegmentValues<'a>(&'a ReferenceRun<u64>);
-
-impl Serialize for SegmentValues<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.values())
-    }
-}
-
-struct SegmentOffsets<'a>(&'a ReferenceRun<u64>);
-
-impl Serialize for SegmentOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.offsets())
-    }
-}
-
-#[derive(Serialize)]
-struct SegmentTypeWireRef<'a> {
-    id: &'a str,
-    byte_offset: u64,
-    type_guid: &'a DesignRelaxedGuidText,
-    type_guid_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    base_type_guid: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    base_type_guid_offset: Option<u64>,
-    version: u32,
-    version_offset: u64,
-    module: &'a str,
-    entity_ids: SegmentValues<'a>,
-    entity_id_offsets: SegmentOffsets<'a>,
-}
-
 impl Serialize for SegmentType {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let base_type_guid = match &self.base_type_guid {
@@ -252,56 +209,52 @@ impl Serialize for SegmentType {
             version: self.version,
             version_offset: self.version_offset,
             module: &self.module,
-            entity_ids: SegmentValues(&self.entities),
-            entity_id_offsets: SegmentOffsets(&self.entities),
+            entity_ids: RunValues(&self.entities),
+            entity_id_offsets: RunOffsets(&self.entities),
         }
         .serialize(serializer)
     }
 }
 
-/// One type-table entry from a `MetaStream` segment header. The entry registers
-/// a record type and lists the entities whose sibling `BulkStream` records
-/// carry it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct SegmentTypeWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Byte offset of this type-table entry in its `MetaStream`.
-    byte_offset: u64,
-    /// GUID naming this entry's record type. Class tags are segment-local, so
-    /// this GUID is the only discriminator that is stable across files.
-    type_guid: DesignRelaxedGuidText,
-    /// Byte offset of the type-GUID bytes in the `MetaStream`.
-    type_guid_offset: u64,
-    /// GUID of this type's base type; `None` for a root type, whose stored base
-    /// GUID is the empty string.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_base_type_guid"
-    )]
-    base_type_guid: Option<String>,
-    /// Byte offset of the base-type-GUID bytes, when the entry names one.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_base_type_guid_offset"
-    )]
-    base_type_guid_offset: Option<u64>,
-    /// Record version of this type.
-    version: u32,
-    /// Byte offset of `version` in the Design `MetaStream`.
-    version_offset: u64,
-    /// Add-in module that registers this type, e.g. `Fusion`, `MSketch`, or
-    /// `Body`. Every type a module registers repeats the module name, so it
-    /// classifies a type but does not identify one. Some types record no module.
-    module: String,
-    /// Entity ids whose records carry this type, in source `MetaStream` order;
-    /// a count rather than a fixed-arity list, so length varies per entry.
-    entity_ids: Vec<u64>,
-    /// Byte offsets parallel to `entity_ids`.
-    entity_id_offsets: Vec<u64>,
+crate::wire_forms::wire_forms! {
+    /// One type-table entry from a `MetaStream` segment header. The entry registers
+    /// a record type and lists the entities whose sibling `BulkStream` records
+    /// carry it.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct SegmentTypeWire;
+    #[derive(Serialize)]
+    struct SegmentTypeWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Byte offset of this type-table entry in its `MetaStream`.
+        byte_offset: u64,
+        /// GUID naming this entry's record type. Class tags are segment-local, so
+        /// this GUID is the only discriminator that is stable across files.
+        type_guid: DesignRelaxedGuidText => &'a DesignRelaxedGuidText,
+        /// Byte offset of the type-GUID bytes in the `MetaStream`.
+        type_guid_offset: u64,
+        /// GUID of this type's base type; `None` for a root type, whose stored base
+        /// GUID is the empty string.
+        #[serde(default, deserialize_with = "deserialize_base_type_guid", skip_serializing_if = "Option::is_none")]
+        base_type_guid: Option<String> => Option<&'a str>,
+        /// Byte offset of the base-type-GUID bytes, when the entry names one.
+        #[serde(default, deserialize_with = "deserialize_base_type_guid_offset", skip_serializing_if = "Option::is_none")]
+        base_type_guid_offset: Option<u64>,
+        /// Record version of this type.
+        version: u32,
+        /// Byte offset of `version` in the Design `MetaStream`.
+        version_offset: u64,
+        /// Add-in module that registers this type, e.g. `Fusion`, `MSketch`, or
+        /// `Body`. Every type a module registers repeats the module name, so it
+        /// classifies a type but does not identify one. Some types record no module.
+        module: String => &'a str,
+        /// Entity ids whose records carry this type, in source `MetaStream` order;
+        /// a count rather than a fixed-arity list, so length varies per entry.
+        entity_ids: Vec<u64> => RunValues<'a, u64>,
+        /// Byte offsets parallel to `entity_ids`.
+        entity_id_offsets: Vec<u64> => RunOffsets<'a, u64>,
+    }
 }
 
 impl TryFrom<SegmentTypeWire> for SegmentType {
@@ -327,29 +280,6 @@ impl TryFrom<SegmentTypeWire> for SegmentType {
                 )?,
             },
         )
-    }
-}
-
-#[cfg(test)]
-impl From<SegmentType> for SegmentTypeWire {
-    fn from(value: SegmentType) -> Self {
-        let id = value.id.into_string();
-        let value = value.data;
-        let (entity_ids, entity_id_offsets) = value.entities.into_wire();
-        let (base_type_guid, base_type_guid_offset) = value.base_type_guid.into_wire();
-        Self {
-            id,
-            byte_offset: value.byte_offset,
-            type_guid: value.type_guid,
-            type_guid_offset: value.type_guid_offset,
-            version: value.version,
-            version_offset: value.version_offset,
-            module: value.module,
-            entity_ids,
-            entity_id_offsets,
-            base_type_guid_offset,
-            base_type_guid,
-        }
     }
 }
 
@@ -630,43 +560,6 @@ impl DesignFeatureTimeline {
     }
 }
 
-struct TimelineValues<'a>(&'a [Located<u64>]);
-
-impl Serialize for TimelineValues<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|item| item.value))
-    }
-}
-
-struct TimelineOffsets<'a>(&'a [Located<u64>]);
-
-impl Serialize for TimelineOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|item| item.offset))
-    }
-}
-
-#[derive(Serialize)]
-struct DesignFeatureTimelineWireRef<'a> {
-    id: &'a str,
-    byte_offset: u64,
-    class_tag: &'a str,
-    record_index: u64,
-    source_ordinal: u32,
-    frame_length: u64,
-    context_record_index: u64,
-    context_record_index_offset: u64,
-    item_count_offset: u64,
-    item_record_indices: TimelineValues<'a>,
-    item_record_index_offsets: TimelineOffsets<'a>,
-    #[serde(skip_serializing_if = "<[DesignTimelineItemTail]>::is_empty")]
-    item_tails: &'a [DesignTimelineItemTail],
-    #[serde(skip_serializing_if = "<[DesignTimelinePin]>::is_empty")]
-    pins: &'a [DesignTimelinePin],
-    #[serde(skip_serializing_if = "<[DesignTimelinePaste]>::is_empty")]
-    pastes: &'a [DesignTimelinePaste],
-}
-
 impl Serialize for DesignFeatureTimeline {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignFeatureTimelineWireRef {
@@ -679,8 +572,8 @@ impl Serialize for DesignFeatureTimeline {
             context_record_index: self.context_record_index.get(),
             context_record_index_offset: self.frame.context_record_index_offset,
             item_count_offset: self.frame.item_count_offset,
-            item_record_indices: TimelineValues(&self.frame.items),
-            item_record_index_offsets: TimelineOffsets(&self.frame.items),
+            item_record_indices: SliceColumn::new(&self.frame.items, |item| item.value),
+            item_record_index_offsets: SliceColumn::new(&self.frame.items, |item| item.offset),
             item_tails: &self.item_tails,
             pins: &self.pins,
             pastes: &self.pastes,
@@ -689,40 +582,44 @@ impl Serialize for DesignFeatureTimeline {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DesignFeatureTimelineWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Byte offset of this record in its Design `BulkStream`.
-    byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII class tag.
-    class_tag: String,
-    /// Design entity identity of the timeline record.
-    record_index: u64,
-    /// Zero-based position in the `MetaStream` timeline-record list.
-    source_ordinal: u32,
-    /// Complete top-level record length.
-    frame_length: u64,
-    /// Same-segment context record referenced before the scope list.
-    context_record_index: u64,
-    /// Byte offset of `context_record_index`.
-    context_record_index_offset: u64,
-    /// Byte offset of the timeline-item count.
-    item_count_offset: u64,
-    /// Design record indices in authored timeline order.
-    item_record_indices: Vec<u64>,
-    /// Byte offsets parallel to `item_record_indices`.
-    item_record_index_offsets: Vec<u64>,
-    /// The stored state of items without a parameter scope that states it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    item_tails: Vec<DesignTimelineItemTail>,
-    /// The occurrence paths of the pins.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pins: Vec<DesignTimelinePin>,
-    /// The linked scopes of the paste objects.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pastes: Vec<DesignTimelinePaste>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignFeatureTimelineWire;
+    #[derive(Serialize)]
+    struct DesignFeatureTimelineWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Byte offset of this record in its Design `BulkStream`.
+        byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII class tag.
+        class_tag: String => &'a str,
+        /// Design entity identity of the timeline record.
+        record_index: u64,
+        /// Zero-based position in the `MetaStream` timeline-record list.
+        source_ordinal: u32,
+        /// Complete top-level record length.
+        frame_length: u64,
+        /// Same-segment context record referenced before the scope list.
+        context_record_index: u64,
+        /// Byte offset of `context_record_index`.
+        context_record_index_offset: u64,
+        /// Byte offset of the timeline-item count.
+        item_count_offset: u64,
+        /// Design record indices in authored timeline order.
+        item_record_indices: Vec<u64> => SliceColumn<'a, Located<u64>, u64>,
+        /// Byte offsets parallel to `item_record_indices`.
+        item_record_index_offsets: Vec<u64> => SliceColumn<'a, Located<u64>, u64>,
+        /// The stored state of items without a parameter scope that states it.
+        #[serde(default, skip_serializing_if = "<[DesignTimelineItemTail]>::is_empty")]
+        item_tails: Vec<DesignTimelineItemTail> => &'a [DesignTimelineItemTail],
+        /// The occurrence paths of the pins.
+        #[serde(default, skip_serializing_if = "<[DesignTimelinePin]>::is_empty")]
+        pins: Vec<DesignTimelinePin> => &'a [DesignTimelinePin],
+        /// The linked scopes of the paste objects.
+        #[serde(default, skip_serializing_if = "<[DesignTimelinePaste]>::is_empty")]
+        pastes: Vec<DesignTimelinePaste> => &'a [DesignTimelinePaste],
+    }
 }
 
 impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
@@ -758,34 +655,6 @@ impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
         .with_item_tails(wire.item_tails)?
         .with_pins(wire.pins)?
         .with_pastes(wire.pastes)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignFeatureTimeline> for DesignFeatureTimelineWire {
-    fn from(value: DesignFeatureTimeline) -> Self {
-        let (item_record_indices, item_record_index_offsets) = value
-            .frame
-            .items
-            .into_iter()
-            .map(|item| (item.value, item.offset))
-            .unzip();
-        Self {
-            item_record_indices,
-            item_record_index_offsets,
-            item_tails: value.item_tails,
-            pins: value.pins,
-            pastes: value.pastes,
-            id: value.id.into_string(),
-            byte_offset: value.frame.byte_offset,
-            class_tag: value.class_tag.into(),
-            record_index: value.record_index.get(),
-            source_ordinal: value.source_ordinal,
-            frame_length: value.frame.frame_length,
-            context_record_index: value.context_record_index.get(),
-            context_record_index_offset: value.frame.context_record_index_offset,
-            item_count_offset: value.frame.item_count_offset,
-        }
     }
 }
 
@@ -895,84 +764,10 @@ impl DesignEntityHeader {
     }
 }
 
-struct HeaderReferenceValues<'a>(Option<&'a SketchHeaderReferences>);
-
-impl Serialize for HeaderReferenceValues<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(
-            self.0
-                .into_iter()
-                .flat_map(|list| list.references.iter().map(|item| item.value)),
-        )
-    }
-}
-
-struct HeaderReferenceOffsets<'a>(Option<&'a SketchHeaderReferences>);
-
-impl Serialize for HeaderReferenceOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(
-            self.0
-                .into_iter()
-                .flat_map(|list| list.references.iter().map(|item| item.offset)),
-        )
-    }
-}
-
-struct HeaderMemberValues<'a>(Option<&'a ReferenceRun<u32>>);
-
-impl HeaderMemberValues<'_> {
-    fn is_empty(&self) -> bool {
-        self.0.is_none_or(ReferenceRun::is_empty)
-    }
-}
-
-impl Serialize for HeaderMemberValues<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.into_iter().flat_map(ReferenceRun::values))
-    }
-}
-
-struct HeaderMemberOffsets<'a>(Option<&'a ReferenceRun<u32>>);
-
-impl HeaderMemberOffsets<'_> {
-    fn is_empty(&self) -> bool {
-        self.0.is_none_or(|members| members.offsets().len() == 0)
-    }
-}
-
-impl Serialize for HeaderMemberOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.into_iter().flat_map(ReferenceRun::offsets))
-    }
-}
-
-#[derive(Serialize)]
-struct DesignEntityHeaderWireRef<'a> {
-    id: &'a str,
-    byte_offset: u64,
-    entity_id: &'a str,
-    class_tag: &'a str,
-    optional_slot_present: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    module: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    record_reference: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    record_reference_offset: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    declared_reference_count: Option<usize>,
-    reference_indices: HeaderReferenceValues<'a>,
-    reference_offsets: HeaderReferenceOffsets<'a>,
-    #[serde(skip_serializing_if = "HeaderMemberValues::is_empty")]
-    member_indices: HeaderMemberValues<'a>,
-    #[serde(skip_serializing_if = "HeaderMemberOffsets::is_empty")]
-    member_offsets: HeaderMemberOffsets<'a>,
-}
-
 impl Serialize for DesignEntityHeader {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let references = self.sketch_references();
+        let reference_rows = references.map_or(&[][..], |list| list.references.as_slice());
         let members = match &self.registration.0 {
             DesignEntityRegistrationKind::Other(_) => None,
             DesignEntityRegistrationKind::Sketch { members, .. } => Some(members),
@@ -987,70 +782,60 @@ impl Serialize for DesignEntityHeader {
             record_reference: references.and_then(|list| list.record_reference),
             record_reference_offset: references.map(|list| list.record_reference_offset),
             declared_reference_count: self.declared_reference_count(),
-            reference_indices: HeaderReferenceValues(references),
-            reference_offsets: HeaderReferenceOffsets(references),
-            member_indices: HeaderMemberValues(members),
-            member_offsets: HeaderMemberOffsets(members),
+            reference_indices: SliceColumn::new(reference_rows, |item| item.value),
+            reference_offsets: SliceColumn::new(reference_rows, |item| item.offset),
+            member_indices: members.filter(|run| !run.is_empty()).map(RunValues),
+            member_offsets: members
+                .filter(|run| run.offsets().len() != 0)
+                .map(RunOffsets),
         }
         .serialize(serializer)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DesignEntityHeaderWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Byte offset of this entity header in its Design `BulkStream`.
-    byte_offset: u64,
-    /// Full UTF-16LE-decoded design-entity id string for this header.
-    entity_id: String,
-    /// Source per-file dynamic three-digit ASCII class tag naming this header's record type.
-    class_tag: String,
-    /// Whether the flag-selected four-byte optional slot is present.
-    optional_slot_present: bool,
-    /// Add-in module of the `MetaStream` type whose entity-id list contains this
-    /// header's entity, when the `MetaStream` registers that entity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_module"
-    )]
-    module: Option<String>,
-    /// Index of an associated `BulkStream` record, when the header carries one.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_record_reference"
-    )]
-    record_reference: Option<u32>,
-    /// Byte offset of `record_reference` in the Design `BulkStream`, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_record_reference_offset"
-    )]
-    record_reference_offset: Option<u64>,
-    /// Declared count of reference entries the header claims to own, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_declared_reference_count"
-    )]
-    declared_reference_count: Option<usize>,
-    /// Padded record-reference run owned by a sketch entity container.
-    #[serde(default)]
-    reference_indices: Vec<u32>,
-    /// Byte offsets parallel to `reference_indices`.
-    #[serde(default)]
-    reference_offsets: Vec<u64>,
-    /// Counted member-record run from the paired same-index container record
-    /// of an `EntityGenesis`-form sketch entity header.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    member_indices: Vec<u32>,
-    /// Byte offsets parallel to `member_indices`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    member_offsets: Vec<u64>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignEntityHeaderWire;
+    #[derive(Serialize)]
+    struct DesignEntityHeaderWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Byte offset of this entity header in its Design `BulkStream`.
+        byte_offset: u64,
+        /// Full UTF-16LE-decoded design-entity id string for this header.
+        entity_id: String => &'a str,
+        /// Source per-file dynamic three-digit ASCII class tag naming this header's record type.
+        class_tag: String => &'a str,
+        /// Whether the flag-selected four-byte optional slot is present.
+        optional_slot_present: bool,
+        /// Add-in module of the `MetaStream` type whose entity-id list contains this
+        /// header's entity, when the `MetaStream` registers that entity.
+        #[serde(default, deserialize_with = "deserialize_module", skip_serializing_if = "Option::is_none")]
+        module: Option<String> => Option<&'a str>,
+        /// Index of an associated `BulkStream` record, when the header carries one.
+        #[serde(default, deserialize_with = "deserialize_record_reference", skip_serializing_if = "Option::is_none")]
+        record_reference: Option<u32>,
+        /// Byte offset of `record_reference` in the Design `BulkStream`, when present.
+        #[serde(default, deserialize_with = "deserialize_record_reference_offset", skip_serializing_if = "Option::is_none")]
+        record_reference_offset: Option<u64>,
+        /// Declared count of reference entries the header claims to own, when present.
+        #[serde(default, deserialize_with = "deserialize_declared_reference_count", skip_serializing_if = "Option::is_none")]
+        declared_reference_count: Option<usize>,
+        /// Padded record-reference run owned by a sketch entity container.
+        #[serde(default)]
+        reference_indices: Vec<u32> => SliceColumn<'a, Located<u32>, u32>,
+        /// Byte offsets parallel to `reference_indices`.
+        #[serde(default)]
+        reference_offsets: Vec<u64> => SliceColumn<'a, Located<u32>, u64>,
+        /// Counted member-record run from the paired same-index container record
+        /// of an `EntityGenesis`-form sketch entity header.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member_indices: Vec<u32> => Option<RunValues<'a, u32>>,
+        /// Byte offsets parallel to `member_indices`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member_offsets: Vec<u64> => Option<RunOffsets<'a, u32>>,
+    }
 }
 
 impl TryFrom<DesignEntityHeaderWire> for DesignEntityHeader {
@@ -1091,54 +876,5 @@ impl TryFrom<DesignEntityHeaderWire> for DesignEntityHeader {
             class_tag: DesignClassTag::try_from(wire.class_tag)?,
             optional_slot_present: wire.optional_slot_present,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignEntityHeader> for DesignEntityHeaderWire {
-    fn from(header: DesignEntityHeader) -> Self {
-        let declared_reference_count = header.declared_reference_count();
-        let (module, references, members) = match header.registration.0 {
-            DesignEntityRegistrationKind::Other(module) => {
-                (module, None, ReferenceRun::unlocated(Vec::new()))
-            }
-            DesignEntityRegistrationKind::Sketch {
-                references,
-                members,
-            } => (Some(DESIGN_MODULE_SKETCH.to_owned()), references, members),
-        };
-        let (record_reference, record_reference_offset, reference_indices, reference_offsets) =
-            match references {
-                Some(list) => {
-                    let (values, offsets) = list
-                        .references
-                        .into_iter()
-                        .map(|row| (row.value, row.offset))
-                        .unzip();
-                    (
-                        list.record_reference,
-                        Some(list.record_reference_offset),
-                        values,
-                        offsets,
-                    )
-                }
-                None => (None, None, Vec::new(), Vec::new()),
-            };
-        let (member_indices, member_offsets) = members.into_wire();
-        Self {
-            declared_reference_count,
-            reference_indices,
-            reference_offsets,
-            member_indices,
-            member_offsets,
-            id: header.id,
-            byte_offset: header.byte_offset,
-            entity_id: header.entity_id.into_string(),
-            class_tag: header.class_tag.into(),
-            optional_slot_present: header.optional_slot_present,
-            module,
-            record_reference,
-            record_reference_offset,
-        }
     }
 }

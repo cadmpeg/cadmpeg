@@ -1,6 +1,10 @@
 //! Byte-level tests of the sketch rules.
 
+mod groups;
+mod long_tags;
+mod record_ends;
 mod region_tail;
+mod zero_runs;
 
 /// A u16 `0` can stand between two faces of a shell's list. It is no member. Before the first
 /// face, and in the list of another feature, it is a null member.

@@ -68,7 +68,7 @@ surface, or pcurve transition semantics apply.
 **Question.** What slot transitions and count bindings define the remaining
 stateful `crv_pnt_arr f9 02 04` and named `crv_pnt_arr f9 07 04` productions?
 
-**Known.** `creo_prt.md` §4.1 "A direct curve body consisting of exactly eight scalar slots and no references" defines the direct and named prototype eight-slot pcurve bodies, their endpoint order, signed literals, the positive pi, pi/2, and two-pi literals, low-byte constant variants, tiny signed short forms, bounded fixed and positive compact-count repeats of the preceding scalar, standalone zero slots, and the separate direct held-scalar wrapper. Complete counted two-chart bodies and uniquely count-bound replays use the legacy or angular scalar stream in §4.1. Named angular four-column arrays require their complete field boundary and unique prototype topology. Angular model-space constraints require both admitted chart images and complete pointwise agreement.
+**Known.** `creo_prt.md` §4.1 "A direct curve body consisting of exactly eight scalar slots and no references" defines the direct and named prototype eight-slot pcurve bodies, their endpoint order, signed literals, the positive pi, pi/2, and two-pi literals, low-byte constant variants, tiny signed short forms, bounded fixed and positive compact-count repeats of the preceding scalar, standalone zero slots, and the separate direct held-scalar wrapper. Complete counted two-chart bodies and uniquely count-bound replays use the legacy or angular scalar stream in §4.1. Named angular or legacy four-column arrays require their complete field boundary and unique prototype topology. Angular model-space constraints require both admitted chart images and complete pointwise agreement.
 
 **Need.** Determine the remaining scalar widths, sign and exponent mappings,
 and chart-coordinate roles in complete counted and replayed pcurve arrays.
@@ -709,9 +709,12 @@ prototype fields?
 **Known.** Named surface-prototype scalar fields retain their bounded payload
 opaque when a slot starts with a byte that the field's scalar lane does not
 define (`geometry.surface-prototype-field-retained`). Undefined lead bytes
-include `0x4f`, `0x53`, and `0x58` in `fillet_srf.end_tangts`; `0x1b`, `0x3b`,
-and `0x52` in `torus.local_sys`; `0x18`, `0x19`, and `0x32` in
-`plane.local_sys`; and `0x00` in `splsrf.v_params`.
+include `0x4f`, `0x53`, and `0x58` in `fillet_srf.end_tangts`; `0x1b` and
+`0x3b` in `torus.local_sys`; `0x18`, `0x19`, and `0x32` in
+`plane.local_sys`; and `0x00` in `splsrf.v_params`. Lead byte `0x52` in named
+`local_sys` bodies is the seven-byte positive dictionary form with high bytes
+`0x3fc4`, matching `positive_dict_head(0x52)`, and `[0x18, 0xe5, 0x0f]` at
+slot five fills the remaining four matrix slots with `[0, 0, 0, 1]`.
 
 **Need.** Controlled saves that produce each lead byte in the named field with
 an independently known tangent, frame entry, or knot value, compared byte for
@@ -969,6 +972,15 @@ placement-record frame, and the section-location frame. A frame that follows a
 saved section result and precedes `entities_to_hide` does not define the
 section plane.
 
+**Note.** A complete section-location field is bounded by `rigid_data` or
+by the `entities_to_hide` array followed by `rigid_data`. Named and nameless
+compact section frames also admit the four positional successor fields.
+Named placement-array transforms and the section-location field have separate
+owners. A complete array without a type-20 row does not refuse the section
+frame. Positional
+copied-feature transforms still require an enclosing owner and a complete
+motion join; an unresolved copy keeps the section unplaced.
+
 **Need.** Identify the enclosing record of each such frame before a consumer
 uses it.
 
@@ -1105,6 +1117,12 @@ retain native geometry instead of selecting a same-valued datum or class ID.
 
 **Known.** The bounded class-916 rows with a shared sketch-plane identifier are separate records. In the pattern-member form, independent audit rows retain a pattern header and a chain of predecessor-linked members; each member has its own physical row header and positional section record. A shared datum identifier is therefore insufficient to group those records as alternative states. The current fixed-prefix probe and known-feature filter do not establish a general row grammar. A canonical row identifier, a model operation, and a stored section/schema identifier remain separate identities.
 
+**Note.** The bounded attribute-prefix form in §6 supplies datum-table rows
+before model-feature admission. The unique stored datum-table reference takes
+precedence over an omitted owner. A contradicted `feat_id / ref_model_info`
+owner uses the single-section assumption and charges `section.owner-inferred`.
+Competing section claims leave both frames unresolved.
+
 **Need.** A complete owned boundary/root grammar and positional section parser must preserve each row range independently of current-feature filtering. Repeated definitions within one genuine owner range, or unresolved `DEPDB_DATA` repeats, require their own selector evidence; first/last order and sketch-plane arithmetic supply none.
 
 ### SP-22. Ambiguous sketch-datum parent
@@ -1120,6 +1138,10 @@ retain native geometry instead of selecting a same-valued datum or class ID.
 **Question.** Which complete owner-qualified frame or generated carrier places a section when its typed orientation reference is parallel to the sketch normal?
 
 **Known.** A parallel plane normal has no nonzero projection into the sketch plane and supplies no in-plane direction. The existing resolver can use a fully established generated carrier or a unique complete definition local frame, with owner, finite/nonzero axes, and perpendicular-axis guards. A bounded named orientation reference perpendicular to the sketch normal does not establish an authored parallel-case selector. In such a section, the direct placement origin can differ from the saved local-frame origin; those frames are not interchangeable. `SP-08` retains the distinct placement/transform/saved-result owner problem, and `SP-17` retains qualified typed reference-row ownership.
+
+**Note.** A complete stored section frame and a complete frame of its named
+datum must agree in origin and axes. Disagreement leaves the sketch unplaced.
+An equation of the plane alone leaves the origin and in-plane turn unread.
 
 **Need.** An authored parallel-reference witness with complete frame ownership and independent placed geometry must establish the eligible fallback. Do not select another table member, reinterpret a PSB table class as a model datum, or choose the first/last nearby local frame.
 
@@ -1154,14 +1176,6 @@ retain native geometry instead of selecting a same-valued datum or class ID.
 No reading that the bytes prove selects the in-plane axes. A reading that takes a coordinate axis from the first, last, or nearest candidate plane, or that adopts the enclosing record's frame, is not admitted.
 
 **Need.** Save one model for each case with a single changed control: (1) a blind extrusion on a standard datum, with the orientation reference set to each of the three standard datums in turn, saved with and without the reference (the "default" orientation); compare the section record, the placement record, and the reference rows; (2) the same extrusion on a sketch created by choosing no orientation reference explicitly; (3) a standalone sketch on a standard datum, rotated by 90 degrees about its normal between saves, with no feature consuming it. Compare the section header, every `local_sys` and `transf` field, and the saved entity coordinates between saves. The save pair that changes a stored field with the rotation names the orientation field.
-
-### SP-24. `ActDatums` outline tokens
-
-**Question.** What scalar value does each `5c` and `45` token encode in an `ActDatums` outline?
-
-**Known.** `creo_prt.md` §6 "`ActDatums` stores datum-plane geometry as `act_datum_geoms → srf_array` records. Each section" defines the two-corner outline and its held-coordinate plane rule. Named and positional outlines use the same bounded model-coordinate lane. A `5c` or `45` token consumes one seven-byte coordinate slot without supplying a numeric value.
-
-**Need.** We must know the values to construct nonzero datum offsets and extents.
 
 ### SP-25. Partial revolution direction and side values
 
@@ -1404,20 +1418,22 @@ No single save changes only the attachment edge, so no stored field is proved to
 profile-relative start offset of an extrusion feature when no cap-plane fit
 supplies them?
 
-**Known.** `crates/cadmpeg-codec-creo/src/decode/build/design_v11.rs:97-132`
-emits `feature.extrude-direction-unresolved` when a decoded extrusion leaves
-`direction` unset and `feature.extrude-start-unresolved` when it leaves
-`origin` unset. The source feature records remain native for the missing
-operand.
-
-When both caps lie on one side of the section plane, the start is unstated
-(`creo_prt.md` §6). The decoder then states a travel away from the section
-plane, and states no extent when the order of the class-204 and the class-203
-cap gives the opposite travel.
+**Known.** Positional class-916 and class-917 form-1 rows store
+`blend_choice`, `depth_choice`, and `angle_choice` after `83 df f6 e3`.
+Depth words `0x00041000`, `0x10001000`, and `0x00101000` select blind,
+symmetric-total, and through-all termination from the profile plane.
+Word `0x00040800` occurs with a positive owned type-62 dimension and cap
+spacing different from that dimension. It does not establish a blind
+interval from the profile plane. The start reference and its relation to
+the dimension are unresolved. A stored sense word does not establish its
+sign against a reconstructed section normal. Missing operands retain their
+source records and report `feature.extrude-direction-unresolved`,
+`feature.extrude-start-unresolved`, or `feature.extrude-extent-unresolved`.
 
 **Need.** Save one extruded feature on a fixed sketch plane with direction
-reversed, then symmetric, then with a non-zero start offset, and compare the
-feature definition choice vectors and placement records across saves.
+reversed, then symmetric, then with a non-zero start offset. Save the same
+blind depth with each start-reference option. Compare the choice words,
+owned dimensions, reference records, and cap stations across saves.
 
 ### SP-4065A. Unresolved surface-operation and recognized non-sweep operands
 
@@ -2349,9 +2365,9 @@ the placement instructions, `moved_comp`, and `bom_count`.
 
 **Question.** Which bytes place a class-923 datum plane whose `NovisGeom` plane row states no prototype or a prototype `local_sys` that the plane-frame rule does not admit, or whose feature owns no plane row?
 
-**Known.** `creo_prt.md` §6 places a class-923 datum from an owned plane row, a complete definition `local_sys`, or the prototype `local_sys` of its `NovisGeom` plane row. A later `NovisGeom` plane row of a datum feature can hold two scalar slots and no prototype. Some datum features own no plane row at all. A parent table can identify more than one resolved plane with different normals. Two zero scalar slots do not select a normal or identify a signed distance constraint. A body plane through the origin does not supply that reference selector. A prototype outside a complete counted row bound has no unique row association; a bound prototype still requires an admitted `local_sys` frame.
+**Known.** `creo_prt.md` §6 places a class-923 datum from an owned plane row, a complete definition `local_sys`, or the prototype `local_sys` of its `NovisGeom` plane row. A later `NovisGeom` plane row of a datum feature can hold two scalar runs and a positional frame. The ten expanded envelope slots can all be zero while the frame has a nonzero origin. Such an outline and frame do not state one agreed plane. A complete counted plane row with a valid matrix and an agreeing outline supplies its stored plane directly. Some datum features own no plane row at all. A parent table can identify more than one resolved plane with different normals. Two zero scalar slots do not select a normal or identify a signed distance constraint. A body plane through the origin does not supply that reference selector. A prototype outside a complete counted row bound has no unique row association; a bound prototype still requires an admitted `local_sys` frame.
 
-**Need.** Separate controlled saves for an absent owned plane row, a two-slot `NovisGeom` row without a prototype, and a prototype frame outside the admitted plane-frame grammar. Build one datum parallel to one resolved parent plane. Save at zero offset and at two distinct signed offsets with the parent fixed. Then translate only the parent and save again. Compare the datum definition, dimension owner, parent-reference table, counted plane-row bounds, prototype frame, and body-face plane equations. Repeat with the datum normal reversed and with a second parent constraint. These changes must distinguish an absolute plane coordinate from a signed parent-relative distance and identify the reference that selects the parent and its orientation.
+**Need.** Separate controlled saves for an absent owned plane row, an all-zero `NovisGeom` envelope with a nonzero frame origin, and a prototype frame outside the admitted plane-frame grammar. Build one datum parallel to one resolved parent plane. Save at zero offset and at two distinct signed offsets with the parent fixed. Then translate only the parent and save again. Compare the datum definition, dimension owner, parent-reference table, counted plane-row bounds, prototype frame, and body-face plane equations. Repeat with the datum normal reversed and with a second parent constraint. These changes must distinguish an absolute plane coordinate from a signed parent-relative distance and identify the reference that selects the parent and its orientation.
 
 ### DE-52. Depth, direction and end condition of a protrusion that has only an operation state
 

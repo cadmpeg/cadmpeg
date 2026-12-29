@@ -540,3 +540,92 @@ fn transformed_line_revolution_and_extrusion_keep_placed_nurbs_parameter_bounds(
         cadmpeg_check::validate::validate_neutral(ext.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
+
+#[test]
+fn ruled_surface_joins_reversed_composite_rail_within_file_resolution() {
+    let build = |gap: &str| {
+        owned_test_file_with_global(
+            &[
+                OwnedTestEntity::new(110, 0, "A1", "00010000", "110,0,0,0,1,0,0;"),
+                OwnedTestEntity::new(110, 0, "A2", "00010000", format!("110,2,{gap},0,1,{gap},0;")),
+                OwnedTestEntity::new(102, 0, "RAIL1", "00010000", "102,2,1,3;"),
+                OwnedTestEntity::new(110, 0, "RAIL2", "00010000", "110,0,0,1,2,0,1;"),
+                OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,5,7,0,0;"),
+            ],
+            b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.0001,1000.0,6Hauthor,3Horg,11,0;",
+        )
+    };
+    let exact = decode(build("0"));
+    assert_eq!(
+        exact.ir().geometry.surfaces.len(),
+        1,
+        "losses={:#?}",
+        exact.report().losses
+    );
+
+    let within = decode(build("0.000001"));
+    assert_eq!(
+        within.ir().geometry.surfaces.len(),
+        1,
+        "losses={:#?}",
+        within.report().losses
+    );
+}
+
+#[test]
+fn decode_clamps_type128_parameter_range_by_combined_uncertainty() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,15H20260714.000000,0.00000001,1000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
+    for (u_start, expect_extended) in [("0.1234562", false), ("0.1234555", true)] {
+        let parameters = format!(
+            "128,1,1,1,1,0,0,1,0,0,0.123457,0.123457,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,{u_start},1,0,1;"
+        );
+        let result = decode(owned_test_file_with_global(
+            &[OwnedTestEntity::new(128, 0, "SURF", "00000000", parameters)],
+            global,
+        ));
+        assert_eq!(
+            result.ir().geometry.surfaces.len(),
+            1,
+            "{u_start}: losses={:#?}",
+            result.report().losses
+        );
+        let extended = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::SplineDomainExtended.kind());
+        assert_eq!(
+            extended,
+            expect_extended,
+            "{u_start}: losses={:#?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
+fn decode_recognizes_high_precision_type128_rational_weight_claim() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
+    for (weights, expect_loss) in [
+        ("1.00000339027301,0.999998869909,1.,1.", false),
+        ("1.,0.999999999999998,1.,1.", true),
+    ] {
+        let parameters = format!(
+            "128,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,1,1,{weights},0,0,0,1,0,0,1,0,1,1,0,1,0,1,0,1;"
+        );
+        let result = decode(owned_test_file_with_global(
+            &[OwnedTestEntity::new(128, 0, "SURF", "00000000", parameters)],
+            global,
+        ));
+        assert_eq!(result.ir().geometry.surfaces.len(), 1, "{weights}");
+        let claimed = result.report().losses.iter().any(|loss| {
+            loss.code == IgesLossCode::SplineClaimRecovered.kind() && loss.message.contains("PROP3")
+        });
+        assert_eq!(
+            claimed,
+            expect_loss,
+            "{weights}: losses={:#?}",
+            result.report().losses
+        );
+    }
+}

@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pointer-defined analytic surface projection.
 
-use super::geometry::{entry_transform, source_object, ProjectionOutcome};
+use super::geometry::{source_object, ProjectionOutcome};
 use super::pointer;
 use super::{push_entity_loss, push_entity_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;
 use crate::global::ProjectedGlobal;
+use crate::parameter::pointers::{analytic_directions, ANALYTIC_LOCATION};
 use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -272,35 +273,21 @@ pub(super) fn project(
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
 
-    for entry in directory.iter().filter(|entry| {
-        matches!(entry.entity_type, 190 | 192 | 194 | 196 | 198) && matches!(entry.form, 0 | 1)
-    }) {
+    for (entry, [axis_index, reference_index]) in directory
+        .iter()
+        .filter(|entry| matches!(entry.form, 0 | 1))
+        .filter_map(|entry| Some((entry, analytic_directions(entry.entity_type)?)))
+    {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    push_entity_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
-        let Some(location_index) = pointer(record, 1) else {
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
+        let Some(location_index) = pointer(record, ANALYTIC_LOCATION) else {
             push_entity_loss(
                 &mut losses,
                 entry,
@@ -341,7 +328,7 @@ pub(super) fn project(
             190 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "plane normal",
                     transform,
                     &entries,
@@ -362,7 +349,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    3,
+                    reference_index,
                     "plane reference direction",
                     transform,
                     &entries,
@@ -398,7 +385,7 @@ pub(super) fn project(
             192 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "cylinder axis",
                     transform,
                     &entries,
@@ -428,7 +415,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    4,
+                    reference_index,
                     "cylinder reference direction",
                     transform,
                     &entries,
@@ -473,7 +460,7 @@ pub(super) fn project(
             194 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "cone axis",
                     transform,
                     &entries,
@@ -517,7 +504,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    5,
+                    reference_index,
                     "cone reference direction",
                     transform,
                     &entries,
@@ -579,7 +566,14 @@ pub(super) fn project(
                     continue;
                 };
                 let axis = if entry.form == 1 {
-                    transformed_direction(record, 3, "sphere axis", transform, &entries, &records)
+                    transformed_direction(
+                        record,
+                        axis_index,
+                        "sphere axis",
+                        transform,
+                        &entries,
+                        &records,
+                    )
                 } else {
                     transform
                         .apply_vector(Vector3::new(0.0, 0.0, 1.0))
@@ -602,7 +596,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    4,
+                    reference_index,
                     "sphere reference direction",
                     transform,
                     &entries,
@@ -642,7 +636,7 @@ pub(super) fn project(
             198 => {
                 let axis = match transformed_direction(
                     record,
-                    2,
+                    axis_index,
                     "torus axis",
                     transform,
                     &entries,
@@ -687,7 +681,7 @@ pub(super) fn project(
                 let candidate = match form_reference_direction(
                     entry.form,
                     record,
-                    5,
+                    reference_index,
                     "torus reference direction",
                     transform,
                     &entries,

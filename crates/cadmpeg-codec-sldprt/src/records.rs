@@ -1044,6 +1044,19 @@ pub(crate) struct FeatureInputName {
     pub(crate) value: String,
 }
 
+impl FeatureInputName {
+    /// Where the name ends in its stream: behind the class token, the string marker, the count byte
+    /// and the UTF-16 code units.
+    pub(crate) fn end(&self) -> Option<usize> {
+        const HEAD: usize = 6;
+        let text = self.value.encode_utf16().count().checked_mul(2)?;
+        usize::try_from(self.offset)
+            .ok()?
+            .checked_add(HEAD)?
+            .checked_add(text)
+    }
+}
+
 /// The native object identifier trailing a serialized object name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
@@ -1401,7 +1414,7 @@ pub(crate) struct SketchInputEntity {
     pub(crate) state_value: Option<cadmpeg_ir::scalar::FiniteReal>,
     /// Two little-endian coordinate fields stored by geometry-handle marker families, in metres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) coordinates_m: Option<cadmpeg_ir::units::FiniteVector<2>>,
+    pub(crate) coordinates_m: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
     /// The side words of a 92-byte profile line record (`docs/formats/sldprt.md` §5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) line_sides: Option<LineSides>,
@@ -1485,7 +1498,7 @@ pub(crate) struct SketchInputEntityWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_coordinates_m"
     )]
-    pub(crate) coordinates_m: Option<cadmpeg_ir::units::FiniteVector<2>>,
+    pub(crate) coordinates_m: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
     /// The side words of a 92-byte profile line record.
     #[serde(default, deserialize_with = "deserialize_line_sides")]
     pub(crate) line_sides: Option<LineSides>,
@@ -2189,12 +2202,7 @@ pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
     {
         return None;
     }
-    match feature.source_value()? {
-        2 => Some(PrincipalPlane::Front),
-        3 => Some(PrincipalPlane::Top),
-        4 => Some(PrincipalPlane::Right),
-        _ => None,
-    }
+    PrincipalPlane::from_ordinal(feature.source_value()?)
 }
 
 pub(crate) fn principal_plane_with_siblings(
@@ -2213,22 +2221,15 @@ pub(crate) fn principal_plane_with_siblings(
             })
         })
     };
-    let start = if complete_triplet(2) {
-        2
-    } else if complete_triplet(3) {
-        return None;
-    } else {
-        return principal_plane(feature);
-    };
+    if !complete_triplet(2) {
+        return (!complete_triplet(3))
+            .then(|| principal_plane(feature))
+            .flatten();
+    }
     if !is_builtin_plane(feature) {
         return None;
     }
-    match feature.source_value()?.checked_sub(start)? {
-        0 => Some(PrincipalPlane::Front),
-        1 => Some(PrincipalPlane::Top),
-        2 => Some(PrincipalPlane::Right),
-        _ => None,
-    }
+    PrincipalPlane::from_ordinal(feature.source_value()?)
 }
 
 pub(crate) fn makes_curve(record: &Feature) -> bool {
@@ -2689,6 +2690,6 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(
     deserialize_coordinates_m,
-    cadmpeg_ir::units::FiniteVector<2>,
+    cadmpeg_ir::scalar::FiniteVector<2>,
     "coordinates_m"
 );

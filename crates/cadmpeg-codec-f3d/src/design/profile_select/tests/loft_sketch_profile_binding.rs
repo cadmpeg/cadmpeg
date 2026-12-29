@@ -6,6 +6,7 @@ use super::super::{
 use super::group;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::revolutions::Revolution;
+use crate::design::scope_members::Operands;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
 use crate::record_ids::neutral_sketch_id;
@@ -132,7 +133,7 @@ fn binding_with_regions(
         angular_tolerance: 1.0e-9,
         paths: EntitySelectionPathResolution {
             profile_curves: &profile_curves,
-            operands: &[],
+            operands: Operands::held(&[]),
             placements: &placements,
             curve_identities: &curves,
             sketches: &sketches,
@@ -166,9 +167,11 @@ fn binding_with_regions(
         group: profile_group.id.clone(),
         profile: None,
         inferred: false,
+        axis_stored: false,
         axis: None,
         axis_sense: None,
         face_against: None,
+        elsewhere: false,
     }];
     let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         bind_loft_and_revolve_sketch_selections(

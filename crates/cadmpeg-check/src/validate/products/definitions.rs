@@ -12,12 +12,13 @@ use crate::validate::design::configurations::check_configuration_ref;
 use crate::validate::design::selections::{check_path, check_unconfigured};
 use crate::validate::{record_finding, record_related_finding};
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::design::units::{Quantity, UnitSystem};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::{
     GeneratedFrom, ListedContent, MemberAction, MemberRule, ProductDefinition,
-    RepresentationContent, RepresentationRef, Storage,
+    RepresentationContent, Storage,
 };
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 use cadmpeg_ir::queries::listed::ListedBodies;
@@ -134,22 +135,17 @@ pub(in crate::validate) fn last_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
 ) -> Option<&'a str> {
-    match &path.0.last()?.occurrence {
-        StepRef::Occurrence(occurrence) => records.prototype(occurrence.as_str()),
-        StepRef::Native(_) => None,
-    }
+    records.prototype(path.0.last()?.occurrence.occurrence_id()?.as_str())
 }
 
 pub(in crate::validate) fn settled_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
 ) -> Option<&'a str> {
-    match &path.0.last()?.occurrence {
-        StepRef::Occurrence(occurrence) if records.prototype_is_replaced(occurrence.as_str()) => {
-            None
-        }
-        _ => last_prototype(records, path),
-    }
+    let occurrence = path.0.last()?.occurrence.occurrence_id()?.as_str();
+    (!records.prototype_is_replaced(occurrence))
+        .then(|| records.prototype(occurrence))
+        .flatten()
 }
 
 pub(in crate::validate) fn check_representation(

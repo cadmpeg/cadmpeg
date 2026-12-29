@@ -128,6 +128,7 @@ impl<'a> Reader<'a> {
             }
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
+            WalkedEntity::SketchCurve { .. } => return None,
             WalkedEntity::Edge(lists) => (self.edge_name(lists)?, lists),
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
@@ -290,6 +291,23 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// The picks of `items`, each by what it names.
+    pub(super) fn listed(&self, items: &[Option<WalkedEntity>]) -> Option<Vec<Picked>> {
+        let picks = items.iter().map(|item| self.entity(item.as_ref()?));
+        picks.collect()
+    }
+
+    /// The selection that the one list of references in the object of the
+    /// record names.
+    pub(super) fn walked_list<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
+        let [list] = self.context.read.reference_lists(self.record) else {
+            return None;
+        };
+        let picks = self.listed(list.items.as_deref()?)?;
+        let picks = named(picks.into_iter().map(Some))?;
+        Some(self.selection(picks))
+    }
+
     pub(super) fn walked_bodies<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
         let bodies = self.context.read.walked_bodies(self.record)?;
         self.body_picks(&bodies)
@@ -326,7 +344,7 @@ impl<'a> Reader<'a> {
         match entity {
             WalkedEntity::SketchPoint { sketch, slot, held } => {
                 let point = point_m.or(*held);
-                let point = point.and_then(|point| self.sketch_point(*sketch, *slot, point));
+                let point = point.and_then(|point| self.sketch_point(*sketch, *slot, point, None));
                 point.or_else(|| self.origin_point(*sketch))
             }
             _ => self.entity(entity),
@@ -372,7 +390,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The pick of the point of the origin feature, where `source` is its number.
-    /// The feature is a datum of the design where the design holds it.
+    /// The feature is a datum of the design where the design holds it before this feature.
     fn origin_point(&self, source: u32) -> Option<Picked> {
         let record = self.context.read.record_of_source(source)?;
         if record.input_class.as_deref() != Some("moOriginProfileFeature_c") {
@@ -383,6 +401,7 @@ impl<'a> Reader<'a> {
             part: None,
         };
         let feature = self.context.features.get(&record.id);
+        let feature = feature.filter(|feature| self.context.precedes(feature, &self.feature.id));
         Some(Picked::new(feature.map_or(
             PickTarget::Principal {
                 entity: PrincipalEntity::Origin,
@@ -392,10 +411,47 @@ impl<'a> Reader<'a> {
         )))
     }
 
+    /// A table handle names a slot in the point array. A unique position alone
+    /// cannot prove that the entity came from that slot.
+    pub(super) fn table_point(&self, source: u32, slot: u16, point_m: [f64; 3]) -> Option<Picked> {
+        use crate::design_read::relations::ArrayKind;
+        use crate::resolved_features::relation_table::lane_tables;
+        use cadmpeg_core::decode::index_from_u64;
+
+        let (record, _) = self.preceding(source)?;
+        let read = self.context.read;
+        let lane = match read.lanes {
+            [lane] => lane,
+            lanes => sole(lanes.iter().filter(|lane| lane.is_of(read.active_slot())))?,
+        };
+        let markers = lane
+            .sketch_entities
+            .iter()
+            .filter(|marker| marker.feature_ref.as_deref() == Some(record.id.as_str()));
+        let offsets = markers
+            .clone()
+            .filter_map(|m| index_from_u64(m.offset()))
+            .collect::<BTreeSet<_>>();
+        let table = sole(
+            lane_tables(&lane.native_payload)
+                .into_iter()
+                .filter(|table| table.points.iter().any(|offset| offsets.contains(offset))),
+        )?;
+        let offset = table.record(ArrayKind::Point, slot)?;
+        let target = sole(markers.filter(|m| index_from_u64(m.offset()) == Some(offset)))?;
+        self.sketch_point(source, Some(slot), point_m, Some(target.id()))
+    }
+
     /// Where several points lie there, the one that `slot`, the position of its
     /// record in the list of the sketch, allows: the scan of the lane can leave
     /// records of the list out, and adds none.
-    fn sketch_point(&self, source: u32, slot: Option<u16>, point_m: [f64; 3]) -> Option<Picked> {
+    fn sketch_point(
+        &self,
+        source: u32,
+        slot: Option<u16>,
+        point_m: [f64; 3],
+        required_record: Option<&str>,
+    ) -> Option<Picked> {
         let context = self.context;
         let placed = self.placed_sketch(source)?;
         let at = placed.at(point_m)?;
@@ -407,6 +463,13 @@ impl<'a> Reader<'a> {
                         if (point.get().u - at[0]).hypot(point.get().v - at[1]) <= EPS_SKETCH_POINT
                 )
         });
+        if let Some(record) = required_record {
+            let point =
+                sole(points.filter(|point| {
+                    point.native_ref.as_ref().map(Identity::as_str) == Some(record)
+                }))?;
+            return Some(Picked::new(PickTarget::SketchEntity(point.id.clone())));
+        }
         let points = points.collect::<Vec<_>>();
         let point = match points[..] {
             [point] => point,
@@ -707,7 +770,7 @@ pub(super) fn through<K: ConstructionKind>(
 }
 
 /// The class of a reference to the axis that a feature turns about.
-const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
+pub(super) const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
 
 const EPS_SKETCH_POINT: f64 = 1.0e-5;
 

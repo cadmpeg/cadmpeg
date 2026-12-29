@@ -30,9 +30,9 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::topology::{Body, Edge, Face, FaceBoundary, LoopBoundary, Sense};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
+use cadmpeg_ir::topology::{Body, Edge, Face, FaceBoundary, LoopBoundary, Sense, ShellMember};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 use super::{History, Source};
 use crate::design::draft;
@@ -122,7 +122,7 @@ pub(super) fn read(
             continue;
         };
         let in_body = consumer.kind.starts_with("PartDesign::");
-        let taken = filled || (in_body && drawn == Drawn::Text);
+        let taken = filled || (in_body && matches!(drawn, Drawn::Text | Drawn::Sprocket));
         if !taken {
             continue;
         }
@@ -153,7 +153,7 @@ pub(super) fn read(
     }
     let records = Records::of(ir);
     for (id, (text, drawn, consumers)) in uses {
-        let shape = match shape(&records, text, source) {
+        let shape = match shape(&records, text, drawn, source) {
             Ok(shape) => shape,
             Err(reason) => {
                 losses.push(unstated(text, drawn, reason));
@@ -179,6 +179,9 @@ pub(super) fn read(
             Drawn::Curves => FreecadLossCode::DesignDraftOutlineAsCurves.note(format!(
                 "Draft object {object} is stated as the curves of its stored outline, which do not follow its stored values; the values are native options of the sketch"
             )),
+            Drawn::Sprocket => FreecadLossCode::DesignSprocketOutlineAsCurves.note(format!(
+                "Sprocket {object} is stated as the curves of its stored outline, which do not follow its stored values; the values are native options of the sketch"
+            )),
         });
     }
     Ok(out)
@@ -188,12 +191,14 @@ pub(super) fn read(
 enum Drawn {
     Text,
     Curves,
+    Sprocket,
 }
 
 fn unstated(text: &ReadFeature, drawn: Drawn, reason: Reason) -> LossNote {
     let (code, noun) = match drawn {
         Drawn::Text => (FreecadLossCode::DesignTextOutlineUnstated, "text"),
         Drawn::Curves => (FreecadLossCode::DesignDraftOutlineUnstated, "Draft object"),
+        Drawn::Sprocket => (FreecadLossCode::DesignSprocketOutlineUnstated, "Sprocket"),
     };
     code.note(format!(
         "{noun} {} is the profile of a step, and its outline is not stated as a sketch: {reason}",
@@ -209,7 +214,13 @@ fn drawn(feature: &ReadFeature, source: &Source<'_>) -> Option<Drawn> {
     {
         return None;
     }
-    let class = draft::class(source.property(&feature.object, "Proxy")?)?;
+    let proxy = source.property(&feature.object, "Proxy")?;
+    if feature.kind == "Part::Part2DObjectPython"
+        && proxy.is_python_class("SprocketFeature", "Sprocket")
+    {
+        return Some(Drawn::Sprocket);
+    }
+    let class = draft::class(proxy)?;
     Some(match class {
         ("shapestring", Some("ShapeString")) => Drawn::Text,
         _ => Drawn::Curves,
@@ -276,6 +287,7 @@ impl<'a> Records<'a> {
 
 const MISSING: Reason = "a record of its stored shape is not read";
 const NOT_FACES: Reason = "its stored shape is not only filled faces";
+const NOT_WIRES: Reason = "its stored shape is not only closed planar wires";
 const OUT_OF_PLANE: Reason = "its stored shape is not in the plane of its placement";
 const OPEN: Reason = "a loop of its stored shape is not closed";
 
@@ -308,7 +320,12 @@ impl Ring {
     }
 }
 
-fn shape(records: &Records<'_>, text: &ReadFeature, source: &Source<'_>) -> Result<Shape, Reason> {
+fn shape(
+    records: &Records<'_>,
+    text: &ReadFeature,
+    drawn: Drawn,
+    source: &Source<'_>,
+) -> Result<Shape, Reason> {
     let placement = match source.property(&text.object, "Placement") {
         Some(property) => crate::placement::placement_matrix_unreported(property)
             .ok_or("its placement is not readable")?,
@@ -317,6 +334,9 @@ fn shape(records: &Records<'_>, text: &ReadFeature, source: &Source<'_>) -> Resu
     let frame = super::frame_value(placement).ok_or("its placement is not readable")?;
     let mut faces = Vec::new();
     let mut used = BTreeSet::new();
+    if drawn == Drawn::Sprocket {
+        return sprocket_shape(records, text, placement, frame, &mut used);
+    }
     for output in &text.outputs {
         let body = records.stored.bodies(output.as_str()).ok_or(MISSING)?;
         let first = faces.len();
@@ -348,6 +368,192 @@ fn shape(records: &Records<'_>, text: &ReadFeature, source: &Source<'_>) -> Resu
         faces,
         curves: used.len(),
     })
+}
+
+fn sprocket_shape<'a>(
+    records: &Records<'a>,
+    text: &ReadFeature,
+    placement: FiniteFrame,
+    frame: FrameValue,
+    used: &mut BTreeSet<&'a EdgeId>,
+) -> Result<Shape, Reason> {
+    let mut faces = Vec::new();
+    for output in &text.outputs {
+        let body = records.stored.bodies(output.as_str()).ok_or(MISSING)?;
+        let mut body_edges = Vec::new();
+        let shells = records.stored.children().complete_body_shells(output);
+        for shell in shells.ok_or(MISSING)?.into_iter().flatten() {
+            let shell = records.stored.shells(shell.as_str()).ok_or(MISSING)?;
+            if !records
+                .stored
+                .children()
+                .stated_shell_faces(&shell.id)
+                .is_empty()
+            {
+                return Err(NOT_WIRES);
+            }
+            for member in &shell.members {
+                let ShellMember::WireEdge { id } = member else {
+                    return Err(NOT_WIRES);
+                };
+                let edge = records.stored.edges(id.as_str()).ok_or(MISSING)?;
+                if !used.insert(&edge.id) {
+                    return Err("two loops of its stored shape share a curve");
+                }
+                if used.len() > MAX_TEXT_CURVES {
+                    return Err("it has more curves than one sketch states");
+                }
+                body_edges.push(edge);
+            }
+        }
+        if body_edges.is_empty() {
+            return Err(NOT_WIRES);
+        }
+        let mut body_rings = wire_rings(records, &body_edges)?;
+        if faces.len() + body_rings.len() > MAX_TEXT_FACES {
+            return Err("it has more loops than one sketch states");
+        }
+        if body_rings.len() > 1 {
+            let outer_idx = outer(&body_rings)?;
+            let outer_ring = body_rings.remove(outer_idx);
+            body_rings.insert(0, outer_ring);
+        }
+        placed_alike(
+            records,
+            body,
+            placement.transform(),
+            std::slice::from_ref(&body_rings),
+        )?;
+        faces.push(body_rings);
+    }
+    if faces.is_empty() {
+        return Err(NOT_WIRES);
+    }
+    Ok(Shape {
+        frame,
+        faces,
+        curves: used.len(),
+    })
+}
+
+fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>, Reason> {
+    struct WireEdge<'a> {
+        edge: &'a Edge,
+        start_id: &'a str,
+        end_id: &'a str,
+        from: End,
+        to: End,
+    }
+
+    let mut list = Vec::with_capacity(edges.len());
+    let mut adj = BTreeMap::<&'a str, Vec<usize>>::new();
+    for (index, &edge) in edges.iter().enumerate() {
+        let ends = edge.ends.as_ref().ok_or(OPEN)?;
+        let from = records.vertex(&ends.start)?;
+        let to = records.vertex(&ends.end)?;
+        let start_id = ends.start.as_str();
+        let end_id = ends.end.as_str();
+        adj.entry(start_id).or_default().push(index);
+        adj.entry(end_id).or_default().push(index);
+        list.push(WireEdge {
+            edge,
+            start_id,
+            end_id,
+            from,
+            to,
+        });
+    }
+    if adj.values().any(|incident| incident.len() != 2) {
+        return Err(OPEN);
+    }
+
+    let mut visited = vec![false; list.len()];
+    let mut rings = Vec::new();
+    for start_idx in 0..list.len() {
+        if visited[start_idx] {
+            continue;
+        }
+        let loop_start_id = list[start_idx].start_id;
+        let loop_start_end = list[start_idx].from;
+        let mut ring = Ring {
+            uses: Vec::new(),
+            corners: Vec::new(),
+            low: Point2::new(f64::INFINITY, f64::INFINITY),
+            high: Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        };
+        let mut cur_idx = start_idx;
+        let mut cur_start = loop_start_id;
+        let mut prev_end: Option<End> = None;
+        loop {
+            if visited[cur_idx] {
+                return Err(OPEN);
+            }
+            visited[cur_idx] = true;
+            let info = &list[cur_idx];
+            let reversed = if cur_start == info.start_id {
+                false
+            } else if cur_start == info.end_id {
+                true
+            } else {
+                return Err(OPEN);
+            };
+            let (enters, leaves, next_id) = if reversed {
+                (info.to, info.from, info.start_id)
+            } else {
+                (info.from, info.to, info.end_id)
+            };
+            if prev_end.is_some_and(|before| !joined(records, before, enters)) {
+                return Err(OPEN);
+            }
+            prev_end = Some(leaves);
+            let tolerance = records.tolerance([info.edge.tolerance, info.from.1, info.to.1]);
+            let flat = |point: FinitePoint3| {
+                if point.z.abs() > tolerance {
+                    return Err(OUT_OF_PLANE);
+                }
+                FinitePoint2::new(Point2::new(point.x, point.y)).ok_or(OUT_OF_PLANE)
+            };
+            let corners = [flat(info.from.0)?, flat(info.to.0)?];
+            let Drawing {
+                curve: planar_curve,
+                hull,
+                against,
+            } = curve(
+                records,
+                info.edge,
+                [info.from.0, info.to.0],
+                corners,
+                tolerance,
+                flat,
+            )?;
+            for point in &hull {
+                ring.low = Point2::new(ring.low.u.min(point.u), ring.low.v.min(point.v));
+                ring.high = Point2::new(ring.high.u.max(point.u), ring.high.v.max(point.v));
+            }
+            ring.corners.extend(corners.map(FinitePoint2::get));
+            ring.uses.push(Use {
+                curve: planar_curve,
+                reversed: reversed != against,
+            });
+            if next_id == loop_start_id {
+                if !joined(records, leaves, loop_start_end) {
+                    return Err(OPEN);
+                }
+                break;
+            }
+            let next_idx = adj
+                .get(next_id)
+                .ok_or(OPEN)?
+                .iter()
+                .copied()
+                .find(|&idx| idx != cur_idx && !visited[idx])
+                .ok_or(OPEN)?;
+            cur_idx = next_idx;
+            cur_start = next_id;
+        }
+        rings.push(ring);
+    }
+    Ok(rings)
 }
 
 fn placed_alike(

@@ -10,6 +10,7 @@ use cadmpeg_f3d_native::records::feature::swept_selection::{
     DesignSelectedProfile, DesignSweptSelection,
 };
 use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
+
 mod inputs;
 mod stored_owner;
 fn scope(record: u32, kind: DesignFeatureKind) -> DesignParameterScope {
@@ -129,6 +130,7 @@ impl Document {
                 operands: &native.design_edge_operands,
                 recipes: &native.construction_recipes,
                 tags: &native.persistent_subentity_tags,
+                primary_brep: None,
             },
             &native.asm_histories,
             &native.design_feature_timelines,

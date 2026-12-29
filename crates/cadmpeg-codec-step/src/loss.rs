@@ -43,6 +43,7 @@ pub(crate) enum StepLossCode {
     DecodeWarning,
     ByteAccountingUnclassified,
     OpaqueRecordPreserved,
+    AnchorNameNotTransferred,
     MetadataStringInvalid,
     SchemaObjectIdentifierOutOfRange,
     /// The declared Part 21 implementation level has no implemented grammar.
@@ -105,6 +106,8 @@ pub(crate) enum StepLossCode {
     TessellationPlacementAmbiguous,
     TessellationRowInvalid,
     ValidationItemUnsupported,
+    AssemblyChildCountDiffers,
+    PmiCountDiffers,
     MaterialPropertyUnread,
     NoExportableSolids,
     LayerItemWithoutCarrier,
@@ -148,6 +151,7 @@ pub(crate) enum StepLossCode {
     PcurveCarrierUnwritable,
     PcurveOnFittedHelixSurface,
     PcurveOnEllipticalConeNet,
+    PcurveOnRevolvedSphere,
     PcurveBeyondTwo,
     AssemblyOccurrenceOmittedNoParentProduct,
     RegionNoShellList,
@@ -297,6 +301,8 @@ pub(crate) enum StepLossCode {
     PmiPresentationElementOmitted,
     CalloutVisibilityMixed,
     PmiAngleSelectionUnparsed,
+    PmiPresentationUnchecked,
+    PmiPresentationTextConflict,
 }
 }
 
@@ -318,6 +324,7 @@ impl StepLossCode {
             }
             Self::DecodeWarning => "decode.warning",
             Self::ByteAccountingUnclassified => "decode.byte-accounting-unclassified",
+            Self::AnchorNameNotTransferred => "metadata.anchor-name-not-transferred",
             Self::OpaqueRecordPreserved => "decode.opaque-record-preserved",
             Self::MetadataStringInvalid => "metadata.string-invalid",
             Self::SchemaObjectIdentifierOutOfRange => {
@@ -386,6 +393,8 @@ impl StepLossCode {
             Self::TessellationPlacementAmbiguous => "tessellation.placement-ambiguous",
             Self::TessellationRowInvalid => "tessellation.row-invalid",
             Self::ValidationItemUnsupported => "validation.item-unsupported",
+            Self::AssemblyChildCountDiffers => "assembly.child-count-differs",
+            Self::PmiCountDiffers => "pmi.count-differs",
             Self::MaterialPropertyUnread => "material.property-unread",
             Self::NoExportableSolids => "export.no-exportable-solids",
             Self::LayerItemWithoutCarrier => "layer.item-without-carrier",
@@ -430,6 +439,7 @@ impl StepLossCode {
             Self::PcurveCarrierUnwritable => "pcurve.carrier-unwritable",
             Self::PcurveOnFittedHelixSurface => "pcurve.on-fitted-helix-surface",
             Self::PcurveOnEllipticalConeNet => "pcurve.on-elliptical-cone-net",
+            Self::PcurveOnRevolvedSphere => "pcurve.on-revolved-sphere",
             Self::PcurveBeyondTwo => "pcurve.beyond-two",
             Self::AssemblyOccurrenceOmittedNoParentProduct => {
                 "assembly.occurrence-omitted-no-parent-product"
@@ -567,6 +577,8 @@ impl StepLossCode {
             Self::PmiPresentationElementOmitted => "pmi.presentation-element-omitted",
             Self::CalloutVisibilityMixed => "pmi.callout-visibility-mixed",
             Self::PmiAngleSelectionUnparsed => "pmi.angle-selection-unparsed",
+            Self::PmiPresentationUnchecked => "pmi.presentation-unchecked",
+            Self::PmiPresentationTextConflict => "pmi.presentation-text-conflict",
         }
     }
 
@@ -647,6 +659,8 @@ impl StepLossCode {
             | Self::OrientedShellOmitsCfsFaces
             | Self::HeaderMetadataNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::DecodeWarning
+            | Self::AssemblyChildCountDiffers
+            | Self::PmiCountDiffers
             | Self::ByteAccountingUnclassified
             | Self::PcurveGlobalFidelityUnproved
             | Self::OccurrenceExpansionOutputTruncated => LossTaxonomy::DecodeDiagnostic,
@@ -655,7 +669,8 @@ impl StepLossCode {
             Self::ImplementationLevelUnverified
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
-            Self::MetadataStringInvalid
+            Self::AnchorNameNotTransferred
+            | Self::MetadataStringInvalid
             | Self::UserAttributeUnread
             | Self::UserAttributeCountDiffers
             | Self::UserAttributeCountUnread
@@ -784,6 +799,7 @@ impl StepLossCode {
             | Self::PcurveCarrierUnwritable
             | Self::PcurveOnFittedHelixSurface
             | Self::PcurveOnEllipticalConeNet
+            | Self::PcurveOnRevolvedSphere
             | Self::PcurveBeyondTwo
             | Self::CoedgePcurveNoGeometry
             | Self::CoedgePcurveNativeMetadata
@@ -871,7 +887,9 @@ impl StepLossCode {
             | Self::PmiDimensionPathOmitted
             | Self::PmiPresentationElementOmitted
             | Self::CalloutVisibilityMixed
-            | Self::PmiAngleSelectionUnparsed => LossTaxonomy::PmiOmitted,
+            | Self::PmiAngleSelectionUnparsed
+            | Self::PmiPresentationUnchecked
+            | Self::PmiPresentationTextConflict => LossTaxonomy::PmiOmitted,
             Self::DocumentAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::OccurrenceExternalProduct | Self::ContainerRootExcluded => {
                 LossTaxonomy::AssemblyComponentsExternal
@@ -975,6 +993,7 @@ mod tests {
                 "decode.warning",
                 "decode.byte-accounting-unclassified",
                 "decode.opaque-record-preserved",
+                "metadata.anchor-name-not-transferred",
                 "metadata.string-invalid",
                 "metadata.schema-object-identifier-out-of-range",
                 "parse.implementation-level-unverified",
@@ -1034,6 +1053,8 @@ mod tests {
                 "tessellation.placement-ambiguous",
                 "tessellation.row-invalid",
                 "validation.item-unsupported",
+                "assembly.child-count-differs",
+                "pmi.count-differs",
                 "material.property-unread",
                 "export.no-exportable-solids",
                 "layer.item-without-carrier",
@@ -1072,6 +1093,7 @@ mod tests {
                 "pcurve.carrier-unwritable",
                 "pcurve.on-fitted-helix-surface",
                 "pcurve.on-elliptical-cone-net",
+                "pcurve.on-revolved-sphere",
                 "pcurve.beyond-two",
                 "assembly.occurrence-omitted-no-parent-product",
                 "topology.region-no-shell-list",
@@ -1203,6 +1225,8 @@ mod tests {
                 "pmi.presentation-element-omitted",
                 "pmi.callout-visibility-mixed",
                 "pmi.angle-selection-unparsed",
+                "pmi.presentation-unchecked",
+                "pmi.presentation-text-conflict",
             ]
         );
     }

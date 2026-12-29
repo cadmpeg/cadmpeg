@@ -363,8 +363,9 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
     }
 }
 
-#[test]
-fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
+/// A hole that commits state 2 and the thread that names it and commits state
+/// 3, each with one current body.
+pub(in crate::design_v11) fn tapped() -> [DesignParameterScope; 2] {
     let mut stored = construction();
     stored.form =
         DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
@@ -383,23 +384,62 @@ fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
             .unwrap();
         scope.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#1").unwrap()];
     }
-    let state = |scopes: &[DesignParameterScope], histories: [&'static str; 2]| {
+    [hole, thread]
+}
+
+#[test]
+fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
+    let [hole, mut thread] = tapped();
+    let state_in = |scopes: &[DesignParameterScope], histories: [&'static str; 2], items| {
+        let stream = native_stream(&hole.id).unwrap();
         let records = Records {
             design_parameter_scopes: scopes.to_vec(),
+            design_feature_timelines: vec![crate::design_v11::tests::timeline(stream, 0, items)],
             ..Default::default()
         };
         let tails =
             StateTailsIndex::new(&records).tails(|id| Some(histories[usize::from(id != hole.id)]));
         tails[&(native_stream(&hole.id).unwrap(), 10)].state
     };
+    let state = |scopes: &[DesignParameterScope], histories| state_in(scopes, histories, &[10]);
     let pair = [hole.clone(), thread.clone()];
     assert_eq!(state(&pair, ["one", "one"]), Some(3));
+    assert_eq!(state_in(&pair, ["one", "one"], &[10, 40]), Some(2));
     assert_eq!(state(&pair, ["one", "other"]), Some(2));
     let threads = [hole.clone(), thread.clone(), thread.clone()];
     assert_eq!(state(&threads, ["one", "one"]), Some(2));
     thread.output_bodies.clear();
     assert_eq!(state(&[hole.clone(), thread], ["one", "one"]), Some(2));
 }
+
+#[test]
+fn a_hole_owns_the_consumed_result_of_its_thread() {
+    let [mut hole, mut thread] = tapped();
+    for scope in [&mut hole, &mut thread] {
+        scope.unbound_outputs = std::mem::take(&mut scope.output_bodies);
+    }
+    assert!(continues(&hole, &thread));
+    for inferred in [[true, false], [false, true]] {
+        let (mut hole, mut thread) = (hole.clone(), thread.clone());
+        [hole.history_inferred, thread.history_inferred] = inferred;
+        assert!(!continues(&hole, &thread), "{inferred:?}");
+        for scope in [&mut hole, &mut thread] {
+            scope.output_bodies = std::mem::take(&mut scope.unbound_outputs);
+        }
+        assert!(continues(&hole, &thread), "{inferred:?}");
+    }
+    let [current_hole, current_thread] = tapped();
+    assert!(!continues(&hole, &current_thread));
+    assert!(!continues(&current_hole, &thread));
+    let mut other = thread.clone();
+    other.unbound_outputs = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#2").unwrap()];
+    assert!(!continues(&hole, &other));
+    hole.unbound_outputs.clear();
+    thread.unbound_outputs.clear();
+    assert!(!continues(&hole, &thread));
+}
+
+mod assumed_state;
 
 #[test]
 fn the_thread_of_a_hole_charges_an_unread_length() {
@@ -454,7 +494,7 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
                 record_index: 41,
                 scope_record_index: 40,
                 local_ordinal: 1,
-                evaluated_value: 0.4,
+                evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(0.4).unwrap(),
                 evaluated_value_offset: 160,
                 parameter_record_index: 40,
                 owned_ordinal: 0,
@@ -519,6 +559,51 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
         assert_eq!(stated.lost(unread), expected.is_none());
         assert_eq!(stated.noted(F3dLossCode::ThreadEndAssumed), assumed);
     }
+}
+
+#[test]
+fn scalar_fallback_reports_loss_for_thread() {
+    let mut stored = construction();
+    stored.full_length = Some(false);
+    let missing = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+    assert!(
+        missing.noted(F3dLossCode::FeatureCachedParameterAssumed),
+        "expected FeatureCachedParameterAssumed for thread, got: {:?}",
+        missing.losses
+    );
+
+    let mut untyped = document(&stored).owners([(20, 0.0), (30, 1.2)]);
+    let native_ref = "f3d:Design/BulkStream.dat:parameter#30".to_owned();
+    let parameter_id =
+        cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#30").unwrap();
+    untyped
+        .parameters
+        .push(cadmpeg_ir::design::parameter::DesignParameter {
+            owner: Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                untyped.id(),
+            )),
+            native_ref: cadmpeg_ir::native::native_record_id(native_ref.clone()),
+            ..cadmpeg_ir::design::parameter::DesignParameter::new(
+                parameter_id,
+                cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
+                cadmpeg_ir::design::parameter::ParameterDefinition::Unset,
+            )
+        });
+    untyped.places.insert(
+        native_ref,
+        crate::design_v11::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), 10),
+            owner_index: 30,
+            ordinal: 0,
+            evaluated: cadmpeg_ir::scalar::FiniteReal::new(1.2).unwrap(),
+        },
+    );
+    let untyped = untyped.stated();
+    assert!(
+        untyped.noted(F3dLossCode::FeatureParameterUnitAssumed),
+        "expected FeatureParameterUnitAssumed for thread, got: {:?}",
+        untyped.losses
+    );
 }
 
 /// A body with one face on a helical surface of the pitch and the radius of [`construction`].

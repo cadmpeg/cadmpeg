@@ -105,7 +105,7 @@ from a conformant file.
 
 **Question.** What join tolerance and transformed-child projection rule apply when a Type 102 composite curve has child endpoints separated past the Global minimum resolution, or carries a Directory transformation when child concatenation fails?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:1685-1795` concatenates children only within the Global minimum resolution. Without a Directory transformation, children that join within it once some of them are reversed state an ordered native composite carrier with those children reversed and charge `iges/curve.composite-child-sense-assumed`; any other failed join retains the children as stated in that carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs` concatenates children only within the Global minimum resolution. Without a Directory transformation, children that join within it once some of them are reversed (in model coordinates, or for parameter-space Type 102 composites on every referencing support surface) state an ordered native composite carrier with those children reversed and charge `iges/curve.composite-child-sense-assumed`; any other failed join retains the children as stated in that carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
 
 **Need.** Exports of Type 102 composite curves with gaps above Global minimum resolution and with Directory transformations, checked in receiving systems for join tolerance and child-placement behavior.
 
@@ -223,7 +223,7 @@ from a conformant file.
 
 **Question.** Which support and free geometry does the semantic writer withhold on the topology path?
 
-**Known.** The writer withholds a standalone edge whose curve is support geometry and charges `iges/writer.support-edge-not-represented` (`writer.rs:1086`). It withholds unowned free vertices and free geometry that cannot be written and charges `iges/writer.free-geometry-omitted` (`writer.rs:788,1136,1372,2941,3701`, `writer/degrade.rs:139,174`). It withholds free edges and curves that duplicate a written carrier and charges `iges/writer.duplicate-carrier-omitted` (`writer.rs:3119,3125`). `iges.md` states the withheld-parent rule.
+**Known.** The writer withholds a standalone edge whose curve is support geometry and charges `iges/writer.support-edge-not-represented` (`writer.rs:1148`). It withholds free geometry that cannot be written, and the free vertices that end a withheld duplicate edge, and charges `iges/writer.free-geometry-omitted` (`writer.rs:944,1200,1409,2398`, `writer/degrade.rs:200,263`). It writes every other free point beside the faces as a Type 116. It withholds free edges and curves that duplicate a written carrier and charges `iges/writer.duplicate-carrier-omitted` (`writer.rs:3192,3198`). `iges.md` states the withheld-parent rule.
 
 **Need.** Topology-path writes must establish which support and free geometry is withheld and which is written.
 

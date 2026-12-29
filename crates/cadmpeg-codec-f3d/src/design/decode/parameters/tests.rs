@@ -824,7 +824,7 @@ fn parameter_companion_orders_recipes_by_payload_byte_offset() {
             record_index: 21,
             scope_record_index: 10,
             local_ordinal: 0,
-            evaluated_value: 2.0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 20,
             owned_ordinal: 0,
@@ -1103,4 +1103,18 @@ fn discriminated_thread_length_parameter_recovers_its_owner() {
     assert_eq!(parameter.source_kind(), "ThreadLength");
     assert_eq!(parameter.owner_record_index(), Some(945));
     assert_eq!(parameter.evaluated_value().get(), 1.0);
+}
+
+#[test]
+fn an_instance_number_states_a_dimension_in_every_language() {
+    for (source_kind, kind) in [
+        ("Linear Dimension-2", DesignParameterKind::Dimension),
+        ("Lineare Bemaßung-2", DesignParameterKind::Dimension),
+        ("AlongDistance", DesignParameterKind::Feature),
+        ("C-Pattern1-Count", DesignParameterKind::Feature),
+    ] {
+        let frame = parameter_record(Some(238), "40.00 mm", source_kind, Some("mm"), "d1", 4.0);
+        let parameter = parse_design_parameter_record(&frame).expect("owned parameter");
+        assert_eq!(parameter.kind(), kind, "{source_kind}");
+    }
 }

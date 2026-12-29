@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId};
@@ -128,6 +128,10 @@ impl<'a> Extents<'a> {
 
     pub(super) fn definition(&self, id: &str) -> Option<&'a ProductDefinition> {
         self.definitions.get(id).copied()
+    }
+
+    pub(super) fn occurrence(&self, id: &str) -> Option<&'a Occurrence> {
+        self.occurrences.get(id).copied()
     }
 
     pub(super) fn of_bodies(
@@ -303,7 +307,7 @@ fn edge_bounds(
             let part = f64::from(sample) / f64::from(SAMPLES);
             let at = start + (end - start) * part;
             let admission = EvaluationAdmission::Write(b.context);
-            if let Some(point) = finite_or_refusal(curve_point_solved(admission, curve, at))? {
+            if let Some(point) = finite_or_refusal(curve_point(admission, curve, at))? {
                 bounds.hold(point.get());
             }
         }

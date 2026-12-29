@@ -282,3 +282,163 @@ fn a_counterbore_with_two_circles_per_cylinder_gets_its_entry_direction_and_span
     assert!((placement.direction.z + 1.0).abs() < 1e-12);
     assert!((placement.extent.get() - 10.0).abs() < 1e-12);
 }
+
+#[test]
+fn counterbore_dimensions_ignores_another_hole_sharing_cbore_radius() {
+    let (scan, ir) = two_counterbores_of_one_outer_radius();
+    let carriers = SourceUnitCarriers::default();
+    assert_eq!(
+        super::counterbore_dimensions(&scan, &ir, &carriers, 40),
+        Some((8.0, 20.0, 5.0))
+    );
+    assert_eq!(
+        super::counterbore_dimensions(&scan, &ir, &carriers, 41),
+        Some((12.0, 20.0, 5.0))
+    );
+}
+
+#[test]
+fn a_counterbore_without_its_own_table_takes_the_one_that_its_radius_proves() {
+    let (mut scan, ir) = two_counterbores_of_one_outer_radius();
+    let carriers = SourceUnitCarriers::default();
+    scan.features.definitions.remove(0);
+    assert_eq!(
+        super::counterbore_dimensions(&scan, &ir, &carriers, 40),
+        Some((12.0, 20.0, 5.0))
+    );
+    scan.features.definitions.clear();
+    assert_eq!(
+        super::counterbore_dimensions(&scan, &ir, &carriers, 40),
+        None
+    );
+}
+
+#[test]
+fn a_hole_absent_from_feat_defs_takes_no_counterbore_table() {
+    let (mut scan, mut ir) = two_counterbores_of_one_outer_radius();
+    // Two tables that both match radius 10 disagree, so the search returns nothing
+    // and hides a hole that is not in the entry bytes. One remaining table shows it.
+    scan.features.definitions.pop();
+    let fid = 99;
+    let all_start = scan.features.rows[0].stream_offset;
+    let mut entity_table = feature_entity_table(
+        fid,
+        29,
+        vec![
+            table_entry(fid * 10 + 1, 200, Some(100)),
+            table_entry(fid * 10 + 2, 200, Some(100)),
+        ],
+    )
+    .with_surface_ids([fid * 10 + 1, fid * 10 + 2]);
+    entity_table.offset = all_start;
+    scan.features.entity_tables.push(entity_table);
+    scan.surfaces.rows.push(surface_row(
+        fid * 10 + 1,
+        crate::surface::SurfaceKind::Cylinder,
+        fid,
+        0,
+    ));
+    ir.geometry.surfaces.push(model_surface(
+        fid * 10 + 1,
+        cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 10.0),
+    ));
+    assert_eq!(
+        super::counterbore_dimensions(&scan, &ir, &SourceUnitCarriers::default(), fid),
+        None
+    );
+}
+
+/// Holes 40 and 41 with bore radii 4 and 6 and one counterbore radius.
+fn two_counterbores_of_one_outer_radius() -> (
+    crate::container::ContainerScan<'static>,
+    cadmpeg_ir::document::CadIr,
+) {
+    let mut scan = crate::test_support::empty_container_scan();
+    let entry_end = b"\xe3\x00\x00\xe2\x00\x18\xe5\xe2\x18\x18\x18";
+    let mut feat_defs =
+        b"\xe0\x00feat_defs_911\0\xf4\x06\xf8\x02\xf7\x01\xfb\xe3\xf7\x03\x28\xf6\x02".to_vec();
+    let d1_start = feat_defs.len();
+    feat_defs.extend_from_slice(b"\xe3S2D");
+    let t1_start = feat_defs.len();
+    feat_defs.extend_from_slice(entry_end);
+    feat_defs.push(0xe3);
+    feat_defs.push(0x29);
+    feat_defs.extend_from_slice(b"\xf6\x02");
+    let d2_start = feat_defs.len();
+    feat_defs.extend_from_slice(b"\xe3S2D");
+    let t2_start = feat_defs.len();
+    feat_defs.extend_from_slice(entry_end);
+    let feat_defs_len = feat_defs.len();
+    let all_featur = vec![0u8; 4];
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&feat_defs);
+    let all_start = payload.len();
+    payload.extend_from_slice(&all_featur);
+    let feat_defs_section =
+        crate::container::Section::scan("FeatDefs".to_owned(), 0, feat_defs_len, None, &payload)
+            .expect("FeatDefs section")
+            .section;
+    let all_featur_section = crate::container::Section::scan(
+        "AllFeatur".to_owned(),
+        all_start,
+        all_start + 4,
+        None,
+        &payload,
+    )
+    .expect("AllFeatur section")
+    .section;
+    scan.framing.data = std::borrow::Cow::Owned(payload);
+    scan.framing.sections.push(feat_defs_section);
+    scan.framing.sections.push(all_featur_section);
+    for (fid, bore, cbore, d_off, t_off) in [
+        (40u32, 4.0, 10.0, d1_start, t1_start),
+        (41u32, 6.0, 10.0, d2_start, t2_start),
+    ] {
+        scan.features.rows.push(crate::feature::rows::FeatureRow {
+            stream_offset: all_start,
+            body_offset: all_start,
+            body: vec![0; 4].try_into().expect("body"),
+            ..crate::test_support::feature_row(fid, Some(crate::feature::schema::SchemaClass::Hole))
+        });
+        let mut entity_table = feature_entity_table(
+            fid,
+            29,
+            vec![
+                table_entry(fid * 10 + 1, 200, Some(100)),
+                table_entry(fid * 10 + 2, 200, Some(100)),
+            ],
+        )
+        .with_surface_ids([fid * 10 + 1, fid * 10 + 2]);
+        entity_table.offset = all_start;
+        scan.features.entity_tables.push(entity_table);
+        scan.surfaces.rows.push(surface_row(
+            fid * 10 + 1,
+            crate::surface::SurfaceKind::Cylinder,
+            fid,
+            0,
+        ));
+        let mut table = dimension_table(&[(2, bore, 0), (2, 1.0, 1), (1, 5.0, 2), (2, cbore, 3)]);
+        table.offset = t_off;
+        scan.features
+            .definitions
+            .push(crate::feature::definitions::FeatureDefinition {
+                identity: crate::feature::definitions::DefinitionIdentity::Parsed {
+                    schema_id: std::num::NonZeroU32::new(911),
+                    owner_feature_id: None,
+                },
+                dimensions: Some(table),
+                offset: d_off,
+                ..crate::test_support::blank_definition(911, None)
+            });
+    }
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        401,
+        cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 10.0),
+    ));
+    ir.geometry.surfaces.push(model_surface(
+        411,
+        cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 10.0),
+    ));
+    (scan, ir)
+}

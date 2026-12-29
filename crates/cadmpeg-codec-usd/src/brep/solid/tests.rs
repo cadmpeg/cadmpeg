@@ -107,6 +107,26 @@ fn a_faceuse_that_names_no_face_is_unreadable() {
 }
 
 #[test]
+fn a_trim_curve_array_with_wrong_count_is_refused() {
+    let mut packed = Packed::default();
+    packed.push(&cube(), true).expect("encode");
+    let trims = packed.trim_curves.as_mut().expect("trims");
+    let first_vertices = as_usize(trims.vertex_count[0]);
+    let first_knots = first_vertices + as_usize(trims.order[0]);
+    trims.vertex_count.truncate(1);
+    trims.order.truncate(1);
+    trims.control_vertices.truncate(first_vertices);
+    trims.weights.truncate(first_vertices);
+    trims.knots.truncate(first_knots);
+    let error = decode(&packed).expect_err("refused");
+    assert_eq!(error.cause, Cause::Unreadable, "{error}");
+}
+
+fn as_usize(value: u32) -> usize {
+    usize::try_from(value).expect("u32 fits usize")
+}
+
+#[test]
 fn a_b_rep_with_no_trim_curves_reads_with_derived_pcurves() {
     let mut packed = Packed::default();
     packed.push(&cube(), false).expect("encode");

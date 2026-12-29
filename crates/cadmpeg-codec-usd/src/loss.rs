@@ -86,6 +86,7 @@ pub(crate) enum UsdLossCode {
     ExportBrepNotWritten,
     ExportBrepUntrimmed,
     ExportBrepPoleNotWritten,
+    ExportBrepGuideKept,
     ExportCarrierNotWritten,
     ExportJointNotWritten,
     ExportSolverPropertyNotWritten,
@@ -383,6 +384,7 @@ impl UsdLossCode {
             Self::ExportBrepPoleNotWritten => {
                 ("export.brep-pole-not-written", Info, T::PcurveOmitted)
             }
+            Self::ExportBrepGuideKept => ("export.brep-guide-kept", Info, T::DecodeDiagnostic),
             Self::ExportCarrierNotWritten => (
                 "export.carrier-not-written",
                 Warning,

@@ -19,8 +19,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
-    EllipseAxes, EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane,
-    SketchSolve,
+    EllipseAxes, EntityDefinition, EntityForm, Planar, PlanarCurve, Sketch, SketchEntity,
+    SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
@@ -29,7 +29,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use crate::feature_list::{
     construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,
@@ -68,9 +68,9 @@ const POINT_2D_CLASS: &str = "CLSID_JPoint2d";
 const CURVE_FLAG_CONSTRUCTION: u32 = 0x8000_0016;
 const CURVE_FLAG_CENTERLINE: u32 = 0x8000_0018;
 /// Direction of an arc that runs clockwise from its start angle.
-const CLOCKWISE: u8 = 0;
+pub(super) const CLOCKWISE: u8 = 0;
 /// Direction of an arc that runs counterclockwise from its start angle.
-const COUNTERCLOCKWISE: u8 = 1;
+pub(super) const COUNTERCLOCKWISE: u8 = 1;
 const SPLINE_CLASS: &str = "CLSID_JBspCurve2d";
 const KEYPOINT_CLASS: &str = "CLSID_JKeyPoint2d";
 /// The class of a hole position of a profile (§7.2), stated as a sketch point.
@@ -120,6 +120,7 @@ pub(crate) const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
 /// The function of a swept cutout, whose profiles follow the same layout (§5.3).
 pub(crate) const SWEEP_CUTOUT_FUNCTION: &str = "JMMultiSweepCutoutFunction";
 
+pub(crate) const LOFTED_FLANGE_FUNCTION: &str = "JMLoftedFlangeAssocFunc";
 pub(crate) const LOFT_FUNCTION: &str = "JMLoftedProtrusionFunction";
 pub(crate) const LOFT_CUTOUT_FUNCTION: &str = "JMLoftedCutoutFunction";
 pub(crate) const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
@@ -591,7 +592,7 @@ fn point_2d(bytes: &[u8]) -> Option<PlanarCurve> {
 /// The two angles of a counterclockwise range, with the start below the end. A
 /// range through angle zero keeps its sweep also for a reader that subtracts the
 /// start from the end.
-fn increasing([start, end]: [Angle; 2]) -> Option<[Angle; 2]> {
+pub(super) fn increasing([start, end]: [Angle; 2]) -> Option<[Angle; 2]> {
     if end.get() >= start.get() {
         return Some([start, end]);
     }
@@ -1129,6 +1130,27 @@ fn profile_unread(profile: u32, owner: u32, reason: &str) -> LossNote {
     ))
 }
 
+fn loft_words(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Vec<Result<u32, ()>> {
+    let raw_sections = loft_section_words(cluster, types, object, end);
+    let section_count = raw_sections.iter().filter(|word| word.is_ok()).count();
+    let mut words: Vec<Result<u32, ()>> = raw_sections
+        .into_iter()
+        .filter(|word| match word {
+            Ok(id) => cluster.object_of_class(types, *id, PROXY_CLASS).is_none(),
+            Err(()) => true,
+        })
+        .collect();
+    if section_count >= 2 {
+        words.extend(loft_guides::loft_guides(cluster, types, object, end, section_count).words);
+    }
+    words
+}
+
 fn profile_words(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1166,21 +1188,11 @@ fn profile_words(
             None => vec![Err(())],
         };
     }
+    if function == LOFTED_FLANGE_FUNCTION {
+        return loft_section_words(cluster, types, object, end);
+    }
     if matches!(function.as_str(), LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION) {
-        let raw_sections = loft_section_words(cluster, types, object, end);
-        let section_count = raw_sections.iter().filter(|word| word.is_ok()).count();
-        let mut words: Vec<Result<u32, ()>> = raw_sections
-            .into_iter()
-            .filter(|word| match word {
-                Ok(id) => cluster.object_of_class(types, *id, PROXY_CLASS).is_none(),
-                Err(()) => true,
-            })
-            .collect();
-        if section_count >= 2 {
-            words
-                .extend(loft_guides::loft_guides(cluster, types, object, end, section_count).words);
-        }
-        return words;
+        return loft_words(cluster, types, object, end);
     }
     if matches!(function.as_str(), BASE_TAB_FUNCTION | TAB_FUNCTION) {
         return match tab_profiles(object, end, types.has_legacy_feature_storage()) {
@@ -1691,7 +1703,7 @@ pub(crate) fn project(
         let direct = matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
         let surface = matches!(
             &entry.kind,
-            Kind::Construction(Some(name)) if name == EXTRUDE_FUNCTION
+            Kind::Construction(Some(name)) if matches!(name.as_str(), EXTRUDE_FUNCTION | crate::feature_list::LOFT_SURFACE_FUNCTION)
         );
         if !direct && !surface && !matches!(&entry.kind, Kind::Function(Some(_))) {
             continue;
@@ -1705,10 +1717,17 @@ pub(crate) fn project(
         let words = if direct {
             vec![Ok(entry.object)]
         } else if surface {
-            vec![construction_function(object.bytes)
-                .and_then(|(_, end)| end.checked_add(construction_extrude_slots::PROFILE))
-                .and_then(|at| View::u32_le_at(object.bytes, at))
-                .ok_or(())]
+            match construction_function(object.bytes) {
+                Some((function, end)) if function == crate::feature_list::LOFT_SURFACE_FUNCTION => {
+                    loft_words(cluster, types, &object, end)
+                }
+                Some((_, end)) => vec![end
+                    .checked_add(construction_extrude_slots::PROFILE)
+                    .and_then(|at| View::u32_le_at(object.bytes, at))
+                    .filter(|id| *id != 0)
+                    .ok_or(())],
+                None => vec![Err(())],
+            }
         } else {
             profile_words(cluster, types, &object)
         };
@@ -1915,7 +1934,22 @@ pub(crate) fn project(
         })
         .collect();
     let listed_index = crate::feature_list::ListedIndex::from_listed(listed);
-    let projected = relations::project(ctx, cluster, types, &listed_index, &relation_contexts)?;
+    let mut projected = relations::project(ctx, cluster, types, &listed_index, &relation_contexts)?;
+    for entity in &mut entities {
+        if let Some(derivation) = projected.derived.remove(&entity.id) {
+            if let EntityDefinition::Free(curve) = std::mem::replace(
+                &mut entity.definition,
+                EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Derived(Box::new(derivation))),
+                    solved: None,
+                },
+            ) {
+                if let EntityDefinition::Defined { solved, .. } = &mut entity.definition {
+                    *solved = Some(curve);
+                }
+            }
+        }
+    }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
             "{count} profile member(s) of class {class} are not read: {reason}"

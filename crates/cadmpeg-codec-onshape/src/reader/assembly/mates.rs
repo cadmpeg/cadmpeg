@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Evaluated mate connector projection.
 
+use super::Rows;
 use super::{key, Structure};
-use super::{split_rows, Rows};
 use crate::archive::source_record;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
@@ -36,11 +36,10 @@ pub(in crate::reader) struct Mate {
     pub(in crate::reader) unread: bool,
 }
 
-const MATE_AXIS_DOT_TOLERANCE: f64 = 1e-12;
-
 pub(super) fn project(
     structure: &mut Structure<'_, '_>,
     assembly: &Value,
+    features: &super::Rows<'_>,
     path: &[String],
     suppressed: bool,
     source: &str,
@@ -49,14 +48,14 @@ pub(super) fn project(
     if structure.mate_exhausted {
         return Ok(());
     }
-    let features = match split_rows(assembly, "features") {
-        Rows::Read(features) => features,
+    let features = match features {
+        Rows::Read(features) => *features,
         Rows::Bounded(reason) => {
             structure.mate_loss(
                 &mut notes,
                 &key(path),
                 OnshapeLossCode::MateUnsupported,
-                reason,
+                reason.clone(),
             )?;
             return Ok(());
         }
@@ -65,7 +64,7 @@ pub(super) fn project(
                 &format!("{source}/features"),
                 &key(path),
                 (Cause::Unreadable, OnshapeLossCode::MateUnsupported),
-                reason,
+                reason.clone(),
             );
             return Ok(());
         }
@@ -271,23 +270,7 @@ fn mate(
     })
 }
 fn alignment(first: Option<Transform>, second: Option<Transform>) -> Option<Alignment> {
-    let first = first?.affine_rows();
-    let second = second?.affine_rows();
-    let dot = first
-        .iter()
-        .zip(second)
-        .map(|(a, b)| a[2] * b[2])
-        .sum::<f64>();
-    if !dot.is_finite() {
-        return None;
-    }
-    if dot > MATE_AXIS_DOT_TOLERANCE {
-        Some(Alignment::Aligned)
-    } else if dot < -MATE_AXIS_DOT_TOLERANCE {
-        Some(Alignment::Opposed)
-    } else {
-        None
-    }
+    cadmpeg_ir::design::ops::joint::frame_alignment(&first?, &second?, FrameAxis::Z)
 }
 fn occurrence_path(entity: &Value, parent: &[String]) -> Mapping<Vec<String>> {
     let mut path = parent.to_vec();
@@ -511,7 +494,16 @@ fn quantities(
             if switches.iter().any(|switch| switch.governs(&tokens)) {
                 continue;
             }
-            if value.is_boolean() && Switch::new(&name).is_some() {
+            if value.as_bool() == Some(true)
+                && matches!(
+                    name.as_str(),
+                    "limitsEnabled"
+                        | "offsetEnabled"
+                        | "mateOffsetEnabled"
+                        | "minimumLimitEnabled"
+                        | "maximumLimitEnabled"
+                )
+            {
                 continue;
             }
             if value.as_bool() == Some(false) {
@@ -636,6 +628,25 @@ impl Switch {
             .iter()
             .filter(|token| !is_family(token.as_str()))
             .collect();
+        if self.qualifiers.is_empty() {
+            return own.iter().all(|token| {
+                matches!(
+                    token.as_str(),
+                    "minimum"
+                        | "maximum"
+                        | "min"
+                        | "max"
+                        | "value"
+                        | "x"
+                        | "y"
+                        | "z"
+                        | "axial"
+                        | "euler"
+                        | "cone"
+                        | "angle"
+                )
+            });
+        }
         self.qualifiers.iter().all(|token| own.contains(&token))
             || (!own.is_empty() && own.iter().all(|token| self.qualifiers.contains(token)))
     }

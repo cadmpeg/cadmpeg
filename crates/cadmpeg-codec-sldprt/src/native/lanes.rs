@@ -121,7 +121,9 @@ pub(super) fn admit(
         }
         if entities.next().is_some() {
             return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "SolidWorks sketch entity offset is outside its native payload marker set".into(),
+                "SolidWorks sketch entity is extra, duplicates an existing marker offset, \
+                 or lies outside its native payload marker set"
+                    .into(),
             ));
         }
     }
@@ -221,6 +223,22 @@ fn restore_owners(expected: &mut FeatureInputLane, actual: &FeatureInputLane) {
         expected.clone_from(actual);
         expected.links = None;
     }
+    take_value_owners(expected, actual);
+}
+
+/// Gives the records of `expected`, which start from their stored state, the features that own them
+/// in `actual`. The walk of the stream that names the sketch objects of a `Config-N` lane decides
+/// them, and the lane does not hold it.
+pub(crate) fn take_owners(expected: &mut FeatureInputLane, actual: &FeatureInputLane) {
+    let markers = expected.sketch_entities.iter_mut();
+    for (expected, actual) in markers.zip(&actual.sketch_entities) {
+        expected.feature_ref.clone_from(&actual.feature_ref);
+        expected.links = None;
+    }
+    take_value_owners(expected, actual);
+}
+
+fn take_value_owners(expected: &mut FeatureInputLane, actual: &FeatureInputLane) {
     let references = expected.references.iter_mut();
     for (expected, actual) in references.zip(&actual.references) {
         expected.feature_ref.clone_from(&actual.feature_ref);

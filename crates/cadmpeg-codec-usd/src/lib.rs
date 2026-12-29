@@ -41,14 +41,15 @@ mod writer;
 pub mod fuzz;
 
 use cadmpeg_container::PackageEvidence;
-use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, Product, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, View};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ContainerSummary;
 
 const TARGETS: &[TargetDescriptor] = &[
@@ -120,7 +121,7 @@ impl CodecBackend for UsdCodec {
         decoded.ir.state_root_definition(
             ctx,
             crate::ids::stage(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         Ok(decoded)
     }
@@ -129,10 +130,8 @@ impl CodecBackend for UsdCodec {
 impl EncoderBackend for UsdCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "USD";
-    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design)
-        .without(Product::StoredStates)
-        .without(Product::ModelingHistory)
-        .with_native(NativeDemand::None);
+    const DEMAND: DecodeDemand =
+        DecodeDemand::at(DecodeDepth::Design).with_native(NativeDemand::None);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const APPLIES_DEACTIVATION: bool = true;
@@ -158,12 +157,13 @@ impl EncoderBackend for UsdCodec {
         if binary {
             let (bytes, left_out) = crate_layer(ctx, &body.bytes, stored)?;
             body.bytes = bytes;
-            body.losses
-                .extend(cadmpeg_ir::codec::write::value_unwritable(
+            body.losses.extend(
+                cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                     "USDC",
                     "leaves out the fields whose value has no USDC 0.8.0 form",
                     left_out,
-                ));
+                ),
+            );
             let metres = input
                 .scene
                 .meters_per_unit

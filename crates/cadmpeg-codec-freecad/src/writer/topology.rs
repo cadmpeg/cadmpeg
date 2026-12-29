@@ -11,13 +11,15 @@ use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Edge, Face, Loop, LoopBoundary, Sense, Shell, ShellMember,
 };
-use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_lower::joined_knots::{curve_direction, surface_direction, weighted_pole, Joined};
 use cadmpeg_lower::use_intervals::UseIntervals;
 
@@ -649,11 +651,10 @@ fn axes_text(point: Point3, axes: [Vector3; 3]) -> String {
     text
 }
 
-/// The text B-rep of `body`, whose topology is complete, with each of its faces
-/// that has a text form. A region that lacks a face is written as a compound
-/// of its shells.
-pub(super) fn body(source: &Source<'_, '_, '_>, body: &Body) -> Result<WrittenBody, CodecError> {
-    let mut shapes = Shapes {
+fn new_shapes<'s, 'a, 'ctx, 'arena>(
+    source: &'s Source<'a, 'ctx, 'arena>,
+) -> Shapes<'s, 'a, 'ctx, 'arena> {
+    Shapes {
         source,
         records: Vec::new(),
         ids: BTreeMap::new(),
@@ -664,13 +665,23 @@ pub(super) fn body(source: &Source<'_, '_, '_>, body: &Body) -> Result<WrittenBo
         omitted: Vec::new(),
         untrimmed: Vec::new(),
         open: false,
-    };
+    }
+}
+
+fn add_body(shapes: &mut Shapes<'_, '_, '_, '_>, body: &Body) -> Result<usize, CodecError> {
+    let omitted_start = shapes.omitted.len();
     let mut regions = Vec::new();
-    for region in source.index.child_lists().stated_body_regions(&body.id) {
+    for region in shapes
+        .source
+        .index
+        .child_lists()
+        .stated_body_regions(&body.id)
+    {
         shapes.open = false;
         let mut shells = Vec::new();
         for (position, id) in region.stated_shells().enumerate() {
-            let shell = source
+            let shell = shapes
+                .source
                 .index
                 .shells(id.as_str(), StandardIndex)
                 .ok_or_else(|| unsupported("missing shell"))?;
@@ -704,7 +715,7 @@ pub(super) fn body(source: &Source<'_, '_, '_>, body: &Body) -> Result<WrittenBo
         regions.push((region, Sense::Forward));
     }
     if regions.is_empty() {
-        return Err(match shapes.omitted.into_iter().next() {
+        return Err(match shapes.omitted.drain(omitted_start..).next() {
             Some(member) => member.reason,
             None => unsupported("body has no face, edge or vertex"),
         });
@@ -715,22 +726,30 @@ pub(super) fn body(source: &Source<'_, '_, '_>, body: &Body) -> Result<WrittenBo
         shapes.add(body.id.as_str(), "Co\n".to_owned(), regions)
     };
     shapes.held.push(body.id.to_string());
-    let count = shapes.records.len();
-    let (locations, root_location) = body.transform.map_or_else(
-        || ("0\n".to_owned(), 0),
-        |transform| {
-            let values = transform
-                .affine_rows()
-                .into_iter()
-                .flatten()
-                .map(|value| value.to_string())
-                .collect::<Vec<_>>()
-                .join(" ");
-            (format!("1\n1 {values}\n"), 1)
-        },
-    );
+    Ok(root)
+}
+
+fn finish(shapes: Shapes<'_, '_, '_, '_>, uses: &[(usize, Option<Transform>)]) -> WrittenBody {
+    let compound = uses.len() != 1;
+    let count = shapes.records.len() + usize::from(compound);
+    let mut located = 0_usize;
+    let mut locations = String::new();
+    let mut roots = Vec::with_capacity(uses.len());
+    for &(root, transform) in uses {
+        let location = transform.map_or(0, |transform| {
+            located += 1;
+            locations.push('1');
+            for value in transform.affine_rows().into_iter().flatten() {
+                locations.push(' ');
+                locations.push_str(&value.to_string());
+            }
+            locations.push('\n');
+            located
+        });
+        roots.push(format!("+{} {location}", count - root));
+    }
     let mut text = format!(
-        "CASCADE Topology V3, (c) Open Cascade\nLocations {locations}Curve2ds {}\n{}Curves {}\n{}Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces {}\n{}Triangulations 0\nTShapes {count}\n",
+        "CASCADE Topology V3, (c) Open Cascade\nLocations {located}\n{locations}Curve2ds {}\n{}Curves {}\n{}Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces {}\n{}Triangulations 0\nTShapes {count}\n",
         shapes.curve2ds.len(),
         shapes.curve2ds.concat(),
         shapes.curves.len(),
@@ -753,15 +772,78 @@ pub(super) fn body(source: &Source<'_, '_, '_>, body: &Body) -> Result<WrittenBo
         }
         text.push_str("*\n");
     }
-    text.push('+');
-    text.push_str(&(count - root).to_string());
-    text.push(' ');
-    text.push_str(&root_location.to_string());
+    if let [root] = roots.as_slice() {
+        text.push_str(root);
+    } else {
+        text.push_str("Co\n\n0101000\n");
+        for root in &roots {
+            text.push_str(root);
+            text.push(' ');
+        }
+        text.push_str("*\n+1 0");
+    }
     text.push('\n');
-    Ok(WrittenBody {
+    WrittenBody {
         bytes: text.into_bytes(),
         held,
         omitted: shapes.omitted,
         untrimmed: shapes.untrimmed,
-    })
+    }
+}
+
+/// The text B-rep of `body`, whose topology is complete, with each of its faces
+/// that has a text form. A region that lacks a face is written as a compound
+/// of its shells.
+pub(super) fn body(source: &Source<'_, '_, '_>, body: &Body) -> Result<WrittenBody, CodecError> {
+    let mut shapes = new_shapes(source);
+    let root = add_body(&mut shapes, body)?;
+    Ok(finish(shapes, &[(root, body.transform)]))
+}
+
+/// One text B-rep of every placed body, or `None` where no body has a text
+/// form. A body that has none is an omitted member.
+pub(super) fn placed_bodies(
+    source: &Source<'_, '_, '_>,
+    placed: &[(BodyId, Transform)],
+) -> Result<Option<WrittenBody>, CodecError> {
+    let mut shapes = new_shapes(source);
+    let mut roots = BTreeMap::new();
+    for body in &source.ir.geometry.bodies {
+        if !placed.iter().any(|(id, _)| *id == body.id) {
+            continue;
+        }
+        match add_body(&mut shapes, body) {
+            Ok(root) => {
+                roots.insert(&body.id, (root, body.transform));
+            }
+            Err(reason @ CodecError::NotImplemented(_)) => shapes.omitted.push(OmittedMember {
+                id: body.id.to_string(),
+                reason,
+            }),
+            Err(error) => return Err(error),
+        }
+    }
+    let mut uses = Vec::new();
+    for (id, placement) in placed {
+        let Some((root, own)) = roots.get(id) else {
+            continue;
+        };
+        let transform = own.map_or(Ok(*placement), |own| {
+            placement
+                .compose(own)
+                .map_err(|error| CodecError::malformed(error.to_string()))
+        })?;
+        if !transform.is_proper_rigid() {
+            shapes.omitted.push(OmittedMember {
+                id: id.to_string(),
+                reason: unsupported("an instance is mirrored, scaled or sheared"),
+            });
+            continue;
+        }
+        uses.push((
+            *root,
+            Some(transform).filter(|transform| *transform != Transform::identity()),
+        ));
+    }
+    Ok((!uses.is_empty()).then(|| finish(shapes, &uses)))
 }

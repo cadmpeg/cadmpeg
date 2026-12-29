@@ -102,8 +102,8 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
             let around = exteriors
                 .iter()
                 .map(|exterior| (&exterior.closed, exterior.region));
-            if let Some(exterior) = void.closed.shells_around(around).first() {
-                voids.push((void.shell, void.region, *exterior));
+            if let Some(exterior) = void.closed.shells_around(around).next() {
+                voids.push((void.shell, void.region, exterior));
             }
         }
     }
@@ -176,6 +176,25 @@ mod tests {
         let mut ir = component_regions(&shapes);
         attach_loop_mesh(&mut ir);
         assert_eq!(nested(&mut ir), [vec![1, 2], vec![3, 0], vec![4]]);
+    }
+
+    #[test]
+    fn a_void_that_touches_the_box_of_its_exterior_within_the_rounding_joins_it() {
+        let shapes = [
+            ShellShape::Box {
+                min: [0.0; 3],
+                max: [20.0; 3],
+                cavity: false,
+            },
+            ShellShape::Box {
+                min: [4.0, 4.0, 4.0],
+                max: [9.0, 9.0, 20.000_001],
+                cavity: true,
+            },
+        ];
+        let mut ir = component_regions(&shapes);
+        attach_loop_mesh(&mut ir);
+        assert_eq!(nested(&mut ir), [[0, 1]]);
     }
 
     #[test]

@@ -66,12 +66,14 @@ mod primitive;
 mod profile_operands;
 mod read;
 pub(crate) mod records;
+mod removed_occurrences;
 mod revolve;
 mod rib;
 mod selections;
 mod sheet_metal;
 mod sketch;
 pub(crate) mod state_picks;
+pub(crate) mod state_poses;
 pub(crate) mod states;
 mod stored;
 mod surfaces;
@@ -83,7 +85,7 @@ mod thread;
 mod timeline;
 mod treatment;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
@@ -97,10 +99,10 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::UnresolvedPickReason;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use self::records::Records;
@@ -153,6 +155,8 @@ pub(crate) struct Reads<'a> {
     /// The history that each scope of an archive binds, in its root document
     /// and in its members.
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
+    pub(crate) removed_occurrences:
+        Option<&'a crate::design::decode::removed_occurrences::RemovalTargets>,
     pub(crate) history_facts: records::HistoryFacts,
     pub(crate) root_body_tails: &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
     pub(crate) member_body_tails:
@@ -176,6 +180,9 @@ pub(crate) struct Projected {
     pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
+    /// The root scope whose states were read, with the items that its
+    /// operation tables can state the poses of.
+    pub(crate) pose_gap: Option<(states::Scope, states::PoseGap)>,
     pub(crate) incomplete: BTreeSet<FeatureId>,
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
     /// The features whose changed bodies the stored states give.
@@ -213,24 +220,13 @@ pub(crate) fn project(
     reads: Reads<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
-    project_with_states(ctx, token, ir, depth, linear_tolerances, reads, losses)
-}
-
-pub(crate) fn project_with_states(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    ir: &mut CadIr,
-    depth: DecodeDepth,
-    linear_tolerances: &HashMap<String, f64>,
-    reads: Reads<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Projected, CodecError> {
     let Reads {
         scope_joints,
         document,
         walk,
         retain_member_scopes,
         member_scope_histories,
+        removed_occurrences,
         history_facts,
         root_body_tails,
         member_body_tails,
@@ -262,6 +258,11 @@ pub(crate) fn project_with_states(
         (Some(records), _) => records,
         (None, Some(namespace)) => {
             let mut loaded = Records::load(ctx, namespace)?;
+            if let Some(targets) = removed_occurrences {
+                loaded
+                    .removed_occurrences
+                    .extend_mapped(targets, str::to_owned)?;
+            }
             loaded.attach(history_facts);
             merged_records.insert(loaded)
         }
@@ -381,12 +382,16 @@ pub(crate) fn project_with_states(
             losses,
         );
     }
+    let removal_options = removed_occurrences::options(ir, &records.removed_occurrences);
     let mut documents = timeline::project(
         ctx,
         &stored,
         scope_records,
         timelines,
-        &records.design_types,
+        timeline::ItemRecords {
+            types: &records.design_types,
+            removals: Some(&removal_options),
+        },
         &records.design_timeline_groups,
         losses,
     )?;
@@ -405,7 +410,9 @@ pub(crate) fn project_with_states(
             .or_else(|| walk.and_then(|walk| walk.scope_histories.get(id)))
             .map(String::as_str)
     };
-    let tails = StateTailsIndex::new(records).tails(history_of);
+    let tails_index = StateTailsIndex::new(records);
+    losses.extend(tails_index.assumed_results(ctx, history_of));
+    let tails = tails_index.tails(history_of);
     let listing = documents.keys().cloned().collect::<BTreeSet<_>>();
     let mut scopes = BTreeMap::new();
     let mut hosted = Vec::new();
@@ -635,7 +642,7 @@ pub(crate) fn project_with_states(
             ),
         losses,
     );
-    let sketch_records = sketch::Records::new(sketches, stated, losses);
+    let sketch_records = sketch::Records::new(sketches, stated, &places, losses);
     let mut sketches = sketch::Sketches::default();
     let placed = stored
         .iter()
@@ -795,10 +802,22 @@ pub(crate) fn project_with_states(
                 .filter(|entity| read.unordered_sketches.contains(&entity.sketch))
                 .map(|entity| entity.id.clone()),
         );
+        read.member_owners = projected
+            .features
+            .iter()
+            .filter(|feature| is_of_member(feature))
+            .filter_map(|feature| Some((feature.id.clone(), owners.get(&feature.id)?.clone())))
+            .collect();
         let components = projected
             .features
             .iter()
-            .filter_map(|feature| Some((&feature.id, feature.component.as_ref()?)))
+            .filter_map(|feature| {
+                let component = feature.component.as_ref();
+                Some((
+                    &feature.id,
+                    component.or_else(|| read.member_owners.get(&feature.id))?,
+                ))
+            })
             .collect::<HashMap<_, _>>();
         read.sketch_components
             .extend(scope_sketches.records.iter().filter_map(|sketch| {
@@ -823,6 +842,7 @@ pub(crate) fn project_with_states(
         bound_move_faces.extend(body_projected.bound_move_faces);
         absent_limits.extend(body_projected.absent_limits);
         sketches.append(scope_sketches);
+        sketches.append(body_projected.sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),
@@ -952,6 +972,7 @@ pub(crate) fn project_with_states(
     let mut carried = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
+    let mut pose_gap = None;
     let mut stated_outputs = StatedOutputs::default();
     match (root, walk) {
         (Some(_), _) if !ctx.wants(Product::StoredStates) => {
@@ -1021,6 +1042,7 @@ pub(crate) fn project_with_states(
                 &mut marks,
                 losses,
             );
+            pose_gap = projection.pose_gap.map(|gap| (root, gap));
         }
         (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
@@ -1043,6 +1065,7 @@ pub(crate) fn project_with_states(
         absent_limits,
         states_omitted,
         modeling_history_omitted,
+        pose_gap,
         incomplete,
         native_incomplete,
         stated_outputs,
@@ -1113,7 +1136,8 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 }
 
 /// What gives the stored history tail of each design scope record. The state of
-/// a hole is that of its one adjacent thread of the same bodies, and the state
+/// a hole is that of its one adjacent thread of the same bodies, where that
+/// thread is no timeline item, and the state
 /// of the first scope of a derive operation of several scopes is that of the
 /// last of them (§3.1), where both scopes bind one ASM history.
 pub(crate) struct StateTailsIndex<'a> {
@@ -1166,6 +1190,17 @@ impl<'a> StateTailsIndex<'a> {
                 }
             }
         }
+        // A thread that is a timeline item has its own state in the walk.
+        let items = records
+            .design_feature_timelines
+            .iter()
+            .flat_map(|timeline| {
+                let stream = cadmpeg_f3d_native::ids::native_stream(timeline.id())
+                    .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
+                let items = timeline.frame().items().iter();
+                items.map(move |item| (stream, item.value))
+            });
+        let items = items.collect::<HashSet<_>>();
         let mut thread_results = HashMap::new();
         for &(stream, record_index, scope) in &entries {
             if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
@@ -1175,7 +1210,8 @@ impl<'a> StateTailsIndex<'a> {
             let Some(Some(thread)) = threads_by_hole.get(&(stream, record_index)) else {
                 continue;
             };
-            if thread::continues(scope, thread) {
+            let listed = items.contains(&(stream, u64::from(thread.record_index)));
+            if !listed && thread::continues(scope, thread) {
                 thread_results.insert((stream, record_index), *thread);
             }
         }
@@ -1186,6 +1222,41 @@ impl<'a> StateTailsIndex<'a> {
             contexts: unlinked_derive_tails(&records.design_feature_timelines).collect(),
             timelines: &records.design_feature_timelines,
         }
+    }
+
+    /// The loss that names holes whose state is that of their thread by an
+    /// assumption: no result body of the two is current, and no linked-scope
+    /// entry that is read names the thread. A hole without a result has no such
+    /// state.
+    fn assumed_results<'h>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        history_of: impl Fn(&str) -> Option<&'h str>,
+    ) -> Option<LossNote> {
+        if !ctx.wants(Product::StoredStates) {
+            return None;
+        }
+        let linked = self.entries.iter().flat_map(|(stream, _, scope)| {
+            let records = scope.linked_scopes.iter();
+            records.map(move |record| (*stream, *record))
+        });
+        let linked = linked.collect::<HashSet<_>>();
+        let assumed = self.entries.iter().filter_map(|&(stream, record, scope)| {
+            let thread = self.thread_results.get(&(stream, record))?;
+            let history = history_of(&scope.id)?;
+            let is_assumed = scope.output_bodies.is_empty()
+                && scope.tail_flags.is_none_or(|flags| !flags.no_result)
+                && !linked.contains(&(stream, thread.record_index))
+                && history_of(&thread.id) == Some(history);
+            is_assumed.then_some(scope.id.as_str())
+        });
+        let holes = assumed.collect::<crate::loss::named_records::NamedRecords>();
+        (!holes.is_empty()).then(|| {
+            F3dLossCode::HistoryHoleThreadStateAssumed.note_records(
+                &holes,
+                "Hole scope(s) have no current result body, and no linked-scope entry that the decoder reads names their Thread. The state after such a Hole is assumed to be the state after its Thread.",
+            )
+        })
     }
 
     pub(crate) fn tails<'h: 'a>(
@@ -1397,6 +1468,15 @@ fn joint_inputs<'a>(
 }
 
 const SETTLE_ROUNDS: usize = 4;
+
+fn is_of_member(feature: &cadmpeg_ir::design::feature::Feature) -> bool {
+    feature
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .and_then(cadmpeg_f3d_native::ids::native_stream)
+        .is_some_and(|stream| !cadmpeg_f3d_native::ids::document_prefix(stream).is_empty())
+}
 
 fn member_component(
     feature: &cadmpeg_ir::design::feature::Feature,
@@ -1778,22 +1858,8 @@ fn restrict_group_spans(
             continue;
         };
         let mut previous = assigned.definitions.clone();
-        for record in &ir.model.product_definitions {
-            let own = scopes
-                .iter()
-                .find(|(_, (scoped, _))| scoped == &record.id)
-                .map(|(prefix, _)| prefix.clone());
-            let candidate = match &record.storage {
-                _ if own.is_some() => own,
-                Storage::Embedded => placers.nearest(
-                    cadmpeg_f3d_native::ids::document_prefix(record.id.as_str()),
-                    scopes,
-                ),
-                Storage::File { .. } | Storage::External(_) => None,
-            };
-            if candidate.as_ref() == Some(prefix) {
-                previous.insert(record.id.clone());
-            }
+        if let Some(held) = held.get(prefix) {
+            previous.extend(held.iter().cloned());
         }
         assigned.bodies.clear();
         for record in &ir.model.product_definitions {

@@ -123,7 +123,8 @@ mod tests {
     use crate::math::Point3;
 
     fn bounds(curve: &NurbsCurve) -> Option<[f64; 2]> {
-        prepare(curve)?.on_span(crate::eval::nurbs_curve_parameter_domain(curve)?.endpoints())
+        prepare(curve)?
+            .on_span(crate::geometry::nurbs::nurbs_curve_parameter_domain(curve)?.endpoints())
     }
 
     #[test]

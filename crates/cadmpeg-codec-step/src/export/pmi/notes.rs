@@ -14,14 +14,14 @@ impl<'a> Writer<'_, 'a> {
             .iter()
             .all(|target| matches!(target.current(), Some(PmiTarget::Product { .. })));
         let (owner, shape) = if of_part {
-            match self.owner(annotation, &annotation.targets) {
-                Ok(shape) => (shape, shape),
-                Err(why) => return self.charges.not_written(annotation, why),
+            match self.owner_or_report(annotation, &annotation.targets) {
+                Some(shape) => (shape, shape),
+                None => return,
             }
         } else {
-            match self.target_side(annotation) {
-                Ok(side) => (self.target_aspect(annotation, &side), side.shape),
-                Err(why) => return self.charges.not_written(annotation, why),
+            match self.target_side_or_report(annotation) {
+                Some(side) => (self.target_aspect(annotation, &side), side.shape),
+                None => return,
             }
         };
         if annotation.targets.is_empty() {

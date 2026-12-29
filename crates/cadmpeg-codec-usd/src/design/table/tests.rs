@@ -72,7 +72,7 @@ fn each_row_is_a_property_of_the_committed_schema() {
         let ty = match row.form {
             Form::Token(_) => "uniform token ",
             Form::Text => "uniform string ",
-            Form::LengthDimension | Form::AngleDimension => "double ",
+            Form::LengthDimension | Form::AngleDimension | Form::RatioDimension => "double ",
             Form::CountDimension => "int ",
             Form::BooleanDimension => "bool ",
             Form::Point => "uniform point3d ",

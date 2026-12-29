@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::design::dimensions::bind_dimension_loci;
 use crate::design::dimensions::counted_role_relation;
@@ -203,7 +203,7 @@ fn counted_offset_accepts_fitted_nurbs_with_exact_endpoint_frames() {
             if Some(pole_index) == last {
                 point.u += 0.01;
             }
-            cadmpeg_ir::units::FinitePoint2::new(point).ok_or(())
+            cadmpeg_ir::scalar::FinitePoint2::new(point).ok_or(())
         })
         .expect("pole edit admission");
     let entities = HashMap::from([(1, &source), (2, &skewed)]);
@@ -763,7 +763,7 @@ fn stream_owner(stream: &str) -> cadmpeg_f3d_native::records::parameters::Design
             record_index: 10,
             scope_record_index: 10,
             local_ordinal: 0,
-            evaluated_value: 1.0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
             evaluated_value_offset: 40,
             parameter_record_index: 11,
             owned_ordinal: 0,

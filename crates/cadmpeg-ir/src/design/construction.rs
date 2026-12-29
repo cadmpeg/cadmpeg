@@ -22,10 +22,11 @@ use super::selection::{OrderedSelection, PickTarget, Picks, PrincipalEntity};
 use crate::design::ids::{ConfigurationId, ContainerId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::UnitVector3;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, FiniteVector3};
-use crate::units::{Tolerances, UnitVector3};
+use crate::units::Tolerances;
 
 mod sealed {
     pub trait Sealed {}
@@ -154,8 +155,8 @@ pub mod kinds {
         AxisValue, Construction, ConstructionKind, ConstructionView, CurveValue, FrameValue, Kind,
         PlaneValue,
     };
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
+    use crate::scalar::FinitePoint3;
+    use crate::scalar::UnitVector3;
 
     macro_rules! kinds {
         ($($(#[$meta:meta])* $name:ident => $value:ty),* $(,)?) => {$(
@@ -413,6 +414,38 @@ pub struct ConstructionInput {
         deserialize_with = "deserialize_reversed"
     )]
     pub reversed: Option<bool>,
+}
+
+/// The index of the sole `Whole + Coincident` input when it names one planar
+/// reference and carries neither `value` nor `reversed`.
+#[doc(hidden)]
+#[must_use]
+pub fn sole_planar_whole_coincident(
+    inputs: &[ConstructionInput],
+    picks_plane: impl Fn(&super::selection::Picked) -> bool,
+) -> Option<usize> {
+    let mut whole_coincident = inputs.iter().enumerate().filter(|(_, input)| {
+        matches!(
+            input.role,
+            Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            })
+        )
+    });
+    let (Some((at, input)), None) = (whole_coincident.next(), whole_coincident.next()) else {
+        return None;
+    };
+    let planar = match &input.reference {
+        Some(InputReference::Picks(selection)) => matches!(
+            &selection.picks,
+            super::selection::Picks::Named(picks)
+                if matches!(picks.as_slice(), [one] if picks_plane(one))
+        ),
+        Some(InputReference::Built(built)) => matches!(built.as_ref(), AnyConstruction::Plane(_)),
+        None => false,
+    };
+    (planar && input.value.is_none() && input.reversed.is_none()).then_some(at)
 }
 
 impl ConstructionInput {
