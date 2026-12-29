@@ -25,9 +25,7 @@ pub(super) fn extrude_labels(
     payload: &[u8],
     types: &[TypeDefinition<'_>],
 ) -> Option<ExtrudeLabels> {
-    let mut tables = (0..payload.len()).filter_map(|start| table(payload, start, types));
-    let table = tables.next()?;
-    tables.next().is_none().then_some(table)
+    super::unique_candidate((0..payload.len()).filter_map(|start| table(payload, start, types)))
 }
 
 fn byte(payload: &[u8], at: &mut usize) -> Option<u8> {
