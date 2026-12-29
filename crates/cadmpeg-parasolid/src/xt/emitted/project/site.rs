@@ -2180,6 +2180,9 @@ struct BlendStaticContext<'a> {
     sweep_patches: std::sync::OnceLock<
         HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SolvedSurfaceGeometry>,
     >,
+    offset_bases: std::sync::OnceLock<
+        HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry>,
+    >,
     surface_edges: std::sync::OnceLock<
         HashMap<&'a cadmpeg_ir::ids::SurfaceId, HashSet<&'a cadmpeg_ir::ids::EdgeId>>,
     >,
@@ -2249,6 +2252,7 @@ impl<'a> BlendStaticContext<'a> {
             surface_positions,
             procedural_positions,
             sweep_patches: std::sync::OnceLock::new(),
+            offset_bases: std::sync::OnceLock::new(),
             surface_edges: std::sync::OnceLock::new(),
         }
     }
@@ -2280,6 +2284,33 @@ impl<'a> BlendStaticContext<'a> {
                     .extend(self.face_edges(face));
             }
             map
+        })
+    }
+
+    /// The patches that stand for the linear sweeps under the offset surfaces.
+    /// Such a sweep need not carry a face.
+    fn offset_bases(
+        &self,
+        surfaces: &[cadmpeg_ir::geometry::Surface],
+        procedural_surfaces: &[cadmpeg_ir::geometry::ProceduralSurface],
+    ) -> &HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry> {
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        self.offset_bases.get_or_init(|| {
+            let offsets = procedural_surfaces.iter().any(|procedural| {
+                matches!(
+                    procedural.definition(),
+                    ProceduralSurfaceDefinition::Offset(_)
+                )
+            });
+            if !offsets {
+                return HashMap::default();
+            }
+            swept_patches(
+                surfaces,
+                procedural_surfaces,
+                &self.curves,
+                self.vertex_points.values().copied(),
+            )
         })
     }
 
@@ -2370,7 +2401,8 @@ where
     let surface_positions = &static_ctx.surface_positions;
     let procedural_positions = static_ctx.procedural_positions;
     let index = RollingIndex::from_parts(surfaces, procedural_surfaces, curves)
-        .with_stored_spines(stored_spines);
+        .with_stored_spines(stored_spines)
+        .with_offset_bases(static_ctx.offset_bases(surfaces, procedural_surfaces));
     let local_spines = super::super::blend_fit::SolvedSpines::default();
     let solved_spines = solves.map_or(&local_spines, ReplaySolves::spines);
     let target_face = |position: usize| {
@@ -2735,6 +2767,10 @@ where
                         matches!(
                             side,
                             super::super::blend_fit::Side::Edge(_)
+                                | super::super::blend_fit::Side::Offset {
+                                    base: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)),
+                                    ..
+                                }
                                 | super::super::blend_fit::Side::Surface(SurfaceGeometry::Solved(
                                     SolvedSurfaceGeometry::Nurbs(_)
                                 ))
@@ -3411,6 +3447,8 @@ pub(super) struct RollingIndex<'a> {
         std::borrow::Cow<'a, cadmpeg_ir::geometry::CurveGeometry>,
     >,
     cached: HashMap<&'a cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry>,
+    offset_bases:
+        Option<&'a HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry>>,
     nested_spines: HashMap<
         &'a cadmpeg_ir::ids::ProceduralSurfaceId,
         std::borrow::Cow<'a, cadmpeg_ir::geometry::CurveGeometry>,
@@ -3474,6 +3512,7 @@ impl<'a> RollingIndex<'a> {
                 .collect(),
             blends,
             offsets,
+            offset_bases: None,
             nested_spines: spines.clone(),
             spines,
             cached,
@@ -3497,7 +3536,10 @@ impl<'a> RollingIndex<'a> {
                         cache: None,
                     }) => match self.offsets.get(construction) {
                         Some(&(support, distance)) => OffsetStep::Offset { support, distance },
-                        None => OffsetStep::Stop,
+                        None => self
+                            .offset_bases
+                            .and_then(|bases| bases.get(current))
+                            .map_or(OffsetStep::Stop, OffsetStep::Base),
                     },
                     _ => OffsetStep::Stop,
                 })
@@ -3907,6 +3949,15 @@ impl<'a> RollingIndex<'a> {
         self
     }
 
+    /// Reads the surface under an offset as its patch in `bases`.
+    fn with_offset_bases(
+        mut self,
+        bases: &'a HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry>,
+    ) -> Self {
+        self.offset_bases = Some(bases);
+        self
+    }
+
     fn with_stored_spines(mut self, stored: &'a StoredSpineCharts) -> Self {
         for (&id, blend) in &self.blends {
             if let Some(chart) = blend.spine().as_ref().and_then(|spine| stored.get(spine)) {
@@ -4160,31 +4211,43 @@ fn conic_full_turn_nurbs(
 fn swept_support_patches(
     brep: &ProjectedBrep,
 ) -> HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry> {
+    let curves: HashMap<_, _> = brep
+        .curves
+        .iter()
+        .map(|curve| (&curve.id, &curve.geometry))
+        .collect();
+    swept_patches(
+        &brep.surfaces,
+        &brep.procedural_surfaces,
+        &curves,
+        brep.points.iter().map(|point| point.position().get()),
+    )
+}
+
+fn swept_patches(
+    surfaces: &[cadmpeg_ir::geometry::Surface],
+    procedural_surfaces: &[cadmpeg_ir::geometry::ProceduralSurface],
+    curves: &HashMap<&cadmpeg_ir::ids::CurveId, &cadmpeg_ir::geometry::CurveGeometry>,
+    points: impl Iterator<Item = cadmpeg_ir::math::Point3>,
+) -> HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry> {
     use cadmpeg_ir::geometry::{
         procedural_surfaces::ProceduralSurfaceDefinition, SolvedCurveGeometry, SurfaceGeometry,
     };
     use cadmpeg_ir::math::Point3;
 
-    let sweeps: HashMap<_, _> = brep
-        .procedural_surfaces
+    let sweeps: HashMap<_, _> = procedural_surfaces
         .iter()
         .filter_map(|procedural| match procedural.definition() {
             ProceduralSurfaceDefinition::LinearSweep(sweep) => Some((&procedural.id, sweep)),
             _ => None,
         })
         .collect();
-    let largest_radius = largest_ball(&brep.procedural_surfaces);
+    let largest_radius = largest_ball(procedural_surfaces);
     if sweeps.is_empty() {
         return HashMap::default();
     }
-    let curves: HashMap<_, _> = brep
-        .curves
-        .iter()
-        .filter_map(|curve| Some((&curve.id, curve.geometry.solved()?)))
-        .collect();
-    let points = brep.points.iter().map(|point| point.position().get());
-    let poles = curves.values().flat_map(|curve| match curve {
-        SolvedCurveGeometry::Nurbs(nurbs) => nurbs.pole_rows().raw_points(),
+    let poles = curves.values().flat_map(|curve| match curve.solved() {
+        Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.pole_rows().raw_points(),
         _ => Vec::new(),
     });
     let Some([low, high]) = bounds(points.chain(poles)) else {
@@ -4196,7 +4259,7 @@ fn swept_support_patches(
         .flat_map(|x| [low.y, high.y].map(|y| (x, y)))
         .flat_map(|(x, y)| [low.z, high.z].map(|z| Point3::new(x, y, z)))
         .collect();
-    brep.surfaces
+    surfaces
         .iter()
         .filter_map(|surface| {
             let SurfaceGeometry::Procedural {
@@ -4208,7 +4271,7 @@ fn swept_support_patches(
             };
             let sweep = sweeps.get(construction)?;
             let patch = linear_sweep_patch(
-                &rolled_directrix(curves.get(sweep.directrix())?, largest_radius),
+                &rolled_directrix(curves.get(sweep.directrix())?.solved()?, largest_radius),
                 sweep.direction().get(),
                 &corners,
                 margin,

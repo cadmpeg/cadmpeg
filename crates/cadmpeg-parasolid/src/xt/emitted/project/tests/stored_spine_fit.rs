@@ -268,6 +268,57 @@ fn a_ball_rolls_on_a_swept_wall_past_its_section_and_the_vertices_of_its_face() 
     }
 }
 
+/// The floor is the offset of a swept wall one unit below it. No face lies on
+/// that wall. The normal of the sweep points down, so the floor is at -1.
+#[test]
+fn a_ball_rolls_on_the_offset_of_a_swept_wall_without_a_face() {
+    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+
+    for (distance, on_the_floor) in [(-1.0, true), (1.0, false)] {
+        let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
+        let directrix = CurveId::mint(key("section")).unwrap();
+        let section = [Point3::new(5.0, 0.0, -1.0), Point3::new(5.0, 9.0, -1.0)];
+        brep.curves.push(Curve::new(
+            directrix.clone(),
+            CurveGeometry::Solved(chart(&section)),
+        ));
+        let wall = SurfaceId::mint(key("hidden-wall")).unwrap();
+        let mut state = |name: &str, definition| {
+            let construction = ProceduralSurfaceId::mint(key(name)).unwrap();
+            brep.procedural_surfaces.push(ProceduralSurface::new(
+                construction.clone(),
+                definition,
+                None,
+            ));
+            SurfaceGeometry::Procedural {
+                construction,
+                cache: None,
+            }
+        };
+        let sweep = state(
+            "sweep-construction",
+            ProceduralSurfaceDefinition::LinearSweep(
+                LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(1.0, 0.0, 0.0))
+                    .unwrap(),
+            ),
+        );
+        let offset = state(
+            "offset-construction",
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                wall.clone(),
+                cadmpeg_ir::scalar::FiniteReal::new(distance).unwrap(),
+            )),
+        );
+        brep.surfaces[0].geometry = offset;
+        brep.surfaces.push(Surface::new(wall, sweep));
+        assert_eq!(
+            unsolved(&mut brep, &StoredSpineCharts::new()),
+            !on_the_floor,
+            "{distance}"
+        );
+    }
+}
+
 fn ruled_floor(transpose: bool) -> SurfaceGeometry {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 
