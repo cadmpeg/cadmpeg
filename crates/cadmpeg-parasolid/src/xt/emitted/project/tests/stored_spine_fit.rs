@@ -279,6 +279,11 @@ fn a_ball_rolls_on_the_offset_of_a_swept_wall_without_a_face() {
 
     for (distance, on_the_floor) in [(-1.0, true), (1.0, false)] {
         let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
+        // The straight edges across the fillet stand for its arcs. Without a range
+        // the fit does not have to reach their inner points.
+        for edge in &mut brep.edges {
+            edge.carrier = EdgeCarrier::new(edge.curve().cloned(), None).unwrap();
+        }
         let directrix = CurveId::mint(key("section")).unwrap();
         let section = [Point3::new(5.0, 0.0, -1.0), Point3::new(5.0, 9.0, -1.0)];
         brep.curves.push(Curve::new(
