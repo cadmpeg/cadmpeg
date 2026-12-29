@@ -178,18 +178,24 @@ impl<'a> Reader<'a> {
         read.or_else(|| parse_dimension_display_length(&self.record.parameters[name]))
     }
 
+    /// The dimension `D1` of the record, or its one dimension.
+    pub(super) fn size_name(&self) -> Option<&'a str> {
+        let dimensions = self.dimensions();
+        match dimensions[..] {
+            [name] => Some(name),
+            _ => dimensions.into_iter().find(|name| *name == "D1"),
+        }
+    }
+
     pub(super) fn size<Q>(
         &mut self,
         kind: &ValueKind,
         of: impl Fn(f64) -> Option<Q>,
         operand: &'static str,
     ) -> Option<Dimension<Q>> {
-        let dimensions = self.dimensions();
-        let name = match dimensions[..] {
-            [name] => Some(name),
-            _ => dimensions.into_iter().find(|name| *name == "D1"),
-        };
-        let size = name.and_then(|name| self.named_size(name, kind, of));
+        let size = self
+            .size_name()
+            .and_then(|name| self.named_size(name, kind, of));
         if size.is_none() {
             self.unread(operand);
         }

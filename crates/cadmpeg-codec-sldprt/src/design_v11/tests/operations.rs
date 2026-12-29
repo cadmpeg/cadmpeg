@@ -40,6 +40,7 @@ mod flexes;
 mod helix;
 mod patches;
 mod projected_curves;
+mod rib;
 mod sized_edges;
 mod split_lines;
 mod surfaces;
@@ -1309,7 +1310,10 @@ fn a_rib_with_no_body_before_it_makes_the_body() {
         let (timeline, _, typed) = super::typed_timeline(&ir, &native);
         let feature = timeline_feature(&timeline, "Rib1");
         let marks = typed.inferred.iter().filter(|(id, _)| *id == feature.id);
-        let assumed: &[&str] = &["definition.operation.value.boolean"];
+        let assumed: &[&str] = &[
+            "definition.operation.value.extent",
+            "definition.operation.value.boolean",
+        ];
         assert_eq!(marks.map(|(_, field)| *field).collect::<Vec<_>>(), assumed);
         let Operation::Rib(rib) = &feature.definition.operation else {
             panic!("expected rib")
