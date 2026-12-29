@@ -506,11 +506,28 @@ impl<'a> Source<'a> {
         quantity: Quantity,
         literal: impl Fn(f64) -> Option<T>,
     ) -> Option<Dimension<T>> {
+        let owner = self.read.scalar_owner(self.scope, record);
+        let stored = owner.map(|owner| owner.evaluated_value().get());
         if let Some(parameter) = self.owner(record, &ValueKind::Quantity(quantity)) {
-            return Some(Dimension::Parameter(parameter.id.clone()));
+            let agrees = match (stored, &parameter.value) {
+                (Some(value), Some(ParameterValue::Number(number))) => {
+                    let scale = match quantity {
+                        Quantity::LENGTH => MM_PER_CM,
+                        Quantity::ANGLE | Quantity::REAL => 1.0,
+                        _ => return Some(Dimension::Parameter(parameter.id.clone())),
+                    };
+                    crate::design::constraints::scalar_close(number.get(), value * scale)
+                }
+                _ => true,
+            };
+            if agrees {
+                return Some(Dimension::Parameter(parameter.id.clone()));
+            }
+            let value = literal(stored?)?;
+            self.sever(self.scope.record_index, record);
+            return Some(Dimension::Literal(value));
         }
-        let owner = self.read.scalar_owner(self.scope, record)?;
-        let value = literal(owner.evaluated_value().get())?;
+        let value = literal(stored?)?;
         self.cached(record);
         Some(Dimension::Literal(value))
     }

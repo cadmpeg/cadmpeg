@@ -233,6 +233,7 @@ pub(super) fn resolve_stale(
         &stored.region,
         &rings,
         scoped.linear_tolerance,
+        scoped.profile_work,
         scoped.ctx,
     )?
     else {

@@ -61,7 +61,12 @@ pub(super) fn loft(
         .map(|group| {
             Section::new(SectionForm::Profile(
                 match source.read.profile(source.scope, group, None) {
-                    Some(profile) => profile,
+                    Some(profile) => {
+                        if super::sheet_metal::selection_has_sketch_native_pick(&profile) {
+                            source.unread.push("the regions of the profile selection");
+                        }
+                        profile
+                    }
                     None => source.unread("a section"),
                 },
             ))

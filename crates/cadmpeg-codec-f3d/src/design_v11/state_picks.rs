@@ -74,7 +74,6 @@ use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::UnitVector3;
-use cadmpeg_ir::topology::{parallel, Sense};
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -2910,22 +2909,24 @@ impl<'a> ScopeStates<'a> {
         Some(self.pool.entity_ref(kind, only))
     }
 
-    fn edge_slot_candidates(
+    fn slot_candidates(
         &self,
         stored: &[&LiveState],
         prefix: &str,
         brep_source: Option<&str>,
+        kind: EntityKind,
         slot: i64,
     ) -> Vec<EntityRef> {
         let Some((&first, rest)) = stored.split_first() else {
             return Vec::new();
         };
+        let first_set = first.set(kind);
         let mut out = self
-            .slot_matching_indices(prefix, brep_source, EntityKind::Edge, slot)
+            .slot_matching_indices(prefix, brep_source, kind, slot)
             .filter(|&idx| {
-                first.edges.contains(idx) && rest.iter().all(|state| state.edges.contains(idx))
+                first_set.contains(idx) && rest.iter().all(|state| state.set(kind).contains(idx))
             })
-            .map(|idx| EntityRef::Edge(self.pool.edges[idx].clone()))
+            .map(|idx| self.pool.entity_ref(kind, idx))
             .collect::<Vec<_>>();
         out.sort();
         out.dedup();
@@ -4108,10 +4109,11 @@ impl FeatureWalker<'_, '_> {
                 let mut candidates = slots
                     .iter()
                     .flat_map(|&slot| {
-                        self.states.edge_slot_candidates(
+                        self.states.slot_candidates(
                             stored,
                             self.prefix,
                             self.brep_source,
+                            EntityKind::Edge,
                             slot,
                         )
                     })
@@ -4147,33 +4149,37 @@ impl FeatureWalker<'_, '_> {
                 ..UnresolvedPick::new(unresolved_reason(unresolved.reason))
             }));
         }
-        let (EntityKind::Edge, slots, _) = self.slots.resolve(key, expected)? else {
-            return None;
-        };
+        let (kind, slots, _) = self.slots.resolve(key, expected)?;
         if stored.is_empty() {
             return None;
         }
-        let source = self
-            .slots
-            .edge_sources
-            .get(&key)
-            .copied()
-            .flatten()
-            .or(self.brep_source);
+        let source = if kind == EntityKind::Edge {
+            self.slots
+                .edge_sources
+                .get(&key)
+                .copied()
+                .flatten()
+                .or(self.brep_source)
+        } else {
+            self.brep_source
+        };
         let candidates = self
             .states
-            .edge_slot_candidates(stored, self.prefix, source, slots[0]);
+            .slot_candidates(stored, self.prefix, source, kind, slots[0]);
         if candidates.len() > 1 {
             return Some(PickResolution::Unresolved(UnresolvedPick {
                 candidates: Some(candidates),
                 ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
             }));
         }
-        if candidates.is_empty()
-            && self
-                .states
+        let in_other_state = if kind == EntityKind::Edge {
+            self.states
                 .edge_slot_in_other_state(stored, self.prefix, source, slots[0])
-        {
+        } else {
+            self.states
+                .slot_in_other_state(stored, self.prefix, source, kind, slots[0])
+        };
+        if candidates.is_empty() && in_other_state {
             return Some(PickResolution::Unresolved(UnresolvedPick::new(
                 UnresolvedPickReason::DifferentEvaluation,
             )));

@@ -205,7 +205,7 @@ fn entity_pool_slot_index_matches_brute_force_scan() {
             expected_edges.sort();
             expected_edges.dedup();
             assert_eq!(
-                states.edge_slot_candidates(&stored, prefix, source, slot),
+                states.slot_candidates(&stored, prefix, source, EntityKind::Edge, slot),
                 expected_edges
             );
             let expected_other = (0..states.pool.edges.len()).any(|idx| {

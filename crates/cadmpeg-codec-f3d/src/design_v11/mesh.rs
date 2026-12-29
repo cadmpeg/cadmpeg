@@ -544,7 +544,7 @@ fn bodies<O: MemberOrder>(
 
 /// Report that the operation keeps the selector `value` of `setting` as a native
 /// option.
-fn native_setting(source: &mut Source<'_>, setting: &str, value: u32) {
+pub(super) fn native_setting(source: &mut Source<'_>, setting: &str, value: u32) {
     source.assume(
         F3dLossCode::FeatureDesignOperandNative,
         format_args!(

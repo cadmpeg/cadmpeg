@@ -174,7 +174,7 @@ pub(super) fn rings(
 /// The curve selection of each member of `group`, in member order. `None` if
 /// a member has no selection or two selections name the same member.
 pub(super) fn member_selections<'a>(
-    group: &'a DesignConstructionOperandGroup,
+    group: &DesignConstructionOperandGroup,
     selections: &'a [DesignProfileCurveSelection],
 ) -> Option<Vec<&'a DesignProfileCurveSelection>> {
     let mut by_member = std::collections::HashMap::new();

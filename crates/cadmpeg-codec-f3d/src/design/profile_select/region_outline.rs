@@ -171,6 +171,7 @@ pub(super) fn initial_boundary_regions(
     stored: &[DesignProfileCurveLoop],
     rings: &[Vec<SketchEntityUse>],
     tolerance: f64,
+    profile_work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(Vec<SketchProfileRegion>, bool)>, CodecError> {
     let entities = sketch_entities
@@ -178,8 +179,8 @@ pub(super) fn initial_boundary_regions(
         .filter(|entity| entity.sketch == sketch.id && named.contains(entity.id()))
         .cloned()
         .collect::<Vec<_>>();
-    let work = ProfileGeometryWork::new();
-    let Some(initial) = arrangement_regions_matching_member_rings(
+    let work = profile_work.with_isolated_flags();
+    let initial = arrangement_regions_matching_member_rings(
         sketch,
         &entities,
         rings,
@@ -187,8 +188,9 @@ pub(super) fn initial_boundary_regions(
         tolerance,
         &work,
         ctx,
-    )?
-    else {
+    )?;
+    profile_work.note_skips_of(&work);
+    let Some(initial) = initial else {
         return Ok(None);
     };
     if initial.assumptions != ProfileNotes::NONE

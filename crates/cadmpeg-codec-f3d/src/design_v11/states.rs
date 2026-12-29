@@ -2320,25 +2320,12 @@ fn plan_histories(
                 names[history],
                 at[history].map_or_else(|| "no state".to_owned(), |state| format!("state {state}"))
             );
-            let mut affected = BTreeSet::from([history]);
-            let mut open = vec![history];
-            while let Some(found) = open.pop() {
-                for &linked in &links[found] {
-                    if affected.insert(linked) {
-                        open.push(linked);
-                    }
-                }
-            }
+            let affected = affected_histories(links, history);
             let from = set[history];
             let mut removed = Vec::new();
             for (offset, mut item) in (from..).zip(planned.split_off(from)) {
                 let entry = &entries[item.entry];
-                if entry.keeps_states()
-                    || entry
-                        .kind
-                        .parts()
-                        .any(|part| affected.contains(&part.history))
-                {
+                if touches_histories(entry, &affected) {
                     unread.push(entry.feature.clone());
                     removed.push(offset);
                 } else {
@@ -3741,12 +3728,34 @@ struct History<'s> {
     states: BTreeMap<i64, String>,
 }
 
+fn touches_histories(entry: &Entry<'_>, affected: &BTreeSet<usize>) -> bool {
+    entry.keeps_states()
+        || entry
+            .kind
+            .parts()
+            .any(|part| affected.contains(&part.history))
+}
+
+fn affected_histories(links: &[BTreeSet<usize>], history: usize) -> BTreeSet<usize> {
+    let mut affected = BTreeSet::from([history]);
+    let mut open = vec![history];
+    while let Some(found) = open.pop() {
+        for &linked in &links[found] {
+            if affected.insert(linked) {
+                open.push(linked);
+            }
+        }
+    }
+    affected
+}
+
 struct Chain<'c, 'e> {
     entries: &'c [Entry<'e>],
     planned: &'c [Planned],
     wants: &'c [Vec<Option<RankedWant>>],
     histories: &'c [History<'c>],
     heads: &'c [Option<i64>],
+    links: &'c [BTreeSet<usize>],
 
     held: &'c [BTreeSet<BodyId>],
     owners: &'c [Option<ProductDefinitionId>],
@@ -3905,7 +3914,7 @@ trait WalkBackend {
         configuration: Option<&ConfigurationId>,
         marks: &mut Marks,
         carried: &mut Vec<UnknownRecord>,
-    ) -> Result<(Option<Stop>, Vec<usize>), CodecError>;
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError>;
 
     fn after_emit(&mut self, _walks: &Self::Walks, _stopped: bool, _consumed: &[usize]) {}
 
@@ -3992,10 +4001,10 @@ impl WalkBackend for EagerBackend<'_> {
         configuration: Option<&ConfigurationId>,
         marks: &mut Marks,
         carried: &mut Vec<UnknownRecord>,
-    ) -> Result<(Option<Stop>, Vec<usize>), CodecError> {
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError> {
         let mut backend = EagerEmit::new(walks, chain, self.out);
-        let (stop, _) = reader.emit_with(chain, configuration, marks, carried, &mut backend)?;
-        Ok((stop, Vec::new()))
+        let (stops, _) = reader.emit_with(chain, configuration, marks, carried, &mut backend)?;
+        Ok((stops, Vec::new()))
     }
 
     fn with_stated_bodies(&self, f: impl FnOnce(&FastSet<&BodyId>)) {
@@ -4131,7 +4140,7 @@ impl WalkBackend for DeferredBackend<'_, '_> {
         configuration: Option<&ConfigurationId>,
         marks: &mut Marks,
         carried: &mut Vec<UnknownRecord>,
-    ) -> Result<(Option<Stop>, Vec<usize>), CodecError> {
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError> {
         let mut emit = DeferredEmit::new(walks, self.arena, chain, self.items, self.stated_bodies);
         reader.emit_with(chain, configuration, marks, carried, &mut emit)
     }
@@ -4466,6 +4475,7 @@ impl<'r> Reader<'r, '_> {
             wants: &planned_wants.rows,
             histories: &histories,
             heads: &heads,
+            links: &links,
             held: &held,
             owners: &owners,
             consumed: &consumed,
@@ -4477,11 +4487,11 @@ impl<'r> Reader<'r, '_> {
             .map(|entry| entry.position)
             .collect::<BTreeSet<_>>();
         let mut marks = Marks::new();
-        let (stop, consumed_changes) =
+        let (stops, consumed_changes) =
             backend.emit(self, &chain, &mut walks, configuration, &mut marks, carried)?;
-        let stopped_emit = stop.is_some();
-        if let Some(stop) = stop {
-            self.losses.extend(stopped(&scope.definition, &stop));
+        let stopped_emit = !stops.is_empty();
+        for stop in &stops {
+            self.losses.extend(stopped(&scope.definition, stop));
         }
         backend.after_emit(&walks, stopped_emit, &consumed_changes);
         backend.with_stated_bodies(|stated_body_refs| {
@@ -6289,7 +6299,7 @@ impl Reader<'_, '_> {
         marks: &mut Marks,
         carried: &mut Vec<UnknownRecord>,
         backend: &mut E,
-    ) -> Result<(Option<Stop>, Vec<usize>), CodecError> {
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError> {
         let scope = self.scope;
         let current = chain.current;
         let unstepped = if current.names().is_empty() {
@@ -6342,8 +6352,13 @@ impl Reader<'_, '_> {
         inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
         let mut after_scratch = FastSet::default();
         let mut earlier_scratch = FastSet::default();
-        for (index, planned) in chain.planned.iter().enumerate() {
+        let mut stopped_histories = BTreeSet::new();
+        let mut stops = Vec::new();
+        'items: for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
+            if !stopped_histories.is_empty() && touches_histories(entry, &stopped_histories) {
+                continue;
+            }
             let inerts: Vec<_> = match prev_position {
                 Some(upper) if !inert_entries.is_empty() => {
                     let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);
@@ -6357,21 +6372,22 @@ impl Reader<'_, '_> {
                 _ => Vec::new(),
             };
             if bases.room() <= u64_from_index(inerts.len()) {
-                return Ok((
-                    Some(chain.stop(
-                        index,
-                        format!(
-                            "the state chain ceiling {} is reached",
-                            limits.max_state_chain_depth
-                        ),
-                    )),
-                    backend.cursors(),
+                stops.push(chain.stop(
+                    index,
+                    format!(
+                        "the state chain ceiling {} is reached",
+                        limits.max_state_chain_depth
+                    ),
                 ));
+                return Ok((stops, backend.cursors()));
             }
             let mut step = backend.begin_step();
             let mut marking = Vec::new();
+            let mut entry_changes = Vec::new();
             for (at, target) in chain.wants[index].iter().enumerate() {
-                if backend.skip_history(at, *target, headed[at].is_some()) {
+                if stopped_histories.contains(&at)
+                    || backend.skip_history(at, *target, headed[at].is_some())
+                {
                     continue;
                 }
                 let history = &chain.histories[at];
@@ -6390,7 +6406,8 @@ impl Reader<'_, '_> {
                         after_scratch.clear();
                         after_scratch.extend(next.iter().cloned());
                         for body in before.iter().filter(|body| !after_scratch.contains(*body)) {
-                            if entries.remove(body).is_some() {
+                            if let Some(prev) = entries.remove(body) {
+                                entry_changes.push((body.clone(), Some(prev)));
                                 E::remove_owner(step, body.clone());
                             }
                         }
@@ -6418,23 +6435,48 @@ impl Reader<'_, '_> {
                             }
                             if *owner != scope.definition {
                                 E::insert_owner(step, body.clone(), owner.clone());
-                                entries.insert(body.clone(), owner.clone());
+                                let prev = entries.insert(body.clone(), owner.clone());
+                                entry_changes.push((body.clone(), prev));
                             }
                         }
                         true
                     },
                 );
-                if let Err(reason) = advanced {
-                    return Ok((Some(chain.stop(index, reason)), backend.cursors()));
-                }
-                if let Some(reason) = owner_error {
-                    return Ok((Some(chain.stop(index, reason)), backend.cursors()));
+                let failure = advanced.err().or(owner_error);
+                if let Some(reason) = failure {
+                    let affected = affected_histories(chain.links, at);
+                    stopped_histories.extend(&affected);
+                    stops.push(Stop {
+                        reason,
+                        features: chain.planned[index..]
+                            .iter()
+                            .map(|planned| &chain.entries[planned.entry])
+                            .filter(|entry| touches_histories(entry, &affected))
+                            .map(|entry| entry.feature.clone())
+                            .collect(),
+                    });
+                    if touches_histories(entry, &affected) {
+                        for (body, prev) in entry_changes.into_iter().rev() {
+                            match prev {
+                                Some(prev) => {
+                                    entries.insert(body, prev);
+                                }
+                                None => {
+                                    entries.remove(&body);
+                                }
+                            }
+                        }
+                        continue 'items;
+                    }
                 }
             }
             let held = carrying.carried.len();
             let carry_result = match backend.carry_step(self, &mut step, &mut carrying)? {
                 Ok(rewrites) => rewrites,
-                Err(reason) => return Ok((Some(chain.stop(index, reason)), backend.cursors())),
+                Err(reason) => {
+                    stops.push(chain.stop(index, reason));
+                    return Ok((stops, backend.cursors()));
+                }
             };
             let owing =
                 attach_bound(&carrying.carried[held..]).and_then(|cost| owed.checked_add(cost));
@@ -6446,16 +6488,11 @@ impl Reader<'_, '_> {
                 Some(owing) => owed = owing,
                 None => {
                     carrying.carried.truncate(held);
-                    return Ok((
-                        Some(
-                            chain.stop(
-                                index,
-                                "its native records do not fit the retained-byte allowance left"
-                                    .to_owned(),
-                            ),
-                        ),
-                        backend.cursors(),
+                    stops.push(chain.stop(
+                        index,
+                        "its native records do not fit the retained-byte allowance left".to_owned(),
                     ));
+                    return Ok((stops, backend.cursors()));
                 }
             }
             let count = backend.entity_count(&step);
@@ -6464,7 +6501,8 @@ impl Reader<'_, '_> {
                     .map(Ok)
             })? {
                 carrying.carried.truncate(held);
-                return Ok((Some(chain.stop(index, reason)), backend.cursors()));
+                stops.push(chain.stop(index, reason));
+                return Ok((stops, backend.cursors()));
             }
             let delta_owner = inerts.first().copied().unwrap_or(entry);
             let delta_id = evaluation_id(delta_owner.stream, delta_owner.record)?;
@@ -6491,7 +6529,7 @@ impl Reader<'_, '_> {
             }
             prev_position = Some(entry.position);
         }
-        Ok((None, backend.cursors()))
+        Ok((stops, backend.cursors()))
     }
 
     /// Pushes the loss of each admission note of `sources` whose record

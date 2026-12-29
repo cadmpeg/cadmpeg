@@ -292,7 +292,7 @@ fn selection_has_pick<O: MemberOrder>(
     )
 }
 
-fn selection_has_sketch_native_pick<O: MemberOrder>(selection: &Selection<O>) -> bool {
+pub(super) fn selection_has_sketch_native_pick<O: MemberOrder>(selection: &Selection<O>) -> bool {
     selection_has_pick(selection, |target| {
         matches!(
             target,
@@ -868,6 +868,7 @@ pub(super) fn edge_flange(
                 cadmpeg_ir::codec_name!("f3d:bend_position"),
                 NativeOption::Integer(Dimension::Literal(i64::from(code))),
             );
+            source.unstated("the bend position");
             None
         }
         None => {

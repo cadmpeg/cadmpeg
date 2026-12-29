@@ -7,8 +7,8 @@ use super::super::{
 };
 use super::{changed_outline, deleted_sides, inserted_sides_agree};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::geometry::atomic_sketch_regions;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
@@ -115,15 +115,16 @@ pub(super) fn added_candidate(
     let Some(travel) = travel(sweep, &planes, tolerance) else {
         return Ok(None);
     };
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(None);
     };
     if work.assumed() != ProfileNotes::NONE {

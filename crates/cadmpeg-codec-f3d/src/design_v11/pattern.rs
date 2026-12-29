@@ -253,11 +253,12 @@ pub(super) fn rectangular(
     let distribution = stored.distribution();
     let compute_option = distribution.map(|d| d.compute_option.value);
     let suppressed = distribution.map(|d| d.suppressed.value.as_slice());
+    let sides_stated = (0..2).all(|axis| !active[axis] || symmetric(stored, axis).is_some());
     if is_component_pattern {
         let mut native_options = NativeOptions::new();
         if let Some(option) = compute_option {
             insert_compute_option(&mut native_options, option);
-        } else {
+        } else if !sides_stated {
             source.unstated("the sides of the runs");
         }
         check_suppressed_in_run(run, suppressed, source);
@@ -292,7 +293,7 @@ pub(super) fn rectangular(
     if let Some(option) = compute_option {
         state_compute_option(option, &mut seeds, &mut options, source);
     }
-    if distribution.is_none() {
+    if distribution.is_none() && !sides_stated {
         source.unstated("the sides of the runs");
     }
     Some(super::pattern_layouts::pattern(

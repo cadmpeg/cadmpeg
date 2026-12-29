@@ -74,6 +74,7 @@ pub(super) fn resolve(
         &stored.region,
         &rings,
         scoped.linear_tolerance,
+        scoped.profile_work,
         scoped.ctx,
     )?
     else {
