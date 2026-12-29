@@ -1741,7 +1741,7 @@ fn outer_container_inventory_charged(
             extents.read(ctx, data, "catia_outer_container_declarations")?
         }
         (Some(extents), None) => extents.read_all(data).unwrap_or(Cow::Borrowed(&[])),
-        (None, _) => Cow::Borrowed(&[]),
+        (None, _) => Cow::Borrowed(&[][..]),
     };
     Ok(parse_outer_container_declarations(&logical, |name| {
         names

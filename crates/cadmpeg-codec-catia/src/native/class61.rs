@@ -114,16 +114,16 @@ pub(super) fn records(
                     orientation_bit: roster.member_bit(index),
                 });
             }
-            Some((roster, members))
+            Some((roster.zero_prefix, roster.control(), members))
         },
-        |id, source_index, source_offset, frame, (roster, members)| {
+        |id, source_index, source_offset, frame, (zero_prefix, roster_control, members)| {
             Ok(CatiaConsolidatedClass61Record {
                 id,
                 source_index,
                 source_offset,
                 frame,
-                zero_prefix: roster.zero_prefix,
-                roster_control: roster.control(),
+                zero_prefix,
+                roster_control,
                 members,
             })
         },

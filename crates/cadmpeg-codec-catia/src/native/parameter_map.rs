@@ -75,19 +75,24 @@ pub(super) fn derive(
                 .checked_add(range.len())
                 .ok_or_else(|| CodecError::malformed("A8 parameter-map source length overflows"))?;
             let data = &bytes[range.clone()];
-            let work = u64_from_index(data.len()).checked_mul(4).ok_or_else(|| {
+            let work = data.len().checked_mul(4).ok_or_else(|| {
                 CodecError::malformed(format_args!(
                     "{} exceeds its local bound",
                     "catia_a8_map_frame_scan"
                 ))
             })?;
-            ctx.charge_work(work, "catia_a8_map_frame_scan")?;
+            let budget = cadmpeg_core::decode::WorkBudget::new(work);
             let mut position = if spanning_end > logical_start {
                 (spanning_end - logical_start).min(data.len())
             } else {
                 0
             };
             while position < data.len() {
+                if !budget.charge() {
+                    return Err(CodecError::malformed(
+                        "catia_a8_map_frame_scan exceeds its local bound",
+                    ));
+                }
                 let lead = data[position];
                 if !object_frame_lead(lead) && !consolidated_frame_lead(lead, false) {
                     position += 1;

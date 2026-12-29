@@ -314,7 +314,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-pub(super) fn real(bytes: &[u8], at: usize) -> Option<(f64, usize)> {
+pub(crate) fn real(bytes: &[u8], at: usize) -> Option<(f64, usize)> {
     match bytes.get(at)? {
         0xe6 => Some((f64_le(bytes, at + 1)?.get(), at + 9)),
         0xe7 => Some((1.0, at + 1)),

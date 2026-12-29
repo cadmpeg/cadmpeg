@@ -9,7 +9,6 @@ use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use crate::checked::Extents;
 use crate::families::b2::records::{
     CatiaCircleLayout, CatiaOwnerIdentityClass, CatiaRevolutionReferenceToken,
 };
