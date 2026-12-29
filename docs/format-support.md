@@ -109,6 +109,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | FBX `.fbx`                                                    | L0    |
 | PTC Creo Elements/Direct `.pkg`, `.bdl`, `.sdpc`, and `.sdac` | L0    |
 | BRL-CAD (`.g`)                                                | L0    |
+| Kubotek KeyCreator / CADKEY `.ckd`                            | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1785,6 +1786,32 @@ Content detection across BRL-CAD v5 and v4, bounded object and granule walking, 
 - **Write:** None.
 
 See [`formats/brlcad.md`](formats/brlcad.md) and [`formats/brlcad-open-items.md`](formats/brlcad-open-items.md).
+
+## Kubotek KeyCreator / CADKEY `.ckd`
+
+**Container and kernel:** Kubotek KeyCreator / CADKEY proprietary `.ckd` documents using OLE2 Compound File Binary Format (`ckd:cfb`) or explicit CADKEY / KeyCreator native binary framing (`ckd:binary`), pairing native entity/level/layout/note tables with embedded Spatial ACIS solid/sheet B-rep segments.
+
+<!-- generated: dialects ckd -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `ckd:cfb`     | detected | none  |
+| `ckd:binary`  | detected | none  |
+| `ckd:unknown` | refused  | none  |
+
+<!-- /generated: dialects ckd -->
+
+Content detection separating KeyCreator / CADKEY OLE2 and binary `.ckd` containers from SolidWorks, Inventor, Alibre, IronCAD, Solid Edge, Revit, Navisworks, MicroStation DGN v8, generic Office OLE2, ZIP archives, and bare ACIS streams, container/stream inventory, OLE2 `SummaryInformation` and binary header metadata extraction, bounded embedded ACIS SAT/SAB segment probing under `WorkBudget`, and explicit typed losses establish L0. Opaque KeyCreator entity tables, embedded ACIS B-rep body lowering, levels/layers, 2D layouts/drawings, and notes block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects OLE2 CFBF containers carrying KeyCreator / CADKEY storages or corroborated companion CAD streams (`ckd:cfb`) and explicit CADKEY / KeyCreator / Kubotek binary `.ckd` headers (`ckd:binary`) while rejecting unrelated CAD CFB formats, generic Office OLE2, ZIP archives, bare ACIS streams, and prose (`ckd:unknown` is refused with `WrongFormat`).
+- **Metadata, ACIS probing, and losses:** Extracts OLE2 `\x05SummaryInformation` / `\x05DocumentSummaryInformation` and header/stream metadata (`title`, `subject`, `author`, `last_author`, `keywords`, `comments`, `revision`, `application`, `application_version`, `company`, `units`); probes embedded ACIS SAT/SAB (`ACIS BinaryFile`, `ASM BinaryFile`, and text SAT) segments under `WorkBudget`, reporting stream/offset/size/kind/version in `ContainerSummary` and `SourceMeta`; and emits explicit typed losses (`ckd/entity-tables.decode-pending`, `ckd/acis-brep.decode-pending`, `ckd/layers.decode-pending`, `ckd/layouts.decode-pending`, `ckd/notes.decode-pending`, plus container/metadata/scan faults).
+- **Write:** None.
+
+See [`formats/ckd.md`](formats/ckd.md) and [`formats/ckd-open-items.md`](formats/ckd-open-items.md).
 
 ## Maintaining these profiles
 

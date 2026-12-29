@@ -2924,3 +2924,36 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = "`brlcad:unknown` means neither a BRL-CAD v5 Header Object nor a BRL-CAD v4 ID_IDENT granule matched. Detection returns Confidence::No and the forced codec path returns WrongFormat."
+
+
+
+# --------------------------------------------------------------------------
+# ckd
+# --------------------------------------------------------------------------
+
+[format.ckd]
+level = 0
+scored = ["ckd:cfb", "ckd:binary"]
+
+[[support]]
+dialect = "ckd:cfb"
+read = "detected"
+write = "none"
+reason = "Content detection, OLE2 CFBF container/stream inventory, SummaryInformation and header metadata extraction, bounded embedded ACIS SAT/SAB segment probing under WorkBudget, and explicit pending losses for opaque KeyCreator entity tables, ACIS B-rep body lowering, layers/levels, layouts/drawings, and notes."
+
+[[support]]
+dialect = "ckd:binary"
+read = "detected"
+write = "none"
+reason = "Content detection, explicit KeyCreator/CADKEY binary header metadata extraction, bounded embedded ACIS SAT/SAB segment probing under WorkBudget, and explicit pending losses for opaque KeyCreator entity tables, ACIS B-rep body lowering, layers/levels, layouts/drawings, and notes."
+
+[[support]]
+dialect = "ckd:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`ckd:unknown` means no Kubotek KeyCreator / CADKEY OLE2 compound signature or
+explicit binary `.ckd` framing signature matched. Detection returns
+`Confidence::No` and the forced codec path returns `WrongFormat`.
+"""

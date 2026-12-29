@@ -346,3 +346,11 @@ id = "brlcad"
 names = ["BrlcadCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls BrlcadCodec directly"
+
+
+
+[[crate]]
+id = "ckd"
+names = ["CkdCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls CkdCodec directly"
