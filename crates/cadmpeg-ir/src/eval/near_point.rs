@@ -10,9 +10,9 @@ use super::surface_local::{nurbs_surface_first_order, nurbs_surface_point_only};
 use super::{finite_or_refusal, nurbs_surface_evaluation_cost, EvaluationFailure, SurfacePartials};
 use crate::geometry::nurbs::NurbsSurface;
 use crate::identity_hash::FastBuildHasher;
-use crate::math::{Point2, Point3};
+use crate::math::{power_of_two_product, Point2, Point3};
 use crate::scalar::ParameterInterval;
-use crate::scalar::{ExtendedReal, FiniteReal};
+use crate::scalar::{power_of_two_bound, ExtendedReal, FiniteReal};
 use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
@@ -69,21 +69,100 @@ fn nurbs_surface_foot(
     patch: &mut Option<LocalSpanPatch>,
     search: &FootSearch<2>,
 ) -> Result<Option<FootWithPartials>, EvaluationRefusal> {
-    let foot = surface_foot(search, point, start.coordinates(), |[u, v], _| {
+    if let Some(foot) = surface_foot(search, point, start.coordinates(), |[u, v], _| {
         let at = FinitePoint2::from_coordinates(u, v);
         value_or_refusal(nurbs_surface_partials_with_patch(
             admission, surface, at, span_hint, patch,
         ))
         .map(|partials| partials.map(FootJet::from))
-    })?;
-    Ok(foot.map(|foot| {
+    })? {
         let [u, v] = foot.parameters;
-        (
+        return Ok(Some((
             FinitePoint2::from_coordinates(u, v),
             foot.point,
             foot.partials,
-        )
-    }))
+        )));
+    }
+    nurbs_surface_foot_scaled(admission, surface, point, start, search)
+}
+
+fn nurbs_surface_foot_scaled(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    surface: &NurbsSurface,
+    point: Point3,
+    start: FinitePoint2,
+    search: &FootSearch<2>,
+) -> Result<Option<FootWithPartials>, EvaluationRefusal> {
+    let mut max_coord = point.x.abs().max(point.y.abs()).max(point.z.abs());
+    for u in 0..surface.u_count() {
+        for v in 0..surface.v_count() {
+            if let Some(pole) = surface.pole(u, v) {
+                let p = pole.get();
+                max_coord = max_coord.max(p.x.abs()).max(p.y.abs()).max(p.z.abs());
+            }
+        }
+    }
+    let min_span = [surface.u_knots().as_slice(), surface.v_knots().as_slice()]
+        .into_iter()
+        .flat_map(|knots| knots.windows(2))
+        .map(|pair| pair[1] - pair[0])
+        .filter(|&width| width.is_finite() && width > 0.0)
+        .fold(1.0_f64, f64::min);
+    let (Some(pole_exp), Some(span_exp)) =
+        (power_of_two_bound(max_coord), power_of_two_bound(min_span))
+    else {
+        return Ok(None);
+    };
+    let Some(spread) = pole_exp.checked_sub(span_exp) else {
+        return Ok(None);
+    };
+    if spread <= 960 {
+        return Ok(None);
+    }
+    let shift = (spread - 960).min(1020);
+    let neg_shift = -shift;
+    let mut scaled_surface = surface.clone();
+    let Ok(()) = scaled_surface.try_map_control_points(|_, pole| {
+        let p = pole.get();
+        FinitePoint3::new(Point3::new(
+            power_of_two_product(p.x, neg_shift),
+            power_of_two_product(p.y, neg_shift),
+            power_of_two_product(p.z, neg_shift),
+        ))
+        .ok_or(())
+    }) else {
+        return Ok(None);
+    };
+    let scaled_point = Point3::new(
+        power_of_two_product(point.x, neg_shift),
+        power_of_two_product(point.y, neg_shift),
+        power_of_two_product(point.z, neg_shift),
+    );
+    let mut scaled_hint = None;
+    let mut scaled_patch = None;
+    let Some(foot) = surface_foot(search, scaled_point, start.coordinates(), |[u, v], _| {
+        let at = FinitePoint2::from_coordinates(u, v);
+        value_or_refusal(nurbs_surface_partials_with_patch(
+            admission,
+            &scaled_surface,
+            at,
+            &mut scaled_hint,
+            &mut scaled_patch,
+        ))
+        .map(|partials| partials.map(FootJet::from))
+    })?
+    else {
+        return Ok(None);
+    };
+    let [u, v] = foot.parameters;
+    let uv = FinitePoint2::from_coordinates(u, v);
+    let Some(unscaled_point) = finite_or_refusal(nurbs_surface_point_with_hint(
+        admission, surface, uv, &mut None,
+    ))?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((uv, unscaled_point, None)))
 }
 
 fn value_or_refusal<T, R>(
