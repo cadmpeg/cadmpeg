@@ -629,7 +629,7 @@ mod tests {
         use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
         let catalog = InputCatalog::with_builtins();
-        registered_descriptor(&catalog, "3dxml", &["3dxml"]);
+        registered_descriptor(&catalog, "3dxml", &["3dxml", "3dxc"]);
         assert!(crate::Format::from_name("3dxml")
             .expect("registry loads")
             .is_none());
@@ -645,11 +645,46 @@ mod tests {
             ),
         ]);
         assert_detected_as(&catalog, &package, "3dxml");
+
+        let authored_package = archive(&[
+            RawEntry::stored(
+                "Manifest.xml",
+                b"<?xml version=\"1.0\"?><Manifest><Root>Asm.3dxml</Root><WithAuthoringData>true</WithAuthoringData></Manifest>",
+            ),
+            RawEntry::stored(
+                "Asm.3dxml",
+                b"<Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"><ProductStructure root=\"1\"><VPMReference id=\"1\" name=\"Asm\"/></ProductStructure></Model_3dxml>",
+            ),
+            RawEntry::stored("Part.CATPart", b"V5_CFV2\x00part"),
+        ]);
+        assert_detected_as(&catalog, &authored_package, "3dxml");
+
+        let threedxc_package = archive(&[
+            RawEntry::stored(
+                "3dxc.xml",
+                b"<?xml version=\"1.0\"?><Package_3dxc xmlns=\"http://www.3ds.com/xsd/3DXC\"><ProductStructure root=\"1\"><VPMReference id=\"1\" name=\"Bracket\"/></ProductStructure></Package_3dxc>",
+            ),
+            RawEntry::stored("Bracket.CATPart", b"V5_CFV2\x00bracket"),
+        ]);
+        assert_detected_as(&catalog, &threedxc_package, "3dxml");
+
         assert_detected_as(
             &catalog,
             b"<?xml version=\"1.0\"?><Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
             "3dxml",
         );
+
+        #[cfg(feature = "pvz")]
+        {
+            let pvz_package = archive(&[
+                RawEntry::stored(
+                    "model.pvs",
+                    br#"<PV_FILE type="PVS" version="0302"><section_structure/></PV_FILE>"#,
+                ),
+                RawEntry::stored("model.ol", b"OL\x00synthetic"),
+            ]);
+            assert_detected_as(&catalog, &pvz_package, "pvz");
+        }
     }
 
     #[cfg(feature = "dwf")]
@@ -1215,6 +1250,176 @@ synthetic",
         #[cfg(feature = "dwf")]
         {
             assert_detected_as(&catalog, b"(DWF V00.55)(Title 'Sheet')(EndOfDWF)", "dwf");
+        }
+    }
+
+    #[cfg(feature = "brlcad")]
+    #[test]
+    fn a_brlcad_source_resolves_to_the_read_only_brlcad_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "brlcad", &["g"]);
+        assert!(crate::Format::from_name("brlcad")
+            .expect("registry loads")
+            .is_none());
+
+        // Minimal BRL-CAD v5 8-byte Header Object (`v......5`).
+        let v5_hdr: [u8; 8] = [0x76, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x35];
+        assert_detected_as(&catalog, &v5_hdr, "brlcad");
+
+        // Minimal BRL-CAD v4 128-byte ID_IDENT granule.
+        let mut v4_hdr = [0_u8; 128];
+        v4_hdr[0] = b'I';
+        v4_hdr[1] = 1; // mm
+        v4_hdr[2..4].copy_from_slice(b"v4");
+        v4_hdr[8..18].copy_from_slice(b"V4 Fixture");
+        assert_detected_as(&catalog, &v4_hdr, "brlcad");
+
+        // Unrelated bytes must not match brlcad.
+        assert!(matches!(
+            resolve(&catalog, b"not a brlcad database\n", None).expect("non-brlcad"),
+            ResolvedSource::Unrecognized
+        ));
+    }
+
+    #[cfg(feature = "ckd")]
+    #[test]
+    fn ckd_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "ckd", &["ckd"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("ckd")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("keycreator").expect("registry loads"));
+        assert!(crate::Format::is_known_name("cadkey").expect("registry loads"));
+        assert!(crate::Format::is_known_name("kubotek").expect("registry loads"));
+
+        assert_detected_as(
+            &catalog,
+            b"KeyCreator CKD V2024.0\nTitle=Manifold\0Units=mm\0EntityTable\0",
+            "ckd",
+        );
+        assert_detected_as(&catalog, b"CADKEY\0CKD\x0019.0\0EntityTable\0", "ckd");
+
+        // KeyCreator CFB resolves to `ckd`.
+        let mut ckd_cfb = compound_fixture();
+        let dir = &mut ckd_cfb[512..1024];
+        directory_entry(dir, 1, "KeyCreator", 2, 0xffff_ffff, 1, 4096);
+        assert_detected_as(&catalog, &ckd_cfb, "ckd");
+
+        // Bare ACIS SAT/SAB resolves to `sat`, never `ckd`.
+        #[cfg(feature = "sat")]
+        {
+            use super::Selection;
+            use cadmpeg_ir::codec::Confidence;
+
+            let mut sab = b"ACIS BinaryFile".to_vec();
+            for word in [21_800_u32, 0, 1, 0] {
+                sab.extend_from_slice(&word.to_le_bytes());
+            }
+            assert_detected_as(&catalog, &sab, "sat");
+            let ResolvedSource::Native { codec, selection } = resolve(
+                &catalog,
+                b"700 0 1 0\n4 ACIS 3 7.0 9 Synthetic\n1 1e-6 1e-10\nEnd-of-ACIS-data\n",
+                None,
+            )
+            .expect("bare text SAT resolves") else {
+                panic!("bare text SAT must resolve to native sat codec");
+            };
+            assert_eq!(codec.id(), cadmpeg_ir::format_id!("sat"));
+            assert_eq!(
+                selection,
+                Selection::Detected {
+                    confidence: Confidence::Medium
+                }
+            );
+        }
+
+        // IronCAD CFB resolves to `ironcad`, never `ckd`.
+        #[cfg(feature = "ironcad")]
+        {
+            use cadmpeg_test_support::bytes::put_u32;
+
+            let mut ic_cfb = compound_fixture();
+            let dir = &mut ic_cfb[512..1024];
+            // IronCAD scene root CLSID {0002c52b-0000-0000-c000-000000000046}
+            dir[80..96].copy_from_slice(&[
+                0x2b, 0xc5, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x46,
+            ]);
+            directory_entry(dir, 1, "Brep Data", 2, 0xffff_ffff, 1, 4096);
+            put_u32(dir, 128 + 72, 2);
+            directory_entry(dir, 2, "Shape Data", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            put_u32(dir, 256 + 72, 3);
+            directory_entry(dir, 3, "Document Data", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            assert_detected_as(&catalog, &ic_cfb, "ironcad");
+        }
+    }
+
+    #[cfg(feature = "kompas")]
+    #[test]
+    fn kompas_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::bytes::put_u32;
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "kompas", &["m3d", "a3d", "cdw"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("kompas")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("kompas3d").expect("registry loads"));
+        assert!(crate::Format::is_known_name("m3d").expect("registry loads"));
+        assert!(crate::Format::is_known_name("a3d").expect("registry loads"));
+        assert!(crate::Format::is_known_name("cdw").expect("registry loads"));
+
+        // Modern KOMPAS-3D v17+ ZIP resolves to `kompas`.
+        let kompas_zip = archive(&[
+            RawEntry::stored(
+                "MetaInfo",
+                br#"<?xml version="1.0" encoding="utf-8"?><MetaInfo kompasVersion="V22.0" docType="part"/>"#,
+            ),
+            RawEntry::stored(
+                "MetaProductInfo",
+                br#"<?xml version="1.0" encoding="utf-8"?><MetaProductInfo docType="m3d" name="Bracket"/>"#,
+            ),
+            RawEntry::stored("Model", b"C3D\x00stub"),
+        ]);
+        assert_detected_as(&catalog, &kompas_zip, "kompas");
+
+        // Legacy KOMPAS-3D OLE2 CFBF resolves to `kompas`.
+        let mut kompas_cfb = compound_fixture();
+        let dir = &mut kompas_cfb[512..1024];
+        directory_entry(dir, 1, "MetaInfo", 2, 0xffff_ffff, 1, 4096);
+        put_u32(dir, 128 + 72, 2);
+        directory_entry(dir, 2, "FileHeader", 2, 0xffff_ffff, 0xffff_fffe, 0);
+        assert_detected_as(&catalog, &kompas_cfb, "kompas");
+
+        // DWF ZIP stays `dwf` when both codecs are enabled.
+        #[cfg(feature = "dwf")]
+        {
+            let dwf_zip = archive(&[
+                RawEntry::stored(
+                    "manifest.xml",
+                    br#"<?xml version="1.0"?><dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"/>"#,
+                ),
+                RawEntry::stored("com.autodesk.dwf.eModel_01/model.w3d", b";; HSF V10.00 \n"),
+            ]);
+            assert_detected_as(&catalog, &dwf_zip, "dwf");
+        }
+
+        // IronCAD CFB stays `ironcad` when both codecs are enabled.
+        #[cfg(feature = "ironcad")]
+        {
+            let mut ironcad_cfb = compound_fixture();
+            let dir = &mut ironcad_cfb[512..1024];
+            directory_entry(dir, 1, "ICDrawing", 2, 0xffff_ffff, 1, 4096);
+            put_u32(dir, 128 + 72, 2);
+            directory_entry(dir, 2, "Document Data", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            assert_detected_as(&catalog, &ironcad_cfb, "ironcad");
         }
     }
 }

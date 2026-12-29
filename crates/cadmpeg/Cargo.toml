@@ -26,9 +26,11 @@ default = [
   "3dxml",
   "alibre",
   "brep",
+  "brlcad",
   "catia",
   "catiav4",
   "cgr",
+  "ckd",
   "cocreate",
   "creo",
   "dgn",
@@ -46,6 +48,7 @@ default = [
   "inventor",
   "ironcad",
   "jt",
+  "kompas",
   "nwd",
   "nx",
   "onshape",
@@ -84,9 +87,11 @@ default = [
 3dxml = ["cadmpeg-registry/3dxml"]
 alibre = ["cadmpeg-registry/alibre"]
 brep = ["cadmpeg-registry/brep", "fcstd"]
+brlcad = ["cadmpeg-registry/brlcad"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
 cgr = ["cadmpeg-registry/cgr"]
+ckd = ["cadmpeg-registry/ckd"]
 cocreate = ["cadmpeg-registry/cocreate"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
@@ -104,6 +109,7 @@ iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
+kompas = ["cadmpeg-registry/kompas"]
 nwd = ["cadmpeg-registry/nwd"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]

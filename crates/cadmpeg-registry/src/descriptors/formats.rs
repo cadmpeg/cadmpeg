@@ -5,7 +5,7 @@
 reader!(
     THREE_DXML,
     cadmpeg_ir::format_id!("3dxml"),
-    &["3dxml"],
+    &["3dxml", "3dxc"],
     || Box::new(cadmpeg_codec_3dxml::ThreeDxmlCodec)
 );
 #[cfg(feature = "alibre")]
@@ -15,6 +15,10 @@ reader!(
     &["ad_prt", "ad_asm", "ad_drw"],
     || Box::new(cadmpeg_codec_alibre::AlibreCodec)
 );
+#[cfg(feature = "brlcad")]
+reader!(BRLCAD, cadmpeg_ir::format_id!("brlcad"), &["g"], || {
+    Box::new(cadmpeg_codec_brlcad::BrlcadCodec)
+});
 #[cfg(feature = "catia")]
 reader!(
     CATIA,
@@ -32,6 +36,10 @@ reader!(
 #[cfg(feature = "cgr")]
 reader!(CGR, cadmpeg_ir::format_id!("cgr"), &["cgr"], || Box::new(
     cadmpeg_codec_cgr::CgrCodec
+));
+#[cfg(feature = "ckd")]
+reader!(CKD, cadmpeg_ir::format_id!("ckd"), &["ckd"], || Box::new(
+    cadmpeg_codec_ckd::CkdCodec
 ));
 #[cfg(feature = "cocreate")]
 reader!(
@@ -126,7 +134,7 @@ writable!(
 reader!(
     INVENTOR,
     cadmpeg_ir::format_id!("inventor"),
-    &["ipt", "iam"],
+    &["ipt", "iam", "idw", "ipn"],
     || Box::new(cadmpeg_codec_inventor::InventorCodec)
 );
 #[cfg(feature = "ironcad")]
@@ -140,6 +148,13 @@ reader!(
 reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
     cadmpeg_codec_jt::JtCodec
 ));
+#[cfg(feature = "kompas")]
+reader!(
+    KOMPAS,
+    cadmpeg_ir::format_id!("kompas"),
+    &["m3d", "a3d", "cdw"],
+    || Box::new(cadmpeg_codec_kompas::KompasCodec)
+);
 #[cfg(feature = "nwd")]
 reader!(NWD, cadmpeg_ir::format_id!("nwd"), &["nwd", "nwc"], || {
     Box::new(cadmpeg_codec_nwd::NwdCodec)
@@ -293,12 +308,16 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &ALIBRE,
     #[cfg(feature = "brep")]
     &super::BREP,
+    #[cfg(feature = "brlcad")]
+    &BRLCAD,
     #[cfg(feature = "catia")]
     &CATIA,
     #[cfg(feature = "catiav4")]
     &CATIAV4,
     #[cfg(feature = "cgr")]
     &CGR,
+    #[cfg(feature = "ckd")]
+    &CKD,
     #[cfg(feature = "cocreate")]
     &COCREATE,
     #[cfg(feature = "creo")]
@@ -333,6 +352,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &IRONCAD,
     #[cfg(feature = "jt")]
     &JT,
+    #[cfg(feature = "kompas")]
+    &KOMPAS,
     #[cfg(feature = "nwd")]
     &NWD,
     #[cfg(feature = "nx")]

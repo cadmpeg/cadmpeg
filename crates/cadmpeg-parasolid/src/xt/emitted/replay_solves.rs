@@ -1278,7 +1278,7 @@ impl ReplaySolves {
         key: &CompactInputKey,
         run: impl FnOnce() -> Result<Option<Arc<RefinedChart>>, CodecError>,
     ) -> Result<bool, CodecError> {
-        let mut key = key.clone();
+        let mut key = *key;
         if key.add([1].into_iter()).is_none() {
             return Ok(false);
         }

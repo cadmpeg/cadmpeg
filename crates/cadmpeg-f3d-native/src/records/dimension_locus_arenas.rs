@@ -10,6 +10,13 @@ use std::ops::Deref;
 )]
 pub struct DesignDimensionLocusPairs(Vec<DesignDimensionLocusPair>);
 
+impl DesignDimensionLocusPairs {
+    /// The pairs. A pair that goes in must come from a table of this type.
+    pub(crate) fn pairs_mut(&mut self) -> &mut Vec<DesignDimensionLocusPair> {
+        &mut self.0
+    }
+}
+
 impl TryFrom<Vec<DesignDimensionLocusPair>> for DesignDimensionLocusPairs {
     type Error = String;
 
@@ -85,8 +92,9 @@ impl DesignDimensionNullLocusPairs {
         Self::try_from(entries).map_err(cadmpeg_ir::NativeConvertError::InvalidCollection)
     }
 
-    pub fn into_inner(self) -> Vec<DesignDimensionLocusPair> {
-        self.0
+    /// The pairs. A pair that goes in must come from a table of this type.
+    pub(crate) fn pairs_mut(&mut self) -> &mut Vec<DesignDimensionLocusPair> {
+        &mut self.0
     }
 }
 
