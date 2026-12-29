@@ -626,28 +626,52 @@ fn axial_directrix_with_neither_sign_fitting_reports_assumed_sign() {
 
 #[test]
 fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
+    let fwd = |delta: u8| delta * 4 + 3;
     for count_prefix in [vec![0x08, 0x05], vec![0x18, 0x05, 0x00]] {
         let mut bytes = Vec::new();
-        // Record 0: class 0x30 offset bridge whose result (record 1) is a class 0x2c extrusion.
-        let mut offset = vec![0x03, 0x05];
+        // Record 0: class 0x30 offset bridge (result -> 1, support -> 6, class B:0x2c).
+        let mut offset = vec![fwd(0), fwd(5)];
         offset.extend(numbers(&[0.5]));
         offset.extend(8_u16.to_le_bytes());
         offset.extend(numbers(&[1.0, 3.0, 0.0, 2.0]));
         frame(&mut bytes, 0x30, &offset);
-        // Record 1: class 0x2c extrusion referencing wrapper record 2.
-        let mut extrusion = vec![0x03];
-        extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
+        // Record 1: class 0x2c extrusion (directrix -> 2, v_bounds = [0.0, 2.0]).
+        let mut extrusion = vec![fwd(0)];
+        extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 2.0, 1.0, 0.0, 0.0, 2.0]));
         extrusion.extend([0x05, 0x05]);
         frame(&mut bytes, 0x2c, &extrusion);
-        // Record 2: class 0x24 wrapper referencing line record 3.
-        frame(&mut bytes, 0x24, &[0x81, 0x03, 0x0f, 0x87]);
-        // Record 3: class 0x18 line directrix.
-        let mut line = vec![0x03, 0x02, 0x00];
-        line.extend(numbers(&[1.0, 1.0, 3.0]));
-        frame(&mut bytes, 0x18, &line);
-        // Record 4: class 0x28 cylinder support.
+        // Record 2: class 0x14 directrix offset (source -> 3, from = [1.0, 3.0], result = [1.0, 3.0]).
+        let mut directrix = vec![fwd(0)];
+        directrix.extend(numbers(&[1.0, 3.0]));
+        directrix.push(0x05);
+        directrix.extend(numbers(&[0.5, 0.0, 0.0, 1.0, 1.0, 3.0]));
+        frame(&mut bytes, 0x14, &directrix);
+        // Record 3: class 0x23 identity parameter map (target/source -> 4).
+        let mut map = vec![0x82, fwd(0), fwd(0), 0x0a];
+        map.extend(0x0003_u16.to_le_bytes());
+        map.extend(numbers(&[1.0, 3.0, 0.0, 1.0, 3.0, 1.0, 0.0]));
+        frame(&mut bytes, 0x23, &map);
+        // Record 4: A-family class 0x20 owned pcurve jet (support -> 5, knots/range = [1.0, 3.0]).
+        let mut jet = vec![fwd(0), 0x15, 0x09, 0x0c];
+        jet.extend(numbers(&[1.0, 3.0]));
+        jet.extend([0x09, 0]);
+        jet.extend(numbers(&[0.5, 1.5, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0]));
+        jet.push(5);
+        jet.extend(numbers(&[0.0, 0.0, 0.0, 0.0, 1.0, 3.0]));
+        jet.push(7);
+        bytes.extend([0xa5, 0x03, 0x20]);
+        bytes.extend(u32::try_from(jet.len()).expect("jet len").to_le_bytes());
+        bytes.push(5);
+        bytes.extend(jet);
+        // Record 5: class 0x30 base bridge (result/support -> 6, class B:0x31).
+        let mut base = vec![fwd(0), fwd(0)];
+        base.extend(numbers(&[0.0]));
+        base.extend(0_u16.to_le_bytes());
+        base.extend(numbers(&[1.0, 3.0, 0.0, 2.0]));
+        frame(&mut bytes, 0x30, &base);
+        // Record 6: class 0x28 cylinder support.
         frame(&mut bytes, 0x28, &cylinder_payload());
-        // Record 5: class 0x62 ring owner with 5 refs using 0x08 or 0x18 count form.
+        // Record 7: class 0x62 ring owner with 5 refs using 0x08 or 0x18 count form.
         let mut ring = count_prefix.clone();
         ring.extend([0x03; 5]);
         ring.extend([0x82, 0x41, 0x00, 0x0d]);
@@ -682,7 +706,7 @@ fn extrusion_ring_carrier_accepts_b_family_08_and_wide_18_counts() {
         let carrier = source.extrusion_ring_carrier(
             &ir,
             0,
-            5,
+            7,
             [[1.0, 3.0], [0.0, 2.0]],
             &BTreeMap::new(),
             &mut refusal,

@@ -649,30 +649,33 @@ fn already_exact_coedge_is_skipped_without_loss() {
     replace_first_carrier_frame(&mut data, 0x28, &cylinder_payload());
     let mut ir = fixture();
     let mut annotations = AnnotationBuilder::new();
-    let id = PcurveId::mint("catia:test:pcurve#exact").expect("pcurve id");
-    ir.geometry.pcurves.push(Pcurve {
-        id: id.clone(),
-        geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
-        metadata: PcurveMetadata::default(),
-    });
-    ir.geometry.coedges[0]
-        .pcurves
-        .push(cadmpeg_ir::topology::PcurveUse::new(id.clone()));
-    crate::assemble::annotate(
-        &mut annotations,
-        &id,
-        "MainDataStream+SurfacicReps",
-        0,
-        "exact_pcurve",
-        Exactness::ByteExact,
-    )
-    .expect("provenance");
-    annotations
-        .field_exactness(&id, "geometry", Exactness::ByteExact)
-        .expect("exact geometry");
-    annotations
-        .field_exactness(&ir.geometry.coedges[0].id, "pcurves", Exactness::ByteExact)
-        .expect("exact coedge pcurves");
+    for coedge in &mut ir.geometry.coedges {
+        let id = PcurveId::mint(format!("catia:test:pcurve#exact:{}", coedge.id.as_str()))
+            .expect("pcurve id");
+        ir.geometry.pcurves.push(Pcurve {
+            id: id.clone(),
+            geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
+            metadata: PcurveMetadata::default(),
+        });
+        coedge
+            .pcurves
+            .push(cadmpeg_ir::topology::PcurveUse::new(id.clone()));
+        crate::assemble::annotate(
+            &mut annotations,
+            &id,
+            "MainDataStream+SurfacicReps",
+            0,
+            "exact_pcurve",
+            Exactness::ByteExact,
+        )
+        .expect("provenance");
+        annotations
+            .field_exactness(&id, "geometry", Exactness::ByteExact)
+            .expect("exact geometry");
+        annotations
+            .field_exactness(&coedge.id, "pcurves", Exactness::ByteExact)
+            .expect("exact coedge pcurves");
+    }
 
     let result = attach_source(&mut ir, &mut annotations, &data);
     assert_eq!(result.pcurves, 0);
@@ -699,6 +702,16 @@ fn non_replaceable_cylinder_source_jet_is_reported() {
     );
     let mut annotations = AnnotationBuilder::new();
     add_existing(&mut ir, &mut annotations, Exactness::Derived, "kept");
+    let prior_id = ir.geometry.pcurves[0].id.clone();
+    annotations
+        .annotate(
+            prior_id,
+            "catia:MainDataStream+SurfacicReps",
+            Some(0),
+            "kept",
+            Exactness::Derived,
+        )
+        .expect("derived provenance makes coedge non-replaceable");
     let result = attach_source(&mut ir, &mut annotations, &data);
     assert_eq!(result.pcurves, 0);
     assert_eq!(result.unresolved_existing_uses, 1);
