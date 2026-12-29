@@ -265,7 +265,7 @@ name = "component"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "one qualified component reference"
+anchor = "one component reference"
 
 [[record]]
 name = "pm_dc_derived_component_fields"

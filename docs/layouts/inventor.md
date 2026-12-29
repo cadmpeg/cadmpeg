@@ -91,7 +91,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `component` | `u32` | little | spec | one qualified component reference |
+| 0 | 4 | `component` | `u32` | little | spec | one component reference |
 
 ## `pm_dc_derived_component_fields`
 
