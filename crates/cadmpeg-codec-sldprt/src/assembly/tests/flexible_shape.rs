@@ -158,7 +158,7 @@ fn a_flexible_part_states_its_new_edge_and_its_own_mesh() {
         panic!("one flexible part: {parts:#?}")
     };
     assert_eq!(
-        serde_json::to_value(part).unwrap(),
+        cadmpeg_core::serde_erase::json::to_value(part).unwrap(),
         cadmpeg_core::json!({
             "id": "sldprt:assembly:flexible-part#7",
             "occurrence": "sldprt:assembly:occurrence#7",

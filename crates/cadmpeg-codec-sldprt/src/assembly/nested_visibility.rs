@@ -84,8 +84,7 @@ pub(super) struct NestedVisibility {
 }
 
 fn word(bytes: &[u8], at: usize) -> Option<u16> {
-    let bytes = bytes.get(at..at.checked_add(2)?)?;
-    Some(u16::from_le_bytes(bytes.try_into().ok()?))
+    View::u16_le_at(bytes, at)
 }
 
 fn starts_with(bytes: &[u8], at: usize, mark: &[u8]) -> bool {

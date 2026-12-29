@@ -178,11 +178,15 @@ impl<'a> Sections<'a> {
             Some(payload) => mesh_directory(ctx, payload)?.unwrap_or_default(),
             None => Vec::new(),
         };
+        let entries = strings
+            .len()
+            .checked_add(directory.len())
+            .ok_or_else(|| CodecError::malformed("SolidWorks flexible part records overflow"))?;
         let mut blocks = BTreeMap::new();
         let mut parts = Vec::new();
         for (occurrence, name) in instances {
             ctx.charge_entities(1, "read SolidWorks flexible part")?;
-            let reached = work.charge_by(strings.len().saturating_add(directory.len()));
+            let reached = work.charge_by(entries);
             let record = self
                 .manager()
                 .filter(|_| reached)
