@@ -38,6 +38,7 @@ macro_rules! propagate_resource {
 pub mod blend;
 pub mod core;
 pub mod pcurve;
+mod pipe;
 pub mod proc_curve;
 pub mod proc_surface;
 pub mod reader;

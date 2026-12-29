@@ -43,6 +43,9 @@ const MARCH_STEP_TURNS: [f64; 2] = [0.1, 0.2];
 /// Distance from its start, in millimetres, at which a march has left the model.
 const MARCH_REACH_MM: f64 = 1.0e5;
 const PCURVE_FIT_SAMPLES: usize = 33;
+// resource-cap: MAX_PCURVE_FIT_SAMPLES = 1
+const MAX_PCURVE_FIT_SAMPLES: usize = 513;
+const EPS_PARAM_MERGE: f64 = 1.0e-9;
 const MARCH_REFINEMENTS: usize = 4;
 
 pub(crate) struct EdgeUseContext {
@@ -759,6 +762,54 @@ fn conic_arc_from_endpoints(
     Some((arc.curve(center, major, minor).ok()?, way))
 }
 
+/// Uniform sample parameters across `forward_domain`, enriched with the
+/// pcurve's own interior knots (mapped into curve parameter space) so
+/// clustered C⁰/C¹ joints are not aliased by uniform sampling.
+fn pcurve_fit_params(
+    pcurve: &PcurveNurbs,
+    negate_parameter: bool,
+    forward_domain: [f64; 2],
+) -> Vec<f64> {
+    let [lo, hi] = forward_domain;
+    let span = hi - lo;
+    let merge_eps = EPS_PARAM_MERGE * span.abs().max(1.0);
+    let mut params = Vec::with_capacity(PCURVE_FIT_SAMPLES);
+    let denom = f64::from(u32::try_from(PCURVE_FIT_SAMPLES - 1).unwrap_or(1));
+    for i in 0..PCURVE_FIT_SAMPLES {
+        let frac = f64::from(u32::try_from(i).unwrap_or(0)) / denom;
+        params.push(lo + span * frac);
+    }
+    let sign = if negate_parameter { -1.0 } else { 1.0 };
+    let mut knot_count = 0usize;
+    let max_extra = MAX_PCURVE_FIT_SAMPLES - PCURVE_FIT_SAMPLES;
+    let mut prev_knot: Option<f64> = None;
+    for &knot in pcurve.knots() {
+        if prev_knot.is_some_and(|prev| (knot - prev).abs() <= merge_eps) {
+            continue;
+        }
+        prev_knot = Some(knot);
+        if knot_count >= max_extra {
+            break;
+        }
+        let t = sign * knot;
+        if t.is_finite() && t > lo + merge_eps && t < hi - merge_eps {
+            params.push(t);
+            knot_count += 1;
+        }
+    }
+    params.sort_by(f64::total_cmp);
+    let mut deduped: Vec<f64> = Vec::with_capacity(params.len());
+    for t in params {
+        if deduped.last().is_none_or(|&prev| (t - prev) > merge_eps) {
+            deduped.push(t);
+        }
+    }
+    if let Some(last) = deduped.last_mut() {
+        *last = hi;
+    }
+    deduped
+}
+
 fn fit_from_pcurve(
     ctx: &DecodeContext<'_>,
     surf: &SurfaceGeometry,
@@ -777,13 +828,10 @@ fn fit_from_pcurve(
     let Some(lifted) = LiftedPcurve::over(surf, pcurve, negate_parameter, forward_domain) else {
         return Ok(None);
     };
-    let mut params = Vec::with_capacity(PCURVE_FIT_SAMPLES);
-    let mut points = Vec::with_capacity(PCURVE_FIT_SAMPLES);
-    let mut tangents: Vec<Option<Vector3>> = Vec::with_capacity(PCURVE_FIT_SAMPLES);
-    let denom = f64::from(u32::try_from(PCURVE_FIT_SAMPLES - 1).unwrap_or(1));
-    for i in 0..PCURVE_FIT_SAMPLES {
-        let frac = f64::from(u32::try_from(i).unwrap_or(0)) / denom;
-        let t = forward_domain[0] + (forward_domain[1] - forward_domain[0]) * frac;
+    let params = pcurve_fit_params(pcurve, negate_parameter, forward_domain);
+    let mut points = Vec::with_capacity(params.len());
+    let mut tangents: Vec<Option<Vector3>> = Vec::with_capacity(params.len());
+    for &t in &params {
         let Some(mut pt) = lifted.at(ctx, t)? else {
             return Ok(None);
         };
@@ -794,7 +842,6 @@ fn fit_from_pcurve(
                 tan = Some(along);
             }
         }
-        params.push(t);
         points.push(pt);
         tangents.push(tan);
     }
@@ -1880,5 +1927,42 @@ mod tests {
                 assert!(p.distance(on_cyl(u, v)) < 1.0e-3, "at t={t}: {p:?}");
             }
         });
+    }
+
+    #[test]
+    fn pcurve_fit_includes_clustered_interior_knots() {
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::FinitePoint2;
+
+        // Place a tight cluster of interior knots inside a single 1/32 uniform bin.
+        let pcurve = PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 0.010, 0.012, 0.014, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.0, 1.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.0, 5.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.0, 1.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        let params = super::pcurve_fit_params(&pcurve, false, [0.0, 1.0]);
+        for expected in [0.010, 0.012, 0.014] {
+            assert!(
+                params.iter().any(|&t| (t - expected).abs() < 1.0e-9),
+                "missing clustered knot {expected} in {params:?}"
+            );
+        }
+        let rev_params = super::pcurve_fit_params(&pcurve, true, [-1.0, 0.0]);
+        for expected in [-0.014, -0.012, -0.010] {
+            assert!(
+                rev_params.iter().any(|&t| (t - expected).abs() < 1.0e-9),
+                "missing negated clustered knot {expected} in {rev_params:?}"
+            );
+        }
     }
 }

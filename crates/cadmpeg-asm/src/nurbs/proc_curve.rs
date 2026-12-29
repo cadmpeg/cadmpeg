@@ -1389,6 +1389,30 @@ pub(super) struct StoredLine {
 }
 
 impl StoredLine {
+    pub(super) fn origin_and_direction_mm(&self) -> Option<(Vector3, Vector3)> {
+        let origin = Vector3::new(
+            self.origin[0] * LEN_TO_MM,
+            self.origin[1] * LEN_TO_MM,
+            self.origin[2] * LEN_TO_MM,
+        );
+        let direction = Vector3::new(
+            self.direction[0] * LEN_TO_MM,
+            self.direction[1] * LEN_TO_MM,
+            self.direction[2] * LEN_TO_MM,
+        );
+        [
+            origin.x,
+            origin.y,
+            origin.z,
+            direction.x,
+            direction.y,
+            direction.z,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+        .then_some((origin, direction))
+    }
+
     pub(super) fn over(&self, [low, high]: [f64; 2]) -> Option<NurbsCurve> {
         let [start, unit] = [self.origin, self.direction].map(millimetres);
         let at = |t: f64| {
@@ -1410,6 +1434,44 @@ pub(super) struct StoredConic {
 }
 
 impl StoredConic {
+    pub(super) fn frame_mm(&self) -> Option<(Vector3, Vector3, Vector3)> {
+        let major_len = self.major[0].hypot(self.major[1]).hypot(self.major[2]);
+        if !major_len.is_finite() || major_len <= 0.0 || !self.ratio.is_finite() {
+            return None;
+        }
+        let minor_dir = [
+            self.normal[1] * self.major[2] - self.normal[2] * self.major[1],
+            self.normal[2] * self.major[0] - self.normal[0] * self.major[2],
+            self.normal[0] * self.major[1] - self.normal[1] * self.major[0],
+        ];
+        let minor_len = minor_dir[0].hypot(minor_dir[1]).hypot(minor_dir[2]);
+        if !minor_len.is_finite() || minor_len <= 0.0 {
+            return None;
+        }
+        let scale = self.ratio * major_len / minor_len * LEN_TO_MM;
+        let center = Vector3::new(
+            self.center[0] * LEN_TO_MM,
+            self.center[1] * LEN_TO_MM,
+            self.center[2] * LEN_TO_MM,
+        );
+        let major = Vector3::new(
+            self.major[0] * LEN_TO_MM,
+            self.major[1] * LEN_TO_MM,
+            self.major[2] * LEN_TO_MM,
+        );
+        let minor = Vector3::new(
+            minor_dir[0] * scale,
+            minor_dir[1] * scale,
+            minor_dir[2] * scale,
+        );
+        [
+            center.x, center.y, center.z, major.x, major.y, major.z, minor.x, minor.y, minor.z,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+        .then_some((center, major, minor))
+    }
+
     pub(super) fn geometry(&self, bounds: [Option<f64>; 2]) -> Option<CurveGeometry> {
         analytic::ellipse(self.center, self.normal, self.major, self.ratio)
             .or_else(|| self.nurbs(bounds).map(SolvedCurveGeometry::Nurbs))
