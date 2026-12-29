@@ -4309,6 +4309,195 @@ pub(crate) struct CarrierEmitter<'a> {
 }
 
 impl CarrierEmitter<'_> {
+    fn annotate(
+        &mut self,
+        id: &cadmpeg_ir::annotations::AnnotationKey,
+        pos: usize,
+        (label, site, record_provenance): (Option<&str>, XtProjectionSite, bool),
+    ) -> Result<(), CodecError> {
+        if record_provenance {
+            note_carrier(
+                self.annotations,
+                self.projection,
+                self.source_stream,
+                id.clone(),
+                pos,
+                label,
+                site,
+            )
+        } else {
+            write_fields(self.annotations, self.projection, site, id.clone())
+        }
+    }
+
+    pub(crate) fn point(
+        &mut self,
+        pid: cadmpeg_ir::ids::PointId,
+        key: u32,
+        position: cadmpeg_ir::scalar::FinitePoint3,
+        pos: usize,
+        label: Option<&str>,
+    ) -> Result<cadmpeg_ir::ids::PointId, CodecError> {
+        let vid: cadmpeg_ir::ids::VertexId = self.scope.id_from_display_kind(
+            self.profiles.identity.kind(XtIdentityKind::VertexCarrier),
+            key,
+        )?;
+        self.annotate(
+            &pid.clone().into(),
+            pos,
+            (label, XtProjectionSite::Point, true),
+        )?;
+        self.ir
+            .geometry
+            .points
+            .push(cadmpeg_ir::topology::Point::new(
+                pid.clone(),
+                position,
+                None,
+            ));
+        self.ir
+            .geometry
+            .vertices
+            .push(cadmpeg_ir::topology::Vertex::new(vid, pid.clone()));
+        Ok(pid)
+    }
+
+    pub(crate) fn surface(
+        &mut self,
+        kind: XtIdentityKind,
+        ordinal: usize,
+        xmt: Option<u32>,
+        pos: usize,
+        annotation: (Option<&str>, XtProjectionSite, bool),
+        geometry: SurfaceGeometry,
+    ) -> Result<SurfaceId, CodecError> {
+        let id: SurfaceId = self.scope.id_from_display_kind(
+            self.profiles.identity.kind(kind),
+            self.profiles.identity.carrier_key(ordinal, xmt),
+        )?;
+        self.annotate(&id.clone().into(), pos, annotation)?;
+        self.ir
+            .geometry
+            .surfaces
+            .push(Surface::new(id.clone(), geometry));
+        Ok(id)
+    }
+
+    pub(crate) fn curve(
+        &mut self,
+        kind: XtIdentityKind,
+        ordinal: usize,
+        xmt: Option<u32>,
+        pos: usize,
+        annotation: (Option<&str>, XtProjectionSite, bool),
+        geometry: cadmpeg_ir::geometry::CurveGeometry,
+    ) -> Result<cadmpeg_ir::ids::CurveId, CodecError> {
+        let id: cadmpeg_ir::ids::CurveId = crate::xt::transfer::mint_carrier_id(
+            self.scope,
+            self.profiles.identity,
+            kind,
+            ordinal,
+            xmt,
+        )?;
+        self.annotate(&id.clone().into(), pos, annotation)?;
+        self.ir
+            .geometry
+            .curves
+            .push(cadmpeg_ir::geometry::Curve::new(id.clone(), geometry));
+        Ok(id)
+    }
+
+    pub(crate) fn polyline_curve(
+        &mut self,
+        xmt: u32,
+        pos: usize,
+        record_provenance: bool,
+        geometry: cadmpeg_ir::geometry::sampled::PolylineCurve,
+    ) -> Result<cadmpeg_ir::ids::CurveId, CodecError> {
+        let id: cadmpeg_ir::ids::CurveId = self.scope.id_from_display_kind(
+            self.profiles.identity.kind(XtIdentityKind::PolylineCurve),
+            xmt,
+        )?;
+        self.annotate(
+            &id.clone().into(),
+            pos,
+            (
+                Some(self.profiles.annotation.label(XtAnnotationSite::Polyline)),
+                XtProjectionSite::PolylineCurve,
+                record_provenance,
+            ),
+        )?;
+        let last = geometry
+            .point_count()
+            .checked_sub(1)
+            .and_then(|index| geometry.parameter_at(index));
+        let domain = geometry
+            .parameter_at(0)
+            .zip(last)
+            .and_then(|(first, last)| {
+                cadmpeg_ir::scalar::IncreasingParameterInterval::new([first.get(), last.get()])
+            });
+        self.ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
+            parameter_range: domain,
+            ..cadmpeg_ir::geometry::Curve::new(
+                id.clone(),
+                cadmpeg_ir::geometry::CurveGeometry::Solved(
+                    cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(geometry),
+                ),
+            )
+        });
+        Ok(id)
+    }
+
+    pub(crate) fn pcurve(
+        &mut self,
+        ordinal: usize,
+        xmt: Option<u32>,
+        pos: usize,
+        record_provenance: bool,
+        geometry: cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+    ) -> Result<cadmpeg_ir::ids::PcurveId, CodecError> {
+        let id: cadmpeg_ir::ids::PcurveId = self.scope.id_from_display_kind(
+            self.profiles.identity.kind(XtIdentityKind::NurbsPcurve),
+            self.profiles.identity.carrier_key(ordinal, xmt),
+        )?;
+        self.annotate(
+            &id.clone().into(),
+            pos,
+            (
+                Some(self.profiles.annotation.label(XtAnnotationSite::BCurve2d)),
+                XtProjectionSite::Pcurve,
+                record_provenance,
+            ),
+        )?;
+        self.ir
+            .geometry
+            .pcurves
+            .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+                id: id.clone(),
+                geometry,
+                metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+            });
+        Ok(id)
+    }
+
+    pub(crate) fn note_procedural(
+        &mut self,
+        site: &ProceduralSurfaceSite,
+        procedural_id: &ProceduralSurfaceId,
+        pos: usize,
+    ) -> Result<(), CodecError> {
+        note_carrier(
+            self.annotations,
+            self.projection,
+            self.source_stream,
+            procedural_id,
+            pos,
+            Some(self.profiles.annotation.label(site.annotation)),
+            site.construction_projection,
+        )
+    }
+
     pub(crate) fn procedural_surface_record(
         &mut self,
         site: &ProceduralSurfaceSite,
@@ -4412,41 +4601,28 @@ impl OffsetEmitter<'_> {
             return Ok(false);
         };
         let support = support_ref.clone();
-        let procedural_id: ProceduralSurfaceId = self.scope.id_from_display_kind(
-            profiles.identity.kind(XtIdentityKind::OffsetConstruction),
-            profiles.identity.carrier_key(oi, Some(offset.xmt)),
-        )?;
-        let (surface_id, cache_fit_tolerance) =
+        let mut emitter = CarrierEmitter {
+            ir: self.ir,
+            annotations: self.annotations,
+            scope: self.scope,
+            source_stream: self.source_stream,
+            codec_format: self.codec_format.clone(),
+            profiles,
+            projection: self.projection,
+        };
+        let (surface_id, procedural_id, cache_fit_tolerance) =
             if let Some((surface, fit_tolerance)) = self.saved.get(&offset.xmt) {
-                (surface.clone(), Some(*fit_tolerance))
-            } else {
-                let mut emitter = CarrierEmitter {
-                    ir: self.ir,
-                    annotations: self.annotations,
-                    scope: self.scope,
-                    source_stream: self.source_stream,
-                    codec_format: self.codec_format.clone(),
-                    profiles,
-                    projection: self.projection,
-                };
-                let surface_id = emitter.procedural_surface_record(
-                    &OFFSET_SURFACE_SITE,
-                    oi,
-                    offset.xmt,
-                    offset.pos,
-                    &procedural_id,
+                let procedural_id: ProceduralSurfaceId = self.scope.id_from_display_kind(
+                    profiles.identity.kind(XtIdentityKind::OffsetConstruction),
+                    profiles.identity.carrier_key(oi, Some(offset.xmt)),
                 )?;
-                (surface_id, None)
+                emitter.note_procedural(&OFFSET_SURFACE_SITE, &procedural_id, offset.pos)?;
+                (surface.clone(), procedural_id, Some(*fit_tolerance))
+            } else {
+                let (surface_id, procedural_id) =
+                    emitter.procedural_surface(&OFFSET_SURFACE_SITE, oi, offset.xmt, offset.pos)?;
+                (surface_id, procedural_id, None)
             };
-        note_carrier(
-            self.annotations,
-            self.projection,
-            self.source_stream,
-            &procedural_id,
-            offset.pos,
-            Some(profiles.annotation.label(XtAnnotationSite::OffsetSurface)),
-            XtProjectionSite::OffsetConstruction,
-        )?;
         let distance = cadmpeg_ir::scalar::FiniteReal::new(
             offset.state.distance().get()
                 * crate::xt::carrier::offset::offset_distance_factor(

@@ -269,6 +269,29 @@ impl<'a> GeometryWorkBudget<'a> {
         .map(|fork| fork.value)
     }
 
+    pub(super) fn take_side_fork<T>(
+        &self,
+        fork: Option<
+            cadmpeg_core::decode::Forked<(T, usize, super::blend::BlendSurfaceFrameCache)>,
+        >,
+        min_remaining: usize,
+        side_budget: &WorkBudget,
+        check: impl FnOnce(&T) -> bool,
+    ) -> Option<T> {
+        let (value, side_work, frames) = self.admit_fork(
+            fork,
+            min_remaining,
+            |(_, _, frames)| frames,
+            |(value, side_work, _)| side_budget.remaining() >= *side_work && check(value),
+        )?;
+        if side_work > 0 {
+            let charged = side_budget.charge_by(side_work);
+            debug_assert!(charged);
+        }
+        self.absorb_blend_frame_fork(frames);
+        Some(value)
+    }
+
     pub(super) fn accept_fork<T>(
         &self,
         fork: Option<

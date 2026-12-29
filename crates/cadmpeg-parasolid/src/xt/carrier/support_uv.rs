@@ -1523,9 +1523,7 @@ pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
             geometry_work: usize,
             geometry_exhausted: bool,
             geometry_allowance: usize,
-            support_work: usize,
             support_exhausted: bool,
-            blend_frames: super::blend::BlendSurfaceFrameCache,
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         if workers > 1 && pending.len() >= 4 {
@@ -1737,28 +1735,29 @@ pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
                     let fork_support = WorkBudget::new(*support_allowance);
                     let outcome =
                         validate_samples(fork_ctx, task, &fork_support, &fork_geom).ok()?;
-                    Some(SpeculativeInvalidation {
-                        outcome,
-                        geometry_work: fork_geom.consumed(),
-                        geometry_exhausted: fork_geom.exhausted(),
-                        geometry_allowance: *geom_allowance,
-                        support_work: fork_support.consumed(),
-                        support_exhausted: fork_support.exhausted(),
-                        blend_frames: fork_geom.into_blend_frame_fork()?,
-                    })
+                    Some((
+                        SpeculativeInvalidation {
+                            outcome,
+                            geometry_work: fork_geom.consumed(),
+                            geometry_exhausted: fork_geom.exhausted(),
+                            geometry_allowance: *geom_allowance,
+                            support_exhausted: fork_support.exhausted(),
+                        },
+                        fork_support.consumed(),
+                        fork_geom.into_blend_frame_fork()?,
+                    ))
                 },
                 |_, task, fork| {
                     if geometry_budget.exhausted() || support_uv_budget_exhausted(support_budget) {
                         return Ok(TakeOutcome::Committed);
                     }
                     let slice_limit = lane_work.map(|lw| geometry_budget.slice_limit(lw.slice));
-                    let admitted = geometry_budget.admit_fork(
+                    let admitted = geometry_budget.take_side_fork(
                         fork,
                         slice_limit.unwrap_or(0),
-                        |spec| &spec.blend_frames,
+                        support_budget,
                         |spec| {
                             !spec.support_exhausted
-                                && support_budget.remaining() >= spec.support_work
                                 && match slice_limit {
                                     Some(slice) => {
                                         spec.geometry_allowance == slice
@@ -1773,11 +1772,6 @@ pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
                     );
                     match admitted {
                         Some(spec) => {
-                            if spec.support_work > 0 {
-                                let charged = support_budget.charge_by(spec.support_work);
-                                debug_assert!(charged);
-                            }
-                            geometry_budget.absorb_blend_frame_fork(spec.blend_frames);
                             let parent_exhausted =
                                 geometry_budget.consume_work(spec.geometry_work).is_err();
                             if slice_limit.is_some() {
@@ -2364,8 +2358,6 @@ struct WaveSinks<'s> {
 struct SpeculativeLane {
     solution: LaneSolution,
     work: LaneWork,
-    support_work: usize,
-    blend_frames: super::blend::BlendSurfaceFrameCache,
     grid_reads: Vec<(SurfaceId, bool)>,
     built_grids: BlendGrids,
 }
@@ -2445,18 +2437,11 @@ fn complete_lane_tasks(
             if task.failed_before(sinks.failed_attempts) {
                 return Ok(TakeOutcome::Committed);
             }
-            let admitted = parent.admit_fork(
-                fork,
-                slice,
-                |lane| &lane.blend_frames,
-                |lane| {
-                    support_budget.remaining() >= lane.support_work
-                        && lane
-                            .grid_reads
-                            .iter()
-                            .all(|(surface, present)| grids.contains_key(surface) == *present)
-                },
-            );
+            let admitted = parent.take_side_fork(fork, slice, support_budget, |lane| {
+                lane.grid_reads
+                    .iter()
+                    .all(|(surface, present)| grids.contains_key(surface) == *present)
+            });
             let Some(lane) = admitted else {
                 complete_lane_task(
                     wave,
@@ -2467,11 +2452,6 @@ fn complete_lane_tasks(
                 )?;
                 return Ok(TakeOutcome::ReplayedSerial);
             };
-            if lane.support_work > 0 {
-                let charged = support_budget.charge_by(lane.support_work);
-                debug_assert!(charged);
-            }
-            parent.absorb_blend_frame_fork(lane.blend_frames);
             grids.extend(lane.built_grids);
             commit_lane(task, lane.solution, &lane.work, parent, sinks);
             Ok(TakeOutcome::Committed)
@@ -2887,7 +2867,7 @@ fn speculate_lane(
     (support_allowance, slice): (usize, usize),
     frozen: &std::sync::Arc<super::blend::BlendSurfaceFrameCache>,
     grids: &BlendGrids,
-) -> Option<SpeculativeLane> {
+) -> Option<(SpeculativeLane, usize, super::blend::BlendSurfaceFrameCache)> {
     let opposite_contact = lane_opposite_contact(wave.index, task, ctx).ok()?;
     let support = WorkBudget::new(support_allowance);
     let lane = GeometryWorkBudget::forked(ctx, slice, frozen);
@@ -2911,14 +2891,16 @@ fn speculate_lane(
     };
     drop(serialized);
     let (built, reads) = lane_grids.into_parts();
-    Some(SpeculativeLane {
-        solution,
-        work,
-        support_work: support.consumed(),
-        blend_frames: lane.into_blend_frame_fork()?,
-        grid_reads: reads,
-        built_grids: built,
-    })
+    Some((
+        SpeculativeLane {
+            solution,
+            work,
+            grid_reads: reads,
+            built_grids: built,
+        },
+        support.consumed(),
+        lane.into_blend_frame_fork()?,
+    ))
 }
 
 fn complete_lane_task(

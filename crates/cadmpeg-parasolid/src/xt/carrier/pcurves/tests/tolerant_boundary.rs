@@ -233,6 +233,38 @@ fn tolerant_intersection_rejects_periodic_seam_with_two_matching_boundaries() {
             result.is_none(),
             "seam matching both u=0 and u=1 must be rejected as non-unique"
         );
+        // Exhausting the budget before checking the second boundary must also return None.
+        let full = GeometryWorkBudget::from_context(ctx, 1 << 20);
+        let _ = exact_boundary_pcurve_with_index(
+            &index,
+            &curve_id,
+            &seam_id,
+            [p0, p1],
+            [0.0, 1.0],
+            NonNegativeReal::new(1.0e-5).unwrap(),
+            true,
+            &full,
+        )
+        .unwrap();
+        let spent = full.consumed();
+        for cap in 0..spent {
+            let short = GeometryWorkBudget::from_context(ctx, cap);
+            let partial = exact_boundary_pcurve_with_index(
+                &index,
+                &curve_id,
+                &seam_id,
+                [p0, p1],
+                [0.0, 1.0],
+                NonNegativeReal::new(1.0e-5).unwrap(),
+                true,
+                &short,
+            )
+            .unwrap();
+            assert!(
+                partial.is_none(),
+                "cap {cap}/{spent} must not accept an unchecked seam boundary"
+            );
+        }
     });
 }
 

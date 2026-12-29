@@ -1437,31 +1437,27 @@ fn emit_points_and_surfaces(
         surfaces_by_xmt,
         ..
     } = carriers;
+    let mut emitter = crate::xt::project::CarrierEmitter {
+        ir,
+        annotations,
+        scope,
+        source_stream,
+        codec_format: host.codec_format.clone(),
+        profiles: host.profiles,
+        projection,
+    };
     points_by_xmt.extend(crate::xt::transfer::insert_point_carriers(
         graph,
         scope,
         host.profiles.identity,
         |pid, key, position, node| {
-            let vid: VertexId = scope.id_from_display_kind(
-                host.profiles.identity.kind(XtIdentityKind::VertexCarrier),
+            let pid = emitter.point(
+                pid,
                 key,
-            )?;
-            annotate_node(
-                annotations,
-                &pid,
-                source_stream,
-                node,
+                position,
+                node.pos(),
                 label_for(projection, XtProjectionSite::Point, "POINT"),
-            );
-            write_fields(annotations, projection, XtProjectionSite::Point, &pid)?;
-
-            ir.geometry
-                .points
-                .push(Point::new(pid.clone(), position, None));
-
-            ir.geometry
-                .vertices
-                .push(Vertex::new(vid.clone(), pid.clone()));
+            )?;
             counts.points += 1;
             Ok(pid)
         },
@@ -1483,58 +1479,43 @@ fn emit_points_and_surfaces(
             )
             | SurfaceGeometry::Procedural { .. } => {}
         }
-        let id: SurfaceId = scope.id_from_display_kind(
-            host.profiles.identity.kind(XtIdentityKind::Surface),
-            host.profiles.identity.carrier_key(fi, Some(node.xmt())),
-        )?;
-        annotate_node(
-            annotations,
-            &id,
-            source_stream,
-            node,
-            surface_tag(
-                host.profiles.annotation,
-                geometry.solved().ok_or_else(|| {
-                    cadmpeg_core::CodecError::NotImplemented(
-                        "carrier has no solved geometry".into(),
-                    )
-                })?,
-            ),
+        let tag = surface_tag(
+            host.profiles.annotation,
+            geometry.solved().ok_or_else(|| {
+                cadmpeg_core::CodecError::NotImplemented("carrier has no solved geometry".into())
+            })?,
         );
-        write_fields(annotations, projection, XtProjectionSite::Surface, &id)?;
-
-        ir.geometry
-            .surfaces
-            .push(Surface::new(id.clone(), geometry));
+        let id = emitter.surface(
+            XtIdentityKind::Surface,
+            fi,
+            Some(node.xmt()),
+            node.pos(),
+            (tag, XtProjectionSite::Surface, true),
+            geometry,
+        )?;
         surfaces_by_xmt.insert(node.xmt(), id);
     }
     for (fi, surf) in nurbs_surfaces.iter().enumerate() {
         counts.nurbs_surfaces += 1;
-        let id: SurfaceId = scope.id_from_display_kind(
-            host.profiles.identity.kind(XtIdentityKind::NurbsSurface),
-            host.profiles
-                .identity
-                .carrier_key(fi, graph.at_pos(surf.pos).map(Node::xmt)),
-        )?;
-        if *record_provenance {
-            annotations.note(
-                &id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(surf.pos),
+        let xmt = graph.at_pos(surf.pos).map(Node::xmt);
+        let id = emitter.surface(
+            XtIdentityKind::NurbsSurface,
+            fi,
+            xmt,
+            surf.pos,
+            (
                 Some(
                     host.profiles
                         .annotation
                         .label(XtAnnotationSite::NurbsSurface),
                 ),
-            );
-        }
-        write_fields(annotations, projection, XtProjectionSite::NurbsSurface, &id)?;
-
-        ir.geometry
-            .surfaces
-            .push(Surface::new(id.clone(), surf.geometry.clone()));
-        if let Some(node) = graph.at_pos(surf.pos) {
-            surfaces_by_xmt.insert(node.xmt(), id);
+                XtProjectionSite::NurbsSurface,
+                *record_provenance,
+            ),
+            surf.geometry.clone(),
+        )?;
+        if let Some(xmt) = xmt {
+            surfaces_by_xmt.insert(xmt, id);
         }
     }
     Ok(())
@@ -1731,6 +1712,15 @@ fn emit_curves(
         pcurves_by_xmt,
         ..
     } = carriers;
+    let mut emitter = crate::xt::project::CarrierEmitter {
+        ir,
+        annotations,
+        scope,
+        source_stream,
+        codec_format: host.codec_format.clone(),
+        profiles: host.profiles,
+        projection,
+    };
     for (ci, (geometry, node)) in ordered_curve_candidates(graph).into_iter().enumerate() {
         match &geometry {
             CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => counts.lines += 1,
@@ -1746,59 +1736,41 @@ fn emit_curves(
             CurveGeometry::Solved(SolvedCurveGeometry::Transformed(_)) => {}
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => {}
         }
-        let id: CurveId = crate::xt::transfer::mint_carrier_id(
-            scope,
-            host.profiles.identity,
+        let tag = curve_tag(
+            host.profiles.annotation,
+            geometry.solved().ok_or_else(|| {
+                cadmpeg_core::CodecError::NotImplemented("carrier has no solved geometry".into())
+            })?,
+        );
+        let id = emitter.curve(
             XtIdentityKind::Curve,
             ci,
             Some(node.xmt()),
+            node.pos(),
+            (tag, XtProjectionSite::Curve, true),
+            geometry,
         )?;
-        annotate_node(
-            annotations,
-            &id,
-            source_stream,
-            node,
-            curve_tag(
-                host.profiles.annotation,
-                geometry.solved().ok_or_else(|| {
-                    cadmpeg_core::CodecError::NotImplemented(
-                        "carrier has no solved geometry".into(),
-                    )
-                })?,
-            ),
-        );
-        write_fields(annotations, projection, XtProjectionSite::Curve, &id)?;
-
-        ir.geometry.curves.push(Curve::new(id.clone(), geometry));
         curves_by_xmt.insert(node.xmt(), id);
     }
     for (ci, crv) in nurbs_curves.iter().enumerate() {
         counts.nurbs_curves += 1;
-        let id: CurveId = crate::xt::transfer::mint_carrier_id(
-            scope,
-            host.profiles.identity,
+        let xmt = graph.at_pos(crv.pos).map(Node::xmt);
+        let id = emitter.curve(
             XtIdentityKind::NurbsCurve,
             ci,
-            graph.at_pos(crv.pos).map(Node::xmt),
-        )?;
-        if *record_provenance {
-            annotations.note(
-                &id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(crv.pos),
+            xmt,
+            crv.pos,
+            (
                 Some(host.profiles.annotation.label(XtAnnotationSite::NurbsCurve)),
-            );
-        }
-        write_fields(annotations, projection, XtProjectionSite::NurbsCurve, &id)?;
-
-        ir.geometry
-            .curves
-            .push(Curve::new(id.clone(), crv.geometry.clone()));
-        if let Some(node) = graph.at_pos(crv.pos) {
-            curves_by_xmt.insert(node.xmt(), id);
+                XtProjectionSite::NurbsCurve,
+                *record_provenance,
+            ),
+            crv.geometry.clone(),
+        )?;
+        if let Some(xmt) = xmt {
+            curves_by_xmt.insert(xmt, id);
         }
     }
-
     let polylines = view
         .primary
         .as_ref()
@@ -1818,43 +1790,8 @@ fn emit_curves(
         });
     }
     for curve in polylines.curves {
-        let id: CurveId = scope.id_from_display_kind(
-            host.profiles.identity.kind(XtIdentityKind::PolylineCurve),
-            curve.xmt,
-        )?;
-        if *record_provenance {
-            annotations.note(
-                &id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(curve.pos),
-                Some(host.profiles.annotation.label(XtAnnotationSite::Polyline)),
-            );
-        }
-        write_fields(
-            annotations,
-            projection,
-            XtProjectionSite::PolylineCurve,
-            &id,
-        )?;
-        let last = curve
-            .geometry
-            .point_count()
-            .checked_sub(1)
-            .and_then(|index| curve.geometry.parameter_at(index));
-        let domain = curve
-            .geometry
-            .parameter_at(0)
-            .zip(last)
-            .and_then(|(first, last)| {
-                cadmpeg_ir::scalar::IncreasingParameterInterval::new([first.get(), last.get()])
-            });
-        ir.geometry.curves.push(Curve {
-            parameter_range: domain,
-            ..Curve::new(
-                id.clone(),
-                CurveGeometry::Solved(SolvedCurveGeometry::Polyline(curve.geometry)),
-            )
-        });
+        let id =
+            emitter.polyline_curve(curve.xmt, curve.pos, *record_provenance, curve.geometry)?;
         if curve.reversed {
             reversed_curves.insert(curve.xmt);
         }
@@ -1863,29 +1800,16 @@ fn emit_curves(
     }
 
     for (pi, pcurve) in nurbs_pcurves.iter().enumerate() {
-        let id: PcurveId = scope.id_from_display_kind(
-            host.profiles.identity.kind(XtIdentityKind::NurbsPcurve),
-            host.profiles
-                .identity
-                .carrier_key(pi, graph.at_pos(pcurve.pos).map(Node::xmt)),
+        let xmt = graph.at_pos(pcurve.pos).map(Node::xmt);
+        let id = emitter.pcurve(
+            pi,
+            xmt,
+            pcurve.pos,
+            *record_provenance,
+            pcurve.geometry.clone(),
         )?;
-        if *record_provenance {
-            annotations.note(
-                &id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(pcurve.pos),
-                Some(host.profiles.annotation.label(XtAnnotationSite::BCurve2d)),
-            );
-        }
-        write_fields(annotations, projection, XtProjectionSite::Pcurve, &id)?;
-
-        ir.geometry.pcurves.push(Pcurve {
-            id: id.clone(),
-            geometry: pcurve.geometry.clone(),
-            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-        });
-        if let Some(node) = graph.at_pos(pcurve.pos) {
-            pcurves_by_xmt.insert(node.xmt(), id);
+        if let Some(xmt) = xmt {
+            pcurves_by_xmt.insert(xmt, id);
         }
     }
     Ok(())

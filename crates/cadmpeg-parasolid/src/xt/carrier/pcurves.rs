@@ -1310,9 +1310,7 @@ struct SpeculativeTransfer {
     replacement: Option<OppositeChartReplacement>,
     geometry_work: usize,
     geometry_exhausted: bool,
-    transfer_work: usize,
     transfer_exhausted: bool,
-    blend_frames: super::blend::BlendSurfaceFrameCache,
     grid_reads: Vec<(SurfaceId, bool)>,
     built_grids: BlendGrids,
 }
@@ -1384,32 +1382,29 @@ fn complete_transfer_tasks<'a>(
             })
             .ok()?;
             let (built, reads) = lane_grids.into_parts();
-            Some(SpeculativeTransfer {
-                replacement,
-                geometry_work: lane.consumed(),
-                geometry_exhausted: lane.exhausted(),
-                transfer_work: transfer.consumed(),
-                transfer_exhausted: transfer.exhausted(),
-                blend_frames: lane.into_blend_frame_fork()?,
-                grid_reads: reads,
-                built_grids: built,
-            })
+            Some((
+                SpeculativeTransfer {
+                    replacement,
+                    geometry_work: lane.consumed(),
+                    geometry_exhausted: lane.exhausted(),
+                    transfer_exhausted: transfer.exhausted(),
+                    grid_reads: reads,
+                    built_grids: built,
+                },
+                transfer.consumed(),
+                lane.into_blend_frame_fork()?,
+            ))
         },
         |grids, task, fork| {
-            let admitted = geometry_budget.admit_fork(
-                fork,
-                slice,
-                |transfer| &transfer.blend_frames,
-                |transfer| {
+            let admitted =
+                geometry_budget.take_side_fork(fork, slice, transfer_budget, |transfer| {
                     !transfer.transfer_exhausted
                         && !transfer_budget_exhausted(transfer_budget)
-                        && transfer_budget.remaining() >= transfer.transfer_work
                         && transfer
                             .grid_reads
                             .iter()
                             .all(|(surface, present)| grids.contains_key(surface) == *present)
-                },
-            );
+                });
             let Some(transfer) = admitted else {
                 complete_transfer_task(
                     phase,
@@ -1420,11 +1415,6 @@ fn complete_transfer_tasks<'a>(
                 )?;
                 return Ok(TakeOutcome::ReplayedSerial);
             };
-            if transfer.transfer_work > 0 {
-                let charged = transfer_budget.charge_by(transfer.transfer_work);
-                debug_assert!(charged);
-            }
-            geometry_budget.absorb_blend_frame_fork(transfer.blend_frames);
             grids.extend(transfer.built_grids);
             let consumed = geometry_budget.consume_work(transfer.geometry_work).is_ok();
             commit_transfer(
@@ -3019,8 +3009,7 @@ fn exact_boundary_pcurve_with_index(
                     let mut ok = true;
                     for (endpoint, parameter) in endpoints.into_iter().zip(range) {
                         if !geometry_budget.charge() {
-                            ok = false;
-                            break;
+                            return Ok(None);
                         }
                         let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
                             geometry_budget.ctx,
