@@ -5,7 +5,6 @@ use super::curve_conversion::TURN_ARCS;
 use super::curve_uses::agreed_range;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{entry_transform, points_coincide, WireProjectionOutcome};
-use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use crate::directory::{DirectoryEntry, Hierarchy, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
@@ -13,6 +12,7 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::bezier::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{
     HomogeneousSpline, RestrictionError, RANGE_ROUNDING,
 };

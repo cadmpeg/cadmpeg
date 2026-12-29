@@ -335,7 +335,7 @@ fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Findin
                 Check::Design,
                 &RULE,
                 binding.id.as_str(),
-                target,
+                target.as_str(),
                 findings,
             );
         }

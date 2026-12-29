@@ -131,6 +131,7 @@ pub(super) fn add_native(ir: &mut CadIr, name: &str, marker: impl Into<Option<Ti
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("test:opaque"),
             marker: marker.into(),
+            geometry: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },

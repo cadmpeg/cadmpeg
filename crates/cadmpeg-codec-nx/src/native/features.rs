@@ -4686,12 +4686,11 @@ pub(super) fn feature_operation_terminal_frames(
                 .and_then(|offset| u64::try_from(offset).ok())
                 .and_then(|offset| entry_offset.checked_add(offset))
                 .and_then(|offset| {
-                    let mut matches = common_frames.iter().filter(|common| {
+                    crate::om::unique_candidate(common_frames.iter().filter(|common| {
                         common.operation_record == operation_record
                             && common.frame.offset() == offset
-                    });
-                    let common = matches.next()?;
-                    matches.next().is_none().then_some(common.id.as_str())
+                    }))
+                    .map(|common| common.id.as_str())
                 });
             let Some(offset) = u64::try_from(decoded.frame.offset())
                 .ok()
@@ -4749,33 +4748,22 @@ pub(super) fn feature_operation_state_journal_uses(
         else {
             continue;
         };
-        let mut matching_row = None;
-        let mut ambiguous = false;
-        for group in journal_groups
-            .iter()
-            .filter(|group| group.section_link == label.section_link)
-        {
-            for (row_ordinal, row) in group.frame.rows().iter().enumerate() {
-                let Some(row_ordinal) = u32::try_from(row_ordinal).ok() else {
-                    continue;
-                };
-                if row.ordinal().value() != frame.frame.suffix().local_ordinal() {
-                    continue;
-                }
-                if matching_row.is_some() {
-                    ambiguous = true;
-                    break;
-                }
-                matching_row = Some((group, row_ordinal, row));
-            }
-            if ambiguous {
-                break;
-            }
-        }
-        if ambiguous {
-            continue;
-        }
-        let Some((group, journal_row_ordinal, row)) = matching_row else {
+        let Some((group, journal_row_ordinal, row)) =
+            crate::om::unique_candidate(
+                journal_groups
+                    .iter()
+                    .filter(|group| group.section_link == label.section_link)
+                    .flat_map(|group| {
+                        group.frame.rows().iter().enumerate().filter_map(
+                            move |(row_ordinal, row)| {
+                                let row_ordinal = u32::try_from(row_ordinal).ok()?;
+                                (row.ordinal().value() == frame.frame.suffix().local_ordinal())
+                                    .then_some((group, row_ordinal, row))
+                            },
+                        )
+                    }),
+            )
+        else {
             continue;
         };
         let operation_key = frame
@@ -4983,12 +4971,10 @@ fn unique_offset_store_body_frame<'a>(
     data_block_use: &FeatureBodyDataBlockUse,
     object_frames: &'a [DataBlockObjectFrame],
 ) -> Option<&'a DataBlockObjectFrame> {
-    let mut matches = object_frames.iter().filter(|frame| {
+    crate::om::unique_candidate(object_frames.iter().filter(|frame| {
         frame.data_block == data_block_use.data_block
             && frame.object.atom.value() == reference.body.value()
-    });
-    let frame = matches.next()?;
-    matches.next().is_none().then_some(frame)
+    }))
 }
 
 pub(super) fn feature_body_segment_uses(
@@ -6100,15 +6086,13 @@ pub(super) fn feature_sketch_records(
 ) -> Vec<FeatureSketchRecord> {
     let mut sketches = Vec::new();
     for label in labels.iter().filter(|label| label.value == "SKETCH") {
-        let mut operation_records = records
-            .iter()
-            .filter(|record| record.operation_label == label.id);
-        let Some(record) = operation_records.next() else {
+        let Some(record) = crate::om::unique_candidate(
+            records
+                .iter()
+                .filter(|record| record.operation_label == label.id),
+        ) else {
             continue;
         };
-        if operation_records.next().is_some() {
-            continue;
-        }
 
         let mut input_blocks = inputs
             .iter()
@@ -6615,27 +6599,19 @@ pub(super) fn feature_sketch_fixed_points(
         if !record.scalar_fields.is_empty() || !record.mixed_pairs.is_empty() {
             continue;
         }
-        let mut point_pair = None;
-        for fixed_pair_id in &record.fixed_pairs {
-            let Some(pair) = fixed_pairs
-                .iter()
-                .rev()
-                .find(|pair| pair.id == *fixed_pair_id)
-            else {
-                continue;
-            };
-            if !matches!(
-                pair.position.form(),
-                SketchPairForm::Legacy | SketchPairForm::Short | SketchPairForm::Extended
-            ) {
-                continue;
-            }
-            if point_pair.replace(pair).is_some() {
-                point_pair = None;
-                break;
-            }
-        }
-        let Some(pair) = point_pair else {
+        let Some(pair) =
+            crate::om::unique_candidate(record.fixed_pairs.iter().filter_map(|fixed_pair_id| {
+                let pair = fixed_pairs
+                    .iter()
+                    .rev()
+                    .find(|pair| pair.id == *fixed_pair_id)?;
+                matches!(
+                    pair.position.form(),
+                    SketchPairForm::Legacy | SketchPairForm::Short | SketchPairForm::Extended
+                )
+                .then_some(pair)
+            }))
+        else {
             continue;
         };
 
@@ -6870,24 +6846,15 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
         let Some((first_store, first_ordinal)) = block_key(first_block) else {
             continue;
         };
-        let mut candidate = None;
-
-        for point in points {
+        let Some(point) = crate::om::unique_candidate(points.iter().filter(|point| {
             let Some(last_block) = point.data_blocks.last() else {
-                continue;
+                return false;
             };
             let Some((point_store, point_ordinal)) = block_key(last_block) else {
-                continue;
+                return false;
             };
-            if point_store == first_store
-                && point_ordinal.checked_add(1) == Some(first_ordinal)
-                && candidate.replace(point).is_some()
-            {
-                candidate = None;
-                break;
-            }
-        }
-        let Some(point) = candidate else {
+            point_store == first_store && point_ordinal.checked_add(1) == Some(first_ordinal)
+        })) else {
             continue;
         };
         let operation_key = (*operation_label)
@@ -6954,17 +6921,9 @@ pub(super) fn feature_sketch_point_uses(
                 right.id.as_str(),
             ))
         });
-        let mut point_group = None;
-
-        for group in point_groups.iter().filter(|group| {
+        let Some(point_group) = crate::om::unique_candidate(point_groups.iter().filter(|group| {
             group.operation_label == block_use.operation_label && group.name == named_point.name
-        }) {
-            if point_group.replace(group).is_some() {
-                point_group = None;
-                break;
-            }
-        }
-        let Some(point_group) = point_group else {
+        })) else {
             continue;
         };
         if point_group
@@ -7239,13 +7198,10 @@ pub(super) fn feature_parameter_bindings(
             let input_block = input.data_block.clone();
             let declaration = expression_declaration.to_owned();
 
-            let mut matches = expressions.iter().filter(|expression| {
+            let expression = crate::om::unique_candidate(expressions.iter().filter(|expression| {
                 expression.declaration.as_deref() == Some(expression_declaration.as_str())
-            });
-            let expression = match (matches.next(), matches.next()) {
-                (Some(expression), None) => Some(expression.id.clone()),
-                _ => None,
-            };
+            }))
+            .map(|expression| expression.id.clone());
 
             bindings.push(FeatureParameterBinding {
                 id,

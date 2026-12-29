@@ -112,13 +112,9 @@ pub(super) fn state(
             let named = tables.get(table.as_str())?.get(name)?;
             let index = match named.as_slice() {
                 [index] => *index,
-                several => {
-                    let mut of_unit = several.iter().filter(|index| rows[**index].unit == unit);
-                    let (Some(index), None) = (of_unit.next(), of_unit.next()) else {
-                        return None;
-                    };
-                    *index
-                }
+                several => *crate::om::unique_candidate(
+                    several.iter().filter(|index| rows[**index].unit == unit),
+                )?,
             };
             let row = &rows[index];
             Some((row.id.clone(), row.unit.clone()))
