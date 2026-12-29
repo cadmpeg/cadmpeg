@@ -1,0 +1,38 @@
+name: Slice check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CADMPEG_THREADS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/pinned-rust
+        with:
+          components: rustfmt, clippy
+      - id: profiles
+        uses: ./.github/actions/cargo-profile-key
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stable
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
+      - uses: ./.github/actions/cargo-job-count
+      - name: commands
+        shell: bash
+        run: |
+          set +e
+          rc=0
+          echo '@@ 0 cargo test --config term.quiet=false --no-fail-fast -p cadmpeg-brep --lib -- polygon_pair_edge_emits_no_orphan_curve reflected_triangulation_face_polygonal_surface_matches_placed_winding'; cargo test --config term.quiet=false --no-fail-fast -p cadmpeg-brep --lib -- polygon_pair_edge_emits_no_orphan_curve reflected_triangulation_face_polygonal_surface_matches_placed_winding || rc=1
+          echo '@@ 1 cargo test --config term.quiet=false --no-fail-fast -p cadmpeg-codec-freecad --lib -- missing_mesh_kernel_costs_only_that_mesh_and_keeps_present_shape a_cyclic_group_in_a_job_reports_a_loss mirror_rejects_non_vector_runtime_type_for_base closed_loop_within_linear_tolerance_is_accepted only_a_payload_entry_drops_or_requires_its_geometry_property'; cargo test --config term.quiet=false --no-fail-fast -p cadmpeg-codec-freecad --lib -- missing_mesh_kernel_costs_only_that_mesh_and_keeps_present_shape a_cyclic_group_in_a_job_reports_a_loss mirror_rejects_non_vector_runtime_type_for_base closed_loop_within_linear_tolerance_is_accepted only_a_payload_entry_drops_or_requires_its_geometry_property || rc=1
+          exit $rc
