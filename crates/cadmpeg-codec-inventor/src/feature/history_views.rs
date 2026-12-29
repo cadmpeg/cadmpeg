@@ -298,7 +298,9 @@ impl StateViews<'_, '_> {
             let mut cache = self.decoded.borrow_mut();
             if let Some(pos) = cache.iter().position(|(key, _)| *key == ordinal) {
                 cache[pos..].rotate_left(1);
-                return Ok(Rc::clone(&cache.last().expect("non-empty cache").1));
+                if let Some((_, model)) = cache.last() {
+                    return Ok(Rc::clone(model));
+                }
             }
         }
         let model = Rc::new(self.decode(ctx, header, ordinal)?);

@@ -1398,10 +1398,10 @@ struct LegacyFace<'a> {
     tail: Vec<i64>,
 }
 
-fn legacy_owned_faces_with_body<'a>(
-    ir: ResultGeometry<'a>,
+fn legacy_owned_faces_with_body(
+    ir: ResultGeometry<'_>,
     generator: u32,
-) -> Option<(Vec<LegacyFace<'a>>, &'a BodyId)> {
+) -> Option<(Vec<LegacyFace<'_>>, &BodyId)> {
     let mut names = HashMap::new();
     for attribute in ir.attributes {
         let AttributeTarget::Face(face) = &attribute.target.entity else {
