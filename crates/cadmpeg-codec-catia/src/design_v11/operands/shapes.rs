@@ -530,7 +530,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     self.circle_section(variant)?
                 };
                 let Some(section) = section else {
-                    return Ok(Read::new(None, &[]));
+                    return Ok(Read::new(None, &["Mode"]));
                 };
                 let shape = Shape::ImplicitSweep {
                     section,
@@ -601,7 +601,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             _ => None,
         };
         let mut lengths = [None, None];
-        for (length, record) in lengths.iter_mut().zip(self.records(variant, "Length")) {
+        for (length, record) in lengths.iter_mut().zip(self.record_slots(variant, "Length")) {
+            let Some(record) = record else {
+                continue;
+            };
             *length = super::value(record)?
                 .filter(|value| value.kind == ScalarKind::Length)
                 .map(|value| value.id);
@@ -630,7 +633,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             "Relimitation",
         ];
         let mut sections = Vec::new();
-        for section in self.records(record, "Sections") {
+        for section in self.record_slots(record, "Sections") {
+            let Some(section) = section else {
+                return Ok(Read::new(None, OPEN));
+            };
             let (curve, closing) = if section.class() == "GSMLoftSection" {
                 (
                     self.only(section, "SectionCurve")?,
@@ -652,6 +658,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(mut sections) = at_least(2, sections) else {
             return Ok(Read::new(None, OPEN));
         };
+        let mut seen = BTreeSet::new();
+        let mut guides = Vec::new();
+        for guide in self.record_slots(record, "Guides") {
+            let Some(guide) = guide else {
+                return Ok(Read::new(None, OPEN));
+            };
+            if seen.insert(guide.entity.entity_id) {
+                guides.extend(self.target(guide.entity.entity_id)?);
+            }
+        }
         let senses = record.properties().integers("SectionOrientations");
         if let Some(senses) = senses.filter(|senses| {
             senses.len() == sections.len() && senses.iter().all(|sense| sense.abs() == 1)
@@ -660,25 +676,35 @@ impl<'r, 'a> Reader<'r, 'a> {
                 section.reversed = Some(*sense < 0);
             }
         }
-        let coupling = record
-            .properties()
-            .integer("SectionCoupling")
-            .and_then(|number| u32::try_from(number).ok());
-        Ok(Read::new(
+        let mut extra = Vec::new();
+        let coupling = match record.properties().integer("SectionCoupling") {
+            Some(number @ 1..=4) => u32::try_from(number).ok(),
+            Some(number) => {
+                extra.push((
+                    "SectionCoupling".to_owned(),
+                    OptionValue::Integers(vec![number]),
+                ));
+                None
+            }
+            None => None,
+        };
+        Ok(Read::with_extra(
             Some(Shape::Loft {
                 sections,
-                guides: self.targets(record, "Guides")?,
+                guides,
                 spine: self.only(record, "Spine")?,
                 coupling,
                 solid: material(record),
             }),
             OPEN,
+            extra,
         ))
     }
 
-    fn blend(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
+    fn blend(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const OPEN: &[&str] = &["Coupling", "LimitCouplingPoints"];
         let mut sections = Vec::new();
+        let mut extra = Vec::new();
         for name in ["StartLimit", "EndLimit"] {
             let Some(limit) = self.select(record, name) else {
                 continue;
@@ -686,7 +712,13 @@ impl<'r, 'a> Reader<'r, 'a> {
             let Some(curve) = self.only(limit, "Curve")? else {
                 continue;
             };
-            let supported = self.supported(limit, "Continuity", "TensionValues")?;
+            let supported = self.supported(
+                &record.object.id,
+                limit,
+                "Continuity",
+                "TensionValues",
+                &mut extra,
+            )?;
             sections.push(Border {
                 curve,
                 closing: self.only(limit, "Point")?,
@@ -697,7 +729,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(sections) = at_least(2, sections) else {
             return Ok(Read::new(None, OPEN));
         };
-        Ok(Read::new(
+        Ok(Read::with_extra(
             Some(Shape::Loft {
                 sections,
                 guides: Vec::new(),
@@ -706,22 +738,48 @@ impl<'r, 'a> Reader<'r, 'a> {
                 solid: material(record),
             }),
             OPEN,
+            extra,
         ))
     }
 
     fn supported(
-        &self,
+        &mut self,
+        owner: &str,
         boundary: &NamedRecord<'a>,
         continuity: &str,
         tension: &str,
+        extra: &mut Vec<(String, OptionValue)>,
     ) -> Result<Option<Supported>, CodecError> {
         let Some(support) = self.only(boundary, "Support")? else {
             return Ok(None);
         };
+        let raw = boundary.properties().integer(continuity);
+        let parsed = contact(raw);
+        let tension_id = self.parameter(boundary, tension, Domain::PositiveReal)?;
+        if parsed.is_none() {
+            self.open.continuity_assumed.push(owner.to_owned());
+            if let Some(number) = raw {
+                match extra.iter_mut().find(|(key, _)| key == continuity) {
+                    Some((_, OptionValue::Integers(values))) => values.push(number),
+                    _ => extra.push((continuity.to_owned(), OptionValue::Integers(vec![number]))),
+                }
+            }
+            if let Some(id) = &tension_id {
+                match extra.iter_mut().find(|(key, _)| key == tension) {
+                    Some((_, OptionValue::Values(values))) => {
+                        values.push((id.clone(), ScalarKind::Real));
+                    }
+                    _ => extra.push((
+                        tension.to_owned(),
+                        OptionValue::Values(vec![(id.clone(), ScalarKind::Real)]),
+                    )),
+                }
+            }
+        }
         Ok(Some(Supported {
             support,
-            contact: contact(boundary.properties().integer(continuity)).unwrap_or(Contact::Point),
-            tension: self.parameter(boundary, tension, Domain::PositiveReal)?,
+            contact: parsed.unwrap_or(Contact::Point),
+            tension: tension_id,
         }))
     }
 
@@ -849,7 +907,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         }))
     }
 
-    fn fill(&self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
+    fn fill(&mut self, record: &NamedRecord<'a>) -> Result<Read, CodecError> {
         const OPEN: &[&str] = &[
             "Constraint",
             "ListOfConstraint",
@@ -859,12 +917,19 @@ impl<'r, 'a> Reader<'r, 'a> {
             "StFillComponent",
         ];
         let mut edges = Vec::new();
+        let mut extra = Vec::new();
         for boundary in self.records(record, "Boundary") {
             let (curve, supported) = if boundary.class() == "GSMFillBoundary" {
                 (
                     self.only(boundary, "BoundaryWire")?
                         .or(self.itself(boundary)?),
-                    self.supported(boundary, "BoundaryContinuity", "TensionValues")?,
+                    self.supported(
+                        &record.object.id,
+                        boundary,
+                        "BoundaryContinuity",
+                        "TensionValues",
+                        &mut extra,
+                    )?,
                 )
             } else {
                 (self.itself(boundary)?, None)
@@ -879,7 +944,11 @@ impl<'r, 'a> Reader<'r, 'a> {
                 reversed: None,
             });
         }
-        Ok(Read::new(at_least(1, edges).map(Shape::Patch), OPEN))
+        Ok(Read::with_extra(
+            at_least(1, edges).map(Shape::Patch),
+            OPEN,
+            extra,
+        ))
     }
 
     fn join(
@@ -1131,18 +1200,27 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(edges) = at_least(1, self.targets(record, "ToExtrapol")?) else {
             return Ok(Read::new(None, OPEN));
         };
+        let mut extra = Vec::new();
         let contact = match record.properties().integer("ContinuityType") {
             Some(0) => Some(Contact::Tangent),
             Some(1) => Some(Contact::Curvature),
-            _ => None,
+            Some(number) => {
+                extra.push((
+                    "ContinuityType".to_owned(),
+                    OptionValue::Integers(vec![number]),
+                ));
+                None
+            }
+            None => None,
         };
-        Ok(Read::new(
+        Ok(Read::with_extra(
             Some(Shape::Extrapolate {
                 edges,
                 length: self.parameter(record, "Length", Domain::PositiveLength)?,
                 contact,
             }),
             OPEN,
+            extra,
         ))
     }
 

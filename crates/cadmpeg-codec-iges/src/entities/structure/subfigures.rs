@@ -69,7 +69,7 @@ impl Subfigure {
 
 pub(super) struct Sources<'a> {
     pub(super) directory: &'a [DirectoryEntry],
-    pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    pub(super) entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
     pub(super) global: &'a ProjectedGlobal,
     pub(super) sequences: &'a SourceSequences,
@@ -282,7 +282,7 @@ pub(super) fn project(
                     pointer(record, 1).filter(|target| {
                         definition.is_none()
                             && entries
-                                .get(target)
+                                .get(*target)
                                 .is_none_or(|target| target.entity_type == kind.definition_type())
                             && network.connect_points.is_some()
                             && !placement_damaged
@@ -321,7 +321,7 @@ pub(super) fn project(
     .unordered()
     .collect::<BTreeSet<_>>();
     let member = |owner: u32, member: u32, depth: usize, kind: Subfigure| {
-        let Some(member_entry) = entries.get(&member) else {
+        let Some(member_entry) = entries.get(member) else {
             return Member::Needed(member);
         };
         let instance_types = Subfigure::ALL.map(Subfigure::instance_type);
@@ -362,14 +362,9 @@ pub(super) fn project(
                 .iter()
                 .map(|member_seq| member(*sequence, *member_seq, definition.depth, kind))
                 .collect::<Vec<_>>();
-            settle_definition(
-                losses,
-                decoded,
-                entries[sequence],
-                definition,
-                &members,
-                kind,
-            );
+            if let Some(entry) = entries.get(*sequence).copied() {
+                settle_definition(losses, decoded, entry, definition, &members, kind);
+            }
         }
     }
     let (projected_instances, root_occurrences) = if ctx.container_only() {
@@ -379,7 +374,9 @@ pub(super) fn project(
     };
     for kind in Subfigure::ALL {
         for (sequence, instance) in instances.iter().filter(|(_, row)| row.kind == kind) {
-            let entry = entries[sequence];
+            let Some(entry) = entries.get(*sequence).copied() else {
+                continue;
+            };
             let connected = definitions
                 .get(&instance.definition)
                 .is_some_and(|definition| {
@@ -471,7 +468,7 @@ fn project_neutral_subfigures(
             continue;
         }
         for &member in &def.members {
-            match entries.get(&member).map(|entry| entry.entity_type) {
+            match entries.get(member).map(|entry| entry.entity_type) {
                 Some(186) => {
                     body_claims.entry(member).or_default().insert(def_seq);
                 }
@@ -538,7 +535,7 @@ fn project_neutral_subfigures(
     for (&def_seq, def) in definitions {
         for &member in &def.members {
             if entries
-                .get(&member)
+                .get(member)
                 .is_some_and(|entry| entry.entity_type == 408)
             {
                 instance_parents.entry(member).or_default().push(def_seq);
@@ -657,7 +654,10 @@ fn project_neutral_subfigures(
             crate::ids::product_definition(&crate::ids::Stem::directory(instance.definition)),
             Some(instance_transforms[&inst_seq]),
         );
-        if !entries[&inst_seq].status.is_visible() {
+        if entries
+            .get(inst_seq)
+            .is_some_and(|entry| !entry.status.is_visible())
+        {
             occurrence.visible = Some(false);
         }
         occurrence.native_ref = Some(entity_record(inst_seq));
@@ -670,7 +670,7 @@ fn project_neutral_subfigures(
 fn network_connect_points(
     record: &ParameterRecord,
     count_index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
 ) -> Option<Vec<Option<u32>>> {
     let count = record.count(count_index)?;

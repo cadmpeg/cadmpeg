@@ -907,6 +907,7 @@ fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) ->
         drawings: Omitted,
         tessellations: Dropped,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances,
         appearance_bindings: Omitted,
         attributes: Omitted,

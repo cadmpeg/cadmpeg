@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face-local trimmed-surface projection.
 
-use super::composite::{bounded_nurbs_for_curve_with_tolerance, CompositeIndex};
+use super::composite::{
+    bounded_nurbs_for_curve, curve_carrier_id, CompositeIndex, Type142CurveSpace,
+};
 use super::curve_uses::range_ends_at;
 use super::geometry::{
-    curve_is_line, linear_nurbs_parameters, linear_nurbs_points, planar_polylines_intersect,
+    curve_is_line, linear_nurbs_points, linear_samples, planar_polylines_intersect,
     plane_coordinates, source_object, BoundaryEndpoint, BoundaryVertexDerivation,
     BoundaryVertexSourceEndpoint, DeclaredInterval, ProjectionOutcome,
 };
@@ -341,7 +343,7 @@ pub(super) struct PcurveSupport<'a> {
 }
 
 pub(super) struct PcurveSource<'a> {
-    pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    pub(super) entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
     pub(super) precision: RealPrecision,
 }
@@ -533,13 +535,8 @@ fn pcurve_geometry_for_curve_id(
     ctx: &DecodeContext<'_>,
     composite_index: Option<&CompositeIndex>,
 ) -> Result<Option<(PcurveGeometry, [f64; 2])>, super::composite::CompositeCurveError> {
-    let Some((nurbs, range)) = bounded_nurbs_for_curve_with_tolerance(
-        index.ir(),
-        curve_id,
-        tolerance,
-        ctx,
-        composite_index,
-    )?
+    let Some((nurbs, range)) =
+        bounded_nurbs_for_curve(index.ir(), curve_id, tolerance, ctx, composite_index)?
     else {
         return Ok(None);
     };
@@ -732,26 +729,10 @@ fn native_sequence_from_id(id: &str, prefix: &str) -> Option<u32> {
     (end > 0).then(|| suffix[..end].parse().ok())?
 }
 
-fn parameter_curve_carrier_id(
-    sequence: u32,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-) -> Option<CurveId> {
-    let entry = entries.get(&sequence).copied()?;
-    let carrier_sequence = if entry.entity_type == 142 && entry.form == 0 {
-        pointer(records.get(&sequence)?, CURVE_ON_SURFACE_PCURVE)?
-    } else {
-        sequence
-    };
-    Some(crate::ids::curve(&crate::ids::Stem::directory(
-        carrier_sequence,
-    )))
-}
-
 pub(super) fn surface_parameter_bound_intervals(
     bounds: Option<[Option<f64>; 4]>,
     surface_id: &SurfaceId,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     precision: RealPrecision,
 ) -> Option<[Option<DeclaredInterval>; 4]> {
@@ -761,7 +742,7 @@ pub(super) fn surface_parameter_bound_intervals(
     else {
         return Some(intervals);
     };
-    let Some(entry) = entries.get(&sequence).copied() else {
+    let Some(entry) = entries.get(sequence).copied() else {
         return Some(intervals);
     };
     if entry.entity_type != 128 {
@@ -784,7 +765,7 @@ fn source_curve_control_intervals(
     index: &ModelIndex<'_>,
     curve_id: &CurveId,
     tables: (
-        &BTreeMap<u32, &DirectoryEntry>,
+        &crate::directory::SeqIndex<&DirectoryEntry>,
         &BTreeMap<u32, &ParameterRecord>,
     ),
     precision: RealPrecision,
@@ -804,7 +785,7 @@ fn source_curve_control_intervals(
             return Ok(None);
         };
         if let Some(sequence) = native_sequence_from_id(curve_id.as_str(), "iges:model:curve#D") {
-            let Some(entry) = entries.get(&sequence).copied() else {
+            let Some(entry) = entries.get(sequence).copied() else {
                 return Ok(None);
             };
             if entry.entity_type == 102 && entry.form == 0 {
@@ -822,9 +803,12 @@ fn source_curve_control_intervals(
                     else {
                         return Ok(None);
                     };
-                    let Some(child_id) =
-                        parameter_curve_carrier_id(child_sequence, entries, records)
-                    else {
+                    let Some(child_id) = curve_carrier_id(
+                        child_sequence,
+                        entries,
+                        records,
+                        Type142CurveSpace::Parameter,
+                    ) else {
                         return Ok(None);
                     };
                     child_ids.push(child_id);
@@ -893,7 +877,7 @@ fn source_curve_control_intervals(
                 else {
                     return Ok(Some(exact()?));
                 };
-                let Some(entry) = entries.get(&sequence).copied() else {
+                let Some(entry) = entries.get(sequence).copied() else {
                     return Ok(Some(exact()?));
                 };
                 if entry.entity_type != 126 {
@@ -924,7 +908,7 @@ fn source_curve_control_intervals(
                 else {
                     return Ok(None);
                 };
-                let Some(entry) = entries.get(&sequence).copied() else {
+                let Some(entry) = entries.get(sequence).copied() else {
                     return Ok(None);
                 };
                 if entry.transform != 0 {
@@ -974,7 +958,7 @@ fn source_curve_control_polygon_within_bounds(
     support: &PcurveSupport<'_>,
     support_domain: (Option<[Option<DeclaredInterval>; 4]>, [bool; 2], f64),
     tables: (
-        &BTreeMap<u32, &DirectoryEntry>,
+        &crate::directory::SeqIndex<&DirectoryEntry>,
         &BTreeMap<u32, &ParameterRecord>,
     ),
     precision: RealPrecision,
@@ -1058,34 +1042,20 @@ fn linear_pcurve_points(
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return Ok(None);
     };
-    if (0..nurbs.pole_rows().count()).any(|index| {
-        nurbs
-            .pole_rows()
-            .weight_at(index)
-            .is_some_and(|weight| weight != 1.0)
-    }) {
-        return Ok(None);
-    }
-    let Some(parameters) = linear_nurbs_parameters(
+    linear_samples(
         nurbs.degree(),
         nurbs.knots(),
-        nurbs.pole_rows().count(),
+        nurbs.pole_rows(),
         nurbs.periodic(),
         range,
-    ) else {
-        return Ok(None);
-    };
-    let mut points = Vec::new();
-    for parameter in parameters {
-        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::pcurve_uv(ctx, geometry, parameter),
-        )?)?
-        else {
-            return Ok(None);
-        };
-        points.push([point.u, point.v]);
-    }
-    Ok(Some(points))
+        |weight| weight != 1.0,
+        |parameter| {
+            Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::pcurve_uv(ctx, geometry, parameter),
+            )?)?
+            .map(|point| [point.u, point.v]))
+        },
+    )
 }
 
 /// Continues `target` with `path`, which starts where `target` ends.
@@ -1521,7 +1491,7 @@ thread_local! {
 fn revolution_circular_arc_start_angle(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> Option<(usize, f64)> {
     let base_surface_id = offset_base(index, surface_id).map_or(surface_id, |(base, _)| &base.id);
@@ -1534,7 +1504,7 @@ fn revolution_circular_arc_start_angle(
     };
     let directrix_sequence =
         native_sequence_from_id(definition.directrix().as_str(), "iges:model:curve#D")?;
-    let directrix_entry = entries.get(&directrix_sequence).copied()?;
+    let directrix_entry = entries.get(directrix_sequence).copied()?;
     if directrix_entry.entity_type != 100 || directrix_entry.form != 0 {
         return None;
     }
@@ -3171,11 +3141,11 @@ fn boundary_extent(
 
 fn type102_child_curve_ids(
     sequence: u32,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     carrier_index: &ModelIndex<'_>,
 ) -> Option<Vec<CurveId>> {
-    let entry = entries.get(&sequence).copied()?;
+    let entry = entries.get(sequence).copied()?;
     if entry.entity_type != 102 || entry.form != 0 {
         return None;
     }
@@ -3223,7 +3193,7 @@ fn expand_degraded_boundary_segments(
     agreement: BoundaryAgreement,
     carrier_index: &ModelIndex<'_>,
     edges_by_curve: &BTreeMap<&CurveId, Vec<&Edge>>,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
 ) -> Vec<ResolvedBoundarySegment> {
     let mut expanded = Vec::new();
@@ -3294,7 +3264,7 @@ fn expand_degraded_boundary_segments(
                         if paired
                             && segment.pcurves.len() == 1
                             && entries
-                                .get(&segment.pcurves[0])
+                                .get(segment.pcurves[0])
                                 .is_some_and(|entry| entry.transform == 0)
                         {
                             if let Some(pc_children) = type102_child_curve_ids(
@@ -3369,7 +3339,7 @@ const TRIMMED_CHUNK: usize = 16;
 
 struct TrimmingReadContext<'a, 'idx, 'entry> {
     ir: &'a CadIr,
-    entries: &'idx BTreeMap<u32, &'entry DirectoryEntry>,
+    entries: &'idx crate::directory::SeqIndex<&'entry DirectoryEntry>,
     records: &'idx BTreeMap<u32, &'entry ParameterRecord>,
     global: &'idx ProjectedGlobal,
     limits: super::geometry::ProjectionLimits,
@@ -3557,13 +3527,13 @@ fn stage_trimmed_entry_reading<'entry>(
                 });
             };
             if entries
-                .get(&outer)
+                .get(outer)
                 .is_none_or(|target| target.entity_type != 142 || target.form != 0)
             {
                 super::push_geometry_loss_needing(
                     &mut losses,
                     entry,
-                    (!entries.contains_key(&outer)).then_some(outer),
+                    (!entries.contains_key(outer)).then_some(outer),
                     Cause::Unreadable,
                     format_args!(
                         "trimmed-surface outer-boundary pointer does not target a Type 142 \
@@ -3613,13 +3583,13 @@ fn stage_trimmed_entry_reading<'entry>(
                 continue;
             };
             if entries
-                .get(&sequence)
+                .get(sequence)
                 .is_none_or(|target| target.entity_type != 142 || target.form != 0)
             {
                 super::push_geometry_loss_needing(
                     &mut losses,
                     entry,
-                    (!entries.contains_key(&sequence)).then_some(sequence),
+                    (!entries.contains_key(sequence)).then_some(sequence),
                     Cause::Unreadable,
                     format_args!(
                         "trimmed-surface inner-boundary pointer does not target a Type 142 \
@@ -3696,13 +3666,13 @@ fn stage_trimmed_entry_reading<'entry>(
                 break;
             };
             if entries
-                .get(&sequence)
+                .get(sequence)
                 .is_none_or(|target| target.entity_type != 141 || target.form != 0)
             {
                 super::push_geometry_loss_needing(
                     &mut losses,
                     entry,
-                    (!entries.contains_key(&sequence)).then_some(sequence),
+                    (!entries.contains_key(sequence)).then_some(sequence),
                     Cause::Unreadable,
                     format_args!(
                         "bounded-surface boundary pointer does not target a Type 141 Form 0 \
@@ -4107,15 +4077,18 @@ fn stage_trimmed_entry_reading<'entry>(
                         _ => false,
                     };
                     if !model_curve_bounds {
-                        super::push_given_up_loss(
+                        super::give_up(
                             &mut losses,
                             entry,
-                            IgesLossCode::BoundaryPcurveOutsideSupportDomain,
                             Cause::Undecoded,
-                            format_args!(
-                                "IGES entity type {} form {}: boundary parameter curve leaves the \
-                         declared support parameter bounds",
-                                entry.entity_type, entry.form
+                            super::attributed_note(
+                                entry,
+                                IgesLossCode::BoundaryPcurveOutsideSupportDomain,
+                                format_args!(
+                                    "IGES entity type {} form {}: boundary parameter curve leaves the \
+                             declared support parameter bounds",
+                                    entry.entity_type, entry.form
+                                ),
                             ),
                         );
                         boundary_valid = false;
@@ -4946,7 +4919,7 @@ pub(super) fn project(
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<(ProjectionOutcome, Vec<BoundaryVertexDerivation>), CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut boundary_vertex_derivations = Vec::new();
@@ -5043,7 +5016,7 @@ pub(super) fn project(
             continue;
         }
         if let Some(pcurve_sequence) = pcurve {
-            let Some(pcurve_entry) = entries.get(&pcurve_sequence) else {
+            let Some(pcurve_entry) = entries.get(pcurve_sequence) else {
                 super::push_geometry_loss_needing(
                     &mut losses,
                     entry,
@@ -5185,7 +5158,7 @@ pub(super) fn project(
                     pcurves.clear();
                     break;
                 };
-                let Some(pcurve_entry) = entries.get(&pcurve) else {
+                let Some(pcurve_entry) = entries.get(pcurve) else {
                     super::push_geometry_loss_needing(
                         &mut losses,
                         entry,
@@ -5287,7 +5260,7 @@ pub(super) fn project(
             continue;
         }
         if let (Some(entry), true, Some(senses)) =
-            (entries.get(sequence), consistent_reversal, reversed_senses)
+            (entries.get(*sequence), consistent_reversal, reversed_senses)
         {
             let reversed = senses
                 .iter()
@@ -5300,7 +5273,7 @@ pub(super) fn project(
                 senses.len(),
             );
             reversed_composites.push((*sequence, senses));
-        } else if let Some(entry) = entries.get(sequence) {
+        } else if let Some(entry) = entries.get(*sequence) {
             super::composite::charge_unjoined_composite(&mut losses, entry);
         }
     }

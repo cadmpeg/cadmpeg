@@ -29,13 +29,13 @@ pub(crate) fn read(
     named: &NamedRecords<'_>,
     native: &CatiaNative,
     geometry: &Topology,
-) -> Vec<Option<Producer>> {
-    let entities = results(reports, &body_tags(geometry));
+) -> (Vec<Option<Producer>>, bool) {
+    let (entities, bounded) = results(reports, &body_tags(geometry));
     let root = part_root(native.feature_containers.iter());
     let (Some(root), true) = (root, entities.iter().any(Option::is_some)) else {
-        return vec![None; entities.len()];
+        return (vec![None; entities.len()], bounded);
     };
-    entities
+    let producers = entities
         .into_iter()
         .map(|entity| {
             let record = named.record(&root.object_graph, entity?)?;
@@ -44,10 +44,11 @@ pub(crate) fn read(
                 owner: record.object.owner_entity_id(),
             })
         })
-        .collect()
+        .collect();
+    (producers, bounded)
 }
 
-fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>> {
+fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> (Vec<Option<u32>>, bool) {
     let holders = bodies
         .iter()
         .enumerate()
@@ -55,7 +56,7 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>
         .collect::<HashMap<_, _>>();
     let mut found = vec![None; bodies.len()];
     if holders.is_empty() {
-        return found;
+        return (found, false);
     }
     let listed = |report: &NamingReport| {
         let members = report.results.iter().map(|result| result.members.len());
@@ -68,7 +69,7 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>
         .sum::<usize>()
         .checked_mul(MAX_TAG_READS_PER_LISTED_ITEM);
     let Some(work) = limit.map(WorkBudget::new) else {
-        return found;
+        return (found, true);
     };
     let mut left = bodies.iter().filter(|tags| !tags.is_empty()).count();
     let results = reports
@@ -86,7 +87,7 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>
                 continue;
             };
             if !work.charge_by(member.tags.len()) {
-                return found;
+                return (found, true);
             }
             listed.extend(
                 member
@@ -106,7 +107,7 @@ fn results(reports: &[NamingReport], bodies: &[HashSet<u32>]) -> Vec<Option<u32>
             }
         }
     }
-    found
+    (found, false)
 }
 
 fn body_tags(geometry: &Topology) -> Vec<HashSet<u32>> {
