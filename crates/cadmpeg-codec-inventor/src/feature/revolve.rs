@@ -396,7 +396,8 @@ const EPS_AXIS_PLANE_OFFSET: f64 = 1.0e-6;
 
 fn distance_from_axis(sketch: &ReadSketch, axis: &Axis) -> Option<LinearForm> {
     let axes = &sketch.axes;
-    let frame = FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)?;
+    let frame =
+        FrameValue::from_normal_and_u_axis(axes.origin, axes.normal.into(), axes.u_axis.into())?;
     LinearForm::toward_normal_in_plane(
         &frame,
         axis.origin.get(),

@@ -1711,23 +1711,14 @@ fn datum_identification_parameter(record: &RawRecord) -> Option<&Value> {
 
 fn datum_system_parameter(record: &RawRecord) -> Option<&Value> {
     match record.simple_name() {
-        Some(name) if is_datum_referenced_tolerance_name(name) => record.parameter(4),
+        Some(name)
+            if pmi_words::tolerance_kind(name)
+                .is_some_and(|kind| pmi_words::tolerance_needs_datums(&kind)) =>
+        {
+            record.parameter(4)
+        }
         _ => named_parameter(record, "GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE", 0),
     }
-}
-
-fn is_datum_referenced_tolerance_name(name: &str) -> bool {
-    matches!(
-        name,
-        "ANGULARITY_TOLERANCE"
-            | "CIRCULAR_RUNOUT_TOLERANCE"
-            | "COAXIALITY_TOLERANCE"
-            | "CONCENTRICITY_TOLERANCE"
-            | "PARALLELISM_TOLERANCE"
-            | "PERPENDICULARITY_TOLERANCE"
-            | "SYMMETRY_TOLERANCE"
-            | "TOTAL_RUNOUT_TOLERANCE"
-    )
 }
 
 fn datum_target_identification_parameter(record: &RawRecord) -> Option<&Value> {
@@ -1942,25 +1933,7 @@ fn dimension_descriptor(record: &RawRecord) -> Option<(&str, PmiDimensionKind)> 
 }
 
 fn tolerance_kind(name: Option<&str>) -> Option<GeometricToleranceKind> {
-    use GeometricToleranceKind as Kind;
-    Some(match name? {
-        "STRAIGHTNESS_TOLERANCE" => Kind::Straightness,
-        "FLATNESS_TOLERANCE" => Kind::Flatness,
-        "ROUNDNESS_TOLERANCE" => Kind::Roundness,
-        "CYLINDRICITY_TOLERANCE" => Kind::Cylindricity,
-        "COAXIALITY_TOLERANCE" => Kind::Coaxiality,
-        "LINE_PROFILE_TOLERANCE" => Kind::LineProfile,
-        "SURFACE_PROFILE_TOLERANCE" => Kind::SurfaceProfile,
-        "ANGULARITY_TOLERANCE" => Kind::Angularity,
-        "PERPENDICULARITY_TOLERANCE" => Kind::Perpendicularity,
-        "PARALLELISM_TOLERANCE" => Kind::Parallelism,
-        "POSITION_TOLERANCE" => Kind::Position,
-        "CONCENTRICITY_TOLERANCE" => Kind::Concentricity,
-        "SYMMETRY_TOLERANCE" => Kind::Symmetry,
-        "CIRCULAR_RUNOUT_TOLERANCE" => Kind::CircularRunout,
-        "TOTAL_RUNOUT_TOLERANCE" => Kind::TotalRunout,
-        _ => return None,
-    })
+    pmi_words::tolerance_kind(name?)
 }
 
 fn tolerance_modifiers(

@@ -955,7 +955,6 @@ impl StateReader {
         sink: &mut dyn Sink,
         wave_width: usize,
     ) -> Result<Result<Read, String>, CodecError> {
-        const WAVE_BUDGET_BYTES: u64 = 64 << 20;
         struct PlannedPhysicalState {
             state_id: i64,
             active_slot_count: usize,
@@ -1001,11 +1000,15 @@ impl StateReader {
             engine::StateArchive::Lease { lease, .. } => Some(lease.archive().key()),
             engine::StateArchive::Legacy(_) => None,
         };
-        let wave_ledger = cadmpeg_asm::history::MemoryLedger::with_budget(WAVE_BUDGET_BYTES);
         let owned_ledger = cadmpeg_asm::history::MemoryLedger::with_budget(MAX_INFLIGHT_BYTES);
         let ledger = match factory.archive {
             engine::StateArchive::Lease { ledger, .. } => ledger,
             engine::StateArchive::Legacy(_) => &owned_ledger,
+        };
+        let is_ledger_pressured = |ledger: &cadmpeg_asm::history::MemoryLedger| {
+            let budget = ledger.budget_bytes();
+            budget != u64::MAX
+                && ledger.live_bytes() > (budget / 5).checked_mul(3).unwrap_or(budget)
         };
 
         let decoder = factory.make(&self.work, 0, wave_width.max(1));
@@ -1123,8 +1126,13 @@ impl StateReader {
             let mut wave_reservations = Vec::new();
             let mut wave_inflight_bytes = 0_u64;
             let mut wave_batch_len = 0_usize;
+            let effective_max_wave_len = if is_ledger_pressured(ledger) {
+                1
+            } else {
+                max_wave_len
+            };
 
-            while planned.len() < max_wave_len {
+            while planned.len() < effective_max_wave_len {
                 let (item, est_bytes, step_oversized) = if let Some(stashed) = stashed_item.take() {
                     stashed
                 } else {
@@ -1162,12 +1170,12 @@ impl StateReader {
                         .clone();
                     let tree_overhead = tree.reserved_bytes() / 64;
                     let est_step_bytes = u64_from_index(delta_slots.len())
-                        .checked_mul(512)
+                        .checked_mul(2048)
                         .and_then(|b| b.checked_add(tree_overhead))
                         .map(|b| b.max(64 << 10));
                     let step_oversized = max_dirty_slots_for_wave
                         .is_some_and(|limit| delta_slots.len() > limit)
-                        || est_step_bytes.is_none_or(|b| b > WAVE_BUDGET_BYTES)
+                        || est_step_bytes.is_none_or(|b| b > MAX_INFLIGHT_BYTES)
                         || ambiguous.first().is_some();
 
                     let save_revs = !refusals_stopped
@@ -1191,7 +1199,7 @@ impl StateReader {
                     };
                     (
                         item,
-                        est_step_bytes.unwrap_or(WAVE_BUDGET_BYTES + 1),
+                        est_step_bytes.unwrap_or(MAX_INFLIGHT_BYTES + 1),
                         step_oversized,
                     )
                 };
@@ -1206,8 +1214,8 @@ impl StateReader {
                 }
 
                 let next_inflight = wave_inflight_bytes.checked_add(est_bytes);
-                let reserved = if next_inflight.is_some_and(|n| n <= WAVE_BUDGET_BYTES) {
-                    wave_ledger.try_reserve(est_bytes)
+                let reserved = if next_inflight.is_some_and(|n| n <= MAX_INFLIGHT_BYTES) {
+                    ledger.try_reserve(est_bytes)
                 } else {
                     None
                 };
@@ -1231,7 +1239,7 @@ impl StateReader {
                 }
                 planned.push(item);
                 wave_batch_len = planned.len();
-                if planned.len() >= max_wave_len {
+                if planned.len() >= effective_max_wave_len {
                     break;
                 }
             }
@@ -1334,7 +1342,8 @@ impl StateReader {
                 && (!walker_exhausted || stashed_item.is_some())
                 && !sink.done()
                 && !wave_refusals_stopped
-                && wave_width > 1;
+                && wave_width > 1
+                && !is_ledger_pressured(ledger);
             let mut next_wave = if can_pipeline {
                 plan_next_wave_meta(
                     &mut walker,

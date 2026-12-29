@@ -363,8 +363,27 @@ fn inconsistent_explicit_pcurve_is_written_and_named_invalid() {
             ),
         });
     ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(id)];
-    let (decoded, losses) = super::written(&ir);
-    assert_eq!(decoded.geometry.bodies.len(), 1);
+    let (report, decoded) = super::write_and_decode(&ir, crate::RhinoArchiveVersion::V8);
+    let losses = report
+        .losses
+        .iter()
+        .map(|loss| format!("{}: {}", loss.code, loss.message))
+        .collect::<Vec<_>>();
+    assert!(
+        decoded.ir().geometry.bodies.is_empty(),
+        "inconsistent Brep must not commit as a body"
+    );
+    assert!(!decoded.ir().geometry.curves.is_empty());
+    assert!(!decoded.ir().geometry.surfaces.is_empty());
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::TopologyBrepFallback.kind()),
+        "{:?}",
+        decoded.report().losses
+    );
     assert!(
         losses
             .iter()

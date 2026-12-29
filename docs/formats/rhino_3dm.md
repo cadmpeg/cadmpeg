@@ -4384,6 +4384,12 @@ rather than `Exactness::Derived`), and the decode report emits
 `Brep 3.3 region topology was not representable; incidence-derived shells used`.
 The native region records remain retained.
 
+CADIR decision: before committing a staged Brep (modern or V1), the decoder
+validates the Brep draft against `DRAFT_CORE`, including edge/vertex and
+pcurve/surface geometric consistency. A failing candidate drops its invalid
+topology and falls back to its independently valid curves, surfaces, and cached
+tessellations with `topology.brep-fallback`.
+
 Face side:
 
 ```

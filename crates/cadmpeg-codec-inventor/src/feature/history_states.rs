@@ -160,15 +160,14 @@ pub(crate) fn prepare<'a>(
 ) -> Result<Prepared<'a>, CodecError> {
     let views = chain.views(bytes);
     let mut preframed = chain.preframed.borrow_mut();
-    let Some(frames) = decode_record_archive_with_frames(
-        ctx,
-        &views,
-        bytes,
-        width,
-        active,
-        Some(&mut *preframed),
-    )?
-    else {
+    let frames = if let Some(header) = cadmpeg_asm::kernel_header::BinaryHeader::parse(bytes)
+        .filter(|header| header.family == cadmpeg_asm::kernel_header::KernelFamily::Acis)
+    {
+        decode_acis_archive_frames(ctx, &header, &views, bytes, width, active, &mut preframed)?
+    } else {
+        decode_record_archive_with_frames(ctx, &views, bytes, width, active, Some(&mut *preframed))?
+    };
+    let Some(frames) = frames else {
         return Ok(Prepared::Unread(Unread::Unclosed));
     };
     let archived_ids = views
@@ -195,6 +194,113 @@ pub(crate) fn prepare<'a>(
         archived_ids,
         active_count,
     })))
+}
+
+/// Frames the active and archived records of an `ACIS BinaryFile` history
+/// stream. `cadmpeg_asm::history::decode_record_archive_with_frames` locates
+/// the active span via `asm_header`, which only parses `ASM BinaryFile`
+/// magics, so ACIS carriers resolve the solved span via
+/// [`cadmpeg_asm::kernel_header::BinaryHeader`].
+fn decode_acis_archive_frames(
+    ctx: &DecodeContext<'_>,
+    header: &cadmpeg_asm::kernel_header::BinaryHeader,
+    states: &[DeltaStateView<'_>],
+    bytes: &[u8],
+    width: RefWidth,
+    active: Option<FramedSpan>,
+    preframed: &mut PreframedRecords,
+) -> Result<Option<cadmpeg_asm::history::RecordArchiveFrames>, CodecError> {
+    const TERMINATOR_TAG: u8 = 0x11;
+
+    let Some(start) = header.record_stream_start(bytes) else {
+        return Ok(None);
+    };
+    let solved = start..header.solved_record_limit(bytes).unwrap_or(bytes.len());
+    let frame_span = |span: std::ops::Range<usize>| match cadmpeg_asm::sab::frame(
+        ctx, bytes, span.start, span.end, width,
+    ) {
+        Ok(records) => Ok(Some(records)),
+        Err(
+            error @ (cadmpeg_asm::stream_error::StreamFailure::Resource(_)
+            | cadmpeg_asm::stream_error::StreamFailure::Operation(_)),
+        ) => Err(error.into_codec_error(ctx, CodecError::malformed)),
+        Err(_) => Ok(None),
+    };
+    let framed = match active {
+        Some(span) if (span.start..span.limit) == solved && span.width == width => {
+            Some(span.records)
+        }
+        _ => frame_span(solved)?,
+    };
+    let Some(mut framed) = framed else {
+        return Ok(None);
+    };
+    let insert_only = insert_only_active_record_count(states);
+    let archived_count = archived_active_record_count(states)?;
+    let Some(active_count) = archived_count.or(insert_only) else {
+        return Ok(None);
+    };
+    let holds_active =
+        framed.len() == active_count || (archived_count.is_some() && framed.len() > active_count);
+    if !holds_active {
+        return Ok(None);
+    }
+    framed.truncate(active_count);
+    let estimated_archived = states.iter().map(|state| state.records.len()).sum();
+    let mut archived_frames = HashMap::with_capacity(estimated_archived);
+    for record in states
+        .iter()
+        .flat_map(|state| &state.records)
+        .filter(|record| record.revision_id.is_some())
+    {
+        let Some(revision_id) = record.revision_id else {
+            return Ok(None);
+        };
+        let Some(offset) = usize::try_from(record.byte_offset).ok() else {
+            return Ok(None);
+        };
+        let Some(limit) = offset.checked_add(record.raw_bytes.len()) else {
+            return Ok(None);
+        };
+        if bytes.get(offset..limit) != Some(record.raw_bytes) {
+            return Ok(None);
+        }
+        let reused = preframed
+            .remove(&offset)
+            .filter(|rec| rec.len == record.raw_bytes.len() && rec.name == record.name)
+            .filter(|_| bytes.get(offset..limit).and_then(<[u8]>::last) == Some(&TERMINATOR_TAG));
+        let archived = if let Some(mut pre) = reused {
+            let mut admitted = 0_u64;
+            ctx.admit_entities(1, &mut admitted, "admit SAB native record")?;
+            pre.index = 0;
+            pre
+        } else {
+            let Some(mut records) = frame_span(offset..limit)? else {
+                return Ok(None);
+            };
+            if records.len() != 1 {
+                return Ok(None);
+            }
+            let Some(rec) = records.pop().filter(|rec| rec.name == record.name) else {
+                return Ok(None);
+            };
+            rec
+        };
+        if archived_frames.insert(revision_id, archived).is_some() {
+            return Ok(None);
+        }
+    }
+    if framed
+        .iter()
+        .enumerate()
+        .any(|(index, record)| record.index != index)
+    {
+        return Ok(None);
+    }
+    Ok(Some(cadmpeg_asm::history::RecordArchiveFrames {
+        active: framed,
+        archived: archived_frames,
+    }))
 }
 
 pub(crate) enum Framing {
@@ -951,9 +1057,6 @@ fn frame_carrier(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'_>,
 ) -> Result<Framing, CodecError> {
-    if carrier.family != cadmpeg_asm::kernel_header::KernelFamily::Asm {
-        return Ok(Framing::Absent);
-    }
     let Ok(header) = carrier.header.as_ref() else {
         return Ok(Framing::Absent);
     };
@@ -1107,7 +1210,32 @@ pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
             "Split and Base features have no bound history state: {no_tag} without a naming tag, {no_predecessor} at the oldest state, {unresolved} with an unresolved body key, {mismatch} with a body key that does not change as the feature requires."
         )));
     }
-    notes.extend(body_losses(&projection.bodies.outcome));
+    let unbuilt_undecoded = projection
+        .bodies
+        .unbuilt
+        .iter()
+        .filter(|(_, why, _)| {
+            matches!(
+                why,
+                super::history_bodies::Unbuilt::Undecoded
+                    | super::history_bodies::Unbuilt::Unsolved
+                    | super::history_bodies::Unbuilt::Ambiguous
+            )
+        })
+        .count();
+    if let Some(absent_undecoded) = projection
+        .bodies
+        .outcome
+        .undecoded
+        .checked_sub(unbuilt_undecoded)
+    {
+        notes.extend(InventorLossCode::FeatureHistoryBodyUndecoded.counted(
+            absent_undecoded,
+            |count| {
+                format!("{count} history state(s) did not materialize or decode to the body of the feature; those bodies have no history body.")
+            },
+        ));
+    }
     for (body, why, feature) in &projection.bodies.unbuilt {
         notes.push(body_given_up(body, *why, feature));
     }
@@ -1155,46 +1283,21 @@ fn body_given_up(
             "the feature of the body is not projected",
         ),
         Unbuilt::ResourceBounded(limit) => {
-            let code = InventorLossCode::FeatureHistoryBodyBounded;
-            return cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                body,
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                format_args!(
-                    "{}: {feature} history body: {} during {}",
-                    code.kind(),
+            return InventorLossCode::FeatureHistoryBodyBounded
+                .note(format!(
+                    "record {body} given up: {feature} history body: {} during {}",
                     CodecError::ResourceLimit(limit),
                     limit.operation
-                ),
-            )
-            .loss();
+                ))
+                .with_entity(body.as_str());
         }
         Unbuilt::Bounded => (
             InventorLossCode::FeatureHistoryBodyBounded,
             "the body reached a history body resource limit",
         ),
     };
-    cadmpeg_ir::unknown::part::GivenUpRecord::new(
-        body,
-        cadmpeg_ir::unknown::part::Cause::Undecoded,
-        format_args!("{}: {detail}", code.kind()),
-    )
-    .loss()
-}
-
-fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
-    use crate::loss::InventorLossCode;
-    let mut notes = Vec::new();
-    notes.extend(InventorLossCode::FeatureHistoryBodyUndecoded.counted(outcome.undecoded, |count| format!("{count} history state(s) of Split and Base features did not materialize or decode to the body of the feature; those bodies have no history body.")));
-    if outcome.not_closed() > 0 {
-        let [reference, kind, edge, rule] = outcome.open;
-        notes.push(InventorLossCode::FeatureHistoryBodyNotClosed.note(format!(
-            "{} body(ies) of Split and Base features are not closed solids or sheets in their history state ({reference} with a reference outside the body, {kind} not a solid or sheet body with a face, {edge} with an edge whose coedges do not close a solid or a sheet, {rule} with a record that breaks a rule of a closed topology); those bodies have no history body.",
-            outcome.not_closed()
-        )));
-    }
-    notes.extend(InventorLossCode::FeatureHistoryBodyUnlinked.counted(outcome.unlinked, |count| format!("{count} decoded body(ies) of Split and Base features belong to a feature that is not projected; those bodies have no history body.")));
-    notes.extend(InventorLossCode::FeatureHistoryBodyBounded.counted(outcome.bounded, |count| format!("{count} body(ies) of Split and Base features reached a history body resource limit; those bodies have no history body.")));
-    notes
+    code.note(format!("record {body} given up: {detail}"))
+        .with_entity(body.as_str())
 }
 
 pub(crate) fn validate(
