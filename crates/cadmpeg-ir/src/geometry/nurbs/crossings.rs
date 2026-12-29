@@ -453,12 +453,22 @@ impl PlanarSpans {
                 if let Some(stretch) = piece.stretch_along(other, tolerance) {
                     stretches.push(stretch);
                 } else {
-                    Halved::of(&piece, other).search(
-                        tolerance,
-                        work,
-                        &mut contacts,
-                        &mut stretches,
-                    )?;
+                    let saved = contacts.len();
+                    if Halved::of(&piece, other)
+                        .search(tolerance, work, &mut contacts, None)
+                        .is_none()
+                    {
+                        contacts.truncate(saved);
+                        let before = stretches.len();
+                        if *work == 0
+                            || Halved::of(&piece, other)
+                                .search(tolerance, work, &mut contacts, Some(&mut stretches))
+                                .is_none()
+                            || stretches.len() == before
+                        {
+                            return None;
+                        }
+                    }
                 }
             }
         }
@@ -767,7 +777,7 @@ impl<'a> Halved<'a> {
         tolerance: f64,
         work: &mut usize,
         found: &mut Vec<Contact>,
-        stretches: &mut Vec<[Contact; 2]>,
+        mut stretches: Option<&mut Vec<[Contact; 2]>>,
     ) -> Option<()> {
         let mut evals = 0;
         let mut open = vec![[0, 1]];
@@ -785,23 +795,24 @@ impl<'a> Halved<'a> {
             if gap > piece.off_chord + other.off_chord + tolerance {
                 continue;
             }
-            if evals > 1
-                && piece.off_chord + other.off_chord <= STRETCH_BAND_FACTOR * tolerance
-                && gap <= STRETCH_BAND_FACTOR * tolerance
-            {
-                if let Some(stretch) = piece.stretch_along(other, tolerance) {
-                    stretches.push(stretch);
-                    continue;
+            if let Some(stretches) = stretches.as_deref_mut() {
+                if evals > 1 && piece.off_chord + other.off_chord <= tolerance && gap <= tolerance {
+                    if let Some(stretch) = piece.stretch_along(other, tolerance) {
+                        stretches.push(stretch);
+                        continue;
+                    }
                 }
             }
             let settled = [piece, other].map(|piece| piece.settled(tolerance));
             if settled == [true; 2] {
-                let (on, met) = (piece.at(along), other.at(across));
-                found.push(Contact {
-                    at: piece.parameter(along),
-                    point: Point2::new(f64::midpoint(on.u, met.u), f64::midpoint(on.v, met.v)),
-                    gap: Some(distance(on, met)),
-                });
+                if stretches.is_none() {
+                    let (on, met) = (piece.at(along), other.at(across));
+                    found.push(Contact {
+                        at: piece.parameter(along),
+                        point: Point2::new(f64::midpoint(on.u, met.u), f64::midpoint(on.v, met.v)),
+                        gap: Some(distance(on, met)),
+                    });
+                }
             } else if !settled[0] && (settled[1] || piece.off_chord >= other.off_chord) {
                 let [first, last] = self.halve(left)?;
                 open.extend([[last, right], [first, right]]);

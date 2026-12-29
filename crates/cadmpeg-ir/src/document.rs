@@ -1854,7 +1854,7 @@ impl CadIr {
             }
         }
         let result = admit(self);
-        if !result.as_ref().is_ok_and(|inner| inner.is_ok()) {
+        if !result.as_ref().is_ok_and(Result::is_ok) {
             truncate_arenas(self, &saved);
             if let Some(lengths) = &native_lengths {
                 self.native.0.retain(|format, namespace| {
