@@ -167,9 +167,10 @@ impl LocatedCompactIndex<u64> {
         offset: u64,
         label: &str,
     ) -> Result<Self, String> {
-        let atom =
-            CompactIndexAtom::from_wire(index, raw).map_err(|error| format!("{label}: {error}"))?;
-        Ok(Self { atom, offset })
+        Ok(Self {
+            atom: atom(index, raw, label)?,
+            offset,
+        })
     }
 }
 

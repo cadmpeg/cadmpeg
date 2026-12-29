@@ -170,8 +170,7 @@ impl<'a> Iterator for PatternScalars<'a> {
 impl Serialize for super::FeaturePatternTransformLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("row_schema_index", &self.row_schema_index)?;
         let layout = match self.rows {
             super::PatternRows::Scalar(_) => super::FeaturePatternTransformLayout::ScalarRows,
@@ -226,8 +225,7 @@ impl Serialize for super::FeatureMultiInstanceOutputLane {
         let mut wire = serializer.serialize_map(None)?;
         let selectors = self.outputs.selectors();
         let references = self.outputs.references();
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("declared_count", &(selectors.len() + 1))?;
         wire.serialize_entry(
             "selectors",

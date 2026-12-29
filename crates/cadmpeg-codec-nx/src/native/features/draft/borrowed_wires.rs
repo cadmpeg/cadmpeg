@@ -3,7 +3,9 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::super::borrowed_wires::{serialize_located_tokens, serialize_payload_scalar_lane};
+use super::super::borrowed_wires::{
+    serialize_feature_header, serialize_located_tokens, serialize_payload_scalar_lane,
+};
 use super::{
     FeatureDraftConstructionBinary32Lane, FeatureDraftConstructionBinary64Lane,
     FeatureDraftConstructionIdentityFrame, FeatureDraftConstructionIndexLane,
@@ -17,8 +19,7 @@ use serde::Serialize;
 impl Serialize for FeatureDraftConstructionIndexLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         macro_rules! indices {
             ($frame:expr) => {{
                 wire.serialize_entry("declared_count", &usize::from($frame.declared_count()))?;
@@ -108,8 +109,7 @@ impl Serialize for FeatureDraftConstructionIdentityFrame {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (prefix, length) = self.frame.prefix_stack();
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry(
             "draft_construction_payload",
             &self.draft_construction_payload,
@@ -129,8 +129,7 @@ impl Serialize for FeatureDraftConstructionIdentityFrame {
 impl Serialize for FeatureDraftConstructionTerminalLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         serialize_located_tokens(
             &mut wire,
             ("indices", "raw_indices", None, None),

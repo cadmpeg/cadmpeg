@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed surface branch references and suffix.
 
-use super::super::borrowed_wires::{ReferenceMembersView, ReferenceView};
+use super::super::borrowed_wires::{serialize_feature_header, ReferenceMembersView, ReferenceView};
 use super::FeatureSurfaceConstructionBranch;
 use serde::ser::SerializeMap;
 use serde::Serialize;
@@ -11,8 +11,7 @@ impl Serialize for FeatureSurfaceConstructionBranch {
         let mut wire = serializer.serialize_map(None)?;
         let branch = &self.references;
         let terminal = branch.terminal();
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("ordinal", &self.ordinal())?;
         wire.serialize_entry("family", &self.family)?;
         wire.serialize_entry("header_code", &self.header_code)?;

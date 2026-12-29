@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::super::borrowed_wires::{ReferenceMembersView, ReferenceView};
+use super::super::borrowed_wires::{serialize_feature_header, ReferenceMembersView, ReferenceView};
 use super::FeatureSwp104LeadingBranch;
 use serde::ser::SerializeMap;
 use serde::Serialize;
@@ -11,8 +11,7 @@ use serde::Serialize;
 impl Serialize for FeatureSwp104LeadingBranch {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("parameter_class_index", &self.parameter_class_index)?;
         wire.serialize_entry("scalars", &self.scalars.map(|scalar| scalar.value().get()))?;
         wire.serialize_entry(

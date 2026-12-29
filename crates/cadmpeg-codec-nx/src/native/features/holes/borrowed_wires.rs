@@ -57,8 +57,7 @@ impl Serialize for FeatureSimpleHoleRepeatedScalarLane {
 impl Serialize for FeatureSimpleHoleRepeatedScalarLaneBlockReferences {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry(
             "first_data_blocks",
             &self

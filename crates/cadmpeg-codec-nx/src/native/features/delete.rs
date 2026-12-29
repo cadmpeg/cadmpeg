@@ -65,8 +65,11 @@ impl Serialize for FeatureDeleteReferenceField {
         const NULL_TOKEN: &[u8] = &[0xff];
         let slots = self.references.slots();
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        super::borrowed_wires::serialize_feature_header(
+            &mut wire,
+            &self.id,
+            &self.operation_label,
+        )?;
         wire.serialize_entry("control", &self.references.control())?;
         wire.serialize_entry(
             "object_indices",

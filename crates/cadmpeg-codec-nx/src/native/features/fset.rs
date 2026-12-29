@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::borrowed_wires::serialize_feature_header;
 use super::{
     offset_data_block_bytes, unique_offset_data_block_id, FeatureConstructionOwner,
     FeatureConstructionPayload,
@@ -57,8 +58,7 @@ impl Serialize for FeatureFsetReferenceGraph {
         let first = self.references.first();
         let second = self.references.second();
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("selector", self.references.selector())?;
         wire.serialize_entry(
             "first_object_indices",

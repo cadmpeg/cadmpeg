@@ -97,8 +97,11 @@ impl Serialize for BranchesView<'_> {
 impl Serialize for FeatureThruCurveConstructionBranchGroup {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        super::super::borrowed_wires::serialize_feature_header(
+            &mut wire,
+            &self.id,
+            &self.operation_label,
+        )?;
         wire.serialize_entry("declared_count", &self.frame.branches().declared_count())?;
         wire.serialize_entry("branches", &BranchesView(self))?;
         wire.serialize_entry("terminator", &self.frame.terminator())?;

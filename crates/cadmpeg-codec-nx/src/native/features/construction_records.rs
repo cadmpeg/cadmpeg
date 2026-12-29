@@ -260,7 +260,7 @@ fn collect_operation_payload_headers<P, R>(
     read: impl Fn(crate::om::operation_record::OperationPayload<'_>) -> Option<(P, usize, Option<u32>)>,
     mut build: impl FnMut(String, String, P, Option<String>, u64) -> R,
 ) -> Result<Vec<R>, CodecError> {
-    let indexed = container.indexed_om_sections();
+    let mut indexed = None;
     collect_operation_records(
         container,
         id_kind,
@@ -271,8 +271,10 @@ fn collect_operation_payload_headers<P, R>(
             let source_offset = entry_offset
                 .checked_add(cadmpeg_core::decode::u64_from_index(offset))
                 .ok_or_else(|| CodecError::malformed(offset_err))?;
-            let data_block =
-                block_index.and_then(|index| unique_offset_data_block_id(&indexed, index));
+            let data_block = block_index.and_then(|index| {
+                let indexed = indexed.get_or_insert_with(|| container.indexed_om_sections());
+                unique_offset_data_block_id(indexed, index)
+            });
             Ok(Some(build(
                 id,
                 operation_label,
@@ -693,14 +695,17 @@ pub(in crate::native) fn feature_surface_construction_strings(
     )
 }
 
-fn collect_operation_indexed_references<F, Item, R>(
+fn collect_operation_indexed_references<F, I, Item, R>(
     container: &Container,
     id_kind: &'static str,
     read: impl Fn(crate::om::operation_record::OperationPayload<'_>, u64) -> Option<F>,
-    mut items: impl FnMut(F) -> Vec<(usize, Item)>,
+    mut items: impl FnMut(F) -> I,
     token_of: impl Fn(&Item) -> u32,
     mut build: impl FnMut(String, String, usize, Item, Option<String>) -> Result<R, CodecError>,
-) -> Result<Vec<R>, CodecError> {
+) -> Result<Vec<R>, CodecError>
+where
+    I: IntoIterator<Item = Result<(usize, Item), CodecError>>,
+{
     let indexed = container.indexed_om_sections();
     let mut references = Vec::new();
     try_visit_feature_history_operation_records(
@@ -709,7 +714,8 @@ fn collect_operation_indexed_references<F, Item, R>(
             let Some(field) = read(record.payload_view(), entry_offset) else {
                 return Ok(());
             };
-            for (ordinal, item) in items(field) {
+            for item in items(field) {
+                let (ordinal, item) = item?;
                 let id = format_feature_history_id(
                     id_kind,
                     section_key,
@@ -743,13 +749,11 @@ pub(in crate::native) fn feature_extrude_profile_references(
         },
         |decoded| {
             let tag = decoded.field_tag();
-            decoded
-                .references()
-                .enumerate()
-                .map(|(ordinal, (token, source_offset, witness_source_offset))| {
-                    (ordinal, (tag, token, source_offset, witness_source_offset))
-                })
-                .collect()
+            decoded.references().enumerate().map(
+                |(ordinal, (token, source_offset, witness_source_offset))| {
+                    Ok((ordinal, (tag, token, source_offset, witness_source_offset)))
+                },
+            )
         },
         |(_, token, _, _)| token.value(),
         |id,
@@ -1254,12 +1258,14 @@ pub(in crate::native) fn feature_block_construction_references(
         },
         |field| {
             let control = field.control();
-            BlockReferencePosition::enumerate(field.references())
-                .filter_map(|(position, (token, source_offset))| {
-                    let ordinal = usize::try_from(position.ordinal()).ok()?;
-                    Some((ordinal, (control, position, token, source_offset)))
-                })
-                .collect()
+            BlockReferencePosition::enumerate(field.references()).map(
+                |(position, (token, source_offset))| {
+                    let ordinal = usize::try_from(position.ordinal()).map_err(|_| {
+                        CodecError::malformed("NX block reference ordinal exceeds usize")
+                    })?;
+                    Ok((ordinal, (control, position, token, source_offset)))
+                },
+            )
         },
         |(_, _, token, _)| token.value(),
         |id, operation_label, _ordinal, (control, position, token, source_offset), data_block| {
