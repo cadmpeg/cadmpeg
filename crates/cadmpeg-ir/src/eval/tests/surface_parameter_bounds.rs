@@ -323,3 +323,231 @@ fn split_rational_surface_patch_bit_identical() {
     }
     ctx.finish_session().unwrap();
 }
+
+#[test]
+fn separating_plane_bound_cuts_grazing_rational_patch_search() {
+    let radius = 2.0_f64;
+    let gap = 2.0e-5_f64;
+    let tolerance = radius + 1.0e-5_f64;
+    let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
+    // Symmetric cubic curve with exact minimum 0.0 at t = 0.5:
+    // (c0 + 3 * c1) / 4 = (0.25 + 3 * (-1/12)) / 4 = 0.0.
+    let g = [0.25_f64, -1.0 / 12.0, -1.0 / 12.0, 0.25];
+    let poles: Vec<Vec<Point3>> = (0_u8..4)
+        .map(|u| {
+            let su = -0.5 + f64::from(u) / 3.0;
+            (0_u8..4)
+                .map(|v| {
+                    let sv = -0.5 + f64::from(v) / 3.0;
+                    // Tilted bowl whose exact minimum at (0.5, 0.5) sits
+                    // `radius + gap` from origin (0.00001mm past tolerance).
+                    let n_dist = radius + gap + g[usize::from(u)] + g[usize::from(v)];
+                    let x = n_dist * inv_s2 - su * inv_s2;
+                    let y = n_dist * inv_s2 + su * inv_s2;
+                    Point3::new(x, y, sv)
+                })
+                .collect()
+        })
+        .collect();
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(poles, None),
+        false,
+    )
+    .expect("valid tilted grazing patch");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let initial = 2_000_000_usize;
+    let budget = WorkBudget::new(initial);
+    let found = crate::eval::nurbs_surface_parameter_within_tolerance(
+        &ctx,
+        &surface,
+        Point3::new(0.0, 0.0, 0.0),
+        None,
+        tolerance,
+        Some(&budget),
+    )
+    .expect("no session refusal");
+    assert!(found.is_none(), "patch stays strictly outside tolerance");
+    let consumed = initial - budget.remaining();
+    assert!(
+        consumed < 100_000,
+        "expected separating plane bound to prune grazing patch cheaply, consumed {consumed}"
+    );
+    ctx.finish_session().unwrap();
+}
+
+#[test]
+fn separating_plane_bound_handles_large_coords_straddle_tight_hit_and_bad_weight() {
+    let budget = WorkBudget::new(1_000_000);
+    // 1. Large coordinates with tilted plane strictly away from origin.
+    let offset = 1.0e6_f64;
+    let large_patch = crate::eval::RationalBezierSurfacePatch {
+        u_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+        v_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+        u_degree: 1,
+        v_degree: 1,
+        controls: vec![
+            [offset, offset, -50.0, 1.0],
+            [offset, offset, 50.0, 1.0],
+            [offset + 100.0, offset - 100.0, -50.0, 1.0],
+            [offset + 100.0, offset - 100.0, 50.0, 1.0],
+        ],
+    };
+    let (lower, _) = crate::eval::rational_patch_distance_bounds_with_budget(&large_patch, &budget)
+        .expect("finite large patch");
+    let true_dist = (offset * offset + offset * offset).sqrt();
+    assert!(
+        lower <= true_dist,
+        "lower bound {lower} exceeded true distance {true_dist}"
+    );
+    assert!(lower > true_dist - 1.0);
+
+    // 2. Patch straddling origin must keep lower bound == 0.0.
+    let straddle = crate::eval::RationalBezierSurfacePatch {
+        u_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+        v_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+        u_degree: 1,
+        v_degree: 1,
+        controls: vec![
+            [-1.0, -1.0, 0.0, 1.0],
+            [-1.0, 1.0, 0.0, 1.0],
+            [1.0, -1.0, 0.0, 1.0],
+            [1.0, 1.0, 0.0, 1.0],
+        ],
+    };
+    let (straddle_lb, _) =
+        crate::eval::rational_patch_distance_bounds_with_budget(&straddle, &budget)
+            .expect("finite straddle patch");
+    assert_eq!(straddle_lb, 0.0);
+
+    // 3. Non-positive weight falls back to None without panicking.
+    let bad_weight = crate::eval::RationalBezierSurfacePatch {
+        u_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+        v_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+        u_degree: 1,
+        v_degree: 1,
+        controls: vec![
+            [1.0, 1.0, 0.0, 0.0],
+            [1.0, 2.0, 0.0, 1.0],
+            [2.0, 1.0, 0.0, 1.0],
+            [2.0, 2.0, 0.0, 1.0],
+        ],
+    };
+    assert!(
+        crate::eval::rational_patch_distance_bounds_with_budget(&bad_weight, &budget).is_none()
+    );
+
+    // 4. Tight tolerance where a tilted bowl's true surface minimum dips 1e-9 below tolerance.
+    let radius = 2.0_f64;
+    let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
+    let g = [0.25_f64, -1.0 / 12.0, -1.0 / 12.0, 0.25];
+    let poles: Vec<Vec<Point3>> = (0_u8..4)
+        .map(|u| {
+            let su = -0.5 + f64::from(u) / 3.0;
+            (0_u8..4)
+                .map(|v| {
+                    let sv = -0.5 + f64::from(v) / 3.0;
+                    let n_dist = (radius - 1.0e-9) + g[usize::from(u)] + g[usize::from(v)];
+                    Point3::new(
+                        n_dist * inv_s2 - su * inv_s2,
+                        n_dist * inv_s2 + su * inv_s2,
+                        sv,
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(poles, None),
+        false,
+    )
+    .expect("valid dipping tilted patch");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let hit = crate::eval::complete_nurbs_surface_starts(
+        &ctx,
+        &surface,
+        Point3::new(0.0, 0.0, 0.0),
+        None,
+        Some(radius),
+        &budget,
+    )
+    .expect("no session refusal");
+    assert!(
+        hit.is_some(),
+        "dipping patch within 1e-9 of tolerance must be found"
+    );
+    ctx.finish_session().unwrap();
+}
+
+#[test]
+fn separating_plane_bound_is_sound_for_subnormal_and_near_max_controls() {
+    use crate::math::portable::Portable;
+
+    let budget = WorkBudget::new(1_000_000);
+    // Exact subnormal counterexample where dividing by a subnormal m_norm
+    // would yield ||n|| > 1 and overshoot the true distance.
+    let min_sub = f64::from_bits(1);
+    for scale in [1.0_f64, 2.0_f64.powi(41)] {
+        let y = 2.0 * min_sub * scale;
+        let z = 4.0 * min_sub * scale;
+        let patch = crate::eval::RationalBezierSurfacePatch {
+            u_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+            v_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+            u_degree: 0,
+            v_degree: 0,
+            controls: vec![[0.0, y, z, 1.0]],
+        };
+        let (lower, _) = crate::eval::rational_patch_distance_bounds_with_budget(&patch, &budget)
+            .expect("finite subnormal patch");
+        let exact = y.portable_hypot(z);
+        assert!(
+            lower <= exact,
+            "scale={scale}: lower {lower:e} exceeded exact {exact:e}"
+        );
+    }
+    // Check surface_clearance on the exact subnormal patch with radius 4.6 * MIN_SUB.
+    let sub_surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![
+                    Point3::new(0.0, 2.0 * min_sub, 4.0 * min_sub),
+                    Point3::new(0.0, 2.0 * min_sub, 4.0 * min_sub),
+                ],
+                vec![
+                    Point3::new(0.0, 2.0 * min_sub, 4.0 * min_sub),
+                    Point3::new(0.0, 2.0 * min_sub, 4.0 * min_sub),
+                ],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("subnormal surface");
+    assert_eq!(
+        crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
+            &sub_surface,
+            Point3::new(0.0, 0.0, 0.0),
+            4.6 * min_sub,
+            &budget,
+        ),
+        Some(false)
+    );
+    // Near-f64::MAX patch must stay finite and sound without overflowing.
+    let big = f64::MAX * 0.25;
+    let max_patch = crate::eval::RationalBezierSurfacePatch {
+        u_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+        v_domain: IncreasingParameterInterval::new([0.0, 1.0]).unwrap(),
+        u_degree: 0,
+        v_degree: 0,
+        controls: vec![[big, big, 0.0, 1.0]],
+    };
+    let (max_lb, _) = crate::eval::rational_patch_distance_bounds_with_budget(&max_patch, &budget)
+        .expect("finite near-max patch");
+    let exact_big = big.portable_hypot(big);
+    assert!(max_lb.is_finite() && max_lb <= exact_big);
+}

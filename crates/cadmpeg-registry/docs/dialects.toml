@@ -3289,3 +3289,197 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the BRL-CAD v5 and v4 database identities"
 discriminants = { header = "any input lacking a valid BRL-CAD v5 Header Object or v4 ID_IDENT granule" }
 witness = "code:crates/cadmpeg-codec-brlcad/src/container.rs"
+
+
+
+# --------------------------------------------------------------------------
+# Kubotek KeyCreator / CADKEY (.ckd)
+# --------------------------------------------------------------------------
+# Kubotek KeyCreator (and its CADKEY predecessor) stores native parts,
+# assemblies, and 2D drawing layouts in `.ckd` files across two container
+# envelopes:
+#   - OLE2 Compound File Binary (`ckd:cfb`): CFBF containers carrying
+#     KeyCreator/CADKEY/Kubotek/CKD directory markers or companion CAD streams
+#     (`PartData`, `ModelData`, `ACIS`) corroborated by vendor
+#     `SummaryInformation` metadata.
+#   - Native binary stream (`ckd:binary`): explicit CADKEY / KeyCreator /
+#     Kubotek binary `.ckd` framing headers at offset 0.
+#   - Refused residual (`ckd:unknown`): inputs matching neither container
+#     envelope are rejected at detection and refused with `WrongFormat`.
+[format.ckd]
+complete = false
+aliases = ["keycreator", "cadkey", "kubotek"]
+
+[[dialect]]
+id = "ckd:cfb"
+title = "Kubotek KeyCreator / CADKEY OLE2 compound document (.ckd)"
+discriminants = { container = "cfb", markers = "KeyCreator/CADKEY/Kubotek/CKD storage or stream markers, or PartData/ModelData/ACIS corroborated by KeyCreator/CADKEY/Kubotek SummaryInformation" }
+witness = "spec:docs/formats/ckd.md"
+
+[[dialect]]
+id = "ckd:binary"
+title = "Kubotek KeyCreator / CADKEY native binary document (.ckd)"
+discriminants = { container = "stream", header = "explicit CADKEY / KeyCreator / Kubotek binary .ckd framing signature" }
+witness = "spec:docs/formats/ckd.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Inputs without a KeyCreator / CADKEY CFB or binary
+# framing signature are rejected by detection and refused with `WrongFormat`.
+id = "ckd:unknown"
+unknown_kind = "detect-unreachable"
+title = "Unrecognized KeyCreator / CADKEY input"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-ckd/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# ASCON KOMPAS-3D (.m3d, .a3d, .cdw)
+# --------------------------------------------------------------------------
+# ASCON KOMPAS-3D part (`.m3d`), assembly (`.a3d`), and 2D drawing (`.cdw`)
+# containers occur in two physical generations:
+#   - Modern v17+ ZIP packages carrying `MetaInfo` / `MetaProductInfo` XML
+#     manifests alongside opaque binary `Model` / `C3D` / `Graphic` streams
+#     (`kompas:m3d-zip`, `kompas:a3d-zip`, `kompas:cdw-zip`).
+#   - Legacy pre-v17 OLE2 Compound File Binary (CFBF) containers carrying
+#     `FileHeader` / `MetaInfo` / `Kompas*` / `Model` / `Part` / `Assembly` /
+#     `Drawing` streams (`kompas:ole2`).
+[format.kompas]
+complete = false
+aliases = ["kompas3d", "m3d", "a3d", "cdw"]
+
+[[dialect]]
+id = "kompas:m3d-zip"
+title = "ASCON KOMPAS-3D v17+ ZIP part (.m3d)"
+discriminants = { container = "zip", manifest = "MetaInfo / MetaProductInfo XML (part/m3d) and Model/C3D streams" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+id = "kompas:a3d-zip"
+title = "ASCON KOMPAS-3D v17+ ZIP assembly (.a3d)"
+discriminants = { container = "zip", manifest = "MetaInfo / MetaProductInfo XML (assembly/a3d) with component references" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+id = "kompas:cdw-zip"
+title = "ASCON KOMPAS-3D v17+ ZIP drawing (.cdw)"
+discriminants = { container = "zip", manifest = "MetaInfo XML (drawing/cdw) and Graphic/Stamp/Sheet streams" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+id = "kompas:ole2"
+title = "ASCON KOMPAS-3D legacy OLE2 compound container (.m3d/.a3d/.cdw)"
+discriminants = { container = "cfb", marker = "FileHeader / MetaInfo / MetaProductInfo / Kompas* CFB streams" }
+witness = "spec:docs/formats/kompas.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and `open()` refuses with `WrongFormat`)
+# for inputs matching neither a KOMPAS-3D ZIP package nor a KOMPAS-3D OLE2 CFBF.
+id = "kompas:unknown"
+title = "Unrecognized KOMPAS-3D input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-kompas/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# C3D Labs Geometric Kernel (.c3d)
+# --------------------------------------------------------------------------
+# C3D Labs (ASCON / KOMPAS-3D) geometric modeling kernel standalone `.c3d`
+# model streams (`MbModel`) across three canonical container forms:
+#   - Binary (`c3d:binary`): versioned binary header (`C3D\0` / `C3DB` +
+#     endianness/encoding flags + kernel version) or labeled binary header
+#     (`c3d:binary`, `#C3D-V<M>.<m> binary`, `C3D V<M>.<m> binary`, or
+#     `MbModel C3D binary`).
+#   - ASCII (`c3d:ascii`): structured ASCII stream header (`c3d:ascii`,
+#     `#C3D-V<M>.<m> ascii`, `C3D V<M>.<m> ascii`, or `VersionedBinary`
+#     envelope with ASCII mode `0x02`).
+#   - ZIP-wrapped (`c3d:zip`): ZIP archive wrapping a verified canonical
+#     `.c3d` binary or ASCII model stream member.
+#   - Residual refusal (`c3d:unknown`): recognized C3D framing prefix with
+#     unrecognized encoding mode, reserved flag bits, or truncated header;
+#     detection returns `Confidence::No` and forced decode refuses with
+#     `UnsupportedDialect`.
+[format.c3d]
+complete = false
+aliases = ["c3dlabs"]
+
+[[dialect]]
+id = "c3d:binary"
+title = "C3D Labs Geometric Kernel binary model stream (.c3d)"
+discriminants = { container = "stream", header = "C3D\\0 / C3DB versioned binary header (mode 0x01) or labeled binary stream header" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+id = "c3d:ascii"
+title = "C3D Labs Geometric Kernel ASCII model stream (.c3d)"
+discriminants = { container = "stream", header = "c3d:ascii / #C3D-V<M>.<m> ascii / C3D V<M>.<m> ascii header or versioned binary mode 0x02" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+id = "c3d:zip"
+title = "ZIP-wrapped C3D Labs Geometric Kernel model container (.c3d)"
+discriminants = { container = "zip", member = "verified canonical .c3d kernel stream member without foreign CAD ZIP markers" }
+witness = "spec:docs/formats/c3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Inputs carrying a recognized C3D header prefix
+# (`C3D\0`, `C3DB`, `c3d:`, `#C3D-`, or a ZIP wrapping one) with an
+# unsupported encoding mode, non-zero reserved flag bits, or truncated
+# header fail detection (`Confidence::No`) and are refused by decode with
+# `CodecError::UnsupportedDialect`.
+id = "c3d:unknown"
+title = "Unsupported or noncanonical C3D Labs stream framing"
+unknown_kind = "refused-residual"
+discriminants = { container = "noncanonical", header = "C3D prefix with unsupported encoding mode, reserved flags, or truncated header" }
+witness = "code:crates/cadmpeg-codec-c3d/src/header.rs"
+
+
+
+# --------------------------------------------------------------------------
+# TopSolid (.TopPrt, .TopAsm, .top)
+# --------------------------------------------------------------------------
+# TopSolid (Missler Software / TopSolid SAS) spans two container generations:
+#   - TopSolid 7 Part (`topsolid:v7-part`): `.TopPrt` ZIP package or TopSolid 7
+#     binary stream carrying `TopSolid` / `Missler` / `TopSolid.Cad` /
+#     `TopSolid.Kernel` part document headers and optional embedded Parasolid
+#     transmit payloads.
+#   - TopSolid 7 Assembly (`topsolid:v7-asm`): `.TopAsm` ZIP package or
+#     TopSolid 7 binary stream carrying explicit assembly document/constraint
+#     markers (`TopAsm`, `AssemblyDocument`, `TopSolid.Cad.Assembly`,
+#     `AssemblyConstraints`).
+#   - TopSolid 6 (`topsolid:v6`): legacy Missler TopSolid v6 `.top` OLE2 CFBF
+#     or binary stream carrying `Missler` / `TopSolid` / `Top6` markers.
+#   - Unrecognized (`topsolid:unknown`): detection returns `Confidence::No`
+#     (or `Low` for markerless ZIP prefixes, `No` on `detect_whole`) and open
+#     refuses with `WrongFormat`.
+[format.topsolid]
+complete = false
+aliases = ["topprt", "topasm"]
+
+[[dialect]]
+id = "topsolid:v7-part"
+title = "TopSolid 7 Part (.TopPrt)"
+discriminants = { container = "zip-or-stream", marker = "TopSolid/Missler v7 part manifest, TopSolid.Cad.Design, or TopPrt framing" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+id = "topsolid:v7-asm"
+title = "TopSolid 7 Assembly (.TopAsm)"
+discriminants = { container = "zip-or-stream", marker = "TopSolid/Missler v7 assembly manifest, TopSolid.Cad.Assembly, AssemblyConstraints, or TopAsm framing" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+id = "topsolid:v6"
+title = "TopSolid 6 Legacy (.top)"
+discriminants = { container = "cfb-or-stream", marker = "OLE2 CFB with TopSolid6/Top6/Missler streams or legacy TopSolid v6 binary header" }
+witness = "spec:docs/formats/topsolid.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` on whole inputs and `open()` refuses with
+# `WrongFormat` for inputs that match none of `topsolid:v7-part`,
+# `topsolid:v7-asm`, or `topsolid:v6`.
+id = "topsolid:unknown"
+title = "Unrecognized TopSolid input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-topsolid/src/container.rs"

@@ -13,8 +13,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, SketchConstraint,
-    SketchEntity, SketchRelation,
+    DefiningRole, Derivation, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
+    SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::ids::IdentityKey;
@@ -347,6 +347,7 @@ pub(super) fn project(
     let mut out = ProjectedRelations {
         entities: Vec::new(),
         constraints: Vec::new(),
+        derived: BTreeMap::new(),
         unread: BTreeMap::new(),
         disagrees: BTreeMap::new(),
     };
@@ -393,6 +394,7 @@ pub(super) fn project(
 pub(super) struct ProjectedRelations {
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
+    pub(super) derived: BTreeMap<SketchEntityId, Derivation>,
     pub(super) unread: BTreeMap<(String, &'static str), usize>,
     pub(super) disagrees: BTreeMap<(String, &'static str), usize>,
 }

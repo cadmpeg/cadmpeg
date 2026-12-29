@@ -10,7 +10,6 @@ use crate::loss::CreoLossCode;
 use super::super::feature_history::dimensions::feature_relation_table_expected_rows;
 use super::super::sketch_ids::{feature_definition_has_sketch_design, model_sketch_id};
 use super::super::sketch_transfer::transfer::expected_segment_rows;
-use super::report_losses::push_report_loss;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -311,9 +310,8 @@ pub(super) fn push_configuration_driver_loss(
     table: Option<crate::container::FamilyTableRecord>,
 ) {
     if let Some(crate::container::FamilyTablePointer::Entity(id)) = table.map(|row| row.pointer) {
-        push_report_loss(
+        CreoLossCode::ConfigurationDriverUnresolved.push(
             losses,
-            CreoLossCode::ConfigurationDriverUnresolved,
             format_args!(
                 "The referenced configuration driver table retains unresolved traversal and row \
                  semantics: entity {id}"

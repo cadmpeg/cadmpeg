@@ -185,12 +185,22 @@ pub(super) struct UserData<'a> {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub(super) struct Camera<'a> {
+    pub(super) projection: u8,
+    pub(super) position: [f32; 3],
+    pub(super) target: [f32; 3],
+    pub(super) up: [f32; 3],
+    pub(super) field: [f32; 2],
+    pub(super) name: Option<&'a [u8]>,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(super) enum Record<'a> {
     UserData(UserData<'a>),
     Comment,
     FileInfo,
     Bounds,
-    ViewCamera,
+    ViewCamera(Camera<'a>),
     Open(&'a [u8]),
     Close,
     Reopen(u32),

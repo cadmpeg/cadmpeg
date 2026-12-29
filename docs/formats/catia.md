@@ -2042,7 +2042,12 @@ Each pair associates parameters on two representations of the same
 model-space curve. The entries are parameter values, not Cartesian poles.
 An extrusion uses the first representation lifted through its support over
 the active reference interval. The map alone does not establish a unique
-intersection of the two support surfaces.
+intersection of the two support surfaces. Where every stored pair matches
+within `max(1e-9, 4·ε·max(|a|, |b|))`, the map acts as the identity across
+its stored parameter interval. Where at least three stored pairs share one
+constant offset `b − a` within `64·ε·max(1, |stored parameters|)` and the
+stored fit tolerance satisfies the same bound, the map translates
+parameters within its stored interval by that offset.
 
 For `b5 03 0f`, the 113-byte payload is `80 center:3f64le direction_x:3f64le direction_y:3f64le radius:f64le parameter_range:2f64le one:f64le chart_origin:f64le`. The directions are orthogonal unit vectors, the radius is positive, and `one=1`. Dividing the active parameter interval and `chart_origin` by the radius produces a strictly increasing angular interval inside a centered full-turn domain beginning at `chart_origin/radius`; the active interval spans at most `2π`. The arc-length chart is `P(U)=center+radius·(cos(U/radius)·direction_x+sin(U/radius)·direction_y)`.
 
@@ -2884,7 +2889,7 @@ The high byte of the third scalar gives the material condition: `0` and `8` none
 
 The `TolBloc` parameter group holds a `TolNumValue` magnitude and a `TolTabValue` tabulation. A parameter entity has lead `2`, a definition prefix of two lead bytes (`00`/`10` then `00`, `04`, `08`, or `0C`; or `01 04`; or `08 08`) and two selectors that name the value type (`LENGTH` for a magnitude, `String` for a tabulation or label) and the role, and a paired object frame `14 01 <class:compact> <owner:identity> 7C 0A 07 00 00 00 FE` whose owner is the tolerance entity. Its definition suffix ends with `03 <class:compact>` exactly once. When the declaration stores a key, the magnitude or exactly one entity of the reference group carries it. A parameter entity carries a key where its definition suffix holds `80 <key:u32le> 80 <u32le> (81 | 82)` or `80 <key:u32le> 80 <u32le> 80 <u32le>` immediately before that ending, exactly once. An inline entity, such as a `CATMmrTTRS`, carries a key where its body continues `EA <entity_id:u32le> 81 80 <key:u32le>`. A tolerance whose key has another carrier stays native.
 
-A magnitude record suffix is `<atom>{3} <schema=LENGTH> <value> 81 <trailer>`, with `trailer` in `92`, `93`, `9B`, and `DB`. `E6 <bits:u64le>` is a finite length in millimetres. An unset magnitude, `E7`, is `1` mm, and the control `E8` is `0` mm. A tolerance whose magnitude has another value form, or a negative value, transfers without a magnitude. A tabulation has the value payload `FE` and the suffix `<atom>{3} <schema=String> <37 | 32 <entry:u32le>> 81 <trailer>`.
+A magnitude record suffix is `<atom>{3} <schema=LENGTH> <value> 81 <trailer>`, with `trailer` in `92`, `93`, `9A`, `9B`, and `DB`. `E6 <bits:u64le>` is a finite length in millimetres. An unset magnitude, `E7`, is `1` mm, and the control `E8` is `0` mm. A tolerance whose magnitude has another value form, or a negative value, transfers without a magnitude. A tabulation has the value payload `FE` and the suffix `<atom>{3} <schema=String> <37 | 32 <entry:u32le>> 81 <trailer>`.
 
 A `TolWiDRF` field selects the datum frame with a one-item reference group naming a `CATTPSReferenceFrame` entity. The frame's `FrameBloc` references are distinct `CATTPSDatum` entities in precedence order, and its parameter group is empty. Its declaration has one scalar fewer than the datum count. Scalar `i` relates datums `i` and `i+1`: `1` starts the next precedence and `2` places both in one common compartment. Each datum's `LabelBloc` has one parameter, a `Label` `String` entity whose suffix is `84 93 82 <schema=String> <label-entry> 81 <trailer>`. The label is the nonblank catalog entry. A `CATTPSToleranceWithDRF` whose frame or one of its datums does not read transfers without a datum system and states `unstated: members`.
 
@@ -3687,7 +3692,10 @@ A record of the class `Solid` or `SurfaceSolid` in the list stands for the featu
 | any | none | none | a face that the feature generates |
 | any | none | one face | that face, which the feature changes |
 | `EdgeFillet`, `TritangentFillet`, `FaceFillet`, `Chamfer`, `CATSmCorner`, `CATSmChamfer` | none | two or more faces | the blend or the chamfer of the faces |
-| another body feature, a Boolean, or a pattern | none | two or more faces | one face that the children merge into |
+| another body feature, a sheet-metal feature, a Boolean, or a pattern | none | two or more faces | one face that the children merge into |
+| `CATSmd_Wall`, `CATSmCutOut` | none | one sketch element | a face generated from the element |
+| `CATSmCutOut` | none | one unassumed face and one sketch element | a partial face generated from the element (the cut face is omitted) |
+| `Rib`, `Slot` | `0` | one profile sketch element and one path curve or element | a side face with role `catia:key:0`, partial (the path is omitted; two sketch elements require `Profile` or `ExtendedProfile` to select the profile, and a path entity must not be assumed) |
 | `Pad`, `Pocket` | `0` | one sketch element | the side face of the element |
 | `Pad`, `Pocket` | `1` | none | the cap at the start limit |
 | `Pad`, `Pocket` | `2` | none | the cap at the end limit |
@@ -3731,7 +3739,7 @@ A key of `*` and an uppercase hexadecimal number without leading zeros is the in
 
 The kind of a child follows from its class: a wireframe feature makes edges, a point makes vertices, and a `Feature*` record has the kind of its selection. Another child has the kind of its parent. The children of a node that cuts elements or that selects an edge or a vertex by several children are faces.
 
-The one child of the last row is the profile that a `GSMPositionTransfo` record puts in place, or else the element of the profile sketch, or else the one element of a sketch, or else the only child. Where none of them applies, the name has no child. A name with an assumed form, other than a selection record with one child, reports `design.name-form-assumed`, and no current face takes it as its name.
+The one child of the last row is the profile that a `GSMPositionTransfo` record puts in place, or else the element of the profile sketch (`Profile` or `ExtendedProfile`), or else the one element of a sketch, or else the only child. Where none of them applies, the name has no child. A name with an assumed form, other than a selection record with one child, reports `design.name-form-assumed`, and no current face takes it as its name.
 
 **Partial names.** A name is partial when it leaves out a child of the last row, or a sketch element that is not known. The element is not known when the node of the sketch has no key, as for a projected element, or when the sketch does not state the element. More than one entity can have a partial name. A label with a partial name takes the later features of a member of the naming report only where every member of the report is read and one member makes all the entities of the report with this name. A selection or a current face with a partial name reports `design.name-form-assumed`.
 
@@ -3770,7 +3778,7 @@ The body of a result opens with 15 bytes:
 | `+9` | `u16le` | 4 |
 | `+11` | `u32le` | entity identity of the record that has the result |
 
-Each row body ends exactly at its stored length. A member is one node of a name: the entity of its result, its key, and its sources have the meaning of the record, the key, and the children of a label node.
+Each row body ends exactly at its stored length. A member is one node of a name: the entity of its result, its key, and its sources have the meaning of the record, the key, and the children of a label node. A member of a `GSMTranslate`, `GSMRotate`, `GSMSymmetry`, `GSMScaling`, `GSMProject`, `GSMNear`, `GSMTrim`, `GSMSplit`, `GSMAssemble`, `GSMExtract`, `GSMBoundary`, or `GSMExtrapol` result with no own kind and one entity source inherits the kind of that source.
 
 The result of a `Solid` record lists each cell of the solid that its owner feature makes. The sources of that result include the solids that the feature reads. A tag of a member is the kernel tag of a carrier (§5). For a face of an E5 stream, it is the record identity of the face (§9). The last result of a `Solid` record that lists the tag has the current name of the face on that carrier, or of the face with that record identity. Where no `Solid` result lists it, the last other result that lists it has the name.
 

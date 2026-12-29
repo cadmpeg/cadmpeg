@@ -7,7 +7,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
-    Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
+    Contact, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
 use cadmpeg_ir::math::Point2;
@@ -25,6 +25,7 @@ use crate::layout::{
     fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, orientation_2d, pair_relation_2d,
     symmetric_2d,
 };
+use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
 
 const HORIZ_CLASS: &str = "CLSID_JHoriz2d";
@@ -780,6 +781,134 @@ fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
     }
 }
 
+fn same_planar_curve(a: &PlanarCurve, b: &PlanarCurve) -> bool {
+    let close = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) <= EPS_OFFSET_MM;
+    match (a, b) {
+        (PlanarCurve::Line { start: a0, end: a1 }, PlanarCurve::Line { start: b0, end: b1 }) => {
+            let (a0, a1, b0, b1) = (a0.get(), a1.get(), b0.get(), b1.get());
+            (close((a0.u, a0.v), (b0.u, b0.v)) && close((a1.u, a1.v), (b1.u, b1.v)))
+                || (close((a0.u, a0.v), (b1.u, b1.v)) && close((a1.u, a1.v), (b0.u, b0.v)))
+        }
+        (
+            PlanarCurve::Circle {
+                center: ac,
+                radius: ar,
+            },
+            PlanarCurve::Circle {
+                center: bc,
+                radius: br,
+            },
+        ) => {
+            let (ac, bc) = (ac.get(), bc.get());
+            close((ac.u, ac.v), (bc.u, bc.v)) && (ar.get() - br.get()).abs() <= EPS_OFFSET_MM
+        }
+        (
+            PlanarCurve::Arc {
+                center: ac,
+                radius: ar,
+                ..
+            },
+            PlanarCurve::Arc {
+                center: bc,
+                radius: br,
+                ..
+            },
+        ) => {
+            let (ac, bc) = (ac.get(), bc.get());
+            if !close((ac.u, ac.v), (bc.u, bc.v)) || (ar.get() - br.get()).abs() > EPS_OFFSET_MM {
+                return false;
+            }
+            let (Ok(Some([a0, a1])), Ok(Some([b0, b1]))) = (curve_ends(a), curve_ends(b)) else {
+                return false;
+            };
+            let ends_match = (close(a0, b0) && close(a1, b1)) || (close(a0, b1) && close(a1, b0));
+            match (
+                ends_match,
+                point_position(a, PointKind::Midpoint),
+                point_position(b, PointKind::Midpoint),
+            ) {
+                (true, Some(ma), Some(mb)) => close(ma, mb),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn project_proxy_offset(rctx: &mut RelationCtx<'_, '_>, raw_pairs: &[(u32, u32)]) -> MemberOutcome {
+    let mut entries = Vec::with_capacity(raw_pairs.len());
+    for &(src, dst) in raw_pairs {
+        let Some((id_d, cd)) = rctx.sketch.curves.get(&dst) else {
+            return MemberOutcome::Unread(rctx.missing_operand_reason(&[src, dst]));
+        };
+        if !is_curve(cd) {
+            return MemberOutcome::Unread("unsupported operand type");
+        }
+        if rctx.out.derived.contains_key(id_d) {
+            return MemberOutcome::Unread("conflicting derived operand");
+        }
+        let Some(projected) = origin_proxy::resolve_projected_curve(
+            rctx.cluster,
+            rctx.types,
+            &rctx.sketch.frame,
+            src,
+        ) else {
+            return MemberOutcome::Unread("proxy operand");
+        };
+        let exact = same_planar_curve(&projected.curve, cd);
+        entries.push((id_d.clone(), cd, projected, exact));
+    }
+    if entries.iter().all(|(_, _, _, exact)| *exact) {
+        for (id_d, _, projected, _) in entries {
+            rctx.out.derived.insert(
+                id_d,
+                Derivation::new(DerivationMode::Project, projected.source),
+            );
+        }
+        return MemberOutcome::Emitted;
+    }
+    let mut distances = Vec::with_capacity(entries.len());
+    for (_, cd, projected, _) in &entries {
+        let Some(dist) = signed_offset(&projected.curve, cd) else {
+            return MemberOutcome::Disagrees("offset pair is not parallel or concentric");
+        };
+        distances.push(dist);
+    }
+    let Some(&first) = distances.first() else {
+        return MemberOutcome::Unread("unexpected record length");
+    };
+    if distances
+        .iter()
+        .any(|&d| !d.is_finite() || (d - first).abs() > EPS_OFFSET_MM)
+    {
+        if distances
+            .iter()
+            .all(|&d| d.is_finite() && (d.abs() - first.abs()).abs() <= EPS_OFFSET_MM)
+        {
+            return MemberOutcome::Unread("offset pairs have conflicting signed directions");
+        }
+        return MemberOutcome::Disagrees("offset pairs have unequal distances");
+    }
+    if first.abs() <= EPS_OFFSET_MM {
+        return MemberOutcome::Unread("offset pair endpoints do not match");
+    }
+    let Some(length) = Length::new(first) else {
+        return MemberOutcome::Unread("invalid offset distance");
+    };
+    for (id_d, _, projected, _) in entries {
+        rctx.out.derived.insert(
+            id_d,
+            Derivation::new(
+                DerivationMode::Offset {
+                    distance: Dimension::Literal(length),
+                },
+                projected.source,
+            ),
+        );
+    }
+    MemberOutcome::Emitted
+}
+
 fn project_offset(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
@@ -795,10 +924,12 @@ fn project_offset(
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
     let count = rows.len() / OFFSET_ENTRY_LEN;
-    let mut pairs = Vec::with_capacity(count);
+    let mut raw_pairs = Vec::with_capacity(count);
+    let mut all_sources = Vec::with_capacity(count);
     let mut sources = BTreeSet::new();
     let mut results = BTreeSet::new();
-    let mut distances = Vec::with_capacity(count);
+    let mut sketch_sources = 0usize;
+    let mut proxy_sources = 0usize;
     for index in 0..count {
         let base = OFFSET_FIRST_ENTRY + index * OFFSET_ENTRY_LEN;
         let (Some(src), Some(dst), Some(zero)) = (
@@ -811,7 +942,30 @@ fn project_offset(
         if zero != 0 || src == dst || !results.insert(dst) {
             return Ok(MemberOutcome::Unread("unsupported offset pair layout"));
         }
+        if rctx.sketch.curves.contains_key(&src) {
+            sketch_sources += 1;
+        } else if rctx
+            .cluster
+            .object_of_class(rctx.types, src, PROXY_CLASS)
+            .is_some()
+        {
+            proxy_sources += 1;
+        }
+        all_sources.push(src);
         sources.insert(src);
+        raw_pairs.push((src, dst));
+    }
+    if proxy_sources == count {
+        return Ok(project_proxy_offset(rctx, &raw_pairs));
+    }
+    if sketch_sources != count {
+        return Ok(MemberOutcome::Unread(
+            rctx.missing_operand_reason(&all_sources),
+        ));
+    }
+    let mut pairs = Vec::with_capacity(count);
+    let mut distances = Vec::with_capacity(count);
+    for &(src, dst) in &raw_pairs {
         let (Some((id_s, cs)), Some((id_d, cd))) =
             (rctx.sketch.curves.get(&src), rctx.sketch.curves.get(&dst))
         else {

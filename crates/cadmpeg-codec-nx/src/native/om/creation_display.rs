@@ -61,15 +61,18 @@ fn push_relation(
 }
 
 fn finalize_relations(
-    mut relations: Vec<RmCreationDisplayDataRelation>,
+    relations: Vec<RmCreationDisplayDataRelation>,
 ) -> Result<Vec<RmCreationDisplayDataRelation>, CodecError> {
-    relations.sort_by_key(|left| left.encoding.offset());
-    for (ordinal, relation) in relations.iter_mut().enumerate() {
-        relation.ordinal = u32::try_from(ordinal)
-            .map_err(|_| CodecError::malformed("NX creation display ordinal overflows u32"))?;
-        relation.id = format!("nx:rm-creation-display-data-relations:relation#{ordinal}");
-    }
-    Ok(relations)
+    super::finalize_rm_records(
+        relations,
+        |relation| relation.encoding.offset(),
+        "nx:rm-creation-display-data-relations:relation#",
+        "NX creation display ordinal overflows u32",
+        |relation, ordinal, id| {
+            relation.ordinal = ordinal;
+            relation.id = id;
+        },
+    )
 }
 
 pub(in crate::native) fn rm_creation_display_data_relations(
