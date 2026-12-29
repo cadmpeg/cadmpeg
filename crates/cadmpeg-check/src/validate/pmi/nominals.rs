@@ -8,11 +8,17 @@ use std::collections::BTreeMap;
 
 use super::error;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::pmi::{PmiDimension, PmiQuantity};
 use cadmpeg_ir::report::check::Finding;
+
+#[derive(Default)]
+pub(super) struct ResolvedNominal {
+    pub(super) quantity: Option<PmiQuantity>,
+    pub(super) number: Option<f64>,
+}
 
 pub(super) struct BoundParameters<'a> {
     design: BTreeMap<&'a str, &'a DesignParameter>,
@@ -33,6 +39,26 @@ impl<'a> BoundParameters<'a> {
     pub(super) fn design(&self, id: &str) -> Option<&'a DesignParameter> {
         self.design.get(id).copied()
     }
+
+    pub(super) fn nominal(&self, dimension: &PmiDimension) -> ResolvedNominal {
+        match dimension.nominal.as_ref() {
+            Some(Dimension::Literal(value)) => ResolvedNominal {
+                quantity: Some(value.quantity),
+                number: Some(value.value.get()),
+            },
+            Some(Dimension::Parameter(id) | Dimension::Negated(id)) => {
+                let parameter = self.design(id.as_str());
+                ResolvedNominal {
+                    quantity: parameter.and_then(|p| bound_quantity(p.kind.as_ref()?)),
+                    number: parameter.and_then(|p| match p.value.as_ref() {
+                        Some(ParameterValue::Number(size)) => Some(size.get()),
+                        _ => None,
+                    }),
+                }
+            }
+            None => ResolvedNominal::default(),
+        }
+    }
 }
 
 pub(super) fn bound_quantity(kind: &ValueKind) -> Option<PmiQuantity> {
@@ -46,18 +72,6 @@ pub(super) fn bound_quantity(kind: &ValueKind) -> Option<PmiQuantity> {
         | ValueKind::Boolean
         | ValueKind::Text
         | ValueKind::Native(_) => None,
-    }
-}
-
-pub(super) fn nominal_quantity(
-    parameters: &BoundParameters<'_>,
-    dimension: &PmiDimension,
-) -> Option<PmiQuantity> {
-    match dimension.nominal.as_ref()? {
-        Dimension::Literal(value) => Some(value.quantity),
-        Dimension::Parameter(id) | Dimension::Negated(id) => parameters
-            .design(id.as_str())
-            .and_then(|parameter| bound_quantity(parameter.kind.as_ref()?)),
     }
 }
 

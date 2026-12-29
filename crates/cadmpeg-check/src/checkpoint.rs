@@ -69,10 +69,7 @@ impl ModelCheckpoint {
             )*};
         }
         cadmpeg_ir::document::arena_registry!(admit_truncation);
-        macro_rules! truncate_arenas {
-            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => { $(document.$home.$field.truncate(self.length::<$ty>());)* };
-        }
-        cadmpeg_ir::document::arena_registry!(truncate_arenas);
+        cadmpeg_ir::document::truncate_arenas(document, &self.lengths);
         Ok(())
     }
 

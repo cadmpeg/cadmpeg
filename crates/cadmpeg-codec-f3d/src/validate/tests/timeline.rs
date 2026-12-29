@@ -192,3 +192,26 @@ fn scope_order_is_checked_only_where_the_document_holds_design_intent() {
         }
     });
 }
+
+#[test]
+fn cyclic_scope_history_dependency_reports_validator_finding() {
+    use cadmpeg_core::decode::DecodeDepth;
+
+    let mut native = forward_history_native();
+    native.design_parameter_scopes = vec![
+        history_scope(100, 1, None),
+        history_scope(101, 9, Some(7)),
+        history_scope(201, 5, Some(7)),
+        history_scope(202, 7, Some(5)),
+    ];
+    crate::test_support::with_decode_context(|service_ctx| {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        ir.set_scope(DecodeDepth::Design.scope());
+        let ctx = super::validation_ctx(&ir, &native, service_ctx);
+        let mut findings = Vec::new();
+        super::super::design_records::validate_feature_timelines(&ctx, &mut findings).unwrap();
+        assert!(findings.iter().any(|finding| {
+            finding.message == "Fusion Design scope history-state dependency is cyclic"
+        }));
+    });
+}
