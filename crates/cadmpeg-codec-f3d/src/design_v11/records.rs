@@ -15,7 +15,8 @@ use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
-    effective_scope_previous_history_state_id, histories_of_scope, pair_holders, HistoryLinks,
+    agreed_previous, effective_scope_previous_history_state_id, histories_of_scope, pair_holders,
+    HistoryLinks,
 };
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
@@ -215,15 +216,11 @@ impl BodySlotIndex {
         bound: Option<&String>,
     ) -> Option<i64> {
         scope.previous_history_state_id().or_else(|| {
-            let state_id = scope.history_state_id()?;
-            let mut holders = self.of_document(&scope.id).filter(|(_, history)| {
-                bound.is_none_or(|id| *id == history.id) && history.links.state(state_id).is_some()
-            });
-            let (_, holder) = holders.next()?;
-            holders
-                .next()
-                .is_none()
-                .then(|| holder.links.previous(state_id))?
+            let histories = self
+                .of_document(&scope.id)
+                .filter(|(_, history)| bound.is_none_or(|id| *id == history.id))
+                .map(|(_, history)| &history.links);
+            agreed_previous(histories, scope.history_state_id()?)
         })
     }
 
@@ -248,6 +245,34 @@ impl BodySlotIndex {
         Some((index, state, previous))
     }
 
+    /// The body slots that the states of `scope` insert after the state before
+    /// it, where one history holds both states.
+    pub(super) fn inserted(
+        &self,
+        scope: &DesignParameterScope,
+        bound: Option<&String>,
+    ) -> Option<Vec<i64>> {
+        let last = scope.history_state_id()?;
+        let previous = self.previous_state(scope, bound)?;
+        let index = match bound {
+            Some(id) => self
+                .histories
+                .iter()
+                .position(|history| history.id == *id)?,
+            None => self.unique_history_state_pair(&scope.id, last, previous)?.0,
+        };
+        let history = &self.histories[index];
+        history.links.pair(last, previous)?;
+        let mut inserted = Vec::new();
+        let mut state = last;
+        while state != previous {
+            let slots = history.states.get(history.links.state(state)?)?;
+            inserted.extend_from_slice(&slots.inserted);
+            state = history.links.previous(state)?;
+        }
+        Some(inserted)
+    }
+
     pub(super) fn build(
         histories: &[AsmHistory],
         scopes: &[DesignParameterScope],
@@ -265,7 +290,7 @@ impl BodySlotIndex {
             });
             IndexedHistoryBodySlots {
                 id: history.id.clone(),
-                links: HistoryLinks::new(history),
+                links: history.links().clone(),
                 states: states.collect(),
             }
         };
@@ -451,6 +476,10 @@ macro_rules! declare_records {
             pub(super) body_slots: BodySlotIndex,
             pub(super) stored_histories: bool,
             pub(super) body_states: BTreeSet<String>,
+            /// The operation tables of the document by Design stream. A
+            /// merged archive states none.
+            pub(crate) pose_histories:
+                std::collections::BTreeMap<String, crate::xref::operation_pose::StreamPoseHistories>,
             pub(super) item_histories: ItemHistories,
             pub(crate) component_paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
         }
@@ -494,6 +523,7 @@ macro_rules! declare_records {
                         .iter()
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
                     body_states,
+                    pose_histories: std::collections::BTreeMap::new(),
                     item_histories: ItemHistories::default(),
                     component_paths: Vec::new(),
                     histories,
@@ -554,6 +584,7 @@ macro_rules! declare_records {
                         .flat_map(AsmHistory::body_states)
                         .map(str::to_owned)
                         .collect(),
+                    pose_histories: std::collections::BTreeMap::new(),
                     item_histories,
                     component_paths: native.design_component_paths,
                     histories: native.asm_histories,

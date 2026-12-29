@@ -501,7 +501,7 @@ fn application_mesh_link_to_a_subelement_link_withholds_the_whole_mesh() {
     assert_eq!(result.ir().model.tessellations.len(), 1);
     assert!(loss_codes(&result)
         .iter()
-        .any(|code| code == "fcstd/feature.link-content-unresolved"));
+        .any(|code| code == "fcstd/feature.link-subelement-unresolved"));
 }
 
 #[test]
@@ -548,7 +548,7 @@ fn application_mesh_subelement_link_withholds_unresolved_selection() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.code.to_string() == "fcstd/geometry.mesh-placement-not-transferred"));
+        .any(|loss| loss.code.to_string() == "fcstd/feature.link-subelement-unresolved"));
 }
 
 #[test]
@@ -653,6 +653,55 @@ fn a_link_to_a_mesh_places_after_the_mesh_occurrence() {
         .get();
     assert_eq!([origin.x, origin.y, origin.z], [10.0, 20.0, 30.0]);
     assert_eq!(loss_codes(&result), Vec::<String>::new());
+}
+
+#[test]
+fn a_mesh_link_to_an_array_uses_local_elements_and_preserves_hidden_members() {
+    let mut array = linked("Mesh", false);
+    array.extend([
+        placement("LinkPlacement", [10.0, 0.0, 0.0], false),
+        r#"<Property name="ShowElement" type="App::PropertyBool"><Bool value="false"/></Property>"#.to_owned(),
+        r#"<Property name="ElementCount" type="App::PropertyIntegerConstraint"><Integer value="3"/></Property>"#.to_owned(),
+        r#"<Property name="PlacementList" type="App::PropertyPlacementList"><PlacementList file="placements"/></Property>"#.to_owned(),
+        r#"<Property name="VisibilityList" type="App::PropertyBoolList"><BoolList value="101"/></Property>"#.to_owned(),
+    ]);
+    let mut outer = linked("Array", true);
+    outer.push(placement("LinkPlacement", [0.0, 20.0, 0.0], false));
+    let mut placements = 3_u32.to_le_bytes().to_vec();
+    for x in [1.0_f64, 3.0, 7.0] {
+        placements.extend(
+            [x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+                .into_iter()
+                .flat_map(f64::to_le_bytes),
+        );
+    }
+    let result = decode(
+        &[
+            (
+                "Mesh",
+                "Mesh::Feature",
+                mesh_properties([100.0, 0.0, 0.0], false),
+            ),
+            ("Array", "App::Link", array),
+            ("Outer", "App::Link", outer),
+        ],
+        &[("placements", &placements)],
+    );
+    assert_eq!(result.ir().model.tessellations.len(), 7);
+    for (index, x) in [(4, 11.0), (5, 13.0), (6, 17.0)] {
+        assert_vertices(
+            &result,
+            index,
+            [[x, 20.0, 0.0], [x + 2.0, 20.0, 0.0], [x, 23.0, 0.0]],
+        );
+        assert_eq!(
+            mesh_visibility(&result, index),
+            (index == 5).then_some(false)
+        );
+    }
+    assert!(!loss_codes(&result)
+        .iter()
+        .any(|code| code == "fcstd/geometry.mesh-placement-not-transferred"));
 }
 
 #[test]

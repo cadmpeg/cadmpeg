@@ -66,6 +66,7 @@ pub(crate) enum InventorLossCode {
     SketchCurveNative,
     SketchMemberNative,
     SketchTextMemberNative,
+    SketchTextStyleNative,
     SketchBoxMemberNative,
     SketchGroupMemberNative,
     SketchBoxRoleMismatch,
@@ -357,6 +358,18 @@ pub(crate) enum InventorLossCode {
     FeatureHistoryStateUnplaced,
     FeatureBaseSourceBounded,
     DrawingNativeOnly,
+    /// 2D drawing views, sheets, dimensions, annotations, and title blocks in
+    /// an Inventor `.idw` document are not modeled in neutral CADIR.
+    DrawingViewsNotTransferred,
+    /// External part, assembly, or presentation models referenced by an
+    /// Inventor `.idw` drawing are not loaded from disk.
+    DrawingModelsExternal,
+    /// Exploded-view tweaks, tweak trails, camera paths, and storyboard
+    /// timelines in an Inventor `.ipn` presentation are not modeled in CADIR.
+    PresentationTweaksNotTransferred,
+    /// External assembly or part models referenced by an Inventor `.ipn`
+    /// presentation are not loaded from disk.
+    PresentationModelsExternal,
     PmiTargetUnresolved,
     PmiToleranceUnresolved,
     PmiRecordMalformed,
@@ -428,6 +441,7 @@ impl InventorLossCode {
             Self::SketchCurveNative => "sketch.curve-native",
             Self::SketchMemberNative => "sketch.member-native",
             Self::SketchTextMemberNative => "sketch.text-member-native",
+            Self::SketchTextStyleNative => "sketch.text-style-native",
             Self::SketchBoxMemberNative => "sketch.box-member-native",
             Self::SketchGroupMemberNative => "sketch.group-member-native",
             Self::SketchBoxRoleMismatch => "sketch.box-role-mismatch",
@@ -749,6 +763,10 @@ impl InventorLossCode {
             Self::FeatureHistoryStateUnplaced => "feature.history-state-unplaced",
             Self::FeatureBaseSourceBounded => "feature.base-source-bounded",
             Self::DrawingNativeOnly => "drawing.native-only",
+            Self::DrawingViewsNotTransferred => "drawing.views-not-transferred",
+            Self::DrawingModelsExternal => "drawing.models-external",
+            Self::PresentationTweaksNotTransferred => "presentation.tweaks-not-transferred",
+            Self::PresentationModelsExternal => "presentation.models-external",
             Self::PmiTargetUnresolved => "pmi.target-unresolved",
             Self::PmiToleranceUnresolved => "pmi.tolerance-unresolved",
             Self::PmiRecordMalformed => "pmi.record-malformed",
@@ -804,6 +822,8 @@ impl InventorLossCode {
             | Self::TopologyShellUnprojected
             | Self::TopologyBodyOutsideFinalSolid => LossTaxonomy::TopologyNotTransferred,
             Self::DrawingNativeOnly
+            | Self::DrawingViewsNotTransferred
+            | Self::PresentationTweaksNotTransferred
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
             | Self::AssemblyLodTableUnattributed
@@ -983,6 +1003,7 @@ impl InventorLossCode {
             | Self::SketchCurveNative
             | Self::SketchMemberNative
             | Self::SketchTextMemberNative
+            | Self::SketchTextStyleNative
             | Self::SketchBoxMemberNative
             | Self::SketchGroupMemberNative
             | Self::SketchBoxRoleMismatch
@@ -1059,6 +1080,8 @@ impl InventorLossCode {
             | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
             Self::AssemblyComponentExternal
+            | Self::DrawingModelsExternal
+            | Self::PresentationModelsExternal
             | Self::AssemblyVisibilityNestedNative
             | Self::AssemblyVisibilityUnread
             | Self::AssemblyDesignViewUnmatched
@@ -1165,6 +1188,7 @@ mod tests {
                 "sketch.curve-native",
                 "sketch.member-native",
                 "sketch.text-member-native",
+                "sketch.text-style-native",
                 "sketch.box-member-native",
                 "sketch.group-member-native",
                 "sketch.box-role-mismatch",
@@ -1416,6 +1440,10 @@ mod tests {
                 "feature.history-state-unplaced",
                 "feature.base-source-bounded",
                 "drawing.native-only",
+                "drawing.views-not-transferred",
+                "drawing.models-external",
+                "presentation.tweaks-not-transferred",
+                "presentation.models-external",
                 "pmi.target-unresolved",
                 "pmi.tolerance-unresolved",
                 "pmi.record-malformed",

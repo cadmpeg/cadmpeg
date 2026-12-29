@@ -22,9 +22,7 @@ use cadmpeg_f3d_native::records::identity::{DesignSecondaryIdentity, Located};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
-use cadmpeg_f3d_native::records::topology::entity_selection::{
-    DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
-};
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperandDraft;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 fn scope(operation: DesignExtrudeOperation, angle: PositiveAngle) -> DesignParameterScope {
@@ -448,3 +446,5 @@ fn a_full_turn_keeps_the_axis_of_its_record() {
         assert_eq!(oriented(&scope, u), (Some(axis_value(1.0)), None));
     }
 }
+
+mod stored_lines;
