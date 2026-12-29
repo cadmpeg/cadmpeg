@@ -12,7 +12,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::curve_offsets::{CurveOffsetDistanceLaw, CurveOffsetLawBasis};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+use cadmpeg_ir::geometry::nurbs::{pole_abscissa, NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -100,11 +100,6 @@ fn coordinate(point: Point3, index: u8) -> Option<f64> {
         3 => Some(point.z),
         _ => None,
     }
-}
-
-fn greville(knots: &[f64], degree: usize, control: usize) -> Option<f64> {
-    let values = knots.get(control + 1..=control + degree)?;
-    Some(values.iter().sum::<f64>() / cadmpeg_core::convert::f64_from_index(degree)?)
 }
 
 fn omitted_or_integer_zero(record: &ParameterRecord, index: usize) -> bool {
@@ -926,7 +921,8 @@ pub(super) fn project(
                         controls.clear();
                         break;
                     };
-                    let Some(function_parameter) = greville(function_nurbs.knots(), degree, index)
+                    let Some(function_parameter) =
+                        pole_abscissa(function_nurbs.knots(), function_nurbs.degree(), index)
                     else {
                         super::push_geometry_loss(
                             &mut losses,

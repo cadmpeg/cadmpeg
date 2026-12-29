@@ -71,6 +71,19 @@ impl SchemaBase {
 /// when its schema number has no established field lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssumedFieldLists {
+    /// Schema 1012: early pre-11004 field lists without `INTERSECTION.chart`,
+    /// curve/surface `x_axis`, `BODY` boundary chains, or `FIN.curve`.
+    V1012,
+    /// Schema 3000: early pre-11004 field lists adding `INTERSECTION.chart`,
+    /// analytic `x_axis` fields, and `ATTRIB_DEF.{next,identifier}`.
+    V3000,
+    /// Schemas 4035 and 4039: pre-11004 field lists adding `FIN.curve`, curve
+    /// `tolerance`, and `BODY` trailing tolerance and boundary pointers.
+    V4039,
+    /// Schemas 5054 and 5059: pre-11004 field lists with integer
+    /// `BODY.{state,body_type}`, `BODY` boundary chains, and topology
+    /// tolerance links.
+    V5059,
     /// Schema 7007: base 11004 without `BODY.{owner,nom_geom_state}`,
     /// `FIN.attributes_features`, `LIST.notransmit`, and with 13
     /// `ATTRIB_DEF.legal_owners` flags.
@@ -102,6 +115,10 @@ impl AssumedFieldLists {
     #[must_use]
     pub(crate) const fn for_schema(schema: u32) -> Option<Self> {
         match schema {
+            1012 => Some(Self::V1012),
+            3000 => Some(Self::V3000),
+            4035 | 4039 => Some(Self::V4039),
+            5054 | 5059 => Some(Self::V5059),
             7007 => Some(Self::V7007),
             9003 => Some(Self::V9003),
             9008 => Some(Self::V9008),
@@ -117,9 +134,15 @@ impl AssumedFieldLists {
 
     pub(crate) const fn base(self) -> BaseVersion {
         match self {
-            Self::V7007 | Self::V9003 | Self::V9008 | Self::V10004 | Self::V11004 => {
-                BaseVersion::V11004
-            }
+            Self::V1012
+            | Self::V3000
+            | Self::V4039
+            | Self::V5059
+            | Self::V7007
+            | Self::V9003
+            | Self::V9008
+            | Self::V10004
+            | Self::V11004 => BaseVersion::V11004,
             Self::V16100 | Self::V26105 | Self::V30000 | Self::V30100 => BaseVersion::V13006,
         }
     }
@@ -128,6 +151,10 @@ impl AssumedFieldLists {
 impl std::fmt::Display for AssumedFieldLists {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::V1012 => f.write_str("schema 1012 over base 11004"),
+            Self::V3000 => f.write_str("schema 3000 over base 11004"),
+            Self::V4039 => f.write_str("schema 4039 over base 11004"),
+            Self::V5059 => f.write_str("schema 5059 over base 11004"),
             Self::V7007 => f.write_str("schema 7007 over base 11004"),
             Self::V9003 => f.write_str("schema 9003 over base 11004"),
             Self::V9008 => f.write_str("schema 9008 over base 11004"),
@@ -588,10 +615,17 @@ pub(crate) fn read_edit_program(
     }))
 }
 
-pub(crate) fn base_plan(version: BaseVersion, kind: u16) -> Result<Option<SchemaPlan>, CodecError> {
-    base::fields(version, kind)
-        .map(|fields| own_definition(kind, fields))
-        .transpose()
+pub(crate) fn base_plan(
+    version: BaseVersion,
+    assumed: Option<AssumedFieldLists>,
+    kind: u16,
+) -> Result<Option<SchemaPlan>, CodecError> {
+    match assumed {
+        Some(lists) => base::assumed_fields(lists, kind),
+        None => base::fields(version, kind),
+    }
+    .map(|fields| own_definition(kind, fields))
+    .transpose()
 }
 
 fn own_definition(kind: u16, fields: &[BorrowedField<'_>]) -> Result<SchemaPlan, CodecError> {
