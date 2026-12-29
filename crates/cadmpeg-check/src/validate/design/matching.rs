@@ -253,7 +253,7 @@ impl<'a> Collected<'a> {
 impl<'a> StateTopology<'a> {
     pub(super) fn of_geometry(geometry: &'a Topology) -> Self {
         let mut collected = Collected::default();
-        collected.add(geometry, &|_| true, &|_| true);
+        collected.add(geometry, &|_, _| true, &|_, _| true);
         collected.finish()
     }
 

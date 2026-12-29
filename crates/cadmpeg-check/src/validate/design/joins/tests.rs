@@ -100,8 +100,10 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::topology::{Body, BodyKind};
 
+    use cadmpeg_ir::queries::states::Arena;
+
     fn naive_bottom_up<'a>(
-        layers: &[(&'a Topology, &HashSet<&'a str, FastBuildHasher>)],
+        layers: &[(&'a Topology, &HashSet<(Arena, &'a str), FastBuildHasher>)],
         arena: &HashMap<&'a str, &'a Body, FastBuildHasher>,
         bottom: &[&'a str],
     ) -> (bool, bool) {
@@ -110,7 +112,7 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
             .filter_map(|&id| Some((id, *arena.get(id)?)))
             .collect();
         for (records, removed) in layers.iter().rev() {
-            bodies.retain(|id, _| !removed.contains(id));
+            bodies.retain(|id, _| !removed.contains(&(Arena::Body, *id)));
             bodies.extend(records.bodies.iter().map(|body| (body.id.as_str(), body)));
         }
         let has_any = !bodies.is_empty();
@@ -120,8 +122,8 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
         (has_any, has_solid)
     }
 
-    fn rem<'a>(names: &[&'a str]) -> HashSet<&'a str, FastBuildHasher> {
-        names.iter().copied().collect()
+    fn rem<'a>(names: &[&'a str]) -> HashSet<(Arena, &'a str), FastBuildHasher> {
+        names.iter().map(|&name| (Arena::Body, name)).collect()
     }
 
     let template = document().geometry.bodies[0].clone();

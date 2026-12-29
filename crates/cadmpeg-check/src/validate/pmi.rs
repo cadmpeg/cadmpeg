@@ -256,7 +256,7 @@ pub(super) fn check_pmi(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
             } => {
                 if let Some(id) = composite_of {
                     if !matches!(definition_of(id.as_str()),
-                        Some(PmiDefinition::GeometricTolerance { tolerance: parent, .. }) if parent == tolerance)
+                        Some(PmiDefinition::GeometricTolerance { tolerance: parent, .. }) if parent == *tolerance)
                     {
                         error(findings, annotation.id.as_str(), cadmpeg_ir::rule!(
                             "pmi.composite-tolerance-invalid-parent",
@@ -393,9 +393,8 @@ pub(super) fn check_pmi(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
                     );
                 }
                 if let Some(MeasuredIn::View(view)) = &dimension.measured {
-                    if !drawings
-                        .get(view.as_str())
-                        .copied()
+                    if !ids
+                        .drawings(view.as_str(), StandardIndex)
                         .is_some_and(cadmpeg_ir::drawings::Drawing::accepts_view)
                     {
                         error(
@@ -409,9 +408,8 @@ pub(super) fn check_pmi(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
                     }
                 }
                 if let Some(MeasuredIn::Sheet(sheet)) = &dimension.measured {
-                    if !drawings
-                        .get(sheet.as_str())
-                        .copied()
+                    if !ids
+                        .drawings(sheet.as_str(), StandardIndex)
                         .is_some_and(cadmpeg_ir::drawings::Drawing::accepts_sheet)
                     {
                         error(

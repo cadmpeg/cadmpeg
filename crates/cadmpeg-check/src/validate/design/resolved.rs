@@ -273,14 +273,14 @@ struct WalkBottom<'ir, 'g, 'b> {
 
 type BottomWalkItem = (usize, Vec<Finding>, Vec<Finding>);
 
-fn run_forked_walk<'g>(
-    fork_ctx: &DecodeContext<'_>,
-    native: cadmpeg_ir::document::native_view::NativeView<'_>,
+fn run_forked_walk<'c, 'd, 'g>(
+    fork_ctx: &'c DecodeContext<'d>,
+    native: cadmpeg_ir::document::native_view::NativeView<'c>,
     evaluations: &[Evaluation],
     rule_workers: usize,
-    #[cfg(test)] cap: Option<u64>,
-    walk_fn: impl FnOnce(
-        &mut state_topology::Checks<'_, '_, '_, 'g>,
+    #[cfg(test)] cap: Option<usize>,
+    walk_fn: impl FnMut(
+        &mut state_topology::Checks<'_, 'c, 'd, 'g>,
     ) -> Result<Vec<BottomWalkItem>, CodecError>,
 ) -> Option<Vec<(usize, Vec<Finding>)>> {
     let run = || {
@@ -351,7 +351,7 @@ fn apply_and_check<'a>(
     index: &DesignRecords<'_>,
     state: &mut State<'a>,
     delta: &'a cadmpeg_ir::design::evaluation::StateDelta,
-    (rule_slot, id, root, caches): (usize, &str, Option<&str>, bool),
+    (rule_slot, id, root, caches): (usize, &'a str, Option<&str>, bool),
     (unproduced, moved): (&BTreeSet<&BodyId>, &BTreeSet<&str>),
     checks: &mut state_topology::Checks<'_, '_, '_, 'a>,
     findings: &mut Vec<Finding>,

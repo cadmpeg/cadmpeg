@@ -169,7 +169,6 @@ pub(super) fn check_identity_and_order(
     let (native_arenas, by_arena) = collect_native_arenas(view);
     if distinct && workers > 1 {
         let chunk_size = 4096;
-        let native_order: Vec<(String, Vec<&str>)> = by_arena.into_iter().collect();
         let mut tasks: Vec<Box<dyn Fn() -> Vec<Finding> + Sync + '_>> = Vec::new();
         collect_model_arena_tasks(view.ir, file_keys, &mut tasks);
         for &arena in &native_arenas {
@@ -202,7 +201,7 @@ pub(super) fn check_identity_and_order(
                 }
             }
         }
-        for (arena, arena_ids) in &native_order {
+        for (arena, arena_ids) in &by_arena {
             tasks.push(Box::new(move || {
                 let mut local = Vec::new();
                 check_order(arena, arena_ids.iter().copied(), &mut local);
