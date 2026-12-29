@@ -96,6 +96,9 @@ pub(crate) struct ScopePickRequest<'a> {
     pub(crate) scope_definition: &'a ProductDefinitionId,
     pub(crate) inputs: Inputs<'a>,
     pub(crate) head_consumed: &'a BTreeMap<(String, u64), BodyId>,
+    /// The sketch derivations whose picks state where the source is, or that it
+    /// is in the component of the Sketch.
+    pub(crate) placed_sources: &'a BTreeSet<String>,
 }
 
 pub(crate) fn resolve(
@@ -243,7 +246,7 @@ fn resolve_disjoint(
     });
 
     let mut resolved = Vec::with_capacity(requests.len());
-    for walk in walks {
+    for (walk, request) in walks.into_iter().zip(requests) {
         let (walked, deriving) = walk?;
         let mut derived = (Vec::new(), Vec::new());
         if let Some((states, prefix)) = deriving {
@@ -256,7 +259,7 @@ fn resolve_disjoint(
                 },
                 &document.occurrence_breps,
                 &states,
-                &document.derivations,
+                (&document.derivations, request.placed_sources),
                 &prefix,
                 &document.scopes_by_id,
                 (&mut derived.0, &mut derived.1),
@@ -797,7 +800,7 @@ fn resolve_sketch_derivation_picks(
     design: DerivedSketches<'_>,
     occurrence_breps: &OccurrenceBreps<'_>,
     states: &ScopeStates<'_>,
-    sources: &DerivationSources<'_>,
+    (sources, placed_sources): (&DerivationSources<'_>, &BTreeSet<String>),
     prefix: &str,
     scopes_by_id: &FastMap<&str, (&str, u32)>,
     (marks, losses): (&mut Vec<Mark>, &mut Vec<LossNote>),
@@ -944,15 +947,19 @@ fn resolve_sketch_derivation_picks(
                     slot,
                     ..
                 } = assumed.slot;
-                let placed = assumed.elsewhere == pick.context.is_some();
-                let in_place = assumed.occurrences.iter().all(|occurrence| {
+                let owned = assumed.occurrences.iter().all(|occurrence| {
                     occurrence_breps
                         .get(&(stream, *occurrence))
                         .and_then(Option::as_ref)
                         .is_some_and(|breps| brep_source.is_some_and(|brep| breps.contains(brep)))
                 });
+                let placed = if assumed.elsewhere {
+                    placed_sources.contains(assumed.derivation)
+                        || (!assumed.occurrences.is_empty() && owned)
+                } else {
+                    pick.context.is_none() && (assumed.in_component || owned)
+                };
                 if stored.is_empty()
-                    || !in_place
                     || !placed
                     || states.slot_entities(&stored, prefix, brep_source, entity_kind, slot) != 1
                 {
@@ -1361,6 +1368,9 @@ struct AssumedDerivationSlot<'a> {
     derivation: &'a str,
     slot: DerivationSlot<'a>,
     occurrences: &'a [u32],
+    /// Whether the source is an entity of the component that the second
+    /// locator names.
+    in_component: bool,
     /// Whether another occurrence than that of the Sketch holds the source.
     elsewhere: bool,
     of_first_operand: bool,
@@ -1449,6 +1459,7 @@ impl<'a> DerivationSources<'a> {
                         slot: DerivationSlot::new(&derivation.id, &source.source),
                         occurrences: &source.occurrence_records,
                         of_first_operand: source.of_first_operand,
+                        in_component: derivation.source_places.is_some(),
                         elsewhere: derivation
                             .source_places
                             .as_ref()

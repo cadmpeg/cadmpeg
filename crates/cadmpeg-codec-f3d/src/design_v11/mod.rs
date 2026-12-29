@@ -177,6 +177,7 @@ pub(crate) struct Projected {
     pub(crate) chosen_names: BTreeSet<cadmpeg_ir::ids::ProductDefinitionId>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
+    pub(crate) placed_sources: BTreeSet<String>,
     pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
@@ -914,6 +915,7 @@ pub(crate) fn project(
     if stated_sources.has_datum() {
         sketch::restate_derivation_sources(&ir.design, losses);
     }
+    let placed_sources = stated_sources.into_placed();
     let diameter = |measure: &RadialMeasure, value: &Dimension<_>| match (measure, value) {
         (
             RadialMeasure::Diameter,
@@ -1022,6 +1024,7 @@ pub(crate) fn project(
                         bound_move_faces: &bound_move_faces,
                     },
                     head_consumed: &projection.head_consumed,
+                    placed_sources: &placed_sources,
                 },
                 &ctx.policy().limits,
                 &mut marks,
@@ -1074,6 +1077,7 @@ pub(crate) fn project(
         chosen_names,
         member_scopes,
         bound_move_faces,
+        placed_sources,
         absent_limits,
         states_omitted,
         modeling_history_omitted,

@@ -100,7 +100,6 @@ pub(super) struct SolvedResults {
     curves: Vec<ResultCurve>,
     ends: FastMap<[u64; 2], Vec<usize>>,
     circles: Vec<usize>,
-    has_line: bool,
 }
 
 impl SolvedResults {
@@ -130,11 +129,7 @@ impl SolvedResults {
                 ResultCurve::Circle { .. } => circles.push(index),
             }
         }
-        let has_line = curves
-            .iter()
-            .any(|curve| matches!(curve, ResultCurve::Line { .. }));
         Some(Self {
-            has_line,
             origin: *frame.origin.as_raw(),
             axes: [u, normal.cross(u)],
             curves,
@@ -207,7 +202,6 @@ impl SolvedResults {
             let fit = match self.project(traces, *edge) {
                 Some(edge) => match self.fits(&edge, budget)?.first() {
                     Some((_, fit)) => *fit,
-                    None if self.can_give_a_line(&edge) => Fit::Unsettled,
                     None => Fit::No,
                 },
                 None => Fit::Unsettled,
@@ -295,8 +289,11 @@ impl SolvedResults {
             return Ok(Fit::Unsettled);
         };
         let mut matched = FastSet::default();
-        // Each of these edges can give one more result at most.
+        // Each of these edges can give one more result at most: those of
+        // `ended` one of `reached`, and the others any result.
         let mut unread = 0;
+        let mut ended = 0;
+        let mut reached = FastSet::default();
         let mut settled = true;
         for edge in edges {
             spend(budget)?;
@@ -322,24 +319,23 @@ impl SolvedResults {
                 }
                 settled = false;
             }
-            unread += usize::from(self.can_give_a_line(&edge));
             settled &= fits.iter().all(|(_, fit)| *fit == Fit::Yes);
-            matched.extend(fits.into_iter().map(|(index, _)| index));
+            let fits = fits.into_iter().map(|(index, _)| index);
+            if edge.middle.is_some() {
+                matched.extend(fits);
+            } else {
+                ended += usize::from(fits.len() > 0);
+                reached.extend(fits);
+            }
         }
-        Ok(if matched.len() + unread < self.curves.len() {
+        let more = reached.difference(&matched).count().min(ended);
+        Ok(if matched.len() + more + unread < self.curves.len() {
             Fit::No
         } else if unread == 0 && settled {
             Fit::Yes
         } else {
             Fit::Unsettled
         })
-    }
-
-    /// Whether `edge` can project to a line of the results that its ends do not
-    /// show.
-    fn can_give_a_line(&self, edge: &Projected) -> bool {
-        let [start, end] = edge.ends;
-        self.has_line && edge.middle.is_none() && near(start, end)
     }
 
     fn project(&self, traces: &EdgeTraces, edge: i64) -> Option<Projected> {
@@ -363,20 +359,28 @@ impl SolvedResults {
         edge: &Projected,
         budget: &WorkBudget,
     ) -> Result<Vec<(usize, Fit)>, BudgetExhausted> {
+        let mut fits = BTreeMap::new();
+        let mut compare = |index: usize| -> Result<(), BudgetExhausted> {
+            spend(budget)?;
+            let fit = self.curves[index].fit(edge);
+            if fit != Fit::No {
+                fits.insert(index, fit);
+            }
+            Ok(())
+        };
+        if edge.middle.is_none() {
+            (0..self.curves.len()).try_for_each(compare)?;
+            return Ok(fits.into_iter().collect());
+        }
         let steps = [-1.0, 0.0, 1.0];
         let by_end = steps
             .into_iter()
             .flat_map(|du| steps.map(|dv| cell(edge.ends[0], [du, dv])))
             .filter_map(|key| self.ends.get(&key))
             .flatten();
-        let mut fits = BTreeMap::new();
-        for index in by_end.chain(&self.circles) {
-            spend(budget)?;
-            let fit = self.curves[*index].fit(edge);
-            if fit != Fit::No {
-                fits.insert(*index, fit);
-            }
-        }
+        by_end
+            .chain(&self.circles)
+            .try_for_each(|index| compare(*index))?;
         Ok(fits.into_iter().collect())
     }
 }
@@ -423,20 +427,48 @@ impl ResultCurve {
         }
     }
 
+    /// Whether `point` is on the curve.
+    fn holds(&self, point: Point2) -> bool {
+        let around = |center: Point2, radius: f64| {
+            (distance(point, center) - radius).abs() <= EPS_RESULT_MATCH_MM
+        };
+        match self {
+            Self::Line {
+                ends: [first, last],
+            } => direction(*first, *last).is_some_and(|along| {
+                let offset = between(*first, point);
+                let reach = dot(offset, along);
+                cross(along, offset).abs() <= EPS_RESULT_MATCH_MM
+                    && reach >= -EPS_RESULT_MATCH_MM
+                    && reach <= distance(*first, *last) + EPS_RESULT_MATCH_MM
+            }),
+            Self::Arc {
+                ends: [first, last],
+                middle,
+                center,
+            } => {
+                let side = |point| cross(between(*first, *last), between(*first, point));
+                around(*center, distance(*center, *first))
+                    && (near(point, *first)
+                        || near(point, *last)
+                        || side(point) * side(*middle) >= 0.0)
+            }
+            Self::Circle { center, radius } => around(*center, *radius),
+        }
+    }
+
     fn fit(&self, edge: &Projected) -> Fit {
         let [start, end] = edge.ends;
         let joins = |[first, last]: [Point2; 2]| {
             (near(start, first) && near(end, last)) || (near(start, last) && near(end, first))
         };
         let Some((middle, edge_tangent)) = edge.middle else {
-            let ends_agree = match self {
-                Self::Line { ends } | Self::Arc { ends, .. } => joins(*ends),
-                Self::Circle { center, radius } => {
-                    near(start, end)
-                        && (distance(start, *center) - radius).abs() <= EPS_RESULT_MATCH_MM
-                }
+            // Such an edge can turn back beyond its ends.
+            return if self.holds(start) && self.holds(end) {
+                Fit::Unsettled
+            } else {
+                Fit::No
             };
-            return if ends_agree { Fit::Unsettled } else { Fit::No };
         };
         let around = |center: Point2| {
             edge_tangent.is_some_and(|tangent| {
@@ -448,15 +480,8 @@ impl ResultCurve {
         let (points, tangent) = match self {
             Self::Line { ends } => {
                 let along = direction(ends[0], ends[1]);
-                let on = along.is_some_and(|along| {
-                    let offset = [middle.u - ends[0].u, middle.v - ends[0].v];
-                    let reach = dot(offset, along);
-                    cross(along, offset).abs() <= EPS_RESULT_MATCH_MM
-                        && reach >= -EPS_RESULT_MATCH_MM
-                        && reach <= distance(ends[0], ends[1]) + EPS_RESULT_MATCH_MM
-                });
                 (
-                    joins(*ends) && on,
+                    joins(*ends) && self.holds(middle),
                     along.zip(edge_tangent).is_some_and(|(along, tangent)| {
                         length(tangent) > EPS_RESULT_DIRECTION
                             && cross(along, tangent).abs() <= EPS_RESULT_DIRECTION * length(tangent)
@@ -468,13 +493,10 @@ impl ResultCurve {
                 middle: solved,
                 center,
             } => (joins(*ends) && near(middle, *solved), around(*center)),
-            Self::Circle { center, radius } => {
-                let on = |point| (distance(point, *center) - radius).abs() <= EPS_RESULT_MATCH_MM;
-                (
-                    near(start, end) && !near(start, middle) && on(start) && on(middle),
-                    around(*center),
-                )
-            }
+            Self::Circle { center, .. } => (
+                near(start, end) && !near(start, middle) && self.holds(start) && self.holds(middle),
+                around(*center),
+            ),
         };
         match (points, tangent) {
             (false, _) => Fit::No,
@@ -498,6 +520,10 @@ fn dot(first: [f64; 2], second: [f64; 2]) -> f64 {
 
 fn cross(first: [f64; 2], second: [f64; 2]) -> f64 {
     first[0] * second[1] - first[1] * second[0]
+}
+
+fn between(first: Point2, second: Point2) -> [f64; 2] {
+    [second.u - first.u, second.v - first.v]
 }
 
 fn length(vector: [f64; 2]) -> f64 {
@@ -909,6 +935,127 @@ mod tests {
         );
     }
 
+    /// f3d.md: a line can end where a circular edge turns back, beyond the
+    /// projected ends of the edge.
+    #[test]
+    fn an_unread_edge_can_turn_back_beyond_its_ends() {
+        let short = |edge: i64, start: [f64; 3]| {
+            let mut topology = prism();
+            topology.edge_samples = topology
+                .edge_samples
+                .iter()
+                .filter(|sample| sample.edge != edge)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            let mut points = topology.point_positions.to_vec();
+            points.push(AsmHistoricalPoint {
+                point: 70,
+                position: Point3::new(start[0], start[1], start[2]),
+            });
+            topology.point_positions = points.into();
+            let mut carriers = topology.vertex_points.to_vec();
+            carriers.push(AsmHistoricalCarrierBinding {
+                entity: 20,
+                carrier: 70,
+            });
+            topology.vertex_points = carriers.into();
+            topology.edge_vertices = topology
+                .edge_vertices
+                .iter()
+                .map(|row| AsmHistoricalEdge {
+                    start_vertex: if row.edge == edge {
+                        20
+                    } else {
+                        row.start_vertex
+                    },
+                    ..row.clone()
+                })
+                .collect::<Vec<_>>()
+                .into();
+            topology
+        };
+        let faces = [vec![BOTTOM, TOP]];
+        for (start, expected) in [
+            ([3.0, 0.0, 0.0], Open),
+            ([3.0, 1.0, 0.0], One(TOP)),
+            ([-3.0, 0.0, 0.0], One(TOP)),
+        ] {
+            assert_eq!(
+                face_of(&short(100, start), &square(), &faces),
+                expected,
+                "{start:?}"
+            );
+        }
+
+        let shared = boundaries_with([
+            (BOTTOM, vec![100, 101, 102, 103, 104]),
+            (FRONT, vec![100, 109, 104, 108]),
+        ]);
+        let edge = |start| {
+            let topology = short(104, start);
+            SolvedResults::new(&ground(), &[line([0.0, 0.0], [10.0, 0.0])])
+                .unwrap()
+                .edge(
+                    &[vec![BOTTOM], vec![FRONT]],
+                    &[],
+                    &shared,
+                    &EdgeTraces::new(&topology),
+                    &budget(),
+                )
+        };
+        assert_eq!(edge([3.0, 0.0, 5.0]), Open);
+        assert_eq!(edge([3.0, 1.0, 5.0]), One(100));
+    }
+
+    #[test]
+    fn an_unread_edge_can_give_only_a_curve_that_holds_its_ends() {
+        use cadmpeg_ir::scalar::Angle;
+        let half = 3.0 * std::f64::consts::FRAC_1_SQRT_2;
+        let arc = SketchGeometry::arc(
+            Point2::new(0.0, 0.0),
+            Length::new(3.0).unwrap(),
+            Angle::new(0.0).unwrap(),
+            Angle::new(1.5 * std::f64::consts::PI).unwrap(),
+        )
+        .unwrap();
+        let fit = |result: &SketchGeometry, end: [f64; 2]| {
+            ResultCurve::new(result).unwrap().fit(&Projected {
+                ends: [Point2::new(0.0, 3.0), Point2::new(end[0], end[1])],
+                middle: None,
+            })
+        };
+        for (end, of_arc) in [
+            ([-half, half], Fit::Unsettled),
+            ([half, half], Fit::Unsettled),
+            ([3.0, 0.0], Fit::Unsettled),
+            ([half, -half], Fit::No),
+        ] {
+            assert!(fit(&arc, end) == of_arc, "{end:?}");
+            assert!(fit(&circle(3.0), end) == Fit::Unsettled, "{end:?}");
+        }
+        assert!(fit(&circle(3.0), [0.0, 0.0]) == Fit::No);
+    }
+
+    #[test]
+    fn unread_edges_that_reach_the_same_results_give_one_each() {
+        let mut topology = prism();
+        topology.edge_samples = Vec::new().into();
+        let results = [line([0.0, 0.0], [10.0, 0.0]), line([0.0, 0.0], [0.0, 10.0])];
+        let pick = |edges: Vec<i64>| {
+            SolvedResults::new(&ground(), &results).unwrap().face(
+                (&[vec![FRONT]], 1),
+                &boundaries_with([(FRONT, edges)]),
+                &EdgeTraces::new(&topology),
+                &budget(),
+            )
+        };
+        // Edge 108 projects to the point that the two lines share.
+        assert_eq!(pick(vec![108]), NoMatch);
+        assert_eq!(pick(vec![108, 100]), Open);
+        assert_eq!(pick(vec![100, 104]), NoMatch);
+    }
+
     #[test]
     fn a_face_with_too_few_unread_edges_for_the_results_is_ruled_out() {
         let without_ends = |edge: i64| {
@@ -967,16 +1114,23 @@ mod tests {
         });
         topology.edge_vertices = rows.into();
         let faces = boundaries_with([(BOTTOM, vec![100, 101, 102, 103, 120])]);
-        let mut extra = square();
-        extra.push(line([20.0, 0.0], [30.0, 0.0]));
-        for results in [square(), extra] {
+        let with = |start, end| {
+            let mut results = square();
+            results.push(line(start, end));
+            results
+        };
+        for (results, expected) in [
+            (square(), Open),
+            (with([-5.0, 0.0], [0.0, 0.0]), Open),
+            (with([20.0, 0.0], [30.0, 0.0]), NoMatch),
+        ] {
             let found = SolvedResults::new(&ground(), &results).unwrap().face(
                 (&[vec![BOTTOM]], 1),
                 &faces,
                 &EdgeTraces::new(&topology),
                 &budget(),
             );
-            assert_eq!(found, Open);
+            assert_eq!(found, expected);
         }
 
         let straight = [line([0.0, 0.0], [10.0, 0.0])];

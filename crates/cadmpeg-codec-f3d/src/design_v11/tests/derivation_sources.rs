@@ -146,6 +146,18 @@ fn source(items: [u32; 2], derivation: SketchDerivation) -> (Picked, Vec<LossNot
     (picked(&ir), losses)
 }
 
+/// What `marks` state of the field `field` of the source.
+fn exactness_of(marks: &[Mark], field: &str) -> Vec<Exactness> {
+    let field = format!("source.picks.value.0.{field}");
+    marks
+        .iter()
+        .filter(|mark| {
+            matches!(mark.owner, MarkOwner::SketchEntity(_)) && mark.field.ends_with(&field)
+        })
+        .map(|mark| mark.exactness)
+        .collect()
+}
+
 fn picked(ir: &CadIr) -> Picked {
     let picks = ir
         .design
@@ -208,12 +220,7 @@ fn a_work_plane_source_is_stated_without_a_native_loss_only_before_the_sketch() 
 fn a_work_plane_source_is_marked_as_inferred() {
     let inferred = |items: &[u32]| {
         let (.., marks) = design(items, &[derivation()]);
-        let of_source = |mark: &&Mark| {
-            matches!(mark.owner, MarkOwner::SketchEntity(_))
-                && mark.field.ends_with("source.picks.value.0.target")
-        };
-        let marks = marks.iter().filter(of_source);
-        marks.map(|mark| mark.exactness).collect::<Vec<_>>()
+        exactness_of(&marks, "target")
     };
     assert_eq!(inferred(&[PLANE, SCOPE]), [Exactness::Inferred]);
     assert_eq!(inferred(&[SCOPE, PLANE]), []);
@@ -251,9 +258,9 @@ fn a_source_in_the_component_of_the_second_locator_states_its_occurrence_and_a_l
         (&[], false, placed),
         (&["1"], true, None),
     ] {
-        let (pick, losses) = source(
-            [PLANE, SCOPE],
-            SketchDerivation {
+        let (ir, losses, marks) = design(
+            &[PLANE, SCOPE],
+            &[SketchDerivation {
                 datum_source: None,
                 resolved_source: Some(SketchDerivationResolvedSource {
                     member_record_index: MEMBER,
@@ -270,8 +277,15 @@ fn a_source_in_the_component_of_the_second_locator_states_its_occurrence_and_a_l
                     assumed,
                 }),
                 ..derivation()
-            },
+            }],
         );
+        let pick = picked(&ir);
+        let inferred = if assumed && context.is_some() {
+            vec![Exactness::Inferred]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(exactness_of(&marks, "context"), inferred);
         assert_eq!(
             count(&losses, F3dLossCode::DesignSketchDerivationComponentAssumed),
             usize::from(assumed && context.is_some())

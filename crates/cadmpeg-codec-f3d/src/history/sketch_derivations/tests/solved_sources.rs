@@ -388,20 +388,23 @@ fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent
             false,
         ),
         STREAM,
-        &SourceResolutionInputs {
-            scopes: &[],
-            timelines: &[],
-            headers: &[],
-            recipes: &[],
-            histories: &histories,
-            scope_histories: &scope_histories,
-            sketch_points: &[],
-            sketch_curves: &[],
-            sketch_placements: &[],
-            foot_origins: &BTreeSet::new(),
-            linear_tolerance: 1.0e-6,
-            naming_spaces: &[naming_space],
-        },
+        (
+            &SourceResolutionInputs {
+                scopes: &[],
+                timelines: &[],
+                headers: &[],
+                recipes: &[],
+                histories: &histories,
+                scope_histories: &scope_histories,
+                sketch_points: &[],
+                sketch_curves: &[],
+                sketch_placements: &[],
+                foot_origins: &BTreeSet::new(),
+                linear_tolerance: 1.0e-6,
+                naming_spaces: &[naming_space],
+            },
+            &mut ComponentHistories::default(),
+        ),
         states,
     )
 }
@@ -456,6 +459,11 @@ fn the_solved_curves_are_compared_only_in_the_history_of_the_named_component() {
     let named = job(component(SOURCE, &[(0, 0), (1, 0)]));
     assert_eq!(compared(&named), [false, true]);
     assert_eq!(compared(&job(None)), [true, true]);
+    let in_place = component(SOURCE, &[(0, 0), (1, 0)]).map(|component| SourceComponent {
+        in_place: true,
+        ..component
+    });
+    assert_eq!(compared(&job(in_place)), [true, true]);
 
     let at = |history_index| SourceHit {
         history_index,
@@ -463,6 +471,20 @@ fn the_solved_curves_are_compared_only_in_the_history_of_the_named_component() {
     };
     assert!(named.places_of(at(1)).is_some());
     assert_eq!(named.places_of(at(0)), None);
+
+    let elsewhere = Some(Finding::Assumed(at(0)));
+    for (own, kept) in [
+        (Some(Finding::Assumed(at(1))), None),
+        (Some(Finding::Open), None),
+        (None, elsewhere),
+    ] {
+        let mut read = [(0, elsewhere), (1, own)];
+        named.keep_component(&mut read);
+        assert_eq!(read, [(0, kept), (1, own)]);
+    }
+    let mut stated = [(0, Some(Finding::Stated(at(0)))), (1, Some(Finding::Open))];
+    named.keep_component(&mut stated);
+    assert_eq!(stated[0].1, Some(Finding::Stated(at(0))));
 }
 
 const OWN_LOCATOR: u32 = 1560;
@@ -470,15 +492,16 @@ const SOURCE_LOCATOR: u32 = 1570;
 const OWN_KEY: &str = "44444444-4444-4444-4444-444444444444";
 const SOURCE_KEY: &str = "55555555-5555-5555-5555-555555555555";
 
-/// The locator at `record` of the occurrence `key` of the component `context`,
-/// `x` centimetres along the root X axis, with its wrapper and its path.
+/// The locator at `record` of the component `context` whose occurrence has the
+/// path `path`, `x` centimetres along the root X axis, with its wrapper and its
+/// path record.
 fn append_locator(
     records: &mut crate::test_support::record_archive::RecordArchive,
     record: u32,
-    (key, context): (&str, &str),
+    (path, context): (&[&str], &str),
     x: f64,
 ) {
-    use crate::test_support::{lp_utf16, push_reference_u64};
+    use crate::test_support::push_reference_u64;
     let mut locator = vec![0; 10];
     push_reference_u64(&mut locator, 415);
     locator.push(0);
@@ -496,7 +519,44 @@ fn append_locator(
     push_reference_u64(&mut locator, u64::from(record + 1));
     locator.extend_from_slice(&[0; 6]);
     records.append_unpaired((LOCATOR_TYPE_GUID, 3), record, &locator);
+    append_path(records, record, (path, context));
+}
 
+/// The locator at `record` of an occurrence in place, whose operation table
+/// names the occurrence record `occurrence`.
+fn append_compact_locator(
+    records: &mut crate::test_support::record_archive::RecordArchive,
+    record: u32,
+    (path, context): (&[&str], &str),
+    occurrence: u32,
+) {
+    use crate::test_support::push_reference_u64;
+    let mut locator = vec![0; 10];
+    push_reference_u64(&mut locator, u64::from(record + 3));
+    locator.extend_from_slice(&[1, 0]);
+    push_reference_u64(&mut locator, u64::from(SKETCH));
+    push_reference_u64(&mut locator, u64::from(record + 1));
+    locator.extend_from_slice(&[0; 6]);
+    records.append_unpaired((LOCATOR_TYPE_GUID, 3), record, &locator);
+    append_path(records, record, (path, context));
+
+    let mut table = vec![0; 18];
+    table.extend_from_slice(&1_u32.to_le_bytes());
+    push_reference_u64(&mut table, u64::from(occurrence));
+    push_reference_u64(&mut table, 3);
+    records.append_unpaired(
+        (crate::xref::operation_pose::TYPE_GUID, 1),
+        record + 3,
+        &table,
+    );
+}
+
+fn append_path(
+    records: &mut crate::test_support::record_archive::RecordArchive,
+    record: u32,
+    (keys, context): (&[&str], &str),
+) {
+    use crate::test_support::{lp_utf16, push_reference_u64};
     let mut wrapper = vec![0; 11];
     wrapper.extend_from_slice(&1_u32.to_le_bytes());
     push_reference_u64(&mut wrapper, u64::from(record + 2));
@@ -507,8 +567,11 @@ fn append_locator(
     );
 
     let mut path = vec![0; 10];
-    path.extend_from_slice(&1_u32.to_le_bytes());
-    for text in [key, "11111111-1111-1111-1111-111111111111", context] {
+    path.extend_from_slice(&u32::try_from(keys.len()).unwrap().to_le_bytes());
+    for text in keys
+        .iter()
+        .chain(&["11111111-1111-1111-1111-111111111111", context])
+    {
         lp_utf16(&mut path, text);
     }
     records.append_unpaired(
@@ -525,17 +588,23 @@ fn append_locator(
 /// name the component of the body `copy`, 20 mm beside that of the Sketch, and
 /// whose solved line starts at `start` mm. The member stores `contexts`.
 fn derived_elsewhere(names: &[(&str, u32)], contexts: &[&str], start: f64) -> SketchDerivation {
+    derived_at((names, contexts), start, 0.0, |records| {
+        append_locator(records, OWN_LOCATOR, (&[OWN_KEY], SKETCH_COMPONENT), 1.0);
+        append_locator(records, SOURCE_LOCATOR, (&[SOURCE_KEY], SOURCE), 3.0);
+    })
+}
+
+/// As [`derived_elsewhere`] with the locators that `append` makes, where the
+/// body `copy` is `beside` mm along the Y axis from the body `body`.
+fn derived_at(
+    (names, contexts): (&[(&str, u32)], &[&str]),
+    start: f64,
+    beside: f64,
+    append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
+) -> SketchDerivation {
     use cadmpeg_ir::math::Vector3;
-    let archive = projected_archive(
-        0,
-        names,
-        contexts,
-        [Some(OWN_LOCATOR), Some(SOURCE_LOCATOR)],
-        |records| {
-            append_locator(records, OWN_LOCATOR, (OWN_KEY, SKETCH_COMPONENT), 1.0);
-            append_locator(records, SOURCE_LOCATOR, (SOURCE_KEY, SOURCE), 3.0);
-        },
-    );
+    let locators = [Some(OWN_LOCATOR), Some(SOURCE_LOCATOR)];
+    let archive = projected_archive(0, names, contexts, locators, append);
     let mut histories = [("body", 5), ("copy", 9)].map(|(blob, state)| {
         let id = format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0");
         super::body_state_with_inserted(&id, state, vec![1])
@@ -549,6 +618,18 @@ fn derived_elsewhere(names: &[(&str, u32)], contexts: &[&str], start: f64) -> Sk
             topology.edge_samples = placed.edge_samples;
         });
     }
+    crate::test_support::history::edit(&mut histories[1], 0, |topology, _| {
+        let mut points = topology.point_positions.to_vec();
+        for point in &mut points {
+            point.position.y += beside;
+        }
+        topology.point_positions = points.into();
+        let mut samples = topology.edge_samples.to_vec();
+        for sample in &mut samples {
+            sample.interior.y += beside;
+        }
+        topology.edge_samples = samples.into();
+    });
     crate::test_support::history::edit(&mut histories[0], 0, |topology, _| {
         topology
             .persistent_subentity_tags
@@ -607,6 +688,43 @@ fn a_source_in_the_component_of_the_second_locator_keeps_the_two_places() {
     let places = named.source_places.as_ref().expect("the two places");
     assert_eq!(keys(places), [vec![OWN_KEY], vec![SOURCE_KEY]]);
     assert!(!places.assumed);
+}
+
+/// DR-4369: a locator can name an occurrence inside another occurrence.
+#[test]
+fn a_locator_with_a_path_of_two_occurrences_keeps_the_whole_path() {
+    let open = [("9", 600), ("1", 500)];
+    let solved = derived_at((&open, &[SOURCE]), 20.0, 0.0, |records| {
+        append_locator(records, OWN_LOCATOR, (&[OWN_KEY], SKETCH_COMPONENT), 1.0);
+        let nested = (&[OWN_KEY, SOURCE_KEY][..], SOURCE);
+        append_locator(records, SOURCE_LOCATOR, nested, 3.0);
+    });
+    let assumed = solved.assumed_source.as_ref().expect("the edge");
+    assert_eq!(assumed.source.brep_source.as_deref(), Some("copy.smbh"));
+    let places = solved.source_places.as_ref().expect("the two places");
+    assert_eq!(keys(places), [vec![OWN_KEY], vec![OWN_KEY, SOURCE_KEY]]);
+}
+
+/// DR-4369: where each occurrence is in place, a history without an entity for
+/// the solved curves leaves the source to the other histories.
+#[test]
+fn locators_in_place_compare_the_other_histories_after_that_of_the_component() {
+    let open = [("9", 600), ("1", 500)];
+    let source = |beside: f64| {
+        let solved = derived_at((&open, &[SOURCE]), 0.0, beside, |records| {
+            let own = (&[OWN_KEY][..], SKETCH_COMPONENT);
+            append_compact_locator(records, OWN_LOCATOR, own, 1601);
+            append_compact_locator(records, SOURCE_LOCATOR, (&[SOURCE_KEY], SOURCE), 1602);
+        });
+        let assumed = solved.assumed_source.expect("the edge");
+        assert_eq!(assumed.occurrence_records, [1601, 1602]);
+        (
+            assumed.source.brep_source.expect("the history"),
+            solved.source_places.is_some(),
+        )
+    };
+    assert_eq!(source(0.0), ("copy.smbh".to_owned(), true));
+    assert_eq!(source(70.0), ("body.smbh".to_owned(), false));
 }
 
 #[test]

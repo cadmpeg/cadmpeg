@@ -178,10 +178,32 @@ struct PreparedDerivationJob<'r> {
 impl PreparedDerivationJob<'_> {
     fn results_in(&self, history_index: usize) -> Option<&SolvedResults> {
         self.results.as_ref().filter(|_| {
-            self.component
-                .as_ref()
-                .is_none_or(|component| component.history_index == history_index)
+            self.component.as_ref().is_none_or(|component| {
+                component.in_place || component.history_index == history_index
+            })
         })
+    }
+
+    /// Leave out what the solved results select in other histories, where they
+    /// select or can select an entity in the history of the component.
+    fn keep_component(&self, read: &mut [(usize, Option<Finding<SourceHit>>)]) {
+        let Some(component) = &self.component else {
+            return;
+        };
+        let selected = |finding: &Option<Finding<SourceHit>>| {
+            matches!(finding, Some(Finding::Assumed(_) | Finding::Open))
+        };
+        let in_component = |history: usize| history == component.history_index;
+        if read
+            .iter()
+            .any(|(history, finding)| in_component(*history) && selected(finding))
+        {
+            for (history, finding) in read {
+                if !in_component(*history) && selected(finding) {
+                    *finding = None;
+                }
+            }
+        }
     }
 
     fn places_of(&self, hit: SourceHit) -> Option<SketchDerivationPlaces> {
@@ -198,21 +220,25 @@ struct SourceComponent {
     places: SketchDerivationPlaces,
     /// The placement of the component of the Sketch in this component.
     from_sketch: Transform,
+    /// Whether each locator names one occurrence without a transform.
+    in_place: bool,
 }
 
+/// The history of each component, by stream and context.
+type ComponentHistories<'s> = FastMap<(&'s str, String), Option<usize>>;
+
 impl SourceComponent {
-    fn of(
+    fn of<'s>(
         (places, assumed): (LimitPlaces, bool),
-        stream: &str,
-        inputs: &SourceResolutionInputs<'_>,
+        stream: &'s str,
+        (inputs, held): (&SourceResolutionInputs<'_>, &mut ComponentHistories<'s>),
         states: &[(usize, usize)],
     ) -> Option<Self> {
-        let component = component_of_context(
-            Some(stream),
-            places.target.context.as_str(),
-            inputs.naming_spaces,
-        )?;
-        let history_index = component.history(document_prefix(stream), inputs.histories)?;
+        let context = places.target.context.as_str();
+        let history_index = (*held.entry((stream, context.to_owned())).or_insert_with(|| {
+            component_of_context(Some(stream), context, inputs.naming_spaces)?
+                .history(document_prefix(stream), inputs.histories)
+        }))?;
         if !states.iter().any(|(held, _)| *held == history_index) {
             return None;
         }
@@ -225,6 +251,7 @@ impl SourceComponent {
                 assumed,
             },
             from_sketch,
+            in_place: false,
         })
     }
 }
@@ -384,6 +411,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
     let mut offsets_cache: FastMap<&str, Option<Arc<IndexedRecordOffsets>>> = FastMap::default();
     let mut primary_by_key_cache: FastMap<&str, FastMap<u32, String>> = FastMap::default();
     let mut meta_types_cache: FastMap<&str, Option<Vec<(String, u32)>>> = FastMap::default();
+    let mut component_histories = ComponentHistories::default();
     let mut place_readers: FastMap<&str, Option<limit_places::Reader<'_>>> = FastMap::default();
     let mut body_nodes_cache: FastMap<&str, HashMap<u64, SelectionNodes>> = FastMap::default();
     let mut jobs: Vec<PreparedDerivationJob<'r>> = Vec::new();
@@ -559,7 +587,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             siblings.retain(|(history_index, _)| *history_index != entering.0);
             siblings.insert(0, entering);
         }
-        let component = if group.frame.auxiliary_records.is_empty() {
+        let mut component = if group.frame.auxiliary_records.is_empty() {
             None
         } else {
             if !place_readers.contains_key(stream) {
@@ -576,7 +604,10 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
                     }
                 });
             let states = primary.iter().chain(&siblings).copied().collect::<Vec<_>>();
-            places.and_then(|places| SourceComponent::of(places, stream, inputs, &states))
+            places.and_then(|places| {
+                let held = (inputs, &mut component_histories);
+                SourceComponent::of(places, stream, held, &states)
+            })
         };
 
         if member_guid.eq_ignore_ascii_case(BODY_SELECTION_GUID) {
@@ -672,7 +703,9 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         } else {
             None
         };
-        let results = if component.is_some() {
+        let results = if let Some(component) = &mut component {
+            component.in_place = component.from_sketch == Transform::identity()
+                && locators.as_ref().is_some_and(|locators| locators.complete);
             results
         } else {
             placed_results(results, locators.as_ref())
@@ -859,13 +892,17 @@ pub(super) fn finish_sketch_derivation_sources(
 
     for (job_idx, (job, primary_outcome)) in jobs.iter().zip(primary_outcomes).enumerate() {
         let mut read = Vec::new();
-        read.extend(primary_outcome.transpose()?);
+        if let (Some((history, _)), Some(outcome)) = (job.primary, primary_outcome) {
+            read.push((history, outcome?));
+        }
         if let Some(mut candidates) = sibling_outcomes.remove(&job_idx) {
             candidates.sort_unstable_by_key(|(sib_rank, _)| *sib_rank);
-            for (_, outcome) in candidates {
-                read.push(outcome?);
+            for (sib_rank, outcome) in candidates {
+                read.push((job.siblings[sib_rank].0, outcome?));
             }
         }
+        job.keep_component(&mut read);
+        let read = read.into_iter().map(|(_, finding)| finding).collect();
         let states = job.states_known.then_some(1 + job.siblings.len());
         let findings = state_findings(read, states);
         let source = |hit: SourceHit, projected: bool| SketchDerivationResolvedSource {
@@ -895,10 +932,11 @@ pub(super) fn finish_sketch_derivation_sources(
                 derivation.source_places = job.places_of(hit);
                 derivation.assumed_source = Some(SketchDerivationAssumedSource {
                     source: source(hit, false),
-                    occurrence_records: match &derivation.source_places {
-                        Some(_) => Vec::new(),
-                        None => job.compact_occurrence_records.clone().unwrap_or_default(),
-                    },
+                    occurrence_records: job
+                        .compact_occurrence_records
+                        .clone()
+                        .filter(|_| job.component.as_ref().is_none_or(|held| held.in_place))
+                        .unwrap_or_default(),
                     of_first_operand: hit.of_first_operand,
                 });
             }

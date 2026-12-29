@@ -42,11 +42,18 @@ struct SourcePick<'a> {
 pub(in crate::design_v11) struct StatedSources<'a> {
     datums: BTreeSet<&'a str>,
     components: BTreeSet<&'a str>,
+    placed: BTreeSet<String>,
 }
 
 impl StatedSources<'_> {
     pub(in crate::design_v11) fn has_datum(&self) -> bool {
         !self.datums.is_empty()
+    }
+
+    /// The derivations whose picks state where the source is, or that it is in
+    /// the component of the Sketch.
+    pub(in crate::design_v11) fn into_placed(self) -> BTreeSet<String> {
+        self.placed
     }
 
     pub(in crate::design_v11) fn losses(&self) -> Vec<LossNote> {
@@ -139,7 +146,7 @@ impl<'a> SourcePicks<'a> {
                 let pick = SourcePick {
                     derivation: &derivation.id,
                     datum: None,
-                    context: Some(reach.context?),
+                    context: reach.context,
                     assumed: places.assumed,
                 };
                 return Some(((stream, i64::from(record)), pick));
@@ -168,6 +175,10 @@ impl<'a> SourcePicks<'a> {
         if self.0.is_empty() {
             return;
         }
+        let placed = self.0.values().filter(|source| source.datum.is_none());
+        stated
+            .placed
+            .extend(placed.map(|source| source.derivation.to_owned()));
         self.state_entities(&mut sketches.entities, stated, marks);
         self.state_entities(&mut sketches.spatial_entities, stated, marks);
     }
@@ -218,16 +229,20 @@ impl<'a> SourcePicks<'a> {
             }
             if let Ok(held) = Members::new(vec![pick]) {
                 *members = held;
-                if source.datum.is_some() {
+                let field = if source.datum.is_some() {
                     stated.datums.insert(source.derivation);
-                    marks.push(Mark {
-                        owner: MarkOwner::SketchEntity((&entity.id).into()),
-                        field: format!("{DERIVATION_PICKS}.0.target"),
-                        exactness: Exactness::Inferred,
-                    });
-                } else if source.assumed {
+                    "target"
+                } else if source.assumed && source.context.is_some() {
                     stated.components.insert(source.derivation);
-                }
+                    "context"
+                } else {
+                    continue;
+                };
+                marks.push(Mark {
+                    owner: MarkOwner::SketchEntity((&entity.id).into()),
+                    field: format!("{DERIVATION_PICKS}.0.{field}"),
+                    exactness: Exactness::Inferred,
+                });
             }
         }
     }
@@ -293,13 +308,21 @@ mod tests {
         context_in(derivation, height, |_| None)
     }
 
-    /// As [`context`], where the Sketch feature has the component that `owner`
-    /// gives.
     fn context_in(
         derivation: &SketchDerivation,
         height: f64,
         owner: impl FnOnce(&mut Document) -> Option<ProductDefinitionId>,
     ) -> Option<PickContext> {
+        stated_in(derivation, height, owner).flatten()
+    }
+
+    /// As [`context`], where the Sketch feature has the component that `owner`
+    /// gives. `None` where the pick states no place of the source.
+    fn stated_in(
+        derivation: &SketchDerivation,
+        height: f64,
+        owner: impl FnOnce(&mut Document) -> Option<ProductDefinitionId>,
+    ) -> Option<Option<PickContext>> {
         let record = if derivation.assumed_source.is_some() {
             GROUP
         } else {
@@ -326,7 +349,7 @@ mod tests {
             let picks = SourcePicks::new(&sources, read, &components);
             let pick = picks.0.get(&(STREAM, i64::from(record)))?;
             assert!(pick.datum.is_none());
-            pick.context.clone()
+            Some(pick.context.clone())
         })
     }
 
@@ -340,7 +363,8 @@ mod tests {
                 Some(PickContext::Occurrence(placed_at("1"))),
                 "{assumed}"
             );
-            assert_eq!(context(&derivation(assumed, &[], &["2"]), 17.0), None);
+            let unknown = derivation(assumed, &[], &["2"]);
+            assert_eq!(stated_in(&unknown, 17.0, |_| None), None);
         }
     }
 
@@ -359,11 +383,11 @@ mod tests {
                 });
                 derivation
             };
-            let member = context_in(&stored(), 17.0, |document| {
+            let member = stated_in(&stored(), 17.0, |document| {
                 document.member_owner = Some(part(document));
                 document.member_owner.clone()
             });
-            assert_eq!(member, None);
+            assert_eq!(member, Some(None));
             let plain = context_in(&stored(), 17.0, |document| Some(part(document)));
             assert!(plain.is_some());
         }
@@ -378,7 +402,8 @@ mod tests {
 
     #[test]
     fn a_moved_occurrence_states_only_a_source_that_the_recipe_names() {
-        assert_eq!(context(&derivation(true, &[], &["1"]), 20.0), None);
+        let moved = derivation(true, &[], &["1"]);
+        assert_eq!(stated_in(&moved, 20.0, |_| None), None);
         assert_eq!(
             context(&derivation(false, &[], &["1"]), 20.0),
             Some(PickContext::Occurrence(placed_at("1")))

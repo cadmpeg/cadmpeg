@@ -6,7 +6,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::selection::{Members, PickContext, Picks};
 
-use super::super::{assumed_source_losses, ASSUMED_SOURCE_NOTES};
+use super::super::{assumed_source_losses, ScopePickRequest, ASSUMED_SOURCE_NOTES};
 use super::*;
 use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchDerivation, SketchDerivationAssumedSource, SketchDerivationEntityKind,
@@ -81,16 +81,19 @@ fn bind(
         live_faces,
         (occurrence_records, transform),
         pick,
-        None,
+        (None, false),
         fill,
     )
 }
+
+/// Bind the pick with the context `context`, where the projection states the
+/// place of the source if `placed`.
 
 fn bind_in_context(
     live_faces: &[&str],
     (occurrence_records, transform): (&[u32], Option<cadmpeg_ir::transform::Transform>),
     (picked, count): (u32, usize),
-    context: Option<PickContext>,
+    (context, placed): (Option<PickContext>, bool),
     fill: impl FnOnce(&mut SketchDerivation),
 ) -> Bound {
     let sketch_id = SketchId::mint("f3d:model:sketch#1").unwrap();
@@ -249,18 +252,24 @@ fn bind_in_context(
         pick.context = Some(context);
         *members = Members::new(vec![pick]).unwrap();
     }
+    let placed_sources = placed.then(|| derivation.id.clone()).into_iter().collect();
     records.sketch_derivations = vec![derivation; count];
     let mut marks = Vec::new();
     let mut losses = Vec::new();
-    resolve(
+    super::super::resolve(
         &mut ir,
         &records,
-        &def_id,
-        &Inputs {
-            scope_histories: &HashMap::new(),
-            body_tails: &[],
-            bound_move_faces: &BTreeSet::new(),
+        &ScopePickRequest {
+            scope_definition: &def_id,
+            inputs: Inputs {
+                scope_histories: &HashMap::new(),
+                body_tails: &[],
+                bound_move_faces: &BTreeSet::new(),
+            },
+            head_consumed: &BTreeMap::new(),
+            placed_sources: &placed_sources,
         },
+        &cadmpeg_core::decode::ResourceLimits::default(),
         &mut marks,
         &mut losses,
     )
@@ -501,10 +510,10 @@ fn a_source_that_every_name_selects_keeps_its_face_and_reports_it() {
     }
 }
 
-/// cadir-v11.md §5.8: a pick of another component states its context, so a source
-/// there without one stays native.
+/// DR-4369: a source at another occurrence path binds where the projection
+/// states its place, or where each occurrence is in place and owns the state.
 #[test]
-fn an_assumed_source_in_another_occurrence_needs_the_context_of_its_pick() {
+fn an_assumed_source_in_another_occurrence_needs_a_place() {
     use crate::design_v11::body::tests::mirror_plane_placement::placed_at;
     use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
     use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -515,26 +524,39 @@ fn an_assumed_source_in_another_occurrence_needs_the_context_of_its_pick() {
             .collect(),
         placement: SketchPlacementMatrix::IDENTITY,
     };
-    for (source, in_context, bound) in [
-        (&["7"][..], true, true),
-        (&["7"], false, false),
-        (&[], false, true),
-        (&[], true, false),
+    let identity = Some(cadmpeg_ir::transform::Transform::identity());
+    let occurrence = || Some(PickContext::Occurrence(placed_at("7")));
+    for (source, occurrences, context, placed, bound) in [
+        (&["7"][..], &[][..], occurrence(), true, true),
+        (&["7"], &[], None, true, true),
+        (&["7"], &[], None, false, false),
+        (&["7"], &[300], None, false, true),
+        (&["7"], &[300, 301], None, false, false),
+        (&[], &[], None, false, true),
+        (&[], &[300, 301], None, false, true),
+        (&[], &[], occurrence(), false, false),
     ] {
-        let context = in_context.then(|| PickContext::Occurrence(placed_at("7")));
-        let found = bind_in_context(&[LIVE], (&[], None), (200, 1), context, |derivation| {
-            derivation.assumed_source = Some(SketchDerivationAssumedSource {
-                source: candidate("live.smbh", 448),
-                occurrence_records: Vec::new(),
-                of_first_operand: false,
-            });
-            derivation.source_places = Some(SketchDerivationPlaces {
-                own: place(&[]),
-                source: place(source),
-                assumed: false,
-            });
-        });
-        assert_eq!(found.resolved.is_some(), bound, "{source:?} {in_context}");
-        assert_eq!(assumed_notes(&found.losses), usize::from(bound));
+        let place_of = (context, placed);
+        let found = bind_in_context(
+            &[LIVE],
+            (occurrences, identity),
+            (200, 1),
+            place_of,
+            |derivation| {
+                derivation.assumed_source = Some(SketchDerivationAssumedSource {
+                    source: candidate("live.smbh", 448),
+                    occurrence_records: occurrences.to_vec(),
+                    of_first_operand: false,
+                });
+                derivation.source_places = Some(SketchDerivationPlaces {
+                    own: place(&[]),
+                    source: place(source),
+                    assumed: false,
+                });
+            },
+        );
+        let case = format!("{source:?} {occurrences:?} {placed}");
+        assert_eq!(found.resolved.is_some(), bound, "{case}");
+        assert_eq!(assumed_notes(&found.losses), usize::from(bound), "{case}");
     }
 }
