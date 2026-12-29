@@ -58,27 +58,35 @@ pub(crate) struct BodyRecords {
 }
 
 pub(crate) fn body_records(cluster: &Cluster<'_>, types: &TypeTable) -> Option<BodyRecords> {
+    recorded_bodies(cluster, types, KIND_DESIGN).map(|design| BodyRecords { design })
+}
+
+/// The bodies of kind `kind` of the only owner object that records one.
+pub(crate) fn recorded_bodies(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    kind: u8,
+) -> Option<Vec<RecordedBody>> {
     let mut sets = cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
         .filter_map(|object| records(object.bytes))
-        .filter(|records| records.iter().any(|record| record.kind == KIND_DESIGN));
+        .filter(|records| records.iter().any(|record| record.kind == kind));
     let records = sets.next()?;
     if sets.next().is_some() {
         return None;
     }
-    Some(BodyRecords {
-        design: records
-            .into_iter()
-            .filter(|record| record.kind == KIND_DESIGN)
-            .map(|record| RecordedBody {
-                copied: record.copied,
-                body_id: record.body_id,
-                creator: record.creator,
-                features: record.features,
-            })
-            .collect(),
-    })
+    let bodies = records
+        .into_iter()
+        .filter(|record| record.kind == kind)
+        .map(|record| RecordedBody {
+            copied: record.copied,
+            body_id: record.body_id,
+            creator: record.creator,
+            features: record.features,
+        })
+        .collect();
+    Some(bodies)
 }
 
 /// What the owner record of one body states about the body (§12.3).
