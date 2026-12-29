@@ -92,7 +92,7 @@ fn datum_frame(
         section.offset,
     )
     .ok_or("datum frame is not orthonormal")?;
-    if !close(transform.normal(), normal) {
+    if !vectors_close_placement(transform.normal(), normal) {
         return Err("datum normal contradicts its axes");
     }
     Ok(Some(transform))
@@ -171,9 +171,9 @@ fn candidate(
                 if let Some(((normal, u), origin)) =
                     plane.normal().zip(plane.u_axis()).zip(plane.origin)
                 {
-                    if !close(frame.origin(), origin)
-                        || !close(frame.u_axis(), u)
-                        || !close(frame.normal(), normal)
+                    if !vectors_close_placement(frame.origin(), origin)
+                        || !vectors_close_placement(frame.u_axis(), u)
+                        || !vectors_close_placement(frame.normal(), normal)
                     {
                         return Err("section location and hidden plane frame disagree");
                     }
