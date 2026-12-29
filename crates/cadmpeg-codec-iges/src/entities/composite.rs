@@ -1460,7 +1460,7 @@ pub(super) fn project(
     let (directory, global, ctx) = (*directory, *global, *ctx);
     let (ir, sequences) = (&mut **ir, &mut **sequences);
     let only_type_130_children = pass == CompositePass::Type130Children;
-    let mut outcome = WireProjectionOutcome::default();
+    let outcome = WireProjectionOutcome::default();
     let composites = directory
         .iter()
         .filter(|entry| {
