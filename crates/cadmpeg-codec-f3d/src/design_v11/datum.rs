@@ -805,9 +805,7 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
         let [rotate] = fields.values.members.as_slice() else {
             return Err("its placement names no single RotateAngle owner");
         };
-        if fields.plane_references.count.value != 0
-            || names_edges(fields)
-        {
+        if fields.plane_references.count.value != 0 || names_edges(fields) {
             return Err("its placement names references that the rule does not read");
         }
         if source.scope.work_plane_reference().is_some() {
