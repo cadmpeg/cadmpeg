@@ -415,6 +415,21 @@ mod proof {
             }
         }
 
+        struct OutcomeState(fn() -> Result<Rc<StateModel>, cadmpeg_core::CodecError>);
+        impl ResultStates for OutcomeState {
+            fn after(
+                &self,
+                _: &cadmpeg_core::decode::DecodeContext<'_>,
+                _: u32,
+            ) -> Result<Rc<StateModel>, cadmpeg_core::CodecError> {
+                (self.0)()
+            }
+
+            fn introduces(&self, _: u32, _: i64) -> bool {
+                false
+            }
+        }
+
         let complete = model();
         let mut incomplete = complete.clone();
         incomplete.model.attributes.remove(0);
@@ -451,21 +466,6 @@ mod proof {
             ),
             Ok(())
         ));
-
-        struct OutcomeState(fn() -> Result<Rc<StateModel>, cadmpeg_core::CodecError>);
-        impl ResultStates for OutcomeState {
-            fn after(
-                &self,
-                _: &cadmpeg_core::decode::DecodeContext<'_>,
-                _: u32,
-            ) -> Result<Rc<StateModel>, cadmpeg_core::CodecError> {
-                (self.0)()
-            }
-
-            fn introduces(&self, _: u32, _: i64) -> bool {
-                false
-            }
-        }
 
         let failed = OutcomeState(|| Ok(Rc::new(StateModel::Failed)));
         assert!(matches!(

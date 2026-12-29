@@ -5516,7 +5516,7 @@ pub(crate) mod tests {
             crate::kernel::KERNEL_RECORD_TYPE_ID,
             &payload,
             DecodePolicy::service(),
-            |ctx, rse| super::profile::decode_profile_bodies(ctx, rse),
+            super::profile::decode_profile_bodies,
         )
         .expect("profile bodies");
         assert_eq!(bodies.bodies.len(), 1);

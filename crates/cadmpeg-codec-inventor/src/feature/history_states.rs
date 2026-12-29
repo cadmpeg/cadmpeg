@@ -1120,18 +1120,19 @@ pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
             )
         })
         .count();
-    let absent_undecoded = projection
+    if let Some(absent_undecoded) = projection
         .bodies
         .outcome
         .undecoded
         .checked_sub(unbuilt_undecoded)
-        .unwrap_or(0);
-    notes.extend(InventorLossCode::FeatureHistoryBodyUndecoded.counted(
-        absent_undecoded,
-        |count| {
-            format!("{count} history state(s) did not materialize or decode to the body of the feature; those bodies have no history body.")
-        },
-    ));
+    {
+        notes.extend(InventorLossCode::FeatureHistoryBodyUndecoded.counted(
+            absent_undecoded,
+            |count| {
+                format!("{count} history state(s) did not materialize or decode to the body of the feature; those bodies have no history body.")
+            },
+        ));
+    }
     for (body, why, feature) in &projection.bodies.unbuilt {
         notes.push(body_given_up(body, *why, feature));
     }
