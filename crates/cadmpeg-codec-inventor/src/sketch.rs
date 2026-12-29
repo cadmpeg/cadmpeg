@@ -5196,7 +5196,7 @@ pub(crate) mod tests {
         );
         inventory
             .entities
-            .push(block_instance(9, [0x010a, 0x00d3], &[0.0, 0.0]));
+            .push(block_instance(9, [0x0111, 0x00ca], &[0.0, 0.0]));
         let point = |ordinal, position| {
             let parsed = parse(&point_bytes(ordinal, 41, position), |_, source| {
                 parse_entity(SketchEntityTag::Point, source, 22).expect("point")
