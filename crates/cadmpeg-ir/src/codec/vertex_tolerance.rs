@@ -46,7 +46,6 @@ use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, ResourceLimit, WorkBudget,
 };
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_core::CodecError;
 
 use crate::annotations::{
     AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
@@ -1617,6 +1616,7 @@ mod parallel_tests {
         };
         use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
         use crate::transform::Transform;
+        use cadmpeg_core::CodecError;
 
         let mut ir = document();
         let mut surface = SolvedSurfaceGeometry::Nurbs(
