@@ -73,12 +73,9 @@ pub(super) fn parse_root_path(
     Some((root_key, first, second))
 }
 
-/// Validate a `count >= 1` `96CBEA21` occurrence-path frame header, keys, first
-/// identity GUID pair, and trailing `u32 == 2` marker.
-pub(super) fn parse_path_keys(
-    path: &[u8],
-    require_marker_two: bool,
-) -> Option<(Vec<DesignOccurrenceKey>, DesignRelaxedGuidText)> {
+/// The counted occurrence keys of a `96CBEA21` path frame, outermost first,
+/// and the offset after the last key.
+pub(super) fn parse_key_run(path: &[u8]) -> Option<(Vec<DesignOccurrenceKey>, usize)> {
     let count_at = zero_run_end(path, header::LEN, PATH_ZEROS)?;
     let count = usize::try_from(View::u32_le_at(path, count_at)?).ok()?;
     if !(1..=OCCURRENCE_KEY_LIMIT).contains(&count) {
@@ -91,6 +88,17 @@ pub(super) fn parse_path_keys(
         keys.push(key);
         at = after;
     }
+    Some((keys, at))
+}
+
+/// The keys of a `96CBEA21` path frame that continues with an identity GUID
+/// pair, and the second GUID of the pair. The marker `2` closes the pair; a
+/// frame can end before it unless `require_marker_two` is set.
+pub(super) fn parse_path_keys(
+    path: &[u8],
+    require_marker_two: bool,
+) -> Option<(Vec<DesignOccurrenceKey>, DesignRelaxedGuidText)> {
+    let (keys, at) = parse_key_run(path)?;
     let (_, after_first) = fixed_relaxed_guid_text(path, at)?;
     let (context, after_second) = fixed_relaxed_guid_text(path, after_first)?;
     match View::u32_le_at(path, after_second) {
