@@ -1210,7 +1210,32 @@ pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
             "Split and Base features have no bound history state: {no_tag} without a naming tag, {no_predecessor} at the oldest state, {unresolved} with an unresolved body key, {mismatch} with a body key that does not change as the feature requires."
         )));
     }
-    notes.extend(body_losses(&projection.bodies.outcome));
+    let unbuilt_undecoded = projection
+        .bodies
+        .unbuilt
+        .iter()
+        .filter(|(_, why, _)| {
+            matches!(
+                why,
+                super::history_bodies::Unbuilt::Undecoded
+                    | super::history_bodies::Unbuilt::Unsolved
+                    | super::history_bodies::Unbuilt::Ambiguous
+            )
+        })
+        .count();
+    if let Some(absent_undecoded) = projection
+        .bodies
+        .outcome
+        .undecoded
+        .checked_sub(unbuilt_undecoded)
+    {
+        notes.extend(InventorLossCode::FeatureHistoryBodyUndecoded.counted(
+            absent_undecoded,
+            |count| {
+                format!("{count} history state(s) did not materialize or decode to the body of the feature; those bodies have no history body.")
+            },
+        ));
+    }
     for (body, why, feature) in &projection.bodies.unbuilt {
         notes.push(body_given_up(body, *why, feature));
     }
@@ -1258,46 +1283,21 @@ fn body_given_up(
             "the feature of the body is not projected",
         ),
         Unbuilt::ResourceBounded(limit) => {
-            let code = InventorLossCode::FeatureHistoryBodyBounded;
-            return cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                body,
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                format_args!(
-                    "{}: {feature} history body: {} during {}",
-                    code.kind(),
+            return InventorLossCode::FeatureHistoryBodyBounded
+                .note(format!(
+                    "record {body} given up: {feature} history body: {} during {}",
                     CodecError::ResourceLimit(limit),
                     limit.operation
-                ),
-            )
-            .loss();
+                ))
+                .with_entity(body.as_str());
         }
         Unbuilt::Bounded => (
             InventorLossCode::FeatureHistoryBodyBounded,
             "the body reached a history body resource limit",
         ),
     };
-    cadmpeg_ir::unknown::part::GivenUpRecord::new(
-        body,
-        cadmpeg_ir::unknown::part::Cause::Undecoded,
-        format_args!("{}: {detail}", code.kind()),
-    )
-    .loss()
-}
-
-fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
-    use crate::loss::InventorLossCode;
-    let mut notes = Vec::new();
-    notes.extend(InventorLossCode::FeatureHistoryBodyUndecoded.counted(outcome.undecoded, |count| format!("{count} history state(s) of Split and Base features did not materialize or decode to the body of the feature; those bodies have no history body.")));
-    if outcome.not_closed() > 0 {
-        let [reference, kind, edge, rule] = outcome.open;
-        notes.push(InventorLossCode::FeatureHistoryBodyNotClosed.note(format!(
-            "{} body(ies) of Split and Base features are not closed solids or sheets in their history state ({reference} with a reference outside the body, {kind} not a solid or sheet body with a face, {edge} with an edge whose coedges do not close a solid or a sheet, {rule} with a record that breaks a rule of a closed topology); those bodies have no history body.",
-            outcome.not_closed()
-        )));
-    }
-    notes.extend(InventorLossCode::FeatureHistoryBodyUnlinked.counted(outcome.unlinked, |count| format!("{count} decoded body(ies) of Split and Base features belong to a feature that is not projected; those bodies have no history body.")));
-    notes.extend(InventorLossCode::FeatureHistoryBodyBounded.counted(outcome.bounded, |count| format!("{count} body(ies) of Split and Base features reached a history body resource limit; those bodies have no history body.")));
-    notes
+    code.note(format!("record {body} given up: {detail}"))
+        .with_entity(body.as_str())
 }
 
 pub(crate) fn validate(

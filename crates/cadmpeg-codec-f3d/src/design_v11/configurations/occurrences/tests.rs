@@ -236,6 +236,7 @@ fn a_cell_of_an_insert_with_an_unnamed_occurrence_is_charged() {
                 occurrence_identity: 17,
                 matrix: None,
                 carrier_record_index,
+                occurrence_key: None,
             });
         }
         let part = occurrence("part", None);
