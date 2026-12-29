@@ -13,7 +13,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::topology::Unstated;
 
 use crate::feature_list::feature_id;
-use crate::sketches::sketch_id;
+use crate::feature_list::sketch_id;
 use crate::test_support::decode;
 use crate::test_support::{
     cluster_and_map, document, part_body, profile_group, type_table, Member2d, Object,

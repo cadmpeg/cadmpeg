@@ -7,9 +7,10 @@ use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::WorkBudget;
 
-use super::super::stream_form::{ByteOrder, StreamForm};
+use super::super::stream_form::StreamForm;
 use super::super::{CATALOG_OPEN, SCHEMA_PROGRAM_PREFIX};
 use super::{DesignRecord, Table};
+use crate::wire::tokens::ByteOrder;
 
 const CATALOG_NAME: &[u8] = b"CATCatalogManager";
 

@@ -304,25 +304,20 @@ pub(super) fn fit(
     }
     poles.extend(spans.last().map(|span| span.to.point));
     let range = [0.0, knots.last().copied().unwrap_or_default()];
-    Ok(
-        NurbsCurve::from_lanes(3, doubled(&knots), poles, None, false)
-            .ok()
-            .map(|curve| Fit {
-                curve,
-                range,
-                distance,
-                knots,
-            }),
+    Ok(NurbsCurve::from_lanes(
+        3,
+        crate::nurbs::clamped_uniform_knots(&knots, 4, 2),
+        poles,
+        None,
+        false,
     )
-}
-
-fn doubled(knots: &[f64]) -> Vec<f64> {
-    let mut all = Vec::new();
-    for (index, &knot) in knots.iter().enumerate() {
-        let end = index == 0 || index + 1 == knots.len();
-        all.extend(std::iter::repeat_n(knot, if end { 4 } else { 2 }));
-    }
-    all
+    .ok()
+    .map(|curve| Fit {
+        curve,
+        range,
+        distance,
+        knots,
+    }))
 }
 
 fn nodes(track: &[SectionPoint], ends: [Point3; 2]) -> Option<Vec<Node>> {
