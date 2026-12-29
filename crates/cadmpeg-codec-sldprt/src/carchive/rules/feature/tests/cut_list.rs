@@ -78,14 +78,15 @@ fn a_cut_list_reads_more_than_64_items_before_its_tail() {
         // Valid cut_list_tail: u32 1, i32 -1, word 2, 23 zero bytes, flag 0, u32 1.
         push_fields(&mut bytes, "u32:1 ff*4 u32:2 00*23 u32:0 u32:1");
         let classes = HashMap::from([(1, "moNodeName_c".into()), (2, "suObList".into())]);
-        let read = read_with_classes(&bytes, classes, 3, Some(17_000), |reader| {
-            let value = cutlist(reader)?;
-            Ok(value
-                .get("items")
-                .as_list()
-                .map(<[_]>::len)
-                .expect("items list"))
-        });
+        let read: crate::carchive::reader::Res<usize> =
+            read_with_classes(&bytes, classes, 3, Some(17_000), |reader| {
+                let value = cutlist(reader)?;
+                Ok(value
+                    .get("items")
+                    .as_list()
+                    .map(<[_]>::len)
+                    .expect("items list"))
+            });
         assert_eq!(read, Ok(count), "count={count}");
     }
 }
