@@ -2,7 +2,7 @@
 
 `cadmpeg-codec-xt` decodes and writes standalone Parasolid transmit files through [`cadmpeg-ir`][ir].
 
-A transmit file begins with a text preamble whose `FORMAT` key identifies the stream form. Neutral-binary files (`.x_b`) decode through the shared Parasolid driver in [`cadmpeg-parasolid`][parasolid] into boundary topology, carriers, attributes, and groups; text files (`.x_t`) convert into neutral-binary streams and decode through the same driver. Encoding synthesizes `xt:transmit-binary` files containing a `FORMAT=binary` preamble, one neutral-binary transmit stream holding all bodies in a single partition, and `ASSEMBLY`, `INSTANCE`, and `TRANSFORM` records for the occurrence tree.
+A transmit file begins with a text preamble whose `FORMAT` key identifies the stream form. Neutral-binary files (`.x_b`, `.xmt_bin`) decode through the shared Parasolid driver in [`cadmpeg-parasolid`][parasolid] into boundary topology, carriers, attributes, and groups; text files (`.x_t`, `.xmt_txt`) convert into neutral-binary streams and decode through the same driver. Encoding synthesizes `xt:transmit-binary` files (`.x_b`, `.xmt_bin`) containing a `FORMAT=binary` preamble, one neutral-binary transmit stream holding all bodies in a single partition, and `ASSEMBLY`, `INSTANCE`, and `TRANSFORM` records for the occurrence tree.
 
 <!-- generated: capability xt -->
 
