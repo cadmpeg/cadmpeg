@@ -228,18 +228,13 @@ pub(crate) fn project(
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
     let mut minted = joints.parameters;
-    let existing = document
-        .read
-        .parameters
-        .iter()
-        .chain(&minted)
-        .map(|parameter| parameter.id.clone())
-        .collect::<BTreeSet<_>>();
     minted.extend(component_pattern::parameters(
         &assembly.nodes.patterns,
         objects,
+        properties,
+        &document.read.parameters,
+        &minted,
         &source,
-        &existing,
         losses,
     )?);
     let mut parameters = parameters::project(

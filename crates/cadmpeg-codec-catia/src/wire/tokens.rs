@@ -37,19 +37,39 @@ pub(crate) fn counted_refs(payload: &[u8]) -> Option<(Vec<u32>, usize)> {
     references.map(|references| (references, position))
 }
 
-/// Read a catalog/entity compact atom and return its value and end offset.
+/// Read a catalog/entity compact atom from `view`.
 ///
 /// Leads `0x80..=0xd0` encode `0..=80`. Leads `0xd1..=0xe4` encode
 /// `(lead - 0xd1) * 256 + tail + 1`. Other leads and truncated atoms fail.
-pub(crate) fn compact_atom(data: &[u8], at: usize) -> Option<(u32, usize)> {
-    let byte = *data.get(at)?;
-    match byte {
-        0x80..=0xd0 => Some((u32::from(byte - 0x80), at + 1)),
-        0xd1..=0xe4 => Some((
-            u32::from(byte - 0xd1) * 256 + u32::from(*data.get(at + 1)?) + 1,
-            at + 2,
-        )),
+fn compact_atom_from(lead: u8, read_next: impl FnOnce() -> Option<u8>) -> Option<u32> {
+    match lead {
+        0x80..=0xd0 => Some(u32::from(lead - 0x80)),
+        0xd1..=0xe4 => Some(u32::from(lead - 0xd1) * 256 + u32::from(read_next()?) + 1),
         _ => None,
+    }
+}
+
+pub(crate) fn read_compact_atom(view: &mut View<'_>) -> Option<u32> {
+    compact_atom_from(view.u8()?, || view.u8())
+}
+
+/// Read a catalog/entity compact atom and return its value and end offset.
+pub(crate) fn compact_atom(data: &[u8], at: usize) -> Option<(u32, usize)> {
+    let mut view = View::over_retained(data);
+    view.seek(at)?;
+    Some((read_compact_atom(&mut view)?, view.position()))
+}
+
+/// Read an entity-identity token from `view`.
+///
+/// `80 <u32le>` (and `32 <u32le>` when `allow_selector_32` is true) holds the
+/// identity. The compact `81..=D0` token holds `lead - 81`, and the paged
+/// `D1..=E4 <low>` token holds `(lead - D1) * 256 + low`.
+pub(crate) fn read_entity_identity(view: &mut View<'_>, allow_selector_32: bool) -> Option<u32> {
+    match view.u8()? {
+        0x80 => view.u32_le(),
+        0x32 if allow_selector_32 => view.u32_le(),
+        lead => compact_atom_from(lead, || view.u8())?.checked_sub(1),
     }
 }
 
@@ -59,14 +79,45 @@ pub(crate) fn compact_atom(data: &[u8], at: usize) -> Option<(u32, usize)> {
 /// `lead - 81`, and the paged `D1..=E4 <low>` token holds
 /// `(lead - D1) * 256 + low`. Identity zero names no entity.
 pub(crate) fn entity_identity(data: &[u8], at: usize) -> Option<(u32, usize)> {
-    match *data.get(at)? {
-        0x80 => Some((View::u32_le_at(data, at + 1)?, at + 5)),
-        lead @ 0x81..=0xd0 => Some((u32::from(lead - 0x81), at + 1)),
-        lead @ 0xd1..=0xe4 => Some((
-            u32::from(lead - 0xd1) * 256 + u32::from(*data.get(at + 1)?),
-            at + 2,
-        )),
-        _ => None,
+    let mut view = View::over_retained(data);
+    view.seek(at)?;
+    Some((read_entity_identity(&mut view, false)?, view.position()))
+}
+
+/// Byte order of multi-byte integers in a framed CATIA stream or property set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ByteOrder {
+    Little,
+    Big,
+}
+
+impl ByteOrder {
+    pub(crate) fn u16_at(self, bytes: &[u8], at: usize) -> Option<u16> {
+        match self {
+            Self::Little => View::u16_le_at(bytes, at),
+            Self::Big => View::u16_be_at(bytes, at),
+        }
+    }
+
+    pub(crate) fn u32_at(self, bytes: &[u8], at: usize) -> Option<u32> {
+        match self {
+            Self::Little => View::u32_le_at(bytes, at),
+            Self::Big => View::u32_be_at(bytes, at),
+        }
+    }
+
+    pub(crate) fn u64_at(self, bytes: &[u8], at: usize) -> Option<u64> {
+        match self {
+            Self::Little => View::u64_le_at(bytes, at),
+            Self::Big => View::u64_be_at(bytes, at),
+        }
+    }
+
+    pub(crate) fn selector(self, bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+        if self == Self::Big && bytes.get(at) == Some(&0x80) {
+            return Some((self.u32_at(bytes, at.checked_add(1)?)?, at.checked_add(5)?));
+        }
+        entity_identity(bytes, at)
     }
 }
 
