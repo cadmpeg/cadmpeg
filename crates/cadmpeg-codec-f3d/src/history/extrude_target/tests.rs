@@ -483,3 +483,25 @@ fn plane_of(topology: &mut AsmHistoricalTopology, face: i64) -> &mut AsmHistoric
         .find(|plane| plane.surface == face + 10000)
         .unwrap()
 }
+
+#[test]
+fn share_plane_rejects_planes_tilted_beyond_angular_tolerance() {
+    let angle = 1.0e-5_f64;
+    let mut topology = AsmHistoricalTopology::default();
+    for (face, normal) in [
+        (1, Vector3::new(0.0, 0.0, 1.0)),
+        (2, Vector3::new(angle.sin(), 0.0, angle.cos())),
+    ] {
+        topology.faces.push(face);
+        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+            entity: face,
+            carrier: face + 100,
+        });
+        topology.surface_planes.push(AsmHistoricalPlane {
+            surface: face + 100,
+            origin: Point3::new(0.0, 0.0, 0.0),
+            normal,
+        });
+    }
+    assert!(!share_plane(&[1, 2], &topology, (1.0e-8, 1.0e-10)));
+}
