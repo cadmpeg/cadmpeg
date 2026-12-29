@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 /// five bytes (`0x81`, `0x8d`, `0x8f`, `0x90`, `0x9d`) that the code page
 /// leaves unassigned.
 #[must_use]
-pub const fn windows_1252_defined(byte: u8) -> Option<char> {
+pub fn windows_1252_defined(byte: u8) -> Option<char> {
     const HIGH: [Option<char>; 32] = [
         Some('€'),
         None,
@@ -47,7 +47,7 @@ pub const fn windows_1252_defined(byte: u8) -> Option<char> {
         Some('Ÿ'),
     ];
     match byte {
-        0x80..=0x9f => HIGH[(byte - 0x80) as usize],
+        0x80..=0x9f => HIGH[usize::from(byte - 0x80)],
         _ => Some(char::from(byte)),
     }
 }
@@ -846,7 +846,8 @@ mod tests {
     use super::{
         attribute_text_checked, guid_bytes, guid_text, is_guid_hyphenated, named_entries,
         named_entries_reporting, number_length, percent_decoded, percent_decodes_to,
-        stored_guid_text, NamedCount, NamedEntryError, NonBlankString, NonWhitespaceChar,
+        stored_guid_text, windows_1252_defined, NamedCount, NamedEntryError, NonBlankString,
+        NonWhitespaceChar,
     };
 
     #[test]
