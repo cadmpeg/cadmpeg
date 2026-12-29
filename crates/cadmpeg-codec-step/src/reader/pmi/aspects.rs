@@ -601,7 +601,7 @@ fn pmi_targets(targets: Vec<InstanceTarget<SourceEntity>>) -> Vec<InstanceTarget
         .collect()
 }
 
-impl_from_source_entity!(struct PmiTarget);
+impl_from_source_entity!(named PmiTarget);
 
 fn is_aspect(exchange: &Exchange, id: u64) -> bool {
     exchange.records().get(id).is_some_and(|record| {

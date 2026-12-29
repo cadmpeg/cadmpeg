@@ -1779,7 +1779,7 @@ fn expand_style_targets(
 
 impl_from_source_entity!(tuple AppearanceTarget);
 
-impl_from_source_entity!(struct PresentationItem);
+impl_from_source_entity!(named PresentationItem);
 
 fn appearance_targets(
     id: u64,

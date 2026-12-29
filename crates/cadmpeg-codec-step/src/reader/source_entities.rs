@@ -125,7 +125,7 @@ pub(super) fn all_entities<'a>(
 }
 
 macro_rules! impl_from_source_entity {
-    (struct $target:ty) => {
+    (named $target:ty) => {
         impl From<$crate::reader::source_entities::SourceEntity> for $target {
             fn from(entity: $crate::reader::source_entities::SourceEntity) -> Self {
                 use $crate::reader::source_entities::SourceEntity;
