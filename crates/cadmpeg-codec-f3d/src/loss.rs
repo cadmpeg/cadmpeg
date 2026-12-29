@@ -760,7 +760,8 @@ pub(crate) enum F3dLossCode {
     FeatureProfileLineDirectionAssumed,
     /// Extrude profile selections took the only area that the stored rings close
     /// when curves with another piece count bound it with other pieces or not
-    /// at all.
+    /// at all, or the only area that every curve of a Sketch loop bounds when
+    /// the curves run past their crossings.
     FeatureProfileChangedCurveAssumed,
     FeatureProfileBodyCircleRingsAssumed,
     /// An Extrude states the stored profiles of a spatial Sketch that its
