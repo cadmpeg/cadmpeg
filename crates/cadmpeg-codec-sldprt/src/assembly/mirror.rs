@@ -91,18 +91,22 @@ fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)>
         .map(|declaration| (from + declaration.offset, from + declaration.body()))
 }
 
-fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
-    crate::framed_string::encode_units(units)
-}
-
 /// The name units and object identifier of the named object whose class
 /// declaration ends at `at`: a name tag, the name, a zero u32, a flag u32,
 /// and the identifier. The third value is the end of the identifier.
 fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
     let text = text_range(bytes, at.checked_add(2)?)?;
     let after = text.end;
-    let decoded = cadmpeg_core::decode::utf16le(bytes.get(text)?)?;
-    let units = decoded.encode_utf16().collect();
+    let raw = bytes.get(text)?;
+    if raw.len() % 2 != 0 {
+        return None;
+    }
+    let units: Vec<u16> = (0..raw.len() / 2)
+        .map(|index| View::u16_le_at(raw, index * 2))
+        .collect::<Option<_>>()?;
+    if char::decode_utf16(units.iter().copied()).any(|unit| unit.is_err()) {
+        return None;
+    }
     if View::u32_le_at(bytes, after)? != 0 {
         return None;
     }
@@ -205,7 +209,7 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
         return None;
     }
     let feature = View::u32_le_at(bytes, link + 8)?;
-    let mut instance = encoded_string(&name)?;
+    let mut instance = crate::framed_string::encode_units(&name)?;
     let at = instance.len();
     instance.extend_from_slice(&feature.to_le_bytes());
     let named = bytes

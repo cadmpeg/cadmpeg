@@ -66,7 +66,7 @@ pub(crate) struct StreamPatch<'a> {
     stream: &'a mut [u8],
     graph: Graph,
     curves: HashMap<u32, (usize, CurveGeometry)>,
-    nurbs: Option<HashMap<u32, (usize, NurbsCurve)>>,
+    nurbs: Option<HashMap<u32, Option<(usize, NurbsCurve)>>>,
 }
 
 impl<'a> StreamPatch<'a> {
@@ -112,23 +112,26 @@ impl<'a> StreamPatch<'a> {
     /// Propagates an offset overflow of the wrapper record.
     pub(crate) fn nurbs(&mut self, xmt: u32, new: &NurbsCurve) -> Result<bool, CodecError> {
         let nurbs = self.nurbs.get_or_insert_with(|| {
-            cadmpeg_parasolid::xt::carrier::nurbs::parse_with_graph(
+            let mut by_xmt = HashMap::new();
+            for curve in cadmpeg_parasolid::xt::carrier::nurbs::parse_with_graph(
                 &ParasolidFixedLayout,
                 self.stream,
                 &self.graph,
             )
             .curves
-            .into_iter()
-            .filter_map(|curve| {
-                let xmt = self.graph.at_pos(curve.pos)?.xmt();
-                let SolvedCurveGeometry::Nurbs(old) = curve.geometry.solved()? else {
-                    return None;
+            {
+                let Some(xmt) = self.graph.at_pos(curve.pos).map(|node| node.xmt()) else {
+                    continue;
                 };
-                Some((xmt, (curve.pos, old.clone())))
-            })
-            .collect()
+                let entry = curve.geometry.solved().and_then(|solved| match solved {
+                    SolvedCurveGeometry::Nurbs(old) => Some((curve.pos, old.clone())),
+                    _ => None,
+                });
+                by_xmt.entry(xmt).or_insert(entry);
+            }
+            by_xmt
         });
-        let Some((pos, old)) = nurbs.get_mut(&xmt) else {
+        let Some(Some((pos, old))) = nurbs.get_mut(&xmt) else {
             return Ok(false);
         };
         let patched = patch_nurbs(self.stream, *pos, |bytes, offset| {
@@ -203,6 +206,57 @@ mod tests {
             Point3::new(250.0, 0.0, 0.0),
         ));
         assert_ne!(stream, before);
+    }
+
+    #[test]
+    fn stream_patch_nurbs_keeps_first_curve_for_repeated_xmt_id() {
+        let mut nodes = XtNodes::new();
+        nodes.nurbs_curve(
+            70,
+            71,
+            2,
+            &[[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            &[0.0, 1.0],
+            &[3, 3],
+        );
+        nodes.nurbs_curve(
+            70,
+            75,
+            2,
+            &[[2.0, 0.0, 0.0], [2.5, 0.0, 0.0], [3.0, 0.0, 0.0]],
+            &[0.0, 1.0],
+            &[3, 3],
+        );
+        let mut stream = crate::test_support::parasolid::parasolid_with_body(
+            "feature input sketch",
+            crate::test_support::parasolid::BODY_SCHEMA,
+            &nodes.stream_body(),
+        );
+        let first_pole = 0.5_f64.to_be_bytes();
+        let second_pole = 2.5_f64.to_be_bytes();
+        let first_at = stream
+            .windows(8)
+            .position(|window| window == first_pole)
+            .expect("first curve pole");
+        let second_at = stream
+            .windows(8)
+            .position(|window| window == second_pole)
+            .expect("second curve pole");
+        let updated = cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
+            2,
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(600.0, 0.0, 0.0),
+                Point3::new(1000.0, 0.0, 0.0),
+            ],
+            None,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        )
+        .unwrap();
+        let mut patch = StreamPatch::new(&mut stream);
+        assert!(patch.nurbs(70, &updated).unwrap());
+        assert_eq!(&stream[first_at..first_at + 8], &0.6_f64.to_be_bytes());
+        assert_eq!(&stream[second_at..second_at + 8], &second_pole);
     }
 
     #[test]

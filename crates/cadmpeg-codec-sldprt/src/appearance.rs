@@ -189,9 +189,12 @@ fn display_assignments(
                     appearance_index: usize| {
         if definitions.len() > 1 {
             let first = &definitions[0];
+            // Compare the full 32-bit packed colour (matching
+            // `resolve_display_appearances`) so a differing top byte is not
+            // silently treated as equal.
             if definitions
                 .iter()
-                .all(|definition| definition.color == first.color)
+                .all(|definition| definition.packed_hex == first.packed_hex)
             {
                 return Some(first.clone());
             }

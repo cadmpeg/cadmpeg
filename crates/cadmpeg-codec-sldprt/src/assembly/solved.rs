@@ -221,9 +221,6 @@ impl<'a> Solver<'_, '_, 'a> {
                 }
                 continue;
             }
-            let _depth = self
-                .ctx
-                .enter_nested("find SolidWorks flexible instances")?;
             let references = self
                 .model(current)
                 .map(|model| model.references.clone())
