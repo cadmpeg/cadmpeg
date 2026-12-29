@@ -844,3 +844,55 @@ fn inactive_constraint_names_the_omitted_constraint() {
     };
     assert_eq!(arenas.design.sketch_constraints, ArenaDisposition::Reported);
 }
+
+#[test]
+fn a_mirror_referencing_a_preceding_datum_plane_writes_a_construction_plane_ref() {
+    use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
+    use cadmpeg_ir::design::ops::body::Pattern;
+    use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
+    use cadmpeg_ir::design::selection::Selection;
+
+    let mut features = plate();
+    features.push(json!({"id": 3, "name": "MirrorPlane", "type": "construction_plane",
+        "plane": {"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "10 mm"}}));
+    let mut ir = read(features);
+    let body_id = ir.design.features[1].id.clone();
+    let plane_id = ir.design.features[2].id.clone();
+    let datum = PickTarget::Datum {
+        feature: plane_id,
+        part: None,
+    };
+    let mirror_plane = Construction::new(
+        vec![ConstructionInput::coincident(
+            Selection::named(vec![cadmpeg_ir::design::selection::Picked::new(datum)]).unwrap(),
+        )],
+        None,
+    );
+    let mirror = cadmpeg_ir::design::feature::Feature::new(
+        FeatureId::mint("solidedge:design:feature#mirror").unwrap(),
+        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Pattern(Box::new(
+            Pattern::new(
+                cadmpeg_ir::design::ops::body::PatternSeeds::Features(
+                    Selection::named(vec![cadmpeg_ir::design::selection::Picked::new(
+                        PickTarget::Feature(body_id),
+                    )])
+                    .unwrap(),
+                ),
+                PatternLayout::Mirror(MirrorLayout::new(mirror_plane)),
+            ),
+        ))),
+    );
+    let mirror_id = mirror.id.clone();
+    ir.design.features.push(mirror);
+    if let Some(Container::Ordered { members, .. }) = ir.design.containers.first_mut() {
+        members.push(Member::Feature(mirror_id));
+    }
+    let built = write(&ir).unwrap().0["features"].take();
+    let datum_id = built[2]["id"].clone();
+    assert_eq!(built[2]["type"], "construction_plane");
+    assert_eq!(built[3]["type"], "mirror");
+    assert_eq!(
+        built[3]["plane"],
+        json!({"type": "construction", "feature": datum_id})
+    );
+}

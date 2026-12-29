@@ -610,66 +610,17 @@ impl FeatureOperation {
         })
     }
 
-    /// The enum variant name of this operation.
+    /// The operation's variant name, derived from [`Self::family`] plus the
+    /// variants without a single family.
     #[must_use]
-    pub fn variant_name(&self) -> &'static str {
+    pub fn variant_name(&self) -> String {
         match self {
-            Self::Sketch(_) => "Sketch",
-            Self::SpatialSketch(_) => "SpatialSketch",
-            Self::Spreadsheet(_) => "Spreadsheet",
-            Self::Datum(_) => "Datum",
-            Self::Extrude(_) => "Extrude",
-            Self::Revolve(_) => "Revolve",
-            Self::Sweep(_) => "Sweep",
-            Self::HelicalSweep(_) => "HelicalSweep",
-            Self::Rib(_) => "Rib",
-            Self::Primitive(_) => "Primitive",
-            Self::Loft(_) => "Loft",
-            Self::Fillet(_) => "Fillet",
-            Self::Chamfer(_) => "Chamfer",
-            Self::Shell(_) => "Shell",
-            Self::Draft(_) => "Draft",
-            Self::Thicken(_) => "Thicken",
-            Self::Offset(_) => "Offset",
-            Self::Hole(_) => "Hole",
-            Self::Thread(_) => "Thread",
-            Self::Emboss(_) => "Emboss",
-            Self::Dome(_) => "Dome",
-            Self::Decal(_) => "Decal",
-            Self::Pattern(_) => "Pattern",
-            Self::TemplateInstance(_) => "TemplateInstance",
-            Self::Combine(_) => "Combine",
-            Self::Split(_) => "Split",
-            Self::DeleteBodies(_) => "DeleteBodies",
-            Self::ReverseBodies(_) => "ReverseBodies",
-            Self::Extract(_) => "Extract",
-            Self::TransformBodies(_) => "TransformBodies",
-            Self::Flex(_) => "Flex",
-            Self::MoveFaces(_) => "MoveFaces",
-            Self::DeleteFaces(_) => "DeleteFaces",
-            Self::ReplaceFaces(_) => "ReplaceFaces",
-            Self::Graft(_) => "Graft",
-            Self::Patch(_) => "Patch",
-            Self::Knit(_) => "Knit",
-            Self::Unsew(_) => "Unsew",
-            Self::UnsewFaces(_) => "UnsewFaces",
-            Self::Extend(_) => "Extend",
-            Self::ImplicitSweep(_) => "ImplicitSweep",
-            Self::BoundaryFill(_) => "BoundaryFill",
-            Self::Curve(_) => "Curve",
-            Self::Form(_) => "Form",
-            Self::SheetMetal(_) => "SheetMetal",
-            Self::Mesh(_) => "Mesh",
-            Self::Place(_) => "Place",
-            Self::PlaceSet(_) => "PlaceSet",
-            Self::Joint(_) => "Joint",
-            Self::RigidGroup(_) => "RigidGroup",
-            Self::ComponentPattern(_) => "ComponentPattern",
-            Self::MirrorComponents(_) => "MirrorComponents",
-            Self::MaterialRemoval => "MaterialRemoval",
-            Self::Stored { .. } => "Stored",
-            Self::Unresolved { .. } => "Unresolved",
-            Self::Native { .. } => "Native",
+            Self::Stored { .. } => "Stored".to_owned(),
+            Self::Unresolved { .. } => "Unresolved".to_owned(),
+            Self::Native { .. } => "Native".to_owned(),
+            other => other
+                .family()
+                .map_or_else(|| "Feature".to_owned(), |family| format!("{family:?}")),
         }
     }
 }

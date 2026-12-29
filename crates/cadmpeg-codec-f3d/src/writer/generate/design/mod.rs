@@ -295,8 +295,8 @@ impl Fallback {
         limits: &ResourceLimits,
         culprit: &Culprit,
         reason: &str,
-    ) -> bool {
-        match culprit {
+    ) -> Result<bool, CodecError> {
+        Ok(match culprit {
             Culprit::Item {
                 feature,
                 rolled: true,
@@ -331,7 +331,7 @@ impl Fallback {
             Culprit::Dimension(constraint) => {
                 newly(&mut self.dimensions, constraint, reason.to_owned())
             }
-            Culprit::Part(part) => self.drop_part(target, missing_states, limits, *part, reason),
+            Culprit::Part(part) => self.drop_part(target, missing_states, limits, *part, reason)?,
             Culprit::Item {
                 feature,
                 rolled: false,
@@ -343,7 +343,7 @@ impl Fallback {
                         limits,
                         ItemFault::Records(feature.clone()),
                         reason,
-                    )
+                    )?
             }
             Culprit::History(Some(feature)) => {
                 self.end_run(target, missing_states, feature, history_reason(reason))
@@ -353,7 +353,7 @@ impl Fallback {
                         limits,
                         ItemFault::History(Some(feature.clone())),
                         reason,
-                    )
+                    )?
             }
             Culprit::History(None) => self.drop_items(
                 target,
@@ -361,8 +361,8 @@ impl Fallback {
                 limits,
                 ItemFault::History(None),
                 reason,
-            ),
-        }
+            )?,
+        })
     }
 
     /// End the run of the history-true form at `feature` for `reason`, where
@@ -399,12 +399,12 @@ impl Fallback {
         limits: &ResourceLimits,
         fault: ItemFault,
         reason: &str,
-    ) -> bool {
-        let dropped = self.drop_part(target, missing_states, limits, Part::Item, reason);
+    ) -> Result<bool, CodecError> {
+        let dropped = self.drop_part(target, missing_states, limits, Part::Item, reason)?;
         if dropped {
             self.fault = Some(fault);
         }
-        dropped
+        Ok(dropped)
     }
 
     pub(super) fn drop_next(
@@ -413,10 +413,13 @@ impl Fallback {
         missing_states: MissingStateForm,
         limits: &ResourceLimits,
         reason: &str,
-    ) -> bool {
-        Part::ORDER
-            .into_iter()
-            .any(|part| self.drop_part(target, missing_states, limits, part, reason))
+    ) -> Result<bool, CodecError> {
+        for part in Part::ORDER {
+            if self.drop_part(target, missing_states, limits, part, reason)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn drop_part(
@@ -426,23 +429,24 @@ impl Fallback {
         limits: &ResourceLimits,
         part: Part,
         reason: &str,
-    ) -> bool {
+    ) -> Result<bool, CodecError> {
         if self.reason(part).is_some() {
-            return false;
+            return Ok(false);
         }
-        let writes = plan(target, missing_states, limits, self)
-            .ok()
-            .flatten()
-            .is_some_and(|design| match part {
+        let writes = match plan(target, missing_states, limits, self) {
+            Ok(design) => design.is_some_and(|design| match part {
                 Part::Dimensions => design.writes_dimensions(),
                 Part::Item => !design.item.items().is_empty() || !design.rolled.is_empty(),
                 Part::Planes => !design.sketches.planes.is_empty(),
                 Part::Sketches => design.writes_sketches(),
-            });
+            }),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => false,
+        };
         if writes {
             self.dropped.push((part, reason.to_owned()));
         }
-        writes
+        Ok(writes)
     }
 }
 
@@ -1105,27 +1109,38 @@ pub(super) fn held_state(
     limits: &ResourceLimits,
     earlier: &Fallback,
     fallback: &Fallback,
-) -> Option<HeldState> {
-    let before = fallback
+) -> Result<Option<HeldState>, CodecError> {
+    let Some(before) = fallback
         .ends
         .keys()
-        .find(|feature| !earlier.ends.contains_key(*feature))?;
+        .find(|feature| !earlier.ends.contains_key(*feature))
+    else {
+        return Ok(None);
+    };
     let [current] = scope.current.as_slice() else {
-        return None;
+        return Ok(None);
     };
     let features = scope_features(target, scope);
-    let run = &features[..features.iter().position(|feature| *feature == before)?];
-    let design = plan(target, missing_states, limits, earlier)
-        .ok()
-        .flatten()?;
+    let Some(pos) = features.iter().position(|feature| *feature == before) else {
+        return Ok(None);
+    };
+    let run = &features[..pos];
+    let design = match plan(target, missing_states, limits, earlier) {
+        Ok(Some(design)) => design,
+        Ok(None) => return Ok(None),
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => return Ok(None),
+    };
     let kept = design
         .item
         .items()
         .iter()
         .filter(|item| run.contains(&item.feature()))
         .collect::<Vec<_>>();
-    let after = kept.last()?.feature();
-    Some(HeldState {
+    let Some(after) = kept.last().map(|item| item.feature()) else {
+        return Ok(None);
+    };
+    Ok(Some(HeldState {
         state: CurrentState {
             bodies: kept
                 .iter()
@@ -1138,7 +1153,7 @@ pub(super) fn held_state(
             )
         },
         before: before.clone(),
-    })
+    }))
 }
 
 impl NeutralDesign<'_> {

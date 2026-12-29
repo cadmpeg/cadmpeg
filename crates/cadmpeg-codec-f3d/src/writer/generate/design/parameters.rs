@@ -1407,7 +1407,9 @@ impl Names {
             .map(|(position, (parameter, _))| {
                 parameter.name.as_ref().map_or_else(
                     || format!("p{}", position + 1),
-                    |name| legal_name(name.as_str()),
+                    |name| {
+                        cadmpeg_ir::codec::taken_names::legal_identifier(name.as_str(), reserved)
+                    },
                 )
             })
             .collect::<Vec<_>>();
@@ -1425,8 +1427,4 @@ impl Names {
     fn of(&self, position: usize) -> &str {
         &self.0[position]
     }
-}
-
-fn legal_name(name: &str) -> String {
-    cadmpeg_ir::codec::taken_names::legal_identifier(name, reserved)
 }

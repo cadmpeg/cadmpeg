@@ -8,7 +8,7 @@
 //! counterclockwise about the face's oriented normal. Each coedge's radial
 //! partner is the next use in its edge's radial order.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -16,6 +16,7 @@ use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PcurveId, PointId, RegionId,
     ShellId, SurfaceId, VertexId,
@@ -93,6 +94,10 @@ impl Tally {
                     SolidcraftLossCode::FaceShared => format!(
                         "{count} cached faces are used by two shells and are written in the \
                          first one only"
+                    ),
+                    SolidcraftLossCode::EdgeRingInvalid => format!(
+                        "{count} cached edges state an invalid or incomplete radial ring and are \
+                         linked in coedge order"
                     ),
                     _ => format!("{count} cached records"),
                 })
@@ -228,9 +233,15 @@ pub(super) fn emit(
     sink.tally.add(SolidcraftLossCode::FaceShared, shared);
 
     let mut stated_rings: Vec<(EdgeId, Vec<UseKey>)> = Vec::new();
+    let mut invalid_rings = 0usize;
     for (edge, record) in brep.edges.iter().enumerate() {
+        if record.uses.is_empty() {
+            continue;
+        }
         let mut uses: Vec<UseKey> = Vec::with_capacity(record.uses.len());
-        let mut valid = !record.uses.is_empty();
+        let mut seen: HashSet<UseKey, FastBuildHasher> =
+            HashSet::with_capacity_and_hasher(record.uses.len(), FastBuildHasher::default());
+        let mut valid = true;
         for edge_use in &record.uses {
             let Ok(face) = index(edge_use.face, brep.faces.len(), "face") else {
                 valid = false;
@@ -250,13 +261,15 @@ pub(super) fn emit(
                     if edges.get(pos).is_some_and(|oe| usize::try_from(oe.edge).ok() == Some(edge))
             );
             let key = (face, loop_, pos);
-            if !matches_edge || uses.contains(&key) {
+            if !matches_edge || !seen.insert(key) {
                 valid = false;
                 break;
             }
             uses.push(key);
         }
-        if valid {
+        if !valid {
+            invalid_rings += 1;
+        } else if uses.len() > 1 {
             stated_rings.push((ids.edge(edge), uses));
         }
     }
@@ -494,28 +507,42 @@ pub(super) fn emit(
     let body_coedges = &mut sink.geometry.coedges[coedge_start..];
     cadmpeg_ir::topology::radial_rings::link(body_coedges);
     if !stated_rings.is_empty() {
-        let mut counts: HashMap<&EdgeId, usize> = HashMap::new();
-        let mut positions_by_id: HashMap<CoedgeId, usize> = HashMap::new();
-        for (at, coedge) in body_coedges.iter().enumerate() {
-            *counts.entry(&coedge.edge).or_default() += 1;
-            positions_by_id.insert(coedge.id.clone(), at);
-        }
-        let mut updates = Vec::new();
-        for (edge_id, uses) in stated_rings {
-            if counts.get(&edge_id).copied() != Some(uses.len()) {
-                continue;
+        let updates: Vec<(usize, usize)> = {
+            let mut counts: HashMap<&EdgeId, usize, FastBuildHasher> =
+                HashMap::with_hasher(FastBuildHasher::default());
+            let mut positions_by_id: HashMap<&CoedgeId, usize, FastBuildHasher> =
+                HashMap::with_capacity_and_hasher(body_coedges.len(), FastBuildHasher::default());
+            for (at, coedge) in body_coedges.iter().enumerate() {
+                *counts.entry(&coedge.edge).or_default() += 1;
+                positions_by_id.insert(&coedge.id, at);
             }
-            for (at, key) in uses.iter().enumerate() {
-                let next = uses[(at + 1) % uses.len()];
-                if let Some(&idx) = positions_by_id.get(&ids.coedge(key.0, key.1, key.2)) {
-                    updates.push((idx, ids.coedge(next.0, next.1, next.2)));
+            let mut updates = Vec::new();
+            for (edge_id, uses) in stated_rings {
+                if counts.get(&edge_id).copied() != Some(uses.len()) {
+                    invalid_rings += 1;
+                    continue;
+                }
+                for (at, key) in uses.iter().enumerate() {
+                    let next = uses[(at + 1) % uses.len()];
+                    if let (Some(&idx), Some(&next_idx)) = (
+                        positions_by_id.get(&ids.coedge(key.0, key.1, key.2)),
+                        positions_by_id.get(&ids.coedge(next.0, next.1, next.2)),
+                    ) {
+                        updates.push((idx, next_idx));
+                    }
                 }
             }
-        }
-        for (idx, next) in updates {
-            body_coedges[idx].radial_next = next;
+            updates
+        };
+        for (idx, next_idx) in updates {
+            let next_id = body_coedges[next_idx].id.clone();
+            if body_coedges[idx].radial_next != next_id {
+                body_coedges[idx].radial_next = next_id;
+            }
         }
     }
+    sink.tally
+        .add(SolidcraftLossCode::EdgeRingInvalid, invalid_rings);
 
     let body = ids.body();
     let mut region_shells: BTreeMap<usize, Vec<ShellId>> = BTreeMap::new();
@@ -657,5 +684,9 @@ mod tests {
                 coedge.radial_next
             );
         }
+        assert!(tally
+            .notes()
+            .iter()
+            .any(|note| note.code == crate::loss::SolidcraftLossCode::EdgeRingInvalid.kind()));
     }
 }

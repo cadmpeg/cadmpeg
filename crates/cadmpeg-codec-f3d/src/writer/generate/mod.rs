@@ -137,15 +137,16 @@ pub(super) fn write_new(
     let geometry_true = missing_states == MissingStateForm::HistoryTrue
         && reduction.drops_neutral_design()
         && !reduction.ir().geometry.bodies.is_empty()
-        && design::plan(
+        && match design::plan(
             reduction.ir(),
             MissingStateForm::HistoryTrue,
             &ctx.policy().limits,
             &design::Fallback::default(),
-        )
-        .ok()
-        .flatten()
-        .is_some_and(|design| design.rolls_back());
+        ) {
+            Ok(design) => design.is_some_and(|design| design.rolls_back()),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => false,
+        };
     reduction.finish_configurations(matches!(
         coverage.design.configurations,
         ArenaDisposition::Written | ArenaDisposition::Reported
