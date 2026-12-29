@@ -79,7 +79,7 @@ const SIDE_LABELS: [&str; 2] = [FACE_LABEL, "BrpBRedge"];
 const LIMITS: [&str; 3] = ["_Limits", "_BeginLimits", "_EndLimits"];
 
 // resource-cap: MAX_NAME_DEPTH = 2
-const MAX_NAME_DEPTH: usize = 32;
+const MAX_NAME_DEPTH: usize = 64;
 // resource-cap: MAX_NAME_NODES = 2
 const MAX_NAME_NODES: usize = 1024;
 // resource-cap: MAX_NAME_NODES_PER_MEMBER = 4
@@ -1060,17 +1060,47 @@ impl<'r, 'a> Names<'r, 'a> {
             .filter(|cell| !matches!(cell.as_ref(), Cell::Unnamed))
     }
 
-    /// The record that makes the cells of `entity`. A solid or a sheet-metal
-    /// topology store stands for its owner.
+    /// The record that makes the cells of `entity`. A solid, a sheet-metal
+    /// topology store, a stamp's `CATSm_ExtrudedHolePunch`, or a pattern's
+    /// internal `MechanicalShapeFeature` stands for its owner.
     fn maker(&self, entity: u32) -> Option<&'r NamedRecord<'a>> {
-        let record = self.named.record(self.graph, entity)?;
+        let mut record = self.named.record(self.graph, entity)?;
         if matches!(record.class(), SOLID | SURFACE_SOLID) {
             let owner = record.object.owner_entity_id()?;
+            record = self.named.record(self.graph, owner)?;
+        }
+        let id = record.entity.entity_id;
+        if record.class() == TOPO_STORAGE {
+            let owner = self.shm_owners.get(&id).copied().flatten()?;
             return self.named.record(self.graph, owner);
         }
-        if record.class() == TOPO_STORAGE {
-            let owner = self.shm_owners.get(&entity).copied().flatten()?;
-            return self.named.record(self.graph, owner);
+        if record.class() == "CATSm_ExtrudedHolePunch" {
+            if let Some(stamp) = record
+                .object
+                .owner_entity_id()
+                .and_then(|owner| self.named.record(self.graph, owner))
+                .filter(|stamp| {
+                    stamp.class() == "CATSmd_Stamp"
+                        && stamp.fields().entity("Stamp_Punch") == Some(id)
+                })
+            {
+                return Some(stamp);
+            }
+        }
+        if record.class() == "MechanicalShapeFeature"
+            && record.second_name().as_deref() == Some("InternalPattern")
+        {
+            if let Some(pattern) = record
+                .object
+                .owner_entity_id()
+                .and_then(|owner| self.named.record(self.graph, owner))
+                .filter(|pattern| {
+                    self.stated.features.contains_key(&pattern.entity.entity_id)
+                        && PATTERNS.contains(&pattern.class())
+                })
+            {
+                return Some(pattern);
+            }
         }
         Some(record)
     }
