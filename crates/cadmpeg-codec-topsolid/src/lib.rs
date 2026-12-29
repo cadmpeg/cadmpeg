@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Read-only decoder for `TopSolid` 7 (`.TopPrt`, `.TopAsm`) and legacy `TopSolid` 6
+//! (`.top`) containers into [`cadmpeg_ir::CadIr`].
+//!
+//! [`TopSolidCodec`] detects `TopSolid` 7 ZIP packages and native binary streams
+//! (`topsolid:v7-part`, `topsolid:v7-asm`) as well as legacy Missler `TopSolid` 6
+//! OLE2 Compound File Binary (CFBF) and binary stream containers
+//! (`topsolid:v6`), while rejecting unrelated CAD, OOXML, and generic ZIP/OLE2
+//! files; inventories container members and streams; extracts header version,
+//! application, author, title, and PDM metadata; locates embedded Parasolid
+//! transmit segments under [`cadmpeg_core::decode::WorkBudget`]; and reports
+//! explicit typed `topsolid/*` losses for opaque feature trees, B-rep/Parasolid
+//! body lowering, assembly constraints, and PDM properties.
+//!
+//! <!-- generated: capability topsolid -->
+//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#topsolid-topprt-topasm-and-top)).
+//! <!-- /generated: capability topsolid -->
+
+mod container;
+mod decode;
+mod dialect;
+mod loss;
+mod metadata;
+mod parasolid;
+
+use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
+use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::ContainerSummary;
+
+/// Read-only `TopSolid` 7 (`.TopPrt`, `.TopAsm`) and `TopSolid` 6 (`.top`) codec.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TopSolidCodec;
+
+impl CodecBackend for TopSolidCodec {
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
+
+    fn detect_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        prefix: View<'_>,
+    ) -> Result<Confidence, CodecError> {
+        container::detect(ctx, prefix)
+    }
+
+    fn is_package(members: &[&str]) -> bool {
+        container::is_package(members)
+    }
+
+    fn is_package_member(name: &str, start: Option<&[u8]>) -> bool {
+        container::is_package_member(name, start)
+    }
+
+    fn detect_whole_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        input: WholeInput<'_>,
+    ) -> Result<Confidence, CodecError> {
+        container::detect_whole(ctx, input.view())
+    }
+
+    fn inspect_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        root: View<'_>,
+    ) -> Result<ContainerSummary, CodecError> {
+        decode::summary(ctx, root)
+    }
+
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        _token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
+        decode::decode(ctx, root)
+    }
+}
+
+#[cfg(test)]
+mod integration_tests;
+#[cfg(test)]
+mod test_support;

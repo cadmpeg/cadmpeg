@@ -546,6 +546,12 @@ mod tests {
         if cfg!(feature = "cocreate") {
             expected.push("cocreate");
         }
+        if cfg!(feature = "kompas") {
+            expected.push("kompas");
+        }
+        if cfg!(feature = "topsolid") {
+            expected.push("topsolid");
+        }
         expected.sort_unstable();
         assert_eq!(
             tie.candidates()
@@ -1520,6 +1526,85 @@ synthetic",
                 }
                 _ => panic!("expected native sat match for text SAT"),
             }
+        }
+    }
+
+    #[cfg(feature = "topsolid")]
+    #[test]
+    fn topsolid_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "topsolid", &["topprt", "topasm", "top"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("topsolid")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("topprt").expect("registry loads"));
+        assert!(crate::Format::is_known_name("topasm").expect("registry loads"));
+
+        let v7_part_zip = archive(&[
+            RawEntry::stored(
+                "TopSolid/manifest.xml",
+                br#"<?xml version="1.0"?><TopSolidDocument Version="7.18" DocumentType="Part"><Header><Application>TopSolid 7.18</Application></Header></TopSolidDocument>"#,
+            ),
+            RawEntry::stored(
+                "TopSolid/BrepData.x_t",
+                b"**ABCDEFGHIJKLMNOPQRSTUVWXYZ**\n**PART1;SCH=SCH_3401176_13006;\n**END_OF_DATA**\n",
+            ),
+        ]);
+        assert_detected_as(&catalog, &v7_part_zip, "topsolid");
+
+        let v7_asm_zip = archive(&[
+            RawEntry::stored(
+                "TopSolid.manifest",
+                br#"<?xml version="1.0"?><AssemblyDocument xmlns="http://schemas.topsolid.com/v7/assembly" Version="7.19" DocumentType="Assembly"/>"#,
+            ),
+            RawEntry::stored(
+                "TopSolid.Cad.Assembly/AssemblyConstraints.xml",
+                b"<AssemblyConstraints/>",
+            ),
+        ]);
+        assert_detected_as(&catalog, &v7_asm_zip, "topsolid");
+
+        assert_detected_as(
+            &catalog,
+            b"TopSolid 7.18 TopPrt TopSolid.Cad.Design\nTitle=Shaft\0",
+            "topsolid",
+        );
+        assert_detected_as(
+            &catalog,
+            b"Missler TopSolid V6.24 Top6\nTitle=Mold\0",
+            "topsolid",
+        );
+
+        let mut v6_cfb = compound_fixture();
+        let dir = &mut v6_cfb[512..1024];
+        directory_entry(dir, 1, "TopSolid6", 2, 0xffff_ffff, 1, 4096);
+        assert_detected_as(&catalog, &v6_cfb, "topsolid");
+
+        #[cfg(feature = "dwf")]
+        {
+            let dwf_zip = archive(&[
+                RawEntry::stored(
+                    "manifest.xml",
+                    br#"<dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"/>"#,
+                ),
+                RawEntry::stored(
+                    "com.autodesk.dwf.eModel_01/model.w3d",
+                    b";; HSF V10.00 \nZpayload",
+                ),
+            ]);
+            assert_detected_as(&catalog, &dwf_zip, "dwf");
+        }
+
+        #[cfg(feature = "ironcad")]
+        {
+            let mut icd_cfb = compound_fixture();
+            let dir = &mut icd_cfb[512..1024];
+            directory_entry(dir, 1, "ICDrawing", 2, 0xffff_ffff, 1, 4096);
+            assert_detected_as(&catalog, &icd_cfb, "ironcad");
         }
     }
 }
