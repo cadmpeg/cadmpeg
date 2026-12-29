@@ -356,7 +356,7 @@ fn a_plane_entity_with_the_wrong_id_suffix_reports_an_undecoded_name() {
     let mut patched = 0usize;
     for i in 0..reader.len() {
         let mut entry = reader.by_index(i).unwrap();
-        let name = entry.name().to_owned();
+        let name = entry.name().unwrap().into_owned();
         let mut data = Vec::new();
         entry.read_to_end(&mut data).unwrap();
         if name == stream {

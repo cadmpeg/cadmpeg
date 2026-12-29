@@ -1869,15 +1869,13 @@ fn inline_body_reference_entry(
 
 fn typed_body_run_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFeatureEntry<u64>> {
     use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
-    const _: () = assert!(
-        typed_row::REFERENCE_VALUE == 1
-            && typed_row::REFERENCE_FIELD == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
-    );
+    const _: () = assert!(typed_row::REFERENCE_VALUE == 1);
     let at = *cursor;
     let mut next = at;
     let entry = inline_body_reference_entry(bytes, &mut next)?;
     let end = at.checked_add(typed_row::LEN)?;
-    let field = local_reference_field(bytes.get(next..end)?)?;
+    let field =
+        local_reference_field(bytes.get(at.checked_add(typed_row::REFERENCE_FIELD)?..end)?)?;
     *cursor = end;
     Some(DesignBaseFeatureEntry { field, ..entry })
 }
