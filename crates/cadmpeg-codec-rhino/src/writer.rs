@@ -79,7 +79,6 @@ const TCODE_OBJECT_TABLE: u32 = 0x1000_0013;
 const TCODE_HISTORY_RECORD_TABLE: u32 = 0x1000_0026;
 const TCODE_ENDOFTABLE: u32 = 0xffff_ffff;
 const TCODE_PROPERTIES_OPENNURBS_VERSION: u32 = 0xa000_0026;
-const TCODE_CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
 const CLASS_USERDATA_VERSION: u8 = 0x22;
 
 fn class_userdata_record(
@@ -108,7 +107,10 @@ fn class_userdata_record(
             .to_le_bytes(),
     );
     let mut body = vec![CLASS_USERDATA_VERSION];
-    body.extend(crc_chunk(TCODE_CLASS_USERDATA_HEADER, &header)?);
+    body.extend(crc_chunk(
+        crate::class_wrapper::CLASS_USERDATA_HEADER,
+        &header,
+    )?);
     body.extend(payload_chunk);
     crc_chunk_with_direct(
         crate::class_wrapper::CLASS_USERDATA,
@@ -930,6 +932,7 @@ fn brep_record(
     let payload = brep_payload(
         ctx,
         &model,
+        bbox,
         archive_version,
         face_styles,
         &mut unset_face_colors,
@@ -1834,8 +1837,11 @@ fn prepare_write(
                 )?,
                 (
                     admission.omitted,
-                    !archive_version.stores_mesh_vertices_as_f64() && quantizes(&rows.vertices),
-                    quantizes_triples(rows.normals.iter().map(|v| [v.x, v.y, v.z])),
+                    !mesh_vertex_quantized
+                        && !archive_version.stores_mesh_vertices_as_f64()
+                        && quantizes(&rows.vertices),
+                    !mesh_normal_quantized
+                        && quantizes_triples(rows.normals.iter().map(|v| [v.x, v.y, v.z])),
                 ),
             ))
         });
@@ -2236,6 +2242,7 @@ fn brep_bbox(model: &WritableModel<'_>) -> product::BBox {
 fn brep_payload(
     ctx: &DecodeContext<'_>,
     model: &WritableModel<'_>,
+    bbox: product::BBox,
     archive_version: RhinoArchiveVersion,
     face_styles: &HashMap<String, materials::FaceStyle>,
     unset_face_colors: &mut Vec<String>,
@@ -2409,7 +2416,7 @@ fn brep_payload(
         archive_version,
         unset_face_colors,
     )?);
-    let corners = brep_bbox(model).to_array();
+    let corners = bbox.to_array();
     for value in corners {
         let bytes = value.to_le_bytes();
         payload.extend(bytes);
@@ -3245,15 +3252,7 @@ fn point_cloud_payload(points: &[cadmpeg_ir::math::Point3]) -> Result<Vec<u8>, C
         ));
     }
     let mut payload = vec![0x10];
-    payload.extend(
-        (i32::try_from(points.len()).map_err(|_| {
-            native_count_limit(
-                2_147_483_647,
-                cadmpeg_core::decode::u64_from_index(points.len()),
-            )
-        })?)
-        .to_le_bytes(),
-    );
+    payload.extend(checked_i32_len(points.len())?.to_le_bytes());
     for point in points {
         payload.extend(point.x.to_le_bytes());
         payload.extend(point.y.to_le_bytes());
@@ -3264,7 +3263,7 @@ fn point_cloud_payload(points: &[cadmpeg_ir::math::Point3]) -> Result<Vec<u8>, C
     ] {
         payload.extend(value.to_le_bytes());
     }
-    for value in bounding_corners(points.iter().map(|p| [p.x, p.y, p.z])) {
+    for value in product::BBox::from_points(points.iter().copied()).to_array() {
         payload.extend(value.to_le_bytes());
     }
     payload.extend(0_i32.to_le_bytes());
@@ -3333,29 +3332,6 @@ fn nurbs_curve_payload(
     nurbs_curve_payload_dimension(curve, 3)
 }
 
-fn bounding_corners(points: impl Iterator<Item = [f64; 3]>) -> [f64; 6] {
-    points.fold(
-        [
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY,
-        ],
-        |a, [x, y, z]| {
-            [
-                a[0].min(x),
-                a[1].min(y),
-                a[2].min(z),
-                a[3].max(x),
-                a[4].max(y),
-                a[5].max(z),
-            ]
-        },
-    )
-}
-
 fn push_interior_knots(payload: &mut Vec<u8>, knots: &[f64]) -> Result<(), CodecError> {
     payload.extend(checked_i32_len(knots.len() - 2)?.to_le_bytes());
     for knot in &knots[1..knots.len() - 1] {
@@ -3378,7 +3354,7 @@ fn write_nurbs_payload(
     for value in header_ints {
         payload.extend(value.to_le_bytes());
     }
-    for value in bounding_corners(poles.iter().map(|p| [p.x, p.y, p.z])) {
+    for value in product::BBox::from_points(poles.iter().map(|p| p.get())).to_array() {
         payload.extend(value.to_le_bytes());
     }
     for knots in knot_vectors {
@@ -3561,15 +3537,7 @@ fn mesh_payload(
     } else {
         FaceIndexWidth::Four
     };
-    payload.extend(
-        (i32::try_from(width.bytes()).map_err(|_| {
-            native_count_limit(
-                2_147_483_647,
-                cadmpeg_core::decode::u64_from_index(width.bytes()),
-            )
-        })?)
-        .to_le_bytes(),
-    );
+    payload.extend(checked_i32_len(width.bytes())?.to_le_bytes());
     for face in &mesh.faces {
         for &index in face {
             match width {
@@ -3632,7 +3600,7 @@ fn mesh_payload(
         body.extend(checked_u32_len(mesh.vertices.len())?.to_le_bytes());
         body.extend(mesh_buffer(&doubles)?);
         payload.extend(crc_chunk(0x4000_8000, &body)?);
-        let corners = bounding_corners(mesh.vertices.iter().map(|p| [p.x, p.y, p.z]));
+        let corners = product::BBox::from_points(mesh.vertices.iter().map(|p| p.get())).to_array();
         let bounding_box = corners
             .into_iter()
             .flat_map(f64::to_le_bytes)
@@ -3671,14 +3639,7 @@ fn mesh_channel<'a>(
 }
 
 fn mesh_buffer(data: &[u8]) -> Result<Vec<u8>, CodecError> {
-    let mut result = (u32::try_from(data.len()).map_err(|_| {
-        native_count_limit(
-            4_294_967_295,
-            cadmpeg_core::decode::u64_from_index(data.len()),
-        )
-    })?)
-    .to_le_bytes()
-    .to_vec();
+    let mut result = checked_u32_len(data.len())?.to_le_bytes().to_vec();
     if !data.is_empty() {
         result.extend(crc32fast::hash(data).to_le_bytes());
         result.push(0);

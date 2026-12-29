@@ -430,6 +430,10 @@ fn default_native_predicates_reject_non_default_and_unknown_fields() {
         .namespace_any("rhino")
         .expect("rhino namespace");
     let layer = &ns.arenas()["layers"][0];
+    assert!(
+        crate::presentation::is_default_native_layer(layer),
+        "untouched default layer must count as default"
+    );
     let mut layer_fields = layer.fields().expect("layer fields");
     layer_fields.insert(
         "description".to_owned(),
@@ -444,8 +448,23 @@ fn default_native_predicates_reject_non_default_and_unknown_fields() {
         !crate::presentation::is_default_native_layer(&modified_layer),
         "non-default layer description must not count as default"
     );
+    let mut unknown_layer_fields = layer.fields().expect("layer fields");
+    unknown_layer_fields.insert("unexpected_field".to_owned(), serde_json::Value::Bool(true));
+    let unknown_layer = cadmpeg_ir::NativeRecord::new(
+        cadmpeg_ir::ids::Identity::new(layer.id().to_owned()).expect("id"),
+        unknown_layer_fields,
+    )
+    .expect("unknown-field layer record");
+    assert!(
+        !crate::presentation::is_default_native_layer(&unknown_layer),
+        "layer with unknown field must not count as default"
+    );
 
     let pres = &ns.arenas()["object_presentation"][0];
+    assert!(
+        crate::presentation::is_default_native_presentation(pres),
+        "untouched default presentation must count as default"
+    );
     let mut pres_fields = pres.fields().expect("presentation fields");
     pres_fields.insert("wire_density".to_owned(), serde_json::Value::from(5_i64));
     let modified_pres = cadmpeg_ir::NativeRecord::new(
@@ -456,6 +475,17 @@ fn default_native_predicates_reject_non_default_and_unknown_fields() {
     assert!(
         !crate::presentation::is_default_native_presentation(&modified_pres),
         "non-default wire_density must not count as default"
+    );
+    let mut unknown_pres_fields = pres.fields().expect("presentation fields");
+    unknown_pres_fields.insert("unexpected_field".to_owned(), serde_json::Value::Bool(true));
+    let unknown_pres = cadmpeg_ir::NativeRecord::new(
+        cadmpeg_ir::ids::Identity::new(pres.id().to_owned()).expect("id"),
+        unknown_pres_fields,
+    )
+    .expect("unknown-field presentation record");
+    assert!(
+        !crate::presentation::is_default_native_presentation(&unknown_pres),
+        "presentation with unknown field must not count as default"
     );
 }
 

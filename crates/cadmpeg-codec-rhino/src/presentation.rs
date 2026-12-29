@@ -35,7 +35,7 @@ use crate::objects::{
 };
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{
-    self, read_scaled_length, scaled_coordinate, MillimeterScale, StandardUnit, UnitBinding,
+    self, read_scaled_length, scaled_framing_coordinate, MillimeterScale, StandardUnit, UnitBinding,
 };
 use crate::wire::{read_finite, read_finite_array, uuid, Uuid};
 
@@ -2600,12 +2600,7 @@ fn parse_light(
     reader.skip_remaining()?;
     for vector in [&mut location, &mut length, &mut width] {
         for value in vector {
-            *value = scaled_coordinate(value.get(), scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    range.start,
-                    "scaled light geometry is invalid",
-                ))
-            })?;
+            *value = scaled_framing_coordinate(value.get(), scale, range.start, "light geometry")?;
         }
     }
     let factor = scale.value();
@@ -2728,12 +2723,12 @@ fn parse_linetype(
     for segment in values {
         let length_millimeters = if style.always_model_distance {
             let scale = pattern_document_scale(binding)?;
-            scaled_coordinate(segment.length.get(), scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    source_offset,
-                    "scaled model-distance linetype segment is invalid",
-                ))
-            })?
+            scaled_framing_coordinate(
+                segment.length.get(),
+                scale,
+                source_offset,
+                "model-distance linetype segment",
+            )?
         } else {
             segment.length
         };
@@ -2824,12 +2819,7 @@ impl SourceHatchLine {
             .chain(self.offset.iter_mut())
             .chain(self.dashes.iter_mut())
         {
-            *value = scaled_coordinate(value.get(), scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    source_offset,
-                    "scaled hatch line is invalid",
-                ))
-            })?;
+            *value = scaled_framing_coordinate(value.get(), scale, source_offset, "hatch line")?;
         }
         Ok(HatchLineRecord {
             angle_radians: self.angle_radians,

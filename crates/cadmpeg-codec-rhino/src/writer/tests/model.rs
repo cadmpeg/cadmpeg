@@ -67,15 +67,17 @@ fn admitted_frame_outside_rhino_bound_is_a_writer_limit() {
 #[test]
 fn single_face_resolves_arena_permutations_in_traversal_order() {
     let mut ir = right_triangle_sheet();
+    let initial = WritableModel::try_new(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &ir,
+        &crate::writer::model::TrimChecks::default(),
+        true,
+    )
+    .expect("writable triangle");
     let expected = super::super::brep_payload(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        &WritableModel::try_new(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &ir,
-            &crate::writer::model::TrimChecks::default(),
-            true,
-        )
-        .expect("writable triangle"),
+        &initial,
+        super::super::brep_bbox(&initial),
         crate::RhinoArchiveVersion::V8,
         &std::collections::HashMap::new(),
         &mut Vec::new(),
@@ -94,6 +96,7 @@ fn single_face_resolves_arena_permutations_in_traversal_order() {
     let actual = super::super::brep_payload(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &model,
+        super::super::brep_bbox(&model),
         crate::RhinoArchiveVersion::V8,
         &std::collections::HashMap::new(),
         &mut Vec::new(),

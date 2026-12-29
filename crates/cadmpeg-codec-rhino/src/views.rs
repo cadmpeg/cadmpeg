@@ -23,8 +23,8 @@ use crate::class_wrapper::{parse_userdata, require_long};
 use crate::container::{give_up_part, NativeInstall, Scan, TABLE_RECORD_PART, VIEW_RECORD_PART};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{
-    plane, read_scaled_length, scaled_coordinate, scaled_framing_coordinate, utf16_deferred,
-    utf16_retained, MillimeterScale, UnitBinding,
+    plane, read_scaled_length, scaled_framing_coordinate, utf16_deferred, utf16_retained,
+    MillimeterScale, UnitBinding,
 };
 use crate::wire::{flag_i32, read_finite_array, uuid};
 
@@ -884,12 +884,12 @@ fn parse_attributes(
                     "clipping equation is invalid",
                 ));
             };
-            let d = scaled_coordinate(source_d.get(), scale).map_err(|unscaled| {
-                unscaled.charge(FramingError::structural(
-                    plane.position() - 8,
-                    "clipping equation is invalid",
-                ))
-            })?;
+            let d = scaled_framing_coordinate(
+                source_d.get(),
+                scale,
+                plane.position() - 8,
+                "clipping equation",
+            )?;
             let equation = [a, b, c, d];
             let id = uuid(&mut plane)?;
             let enabled = plane.bool()?;
@@ -901,12 +901,12 @@ fn parse_attributes(
                     (raw_depth, false)
                 };
                 (
-                    Some(scaled_coordinate(raw_depth, scale).map_err(|unscaled| {
-                        unscaled.charge(FramingError::structural(
-                            plane.position() - 8,
-                            "clipping depth is invalid",
-                        ))
-                    })?),
+                    Some(scaled_framing_coordinate(
+                        raw_depth,
+                        scale,
+                        plane.position() - 8,
+                        "clipping depth",
+                    )?),
                     enabled,
                 )
             } else {
@@ -1162,12 +1162,12 @@ fn parse_view_children(
                     let raw_point = [reader.f64()?, reader.f64()?, reader.f64()?];
                     let mut point = [FiniteReal::ZERO; 3];
                     for (coordinate, value) in point.iter_mut().zip(raw_point) {
-                        *coordinate = scaled_coordinate(value, scale).map_err(|unscaled| {
-                            unscaled.charge(FramingError::structural(
-                                reader.position() - 24,
-                                "scaled view target is invalid",
-                            ))
-                        })?;
+                        *coordinate = scaled_framing_coordinate(
+                            value,
+                            scale,
+                            reader.position() - 24,
+                            "view target",
+                        )?;
                     }
                     reader.skip_remaining()?;
                     target = Some(point);
