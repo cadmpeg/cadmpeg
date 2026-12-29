@@ -1049,12 +1049,14 @@ fn changed_planes(
     changed_planes_with_gaps(sketch, topologies, faces, tolerance).map(|(planes, _)| planes)
 }
 
+type ChangedPlanes = (Vec<PlaneSides>, Vec<(f64, bool)>);
+
 fn changed_planes_with_gaps(
     sketch: &crate::design::sketches::Sketch,
     (before, after): (&AsmHistoricalTopology, &AsmHistoricalTopology),
     faces: &cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta,
     tolerance: f64,
-) -> Option<(Vec<PlaneSides>, Vec<(f64, bool)>)> {
+) -> Option<ChangedPlanes> {
     let frame = PlaneFrame::of_sketch(sketch);
     let mut planes: Vec<PlaneSides> = Vec::new();
     let mut incomplete: Vec<(f64, bool)> = Vec::new();
@@ -1461,7 +1463,7 @@ impl<'a> Step<'a> {
         before: &AsmHistoricalTopology,
         sketch: &crate::design::sketches::Sketch,
         tolerance: f64,
-    ) -> Option<(Vec<PlaneSides>, Vec<(f64, bool)>)> {
+    ) -> Option<ChangedPlanes> {
         let faces = &self.transition.topology.faces;
         changed_planes_with_gaps(sketch, (before, &self.after), faces, tolerance)
     }
