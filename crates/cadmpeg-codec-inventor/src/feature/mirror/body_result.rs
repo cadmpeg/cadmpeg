@@ -20,11 +20,6 @@ const GENERATED_MODE: u32 = 2;
 const REPLACEMENT_FLAGS: u32 = 0x6200;
 const SOURCE_BODY_FLAGS: u32 = 0x0300_4200;
 
-fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let value = values.next()?;
-    values.next().is_none().then_some(value)
-}
-
 fn version19_property(property: &PmDcFeatureProperty) -> bool {
     property.save_version_major == 19
         && property.header.flags_extension.is_none()
@@ -162,15 +157,15 @@ pub(super) fn resolve<'a>(
     {
         return None;
     }
-    let (features, labels) = index.generated_nodes?;
-    let node = one(features.iter().filter(|node| {
-        node.identity.segment_token.as_str() == token
-            && Some(node.identity.record_ordinal) == result.record_ordinal()
-    }))?;
-    let node_label = one(labels.iter().filter(|label| {
-        label.identity.segment_token.as_str() == token
-            && label.header.owner.record_ordinal() == Some(node.identity.record_ordinal)
-    }))?;
+    let node = index
+        .generated_features
+        .as_ref()?
+        .get(&(token, result.record_ordinal()?))?
+        .as_ref()?;
+    let node_label = index
+        .labels
+        .get(&(token, node.identity.record_ordinal))?
+        .as_ref()?;
     if node.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
         || node.save_version_major != 19
         || node.header.flags != layout::FLAGS_VALUE
