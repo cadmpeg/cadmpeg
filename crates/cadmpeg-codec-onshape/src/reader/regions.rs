@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
 use cadmpeg_ir::design::regions::Arrangement;
+#[cfg(test)]
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
@@ -1341,6 +1342,7 @@ fn line_cuts<'a>(
     cuts
 }
 
+#[cfg(test)]
 fn interior_line_trees(
     curves: &[Edge],
     on_boundary: impl Fn([f64; 2]) -> bool,
