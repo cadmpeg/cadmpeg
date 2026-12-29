@@ -112,6 +112,9 @@ pub(crate) struct Part<'a> {
     pub(crate) bodies: Vec<BodyId>,
     pub(crate) persistent: Persistent<'a>,
     pub(crate) body_modifiers: &'a [(String, u32)],
+    /// The Imported feature that owns the bodies of each imported-body site, by
+    /// site key (spec §3.3).
+    pub(crate) local_body_owners: &'a [(String, String)],
     pub(crate) length: Option<UnitSymbol>,
     pub(crate) equations: EquationManagers,
     pub(crate) length_places: Option<u32>,
@@ -303,6 +306,7 @@ pub(crate) fn project(
         mut bodies,
         persistent,
         body_modifiers,
+        local_body_owners,
         length,
         equations: managers,
         length_places,
@@ -1105,7 +1109,7 @@ pub(crate) fn project(
             && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
                 if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.placement.is_some()))
     }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
-    imported::project(&mut features, histories, losses);
+    imported::project(&mut features, histories, local_body_owners, &bodies, losses);
     mirrored::project(&mut features, histories, losses);
     let mut corners_unproven = typed.corner_breaks.missing;
     for feature in typed.corner_breaks.operations.into_keys() {
@@ -1130,6 +1134,7 @@ pub(crate) fn project(
         },
         losses,
     );
+    imported::unbind_inactive(&features, &mut configurations);
     let roots = containers
         .iter()
         .map(|container| container.id().clone())
@@ -1293,7 +1298,7 @@ pub(crate) fn project(
             .single_point
             .into_iter()
             .chain(sketches.not_applied)
-            .chain(sketches.projection_rows)
+            .chain(sketches.stated_rows)
             .collect(),
         annotations: annotations.build(),
     })

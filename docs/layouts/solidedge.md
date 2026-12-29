@@ -2518,13 +2518,15 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 40 | 4 | `source` | `u32` | little | spec | \| 40 \| source feature \| |
 | 68 | 4 | `faces` | `u32` | little | spec | \| 68 \| face topology proxy \| |
+| 96 | 4 | `side` | `u32` | little | spec | \| 96 \| side `Double Value Object` \| |
 | 124 | 4 | `distance` | `u32` | little | spec | \| 124 \| distance dimension \| |
 
 Unstated regions:
 
 - `0..40` (40 B): Fields before the source identifier.
 - `44..68` (24 B): Fields before the face proxy identifier.
-- `72..124` (52 B): Fields before the distance dimension identifier.
+- `72..96` (24 B): Fields before the side identifier.
+- `100..124` (24 B): Fields before the distance dimension identifier.
 
 ## `key_point_extent`
 
@@ -4637,6 +4639,67 @@ Parsed by:
 | 0 | 4 | `made` | `u32` | little | spec | \| 0 \| `u32` made state: `1` for a copy, `0` for the seed or a suppressed occurrence \| |
 | 4 | 4 | `separator` | `u32` | little | spec | \| 4 \| `u32` `1` \| |
 | 8 | 4 | `name_length` | `u32` | little | spec | \| 8 \| `u32` name byte count, with its zero byte \| |
+
+## `external_vertex_record`
+
+Spec §6.2 · layout: byte offsets · size: 32 B
+
+Offsets start after the geometry class identifier.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents/external_vertex.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `point` | `f64[3]` | little | spec | \| 0 \| three `f64` point components in metres \| |
+
+Unstated regions:
+
+- `24..32` (8 B): The eight bytes after the point.
+
+## `external_text`
+
+Spec §6.2 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents/external_vertex.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 4 | `units` | `u32` | little | spec | \| 4 \| `u32` count of UTF-16LE code units \| |
+
+Unstated regions:
+
+- `0..4` (4 B): The word before the code-unit count.
+
+## `construction_object`
+
+Spec §12.1 · layout: byte offsets · size: 140 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `state` | `u32` | little | spec | \| 12 \| `u32` state word \| |
+| 136 | 4 | `block_count` | `u32` | little | spec | \| 136 \| `u32` byte count `L`; `L` bytes, a `u32` byte count and the function name follow \| |
+
+Unstated regions:
+
+- `0..12` (12 B): The object frame and the word before the state.
+- `16..136` (120 B): The prefix between the state and the function block count.
+
+## `external_vertex_link`
+
+Spec §6.2 · layout: byte offsets · size: 20 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `reverse_site` | `u32` | little | spec | at offset 16 names a `CLSID_JReverseSite` object |
+
+Unstated regions:
+
+- `0..16` (16 B): The object frame and fields before the reverse-site reference.
 
 ## Not tabulated
 

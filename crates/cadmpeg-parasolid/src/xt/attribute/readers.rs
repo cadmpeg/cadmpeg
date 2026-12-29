@@ -55,7 +55,7 @@ impl Entity51Record {
             .copied()
     }
 
-    fn states_the_fields_of(&self, other: &Self) -> bool {
+    pub(super) fn states_the_fields_of(&self, other: &Self) -> bool {
         self.sequence == other.sequence
             && self.definition_xmt == other.definition_xmt
             && self.leading_references == other.leading_references
@@ -74,6 +74,12 @@ pub struct FieldNamesRecord {
     pub xmt: NonNullXmt,
     /// Ordered stream-local character or Unicode value references.
     pub name_xmts: NameReferences,
+}
+
+impl FieldNamesRecord {
+    pub(super) fn states_the_fields_of(&self, other: &Self) -> bool {
+        self.name_xmts == other.name_xmts
+    }
 }
 
 pub(super) struct Settled<T> {
@@ -119,7 +125,7 @@ pub(super) fn settled_field_names(records: Vec<FieldNamesRecord>) -> Vec<FieldNa
     settle(
         records,
         |record| u32::from(record.xmt),
-        |held, record| held.name_xmts == record.name_xmts,
+        FieldNamesRecord::states_the_fields_of,
     )
     .records
 }
@@ -227,7 +233,7 @@ const VALUE_NODE_TYPES: [u16; 9] = [
 pub fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> BTreeSet<u32> {
     let referenced_lists = match primary.filter(|primary| primary.is_terminated()) {
         Some(primary) => {
-            attribute_nodes::name_lists(&attribute_nodes::declarations(bytes, primary))
+            attribute_nodes::name_lists(&attribute_nodes::declarations(bytes, primary).records)
         }
         None => {
             let identifiers = attribute_identifiers(bytes);
@@ -320,7 +326,7 @@ pub fn entity_51_records_in(
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Vec<Entity51Record> {
     if let Some(primary) = primary.filter(|primary| primary.is_terminated()) {
-        return attribute_nodes::attributes(primary);
+        return attribute_nodes::attributes(primary).records;
     }
     scanned_entity_51(bytes).records
 }

@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use cadmpeg_core::decode::{DecodeContext, Product};
+use cadmpeg_core::decode::{DecodeContext, Product, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue, PostStep};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
@@ -83,6 +83,7 @@ pub(crate) struct Document<'a> {
     pub(crate) graph: &'a crate::persistence::Graph,
     pub(crate) read: &'a crate::design::FileParameters,
     pub(crate) features: &'a [ReadFeature],
+    pub(crate) entries: &'a BTreeMap<String, View<'a>>,
 }
 
 #[derive(Default)]
@@ -438,7 +439,7 @@ pub(crate) fn project(
         &mut sketches.sketches,
         &history.features,
         &parameters,
-        &document.read.parameters,
+        document,
         &source,
         losses,
     );
@@ -1004,10 +1005,13 @@ fn feature(
     source: &Source<'_>,
     sheets: &BTreeMap<&FeatureId, Spreadsheet>,
 ) -> Feature {
-    let operation = match sheets.get(&read.id) {
+    let mut operation = match sheets.get(&read.id) {
         Some(sheet) => FeatureOperation::Spreadsheet(sheet.id.clone()),
         None => operation(read),
     };
+    if let FeatureOperation::Native { geometry, .. } = &mut operation {
+        *geometry = read.geometry;
+    }
     let placed = read.kind.starts_with("Part::")
         && !matches!(
             read.operation,

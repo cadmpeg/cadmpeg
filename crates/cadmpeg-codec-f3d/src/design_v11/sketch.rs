@@ -1045,7 +1045,7 @@ fn record_unresolved_derivation<'d, S: cadmpeg_ir::design::ops::sketch::SketchSp
     }
 }
 
-pub(crate) fn restate_derivation_sources(
+pub(super) fn restate_derivation_sources(
     design: &cadmpeg_ir::document::Design,
     losses: &mut Vec<LossNote>,
 ) {

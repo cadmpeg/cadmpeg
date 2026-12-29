@@ -32,6 +32,7 @@ use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::carchive::reader::WalkedEntity;
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::design_read::relations::ArrayKind;
 use crate::history::parameters::EndConditionToken as Token;
 use crate::loss::SldprtLossCode;
 use crate::records::classify;
@@ -618,6 +619,12 @@ fn on_axis<'a>(
             })
         })
         .collect::<Vec<_>>();
+    if lines
+        .iter()
+        .any(|on| !context.deleted.contains(&on.line.id))
+    {
+        lines.retain(|on| !context.deleted.contains(&on.line.id));
+    }
     lines.sort_by_key(|on| on.line.construction != Some(true));
     Some(lines)
 }
@@ -627,6 +634,11 @@ fn line_record<'a>(
     position: u16,
     context: &'a Context<'_>,
 ) -> Option<&'a SketchEntity<Planar>> {
+    let slot = (sketch.clone(), ArrayKind::Line, position);
+    if let Some(entity) = context.slots.get(&slot) {
+        let line = super::outside::kept(context, entity);
+        return context.entities.iter().find(|entity| &entity.id == line);
+    }
     let mut lines = Vec::new();
     // A curve of an unread kind can be a line.
     let mut unread = false;
