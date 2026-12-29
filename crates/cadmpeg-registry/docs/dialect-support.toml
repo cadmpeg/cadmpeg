@@ -2924,3 +2924,159 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = "`brlcad:unknown` means neither a BRL-CAD v5 Header Object nor a BRL-CAD v4 ID_IDENT granule matched. Detection returns Confidence::No and the forced codec path returns WrongFormat."
+
+
+
+# --------------------------------------------------------------------------
+# ckd
+# --------------------------------------------------------------------------
+
+[format.ckd]
+level = 0
+scored = ["ckd:cfb", "ckd:binary"]
+
+[[support]]
+dialect = "ckd:cfb"
+read = "detected"
+write = "none"
+reason = "Content detection, OLE2 CFBF container/stream inventory, SummaryInformation and header metadata extraction, bounded embedded ACIS SAT/SAB segment probing under WorkBudget, and explicit pending losses for opaque KeyCreator entity tables, ACIS B-rep body lowering, layers/levels, layouts/drawings, and notes."
+
+[[support]]
+dialect = "ckd:binary"
+read = "detected"
+write = "none"
+reason = "Content detection, explicit KeyCreator/CADKEY binary header metadata extraction, bounded embedded ACIS SAT/SAB segment probing under WorkBudget, and explicit pending losses for opaque KeyCreator entity tables, ACIS B-rep body lowering, layers/levels, layouts/drawings, and notes."
+
+[[support]]
+dialect = "ckd:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`ckd:unknown` means no Kubotek KeyCreator / CADKEY OLE2 compound signature or
+explicit binary `.ckd` framing signature matched. Detection returns
+`Confidence::No` and the forced codec path returns `WrongFormat`.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# kompas
+# --------------------------------------------------------------------------
+
+[format.kompas]
+level = 0
+scored = ["kompas:m3d-zip", "kompas:a3d-zip", "kompas:cdw-zip", "kompas:ole2"]
+
+[[support]]
+dialect = "kompas:m3d-zip"
+read = "detected"
+write = "none"
+reason = "Content detection and ZIP package disambiguation, `MetaInfo`/`MetaProductInfo` XML metadata and physical property extraction, C3D/model/preview stream classification and probing, and explicit pending losses for opaque C3D B-rep geometry, parametric feature tree, and sketches."
+
+[[support]]
+dialect = "kompas:a3d-zip"
+read = "detected"
+write = "none"
+reason = "Content detection and ZIP package disambiguation, `MetaInfo`/`MetaProductInfo` XML metadata and external assembly component reference projection into CADIR v11, C3D/model/preview stream inventory, and explicit pending losses for opaque C3D geometry, feature tree, sketches, and unresolved external components."
+
+[[support]]
+dialect = "kompas:cdw-zip"
+read = "detected"
+write = "none"
+reason = "Content detection and ZIP package disambiguation, `MetaInfo` XML metadata, sheet stub and referenced source-model projection into CADIR v11, `Graphic`/`Stamp`/preview stream inventory, and explicit pending losses for 2D drawing views, annotations, and unresolved source models."
+
+[[support]]
+dialect = "kompas:ole2"
+read = "detected"
+write = "none"
+reason = "Content detection and OLE2 CFBF cross-CAD disambiguation, `\u0005SummaryInformation` / `\u0005DocumentSummaryInformation` property set and bounded `FileHeader`/`MetaInfo` metadata and external reference extraction, C3D/model/drawing stream inventory, and explicit pending losses for opaque geometry, feature tree, sketches, and 2D drawing content."
+
+[[support]]
+dialect = "kompas:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`kompas:unknown` means neither a KOMPAS-3D v17+ ZIP package nor a legacy
+KOMPAS-3D OLE2 CFBF container matched. Detection returns Confidence::No and the
+decoder refuses the input with WrongFormat.
+"""
+
+
+# --------------------------------------------------------------------------
+# c3d
+# --------------------------------------------------------------------------
+
+[format.c3d]
+level = 0
+scored = ["c3d:binary", "c3d:ascii", "c3d:zip"]
+
+[[support]]
+dialect = "c3d:binary"
+read = "detected"
+write = "none"
+reason = "Content detection separating C3D Labs binary streams from biomechanics `.c3d`, OLE2/CFB, STEP, Parasolid, ACIS, OCCT, and ZIP containers, header/version/endianness/flag parsing, bounded `C3DS` section and RFC 1950 zlib stream inventory under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses for opaque B-rep, curves, meshes, assemblies, and attributes."
+
+[[support]]
+dialect = "c3d:ascii"
+read = "detected"
+write = "none"
+reason = "Content detection for structured C3D Labs ASCII streams, header/version/build parsing, bounded ASCII section and kernel class marker inventory under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses for opaque B-rep, curves, meshes, assemblies, and attributes."
+
+[[support]]
+dialect = "c3d:zip"
+read = "detected"
+write = "none"
+reason = "Content detection for ZIP-wrapped C3D Labs containers verifying an inner `.c3d` kernel stream while rejecting generic and foreign CAD ZIPs, bounded archive and stream inspection under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses."
+
+[[support]]
+dialect = "c3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`c3d:unknown` marks an input carrying a C3D header prefix (`C3D\\0`, `C3DB`,
+`c3d:`, `#C3D-`, or a ZIP wrapping one) whose encoding mode, reserved flag
+bits, or header framing is unsupported; detection returns `Confidence::No`
+and decode refuses with `UnsupportedDialect`.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# topsolid
+# --------------------------------------------------------------------------
+
+[format.topsolid]
+level = 0
+scored = ["topsolid:v7-part", "topsolid:v7-asm", "topsolid:v6"]
+
+[[support]]
+dialect = "topsolid:v7-part"
+read = "detected"
+write = "none"
+reason = "Content detection, strict ZIP/stream disambiguation, archive/stream inventory, XML/header/PDM metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for feature trees, B-rep/Parasolid body lowering, and PDM properties."
+
+[[support]]
+dialect = "topsolid:v7-asm"
+read = "detected"
+write = "none"
+reason = "Content detection, strict ZIP/stream disambiguation, archive/stream inventory, XML/header/PDM metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for assembly constraints, feature trees, B-rep/Parasolid body lowering, and PDM properties."
+
+[[support]]
+dialect = "topsolid:v6"
+read = "detected"
+write = "none"
+reason = "Content detection, strict OLE2 CFBF and legacy binary stream disambiguation, CFB stream and OLE2 SummaryInformation metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for opaque feature trees and B-rep/Parasolid bodies."
+
+[[support]]
+dialect = "topsolid:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`topsolid:unknown` means no TopSolid 7 ZIP/binary stream or legacy TopSolid 6
+OLE2 CFB/binary stream container matched. Detection returns Confidence::No on
+whole inputs and the decoder refuses the input with WrongFormat.
+"""

@@ -408,7 +408,7 @@ A primitive record holds `u32` vertex indexes; its length is a multiple of 4. Ea
 | `0x0100000b` | 0 | Stream scope marker. |
 | `0x0100000c` | 4 or 8 | `u32` values. |
 | `0x0a` | 12, 16, 20, or 24 | `u32` values. |
-| `0x01000017` | 10 or 22 | When 10 bytes: a `u32`, an `f32` at offset 4, and two bytes. When 22 bytes: contains an `f32` at offset 4. |
+| `0x01000017` | 10 or 22 | When 10 bytes: a `u32`, a finite `f32` at offset 4, and two bytes. When 22 bytes: contains a finite `f32` at offset 4. |
 | `0x01000018` | 11 | `u32`, `u32` (can equal the patch ordinal), three bytes. |
 | `0x1c`, `0x1d` | variable | Line primitives (§7.2). |
 | 0 | 0 | Scope terminator. |

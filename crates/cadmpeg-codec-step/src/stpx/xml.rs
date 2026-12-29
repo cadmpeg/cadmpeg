@@ -36,11 +36,71 @@ pub(super) fn children<'a, 'input>(
 }
 
 /// Local name of an element's `xsi:type` attribute, stripping any prefix.
+///
+/// Only for callers that do not dispatch on AP242 schema types; schema-level
+/// dispatch must use [`resolve_ap242_xsi_type`].
+#[cfg(test)]
 pub(super) fn xsi_type_local<'a>(node: Node<'a, '_>) -> Option<&'a str> {
     let raw = node
         .attribute((XSI_NS, "type"))
         .or_else(|| node.attribute("xsi:type"))?;
     Some(raw.rsplit_once(':').map_or(raw, |(_, local)| local))
+}
+
+/// Foreign or unbound `xsi:type` `QName` encountered during namespace-qualified
+/// AP242 type resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ForeignXsiType<'a> {
+    pub(super) raw: &'a str,
+    pub(super) namespace: Option<&'a str>,
+}
+
+/// Namespace URI of the root `<Uos>` element when present.
+pub(super) fn root_ap242_namespace<'a>(root_el: Node<'a, '_>) -> Option<&'a str> {
+    root_el.tag_name().namespace()
+}
+
+/// Resolves an element's `xsi:type` attribute against in-scope `xmlns:*`
+/// declarations and verifies that it belongs to `expected_ns`.
+///
+/// - Absent `xsi:type` returns `Ok(None)`.
+/// - Prefixed `xsi:type="p:Local"` resolves `p` in scope:
+///   - bound to `expected_ns` -> `Ok(Some("Local"))`;
+///   - bound to a different namespace or unbound -> `Err(ForeignXsiType)`.
+/// - Unprefixed `xsi:type="Local"` checks the in-scope default namespace:
+///   - bound to a different namespace -> `Err(ForeignXsiType)`;
+///   - bound to `expected_ns` or absent -> `Ok(Some("Local"))`.
+pub(super) fn resolve_ap242_xsi_type<'a>(
+    node: Node<'a, '_>,
+    expected_ns: Option<&str>,
+) -> Result<Option<&'a str>, ForeignXsiType<'a>> {
+    let Some(raw) = node
+        .attribute((XSI_NS, "type"))
+        .or_else(|| node.attribute("xsi:type"))
+    else {
+        return Ok(None);
+    };
+    let raw = raw.trim();
+    if let Some((prefix, local)) = raw.split_once(':') {
+        let resolved_ns = node.lookup_namespace_uri(Some(prefix));
+        match (resolved_ns, expected_ns) {
+            (Some(actual), Some(expected)) if actual == expected => Ok(Some(local)),
+            (Some(actual), None) if !actual.is_empty() => Ok(Some(local)),
+            _ => Err(ForeignXsiType {
+                raw,
+                namespace: resolved_ns,
+            }),
+        }
+    } else {
+        let default_ns = node.lookup_namespace_uri(None);
+        match (default_ns, expected_ns) {
+            (Some(actual), Some(expected)) if actual != expected => Err(ForeignXsiType {
+                raw,
+                namespace: Some(actual),
+            }),
+            _ => Ok(Some(raw)),
+        }
+    }
 }
 
 /// Returns the trimmed non-empty `uid` attribute of an element.

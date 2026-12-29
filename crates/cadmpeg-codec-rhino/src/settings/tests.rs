@@ -749,7 +749,9 @@ fn earth_anchor_applies_legacy_zero_reset_unset_and_finiteness_checks() {
     let run = |bytes: &[u8], writer_version: Option<i64>| {
         let mut reader = BoundedReader::new(bytes, 0, bytes.len()).expect("reader");
         let mut warnings = Diagnostics::new();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let result = super::parse_earth_anchor(
+            &ctx,
             bytes,
             &mut reader,
             ArchiveVersion::V8,
@@ -761,61 +763,99 @@ fn earth_anchor_applies_legacy_zero_reset_unset_and_finiteness_checks() {
 
     let zero_v1 = chunk_for(1, [0.0, 0.0, 0.0]);
     let (res, warn) = run(&zero_v1, Some(2_348_834_428));
-    assert_eq!(res.expect("old writer zero"), None);
+    assert_eq!(res.expect("old writer zero"), (None, false));
     assert!(warn.is_empty(), "{warn:?}");
 
     let (res, warn) = run(&zero_v1, Some(2_348_834_429));
     assert_eq!(
         res.expect("new writer zero"),
-        Some(super::EarthAnchor {
-            latitude: 0.0,
-            longitude: 0.0,
-            elevation: 0.0,
-        })
+        (
+            Some(super::EarthAnchor {
+                version: (1, 1),
+                latitude: 0.0,
+                longitude: 0.0,
+                elevation: 0.0,
+                model_point: [0.0, 0.0, 0.0],
+                model_north: [0.0, 1.0, 0.0],
+                model_east: [1.0, 0.0, 0.0],
+                legacy_elevation_reference: Some(0),
+                anchor_uuid: None,
+                name: Some(String::new()),
+                description: Some(String::new()),
+                url: Some(String::new()),
+                url_tag: Some(String::new()),
+                earth_coordinate_system: None,
+            }),
+            false,
+        )
     );
     assert!(warn.is_empty(), "{warn:?}");
 
     let (res, warn) = run(&zero_v1, None);
-    assert_eq!(res.expect("unstamped zero"), None);
+    assert_eq!(res.expect("unstamped zero"), (None, false));
     assert!(warn
         .iter()
         .any(|w| { w.code == Some(crate::loss::RhinoLossCode::SourceWriterStampUnverified) }));
 
     let zero_v2 = chunk_for(2, [0.0, 0.0, 0.0]);
     let (res, _) = run(&zero_v2, Some(2_348_834_428));
-    assert!(res.expect("minor 2 zero").is_some());
+    assert!(res.expect("minor 2 zero").0.is_some());
 
     let unset = chunk_for(2, [-1.234_321_012_343_21e308, 0.0, 0.0]);
-    assert_eq!(run(&unset, Some(2_348_834_429)).0.expect("unset"), None);
+    assert_eq!(
+        run(&unset, Some(2_348_834_429)).0.expect("unset"),
+        (None, false)
+    );
 
     for coords in [[f64::NAN, 0.0, 0.0], [0.0, f64::INFINITY, 0.0]] {
         let (result, warnings) = run(&chunk_for(2, coords), Some(2_348_834_429));
-        assert_eq!(result.expect("the settings record stays readable"), None);
+        assert_eq!(
+            result.expect("the settings record stays readable"),
+            (None, false)
+        );
         assert_eq!(warnings.iter().count(), 1, "{warnings:?}");
     }
 }
 
 #[test]
-fn settings_mesh_plugin_attributes_and_earth_anchor_are_not_silently_dropped() {
+fn settings_mesh_plugin_attributes_and_earth_anchor_transfer_typed_native_records() {
     use crate::test_support::test_dump as support;
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
     let archive = ArchiveVersion::V8;
-    let mesh_rec = support::crc_chunk(archive, 0x2000_8032, &support::mesh_parameters(archive));
+    let render_mesh_rec =
+        support::crc_chunk(archive, 0x2000_8032, &support::mesh_parameters(archive));
+    let analysis_mesh_rec =
+        support::crc_chunk(archive, 0x2000_8033, &support::mesh_parameters(archive));
     let mut plugin_body = vec![0x10];
     plugin_body.extend(1_i32.to_le_bytes());
     let mut pref = [0x55; 16].to_vec();
     pref.extend(1_i32.to_le_bytes());
-    for text in ["PluginA", "Org", "Addr"] {
+    for text in ["PluginA", "1.2.3", "plugin_a.rhp"] {
         pref.extend(utf16_bytes(text));
     }
-    plugin_body.extend(support::anonymous_chunk(archive, 0, &pref));
+    for text in [
+        "Org",
+        "Addr",
+        "US",
+        "555-0100",
+        "dev@example.invalid",
+        "https://example.invalid",
+        "https://example.invalid/update",
+        "555-0101",
+    ] {
+        pref.extend(utf16_bytes(text));
+    }
+    for value in [2_i32, 700, 12] {
+        pref.extend(value.to_le_bytes());
+    }
+    plugin_body.extend(support::anonymous_chunk(archive, 2, &pref));
     let plugin_rec = support::crc_chunk(archive, 0x2000_8135, &plugin_body);
 
-    let mut attrs_body = vec![0x13];
-    attrs_body.extend(1.0_f64.to_le_bytes());
-    attrs_body.extend([0, 0, 0, 0]);
-    attrs_body.extend([0_i32; 3].into_iter().flat_map(i32::to_le_bytes));
+    let mut attrs_body = vec![0x17];
+    attrs_body.extend(2.5_f64.to_le_bytes());
+    attrs_body.extend([10, 20, 30, 40]);
+    attrs_body.extend([1_i32, 3, 2].into_iter().flat_map(i32::to_le_bytes));
     let mut page_units = 100_i32.to_le_bytes().to_vec();
     page_units.extend(2_i32.to_le_bytes());
     page_units.extend(0.01_f64.to_le_bytes());
@@ -830,13 +870,31 @@ fn settings_mesh_plugin_attributes_and_earth_anchor_are_not_silently_dropped() {
     for val in [47.6_f64, -122.3, 12.0] {
         anchor.extend(val.to_le_bytes());
     }
-    for val in [0.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0] {
+    for val in [4.0_f64, 5.0, 6.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0] {
         anchor.extend(val.to_le_bytes());
     }
-    attrs_body.extend(support::anonymous_chunk(archive, 0, &anchor));
+    anchor.extend(1_i32.to_le_bytes());
+    anchor.extend([0x77; 16]);
+    for text in ["Anchor", "Desc", "https://example.invalid/a", "Tag"] {
+        anchor.extend(utf16_bytes(text));
+    }
+    anchor.extend(5_i32.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 2, &anchor));
+    attrs_body.push(1);
+    let mut io = vec![1_u8];
+    io.extend(2_i32.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &io));
+    attrs_body.extend(support::mesh_parameters(archive));
+    for byte in [0x11_u8, 0x22, 0x33, 0x44, 0x55, 0x66] {
+        attrs_body.extend([byte; 16]);
+    }
     let attrs_rec = support::crc_chunk(archive, 0x2000_8134, &attrs_body);
 
-    let settings_table = support::table(archive, 0x1000_0015, &[mesh_rec, plugin_rec, attrs_rec]);
+    let settings_table = support::table(
+        archive,
+        0x1000_0015,
+        &[render_mesh_rec, analysis_mesh_rec, plugin_rec, attrs_rec],
+    );
     let bytes = support::minimal_document(
         "80",
         &[
@@ -850,23 +908,205 @@ fn settings_mesh_plugin_attributes_and_earth_anchor_are_not_silently_dropped() {
         .expect("decode settings document");
     let losses = &result.report().losses;
     assert!(
-        losses
+        !losses
             .iter()
-            .any(|loss| loss.message.contains("render mesh") || loss.message.contains("0x20008032")),
-        "RENDER_MESH silently dropped: {losses:?}"
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::SettingsRecordNotTyped.kind()),
+        "fully typed settings emitted SettingsRecordNotTyped: {losses:?}"
     );
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.message.contains("plugin") || loss.message.contains("0x20008135")),
-        "PLUGIN_LIST silently dropped: {losses:?}"
+    let rhino = result
+        .ir()
+        .native
+        .namespace_any("rhino")
+        .expect("rhino native namespace");
+    assert_eq!(rhino.arenas()["render_mesh_settings"].len(), 1);
+    assert_eq!(rhino.arenas()["analysis_mesh_settings"].len(), 1);
+    assert_eq!(rhino.arenas()["plugin_references"].len(), 1);
+    assert_eq!(rhino.arenas()["settings_attributes"].len(), 1);
+
+    let plugin = rhino.arenas()["plugin_references"][0]
+        .fields()
+        .expect("plugin fields");
+    assert_eq!(plugin["name"], "PluginA");
+    assert_eq!(plugin["plugin_version"], "1.2.3");
+    assert_eq!(plugin["filename"], "plugin_a.rhp");
+    assert_eq!(plugin["developer"]["organization"], "Org");
+    assert_eq!(plugin["sdk"]["platform"], 2);
+    assert_eq!(plugin["sdk"]["version"], 700);
+    assert_eq!(plugin["sdk"]["service_release"], 12);
+
+    let attrs = rhino.arenas()["settings_attributes"][0]
+        .fields()
+        .expect("attrs fields");
+    assert_eq!(attrs["linetype_display_scale"], 2.5);
+    assert_eq!(attrs["current_plot_color_source"], 1);
+    assert_eq!(attrs["current_linetype_index"], 3);
+    assert_eq!(attrs["current_linetype_source"], 2);
+    assert_eq!(attrs["page_units"]["unit_value"], 2);
+    assert_eq!(
+        attrs["model_basepoint"],
+        cadmpeg_core::json!([1.0, 2.0, 3.0])
     );
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.message.contains("earth anchor")
-                || loss.message.contains("base point")
-                || loss.message.contains("0x20008134")),
-        "ATTRIBUTES base point / earth anchor silently dropped: {losses:?}"
+    assert_eq!(attrs["earth_anchor"]["latitude"], 47.6);
+    assert_eq!(attrs["earth_anchor"]["longitude"], -122.3);
+    assert_eq!(attrs["earth_anchor"]["elevation"], 12.0);
+    assert_eq!(attrs["earth_anchor"]["name"], "Anchor");
+    assert_eq!(attrs["earth_anchor"]["earth_coordinate_system"], 5);
+    assert_eq!(attrs["save_texture_bitmaps"], true);
+    assert_eq!(attrs["io_settings"]["save_texture_bitmaps"], true);
+    assert_eq!(attrs["io_settings"]["linked_idef_update_policy"], 2);
+    assert!(attrs["custom_render_mesh"].is_object());
+    assert!(attrs["current_uuids"]["layer"].is_string());
+    assert!(attrs["current_uuids"]["hatch_pattern"].is_string());
+}
+
+#[test]
+fn settings_future_minor_suffixes_still_report_not_typed_while_preserving_known_fields() {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let mut mesh_body = support::mesh_parameters(archive);
+    mesh_body[0] = 0x16;
+    let mesh_rec = support::crc_chunk(archive, 0x2000_8032, &mesh_body);
+
+    let mut plugin_body = vec![0x11];
+    plugin_body.extend(1_i32.to_le_bytes());
+    let mut pref = [0x55; 16].to_vec();
+    pref.extend(1_i32.to_le_bytes());
+    for text in ["PluginB", "2.0", "plugin_b.rhp"] {
+        pref.extend(utf16_bytes(text));
+    }
+    plugin_body.extend(support::anonymous_chunk(archive, 0, &pref));
+    plugin_body.extend([0xaa, 0xbb]);
+    let plugin_rec = support::crc_chunk(archive, 0x2000_8135, &plugin_body);
+
+    let mut attrs_body = vec![0x18];
+    attrs_body.extend(1.0_f64.to_le_bytes());
+    attrs_body.extend([0, 0, 0, 0]);
+    attrs_body.extend([0_i32; 3].into_iter().flat_map(i32::to_le_bytes));
+    let mut page_units = 100_i32.to_le_bytes().to_vec();
+    page_units.extend(2_i32.to_le_bytes());
+    page_units.extend(0.01_f64.to_le_bytes());
+    page_units.extend(0.01_f64.to_le_bytes());
+    page_units.extend(0.1_f64.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &page_units));
+    attrs_body.extend([0x66; 16]);
+    for coord in [0.0_f64; 3] {
+        attrs_body.extend(coord.to_le_bytes());
+    }
+    let mut anchor = vec![0_u8; 24 + 72];
+    anchor.extend(0_i32.to_le_bytes());
+    anchor.extend([0_u8; 16]);
+    for _ in 0..4 {
+        anchor.extend(utf16_bytes(""));
+    }
+    anchor.extend(0_i32.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 2, &anchor));
+    attrs_body.push(0);
+    let mut io = vec![0_u8];
+    io.extend(1_i32.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &io));
+    attrs_body.extend(support::mesh_parameters(archive));
+    for _ in 0..6 {
+        attrs_body.extend([0_u8; 16]);
+    }
+    attrs_body.push(0x99);
+    let attrs_rec = support::crc_chunk(archive, 0x2000_8134, &attrs_body);
+
+    let settings_table = support::table(archive, 0x1000_0015, &[mesh_rec, plugin_rec, attrs_rec]);
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0014, &[]),
+            settings_table,
+            support::table(archive, 0x1000_0013, &[]),
+        ],
     );
+    let result = crate::RhinoCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode future minor settings");
+    let losses = &result.report().losses;
+    assert!(losses.iter().any(|l| l.message.contains("0x20008032")));
+    assert!(losses.iter().any(|l| l.message.contains("0x20008135")));
+    assert!(losses.iter().any(|l| l.message.contains("0x20008134")));
+    let rhino = result
+        .ir()
+        .native
+        .namespace_any("rhino")
+        .expect("rhino native namespace");
+    assert_eq!(rhino.arenas()["render_mesh_settings"].len(), 1);
+    assert_eq!(rhino.arenas()["plugin_references"].len(), 1);
+    assert_eq!(rhino.arenas()["settings_attributes"].len(), 1);
+}
+
+#[test]
+fn earth_anchor_unset_zero_cutoff_applies_at_writer_version_boundary() {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let decode_with_writer = |writer_version: u32| {
+        let mut attrs_body = vec![0x13];
+        attrs_body.extend(1.0_f64.to_le_bytes());
+        attrs_body.extend([0, 0, 0, 0]);
+        attrs_body.extend([0_i32; 3].into_iter().flat_map(i32::to_le_bytes));
+        let mut page_units = 100_i32.to_le_bytes().to_vec();
+        page_units.extend(2_i32.to_le_bytes());
+        page_units.extend(0.01_f64.to_le_bytes());
+        page_units.extend(0.01_f64.to_le_bytes());
+        page_units.extend(0.1_f64.to_le_bytes());
+        attrs_body.extend(support::anonymous_chunk(archive, 0, &page_units));
+        attrs_body.extend([0_u8; 16]);
+        for coord in [0.0_f64; 3] {
+            attrs_body.extend(coord.to_le_bytes());
+        }
+        let mut anchor = vec![0_u8; 24];
+        for val in [0.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0] {
+            anchor.extend(val.to_le_bytes());
+        }
+        anchor.extend(0_i32.to_le_bytes());
+        anchor.extend([0_u8; 16]);
+        for _ in 0..4 {
+            anchor.extend(utf16_bytes(""));
+        }
+        attrs_body.extend(support::anonymous_chunk(archive, 1, &anchor));
+        let attrs_rec = support::crc_chunk(archive, 0x2000_8134, &attrs_body);
+        let props_table = support::table(
+            archive,
+            0x1000_0014,
+            &[support::short_chunk(
+                archive,
+                0xa000_0026,
+                i64::from(writer_version),
+            )],
+        );
+        let settings_table = support::table(archive, 0x1000_0015, &[attrs_rec]);
+        let bytes = support::minimal_document(
+            "80",
+            &[
+                props_table,
+                settings_table,
+                support::table(archive, 0x1000_0013, &[]),
+            ],
+        );
+        crate::RhinoCodec
+            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode earth anchor witness")
+    };
+
+    let old = decode_with_writer(2_348_834_428);
+    let old_attrs = old.ir().native.namespace_any("rhino").unwrap().arenas()["settings_attributes"]
+        [0]
+    .fields()
+    .expect("old attrs fields");
+    assert!(old_attrs["earth_anchor"].is_null());
+
+    let new = decode_with_writer(2_348_834_429);
+    let new_attrs = new.ir().native.namespace_any("rhino").unwrap().arenas()["settings_attributes"]
+        [0]
+    .fields()
+    .expect("new attrs fields");
+    assert_eq!(new_attrs["earth_anchor"]["latitude"], 0.0);
+    assert_eq!(new_attrs["earth_anchor"]["longitude"], 0.0);
+    assert_eq!(new_attrs["earth_anchor"]["elevation"], 0.0);
 }

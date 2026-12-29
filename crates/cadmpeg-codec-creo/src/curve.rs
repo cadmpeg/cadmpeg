@@ -442,7 +442,7 @@ pub(crate) struct CurveParameterRecord {
     pub(crate) scalar_tokens: Vec<CurveParameterScalar>,
     pub(crate) references: Vec<CurveParameterReference>,
     pub(crate) opaque_spans: Vec<CurveParameterOpaqueSpan>,
-    pub(crate) reference_geometry: [u32; 2],
+    pub(crate) reference_geometry: [Option<u32>; 2],
     pub(crate) offset: usize,
     pub(crate) body_offset: usize,
     pub(crate) suffix_offset: usize,
@@ -687,10 +687,9 @@ pub(crate) fn prototypes(payload: &[u8]) -> Vec<CurvePrototype> {
             continue;
         };
         let id_start = id_label + b"crv_id\0".len();
-        let (id, id_end) = compact_int(payload, id_start);
-        if id_end == id_start {
+        let Some((id, id_end)) = compact_int(payload, id_start) else {
             continue;
-        }
+        };
         let Some(type_label) = find_in(payload, b"type\0", id_end, section_end) else {
             continue;
         };
@@ -698,15 +697,13 @@ pub(crate) fn prototypes(payload: &[u8]) -> Vec<CurvePrototype> {
             continue;
         };
         let feature_id = find_in(payload, b"feat_id\0", id_end, section_end).and_then(|label| {
-            let value_start = label + b"feat_id\0".len();
-            let (value, end) = compact_int(payload, value_start);
-            (end != value_start).then_some(value)
+            compact_int(payload, label + b"feat_id\0".len()).map(|(value, _)| value)
         });
         let directions =
             find_in(payload, b"crv_pnt_dir\0", id_end, section_end).and_then(|label| {
                 let value_start = label + b"crv_pnt_dir\0".len();
                 (payload.get(value_start) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-                let (count, after_count) = compact_int(payload, value_start + 1);
+                let (count, after_count) = compact_int(payload, value_start + 1)?;
                 (count == 2).then_some(())?;
                 let directions = [*payload.get(after_count)?, *payload.get(after_count + 1)?];
                 directions
@@ -817,24 +814,22 @@ pub(crate) fn expression_records_with_model_name(
             continue;
         };
         let id_start = id_label + ID.len();
-        let (entity_id, after_id) = compact_int(payload, id_start);
-        if after_id == id_start {
+        let Some((entity_id, after_id)) = compact_int(payload, id_start) else {
             continue;
-        }
+        };
         let local_system =
             (|| -> Result<Option<CurveExpressionLocalSystem>, cadmpeg_core::CodecError> {
                 let Some(offset) = find_in(payload, LOCAL_SYSTEM, after_id, end) else {
                     return Ok(None);
                 };
                 let extents_start = offset + LOCAL_SYSTEM.len();
-                let (dimensions, dimensions_end) = compact_int(payload, extents_start);
-                let (count, body_start) = compact_int(payload, dimensions_end);
-                if dimensions_end <= extents_start
-                    || body_start <= dimensions_end
-                    || body_start > end
-                {
+                let extents = compact_int(payload, extents_start).and_then(|(rows, next)| {
+                    let (columns, next) = compact_int(payload, next)?;
+                    (next <= end).then_some((rows, columns, next))
+                });
+                let Some((dimensions, count, body_start)) = extents else {
                     return Ok(None);
-                }
+                };
                 let body_end = cadmpeg_core::bytes::find_byte_in(
                     payload,
                     psb::token::NAMED_RECORD,
@@ -860,10 +855,11 @@ pub(crate) fn expression_records_with_model_name(
         if payload.get(opener) != Some(&psb::token::ARRAY_OPEN) {
             continue;
         }
-        let (count, mut cursor) = compact_int(payload, opener + 1);
-        if cursor == opener + 1 || cursor > end {
+        let Some((count, mut cursor)) =
+            compact_int(payload, opener + 1).filter(|&(_, next)| next <= end)
+        else {
             continue;
-        }
+        };
         let mut lines = Vec::new();
         for _ in 0..count {
             let Some(relative_end) = payload[cursor..end].iter().position(|byte| *byte == 0) else {
@@ -6123,10 +6119,9 @@ pub(crate) fn depdb_cross_section_rows(
     if payload.get(header..header + 2) != Some(&[0xf2, psb::token::ARRAY_OPEN]) {
         return Ok(Vec::new());
     }
-    let (count, after_count) = compact_int(payload, header + 2);
-    if after_count == header + 2 {
+    let Some((count, after_count)) = compact_int(payload, header + 2) else {
         return Ok(Vec::new());
-    }
+    };
     let Ok(count) = usize::try_from(count) else {
         return Ok(Vec::new());
     };
@@ -6274,7 +6269,7 @@ struct FramedRow {
     end: usize,
     suffix_start: usize,
     suffix: [u32; 4],
-    reference_geometry: [u32; 2],
+    reference_geometry: [Option<u32>; 2],
     counted_body: bool,
     bare_matrix_body: bool,
 }
@@ -6284,7 +6279,7 @@ struct TopologySuffixCandidate {
     start: usize,
     faces: [Option<NonZeroU32>; 2],
     next_edges: [u32; 2],
-    reference_geometry: [u32; 2],
+    reference_geometry: [Option<u32>; 2],
 }
 
 impl TopologySuffixCandidate {
@@ -6358,21 +6353,6 @@ fn next_row_close(
         .min_by_key(|(offset, _)| *offset)
 }
 
-const CURVE_NAMESPACE_BOUNDARIES: [&[u8]; 4] = [
-    b"crv_array\0",
-    b"lo_array\0",
-    b"qlt_array\0",
-    b"srf_array\0",
-];
-
-fn curve_namespace_end(payload: &[u8], start: usize) -> usize {
-    CURVE_NAMESPACE_BOUNDARIES
-        .iter()
-        .filter_map(|label| find(payload, label, start))
-        .min()
-        .unwrap_or(payload.len())
-}
-
 fn framed_rows_with_losses(
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
@@ -6390,7 +6370,14 @@ fn framed_rows_with_losses(
     }
     for (index, &namespace_start) in arrays.iter().enumerate() {
         let namespace_end = arrays.get(index + 1).map_or_else(
-            || curve_namespace_end(payload, namespace_start),
+            || {
+                psb::first_label_in(
+                    payload,
+                    &psb::GEOMETRY_ARRAY_LABELS,
+                    namespace_start,
+                    payload.len(),
+                )
+            },
             |next| next - b"crv_array\0".len(),
         );
         let Some(label) = find_in(payload, b"topol_ref_data\0", namespace_start, namespace_end)
@@ -6637,7 +6624,7 @@ fn curve_parameter_class(linkage: &[u8]) -> Option<u32> {
         let Some(start) = linkage.len().checked_sub(width) else {
             continue;
         };
-        let Some((class, end)) = generic_compact_at(linkage, start) else {
+        let Some((class, end)) = compact_int(linkage, start) else {
             continue;
         };
         if end != linkage.len() {
@@ -6648,10 +6635,9 @@ fn curve_parameter_class(linkage: &[u8]) -> Option<u32> {
             || before == [0xf7, 0x16]
             || before.strip_prefix(&[0xf7, 0x27]).is_some_and(|reference| {
                 reference == [0xf6]
-                    || generic_compact_at(reference, 0)
-                        .is_some_and(|(_, end)| end == reference.len())
+                    || compact_int(reference, 0).is_some_and(|(_, end)| end == reference.len())
             })
-            || generic_compact_at(before, 0).is_some_and(|(_, end)| end == before.len());
+            || compact_int(before, 0).is_some_and(|(_, end)| end == before.len());
         if complete {
             if result.is_some() {
                 return None;
@@ -6670,7 +6656,7 @@ fn named_curve_matrix_shape(
 ) -> Option<(CurveMatrixKey, u32)> {
     let integer = |label: &[u8]| {
         let at = unique_find_in(payload, label, start, topology_label)? + label.len();
-        generic_compact_at(payload, at).map(|(value, _)| value)
+        compact_int(payload, at).map(|(value, _)| value)
     };
     let owner = integer(b"\xe0\x01feat_id\0")?;
     let kind = integer(b"\xe0\x01type\0")?;
@@ -6714,7 +6700,7 @@ fn update_curve_matrix_shape(
     }
     let key = (prefix.feature_id, prefix.type_byte, class);
     shapes.remove(&key);
-    let Some((count, cursor)) = generic_compact_at(body, 1) else {
+    let Some((count, cursor)) = compact_int(body, 1) else {
         return;
     };
     if count >= 2 && count != 5 && scalar_matrix_end(body, cursor, count) == Some(body.len()) {
@@ -6913,12 +6899,6 @@ fn framed_segment_with_face_ids(
     None
 }
 
-fn generic_compact_at(bytes: &[u8], offset: usize) -> Option<(u32, usize)> {
-    (*bytes.get(offset)? <= 0xbf).then_some(())?;
-    let (value, next) = compact_int(bytes, offset);
-    (next > offset).then_some((value, next))
-}
-
 /// Validate the array-item linkage between a curve row's compound close and
 /// its row terminator. The linkage has an optional entity link, an optional
 /// counted link list, and up to four terminal compact links. The final row may
@@ -6931,9 +6911,7 @@ fn compact_link_len_at(bytes: &[u8], offset: usize) -> Option<usize> {
     match *bytes.get(offset)? {
         0xea => (offset + 4 <= bytes.len()).then_some(4),
         0xeb => (offset + 5 <= bytes.len()).then_some(5),
-        0xc0..=0xdf => (offset + 3 <= bytes.len()).then_some(3),
-        head if head <= 0xbf => generic_compact_at(bytes, offset).map(|(_, next)| next - offset),
-        _ => None,
+        _ => psb::packed_compact_int(bytes, offset).map(|(_, next)| next - offset),
     }
 }
 
@@ -6950,7 +6928,7 @@ fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
         cursor += 1 + length;
     }
     if bytes.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let Some((count, next)) = generic_compact_at(bytes, cursor + 1) else {
+        let Some((count, next)) = compact_int(bytes, cursor + 1) else {
             return false;
         };
         let Some(remaining) = bytes.len().checked_sub(next) else {
@@ -7509,15 +7487,15 @@ fn two_chart_scalar_frames<'a>(
             if is_fc05_cap_circle_body(body) {
                 continue;
             }
-            let (count, start) = compact_int(body, 1);
-            let parse = |candidate: &'_ [u8]| {
-                (start > 1).then_some(()).and_then(|()| {
+            let decoded = compact_int(body, 1).and_then(|(count, start)| {
+                let parse = |candidate: &'_ [u8]| {
                     two_chart_sample_count(candidate, start, count, cache)
-                        .map(|count| (start, count, candidate.len()))
-                })
-            };
-            let decoded = parse(body).or_else(|| two_chart_frame_body(body).and_then(parse));
-            if decoded.is_some() {
+                        .map(|samples| (start, samples, candidate.len()))
+                };
+                let decoded = parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))?;
+                Some((count, decoded))
+            });
+            if let Some((count, _)) = decoded {
                 remembered_counts.insert(row.namespace_start, count);
                 if prefix.feature_id != 0 {
                     canonical_counts
@@ -7526,7 +7504,7 @@ fn two_chart_scalar_frames<'a>(
                         .insert(count);
                 }
             }
-            Some(decoded)
+            Some(decoded.map(|(_, decoded)| decoded))
         } else {
             remembered = remembered_counts.get(&row.namespace_start).copied();
             None
@@ -7861,9 +7839,8 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
         let Some(body) = payload.get(array_start..array_end) else {
             continue;
         };
-        let decoded =
-            two_chart_mode_sample_count(body, 0, count, cache, TwoChartScalarMode::Angular);
-        let Some((sample_count, token_count, TwoChartScalarMode::Angular)) = decoded else {
+        let decoded = two_chart_angular_sample_count(body, 0, count, cache);
+        let Some((sample_count, token_count, mode)) = decoded else {
             if decoded.is_none() && count != 2 {
                 losses.push(crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.note(format!("Curve {} named sampled pcurve at byte {points_label} has no complete angular scalar frame; its bytes remain native", topology.curve_id)));
             }
@@ -7877,7 +7854,7 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
             end: body.len(),
             sample_count,
             token_count,
-            mode: TwoChartScalarMode::Angular,
+            mode,
             offset: topology.offset,
         };
         let mut samples = ctx.alloc_filled(
@@ -7897,7 +7874,9 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
                 true
             });
         if complete && flat.next().is_none() {
-            angular_ids.insert(topology.curve_id);
+            if matches!(frame.mode, TwoChartScalarMode::Angular) {
+                angular_ids.insert(topology.curve_id);
+            }
             result.push(TwoChartPcurveSamples {
                 curve_id: topology.curve_id,
                 faces,
@@ -8530,23 +8509,24 @@ fn topology_prefix(row: &[u8], start: usize, suffix_start: usize) -> Option<Topo
     (fields.end <= suffix_start).then_some(fields)
 }
 
-fn curve_row_int(
+fn curve_row_int<T: From<u32>>(
     row: &[u8],
     offset: usize,
-    fallback: impl FnOnce(&[u8], usize) -> Option<(u32, usize)>,
-) -> Option<(u32, usize)> {
+    fallback: impl FnOnce(&[u8], usize) -> Option<(T, usize)>,
+) -> Option<(T, usize)> {
     if matches!(row.get(offset), Some(0xc0..=0xdf)) {
         let (value, end) = psb::packed_compact_int(row, offset)?;
-        return (value >= 0x4000).then_some((value, end));
+        return (value >= 0x4000).then_some((value.into(), end));
     }
     fallback(row, offset)
 }
 
 fn curve_row_packed_compact_int(row: &[u8], offset: usize) -> Option<(u32, usize)> {
-    curve_row_int(row, offset, |row, offset| {
-        let (value, end) = psb::compact_int(row, offset);
-        (end > offset).then_some((value, end))
-    })
+    curve_row_int(row, offset, psb::compact_int)
+}
+
+fn curve_row_nullable_int(row: &[u8], offset: usize) -> Option<(Option<u32>, usize)> {
+    curve_row_int(row, offset, psb::nullable_compact_int)
 }
 
 fn curve_row_reference_id(row: &[u8], offset: usize) -> Option<(u32, usize)> {
@@ -8589,11 +8569,10 @@ fn topology_suffix_with_face_ids(
             return false;
         };
         let body = &row[prefix.end..candidate.start];
-        if body.first() != Some(&0xfc) {
-            return false;
-        }
-        let (count, start) = compact_int(body, 1);
-        start > 1 && two_chart_sample_count(body, start, count, &cache).is_some()
+        body.first() == Some(&0xfc)
+            && compact_int(body, 1).is_some_and(|(count, start)| {
+                two_chart_sample_count(body, start, count, &cache).is_some()
+            })
     });
     match (complete_counts.next(), complete_counts.next()) {
         (Some(candidate), None) => return Some((*candidate, legacy != Some(*candidate))),
@@ -8682,16 +8661,16 @@ fn topology_suffix_candidates(row: &[u8]) -> Option<[Option<TopologySuffixCandid
     (row.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let mut reference_geometry_candidates = Vec::new();
     if close.checked_sub(2).and_then(|start| row.get(start..close)) == Some(&[0, 0]) {
-        reference_geometry_candidates.push((close - 2, [0, 0]));
+        reference_geometry_candidates.push((close - 2, [Some(0); 2]));
     } else {
         for length in 2..=6 {
             let Some(start) = close.checked_sub(length) else {
                 continue;
             };
-            let Some((first, next)) = curve_row_packed_compact_int(row, start) else {
+            let Some((first, next)) = curve_row_nullable_int(row, start) else {
                 continue;
             };
-            let Some((second, end)) = curve_row_packed_compact_int(row, next) else {
+            let Some((second, end)) = curve_row_nullable_int(row, next) else {
                 continue;
             };
             if end == close {
