@@ -40,7 +40,7 @@ mod tests;
 #[serde(
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -76,7 +76,7 @@ pub struct Stations<Q> {
 #[serde(
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]

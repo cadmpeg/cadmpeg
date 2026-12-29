@@ -1706,6 +1706,12 @@ macro_rules! id_type {
                 $crate::ids::Identity::new(value).map(Self::from)
             }
 
+            /// Borrow the key portion of this identity (after `#`), or `""` if absent.
+            #[must_use]
+            pub fn key_str(&self) -> &str {
+                self.0.key_str()
+            }
+
             $($crate::ids::id_type!(@helper $helper);)*
         }
 
