@@ -218,6 +218,7 @@ fn deduplicate_spans(
 mod tests {
     use super::*;
     use crate::eval::pole_box::tests::{multi_span_surface, positive_weights};
+    use cadmpeg_core::decode::WorkBudget;
 
     #[test]
     fn a_coarse_bound_never_exceeds_the_distance_to_its_node() {
