@@ -328,10 +328,9 @@ impl Aabb3 {
 
     /// Expands the box to include `point`.
     pub fn include(&mut self, point: Point3) {
-        let coords = [point.x, point.y, point.z];
-        for axis in 0..3 {
-            self.min[axis] = self.min[axis].min(coords[axis]);
-            self.max[axis] = self.max[axis].max(coords[axis]);
+        for (axis, coord) in [point.x, point.y, point.z].into_iter().enumerate() {
+            self.min[axis] = self.min[axis].min(coord);
+            self.max[axis] = self.max[axis].max(coord);
         }
     }
 
