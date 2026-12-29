@@ -154,7 +154,7 @@ fn feature_names(
     scan: &crate::container::ContainerScan,
 ) -> std::collections::BTreeMap<(String, u32), super::WorkPlaneFeatureName> {
     super::feature_names(
-        &super::decode_constructed_plane_entities(scan, &mut super::NamedRecords::default())
+        &super::decode_constructed_plane_entities(scan, &[], &mut super::NamedRecords::default())
             .unwrap(),
     )
 }
