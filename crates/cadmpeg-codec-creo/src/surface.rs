@@ -5748,7 +5748,7 @@ pub(crate) fn parameter_records_for_rows_cached(
                 boundary = SurfaceBodyBoundary::NamedRecord;
             }
         }
-        if let Some((contour_records, unresolved_contours)) = contours.as_deref_mut() {
+        if let Some((contour_records, unresolved_contours)) = &mut contours {
             let frame_end = frame_containing(&frames, row.offset, |span| span)
                 .map_or(payload.len(), |frame| frame.end);
             let contour_row_end = rows
