@@ -293,11 +293,9 @@ pub(in crate::native) fn feature_point_construction_headers(
         "NX point construction header source offset overflows",
         |payload| {
             let header = crate::om::point_feature_payload_header(payload)?;
-            Some((
-                header,
-                header.reference.offset,
-                Some(header.reference.token.value()),
-            ))
+            let offset = header.reference.offset;
+            let token = header.reference.token.value();
+            Some((header, offset, Some(token)))
         },
         |id, operation_label, header, data_block, source_offset| FeaturePointConstructionHeader {
             id,
