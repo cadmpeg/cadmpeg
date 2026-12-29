@@ -1088,7 +1088,15 @@ fn nest_marked(nesting: &Nesting, inner: &[bool]) -> Option<Vec<(usize, Vec<usiz
         .then(|| {
             regions
                 .into_iter()
-                .map(|outer| (outer, nesting.inside(outer).to_vec()))
+                .map(|outer| {
+                    let holes = nesting
+                        .inside(outer)
+                        .iter()
+                        .copied()
+                        .filter(|child| inner[*child])
+                        .collect();
+                    (outer, holes)
+                })
                 .collect()
         })
 }

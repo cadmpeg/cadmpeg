@@ -30,3 +30,36 @@ pub(super) fn assert_plane(layout: &PatternLayout) {
         ]
     );
 }
+
+#[test]
+fn supplying_work_plane_emits_datum_pick_target() {
+    let supplier: cadmpeg_ir::design::ids::FeatureId = "inventor:design:feature#work-plane"
+        .try_into()
+        .expect("feature id");
+    let mut mirror_plane = plane();
+    mirror_plane.supplier = Some(supplier.clone());
+    let pattern = super::super::body::patterns::from_record(
+        &[operation::Seed::Feature(
+            "inventor:design:feature#base".try_into().expect("id"),
+        )],
+        &operation::PatternLaw::Mirror(mirror_plane),
+    )
+    .expect("mirror");
+    let PatternLayout::Mirror(mirror) = pattern.layout else {
+        panic!("mirror");
+    };
+    assert_eq!(
+        mirror.plane.inputs,
+        [
+            cadmpeg_ir::design::construction::ConstructionInput::coincident(
+                selections::selection(vec![cadmpeg_ir::design::selection::Picked::new(
+                    cadmpeg_ir::design::selection::PickTarget::Datum {
+                        feature: supplier,
+                        part: None,
+                    }
+                )])
+                .expect("selection")
+            )
+        ]
+    );
+}

@@ -31,20 +31,17 @@ pub(in crate::feature) fn project<'a>(
     match family {
         FeatureFamily::Sweep => match super::sweep::project(ctx, source, label, index) {
             Ok(()) => {}
-            Err(reason) => {
-                losses.push(reason.note());
+            Err(Refusal::Native(reason)) => {
+                losses.push(refusal_note(source, reason));
                 resolve_refused_selections(source, label, index, family);
                 return None;
             }
+            Err(Refusal::Codec(error)) => return Some(Err(error)),
         },
         FeatureFamily::Loft => match loft(ctx, source, label, index, type_at, losses) {
             Ok(loss) => face_loop_loss = loss,
             Err(Refusal::Native(reason)) => {
-                let mut loss = reason.note();
-                if matches!(reason, NativeReason::ResultStateBounded(_)) {
-                    loss.message = format!("{} Feature {}.", loss.message, source.id());
-                }
-                losses.push(loss);
+                losses.push(refusal_note(source, reason));
                 resolve_refused_selections(source, label, index, family);
                 return None;
             }
@@ -126,9 +123,37 @@ fn result(
     Some(Ok(result))
 }
 
-enum Refusal {
+fn refusal_note(source: &PmDcFeature, reason: NativeReason) -> cadmpeg_ir::report::loss::LossNote {
+    let mut loss = reason.note();
+    if matches!(reason, NativeReason::ResultStateBounded(_)) {
+        loss.message = format!("{} Feature {}.", loss.message, source.id());
+    }
+    loss
+}
+
+pub(super) enum Refusal {
     Native(NativeReason),
     Codec(CodecError),
+}
+
+impl From<NativeReason> for Refusal {
+    fn from(reason: NativeReason) -> Self {
+        Self::Native(reason)
+    }
+}
+
+impl From<evidence::Unproved> for Refusal {
+    fn from(failure: evidence::Unproved) -> Self {
+        match failure {
+            evidence::Unproved::Result => Self::Native(NativeReason::ResultTopology),
+            evidence::Unproved::NotJoined => Self::Native(NativeReason::ResultJoin),
+            evidence::Unproved::StateFailed => Self::Native(NativeReason::ResultStateFailed),
+            evidence::Unproved::Bounded(limit) => {
+                Self::Native(NativeReason::ResultStateBounded(limit))
+            }
+            evidence::Unproved::Codec(error) => Self::Codec(error),
+        }
+    }
 }
 
 impl From<NativeReason> for Refusal {
@@ -396,15 +421,7 @@ fn loft<'a>(
             curve_points,
         ),
     };
-    proof.map_err(|failure| match failure {
-        evidence::Unproved::Result => Refusal::Native(NativeReason::ResultTopology),
-        evidence::Unproved::NotJoined => Refusal::Native(NativeReason::ResultJoin),
-        evidence::Unproved::StateFailed => Refusal::Native(NativeReason::ResultStateFailed),
-        evidence::Unproved::Bounded(limit) => {
-            Refusal::Native(NativeReason::ResultStateBounded(limit))
-        }
-        evidence::Unproved::Codec(error) => Refusal::Codec(error),
-    })?;
+    proof?;
     index.note_operation(
         &source.id(),
         Operation::Loft {

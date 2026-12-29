@@ -683,14 +683,10 @@ fn each_reader_that_a_work_limit_cut_charges_one_loss() {
 
 #[test]
 fn given_up_history_body_emits_one_loss_without_split_base_attribution() {
-    let mut bodies = super::super::history_bodies::Built::default();
-    bodies.outcome.open[1] = 1;
-    bodies.unbuilt.push((
-        cadmpeg_ir::ids::Identity::new("inventor:history-body:nest#h0000").expect("id"),
-        super::super::history_bodies::Unbuilt::NotClosed(super::super::history_bodies::Open::Kind),
-        "inventor:pmdc:feature#segment-6".to_owned(),
-    ));
-    let projection = Projection {
+    use super::super::history_bodies::{Built, Open, Unbuilt};
+    use crate::loss::InventorLossCode;
+    let body = cadmpeg_ir::ids::Identity::new("inventor:history-body:nest#h0000").expect("id");
+    let projection_with = |bodies| Projection {
         schema_assumed: 0,
         records: Vec::new(),
         unread: None,
@@ -698,7 +694,61 @@ fn given_up_history_body_emits_one_loss_without_split_base_attribution() {
         bodies,
         step_effects: BTreeMap::new(),
     };
-    let notes = losses(&projection);
+
+    let mut not_closed = Built::default();
+    not_closed.outcome.open[Open::Kind.slot()] = 1;
+    not_closed.unbuilt.push((
+        body.clone(),
+        Unbuilt::NotClosed(Open::Kind),
+        "inventor:pmdc:feature#segment-6".to_owned(),
+    ));
+    let notes = losses(&projection_with(not_closed));
     assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(
+        notes[0].code,
+        InventorLossCode::FeatureHistoryBodyNotClosed.kind()
+    );
+    assert_eq!(notes[0].entity.as_deref(), Some(body.as_str()));
     assert!(!notes[0].message.contains("Split and Base"), "{notes:?}");
+
+    let mut unbuilt_undecoded = Built::default();
+    unbuilt_undecoded.outcome.undecoded = 1;
+    unbuilt_undecoded.unbuilt.push((
+        body.clone(),
+        Unbuilt::Undecoded,
+        "inventor:pmdc:feature#segment-6".to_owned(),
+    ));
+    let notes = losses(&projection_with(unbuilt_undecoded));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(
+        notes[0].code,
+        InventorLossCode::FeatureHistoryBodyUndecoded.kind()
+    );
+    assert_eq!(notes[0].entity.as_deref(), Some(body.as_str()));
+
+    let mut absent_ok_none = Built::default();
+    absent_ok_none.outcome.undecoded = 1;
+    let notes = losses(&projection_with(absent_ok_none));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(
+        notes[0].code,
+        InventorLossCode::FeatureHistoryBodyUndecoded.kind()
+    );
+    assert_eq!(notes[0].count, Some(1));
+    assert!(!notes[0].message.contains("Split and Base"), "{notes:?}");
+
+    let mut both = Built::default();
+    both.outcome.undecoded = 2;
+    both.unbuilt.push((
+        body.clone(),
+        Unbuilt::Undecoded,
+        "inventor:pmdc:feature#segment-6".to_owned(),
+    ));
+    let notes = losses(&projection_with(both));
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes
+        .iter()
+        .all(|note| note.code == InventorLossCode::FeatureHistoryBodyUndecoded.kind()));
+    assert_eq!(notes[0].count, Some(1));
+    assert_eq!(notes[1].entity.as_deref(), Some(body.as_str()));
 }

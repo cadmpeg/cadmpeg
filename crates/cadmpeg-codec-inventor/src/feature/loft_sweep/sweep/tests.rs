@@ -426,7 +426,7 @@ mod proof {
         )
         .expect("context");
         let native = path(false, false);
-        assert_eq!(
+        assert!(matches!(
             prove_with_fallback(
                 &ctx,
                 (Some(&incomplete), None),
@@ -436,10 +436,10 @@ mod proof {
                 &native,
                 None,
             ),
-            Err(NativeReason::ResultTopology)
-        );
+            Err(projection::Refusal::Native(NativeReason::ResultTopology))
+        ));
         let states = OneState(complete);
-        assert_eq!(
+        assert!(matches!(
             prove_with_fallback(
                 &ctx,
                 (Some(&incomplete), Some(&states)),
@@ -450,6 +450,80 @@ mod proof {
                 None,
             ),
             Ok(())
-        );
+        ));
+
+        struct OutcomeState(fn() -> Result<Rc<StateModel>, cadmpeg_core::CodecError>);
+        impl ResultStates for OutcomeState {
+            fn after(
+                &self,
+                _: &cadmpeg_core::decode::DecodeContext<'_>,
+                _: u32,
+            ) -> Result<Rc<StateModel>, cadmpeg_core::CodecError> {
+                (self.0)()
+            }
+
+            fn introduces(&self, _: u32, _: i64) -> bool {
+                false
+            }
+        }
+
+        let failed = OutcomeState(|| Ok(Rc::new(StateModel::Failed)));
+        assert!(matches!(
+            prove_with_fallback(
+                &ctx,
+                (Some(&incomplete), Some(&failed)),
+                GENERATOR,
+                BodyBoolean::NewBody,
+                Some((RADIUS, SECTION)),
+                &native,
+                None,
+            ),
+            Err(projection::Refusal::Native(NativeReason::ResultStateFailed))
+        ));
+
+        let bounded = OutcomeState(|| {
+            Ok(Rc::new(StateModel::Bounded(
+                crate::feature::history_views::StateLimit::Work,
+            )))
+        });
+        assert!(matches!(
+            prove_with_fallback(
+                &ctx,
+                (Some(&incomplete), Some(&bounded)),
+                GENERATOR,
+                BodyBoolean::NewBody,
+                Some((RADIUS, SECTION)),
+                &native,
+                None,
+            ),
+            Err(projection::Refusal::Native(
+                NativeReason::ResultStateBounded(crate::feature::history_views::StateLimit::Work)
+            ))
+        ));
+
+        let limited = OutcomeState(|| {
+            Err(cadmpeg_core::CodecError::ResourceLimit(
+                cadmpeg_core::decode::ResourceLimit {
+                    limit: "max_retained_bytes",
+                    observed: 1,
+                    max: 0,
+                    operation: "sweep state fallback",
+                },
+            ))
+        });
+        assert!(matches!(
+            prove_with_fallback(
+                &ctx,
+                (Some(&incomplete), Some(&limited)),
+                GENERATOR,
+                BodyBoolean::NewBody,
+                Some((RADIUS, SECTION)),
+                &native,
+                None,
+            ),
+            Err(projection::Refusal::Codec(
+                cadmpeg_core::CodecError::ResourceLimit(_)
+            ))
+        ));
     }
 }

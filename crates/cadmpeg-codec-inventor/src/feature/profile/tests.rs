@@ -337,6 +337,24 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
     let (wires, incomplete) =
         super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
     assert_eq!(incomplete.missing_coedges, 1);
+    assert_eq!(incomplete.missing_vertices, 0);
+    assert_eq!(wires.len(), 1);
+    assert_eq!(wires[0].key, 7);
+    assert!(wires[0].edges.is_empty());
+
+    let mut missing_vertex = brep.clone();
+    missing_vertex.coedges.push(Coedge::new(
+        id(24).try_into().expect("synthetic identity"),
+        id(5).try_into().expect("synthetic identity"),
+        id(14).try_into().expect("synthetic identity"),
+        id(24).try_into().expect("synthetic identity"),
+        Sense::Forward,
+    ));
+    missing_vertex.vertices.pop();
+    let (wires, incomplete) =
+        super::profile_wires(&ctx, &missing_vertex, None).expect("synthetic profile fixture");
+    assert_eq!(incomplete.missing_coedges, 0);
+    assert_eq!(incomplete.missing_vertices, 1);
     assert_eq!(wires.len(), 1);
     assert_eq!(wires[0].key, 7);
     assert!(wires[0].edges.is_empty());
@@ -1178,4 +1196,24 @@ fn trimmed_marked_regions_honor_explicit_inner_marks() {
         .expect("trimmed marked profile");
     let regions = regions_of(profile);
     assert_eq!(regions.len(), 2, "{regions:?}");
+    let mut found = regions
+        .into_iter()
+        .map(|region| {
+            let crate::feature::maps::RegionRead::Trimmed { outer, holes } = region else {
+                panic!("trimmed region");
+            };
+            let mut ids = outer
+                .into_iter()
+                .map(|piece| piece.entity.as_str().to_owned())
+                .collect::<Vec<_>>();
+            ids.sort();
+            (ids, holes.len())
+        })
+        .collect::<Vec<_>>();
+    found.sort();
+    let id = |ordinal| format!("inventor:design:sketch-entity#segment-{ordinal}");
+    assert_eq!(
+        found,
+        [(vec![id(11), id(13), id(14), id(16)], 0), (vec![id(15)], 0),]
+    );
 }

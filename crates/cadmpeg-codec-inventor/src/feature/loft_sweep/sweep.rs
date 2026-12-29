@@ -229,7 +229,7 @@ fn prove(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("context");
-    prove_with_fallback(
+    match prove_with_fallback(
         &ctx,
         (Some(result), None),
         generator,
@@ -237,7 +237,11 @@ fn prove(
         circle,
         path,
         section,
-    )
+    ) {
+        Ok(()) => Ok(()),
+        Err(projection::Refusal::Native(reason)) => Err(reason),
+        Err(projection::Refusal::Codec(error)) => panic!("unexpected codec error: {error}"),
+    }
 }
 
 fn prove_with_fallback(
@@ -251,10 +255,10 @@ fn prove_with_fallback(
     circle: Option<(f64, i64)>,
     path: &SelectedPath,
     section: Option<&SectionWire>,
-) -> Result<(), NativeReason> {
-    let proved = if let Some((radius, name)) = circle {
+) -> Result<(), projection::Refusal> {
+    if let Some((radius, name)) = circle {
         if op == BodyBoolean::Cut {
-            return Err(NativeReason::ResultTopology);
+            return Err(NativeReason::ResultTopology.into());
         }
         let spans = path
             .names
@@ -262,43 +266,51 @@ fn prove_with_fallback(
             .enumerate()
             .map(|(at, name)| (*name, path.spans.get(at).map(|span| span.curve)))
             .collect::<Vec<_>>();
-        projection::evidence::prove_sweep_with_fallback(ctx, final_model, states, generator, |ir| {
-            projection::evidence::sweep_in(
-                ir,
-                generator,
-                op != BodyBoolean::NewBody,
-                radius,
-                name,
-                &spans,
-                path.endpoints,
-            )
-            .is_some()
-        })
+        projection::evidence::prove_sweep_with_fallback(
+            ctx,
+            final_model,
+            states,
+            generator,
+            |ir| {
+                projection::evidence::sweep_in(
+                    ir,
+                    generator,
+                    op != BodyBoolean::NewBody,
+                    radius,
+                    name,
+                    &spans,
+                    path.endpoints,
+                )
+                .is_some()
+            },
+        )?;
     } else {
         let section = section.ok_or(NativeReason::Section)?;
         if path.spans.is_empty() {
-            return Err(NativeReason::Path);
+            return Err(NativeReason::Path.into());
         }
         if !path.tangent {
-            return Err(NativeReason::PathCorner);
+            return Err(NativeReason::PathCorner.into());
         }
-        projection::evidence::prove_sweep_with_fallback(ctx, final_model, states, generator, |ir| {
-            projection::evidence::sweep_partition_in(
-                ir,
-                generator,
-                op,
-                &section.curves,
-                section.plane,
-                &path.spans,
-            )
-            .is_some()
-        })
-    };
-    proved
-        .ok()
-        .filter(|proved| *proved)
-        .map(|_| ())
-        .ok_or(NativeReason::ResultTopology)
+        projection::evidence::prove_sweep_with_fallback(
+            ctx,
+            final_model,
+            states,
+            generator,
+            |ir| {
+                projection::evidence::sweep_partition_in(
+                    ir,
+                    generator,
+                    op,
+                    &section.curves,
+                    section.plane,
+                    &path.spans,
+                )
+                .is_some()
+            },
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn project(
@@ -306,7 +318,7 @@ pub(super) fn project(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Result<(), NativeReason> {
+) -> Result<(), projection::Refusal> {
     let token = source.identity.segment_token.as_str();
     let links = operands(
         source,
@@ -341,7 +353,7 @@ pub(super) fn project(
         )
         .ok_or(NativeReason::Path)?;
     if index.result_model.is_none() && index.result_states.is_none() {
-        return Err(NativeReason::ResultTopology);
+        return Err(NativeReason::ResultTopology.into());
     }
     let mut circles = sketches.iter().filter_map(|(ordinal, sketch)| {
         index.profiles.circle(token, *ordinal, sketch, section_link)
