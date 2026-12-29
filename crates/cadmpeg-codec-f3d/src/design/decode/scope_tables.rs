@@ -70,51 +70,41 @@ pub(super) fn member_byte_of_version(version: u32) -> Option<bool> {
 }
 
 pub(super) struct Fields<'a> {
-    pub(super) bytes: &'a [u8],
-    pub(super) at: usize,
+    pub(super) view: View<'a>,
     pub(super) types: &'a RegisteredTypes<'a>,
     pub(super) inline_type: bool,
 }
 
 impl<'a> Fields<'a> {
-    pub(super) fn after_header(record: &'a [u8], types: &'a RegisteredTypes<'a>) -> Self {
-        Self {
-            bytes: record,
-            at: header::LEN,
+    pub(super) fn after_header(record: &'a [u8], types: &'a RegisteredTypes<'a>) -> Option<Self> {
+        let mut view = View::over_retained(record);
+        view.seek(header::LEN)?;
+        Some(Self {
+            view,
             types,
             inline_type: false,
-        }
+        })
     }
 
     pub(super) fn empty_prologue(&mut self) -> Option<()> {
-        let mut view = View::over_retained(self.bytes);
-        view.seek(self.at)?;
-        skip_empty_prologue(&mut view)?;
-        self.at = view.position();
-        Some(())
+        skip_empty_prologue(&mut self.view)
     }
 
     pub(super) fn zeros(&mut self, len: usize) -> Option<()> {
-        self.at = zero_run_end(self.bytes, self.at, len)?;
-        Some(())
+        let end = zero_run_end(self.view.window(), self.view.position(), len)?;
+        self.view.seek(end)
     }
 
     pub(super) fn byte(&mut self) -> Option<u8> {
-        let byte = *self.bytes.get(self.at)?;
-        self.at += 1;
-        Some(byte)
+        self.view.u8()
     }
 
     pub(super) fn u32(&mut self) -> Option<u32> {
-        let value = View::u32_le_at(self.bytes, self.at)?;
-        self.at += 4;
-        Some(value)
+        self.view.u32_le()
     }
 
     pub(super) fn u64(&mut self) -> Option<u64> {
-        let value = View::u64_le_at(self.bytes, self.at)?;
-        self.at += 8;
-        Some(value)
+        self.view.u64_le()
     }
 
     pub(super) fn flag(&mut self) -> Option<bool> {
@@ -127,15 +117,13 @@ impl<'a> Fields<'a> {
 
     pub(super) fn count(&mut self, width: usize) -> Option<usize> {
         let count = self.u32()?;
-        bounded_len(
-            u64::from(count),
-            width,
-            self.bytes.len().checked_sub(self.at)?,
-        )
+        bounded_len(u64::from(count), width, self.view.remaining())
     }
 
     pub(super) fn reference(&mut self) -> Option<u64> {
-        let (target, inline) = take_reference(self.bytes, &mut self.at)?.into_local()?;
+        let mut at = self.view.position();
+        let (target, inline) = take_reference(self.view.window(), &mut at)?.into_local()?;
+        self.view.seek(at)?;
         self.inline_type |= inline.is_some();
         inline
             .is_none_or(|guid| self.is_type(target, guid))
@@ -156,13 +144,13 @@ impl<'a> Fields<'a> {
     }
 
     pub(super) fn link(&mut self) -> Option<String> {
-        let (guid, end) = lp_utf16_bounded(self.bytes, self.at, 36..=36)?;
-        self.at = end;
+        let (guid, end) = lp_utf16_bounded(self.view.window(), self.view.position(), 36..=36)?;
+        self.view.seek(end)?;
         Some(guid)
     }
 
     pub(super) fn end(&self) -> Option<()> {
-        (self.at == self.bytes.len()).then_some(())
+        self.view.is_empty().then_some(())
     }
 }
 
@@ -337,7 +325,9 @@ fn segment_tables(
             let Some(record) = index.record(entity, tag) else {
                 continue;
             };
-            let fields = Fields::after_header(record.members, &types);
+            let Some(fields) = Fields::after_header(record.members, &types) else {
+                continue;
+            };
             let guid = row.type_guid.as_str();
             if guid.eq_ignore_ascii_case(PERSISTENT_ID_TABLE_TYPE) {
                 identities.push((entity, persistent_identities(fields, row.version)));
