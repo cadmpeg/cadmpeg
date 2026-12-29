@@ -18,6 +18,11 @@ pub(crate) struct CardWriter {
     fault: fn(&'static str) -> CodecError,
 }
 
+enum LeadingSection {
+    Start,
+    Directory,
+}
+
 impl CardWriter {
     pub(crate) fn new(fault: fn(&'static str) -> CodecError) -> Self {
         Self {
@@ -49,23 +54,22 @@ impl CardWriter {
 
     fn push_leading_cards<'a>(
         &mut self,
-        section: u8,
+        section: LeadingSection,
         cards: impl IntoIterator<Item = &'a [u8]>,
     ) -> Result<(), CodecError> {
-        let count = match section {
-            b'S' => &mut self.start_count,
-            b'D' => &mut self.directory_count,
-            _ => unreachable!("only Start and Directory emit leading card iterators"),
+        let (marker, count) = match section {
+            LeadingSection::Start => (b'S', &mut self.start_count),
+            LeadingSection::Directory => (b'D', &mut self.directory_count),
         };
         for data in cards {
-            push_card(&mut self.leading, data, section, count, self.fault)?;
+            push_card(&mut self.leading, data, marker, count, self.fault)?;
         }
         Ok(())
     }
 
     pub(crate) fn start_line(&mut self, line: &[u8]) -> Result<(), CodecError> {
         self.push_leading_cards(
-            b'S',
+            LeadingSection::Start,
             line.chunks(CARD_DATA_WIDTH)
                 .chain(line.is_empty().then_some(line)),
         )
@@ -92,7 +96,10 @@ impl CardWriter {
     }
 
     pub(crate) fn directory(&mut self, fields: &[[u8; 8]; 18]) -> Result<(), CodecError> {
-        self.push_leading_cards(b'D', fields.as_flattened().chunks_exact(CARD_DATA_WIDTH))
+        self.push_leading_cards(
+            LeadingSection::Directory,
+            fields.as_flattened().chunks_exact(CARD_DATA_WIDTH),
+        )
     }
 
     pub(crate) fn parameters(&mut self, text: &[u8], owner: u32) -> Result<(), CodecError> {

@@ -257,6 +257,7 @@ pub(super) fn plane_coordinates(
         .then_some(coordinates)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct LinearNurbs<'a> {
     pub(super) degree: u32,
     pub(super) knots: &'a [f64],

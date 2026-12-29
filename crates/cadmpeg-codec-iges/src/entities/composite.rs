@@ -1649,8 +1649,8 @@ pub(super) fn project(
             }
         }
         let point_context = CompositePointContext {
-            entries: entries,
-            records: records,
+            entries,
+            records,
             global,
             ctx,
             tolerance: join_tolerance,
