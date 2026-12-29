@@ -236,19 +236,21 @@ fn parse_variants(
 }
 
 fn expand(name: &str, vis: &str, repr: &str, config: &Config, variants: &[WireVariant]) -> String {
-    let to_arms = variants
-        .iter()
-        .map(|variant| format!("{name}::{} => {},", variant.name, variant.code))
-        .collect::<String>();
-    let from_arms = variants
-        .iter()
-        .map(|variant| {
-            format!(
-                "{} => ::core::result::Result::Ok(Self::{}),",
-                variant.code, variant.name
-            )
-        })
-        .collect::<String>();
+    let mut to_arms = String::new();
+    let mut from_arms = String::new();
+    for variant in variants {
+        for piece in [name, "::", &variant.name, " => ", &variant.code, ","] {
+            to_arms.push_str(piece);
+        }
+        for piece in [
+            variant.code.as_str(),
+            " => ::core::result::Result::Ok(Self::",
+            &variant.name,
+            "),",
+        ] {
+            from_arms.push_str(piece);
+        }
+    }
     let mut parts = Vec::new();
     if let Some(method) = &config.method {
         let prefix = if vis.is_empty() {
