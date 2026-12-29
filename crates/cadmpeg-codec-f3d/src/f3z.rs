@@ -1167,6 +1167,13 @@ fn finalize_result(
             true,
             &mut body.losses,
         );
+        crate::design_v11::lost_references::charge(
+            ctx,
+            &records.lost_references,
+            &projected.bound_move_faces,
+            &ir.design.features,
+            &mut body.losses,
+        )?;
     }
     projected.stated_outputs.note(&mut body.losses);
     if projected.modeling_history_omitted {

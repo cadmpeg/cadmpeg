@@ -13,6 +13,8 @@ const WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
 const EDGE_ROLE: u32 = 0x08;
 const AGGREGATE_ROLE: u32 = 0x43;
 const EDGE_GROUP: u32 = 1520;
+/// The member of the edge group.
+pub(crate) const EDGE_MEMBER: u32 = EDGE_GROUP + 3;
 const AGGREGATE_GROUP: u32 = 1530;
 const WRAPPER: u32 = 1540;
 const FIRST_OWNER: u32 = 1600;
@@ -58,11 +60,19 @@ impl Hem {
 }
 
 pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
+    f3d_with_hem_and_records(smbh, hem, |_| {})
+}
+
+pub(crate) fn f3d_with_hem_and_records(
+    smbh: &[u8],
+    hem: Hem,
+    append: impl FnOnce(&mut RecordArchive),
+) -> Vec<u8> {
     let rule = Rule::new(1);
     let mut references = vec![
         SETTINGS,
         EDGE_GROUP,
-        EDGE_GROUP + 3,
+        EDGE_MEMBER,
         AGGREGATE_GROUP,
         AGGREGATE_GROUP + 3,
         WRAPPER,
@@ -119,6 +129,7 @@ pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
         records.append((EDGE_GUID, 3), group + 3, &[0; 10], &[]);
     }
     records.append((WRAPPER_GUID, 1), WRAPPER, &[0; 10], &[]);
+    append(&mut records);
     let present = owners.filter_map(|(owner, parameter)| Some((owner, parameter?)));
     for ((owner, parameter), ordinal) in present.zip(0..) {
         append_parameter(&mut records, SCOPE, owner, ordinal, parameter);

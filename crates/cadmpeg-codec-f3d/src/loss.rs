@@ -422,6 +422,9 @@ pub(crate) enum F3dLossCode {
     FeatureDesignOperandOmitted,
     FeatureParameterValueUnbound,
     FeatureDesignOperandNative,
+    /// The status record of a selection names a lost reference, and its pick
+    /// stays native.
+    FeatureSelectionReferenceLost,
     FeatureDeriveSourceVersionAssumed,
     FeatureBodyTailUnbound,
     FeaturePickStateUnstored,
@@ -1518,6 +1521,7 @@ impl F3dLossCode {
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureParameterValueUnbound => "feature.parameter-value-unbound",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
+            Self::FeatureSelectionReferenceLost => "feature.selection-reference-lost",
             Self::FeatureDeriveSourceVersionAssumed => "feature.derive-source-version-assumed",
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
             Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
@@ -2731,6 +2735,7 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureParameterValueUnbound
             | Self::FeatureDesignOperandNative
+            | Self::FeatureSelectionReferenceLost
             | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
@@ -3542,6 +3547,7 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureParameterValueUnbound
             | Self::FeatureDesignOperandNative
+            | Self::FeatureSelectionReferenceLost
             | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
@@ -4599,6 +4605,7 @@ mod tests {
                 "feature.design-operand-omitted",
                 "feature.parameter-value-unbound",
                 "feature.design-operand-native",
+                "feature.selection-reference-lost",
                 "feature.derive-source-version-assumed",
                 "feature.body-tail-unbound",
                 "feature.pick-state-unstored",

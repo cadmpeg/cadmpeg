@@ -120,23 +120,30 @@ pub(super) fn is_following_tail_marker(
     let &[target] = records.offsets(record_index) else {
         return false;
     };
-    target >= after && is_status_record(bytes, records, target).unwrap_or(false)
+    target >= after && status_references(bytes, records, target).is_some()
 }
 
-fn is_status_record(bytes: &[u8], records: &IndexedRecordOffsets, start: usize) -> Option<bool> {
+/// The targets and the inline type GUIDs of the references of the complete
+/// status record at `start`.
+pub(super) fn status_references<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    start: usize,
+) -> Option<Vec<(u64, Option<&'a str>)>> {
     let body = start.checked_add(indexed_header::LEN)?;
     let frame = bytes.get(start..records.next_offset(body)?)?;
     if frame.get(status_record::ZERO_RUN_9..status_record::PROPERTY_BLOCK)? != [0; 9] {
         return None;
     }
     let mut at = PropertyBlock::read(frame, status_record::PROPERTY_BLOCK)?.end();
-    let references = View::u32_le_at(frame, at)?;
+    let count = View::u32_le_at(frame, at)?;
     at += size_of::<u32>();
-    for _ in 0..references {
-        take_reference(frame, &mut at)?.into_local()?;
+    let mut references = Vec::new();
+    for _ in 0..count {
+        references.push(take_reference(frame, &mut at)?.into_local()?);
     }
     View::u32_le_at(frame, at)?;
-    Some(at + size_of::<u32>() == frame.len())
+    (at + size_of::<u32>() == frame.len()).then_some(references)
 }
 
 /// Distance from the operand record at `start` to its nested record.
@@ -256,25 +263,36 @@ fn names_separate_marker(
     start: usize,
     record_index: u32,
 ) -> Option<bool> {
+    let ordinary = record_index.checked_add(2)?;
+    let close = tail_close(bytes, records, start, record_index)?;
+    let after = close.paired_at.checked_add(indexed_header::LEN)?;
+    Some(close.status > ordinary && is_following_tail_marker(bytes, records, close.status, after))
+}
+
+/// The status record that the tail of the operand record at `start` names.
+pub(super) fn tail_status(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    start: usize,
+    record_index: u32,
+) -> Option<u32> {
+    tail_close(bytes, records, start, record_index).map(|close| close.status)
+}
+
+fn tail_close<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    start: usize,
+    record_index: u32,
+) -> Option<SelectionClose<'a>> {
     let body = start.checked_add(indexed_header::LEN)?;
     let paired_at = records.first_at_or_after(body, record_index)?;
-    let ordinary = record_index.checked_add(2)?;
-    let after = paired_at.checked_add(indexed_header::LEN)?;
-    for flag_bytes in [2usize, 3] {
-        let Some(status_at) = paired_at
+    [2usize, 3].into_iter().find_map(|flag_bytes| {
+        let status_at = paired_at
             .checked_sub(3 * REFERENCE_LEN + 1 + flag_bytes)
-            .filter(|&at| at >= body)
-        else {
-            continue;
-        };
-        if let Some(close) = selection_close(bytes, status_at, record_index, Some(paired_at)) {
-            return Some(
-                close.status > ordinary
-                    && is_following_tail_marker(bytes, records, close.status, after),
-            );
-        }
-    }
-    None
+            .filter(|&at| at >= body)?;
+        selection_close(bytes, status_at, record_index, Some(paired_at))
+    })
 }
 
 pub(super) fn sketch_profile_selection_delta(
