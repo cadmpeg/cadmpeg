@@ -1273,6 +1273,7 @@ mod tests {
                 "sketch.spatial-constraint-curve-unevaluated",
                 "feature.profile-body-undecoded",
                 "feature.profile-split-loop-limit-reached",
+                "feature.profile-split-refused",
                 "feature.label-name-replaced",
                 "feature.operation-graph-open",
                 "feature.edge-selection-empty-items-native",

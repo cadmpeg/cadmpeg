@@ -72,7 +72,7 @@ fn contour_plate_records_name_the_first_refused_check() {
                 &[1, 2, 3, 50, 5, 0, 0, 6, 7, 8, 9, 10, 51, 12, 0, 13, 14],
             );
         }),
-        PlateRefusal::ReservedSlot
+        PlateRefusal::AttachmentEdgesUnread
     );
     assert_eq!(
         refusal(|f| f.edit(14, |kind| {
@@ -199,22 +199,6 @@ fn the_travel_parameter_is_a_length_or_internal_centimetres() {
     );
     assert_eq!(lengths(reference(50)).map(Length::get), Some(30.0));
     assert_eq!(lengths(reference(4)), ContourFixture::length(reference(4)));
-}
-
-#[test]
-fn attached_contour_without_decoded_edges_is_not_reserved_slot() {
-    let mut fixture = ContourFixture::new();
-    let mut slots = fixture
-        .plate
-        .properties
-        .references()
-        .iter()
-        .map(|r| r.index())
-        .collect::<Vec<_>>();
-    slots[12] = 51;
-    fixture.plate = feature(100, &slots);
-    let result = operands_with(&fixture, ContourFixture::length, ContourFixture::direction);
-    assert_ne!(result.unwrap_err(), PlateRefusal::ReservedSlot);
 }
 
 mod attachments;

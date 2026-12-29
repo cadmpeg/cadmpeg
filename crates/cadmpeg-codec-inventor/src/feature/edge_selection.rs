@@ -1053,10 +1053,8 @@ fn empty_item_losses(
                     ..
                 }
             ) {
-                return super::fillet::edge_set_summary(source, property)
-                    .1
-                    .into_iter()
-                    .any(|partial| partial);
+                let (empty, listed) = super::fillet::edge_set_summary(source, property);
+                return empty > 0 || listed.into_iter().any(|partial| partial);
             }
             collection_has_empty_item(kind, &|reference| property(reference).map(|p| &p.kind))
         })
