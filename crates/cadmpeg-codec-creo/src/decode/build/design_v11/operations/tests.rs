@@ -189,11 +189,11 @@ fn a_travel_off_the_section_normal_is_along_its_vector() {
 }
 
 #[test]
-fn a_round_with_edges_the_geometry_lacks_picks_each_edge_it_can() {
+fn stored_round_input_edges_keep_names_and_native_identifiers() {
     let projected = project(Operation::Round(Round {
         edges: Operand::Partial {
             ids: vec![9, 12],
-            native: NonBlankString::new("creo:allfeatur:edgs_affected#50:9,12".to_owned())
+            native: NonBlankString::new("creo:allfeatur:edge_refs#50:9,12".to_owned())
                 .expect("record"),
         },
         radius: Some(positive(2.0)),
@@ -318,7 +318,6 @@ fn round_and_chamfer_with_unread_or_native_edges_are_partial() {
     let chamfer = project(Operation::Chamfer(Chamfer {
         edges: Operand::Native("creo:allfeatur:edgs#1".to_owned()),
         distance: Some(positive(2.0)),
-        distance_from_dimension: false,
     }));
     assert!(chamfer.partial);
 }

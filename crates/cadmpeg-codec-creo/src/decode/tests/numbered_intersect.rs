@@ -158,7 +158,7 @@ fn normalization_rejects_overflowed_finite_vectors() {
 #[test]
 fn conflicting_named_edge_rows_refuse_the_edges_of_a_legacy_round() {
     let edges = |scan: &_| {
-        feature_edge_selection(scan, &CadIr::empty(), 10).expect("compute the edge selection")
+        feature_edge_selection(scan, &CadIr::empty(), 10, None).expect("compute the edge selection")
     };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features

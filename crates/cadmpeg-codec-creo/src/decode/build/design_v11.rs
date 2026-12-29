@@ -33,6 +33,7 @@ use crate::decode::operation::Operation;
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::legacy::PrincipalUnitSystem;
 
+mod blends;
 pub(in crate::decode) mod names;
 mod operations;
 mod options;
@@ -88,6 +89,7 @@ pub(super) fn project(
     )?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names, occurrences)?;
+    blends::project(scan, ir, &names, losses);
     ir.separate_unproduced_bodies();
     let unread_directions = ir
         .design
@@ -163,11 +165,6 @@ pub(super) fn project(
         crate::loss::CreoLossCode::FeatureWallOperandsUnresolved,
         "The material side, and each unresolved profile and thickness operand, of flat walls is unread",
         |operation| matches!(operation, Operation::Wall { .. }),
-    );
-    name_records(
-        crate::loss::CreoLossCode::FeatureChamferDistanceAssumed,
-        "The only dimension row of each chamfer is read as its setback on both faces; an offset (O x O) scheme is not distinguished",
-        |operation| matches!(operation, Operation::Chamfer(chamfer) if chamfer.distance_from_dimension),
     );
     name_records(
         crate::loss::CreoLossCode::FeatureHoleDirectionAssumed,

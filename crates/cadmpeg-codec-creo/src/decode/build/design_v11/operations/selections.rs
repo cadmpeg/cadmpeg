@@ -20,7 +20,7 @@ pub(in super::super) fn named<O: MemberOrder>(picks: Vec<Picked>) -> Option<Sele
     Selection::named(Anchor::Input, picks).ok()
 }
 
-pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
+pub(in super::super) fn unread<O: MemberOrder>() -> Selection<O> {
     Selection::new(Anchor::Input, Picks::Unread)
 }
 

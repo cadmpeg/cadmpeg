@@ -39,7 +39,7 @@ pub(crate) struct CurvePrototype {
     /// determines the interpretation.
     pub(crate) type_byte: u8,
     pub(crate) feature_id: Option<u32>,
-    directions: Option<[u8; 2]>,
+    pub(crate) directions: Option<[u8; 2]>,
     pub(crate) offset: usize,
 }
 

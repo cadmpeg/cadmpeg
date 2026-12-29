@@ -197,7 +197,6 @@ pub(super) struct Round {
 pub(super) struct Chamfer {
     pub(super) edges: Edges,
     pub(super) distance: Option<PositiveLength>,
-    pub(super) distance_from_dimension: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

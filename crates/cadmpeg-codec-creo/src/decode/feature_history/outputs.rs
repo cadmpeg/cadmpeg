@@ -142,7 +142,12 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
         }
         let (scan, ir) = (self.scan, self.ir);
         let mut bodies = evaluated_sweep_output_bodies(ir, feature_id)?;
-        let edges = match feature_edge_selection(scan, ir, feature_id)? {
+        let edges = match feature_edge_selection(
+            scan,
+            ir,
+            feature_id,
+            crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan).get(feature_id),
+        )? {
             Some(Edges::Current { entities, .. }) => {
                 EdgeOutputs::Current(bodies_containing_edges(&self.owners, &entities)?)
             }
