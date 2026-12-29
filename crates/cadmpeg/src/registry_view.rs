@@ -17,12 +17,12 @@ use cadmpeg_registry::{
 };
 use serde::Serialize;
 
-use crate::reporting::{command_report_json, ReportBody};
+use crate::reporting::{command_report_json, ReportBody, ReportCommand};
 
 pub(crate) fn print_formats(inputs: &InputCatalog, json: bool) -> anyhow::Result<()> {
     let report = formats_report(inputs)?;
     if json {
-        println!("{}", command_report_json("formats", &report)?);
+        println!("{}", command_report_json(ReportCommand::Formats, &report)?);
         return Ok(());
     }
     println!("FORMAT     READ   WRITE  EDIT                EXTENSIONS");
@@ -48,7 +48,7 @@ pub(crate) fn print_dialects(
 ) -> anyhow::Result<()> {
     let report = dialects_report(inputs, format)?;
     if json {
-        println!("{}", command_report_json("dialects", &report)?);
+        println!("{}", command_report_json(ReportCommand::Dialects, &report)?);
         return Ok(());
     }
     for (index, section) in report.formats.iter().enumerate() {

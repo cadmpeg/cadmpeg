@@ -6,8 +6,7 @@
 //! scope, and binds the `SolidWorks` attribute families and node sequences
 //! the rest of the codec reads.
 
-use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
-use cadmpeg_ir::ids::{BodyId, ProceduralSurfaceId};
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, CarrierArena};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -413,31 +412,23 @@ fn decode_site_suffix(
         &decode.unknowns,
         &mut decode.annotations,
     );
-    let cleared =
-        cadmpeg_parasolid::xt::emitted::project::site::clear_off_contract_support_pcurves_with_solves(
-            ctx,
-            &mut decode.ir,
-            solves,
-        )?;
-    if cleared > 0 {
-        extras.losses.push(crate::loss::SldprtLossCode::GeometryPcurveNotTransferred.note(format!(
-            "{cleared} intersection support pcurve(s) whose ends miss the solved curve are not transferred."
-        )));
-    }
-    decode.state_rail_orders(ctx, solves)?;
-    state_spindle_sheets(
+    extras.losses.extend(decode.finish_carriers(
         ctx,
-        &mut decode.ir,
-        &mut extras.losses,
-        |_, ordinal| {
-            ProceduralSurfaceId::compose(
-                &cadmpeg_ir::identity_namespace!("sldprt", "brep", "torus-sheet"),
-                ordinal,
-            )
+        solves,
+        true,
+        &cadmpeg_ir::identity_namespace!("sldprt", "brep", "torus-sheet"),
+        |loss| match loss {
+            cadmpeg_parasolid::xt::driver::CarrierLoss::SupportPcurvesCleared(msg) => {
+                crate::loss::SldprtLossCode::GeometryPcurveNotTransferred.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetUnresolved(msg) => {
+                crate::loss::SldprtLossCode::SurfaceTorusSheetUnresolved.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetAssumed(msg) => {
+                crate::loss::SldprtLossCode::SurfaceTorusSheetAssumed.note(msg)
+            }
         },
-        |message| crate::loss::SldprtLossCode::SurfaceTorusSheetUnresolved.note(message),
-        |message| crate::loss::SldprtLossCode::SurfaceTorusSheetAssumed.note(message),
-    )?;
+    )?);
     let primary_facts = &decode.losses;
     extras
         .losses
@@ -946,14 +937,6 @@ fn bind_entity_facts(
     super::site::bind_body_facts(&model.bodies, extras, &mut facts);
 }
 
-struct Admission<'a, 'ctx>(&'a DecodeContext<'ctx>);
-
-impl cadmpeg_parasolid::xt::emitted::project::EdgeAdmission for Admission<'_, '_> {
-    fn admit_entity(&mut self) -> Result<(), CodecError> {
-        super::site::admit_brep_entity(self.0)
-    }
-}
-
 fn derive_boundaries(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -967,7 +950,10 @@ fn derive_boundaries(
         decode,
         &super::identity::SldprtProjectionPolicy,
         stream,
-        &mut Admission(ctx),
+        &mut cadmpeg_parasolid::xt::emitted::project::ContextEdgeAdmission(
+            ctx,
+            "admit SLDPRT B-rep entity",
+        ),
     )?;
     let cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion {
         blends,

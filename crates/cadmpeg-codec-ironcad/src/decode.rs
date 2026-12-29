@@ -452,6 +452,8 @@ fn transfer(
     if let Some(largest) = stated.reduce(Tolerances::larger) {
         ir.tolerances = largest;
     }
+    let had_kernel_body =
+        brep.is_some() || parasolid.iter().any(|decoded| decoded.framed_with_nodes);
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
     let mut retained_kinds = std::collections::BTreeMap::new();
@@ -479,33 +481,18 @@ fn transfer(
         retained_kinds = remainder.retained_kinds;
     }
     for decoded in parasolid {
-        let geometry = decoded.geometry;
-        ir.geometry.bodies.extend(geometry.bodies);
-        ir.geometry.regions.extend(geometry.regions);
-        ir.geometry.shells.extend(geometry.shells);
-        ir.geometry.faces.extend(geometry.faces);
-        ir.geometry.loops.extend(geometry.loops);
-        ir.geometry.coedges.extend(geometry.coedges);
-        ir.geometry.edges.extend(geometry.edges);
-        ir.geometry.vertices.extend(geometry.vertices);
-        ir.geometry.points.extend(geometry.points);
-        ir.geometry.surfaces.extend(geometry.surfaces);
-        ir.geometry
-            .procedural_surfaces
-            .extend(geometry.procedural_surfaces);
-        ir.geometry.curves.extend(geometry.curves);
-        ir.geometry
-            .procedural_curves
-            .extend(geometry.procedural_curves);
-        ir.geometry.pcurves.extend(geometry.pcurves);
-        ir.geometry.subds.extend(geometry.subds);
+        ir.geometry.append(decoded.geometry);
         ir.model.attributes.extend(decoded.attributes);
         unknowns.extend(decoded.unknowns);
     }
     unknowns.extend(retained);
-    let geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let geometry_transferred = ir.has_transferred_geometry();
+    if !geometry_transferred && had_kernel_body {
+        losses.push(
+            IronCadLossCode::GeometryFramedWithoutCarriers
+                .note("the kernel body framed but its records decoded no geometry carriers"),
+        );
+    }
     let mut source_fidelity = SourceFidelity::with_annotations(annotations.build(), digest);
     GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let spans: Option<Vec<ResultSpan>> = results
