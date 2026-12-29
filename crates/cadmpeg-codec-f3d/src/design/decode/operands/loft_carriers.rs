@@ -2,7 +2,7 @@
 //! Legacy loft body carriers.
 
 use super::construction_groups::take_record_reference;
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::OperandHeaderIndex;
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
 use crate::layout::{
@@ -25,9 +25,8 @@ use cadmpeg_f3d_native::records::topology::entity_selection::DesignLoftLegacyBod
 pub(crate) fn decode_loft_legacy_body_carriers(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignLoftLegacyBodyCarrier>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     for scope in scopes.iter().filter(|scope| {
         matches!(

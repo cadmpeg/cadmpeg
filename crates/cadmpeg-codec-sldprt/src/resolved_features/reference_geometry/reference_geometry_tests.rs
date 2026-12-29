@@ -116,6 +116,16 @@ fn a_frame_is_orthonormal_where_the_second_axis_almost_repeats_the_first() {
 }
 
 #[test]
+fn an_orthonormal_frame_is_perpendicular_for_the_near_parallel_pair() {
+    let s = 1.0 / 3.0_f64.sqrt();
+    let x = Vector3::new(s, s, s);
+    let y = Vector3::new(s + 1.0e-12, s, s);
+    let (_, x, y, _) = orthonormal_frame(Point3::new(0.0, 0.0, 0.0), x, y).expect("frame");
+    let dot = x.dot(y).abs();
+    assert!(dot <= 1.0e-15, "|dot| = {dot}");
+}
+
+#[test]
 fn a_reference_point_that_two_layouts_place_apart_has_no_position() {
     let mut lane = reference_point_lane(247, 4, [0.0, -0.25, 0.5]);
     let end = REFERENCE_POINT_NAME_END + 293;

@@ -252,49 +252,38 @@ pub struct DesignCopiedBody {
     pub copied: Located<u32>,
 }
 
-/// Source and copied Design body identities carried by `CopyPasteBodies`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignCopyPasteBodiesOperationWire {
-    /// Counted body-selection group named by the scope prefix and reference table.
-    body_group_record_index: u32,
-    /// Dynamic class tag of the body group's primary header.
-    body_group_class_tag: String,
-    /// Byte offset of the body group's primary header.
-    body_group_byte_offset: u64,
-    /// Ordered body-operand records carried by the counted group.
-    body_operand_record_indices: Vec<u32>,
-    /// Byte offsets parallel to `body_operand_record_indices`.
-    body_operand_record_offsets: Vec<u64>,
-    /// Indexed source-to-copy relation record named by the scope prefix.
-    relation_record_index: u32,
-    /// Dynamic class tag of the relation record's primary header.
-    relation_class_tag: String,
-    /// Byte offset of the relation record's primary header.
-    relation_byte_offset: u64,
-    /// Source Design body entity suffixes in copy order.
-    source_body_entity_suffixes: Vec<u32>,
-    /// Byte offsets parallel to `source_body_entity_suffixes`.
-    source_body_entity_suffix_offsets: Vec<u64>,
-    /// Newly copied Design body entity suffixes parallel to the sources.
-    copied_body_entity_suffixes: Vec<u32>,
-    /// Byte offsets parallel to `copied_body_entity_suffixes`.
-    copied_body_entity_suffix_offsets: Vec<u64>,
-}
-
-#[derive(Serialize)]
-struct DesignCopyPasteBodiesOperationWireRef<'a> {
-    body_group_record_index: u32,
-    body_group_class_tag: &'a str,
-    body_group_byte_offset: u64,
-    body_operand_record_indices: SliceColumn<'a, DesignCopiedBody, u32>,
-    body_operand_record_offsets: SliceColumn<'a, DesignCopiedBody, u64>,
-    relation_record_index: u32,
-    relation_class_tag: &'a str,
-    relation_byte_offset: u64,
-    source_body_entity_suffixes: SliceColumn<'a, DesignCopiedBody, u32>,
-    source_body_entity_suffix_offsets: SliceColumn<'a, DesignCopiedBody, u64>,
-    copied_body_entity_suffixes: SliceColumn<'a, DesignCopiedBody, u32>,
-    copied_body_entity_suffix_offsets: SliceColumn<'a, DesignCopiedBody, u64>,
+crate::wire_forms::wire_forms! {
+    /// Source and copied Design body identities carried by `CopyPasteBodies`.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignCopyPasteBodiesOperationWire;
+    #[derive(Serialize)]
+    struct DesignCopyPasteBodiesOperationWireRef<'a>;
+    {
+        /// Counted body-selection group named by the scope prefix and reference table.
+        body_group_record_index: u32,
+        /// Dynamic class tag of the body group's primary header.
+        body_group_class_tag: String => &'a str,
+        /// Byte offset of the body group's primary header.
+        body_group_byte_offset: u64,
+        /// Ordered body-operand records carried by the counted group.
+        body_operand_record_indices: Vec<u32> => SliceColumn<'a, DesignCopiedBody, u32>,
+        /// Byte offsets parallel to `body_operand_record_indices`.
+        body_operand_record_offsets: Vec<u64> => SliceColumn<'a, DesignCopiedBody, u64>,
+        /// Indexed source-to-copy relation record named by the scope prefix.
+        relation_record_index: u32,
+        /// Dynamic class tag of the relation record's primary header.
+        relation_class_tag: String => &'a str,
+        /// Byte offset of the relation record's primary header.
+        relation_byte_offset: u64,
+        /// Source Design body entity suffixes in copy order.
+        source_body_entity_suffixes: Vec<u32> => SliceColumn<'a, DesignCopiedBody, u32>,
+        /// Byte offsets parallel to `source_body_entity_suffixes`.
+        source_body_entity_suffix_offsets: Vec<u64> => SliceColumn<'a, DesignCopiedBody, u64>,
+        /// Newly copied Design body entity suffixes parallel to the sources.
+        copied_body_entity_suffixes: Vec<u32> => SliceColumn<'a, DesignCopiedBody, u32>,
+        /// Byte offsets parallel to `copied_body_entity_suffixes`.
+        copied_body_entity_suffix_offsets: Vec<u64> => SliceColumn<'a, DesignCopiedBody, u64>,
+    }
 }
 
 impl Serialize for DesignCopyPasteBodiesOperation {
@@ -480,49 +469,5 @@ impl TryFrom<DesignCopyPasteBodiesOperationWire> for DesignCopyPasteBodiesOperat
                 byte_offset: wire.relation_byte_offset,
             },
         )
-    }
-}
-
-#[cfg(test)]
-impl From<DesignCopyPasteBodiesOperation> for DesignCopyPasteBodiesOperationWire {
-    fn from(value: DesignCopyPasteBodiesOperation) -> Self {
-        Self {
-            body_group_record_index: value.body_group_record_index,
-            body_group_class_tag: value.body_group_class_tag.into(),
-            body_group_byte_offset: value.body_group_byte_offset,
-            relation_record_index: value.relation_record_index,
-            relation_class_tag: value.relation_class_tag.into(),
-            relation_byte_offset: value.relation_byte_offset,
-            body_operand_record_indices: value
-                .bodies
-                .iter()
-                .map(|body| body.operand.value)
-                .collect(),
-            body_operand_record_offsets: value
-                .bodies
-                .iter()
-                .map(|body| body.operand.offset)
-                .collect(),
-            source_body_entity_suffixes: value
-                .bodies
-                .iter()
-                .map(|body| body.source.value)
-                .collect(),
-            source_body_entity_suffix_offsets: value
-                .bodies
-                .iter()
-                .map(|body| body.source.offset)
-                .collect(),
-            copied_body_entity_suffixes: value
-                .bodies
-                .iter()
-                .map(|body| body.copied.value)
-                .collect(),
-            copied_body_entity_suffix_offsets: value
-                .bodies
-                .iter()
-                .map(|body| body.copied.offset)
-                .collect(),
-        }
     }
 }

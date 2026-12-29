@@ -1,0 +1,233 @@
+#usda 1.0
+(
+    """
+    Semantic product and manufacturing information: dimensions, datums,
+    tolerances, and notes. Each schema is an applied API. It applies to
+    the annotated prim, or to a child prim when one part has several
+    annotations.
+
+    SPDX-License-Identifier: Apache-2.0
+    """
+    subLayers = [
+        @usd/schema.usda@
+    ]
+)
+
+over "GLOBAL" (
+    customData = {
+        string libraryName = "cadmpegPmi"
+        string libraryPath = "."
+        bool skipCodeGeneration = true
+    }
+)
+{
+}
+
+class "CadmpegPmiAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "PmiAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    One annotation. The annotated elements are in
+    CadmpegSelectionAPI:annotated. With no such selection, the annotation
+    applies to the prim itself.
+    """
+)
+{
+    uniform token cadmpeg:pmi:type (
+        allowedTokens = [
+            "datum", "datumSystem", "datumTarget",
+            "geometricTolerance", "dimension", "note",
+            "presentation"
+        ]
+        doc = """
+        Type of the annotation.
+        """
+    )
+
+    uniform string cadmpeg:pmi:standard (
+        doc = """
+        Standard that gives the meaning, for example ISO 1101:2017 or
+        ASME Y14.5-2018.
+        """
+    )
+
+    uniform string cadmpeg:pmi:text (
+        doc = """
+        Text of a note, or text that the source displays.
+        """
+    )
+
+    uniform string cadmpeg:pmi:datumLabel (
+        doc = """
+        Label of a datum or datum target.
+        """
+    )
+
+    uniform matrix4d cadmpeg:pmi:plane (
+        doc = """
+        Annotation plane, in the space of the parent.
+        """
+    )
+
+    rel cadmpeg:pmi:graphics (
+        doc = """
+        Prims that show the annotation.
+        """
+    )
+}
+
+class "CadmpegDimensionAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "DimensionAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    The value and tolerance of a dimension annotation.
+    """
+)
+{
+    uniform token cadmpeg:dimension:type (
+        allowedTokens = [
+            "size", "location", "directedLocation", "linear",
+            "ordinate", "extent", "angularSize",
+            "angularLocation", "angular", "diameter", "radius",
+            "sphericalDiameter", "sphericalRadius", "curveLength",
+            "area", "native"
+        ]
+        doc = """
+        Type of the dimension.
+        """
+    )
+
+    double cadmpeg:dimension:value (
+        doc = """
+        Nominal value. An angle is in degrees.
+        """
+    )
+
+    uniform double cadmpeg:dimension:upperDeviation (
+        doc = """
+        Upper deviation.
+        """
+    )
+
+    uniform double cadmpeg:dimension:lowerDeviation (
+        doc = """
+        Lower deviation.
+        """
+    )
+
+    uniform string cadmpeg:dimension:holeFit (
+        doc = """
+        Tolerance class of the hole.
+        """
+    )
+
+    uniform string cadmpeg:dimension:shaftFit (
+        doc = """
+        Tolerance class of the shaft.
+        """
+    )
+
+    uniform token[] cadmpeg:dimension:modifiers (
+        doc = """
+        Modifiers, by their CADIR names in camel case.
+        """
+    )
+}
+
+class "CadmpegGeometricToleranceAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "GeometricToleranceAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A geometric tolerance. Its datum references are in
+    CadmpegDatumReferenceAPI instances primary, secondary, and tertiary.
+    """
+)
+{
+    uniform token cadmpeg:geometricTolerance:type (
+        allowedTokens = [
+            "straightness", "flatness", "roundness",
+            "cylindricity", "coaxiality", "lineProfile",
+            "surfaceProfile", "angularity", "perpendicularity",
+            "parallelism", "position", "concentricity",
+            "symmetry", "circularRunout", "totalRunout", "native"
+        ]
+        doc = """
+        Characteristic.
+        """
+    )
+
+    double cadmpeg:geometricTolerance:value (
+        doc = """
+        Size of the tolerance zone.
+        """
+    )
+
+    uniform token cadmpeg:geometricTolerance:zone (
+        allowedTokens = [
+            "width", "cylindricalOrCircular", "spherical",
+            "native"
+        ]
+        doc = """
+        Form of the tolerance zone.
+        """
+    )
+
+    uniform double cadmpeg:geometricTolerance:projectedLength (
+        doc = """
+        Length of a projected tolerance zone.
+        """
+    )
+
+    uniform token[] cadmpeg:geometricTolerance:modifiers (
+        doc = """
+        Modifiers, by their CADIR names in camel case.
+        """
+    )
+
+    rel cadmpeg:geometricTolerance:compositeWith (
+        doc = """
+        Next segment of a composite tolerance.
+        """
+    )
+}
+
+class "CadmpegDatumReferenceAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "DatumReferenceAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:datumReference"
+    }
+    doc = """
+    One compartment of a datum system. More than one datum is a common
+    datum.
+    """
+)
+{
+    rel datums (
+        doc = """
+        Datum annotations, in order.
+        """
+    )
+
+    uniform token[] modifiers (
+        doc = """
+        Modifiers, by their CADIR names in camel case.
+        """
+    )
+
+    uniform double[] modifierValues (
+        doc = """
+        Value of each modifier. NaN is no value.
+        """
+    )
+}

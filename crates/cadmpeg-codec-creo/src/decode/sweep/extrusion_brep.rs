@@ -8,7 +8,7 @@ use super::super::feature_history::link::generated_profile_entry_is_admissible;
 use super::super::holes::placement::ExtrusionSpan;
 use super::super::native::annotate;
 use super::super::sketch::intersect::section_point_in_model;
-use super::super::sketch_ids::model_sketch_id;
+use super::super::sketch_ids::{definition_id_counts, model_sketch_id_with_counts};
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -47,7 +47,7 @@ use cadmpeg_ir::topology::{
     Vertex,
 };
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const GENERATED_EXTRUSION_SIDE_KINDS: &[crate::surface::SurfaceKind] = &[
     crate::surface::SurfaceKind::Plane,
@@ -172,6 +172,7 @@ struct ExtrusionPlan {
 fn extrusion_plan(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
+    counts: &BTreeMap<u32, usize>,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     transform: &crate::placement::FeatureSectionTransform,
@@ -184,7 +185,7 @@ fn extrusion_plan(
             "the placed section has no single feature definition".to_owned()
         ));
     };
-    let Some(sketch_id) = model_sketch_id(scan, definition) else {
+    let Some(sketch_id) = model_sketch_id_with_counts(counts, definition) else {
         return Ok(Err("the section has no sketch".to_owned()));
     };
     let Some(span) =
@@ -299,6 +300,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
+    let counts = definition_id_counts(scan);
     let mut transferred = 0;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
@@ -330,7 +332,15 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
             span,
             profiles,
             cap_pcurves,
-        } = match extrusion_plan(ctx, scan, ir, source_carriers, transform, feature_id)? {
+        } = match extrusion_plan(
+            ctx,
+            scan,
+            &counts,
+            ir,
+            source_carriers,
+            transform,
+            feature_id,
+        )? {
             Ok(plan) => plan,
             Err(reason) => {
                 diagnostics

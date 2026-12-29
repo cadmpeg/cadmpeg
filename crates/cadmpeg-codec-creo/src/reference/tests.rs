@@ -49,7 +49,7 @@ fn decodes_named_conic_fields_without_classifying_the_conic() {
             \xf2\xf7\x0e\xe3";
 
     let decoded = super::named_conics(payload);
-    let [conic] = decoded.as_slice() else {
+    let [Ok(conic)] = decoded.as_slice() else {
         panic!("one conic");
     };
     assert_eq!(conic.entity_id, 42);
@@ -91,7 +91,7 @@ fn named_conic_local_system_ignores_a_terminator_inside_an_ieee_coordinate() {
             \xf2\xf7\x0e\xe3";
 
     let decoded = super::named_conics(payload);
-    let [conic] = decoded.as_slice() else {
+    let [Ok(conic)] = decoded.as_slice() else {
         panic!("one conic")
     };
     assert!(conic.local_system.is_some());
@@ -119,27 +119,31 @@ fn derives_ellipse_from_orthonormal_frame_and_non_antipodal_endpoints() {
     };
 
     assert_eq!(
-        super::ellipse_carriers(std::slice::from_ref(&conic)),
-        [ReferenceEllipse::try_new(
-            7,
-            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 2.0, 4.0,))
+        super::ellipse_carrier(&conic),
+        Some(
+            ReferenceEllipse::try_new(
+                7,
+                cadmpeg_ir::scalar::FinitePoint3::new(
+                    cadmpeg_ir::math::Point3::new(2.0, 2.0, 4.0,)
+                )
                 .expect("finite center"),
-            cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
-            cadmpeg_ir::scalar::UnitVector3::X_AXIS.reversed(),
-            [
-                PositiveLength::new(5.0).expect("positive radius"),
-                PositiveLength::new(2.0).expect("positive radius")
-            ],
-            10
+                cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+                cadmpeg_ir::scalar::UnitVector3::X_AXIS.reversed(),
+                [
+                    PositiveLength::new(5.0).expect("positive radius"),
+                    PositiveLength::new(2.0).expect("positive radius")
+                ],
+                10
+            )
+            .expect("checked reference geometry")
         )
-        .expect("checked reference geometry")]
     );
 
     let mut invalid = conic.clone();
     let mut invalid_frame = invalid.local_system.expect("complete local system").get();
     invalid_frame[3] = 1.0;
     invalid.local_system = cadmpeg_ir::scalar::FiniteVector::new(invalid_frame);
-    assert!(super::ellipse_carriers(&[invalid]).is_empty());
+    assert!(super::ellipse_carrier(&invalid).is_none());
 
     let diagonal = (100.0_f64 / 29.0).sqrt();
     let ambiguous = ReferenceConic {
@@ -152,7 +156,7 @@ fn derives_ellipse_from_orthonormal_frame_and_non_antipodal_endpoints() {
             .expect("finite end"),
         ..conic
     };
-    assert!(super::ellipse_carriers(&[ambiguous]).is_empty());
+    assert!(super::ellipse_carrier(&ambiguous).is_none());
 }
 
 #[test]

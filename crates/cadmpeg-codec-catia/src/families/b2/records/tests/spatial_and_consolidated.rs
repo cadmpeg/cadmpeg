@@ -31,11 +31,15 @@ fn b2_spatial_circle_parser_rejects_nonorthonormal_invalid_charts_and_nonfinite_
 
 #[test]
 fn offset_support_binding_scales_each_nurbs_parameter_domain() {
+    use crate::families::b2::records::OffsetSupportBinding;
     let tiny = 1e-200_f64;
-    let mut carriers = crate::families::a5a8::records::a5_surfaces(
-        &a5_surface_stream(),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
+    let mut carriers = crate::test_support::with_service_context(|ctx| {
+        crate::families::a5a8::records::a5_surfaces(
+            ctx,
+            &a5_surface_stream(),
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
     .expect("decode the A5 surfaces");
     let surface = &mut carriers[0].geometry;
     edit::replace(surface, |previous| {
@@ -108,20 +112,28 @@ fn offset_support_binding_scales_each_nurbs_parameter_domain() {
             std::slice::from_ref(&exact),
             &carriers,
         ),
-        [Some(0)]
+        [OffsetSupportBinding::Bound(0)]
+    );
+    let duplicate = vec![carriers[0].clone(), carriers[0].clone()];
+    assert_eq!(
+        crate::families::b2::records::offset_support_carriers(
+            std::slice::from_ref(&exact),
+            &duplicate,
+        ),
+        [OffsetSupportBinding::Ambiguous]
     );
 
     let mut outside_u = exact.clone();
     outside_u.u_range = interval([0.0, 2.0 * tiny]);
     assert_eq!(
         crate::families::b2::records::offset_support_carriers(&[outside_u], &carriers),
-        [None]
+        [OffsetSupportBinding::Missing]
     );
     let mut outside_v = exact;
     outside_v.v_range = interval([0.0, 2.0 * tiny]);
     assert_eq!(
         crate::families::b2::records::offset_support_carriers(&[outside_v], &carriers),
-        [None]
+        [OffsetSupportBinding::Missing]
     );
 }
 

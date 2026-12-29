@@ -149,6 +149,31 @@ fn a_nearly_full_turn_reads_as_a_full_turn() {
 }
 
 #[test]
+fn a_partial_revolve_spanning_the_axis_reports_the_side_assumption() {
+    let expected = SolidcraftLossCode::HistoryRevolveSideAssumed
+        .kind()
+        .to_string();
+    let run = |y_min: f64, angle: &str| {
+        let mut doc = design(&[json!({"id": 3, "name": "Revolve", "suppressed": false,
+            "type": "revolve", "sketch": 1, "profiles": {"type": "all"},
+            "axis": {"type": "sketch_axis", "axis": "x"}, "angle": angle,
+            "operation": "new_body"})]);
+        doc["features"][0]["sketch"]["points"][0]["pos"] = json!([0.0, y_min]);
+        doc["features"][0]["sketch"]["points"][1]["pos"] = json!([20.0, y_min]);
+        loss_codes(&serde_json::to_vec(&doc).unwrap())
+    };
+    let partial_spanning = run(-2.0, "90 deg");
+    assert!(partial_spanning.contains(&expected), "{partial_spanning:?}");
+    let full_spanning = run(-2.0, "360 deg");
+    assert!(!full_spanning.contains(&expected), "{full_spanning:?}");
+    let partial_one_side = run(0.0, "90 deg");
+    assert!(
+        !partial_one_side.contains(&expected),
+        "{partial_one_side:?}"
+    );
+}
+
+#[test]
 fn an_extrude_reads_each_field_of_its_extent_or_stays_native() {
     let extent = |field: &str, value: Value| {
         let mut extent = json!({"type": "distance", "distance": "5 mm", "direction": "positive"});

@@ -852,6 +852,47 @@ fn linear_merges_reconstruct_all_small_membership_and_row_changes() {
     }
 }
 
+type AxisPages = Vec<Arc<Vec<AsmHistoricalCurveAxis>>>;
+
+#[test]
+fn shared_pages_change_nothing_in_a_row_delta() {
+    let axis = |curve, height| AsmHistoricalCurveAxis {
+        curve,
+        origin: Point3::new(0.0, 0.0, height),
+        direction: Vector3::new(0.0, 0.0, 1.0),
+    };
+    let rows = (0..2000).map(|row| axis(row / 3, 0.0)).collect::<Vec<_>>();
+    let older = SharedVec::from(rows);
+    let edited = |edit: &dyn Fn(&mut AxisPages)| {
+        let mut newer = older.clone();
+        let mut pages = newer.take_pages_for_edit();
+        edit(&mut pages);
+        newer.commit_pages(pages);
+        newer
+    };
+    let unshared = |table: &SharedVec<AsmHistoricalCurveAxis>| {
+        SharedVec::from(table.iter().cloned().collect::<Vec<_>>())
+    };
+    let pages = older.pages().len();
+    assert!(pages > 3);
+    for page in 0..pages {
+        let newer = edited(&|pages| {
+            let rows = Arc::make_mut(&mut pages[page]);
+            rows.last_mut().unwrap().origin.z = 1.0;
+            rows.remove(rows.len() / 2);
+        });
+        let delta = AsmHistoricalRowDelta::between(&older, &newer);
+        assert!(delta.as_ref().is_some_and(|delta| !delta.set.is_empty()));
+        assert_eq!(
+            delta,
+            AsmHistoricalRowDelta::between(&unshared(&older), &unshared(&newer)),
+            "page {page}"
+        );
+    }
+    let backwards = edited(&|pages| pages[1] = Arc::new(vec![axis(0, 0.0)]));
+    assert_eq!(AsmHistoricalRowDelta::between(&older, &backwards), None);
+}
+
 #[test]
 fn key_run_replacement_matches_a_keyed_model() {
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;

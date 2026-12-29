@@ -80,6 +80,8 @@
           "scope": "edrawings:model:definition#4"
         }
       ],
+      "cable_routes": [],
+      "configuration_rules": [],
       "configurations": [
         {
           "active_arrangements": [
@@ -97,9 +99,12 @@
           "scope": "edrawings:model:definition#4"
         }
       ],
+      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -128,7 +133,8 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": []
+      "spreadsheets": [],
+      "welds": []
     },
     "fragment": false,
     "geometry": {
@@ -5976,6 +5982,7 @@
         }
       ],
       "rigid_bodies": [],
+      "saved_views": [],
       "solver_settings": [],
       "tessellations": [
         {
@@ -8078,7 +8085,7 @@
             "namespace": "edrawings"
           }
         },
-        "message": "1 cameras have no neutral IR type and were not transferred",
+        "message": "1 cameras could not be projected to a neutral view and were not transferred",
         "severity": "warning"
       },
       {

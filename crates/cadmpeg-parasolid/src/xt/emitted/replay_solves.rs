@@ -53,7 +53,7 @@ use crate::xt::emitted::project::nurbs::inverse::{
 };
 use crate::xt::emitted::project::{nurbs_parameter_at_point, InverseResolution};
 use crate::xt::emitted::{fit, support};
-use crate::xt::flight::{lock, Claim, Flights, Landing};
+use crate::xt::flight::{evict_oldest_until, lock, run_recorded_flight, Claim, Flights};
 
 type ChartEdgeRange = ([f64; 2], bool, f64);
 
@@ -542,29 +542,24 @@ impl<K: Eq + std::hash::Hash, V: Copy> CompactMemo<K, V> {
         if self.entries.contains_key(&key) {
             return;
         }
-        while self.entries.len() >= COMPACT_CACHE_ENTRIES {
-            if self.exhausted == Some(state) {
-                return;
-            }
-            let oldest = self
-                .entries
-                .values()
-                .map(|entry| entry.used.load(Ordering::Relaxed))
-                .filter(|&used| used < min_active)
-                .min()
-                .or_else(|| {
-                    self.entries
-                        .values()
-                        .map(|entry| entry.used.load(Ordering::Relaxed))
-                        .filter(|&used| used < state)
-                        .min()
-                });
-            let Some(oldest) = oldest else {
-                self.exhausted = Some(state);
-                return;
-            };
-            self.entries
-                .retain(|_, entry| entry.used.load(Ordering::Relaxed) != oldest);
+        if !evict_oldest_until(
+            &mut self.entries,
+            state,
+            &mut self.exhausted,
+            &[min_active, state],
+            |entries| entries.len() >= COMPACT_CACHE_ENTRIES,
+            |entries, bound| {
+                entries
+                    .values()
+                    .map(|entry| entry.used.load(Ordering::Relaxed))
+                    .filter(|&used| used < bound)
+                    .min()
+            },
+            |entries, oldest| {
+                entries.retain(|_, entry| entry.used.load(Ordering::Relaxed) != oldest);
+            },
+        ) {
+            return;
         }
         if self.entries.try_reserve(1).is_ok() {
             self.entries.insert(
@@ -972,6 +967,7 @@ impl ReplaySolves {
     }
 
     fn advance_state(&self, ordinal: u64, min_active: u64) {
+        self.shared.projections.set_min_active(min_active);
         self.shared
             .compact_state
             .fetch_max(ordinal, Ordering::Relaxed);
@@ -985,6 +981,7 @@ impl ReplaySolves {
     }
 
     fn set_min_active(&self, min_active: u64) {
+        self.shared.projections.set_min_active(min_active);
         self.shared
             .compact_min_active
             .store(min_active, Ordering::Relaxed);
@@ -1009,6 +1006,7 @@ impl ReplaySolves {
             &self.shared.parsed_nurbs_budget,
             &self.shared.intersection_support_uv_budget,
             &self.shared.point_chart_budget,
+            self.shared.spines.budget(),
         ] {
             visit(budget);
         }
@@ -1278,7 +1276,7 @@ impl ReplaySolves {
         key: &CompactInputKey,
         run: impl FnOnce() -> Result<Option<Arc<RefinedChart>>, CodecError>,
     ) -> Result<bool, CodecError> {
-        let mut key = key.clone();
+        let mut key = *key;
         if key.add([1].into_iter()).is_none() {
             return Ok(false);
         }
@@ -1779,15 +1777,17 @@ impl Budget {
             Ok(Claim::Run(flight)) => flight,
         };
         let release = key.clone();
-        let mut landing = Landing::new(flight, || write_lock(memo).running.release(&release));
-        let (result, trace) = ctx.record_trace(run);
-        let result = result?;
-        if ctx.resource_refusal().is_none() {
-            let trace = Arc::new(trace);
-            landing.share((result.clone(), Arc::clone(&trace)));
-            self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
-        }
-        Ok(result)
+        run_recorded_flight(
+            ctx,
+            flight,
+            || write_lock(memo).running.release(&release),
+            run,
+            |result, trace| {
+                let shared = (result.clone(), Arc::clone(&trace));
+                self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
+                Some(shared)
+            },
+        )
     }
 
     pub(super) fn try_warm<T: Clone, K: MemoKey, E>(
@@ -1816,14 +1816,17 @@ impl Budget {
             }
         };
         let release = key.clone();
-        let mut landing = Landing::new(flight, || write_lock(memo).running.release(&release));
-        let (result, trace) = ctx.record_trace(run);
-        let result = result?;
-        if ctx.resource_refusal().is_none() {
-            let trace = Arc::new(trace);
-            landing.share((result.clone(), Arc::clone(&trace)));
-            self.insert_entry(state, group, memo, (key, result, trace), heap_bytes);
-        }
+        run_recorded_flight(
+            ctx,
+            flight,
+            || write_lock(memo).running.release(&release),
+            run,
+            |result, trace| {
+                let shared = (result.clone(), Arc::clone(&trace));
+                self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
+                Some(shared)
+            },
+        )?;
         Ok(true)
     }
 
@@ -1833,31 +1836,29 @@ impl Budget {
         }
         let state = self.state.load(Ordering::Relaxed);
         let min_active = self.min_active.load(Ordering::Relaxed);
-        while held.entries >= self.max_entries || held.bytes > self.max_bytes - bytes {
-            if held.exhausted == Some(state) {
-                return false;
-            }
-            let oldest = group
-                .iter()
-                .filter_map(|memo| memo.oldest_before(min_active))
-                .min()
-                .or_else(|| {
-                    group
-                        .iter()
-                        .filter_map(|memo| memo.oldest_before(state))
-                        .min()
-                });
-            let Some(oldest) = oldest else {
-                held.exhausted = Some(state);
-                return false;
-            };
-            for memo in group {
-                let (bytes, count) = memo.evict(oldest);
-                held.bytes -= bytes;
-                held.entries -= count;
-            }
-        }
-        true
+        let mut counters = (&mut held.bytes, &mut held.entries);
+        evict_oldest_until(
+            &mut counters,
+            state,
+            &mut held.exhausted,
+            &[min_active, state],
+            |(held_bytes, held_entries)| {
+                **held_entries >= self.max_entries || **held_bytes > self.max_bytes - bytes
+            },
+            |_, bound| {
+                group
+                    .iter()
+                    .filter_map(|memo| memo.oldest_before(bound))
+                    .min()
+            },
+            |(held_bytes, held_entries), oldest| {
+                for memo in group {
+                    let (bytes, count) = memo.evict(oldest);
+                    **held_bytes -= bytes;
+                    **held_entries -= count;
+                }
+            },
+        )
     }
 }
 

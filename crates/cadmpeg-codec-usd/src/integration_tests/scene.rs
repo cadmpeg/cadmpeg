@@ -350,7 +350,7 @@ fn without_the_exact_brep_a_body_is_its_faces() {
             ..SceneOptions::DEFAULT
         },
     );
-    assert!(!text.contains("BrepArray"), "{text}");
+    assert!(!text.contains("PrelimBrep"), "{text}");
     assert!(text.contains("def NurbsPatch"), "{text}");
     assert!(!text.contains("def Mesh"), "{text}");
     assert!(report

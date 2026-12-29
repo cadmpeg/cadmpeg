@@ -51,11 +51,12 @@ pub(crate) const UNIT_TYPE: [u8; 16] = expression_id(0xf8a7_79fd);
 /// The remaining 12 identifier bytes are `d2118f09c0005a9a2378d04f`, where
 /// [`inventor_id`] builds `d011f8d10008cabc0663dc09`.
 const fn expression_id(time_low: u32) -> [u8; 16] {
-    let first = time_low.to_le_bytes();
-    [
-        first[0], first[1], first[2], first[3], 0xd2, 0x11, 0x8f, 0x09, 0xc0, 0x00, 0x5a, 0x9a,
-        0x23, 0x78, 0xd0, 0x4f,
-    ]
+    crate::pmdc::guid_with_tail(
+        time_low,
+        [
+            0xd2, 0x11, 0x8f, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
+        ],
+    )
 }
 
 pub(crate) const PARAMETER_FULL_TYPE: [u8; 16] = inventor_id(0x9087_4d26);
@@ -649,6 +650,7 @@ pub(crate) fn project_parameters(
         ) {
             Some(ParameterScope::Document) => None,
             Some(ParameterScope::FlatPattern(feature)) => Some(feature.clone()),
+            Some(ParameterScope::AnnotationLayout) => continue,
             None => {
                 unresolved_scopes += 1;
                 continue;
@@ -1732,6 +1734,19 @@ pub(crate) fn parse_base_unit(
 pub(crate) enum BaseUnitScale {
     TypeId(&'static str, f64),
     Magnitude,
+}
+
+pub(crate) fn is_parameter_support_type(type_id: [u8; 16]) -> bool {
+    matches!(
+        type_id,
+        UNIT_TYPE
+            | EXPRESSION_FUNCTION_TYPE
+            | EXPRESSION_VALUE_TYPE
+            | EXPRESSION_REFERENCE_TYPE
+            | UNDEFINED_BASE_UNIT_TYPE
+    ) || binary_operation(type_id).is_some()
+        || unary_operation(type_id).is_some()
+        || base_unit(type_id).is_some()
 }
 
 pub(crate) fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
