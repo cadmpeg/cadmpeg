@@ -1912,6 +1912,16 @@ sketch, and `design.draft-outline-as-curves` reports that the curves do not foll
 stored shape makes no such sketch, for example of a closed Draft B-spline, which is periodic, the
 object keeps its native kind and `design.draft-outline-unstated` names the condition.
 
+A `Part::Part2DObjectPython` whose Proxy module is `SprocketFeature` and class is `Sprocket`, whose
+stored shape consists only of closed planar wire loops in the XY plane of its `Placement` (no faces,
+free vertices, or subdivision cages, with every vertex of degree 2 and every edge meeting the curve
+and placement rules above), and that precedes a `PartDesign::` extrusion or revolution in one Body
+taking it as `Profile`, is likewise stated as a `Sketch` feature of its stored curves. With more
+than one loop in a shape, exactly one loop must contain all others. Its stored scalar properties
+and Proxy class/module are native options of the sketch, and `design.sprocket-outline-as-curves`
+reports that the curves do not follow them; where any condition fails, the object keeps its native
+kind and `design.sprocket-outline-unstated` names the condition.
+
 A `Part::FeaturePython` or a `Part::Part2DObjectPython` that stores a `Shape`, and whose Proxy
 module is in the package `draftobjects`, or a `Part::FeaturePython` with a stored `Shape` whose
 Proxy module starts with `Arch`, is a feature outside a Body also where the decoder does not
