@@ -13,7 +13,6 @@ use cadmpeg_ir::design::ids::ToolId;
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Ordered, Picks, PrincipalEntity, Selection};
-use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::process::cycle::{Cycle, CycleKind, ProbeTarget};
 use cadmpeg_ir::process::limits::{HeightFrom, HeightRole, RadialLimit, RadiusFrom, RadiusRole};
 use cadmpeg_ir::process::operation::{
@@ -601,24 +600,15 @@ fn check_profile_ranges(operation: &Operation, findings: &mut Vec<Finding>) {
         })
         .flatten()
         .filter_map(|curve| curve.geometry.as_ref());
-    for curve in curves.filter(|curve| curve.range.is_none()) {
-        let mut carrier = &curve.carrier;
-        while let InlineCurve::Transformed { basis, .. } = carrier {
-            carrier = basis;
-        }
-        if matches!(
-            carrier,
-            InlineCurve::Line(_) | InlineCurve::Parabola(_) | InlineCurve::Hyperbola(_)
-        ) {
-            super::error(
-                findings,
-                operation.id.as_str(),
-                cadmpeg_ir::rule!(
-                    "process.profile-curve-unbounded-carrier-states-no",
-                    "a profile curve on an unbounded carrier states no `range`"
-                ),
-            );
-        }
+    for _ in curves.filter(|curve| curve.range.is_none() && curve.carrier.is_open()) {
+        super::error(
+            findings,
+            operation.id.as_str(),
+            cadmpeg_ir::rule!(
+                "process.profile-curve-unbounded-carrier-states-no",
+                "a profile curve on an unbounded carrier states no `range`"
+            ),
+        );
     }
 }
 
