@@ -1256,12 +1256,12 @@ fn share_a_piece(
                 return false;
             };
             let right_carrier = boundary_use_carrier(right, entities, Some(work));
-            candidates
-                .iter()
-                .any(|(left, left_carrier)| match (left_carrier, right_carrier) {
+            candidates.iter().any(
+                |(left, left_carrier)| match (left_carrier, &right_carrier) {
                     (Some(a), Some(b)) => a.same_points(b, |p, q| distance(p, q) <= tolerance),
                     _ => left.sorted_interval_key() == right.sorted_interval_key(),
-                })
+                },
+            )
         })
 }
 
