@@ -20,10 +20,7 @@ use crate::decode::sketch_transfer::identity::{
     semantic_saved_section_entities, SavedSectionEntityName,
 };
 use crate::decode::sketch_transfer::loci::section_degenerate_axis_line;
-use crate::decode::sketch_transfer::profiles::{
-    section_entity_has_conic_owner, unique_section_incidence_curve_family,
-    SectionEntityIncidenceFamily,
-};
+use crate::decode::sketch_transfer::profiles::{DefinitionIncidence, SectionEntityIncidenceFamily};
 use crate::decode::source_carriers::CarrierRecord;
 use crate::feature::segment_rows::SegmentRows;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -164,7 +161,14 @@ pub(super) struct SectionEntityTransfer<'a> {
 pub(super) fn transfer_section_entities(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     transfer: SectionEntityTransfer<'_>,
-) -> Result<(Vec<SectionEntity>, Vec<Vec<SectionUse>>), cadmpeg_core::CodecError> {
+) -> Result<
+    (
+        Vec<SectionEntity>,
+        Vec<Vec<SectionUse>>,
+        BTreeSet<SketchEntityId>,
+    ),
+    cadmpeg_core::CodecError,
+> {
     let SectionEntityTransfer {
         scan,
         ir,
@@ -484,13 +488,13 @@ pub(super) fn transfer_section_entities(
             Vec::new(),
         )?;
     }
+    let incidence = DefinitionIncidence::new(definition);
     for segment in rows.flat_map(SegmentRows::opaque) {
         let unique = unique_segment_ids.contains(&segment.external_id);
-        let owned_conic = complete_segment_table
-            && unique
-            && section_entity_has_conic_owner(definition, segment.external_id);
+        let owned_conic =
+            complete_segment_table && unique && incidence.has_conic_owner(segment.external_id);
         let kind = unique
-            .then(|| unique_section_incidence_curve_family(definition, segment.external_id))
+            .then(|| incidence.unique_family(definition, segment.external_id))
             .flatten();
         let static_kind = match kind {
             Some(SectionEntityIncidenceFamily::Point) => Some("point"),
@@ -845,5 +849,5 @@ pub(super) fn transfer_section_entities(
             "Sketch {sketch_id} has no resolved section placement; its local geometry remains in the sketch and its model-space section curves are unresolved"
         )));
     }
-    Ok((entities, profiles))
+    Ok((entities, profiles, emitted_entity_ids))
 }

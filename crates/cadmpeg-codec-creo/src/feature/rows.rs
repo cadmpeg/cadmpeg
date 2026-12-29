@@ -1716,20 +1716,23 @@ pub(crate) fn revolution_extents(
     rows: &[FeatureRow],
     dimensions: &[ModelDimension],
 ) -> Vec<FeatureRevolutionExtent> {
+    let mut conflicted = std::collections::BTreeSet::new();
     let mut result = Vec::new();
     for row in rows {
-        let Some((RevolutionAngle::OneSided(degrees), offset)) = to_angle_degrees(row, dimensions)
-        else {
-            continue;
-        };
-        if degrees != FULL_TURN_DEGREES {
-            continue;
+        match to_angle_degrees(row, dimensions) {
+            Some((RevolutionAngle::OneSided(degrees), offset)) if degrees == FULL_TURN_DEGREES => {
+                result.push(FeatureRevolutionExtent {
+                    feature_id: row.feature_id,
+                    offset,
+                });
+            }
+            Some((RevolutionAngle::Symmetric(degrees), _)) if degrees == FULL_TURN_DEGREES => {}
+            _ => {
+                conflicted.insert(row.feature_id);
+            }
         }
-        result.push(FeatureRevolutionExtent {
-            feature_id: row.feature_id,
-            offset,
-        });
     }
+    result.retain(|extent| !conflicted.contains(&extent.feature_id));
     result.as_mut_slice().sort_by_key(|left| left.offset);
     result
 }

@@ -125,7 +125,7 @@ fn emit_with_solved(definition: &FeatureDefinition, solved: &BTreeSet<u32>) -> V
     let empty_solved_geometries = BTreeMap::new();
     let mut losses = Vec::new();
     let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let (entities, profiles) = crate::decode::with_service_context(|ctx| {
+    let (entities, profiles, _) = crate::decode::with_service_context(|ctx| {
         transfer_section_entities(
             ctx,
             SectionEntityTransfer {
@@ -197,7 +197,7 @@ fn unplaced_section_keeps_local_line_and_reports_missing_model_curve() {
     let sketch = mint::<SketchId>("creo:model:sketch#71");
     let mut losses = Vec::new();
     let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let (entities, _) = crate::decode::with_service_context(|ctx| {
+    let (entities, _, _) = crate::decode::with_service_context(|ctx| {
         transfer_section_entities(
             ctx,
             SectionEntityTransfer {

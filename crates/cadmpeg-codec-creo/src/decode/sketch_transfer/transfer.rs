@@ -57,8 +57,7 @@ use crate::decode::sketch_transfer::identity::{
 };
 use crate::decode::sketch_transfer::loci::section_degenerate_axis_line;
 use crate::decode::sketch_transfer::profiles::{
-    resolved_profile_chains, solver_only_section_entities, solver_only_section_entity_family,
-    SectionEntityIncidenceFamily,
+    resolved_profile_chains, DefinitionIncidence, SectionEntityIncidenceFamily,
 };
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use cadmpeg_core::CodecError;
@@ -479,7 +478,7 @@ pub(in super::super) fn transfer_sketches(
                 profiles.push(profile);
             }
         }
-        let (mut entities, profiles) = transfer_section_entities(
+        let (mut entities, profiles, mut emitted_entity_ids) = transfer_section_entities(
             ctx,
             SectionEntityTransfer {
                 scan,
@@ -535,11 +534,12 @@ pub(in super::super) fn transfer_sketches(
                 );
             }
         }
-        for (external_id, offset) in solver_only_section_entities(definition) {
+        let incidence = DefinitionIncidence::new(definition);
+        for (&external_id, &offset) in incidence.solver_only_offsets() {
             let Some(id) = sketch_entity_id(&sketch_id, external_id) else {
                 continue;
             };
-            if entities.iter().any(|entity| entity.id == id) {
+            if emitted_entity_ids.contains(&id) {
                 continue;
             }
             annotate(
@@ -550,7 +550,7 @@ pub(in super::super) fn transfer_sketches(
                 "solver_only_section_entity",
                 Exactness::ByteExact,
             )?;
-            let native_kind = match solver_only_section_entity_family(definition, external_id) {
+            let native_kind = match incidence.solver_only_family(definition, external_id) {
                 Some(SectionEntityIncidenceFamily::Point) => "point",
                 Some(SectionEntityIncidenceFamily::BoundedCurve) => "bounded_curve",
                 Some(SectionEntityIncidenceFamily::LineOrArc) => "line_or_arc",
@@ -559,6 +559,7 @@ pub(in super::super) fn transfer_sketches(
                 Some(SectionEntityIncidenceFamily::Circular) => "circle",
                 None => "solver_only_section_entity",
             };
+            emitted_entity_ids.insert(id.clone());
             super::push_charged(
                 ctx,
                 &mut entities,
@@ -579,7 +580,10 @@ pub(in super::super) fn transfer_sketches(
                 "admit Creo model sketch_entities",
             )?;
         }
-        let (emitted_entity_ids, emitted_entity_geometry) = emitted_entity_views(&entities);
+        let emitted_entity_geometry: BTreeMap<_, _> = entities
+            .iter()
+            .map(|entity| (entity.id.clone(), entity.geometry.clone()))
+            .collect();
         let mut constraints = Vec::new();
         for segment in &segments {
             if segment.vertical_horizontal.is_none() {
@@ -962,21 +966,6 @@ pub(in super::super) fn transfer_sketches(
         ),
     );
     Ok(coverage)
-}
-
-fn emitted_entity_views(
-    entities: &[SectionEntity],
-) -> (
-    std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>,
-    std::collections::BTreeMap<cadmpeg_ir::design::ids::SketchEntityId, SectionGeometry>,
-) {
-    let mut ids = BTreeSet::new();
-    let mut geometry = BTreeMap::new();
-    for entity in entities {
-        ids.insert(entity.id.clone());
-        geometry.insert(entity.id.clone(), entity.geometry.clone());
-    }
-    (ids, geometry)
 }
 
 fn admit_constraint_row(
