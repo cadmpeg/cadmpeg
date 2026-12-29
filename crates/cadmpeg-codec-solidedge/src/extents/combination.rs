@@ -41,8 +41,11 @@ fn classify(
             return None;
         }
         for (member, curve) in own.curves {
-            if matches!(curve, PlanarCurve::Point(_)) {
-                continue;
+            match curve {
+                PlanarCurve::Point(_) => continue,
+                PlanarCurve::Line { .. } | PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => {
+                }
+                _ => return None,
             }
             let id = SketchEntityId::compose(
                 &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity"),
