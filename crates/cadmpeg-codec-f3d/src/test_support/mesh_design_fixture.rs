@@ -591,6 +591,7 @@ fn archive(
                 &POSITIONS,
                 &TRIANGLES,
                 &EDGES,
+                None,
             ),
         );
     }
