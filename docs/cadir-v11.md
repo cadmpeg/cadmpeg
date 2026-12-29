@@ -349,7 +349,7 @@ Losses are typed per codec (`*LossCode` in each codec's `loss.rs`) and construct
 | `record.undecoded` | Warning | — | Valid part with no decoder mapping, or cut by §2.5 depth or `ResourceLimit` (`scope: Part`) |
 | `read/spelling.normalized` | Info | Info | Non-canonical JSON spelling normalized on CADIR read |
 | `read/value.normalized` | Warning | Info | Non-canonical value (unnormalized unit vector, invalid UTF-8) repaired on read |
-| `read/record.repeated` | Error | Error | Duplicate ID, map key, or pair key with conflicting values on CADIR read |
+| `read/record.repeated` | Error | Info | Duplicate ID, map key, or pair key with conflicting values on CADIR read |
 | `read/member.ignored` | Warning | — | Unrecognized root member or arena ignored on CADIR read |
 | `decode/id.repeated` | Error | Error | Conflicting duplicate IDs emitted by a decoder in one arena |
 | `decode/normalize.incomplete` | Warning | — | Normalizer pass could not finish canonicalization |

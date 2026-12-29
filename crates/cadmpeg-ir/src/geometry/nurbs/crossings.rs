@@ -453,7 +453,12 @@ impl PlanarSpans {
                 if let Some(stretch) = piece.stretch_along(other, tolerance) {
                     stretches.push(stretch);
                 } else {
-                    Halved::of(&piece, other).search(tolerance, work, &mut contacts)?;
+                    Halved::of(&piece, other).search(
+                        tolerance,
+                        work,
+                        &mut contacts,
+                        &mut stretches,
+                    )?;
                 }
             }
         }
@@ -757,7 +762,13 @@ impl<'a> Halved<'a> {
         Some([first, first + 1])
     }
 
-    fn search(mut self, tolerance: f64, work: &mut usize, found: &mut Vec<Contact>) -> Option<()> {
+    fn search(
+        mut self,
+        tolerance: f64,
+        work: &mut usize,
+        found: &mut Vec<Contact>,
+        stretches: &mut Vec<[Contact; 2]>,
+    ) -> Option<()> {
         let mut evals = 0;
         let mut open = vec![[0, 1]];
         while let Some([left, right]) = open.pop() {
@@ -773,6 +784,15 @@ impl<'a> Halved<'a> {
             let ([along, across], gap) = nearest_fractions(piece.chord, other.chord);
             if gap > piece.off_chord + other.off_chord + tolerance {
                 continue;
+            }
+            if evals > 1
+                && piece.off_chord + other.off_chord <= STRETCH_BAND_FACTOR * tolerance
+                && gap <= STRETCH_BAND_FACTOR * tolerance
+            {
+                if let Some(stretch) = piece.stretch_along(other, tolerance) {
+                    stretches.push(stretch);
+                    continue;
+                }
             }
             let settled = [piece, other].map(|piece| piece.settled(tolerance));
             if settled == [true; 2] {

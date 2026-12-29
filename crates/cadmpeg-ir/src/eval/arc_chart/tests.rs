@@ -221,7 +221,7 @@ fn a_sum_surface_with_a_conic_operand_maps_its_angle() {
     use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use crate::geometry::surface_payloads::SumSurfaceConstruction;
     use crate::geometry::{
-        CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+        Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
         SurfaceGeometry,
     };
     use crate::ids::{CurveId, ProceduralSurfaceId};
@@ -229,18 +229,25 @@ fn a_sum_surface_with_a_conic_operand_maps_its_angle() {
     let arc = RationalArc::circular([0.0, FRAC_PI_2], [0.0, FRAC_PI_2]).expect("quarter circle");
     let first_id = CurveId::mint("test:model:curve#circle").expect("curve id");
     let second_id = CurveId::mint("test:model:curve#line").expect("curve id");
-    let first = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            RADIUS,
-        )
-        .expect("circle"),
-    ));
-    let second = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)).expect("line"),
-    ));
+    let first = Curve::new(
+        first_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            )
+            .expect("circle"),
+        )),
+    );
+    let second = Curve::new(
+        second_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0))
+                .expect("line"),
+        )),
+    );
     let poles = arc.poles().collect::<Vec<_>>();
     let points: Vec<Vec<Point3>> = poles
         .iter()
@@ -298,4 +305,138 @@ fn a_sum_surface_with_a_conic_operand_maps_its_angle() {
         .expect("spline point")
         .get();
     assert!(on_spline.distance(at_angle(angle, 5.0)) < EXACT);
+}
+
+#[test]
+fn a_swept_composite_with_an_arc_maps_only_the_arc() {
+    use crate::geometry::analytic::{CircleCurve, LineCurve};
+    use crate::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use crate::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+    use crate::geometry::{
+        CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition, Curve,
+        CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+        SurfaceGeometry,
+    };
+    use crate::ids::{CurveId, ProceduralSurfaceId};
+    use crate::scalar::IncreasingParameterInterval;
+
+    let line_id = CurveId::mint("test:model:curve#line-seg").expect("curve id");
+    let arc_id = CurveId::mint("test:model:curve#arc-seg").expect("curve id");
+    let comp_id = CurveId::mint("test:model:curve#comp").expect("curve id");
+    let line_curve = Curve {
+        parameter_range: Some(IncreasingParameterInterval::new([0.0, 2.0]).expect("range")),
+        ..Curve::new(
+            line_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                    .expect("line"),
+            )),
+        )
+    };
+    let arc_curve = Curve {
+        parameter_range: Some(IncreasingParameterInterval::new([0.0, FRAC_PI_2]).expect("range")),
+        ..Curve::new(
+            arc_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(2.0, 1.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(0.0, -1.0, 0.0),
+                    1.0,
+                )
+                .expect("circle"),
+            )),
+        )
+    };
+    let segments = CompositeCurveSegments::try_from(vec![
+        CompositeCurveSegment {
+            curve: line_id.clone(),
+            same_sense: true,
+            transition: CompositeCurveTransition::Continuous,
+        },
+        CompositeCurveSegment {
+            curve: arc_id.clone(),
+            same_sense: true,
+            transition: CompositeCurveTransition::Discontinuous,
+        },
+    ])
+    .expect("segments");
+    let comp = Curve {
+        parameter_range: Some(IncreasingParameterInterval::new([0.0, 2.0 + FRAC_PI_2]).expect("r")),
+        ..Curve::new(
+            comp_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                segments,
+                self_intersect: None,
+            }),
+        )
+    };
+    let arc =
+        RationalArc::circular([0.0, FRAC_PI_2], [2.0, 2.0 + FRAC_PI_2]).expect("quarter circle");
+    let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+    let u_knots = vec![
+        0.0,
+        0.0,
+        0.0,
+        2.0,
+        2.0,
+        2.0 + FRAC_PI_2,
+        2.0 + FRAC_PI_2,
+        2.0 + FRAC_PI_2,
+    ];
+    let profile = [
+        (Point3::new(0.0, 0.0, 0.0), 1.0),
+        (Point3::new(1.0, 0.0, 0.0), 1.0),
+        (Point3::new(2.0, 0.0, 0.0), 1.0),
+        (Point3::new(3.0, 0.0, 0.0), w_mid),
+        (Point3::new(3.0, 1.0, 0.0), 1.0),
+    ];
+    let points: Vec<Vec<Point3>> = profile
+        .iter()
+        .map(|(p, _)| vec![*p, Point3::new(p.x, p.y, 10.0)])
+        .collect();
+    let weights: Vec<Vec<f64>> = profile.iter().map(|(_, w)| vec![*w, *w]).collect();
+    let spline = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, u_knots, false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 10.0, 10.0], false),
+        NurbsSurfaceLanes::new(points, Some(weights)),
+        false,
+    )
+    .expect("extrusion spline");
+    let surface = SurfaceGeometry::Procedural {
+        construction: ProceduralSurfaceId::mint("test:model:ps#ext").expect("ps id"),
+        cache: Some(SolvedSurfaceGeometry::Nurbs(spline)),
+    };
+    let construction = ProceduralSurface::new(
+        ProceduralSurfaceId::mint("test:model:ps#ext").expect("ps id"),
+        ProceduralSurfaceDefinition::Extrusion(
+            ExtrusionSurfaceConstruction::try_new(
+                comp_id.clone(),
+                None,
+                Vector3::new(0.0, 0.0, 1.0),
+                None,
+                None,
+            )
+            .expect("extrusion"),
+        ),
+        None,
+    );
+    let chart = ArcChart::of_solved_form(&surface, &construction, |id| {
+        if id == &comp_id {
+            Some(&comp)
+        } else if id == &line_id {
+            Some(&line_curve)
+        } else if id == &arc_id {
+            Some(&arc_curve)
+        } else {
+            None
+        }
+    });
+    assert!(
+        !chart.is_identity(),
+        "composite extrusion with arc must map"
+    );
+    assert_eq!(chart.point(Point2::new(1.0, 0.0)).u, 1.0);
+    assert_eq!(chart.point(Point2::new(2.25, 0.0)).u, arc.parameter(0.25));
 }

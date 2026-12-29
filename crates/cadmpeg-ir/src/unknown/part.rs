@@ -1002,6 +1002,33 @@ impl GivenUpPart {
         self
     }
 
+    /// Gives the stub a fresh id when `ir` or `fidelity` already holds one
+    /// at the same `(kind, stream, offset)`, as happens when a rewritten
+    /// CADIR document is damaged again at the same byte offset.
+    pub(crate) fn with_unique_id(
+        mut self,
+        ir: &CadIr,
+        fidelity: &SourceFidelity,
+    ) -> Result<Self, CodecError> {
+        let taken = |id: &UnknownId| {
+            unknowns_contain(ir, id.as_ref()) || fidelity.retained_record(id.as_str()).is_some()
+        };
+        if !taken(&self.stub.id) {
+            return Ok(self);
+        }
+        let base = part_address(self.kind, self.stream.as_ref(), self.offset);
+        for attempt in 1_u64.. {
+            let mut address = base.clone();
+            address.extend_from_slice(&attempt.to_be_bytes());
+            let candidate = part_id(self.codec, &address)?;
+            if !taken(&candidate) {
+                self.stub.id = candidate;
+                return Ok(self);
+            }
+        }
+        Err(already_present(&self.stub.id))
+    }
+
     /// Adds the stub to the codec's native `unknowns` arena of `ir` and the
     /// part's bytes to `fidelity`, and returns the loss for the decoder's
     /// report. On failure `ir` and `fidelity` are unchanged.

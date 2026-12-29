@@ -18,6 +18,7 @@ use super::minor_circular_arc_point;
 use super::model_curve_differential_by_id_inner;
 use super::normal_pair::NormalPair;
 use super::offset;
+use super::section_rounding;
 use super::swept::{SweepMotion, SweptSurface};
 use super::EvaluationFailure;
 use super::SurfaceFirstOrder;
@@ -774,10 +775,9 @@ pub fn exact_blend_cap_point<'surface>(
             difference(point, other_foot).dot(other_normal),
             difference(point, seed).dot(tangent),
         ];
-        if residuals
-            .iter()
-            .all(|value| value.abs() <= SECTION_RESIDUAL)
-        {
+        let residual_tol =
+            SECTION_RESIDUAL.max(section_rounding(&[point, blend_foot, other_foot], 1.0));
+        if residuals.iter().all(|value| value.abs() <= residual_tol) {
             return if reaches(point, other_foot) {
                 admit_point(point)
             } else {
@@ -1380,10 +1380,8 @@ fn meeting_near(
             difference(point, second).dot(second_normal),
             difference(point, seed).dot(tangent),
         ];
-        if residuals
-            .iter()
-            .all(|value| value.abs() <= SECTION_RESIDUAL)
-        {
+        let residual_tol = SECTION_RESIDUAL.max(section_rounding(&[point, first, second], 1.0));
+        if residuals.iter().all(|value| value.abs() <= residual_tol) {
             let on_both = reaches(point, first) && reaches(point, second);
             return Ok(on_both.then_some(Meeting::Crossing(point, tangent)));
         }
@@ -2149,18 +2147,18 @@ fn anchored_rolling_ball_section(
             distances[1] - radius,
             difference(held, target).dot(tangent),
         ];
-        if residuals
-            .iter()
-            .all(|value| value.abs() <= SECTION_RESIDUAL)
-        {
+        let rounding = section_rounding(&[center, first, second], radius.abs());
+        let residual_tol = SECTION_RESIDUAL.max(rounding);
+        let plane_tol = SECTION_PLANE_RESIDUAL.max(rounding);
+        if residuals.iter().all(|value| value.abs() <= residual_tol) {
             return Ok(Some(RollingBallSection {
                 center,
                 contacts: [first, second],
             }));
         }
-        settled = (residuals[0].abs() <= SECTION_RESIDUAL
-            && residuals[1].abs() <= SECTION_RESIDUAL
-            && residuals[2].abs() <= SECTION_PLANE_RESIDUAL)
+        settled = (residuals[0].abs() <= residual_tol
+            && residuals[1].abs() <= residual_tol
+            && residuals[2].abs() <= plane_tol)
             .then_some(RollingBallSection {
                 center,
                 contacts: [first, second],
@@ -2174,10 +2172,32 @@ fn anchored_rolling_ball_section(
         }
         last_plane_residual = residuals[2];
         let changes = [-residuals[0], -residuals[1], -residuals[2] * plane_gain];
-        let Some(step) = normals.step(tangent, changes, SECTION_MIN_DETERMINANT) else {
+        if let Some(step) = normals.step(tangent, changes, SECTION_MIN_DETERMINANT) {
+            center = offset(center, &step);
+            continue;
+        }
+        if normals.cross().norm() >= SECTION_MIN_DETERMINANT {
             return Ok(None);
+        }
+        let [first_normal, second_normal] = normals.normals();
+        let sign = if first_normal.dot(second_normal) >= 0.0 {
+            1.0
+        } else {
+            -1.0
         };
-        center = offset(center, &step);
+        let normal_step = 0.5 * (changes[0] + sign * changes[1]);
+        let projected = Vector3::new(
+            tangent.x - first_normal.x * tangent.dot(first_normal),
+            tangent.y - first_normal.y * tangent.dot(first_normal),
+            tangent.z - first_normal.z * tangent.dot(first_normal),
+        );
+        let plane_step = match unit(projected) {
+            Some(direction) if direction.dot(tangent).abs() >= SECTION_MIN_DETERMINANT => {
+                (changes[2] / direction.dot(tangent), direction)
+            }
+            _ => (0.0, first_normal),
+        };
+        center = offset(center, &[(normal_step, first_normal), plane_step]);
     }
     Ok(settled)
 }

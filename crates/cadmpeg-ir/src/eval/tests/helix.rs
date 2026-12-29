@@ -18,13 +18,7 @@ fn helix_fixture() -> (CadIr, CurveId) {
     let definition = ProceduralCurveDefinition::Helix(
         crate::geometry::helix::HelixCurveConstruction::try_new(
             [0.25, 2.0],
-            crate::geometry::helix::HelixFrame {
-                center: Point3::new(1.0, -2.0, 3.0),
-                major: Vector3::new(2.0, 0.0, 0.0),
-                minor: Vector3::new(0.0, 2.0, 0.0),
-                pitch: Vector3::new(0.0, 0.0, 3.0),
-                axis: Vector3::new(0.0, 0.0, 1.0),
-            },
+            crate::test_support::z_helix_frame(Point3::new(1.0, -2.0, 3.0), 2.0, 3.0, 1.0),
             0.4,
             None,
         )
@@ -173,13 +167,7 @@ fn helix_angle_range_can_span_both_large_finite_signs() {
     let definition = ProceduralCurveDefinition::Helix(
         crate::geometry::helix::HelixCurveConstruction::try_new(
             [-parameter, parameter],
-            crate::geometry::helix::HelixFrame {
-                center: Point3::new(0.0, 0.0, 0.0),
-                major: Vector3::new(1.0, 0.0, 0.0),
-                minor: Vector3::new(0.0, 1.0, 0.0),
-                pitch: Vector3::new(0.0, 0.0, 0.0),
-                axis: Vector3::new(0.0, 0.0, 1.0),
-            },
+            crate::test_support::z_helix_frame(Point3::new(0.0, 0.0, 0.0), 1.0, 0.0, 1.0),
             0.0,
             None,
         )

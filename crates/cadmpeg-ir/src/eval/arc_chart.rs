@@ -16,7 +16,8 @@ use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNur
 use crate::geometry::placement::placed_pcurve;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
-    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CompositeCurveSegments, Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use crate::ids::CurveId;
 use crate::math::{Point2, Point3};
@@ -149,30 +150,133 @@ impl SweptCoordinate {
         let arc = (self.is_angle && degree == 2)
             .then(|| RationalArc::circular([0.0, rate * width], [start, end]))
             .flatten()
-            .filter(|arc| {
-                let stated = arc.knots();
-                knots.len() == stated.len()
-                    && knots
-                        .iter()
-                        .zip(&stated)
-                        .all(|(knot, stated)| (knot - stated).abs() <= SAME_ARC * width)
-            })
-            .filter(|arc| {
-                let weight = |index: usize| {
-                    let (u, v) = if axis == 0 { (index, 0) } else { (0, index) };
-                    spline.weight(u, v).map(NonZeroReal::get)
-                };
-                weight(0).is_some_and(|first| {
-                    arc.poles().enumerate().all(|(index, pole)| {
-                        weight(index).is_some_and(|weight| {
-                            let stated = pole.weight.get();
-                            (weight / first - stated).abs() <= SAME_ARC * stated
-                        })
-                    })
-                })
-            });
+            .filter(|arc| arc_matches_spline(spline, axis, knots, arc, width, None));
         (rescaled, arc)
     }
+}
+
+fn arc_matches_spline(
+    spline: &NurbsSurface,
+    axis: usize,
+    knots: &[f64],
+    arc: &RationalArc,
+    width: f64,
+    interior_weight_offset: Option<usize>,
+) -> bool {
+    let stated = arc.knots();
+    let (expected_knots, weight_offset) = match interior_weight_offset {
+        Some(offset) => (&stated[2..stated.len() - 2], offset),
+        None => (stated.as_slice(), 0),
+    };
+    if knots.len() != expected_knots.len()
+        || !knots
+            .iter()
+            .zip(expected_knots)
+            .all(|(knot, expected)| (knot - expected).abs() <= SAME_ARC * width)
+    {
+        return false;
+    }
+    let weight = |index: usize| {
+        let (u, v) = if axis == 0 {
+            (weight_offset + index, 0)
+        } else {
+            (0, weight_offset + index)
+        };
+        spline.weight(u, v).map(NonZeroReal::get)
+    };
+    weight(0).is_some_and(|first| {
+        arc.poles().enumerate().all(|(index, pole)| {
+            weight(index).is_some_and(|w| {
+                let expected = pole.weight.get();
+                (w / first - expected).abs() <= SAME_ARC * expected
+            })
+        })
+    })
+}
+
+fn composite_arcs<'a>(
+    segments: &CompositeCurveSegments,
+    directrix: &Curve,
+    rescaled: Option<[[f64; 2]; 2]>,
+    spline: &NurbsSurface,
+    axis: usize,
+    curve: &impl Fn(&CurveId) -> Option<&'a Curve>,
+) -> Vec<RationalArc> {
+    if (if axis == 0 {
+        spline.u_degree()
+    } else {
+        spline.v_degree()
+    }) != 2
+    {
+        return Vec::new();
+    }
+    let Some(range) = directrix.parameter_range else {
+        return Vec::new();
+    };
+    let knots = if axis == 0 {
+        spline.u_knots()
+    } else {
+        spline.v_knots()
+    }
+    .as_slice();
+    let (Some(&knot_lo), Some(&knot_hi)) = (knots.first(), knots.last()) else {
+        return Vec::new();
+    };
+    let Some(last_knot) = knots.len().checked_sub(1) else {
+        return Vec::new();
+    };
+    let total_width = knot_hi - knot_lo;
+    if total_width <= 0.0 {
+        return Vec::new();
+    }
+    let tol = SAME_ARC * total_width;
+    let map_param = |value: f64| {
+        let Some([[from, until], [start, end]]) = rescaled else {
+            return value;
+        };
+        start + (value - from) * ((end - start) / (until - from))
+    };
+    let mut at = range.endpoints()[0];
+    let mut arcs = Vec::new();
+    for segment in segments {
+        let Some(child) = curve(&segment.curve) else {
+            return Vec::new();
+        };
+        let Some(child_range) = child.parameter_range else {
+            return Vec::new();
+        };
+        let [child_start, child_end] = child_range.endpoints();
+        let seg_width = child_end - child_start;
+        let seg_domain = [map_param(at), map_param(at + seg_width)];
+        at += seg_width;
+        if !child.geometry.solved().is_some_and(is_ellipse) {
+            continue;
+        }
+        let Some(first_span) = (2..last_knot).find(|&i| {
+            (knots[i] - seg_domain[0]).abs() <= tol && knots[i + 1] > seg_domain[0] + tol
+        }) else {
+            continue;
+        };
+        let Some(last_span_end) = ((first_span + 1)..knots.len()).find(|&j| {
+            (knots[j] - seg_domain[1]).abs() <= tol && knots[j - 1] < seg_domain[1] - tol
+        }) else {
+            continue;
+        };
+        let Some(arc) = RationalArc::circular([0.0, seg_width], seg_domain) else {
+            continue;
+        };
+        if arc_matches_spline(
+            spline,
+            axis,
+            &knots[first_span..=last_span_end],
+            &arc,
+            total_width,
+            Some(first_span - 2),
+        ) {
+            arcs.push(arc);
+        }
+    }
+    arcs
 }
 
 #[derive(Clone, Copy)]
@@ -215,57 +319,89 @@ impl ArcChart {
     pub fn of_solved_form<'a>(
         surface: &SurfaceGeometry,
         construction: &ProceduralSurface,
-        curve: impl Fn(&CurveId) -> Option<&'a CurveGeometry>,
+        curve: impl Fn(&CurveId) -> Option<&'a Curve>,
     ) -> Self {
         let Some(SolvedSurfaceGeometry::Nurbs(spline)) = surface.solved() else {
             return Self::default();
         };
-        let profile = |directrix: &CurveId, states: Option<[f64; 2]>| SweptCoordinate {
-            runs: construction
-                .directrix_carrier_interval()
-                .map(|interval| interval.map(FiniteReal::get)),
-            states,
-            is_angle: curve(directrix)
-                .and_then(CurveGeometry::solved)
-                .is_some_and(is_ellipse),
+        let profile = |directrix: &CurveId, states: Option<[f64; 2]>| {
+            (
+                Some(directrix),
+                SweptCoordinate {
+                    runs: construction
+                        .directrix_carrier_interval()
+                        .map(|interval| interval.map(FiniteReal::get)),
+                    states,
+                    is_angle: curve(directrix)
+                        .and_then(|curve| curve.geometry.solved())
+                        .is_some_and(is_ellipse),
+                },
+            )
         };
-        let coordinates = match construction.definition() {
-            ProceduralSurfaceDefinition::Revolution(revolution) => {
-                let turn = SweptCoordinate {
-                    runs: revolution
-                        .angular_parameter_interval()
-                        .map(IncreasingParameterInterval::endpoints),
-                    states: Some(revolution.angular_interval().endpoints()),
-                    is_angle: true,
-                };
-                let profile = profile(
-                    revolution.directrix(),
-                    revolution
-                        .parameter_interval()
-                        .map(IncreasingParameterInterval::endpoints),
-                );
-                if *revolution.transposed() {
-                    [Some(turn), Some(profile)]
-                } else {
-                    [Some(profile), Some(turn)]
+        let operand = |id: &CurveId| {
+            (
+                Some(id),
+                SweptCoordinate {
+                    runs: None,
+                    states: None,
+                    is_angle: curve(id)
+                        .and_then(|curve| curve.geometry.solved())
+                        .is_some_and(is_ellipse),
+                },
+            )
+        };
+        let coordinates: [Option<(Option<&CurveId>, SweptCoordinate)>; 2] =
+            match construction.definition() {
+                ProceduralSurfaceDefinition::Revolution(revolution) => {
+                    let turn = SweptCoordinate {
+                        runs: revolution
+                            .angular_parameter_interval()
+                            .map(IncreasingParameterInterval::endpoints),
+                        states: Some(revolution.angular_interval().endpoints()),
+                        is_angle: true,
+                    };
+                    let profile = profile(
+                        revolution.directrix(),
+                        revolution
+                            .parameter_interval()
+                            .map(IncreasingParameterInterval::endpoints),
+                    );
+                    if *revolution.transposed() {
+                        [Some((None, turn)), Some(profile)]
+                    } else {
+                        [Some(profile), Some((None, turn))]
+                    }
                 }
-            }
-            ProceduralSurfaceDefinition::Extrusion(extrusion) => {
-                let states = extrusion
-                    .parameter_interval()
-                    .map(IncreasingParameterInterval::endpoints);
-                [Some(profile(extrusion.directrix(), states)), None]
-            }
-            _ => [None, None],
-        };
+                ProceduralSurfaceDefinition::Extrusion(extrusion) => {
+                    let states = extrusion
+                        .parameter_interval()
+                        .map(IncreasingParameterInterval::endpoints);
+                    [Some(profile(extrusion.directrix(), states)), None]
+                }
+                ProceduralSurfaceDefinition::Sum(sum) => {
+                    [Some(operand(sum.first())), Some(operand(sum.second()))]
+                }
+                _ => [None, None],
+            };
         let mut chart = Self::default();
-        for (axis, coordinate) in coordinates.iter().enumerate() {
-            let Some(coordinate) = coordinate else {
+        for (axis, entry) in coordinates.iter().enumerate() {
+            let Some((directrix_id, coordinate)) = entry else {
                 continue;
             };
             let (rescaled, arc) = coordinate.on(spline, axis);
             chart.rescaled[axis] = rescaled;
-            chart.arcs[axis] = arc.into();
+            chart.arcs[axis] = if let Some(arc) = arc {
+                CoordinateArcs::Whole(arc)
+            } else if let Some(directrix) = directrix_id.and_then(&curve) {
+                match directrix.geometry.solved() {
+                    Some(SolvedCurveGeometry::Composite { segments, .. }) => CoordinateArcs::Parts(
+                        composite_arcs(segments, directrix, rescaled, spline, axis, &curve),
+                    ),
+                    _ => CoordinateArcs::default(),
+                }
+            } else {
+                CoordinateArcs::default()
+            };
         }
         chart
     }

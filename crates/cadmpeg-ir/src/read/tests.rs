@@ -1059,7 +1059,8 @@ fn with_sidecar_keeps_the_text_of_a_newly_given_up_part() {
     points(&mut value)[0]["position"] = json!("not a point");
     let bytes = value.to_string();
     let read = read(bytes.as_bytes());
-    let [stub] = read.document.native_unknowns("cadir").unwrap().as_slice() else {
+    let stubs = read.document.native_unknowns("cadir").unwrap();
+    let [stub] = stubs.as_slice() else {
         panic!("one stub");
     };
     let read_text = read

@@ -150,11 +150,9 @@ fn unreached_keeps_the_support_surface_of_a_used_pcurve() {
         ),
         metadata: PcurveMetadata::General { form },
     });
-    ir.geometry.coedges[0].pcurves.push(PcurveUse {
-        pcurve,
-        isoparametric: None,
-        parameter_range: None,
-    });
+    ir.geometry.coedges[0]
+        .pcurves
+        .push(PcurveUse::over(pcurve, [0.0, 1.0], false).expect("interval"));
     let unreached = with_depth_limit(DEPTH, |ctx| {
         super::unreached(
             ctx,
@@ -167,6 +165,6 @@ fn unreached_keeps_the_support_surface_of_a_used_pcurve() {
         unreached.iter().all(
             |carrier| !matches!(carrier, super::CarrierUse::Surface(id) if *id == support.as_str())
         ),
-        "support surface reported as orphan: {unreached:?}"
+        "support surface reported as orphan"
     );
 }
