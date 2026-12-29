@@ -1753,20 +1753,13 @@ pub(crate) fn admit(
             .count();
         let entities = [segments.len(), new_layers, bindings.len(), 1]
             .into_iter()
-            .try_fold(0_u64, |total, count| {
-                total.checked_add(cadmpeg_core::decode::u64_from_index(count))
-            });
-        if entities.is_none_or(|entities| {
-            ctx.admit_optional(0, entities, "admit IGES annotation")
-                .is_err()
+            .map(cadmpeg_core::decode::u64_from_index)
+            .sum();
+        if !crate::entities::admit_last(ctx, losses, entities, "admit IGES annotation", |reason| {
+            IgesLossCode::NoteNotStated
+                .note(format!("{what} {reason}"))
+                .with_provenance(provenance)
         }) {
-            losses.push(
-                IgesLossCode::NoteNotStated
-                    .note(format!(
-                        "{what} is not stated: the entities budget left by the model cannot hold it"
-                    ))
-                    .with_provenance(provenance),
-            );
             continue;
         }
         if let PmiDefinition::Presentation(presentation) = &mut annotation.definition {

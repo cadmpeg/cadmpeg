@@ -225,9 +225,7 @@ fn sole_binding(
     bindings: &[SegmentBodyBinding],
     pred: impl Fn(&SegmentBodyBinding) -> bool,
 ) -> Option<&SegmentBodyBinding> {
-    let mut matches = bindings.iter().filter(|binding| pred(binding));
-    let binding = matches.next()?;
-    matches.next().is_none().then_some(binding)
+    crate::om::unique_candidate(bindings.iter().filter(|binding| pred(binding)))
 }
 
 pub(super) fn unique_segment_body_binding(

@@ -61,7 +61,6 @@ use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
-use cadmpeg_ir::process::toolpath::ToolpathContent;
 use cadmpeg_ir::report::{
     check::{Check, Finding, RuleName},
     Severity as FindingSeverity,
@@ -1501,13 +1500,7 @@ impl CodecBackend for FcstdCodec {
                     stubs
                         .iter()
                         .flat_map(|stub| &stub.links)
-                        .map(cadmpeg_ir::ids::Identity::as_str)
-                        .chain(ir.process.toolpaths.iter().filter_map(|toolpath| {
-                            match &toolpath.content {
-                                ToolpathContent::Native(record) => Some(record.as_str()),
-                                ToolpathContent::Motions { .. } => None,
-                            }
-                        })),
+                        .map(cadmpeg_ir::ids::Identity::as_str),
                 );
                 let property_ids = graph
                     .properties

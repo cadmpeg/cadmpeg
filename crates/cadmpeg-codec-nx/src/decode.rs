@@ -232,12 +232,7 @@ fn give_up_bounded_om_entries(
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     for entry in scan.container.bounded_indexed_om_entries() {
-        let why = format!(
-            "The indexed object-model section search in {} reached its work bound of {}; \
-             its remaining sections were skipped.",
-            entry.name,
-            crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK,
-        );
+        let why = container::indexed_om_search_bound_reason(&entry.name);
         let Some((offset, bytes)) = entry.payload_in(&scan.container.data) else {
             decoded
                 .body
