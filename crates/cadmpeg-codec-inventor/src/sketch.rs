@@ -5184,7 +5184,7 @@ pub(crate) mod tests {
         inventory.constraints.clear();
         let mut sketch = PmDcSketchPayload::clone(&inventory.sketches[0]);
         let (marker, metadata, mut references) = sketch.entities.clone().into_parts();
-        references.retain(|reference| reference.index() != 6);
+        references.retain(|reference| !matches!(reference.index(), 7 | 9));
         references.push(PmDcReference::new(10, false).expect("instance reference"));
         sketch.entities =
             PmDcReferenceList::new(marker, metadata, references).expect("sketch entity list");
