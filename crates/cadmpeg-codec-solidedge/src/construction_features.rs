@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface operations.
 
+use crate::body_records::RecordedBody;
 use crate::extents::{
     charge_external_vertex, charge_key_point, ends_at_key_points, extrusion, finite_depth,
     key_point_limit, optional_slot, slot, FeatureSlots, KIND_KEY_POINT,
@@ -35,14 +36,18 @@ use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, NativeOption, SheetOutput, SolidOutput, SymmetricMeasure,
 };
+use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeSelections, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+/// The option that names the bodies a feature made (§6.6, §12.1).
+pub(crate) const RESULT_BODY: &str = "result_body";
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
 
 fn function_end(bytes: &[u8]) -> Option<usize> {
@@ -551,5 +556,78 @@ pub(crate) fn project(
             )),
         };
         apply(feature, projected, losses);
+    }
+}
+
+/// The [`RESULT_BODY`] option for the bodies `made`. A body without a stored
+/// shape keeps its native identifier only.
+pub(crate) fn result_body_option(
+    made: &BTreeSet<u32>,
+    keys: &BTreeMap<u32, BodyId>,
+) -> Option<(CodecName, NativeOption)> {
+    let picks = made
+        .iter()
+        .map(|body| Picked {
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("solidedge"),
+                value: NativeNameValue::Integers(vec![i64::from(*body)]),
+            }),
+            resolved: keys
+                .get(body)
+                .map(|body| vec![EntityRef::Body(body.clone())]),
+            ..Picked::new(PickTarget::Native { within: None })
+        })
+        .collect();
+    Some((
+        CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), RESULT_BODY)?,
+        NativeOption::Selection(Selection::named(Anchor::Current, picks).ok()?),
+    ))
+}
+
+/// State the bodies that each offset made, from the construction body
+/// records `records` (§12.3). An offset that is stated as suppressed made none.
+pub(crate) fn state_result_bodies(
+    listed: &[Listed],
+    records: &[RecordedBody],
+    keys: &BTreeMap<u32, BodyId>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    for entry in listed.iter().filter(|entry| entry.suppressed != Some(true)) {
+        let (named, by_list): (Vec<_>, Vec<_>) = records
+            .iter()
+            .filter(|record| {
+                record.creator.map_or_else(
+                    || record.features.contains(&entry.object),
+                    |creator| creator == entry.object,
+                )
+            })
+            .partition(|record| record.creator.is_some());
+        let made: BTreeSet<_> = named
+            .iter()
+            .chain(&by_list)
+            .map(|record| record.body_id)
+            .collect();
+        if made.is_empty() {
+            continue;
+        }
+        let Some(feature) = ir
+            .design
+            .features
+            .iter_mut()
+            .find(|feature| feature.id == feature_id(entry.object))
+        else {
+            continue;
+        };
+        if let FeatureOperation::Offset(offset) = &mut feature.definition.operation {
+            offset
+                .native_options
+                .extend(result_body_option(&made, keys));
+            if !by_list.is_empty() {
+                losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(
+                    "a construction body record states no creator identifier and lists the offset; the offset is assumed to have made the body",
+                ).with_entity(feature_id(entry.object).to_string()));
+            }
+        }
     }
 }

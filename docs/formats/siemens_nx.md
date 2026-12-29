@@ -548,10 +548,15 @@ identity frame carries the same text. Each UUID index is one-based and lies in `
 the corresponding occurrence ordinal with the UUID table independently of the
 prototype index.
 
-`part/attrs` has an `UgAttributes` root. Each `Attribute` supplies `owner`,
-`pdmBased`, `title`/`utf8title`, `value`/`utf8value`, `version`, and an XML schema
-type. UTF-8 title and value fields take precedence over their compatibility
-duplicates. JT and LWPA payloads are preview meshes.
+`part/attrs` has an `UgAttributes` root. Versions `3` and `4` (and later) share
+the same `Attribute` shape: each `Attribute` supplies `owner`, `pdmBased`,
+`title`/`utf8title`, `value`/`utf8value`, `version`, and an XML schema type.
+UTF-8 title and value fields take precedence over their compatibility
+duplicates. An empty `<UgAttributes/>` element states no attributes and charges
+no loss. When an element with `Attribute` children omits the root `version` or
+uses an undeclared `xsi` namespace prefix, the decoder reads it with the same
+shape (treating `xsi` as the XML Schema instance namespace) and charges
+`attribute.part-schema-assumed`. JT and LWPA payloads are preview meshes.
 
 `/Root/UG_PART/DisplayJT` begins with `version:u32 LE, count:u32 LE`, followed by `count` rows. Each row is `value:word_swapped_u64, header_offset:word_swapped_u64`. A word-swapped integer stores its high and low 32-bit words in significance order, with each word encoded little-endian: `integer = u32_le(first) << 32 | u32_le(second)`. The count and every row value are nonzero. Header offsets fit `u32`, are strictly increasing, follow the complete row table, remain within the stream, and address ASCII `Version ` JT headers. The index and rows retain their exact source offsets. The row value has no assigned byte-length, identity, topology, or presentation role. A missing row, zero value, oversized or nonmonotone offset, or missing JT header rejects the index atomically.
 
@@ -581,13 +586,19 @@ stored stream name; it is not a material display name when the suffix is an
 produce an asset; its bytes are retained as an unknown record and the decoder charges `container.noncanonical`.
 
 `/Root/qafmetadata` has a `folderContents` root and ordered `folderProperties`
-children. Each child carries `location` and `unmappedLocation` attributes,
-followed by one `createTime` and one `modifyTime` element. A material-texture
-catalog entry exists when `location` begins `materialsTif/` and exactly equals
-the path of a decoded `/Root/materialsTif/<name>` asset after removing
-`/Root/`. `unmappedLocation` begins `materialsTif/` and its nonempty suffix is
-the logical material-texture name. The relation retains both complete relative
-paths and both time strings. Duplicate asset mappings, a repeated `/Root/qafmetadata` entry, a missing texture asset, an unexpected child element, or incomplete time children invalidate the catalog atomically and give up each `/Root/qafmetadata` entry as an `asset-catalog` part (`record.unreadable`).
+children. Each child carries a `location` attribute and an optional
+`unmappedLocation` attribute, followed by one `createTime` and one `modifyTime`
+element. A child without `unmappedLocation` states no material-texture mapping
+and produces no catalog entry and no loss. A material-texture catalog entry
+exists when `location` begins `materialsTif/`, `unmappedLocation` is present,
+and `location` exactly equals the path of a decoded `/Root/materialsTif/<name>`
+asset after removing `/Root/`. `unmappedLocation` begins `materialsTif/` and its
+nonempty suffix is the logical material-texture name. The relation retains both
+complete relative paths and both time strings. Duplicate asset mappings, a
+repeated `/Root/qafmetadata` entry, a missing texture asset, an unexpected child
+element, or incomplete time children invalidate the catalog atomically and give
+up each `/Root/qafmetadata` entry as an `asset-catalog` part
+(`record.unreadable`).
 
 `EXTREFSTREAM` contains 12-byte `EXTREFSTREAM` magic, `version:u32 LE (3)`, `payload_size:u32 LE`, four unassigned bytes, a record region, and a trailing string table: `01` + `count:u32 LE` + `count × (len:u16 LE + control-free UTF-8)`. A string can have zero length. The record region's leading `0x00` is at byte 24 and the first directory pair follows at byte 25. The string table contains the name of the part itself, child `.prt` names, and paths (§9.1).
 
