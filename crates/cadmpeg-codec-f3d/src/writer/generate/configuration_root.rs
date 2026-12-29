@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
@@ -380,7 +381,12 @@ const _: () = assert!(ID_WIDTH > LONGEST_SUFFIX.len());
 /// `-` of a candidate is `n`, so the candidates are distinct, and one of the
 /// first `taken.len() + 1` is free.
 fn unique(stated: &str, taken: &BTreeSet<&str>) -> String {
-    let candidate = |ordinal: usize| {
+    let mut names = TakenNames::default();
+    for name in taken {
+        names.take(name);
+    }
+    let mut next = 1;
+    names.take_numbered(&mut next, |ordinal| {
         let suffix = format!("-{ordinal}");
         let capacity = TextCapacity::new(
             "DesignConfigurationRoot id",
@@ -388,11 +394,7 @@ fn unique(stated: &str, taken: &BTreeSet<&str>) -> String {
             ID_WIDTH - suffix.len(),
         );
         format!("{}{suffix}", capacity.fit(stated).text)
-    };
-    (1..=taken.len())
-        .map(candidate)
-        .find(|candidate| !taken.contains(candidate.as_str()))
-        .unwrap_or_else(|| candidate(taken.len() + 1))
+    })
 }
 
 impl Plan {

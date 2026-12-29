@@ -272,11 +272,9 @@ fn resolve_named_count(
     ext_links: &ExtLinkTable,
     exp_tables: &[ExpressionObjectTable<'_>],
 ) -> Option<u32> {
-    let link = ext_links.get(ref_index)?;
-    let val = crate::om::unique_candidate(exp_tables.iter().filter_map(|table| {
-        let idx = table.index_by_oid(link.object_id)?;
+    let val = super::resolve_unique_expression(ref_index, ext_links, exp_tables, |table, idx| {
         table.named_expression_scalar(idx)
-    }))?;
+    })?;
     if !val.is_finite() || val < 1.0 || val > f64::from(u32::MAX) {
         return None;
     }

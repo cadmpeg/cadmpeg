@@ -18,7 +18,7 @@ use cadmpeg_ir::topology::{Edge, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 
 use super::super::geometry::{placement_transform, GeometryData};
-use super::super::{decode_text, named_parameter, representation, RecordExt, ValueExt};
+use super::super::{named_parameter, representation, RecordExt, ValueExt};
 use super::{is_datum_target_name, measure, measure_context, shape_aspect_parameter, Annotations};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, Value};
@@ -161,18 +161,14 @@ fn parameter(
     let Some(record) = exchange.records().get(item) else {
         return Ok(Err("is no record".into()));
     };
-    let name = named_parameter(record, "REPRESENTATION_ITEM", 0)
-        .or_else(|| record.simple_name().and_then(|_| record.parameter(0)))
-        .and_then(|name| {
-            decode_text(
-                exchange,
-                name,
-                losses,
-                item,
-                "datum target parameter name",
-                StepLossCode::MetadataStringInvalid,
-            )
-        });
+    let name = super::super::decode_metadata_name(
+        exchange,
+        record,
+        item,
+        &[],
+        "datum target parameter name",
+        losses,
+    );
     let name = name.unwrap_or_default().trim().to_ascii_lowercase();
     let read = match name.as_str() {
         "orientation" => {

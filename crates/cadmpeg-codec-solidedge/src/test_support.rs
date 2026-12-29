@@ -1629,6 +1629,9 @@ pub(crate) use patterns::{
     FIRST_COPY, SECOND_MIRROR,
 };
 
+mod assembly_picks;
+pub(crate) use assembly_picks::{line_proxy_body, ref_plane_body};
+
 mod assembly;
 pub(crate) use assembly::{
     assembly_document, assembly_document_with_list, assembly_document_with_names,

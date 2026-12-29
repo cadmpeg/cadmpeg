@@ -2067,14 +2067,14 @@ include identifiers both present and absent in the vertex arena. An ASCII
 `datum_id`, `feat_id`, and `dim_id` fields. A reference's `datum_type` and
 `ref_info.ref_id` can match a row's `datum_type` and `datum_id`.
 `creo_prt.md` §8.9 defines the leading fields of the datum-definition and
-datum-tag rows. The decoder assigns the later definition rows to the slots
-after the prototype in order when their count equals the number of those
-slots, and joins each tag to its definition through `dtm_def_id`. A type-`5`
+datum-tag rows. The decoder assigns later definition rows to counted slots,
+including null slots separated by class references, and joins each tag to its
+definition through `dtm_def_id`. Row-prefix boundaries remain assumptions. A type-`5`
 leader uses the targets of the annotation dimension in that slot. Tolerance
 datum labels join datum identities by equal label.
 
-**Need.** Establish the end of a datum-definition row to assign slots when
-null slots occur between rows. Establish the namespace of `note_att` type
+**Need.** Establish the end of a datum-definition row independently of prefix
+and slot-count agreement. Establish the namespace of `note_att` type
 `64`. Establish the section that owns a type-`5` slot. Connect the
 `ref_info` references of a tolerance to the datum tags.
 
@@ -2118,13 +2118,22 @@ uses the unique `VisibGeom` face. A tolerance link and a datum leader also use
 the one visible face on the carrier of an `ActDatums` cylinder. The decoder
 records each ambiguous link with
 `pmi.target-namespace-ambiguous`. Attachments of type
-`16`, tolerance attachments of type `1`, a dimension whose two links name one
-edge, and placements of type `5` remain unresolved.
+`16`, tolerance attachments of type `1`, and a dimension whose two links name
+one edge remain unresolved. A type-4 placement names the frame above it. A
+type-5 placement repeats the selected dimension slot in its type-5 attachment.
+Both target joins are assumptions charged to `pmi.tolerance-target-inferred`.
 
 **Need.** Establish the native record that states a dimension's measured
 features before transferring an edge reference as a face target, and the
 target semantics of the unresolved attachment and placement types. Establish
 which section a type-`25` identifier selects when both sections define it.
+Establish note leader forms with `note_att` type `42`, multiple `ldr_paths`,
+and end-attachment types other than edge `1` and surface `25`. Establish the
+symbol-definition and symbol-leader records selected by a type-`4c` annotation.
+Establish which ordinary `Notes` rows are live when no annotation element
+selects them; stored duplicate note texts can have separate row slots.
+Establish the attribute text limit and prefix-agreement rule with controlled
+notes that change line wrapping, dimension references, and text length.
 
 **Note.** Attachment tests gave these results:
 
@@ -2143,6 +2152,11 @@ which section a type-`25` identifier selects when both sections define it.
 13. A dimension's `p_sld_info` always starts with its owner fields: a class reference can precede them.
 14. A type-`25` link always names a `VisibGeom` surface: size dimensions link `ActDatums` cylinders, and the visible faces on those carriers are the STEP-twin dimension targets.
 15. One surface identifier space spans `VisibGeom` and `ActDatums`: `creo_prt.md` states that an `ActDatums` cylinder number and a plane number do not join the other namespace by number.
+
+16. A type-4 placement names a dimension: stacked frame slots belong to
+`geom_tol_array`; a cyclic or ambiguous join establishes no target.
+17. An unselected type-2 note can be omitted as a duplicate tolerance frame:
+row type alone does not establish that it duplicates a transferred frame.
 ### PP-25. PMI attribute units
 
 **Question.** How does a nonempty neutral attribute `unit` field affect its

@@ -83,9 +83,14 @@ impl SupportUvValues {
         if sample_count < 2 {
             return [None, None];
         }
+        let rows = self.row_count();
+        if rows != sample_count && sample_count.checked_add(1) != Some(rows) {
+            return [None, None];
+        }
         let first = self
             .values()
             .chunks_exact(self.packing.width())
+            .take(sample_count)
             .map(|row| FiniteVector::from([row[0], row[1]]))
             .collect();
         let second = match self.packing {
@@ -93,6 +98,7 @@ impl SupportUvValues {
             SupportUvPacking::Form4 => Some(
                 self.values()
                     .chunks_exact(4)
+                    .take(sample_count)
                     .map(|row| FiniteVector::from([row[2], row[3]]))
                     .collect(),
             ),
@@ -129,5 +135,23 @@ mod tests {
             assert!(SupportUvValues::new(packing, values).is_err());
         }
         assert!(SupportUvPacking::try_from(1).is_err());
+    }
+
+    #[test]
+    fn seam_wrapped_values_array_keeps_chart_rows() {
+        let values = SupportUvValues::new(
+            SupportUvPacking::Form2,
+            vec![0.0, 1.0, 2.0, 3.0, std::f64::consts::TAU, 1.0],
+        )
+        .unwrap();
+        let lanes = values.support_uv(2);
+        let lane = lanes[0]
+            .as_ref()
+            .expect("n + 1 rows should keep the n chart rows");
+        assert_eq!(lane.as_slice().len(), 2);
+        assert_eq!(lane.as_slice()[0].get(), [0.0, 1.0]);
+        assert_eq!(lane.as_slice()[1].get(), [2.0, 3.0]);
+        assert!(values.support_uv(1)[0].is_none());
+        assert!(values.support_uv(4)[0].is_none());
     }
 }

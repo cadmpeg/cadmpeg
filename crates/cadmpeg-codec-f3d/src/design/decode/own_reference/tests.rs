@@ -2,8 +2,9 @@
 
 use super::precedes_closing_table;
 use crate::design::decode::body::decode_stream;
+use crate::test_support::push_marked_reference;
 use crate::test_support::recipe_prefix::{recipe_prefix, Name};
-use crate::test_support::{lp_ascii, push_marked_reference};
+use cadmpeg_test_support::bytes::push_lp;
 
 const FAMILIES: [&str; 5] = [
     "body_recipe_data",
@@ -19,7 +20,7 @@ fn own_references(family: &str, prefixes: &[Vec<u8>]) -> Vec<i32> {
     let mut bytes = Vec::new();
     for prefix in prefixes {
         bytes.extend_from_slice(prefix);
-        lp_ascii(&mut bytes, family);
+        push_lp(&mut bytes, family);
         bytes.extend_from_slice(&[0xff; 8]);
     }
     let mut recipes = Vec::new();
