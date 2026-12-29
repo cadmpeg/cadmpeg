@@ -949,3 +949,58 @@ fn xmt_txt_companion_stream_detects_inspects_and_decodes_like_x_t() {
         cadmpeg_core::serde_erase::json::to_value(&baseline.ir().geometry).unwrap()
     );
 }
+
+#[test]
+fn wire_only_closed_circle_reports_geometry_transferred() {
+    let decoded = circle_wire(WireCircle {
+        curve: b'+',
+        fin: b'+',
+        ring: true,
+    });
+    let model = &decoded.ir().geometry;
+    assert!(
+        model.faces.is_empty() && model.surfaces.is_empty() && model.points.is_empty(),
+        "expected wire-only fixture with no faces, surfaces, or points"
+    );
+    assert!(!model.curves.is_empty() && !model.edges.is_empty());
+    assert!(decoded.report().geometry_transferred());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != XtLossCode::GeometryFramedWithoutCarriers.kind()));
+}
+
+#[test]
+fn spindle_torus_face_states_its_sheet() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(2, 3, 3, 5)
+        .region(5, 2, 3, (1, 1), b'S')
+        .shell(3, 2, 5, 10);
+    nodes.torus(4, [0.0; 3], [0.0, 0.0, 1.0], 0.003, 0.005, [1.0, 0.0, 0.0]);
+    nodes.face(10, 3, 11, 4, true, (1, 1), 1);
+    nodes.loop_(11, 12, 10, 1);
+    nodes.fin(12, 11, 12, 12, 13, 1, 1, true).byte_at(22, b'?');
+    nodes.vertex(13, 12, 14).point(14, [0.008, 0.0, 0.0]);
+    let mut stream = b"PS".to_vec();
+    for text in [&b": TRANSMIT FILE (partition)"[..], b"SCH_999_999_13006"] {
+        stream.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        stream.extend_from_slice(text);
+    }
+    stream.extend_from_slice(&nodes.stream_body());
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    let [construction] = decoded.ir().geometry.procedural_surfaces.as_slice() else {
+        panic!(
+            "expected one degenerate torus construction, got {:?}",
+            decoded.ir().geometry.procedural_surfaces
+        );
+    };
+    assert!(matches!(
+        construction.definition(),
+        ProceduralSurfaceDefinition::DegenerateTorus { select_outer: true }
+    ));
+}

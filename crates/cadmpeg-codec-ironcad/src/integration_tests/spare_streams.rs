@@ -119,6 +119,48 @@ fn a_layer_stream_that_does_not_unframe_states_the_reason() {
     assert_a_stream_that_does_not_unframe_states_the_reason("Shared Objects");
 }
 
+#[test]
+fn framed_acis_body_without_carriers_charges_blocking_loss() {
+    use crate::test_support::{acis_stream, Sab};
+    use cadmpeg_ir::report::Severity;
+
+    let body = acis_stream(&[
+        Sab::Name("body"),
+        Sab::Ref(-1),
+        Sab::Ref(-1),
+        Sab::Ref(-1),
+        Sab::Ref(-1),
+        Sab::Ref(-1),
+        Sab::Ref(-1),
+        Sab::End,
+    ]);
+    let brep = framed(&node(&[node(&[
+        node(&[node(&[node(&[])]), record(ACIS, &body)]),
+        record(ACIS, &body),
+    ])]));
+    let result = decode(
+        &[
+            (BREP_DATA, &brep),
+            (DOCUMENT_DATA, &[]),
+            (SHAPE_DATA, &framed(&[0; 16])),
+        ],
+        &DecodeOptions::default(),
+    );
+    assert!(!result.report().geometry_transferred());
+    let found = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == "geometry.framed-without-carriers")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected geometry.framed-without-carriers loss, got {:?}",
+                result.report().losses
+            )
+        });
+    assert_eq!(found.severity, Severity::Blocking);
+}
+
 /// `bytes` with the first two data sectors of the stream of `length` bytes
 /// exchanged in place and in the table, so that its chain is not contiguous.
 fn fragmented(mut bytes: Vec<u8>, content: &[u8]) -> Vec<u8> {
