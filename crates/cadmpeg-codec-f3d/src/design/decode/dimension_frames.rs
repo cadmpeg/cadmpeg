@@ -10,6 +10,7 @@ use crate::design::construction_recipe_family_name_len;
 use crate::design::decode::meta::{
     asset_settings_registration, decode_types, metadata_for_bulk_stream,
     scan_cached_primary_frames, stream_types_by_class_tag, AssetSettingsRegistration,
+    CachedDesignPrimaryFrame,
 };
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
@@ -1842,7 +1843,8 @@ pub(crate) fn decode_dimension_annotation_frames(
         }
         let mut registered = Vec::new();
         let mut repeating = Vec::new();
-        for (start, end) in registered_dimension_frames(scan, &entry.name)? {
+        for record in registered_dimension_frames(scan, &entry.name)? {
+            let (start, end) = (record.start, record.end);
             if decoded.get(&(stream, u64_from_index(start))) == Some(&false) {
                 continue;
             }
@@ -1930,13 +1932,13 @@ enum Anchor {
     End,
 }
 
-/// The extent of each record of `bulk_entry_name` that the sibling
+/// Each record of `bulk_entry_name` that the sibling
 /// `MetaStream` registers to a dimension frame type. A stream whose record
 /// index does not read has none.
 fn registered_dimension_frames(
     scan: &ContainerScan,
     bulk_entry_name: &str,
-) -> Result<Vec<(usize, usize)>, CodecError> {
+) -> Result<Vec<CachedDesignPrimaryFrame>, CodecError> {
     let Some(meta) = metadata_for_bulk_stream(scan, bulk_entry_name)?.filter(|meta| {
         meta.types
             .iter()
@@ -1954,7 +1956,7 @@ fn registered_dimension_frames(
                 .get(frame.type_ordinal)
                 .is_some_and(|row| typed::is_dimension_frame_type(row.type_guid.as_str()))
         })
-        .map(|frame| (frame.start, frame.end))
+        .cloned()
         .collect())
 }
 
@@ -1977,11 +1979,11 @@ pub(crate) fn unread_dimension_frames(
             continue;
         }
         let bytes = scan.entry_bytes(&entry.name)?;
-        for (start, end) in frames {
-            let offset = u64_from_index(start);
-            if has_dimension_frame_head(bytes, start)
+        for record in frames {
+            let offset = u64_from_index(record.start);
+            if has_dimension_frame_head(bytes, record.start)
                 && !read.contains(&(stream.as_str(), offset))
-                && frame_owner(bytes, start, end)
+                && frame_owner(bytes, record.start, record.end)
                     .is_none_or(|owner| !stated.contains(&(stream.as_str(), owner)))
             {
                 unread.entry(stream.clone()).or_default().push(offset);
