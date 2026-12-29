@@ -2419,8 +2419,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         }
     }
 
+    /// The section at `s`. Each station allows the fallback solves anew to the
+    /// balls that this ball rolls on, because one fit has many stations.
     fn section(&self, s: f64) -> Option<SectionPoles> {
         self.foot_miss.set(None);
+        for side in self.sides.iter().flatten() {
+            if let Side::Blend(blend) = side {
+                blend.allow_station();
+            }
+        }
         let Some(center) = self.center(s) else {
             self.fail(match self.foot_miss.get() {
                 Some(side) => FitFailure::Foot { side, s },
@@ -3194,6 +3201,66 @@ mod tests {
         let fitted = geometry.fit(ends(&vertices)).unwrap();
         assert_eq!(fitted.surface.pole_grid(), prior.surface.pole_grid());
         assert_eq!(fitted.surface.u_knots(), prior.surface.u_knots());
+    }
+
+    #[test]
+    fn a_station_solves_after_the_ball_it_rolls_on_spent_its_fallback_solves() {
+        let floor = floor_plane();
+        let wall = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        // The last span leaves the center locus, so its centers are solved.
+        let inner_spine = polyline(
+            &[0.0, 10.0, 12.0],
+            &[
+                Point3::new(0.0, 1.0, 1.0),
+                Point3::new(10.0, 1.0, 1.0),
+                Point3::new(12.0, 1.0, 2.0),
+            ],
+        );
+        let outer_spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
+                3,
+                vec![0.0, 0.0, 0.0, 0.0, 12.0, 12.0, 12.0, 12.0],
+                cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
+                    points: [0.0, 4.0, 8.0, 12.0]
+                        .map(|x| Point3::new(x, 1.0, 3.0))
+                        .to_vec(),
+                },
+                false,
+            )
+            .unwrap(),
+        ));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let inner = std::rc::Rc::new(super::BlendGeometry::with_sides(
+            &ctx,
+            &inner_spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+            1.0,
+            &solved_spines,
+        ));
+        let outer = super::BlendGeometry::with_sides(
+            &ctx,
+            &outer_spine,
+            [
+                vec![Side::Blend(std::rc::Rc::clone(&inner))],
+                vec![Side::Surface(&wall)],
+            ],
+            1.0,
+            &solved_spines,
+        );
+        inner
+            .fallback_solves
+            .set(super::MAX_POLYLINE_FALLBACK_SOLVES);
+        let section = outer.section(11.0).unwrap();
+        assert!(inner.fallback_solves.get() > 0);
+        assert!(super::arc_point(&section, 0.0).distance(Point3::new(11.0, 1.0, 2.0)) < 1.0e-9);
+        assert!(super::arc_point(&section, 1.0).distance(Point3::new(11.0, 0.0, 3.0)) < 1.0e-9);
     }
 
     #[test]
