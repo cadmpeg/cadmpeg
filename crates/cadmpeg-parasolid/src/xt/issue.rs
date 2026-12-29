@@ -96,6 +96,15 @@ pub enum XtLoss {
         /// Byte offset of the `SWEPT_SURF` record in the inflated stream.
         offset: usize,
     },
+    /// A swept or spun surface whose section or profile curve does not resolve.
+    CarrierSurfaceProfileUnresolved {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Byte offset of the surface record in the inflated stream.
+        offset: usize,
+        /// Record type name (`SWEPT_SURF` or `SPUN_SURF`).
+        kind: &'static str,
+    },
     /// A spun surface transfers as the full revolution about its profile.
     CarrierSpunFrameAssumed {
         /// Ordinal of the stream in the caller's stream list.
@@ -1020,6 +1029,7 @@ impl XtLoss {
             | Self::SchemaFieldListsAssumed { stream, .. }
             | Self::CarrierBlendSubtypeAssumed { stream, .. }
             | Self::CarrierSweptScaleAssumed { stream, .. }
+            | Self::CarrierSurfaceProfileUnresolved { stream, .. }
             | Self::CarrierSpunFrameAssumed { stream, .. }
             | Self::CarrierMeshReceiveAssumed { stream, .. }
             | Self::CarrierMeshNotTransferred { stream, .. }
@@ -1106,6 +1116,11 @@ impl std::fmt::Display for XtLoss {
                 "SWEPT_SURF at stream byte {offset} states a scale that is not the least \
                  curvature radius of its section; the surface transfers as the sweep at unit \
                  parameter speed"
+            ),
+            Self::CarrierSurfaceProfileUnresolved { offset, kind, .. } => write!(
+                f,
+                "{kind} at stream byte {offset} references a profile curve that does not \
+                 resolve; the surface is omitted"
             ),
             Self::CarrierSpunFrameAssumed {
                 offset,
@@ -1443,6 +1458,28 @@ pub enum XtCompletionLoss {
     LanesUnresolved(String),
     /// Surface-intersection constructions are not transferred.
     IntersectionsRejected(String),
+}
+
+impl XtCompletionLoss {
+    /// Unwraps the report message of this completion loss.
+    #[must_use]
+    pub fn into_message(self) -> String {
+        match self {
+            Self::PhasesBounded(message)
+            | Self::LanesUnresolved(message)
+            | Self::IntersectionsRejected(message) => message,
+        }
+    }
+}
+
+impl std::fmt::Display for XtCompletionLoss {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PhasesBounded(message)
+            | Self::LanesUnresolved(message)
+            | Self::IntersectionsRejected(message) => formatter.write_str(message),
+        }
+    }
 }
 
 /// Each loss of the geometric completion of one decode, in report order.

@@ -9945,6 +9945,66 @@
         "connectors"
       ]
     },
+    "CountSubject": {
+      "description": "The subject of a declared control count.",
+      "oneOf": [
+        {
+          "description": "Direct occurrences owned by an assembly definition.",
+          "type": "string",
+          "const": "children"
+        },
+        {
+          "description": "Presentation annotations of a part or document.",
+          "type": "string",
+          "const": "annotations"
+        },
+        {
+          "description": "Semantic location dimensions.",
+          "type": "string",
+          "const": "dimensional_locations"
+        },
+        {
+          "description": "Semantic size dimensions.",
+          "type": "string",
+          "const": "dimensional_sizes"
+        },
+        {
+          "description": "Semantic geometric tolerance records, including composite segments.",
+          "type": "string",
+          "const": "geometric_tolerances"
+        },
+        {
+          "description": "Distinct composite tolerance upper segments with lower segments.",
+          "type": "string",
+          "const": "composite_tolerances"
+        },
+        {
+          "description": "Distinct datums established by datum features only (excluding datums\nestablished solely by datum targets).",
+          "type": "string",
+          "const": "datums"
+        },
+        {
+          "description": "Semantic datum target records.",
+          "type": "string",
+          "const": "datum_targets"
+        },
+        {
+          "description": "Saved views.",
+          "type": "string",
+          "const": "views"
+        },
+        {
+          "description": "User-defined attributes.",
+          "type": "string",
+          "const": "attributes"
+        },
+        {
+          "description": "Plies of a composite layup.",
+          "type": "string",
+          "const": "plies"
+        }
+      ]
+    },
     "Coupling": {
       "description": "A coupling of the rotations or translations of two members.",
       "oneOf": [
@@ -12725,6 +12785,32 @@
             "kind",
             "value"
           ]
+        },
+        {
+          "description": "An exact nonnegative whole count of the named subject.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "count"
+            },
+            "subject": {
+              "description": "The counted subject.",
+              "$ref": "#/$defs/CountSubject"
+            },
+            "value": {
+              "description": "The stated count.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subject",
+            "value"
+          ]
         }
       ]
     },
@@ -12770,6 +12856,25 @@
           "required": [
             "kind",
             "bodies"
+          ]
+        },
+        {
+          "description": "One placed occurrence, in the coordinates of the root definition\nchain that places it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "occurrence"
+            },
+            "occurrence": {
+              "description": "The occurrence.",
+              "$ref": "#/$defs/OccurrenceId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "occurrence"
           ]
         },
         {
@@ -32825,6 +32930,22 @@
         "temperature": {
           "description": "Temperature in kelvins.",
           "$ref": "#/$defs/PositiveReal"
+        },
+        "temperature_range": {
+          "description": "Least and greatest temperature in kelvins over which the property\napplies. Absent when both bounds are `None`.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PositiveReal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minItems": 2,
+          "maxItems": 2
         },
         "moisture": {
           "description": "Mass of water divided by the dry mass.",

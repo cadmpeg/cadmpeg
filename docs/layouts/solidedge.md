@@ -3998,6 +3998,44 @@ Unstated regions:
 - `0..104` (104 B): Fields before the marker are not read.
 - `112..158` (46 B): Fields between the target references are not read.
 
+## `dimension_older_348`
+
+Spec §7.1 · layout: byte offsets · size: 166 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 100 | 4 | `marker` | `u32` | little | spec | The 348-byte dimension form · value `1` |
+| 104 | 4 | `target` | `u32` | little | spec | The 348-byte dimension form |
+| 154 | 4 | `target_repeat` | `u32` | little | spec | The 348-byte dimension form |
+| 158 | 8 | `value` | `f64` | little | spec | The 348-byte dimension form |
+
+Unstated regions:
+
+- `0..100` (100 B): Fields before the marker are not read.
+- `108..154` (46 B): Fields between the target references are not read.
+
+## `dimension_legacy_317`
+
+Spec §7.1 · layout: byte offsets · size: 142 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 92 | 4 | `marker` | `u32` | little | spec | The 317-byte dimension form · value `1` |
+| 96 | 4 | `target` | `u32` | little | spec | The 317-byte dimension form |
+| 130 | 4 | `target_repeat` | `u32` | little | spec | The 317-byte dimension form |
+| 134 | 8 | `value` | `f64` | little | spec | The 317-byte dimension form |
+
+Unstated regions:
+
+- `0..92` (92 B): Fields before the marker are not read.
+- `100..130` (30 B): Fields between the target references are not read.
+
 ## `dimension_legacy_325`
 
 Spec §7.1 · layout: byte offsets · size: 150 B
@@ -4996,6 +5034,37 @@ Unstated regions:
 - `888..912` (24 B): Other feature fields.
 - `916..940` (24 B): Other feature fields.
 - `944..968` (24 B): Other feature fields.
+
+## `reference_plane_parent_slots`
+
+Spec §8.2 · layout: byte offsets · size: 268 B
+
+Offsets are relative to the end of the counted construction function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/reference_planes/parents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `kind` | `u32` | little | spec | \| 40 \| identifier of a `Double Value Object`, the construction type \| |
+| 68 | 4 | `first_parent` | `u32` | little | spec | \| 68 \| first parent \| |
+| 96 | 4 | `second_parent` | `u32` | little | spec | \| 96 \| second parent \| |
+| 124 | 4 | `edge` | `u32` | little | spec | \| 124 \| edge or third point \| |
+| 152 | 4 | `measure` | `u32` | little | spec | \| 152 \| distance or angle scalar, or curve-end scalar \| |
+| 180 | 4 | `side` | `u32` | little | spec | \| 180 \| identifier of a `Double Value Object`, the side \| |
+| 208 | 4 | `edge_sense` | `u32` | little | spec | \| 208 \| identifier of a `Double Value Object`, the edge sense \| |
+| 264 | 4 | `key_point` | `u32` | little | spec | \| 264 \| key point \| |
+
+Unstated regions:
+
+- `0..40` (40 B): Other operand data and slot headers.
+- `44..68` (24 B): Other operand data and slot headers.
+- `72..96` (24 B): Other operand data and slot headers.
+- `100..124` (24 B): Other operand data and slot headers.
+- `128..152` (24 B): Other operand data and slot headers.
+- `156..180` (24 B): Other operand data and slot headers.
+- `184..208` (24 B): Other operand data and slot headers.
+- `212..264` (52 B): Other operand data and slot headers.
 
 ## Not tabulated
 

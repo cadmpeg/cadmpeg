@@ -62,15 +62,18 @@ pub(super) fn decode(
         definitions_by_shape,
     } = sources;
     if !exchange.has_entity("PROPERTY_DEFINITION") {
+        let mut losses = Vec::new();
+        quality_reports::check_exchange(exchange, &mut losses);
         return Ok(StageOutcome {
             value: (),
             claims: Claims::default(),
             notes: Vec::new(),
-            losses: Vec::new(),
+            losses,
         });
     }
     if !exchange.has_entity("PROPERTY_DEFINITION_REPRESENTATION") {
-        let (claims, losses) = materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        let (claims, losses) =
+            materials::decode(exchange, geometry, definitions_by_shape, ir, ctx)?;
         return Ok(StageOutcome {
             value: (),
             claims: claims.into(),
@@ -285,9 +288,10 @@ pub(super) fn decode(
         !matches!(&attribute.target.entity, AttributeTarget::Point(point) if removed_points.contains(point.as_str()))
     });
     let (material_claims, mut material_losses) =
-        materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        materials::decode(exchange, geometry, definitions_by_shape, ir, ctx)?;
     typed.extend(material_claims);
     losses.append(&mut material_losses);
+    quality_reports::check_exchange(exchange, &mut losses);
     Ok(StageOutcome {
         value: (),
         claims: typed.into(),
@@ -749,5 +753,8 @@ mod materials;
 mod ap242_rules;
 #[cfg(test)]
 mod ap242_rules_tests;
+mod quality_reports;
+#[cfg(test)]
+mod quality_reports_tests;
 #[cfg(test)]
 mod tests;

@@ -52,8 +52,8 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
-    ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
+    AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId,
+    ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
@@ -166,7 +166,8 @@ fn map_law_formula(
 
 use super::attributes::{
     attribute_chain_color_carrier, attribute_chain_name_with, attribute_owner, collect_attributes,
-    decode_transform, host_or_parent, source_attribute, unknown_record_id,
+    decode_transform, host_or_parent, scoped_source_attribute, scoped_source_attribute_all_tokens,
+    source_attribute, unknown_record_id,
 };
 use super::dense::{
     IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks, FLAG_EMPTY_HEAD,
@@ -2932,6 +2933,15 @@ fn emit_blend_surface(
     parts: BlendSurfaceParts,
     format: IdFormat,
 ) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
+    emit_blend_surface_at(out, &brep_key!(i), parts, format)
+}
+
+fn emit_blend_surface_at(
+    out: &mut AsmBrep,
+    prefix: &cadmpeg_ir::ids::IdentityKey,
+    parts: BlendSurfaceParts,
+    format: IdFormat,
+) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
     let BlendSurfaceParts {
         supports,
         spine,
@@ -2946,7 +2956,7 @@ fn emit_blend_surface(
                 format,
                 SurfaceId,
                 "procedural_surface",
-                brep_key!(i, ":support", side)
+                brep_key!(prefix.clone(), ":support", side)
             );
             out.surfaces.push(Surface::new(support_id.clone(), support));
             resolved_supports[side] = Some(BlendSupport {
@@ -2962,7 +2972,7 @@ fn emit_blend_surface(
                     format,
                     CurveId,
                     "procedural_surface",
-                    brep_key!(i, ":spine")
+                    brep_key!(prefix.clone(), ":spine")
                 );
                 out.curves.push(Curve::new(
                     spine_id.clone(),
@@ -2978,12 +2988,12 @@ fn emit_blend_surface(
                 let [first_native, second_native] = *native.sides;
                 let resolved_sides = [
                     {
-                        let prefix = brep_key!(i, ":native_side0");
-                        emit_rolling_ball_side(out, format, prefix, first_native)?
+                        let side_prefix = brep_key!(prefix.clone(), ":native_side0");
+                        emit_rolling_ball_side(out, format, side_prefix, first_native)?
                     },
                     {
-                        let prefix = brep_key!(i, ":native_side1");
-                        emit_rolling_ball_side(out, format, prefix, second_native)?
+                        let side_prefix = brep_key!(prefix.clone(), ":native_side1");
+                        emit_rolling_ball_side(out, format, side_prefix, second_native)?
                     },
                 ];
                 for (side_index, side) in resolved_sides.iter().enumerate() {
@@ -2999,21 +3009,23 @@ fn emit_blend_surface(
                     format,
                     CurveId,
                     "procedural_surface",
-                    brep_key!(i, ":native_slice")
+                    brep_key!(prefix.clone(), ":native_slice")
                 );
                 out.curves.push(Curve::new(slice.clone(), native.slice));
                 let third = native
                     .third
                     .map(|side| -> Result<_, cadmpeg_core::CodecError> {
                         Ok({
-                            let prefix = brep_key!(i, ":native_third");
+                            let third_prefix = brep_key!(prefix.clone(), ":native_third");
                             let surface = {
                                 {
                                     Ok::<_, cadmpeg_core::CodecError>(brep_id!(
                                         format,
                                         SurfaceId,
                                         "procedural_surface",
-                                        prefix.clone().then(cadmpeg_ir::identity_key!(":surface"))
+                                        third_prefix
+                                            .clone()
+                                            .then(cadmpeg_ir::identity_key!(":surface"))
                                     ))
                                 }
                             }?;
@@ -3023,7 +3035,7 @@ fn emit_blend_surface(
                                 format,
                                 CurveId,
                                 "procedural_surface",
-                                prefix.then(cadmpeg_ir::identity_key!(":curve"))
+                                third_prefix.then(cadmpeg_ir::identity_key!(":curve"))
                             );
                             out.curves.push(Curve::new(
                                 curve.clone(),
@@ -3784,6 +3796,36 @@ fn emit_support_slot(
                 sum.second,
                 sum.basepoint,
                 sum.revision_form,
+            )
+            .ok()?;
+            out.procedural_surfaces.push((
+                id.clone(),
+                ProceduralSurface::new(construction_id.clone(), definition, None),
+            ));
+            SurfaceGeometry::Procedural {
+                construction: construction_id,
+                cache: None,
+            }
+        }
+        SupportSlot::Blend(blend) => {
+            let construction_key = brep_key!(key, ":construction");
+            let construction_id = brep_id!(
+                format,
+                ProceduralSurfaceId,
+                "procedural_curve",
+                construction_key.clone()
+            );
+            let definition = emit_blend_surface_at(
+                out,
+                &construction_key,
+                BlendSurfaceParts {
+                    supports: Box::new(blend.supports),
+                    spine: Some(blend.spine),
+                    radius_offsets: blend.radius_offsets,
+                    cross_section: blend.cross_section,
+                    native: None,
+                },
+                format,
             )
             .ok()?;
             out.procedural_surfaces.push((
@@ -4955,6 +4997,9 @@ enum AttrHostKind {
     Coedge,
     Edge,
     Vertex,
+    Surface,
+    Curve,
+    Point,
 }
 
 fn build_attr_target(
@@ -4993,7 +5038,196 @@ fn build_attr_target(
         AttrHostKind::Vertex => Some(AttributeTarget::Vertex(<VertexId>::from(
             id_cache.for_pos(canon_pos, index),
         ))),
+        AttrHostKind::Surface => Some(AttributeTarget::Surface(SurfaceId::from(
+            id_cache.for_pos(canon_pos, index),
+        ))),
+        AttrHostKind::Curve => Some(AttributeTarget::Curve(CurveId::from(
+            id_cache.for_pos(canon_pos, index),
+        ))),
+        AttrHostKind::Point => Some(AttributeTarget::Point(PointId::from(
+            id_cache.for_pos(canon_pos, index),
+        ))),
     }
+}
+
+fn token_int(token: &Token) -> Option<i64> {
+    match token {
+        Token::Char(value) => Some(i64::from(*value)),
+        Token::Short(value) => Some(i64::from(*value)),
+        Token::Long(value) | Token::Enum(value) | Token::Int64(value) => Some(*value),
+        _ => None,
+    }
+}
+
+fn body_collection_refs<'a>(tokens: &'a [&'a Token]) -> Option<&'a [&'a Token]> {
+    if !matches!(tokens.first(), Some(Token::Ref(-1))) {
+        return None;
+    }
+    // Save format < 700 stores `[attr, flag, count, body_refs...]`;
+    // save format >= 700 adds the entity-id integer before `flag`.
+    for header_len in [3_usize, 4_usize] {
+        let header = tokens.get(1..header_len)?;
+        if !header.iter().all(|token| token_int(token).is_some()) {
+            continue;
+        }
+        let Some(count) = header.last().copied().and_then(token_int) else {
+            continue;
+        };
+        let rest = &tokens[header_len..];
+        if usize::try_from(count).ok() == Some(rest.len())
+            && rest.iter().all(|token| matches!(token, Token::Ref(_)))
+        {
+            return Some(rest);
+        }
+    }
+    None
+}
+
+fn valid_body_collection(record: &Record, view: &RecordTableView, reach: &ReachableBits) -> bool {
+    if record.name != "bdycol-kcp" {
+        return false;
+    }
+    let chunks: Vec<&Token> = record.chunks().collect();
+    let Some(body_refs) = body_collection_refs(&chunks) else {
+        return false;
+    };
+    body_refs.iter().all(|token| {
+        let Token::Ref(body_idx) = **token else {
+            return false;
+        };
+        view.pos_of(body_idx).is_some_and(|pos| {
+            view.kinds[pos] == RecordKind::Body && reach.has(view.canon_pos(pos), R_EMITTED_BODY)
+        })
+    })
+}
+
+fn emit_body_collection_attributes_dense(
+    out: &mut AsmBrep,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    reach: &mut ReachableBits,
+    id_cache: &mut IdCache,
+    format: IdFormat,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for (pos, raw) in records.iter().enumerate() {
+        let canon = view.canon_pos(pos);
+        if reach.has(canon, R_EMITTED_ATTR) {
+            continue;
+        }
+        let record = raw.as_ref();
+        if !valid_body_collection(record, view, reach) {
+            continue;
+        }
+        let id = brep_id!(format, AttributeId, "attribute", record.index);
+        out.attributes.push(scoped_source_attribute(
+            record,
+            id,
+            AttributeTarget::Document,
+            |index| id_cache.for_raw_index(index).as_str().to_owned(),
+        )?);
+        reach.insert(canon, R_EMITTED_ATTR);
+    }
+    Ok(())
+}
+
+fn scalar_eye_refinement_value(token: &Token) -> bool {
+    match token {
+        Token::Float(value) => value.is_finite(),
+        Token::Double(value) => value.is_finite(),
+        Token::True | Token::False | Token::Str(_) => true,
+        _ => token_int(token).is_some(),
+    }
+}
+
+fn consume_eye_refinement_string<'a>(
+    tokens: &'a [&'a Token],
+) -> Option<(&'a str, &'a [&'a Token])> {
+    match tokens {
+        [Token::Str(name), rest @ ..] => Some((name.as_str(), rest)),
+        // Pre-700 text streams omit the `@` prefix on counted strings, so the
+        // lexer emits `(integer length, identifier)` pairs (where the length
+        // may include trailing whitespace absorbed before the next field).
+        [len_tok, Token::Ident(name), rest @ ..] => {
+            let len = token_int(len_tok).and_then(|value| usize::try_from(value).ok())?;
+            (len >= name.as_str().len()).then_some((name.as_str(), rest))
+        }
+        _ => None,
+    }
+}
+
+fn valid_eye_refinement(record: &Record) -> bool {
+    if record.name != "eye_refinement" {
+        return false;
+    }
+    // Use `record.tokens` directly because `record.chunks()` strips
+    // `Token::Ident`, which pre-700 text streams emit for unprefixed counted
+    // string keys and the `end_fields` sentinel.
+    let tokens: Vec<&Token> = record.tokens.iter().collect();
+    let Some((Token::Ref(-1), mut rest)) = tokens.split_first() else {
+        return false;
+    };
+    while let Some((key, after_key)) = consume_eye_refinement_string(rest) {
+        if key == "end_fields" {
+            return after_key.is_empty();
+        }
+        let Some((value, after_value)) = after_key.split_first() else {
+            return false;
+        };
+        if !scalar_eye_refinement_value(value) {
+            return false;
+        }
+        rest = after_value;
+    }
+    false
+}
+
+fn emit_referenced_eye_refinements_dense(
+    out: &mut AsmBrep,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    reach: &mut ReachableBits,
+    id_cache: &mut IdCache,
+    format: IdFormat,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for &pos in &view.attribs {
+        let canon = view.canon_pos(pos);
+        if !reach.has(canon, R_EMITTED_ATTR) {
+            continue;
+        }
+        let record = records[pos].as_ref();
+        if record.name != "ref_vt-eye-attrib" {
+            continue;
+        }
+        let Some(base) = crate::sab::AttributeBase::of(record) else {
+            continue;
+        };
+        if base == crate::sab::AttributeBase::Compact {
+            continue;
+        }
+        let Some(target_idx) = record.ref_at(base.payload_chunk()) else {
+            continue;
+        };
+        let Some(target_pos) = view.pos_of(target_idx) else {
+            continue;
+        };
+        let target_canon = view.canon_pos(target_pos);
+        if reach.has(target_canon, R_EMITTED_ATTR) {
+            continue;
+        }
+        let target_record = records[target_pos].as_ref();
+        if !valid_eye_refinement(target_record) {
+            continue;
+        }
+        let id = brep_id!(format, AttributeId, "attribute", target_record.index);
+        out.attributes.push(scoped_source_attribute_all_tokens(
+            target_record,
+            id,
+            AttributeTarget::Document,
+            |index| id_cache.for_raw_index(index).as_str().to_owned(),
+        )?);
+        reach.insert(target_canon, R_EMITTED_ATTR);
+    }
+    Ok(())
 }
 
 pub(super) fn emit_attributes_dense(
@@ -5015,32 +5249,57 @@ pub(super) fn emit_attributes_dense(
     let face_edge_only = reach.unit;
     for pos in 0..records.len() {
         let canon = view.canon_pos(pos);
+        let bits = reach.bits(canon);
         let host = match view.kinds[pos] {
-            RecordKind::Body if !face_edge_only && reach.has(canon, R_EMITTED_BODY) => {
+            RecordKind::Body if !face_edge_only && (bits & R_EMITTED_BODY) != 0 => {
                 Some(AttrHostKind::Body)
             }
-            RecordKind::Shell if !face_edge_only && reach.has(canon, R_EMITTED_SHELL) => {
+            RecordKind::Shell if !face_edge_only && (bits & R_EMITTED_SHELL) != 0 => {
                 Some(AttrHostKind::Shell)
             }
             RecordKind::RegionOrLump if !face_edge_only && region_body_pos.contains_key(&canon) => {
                 Some(AttrHostKind::RegionBody)
             }
-            RecordKind::Face if reach.has(canon, R_FACE) => Some(AttrHostKind::Face),
-            RecordKind::Loop if !face_edge_only && reach.has(canon, R_LOOP) => {
-                Some(AttrHostKind::Loop)
-            }
+            RecordKind::Face if (bits & R_FACE) != 0 => Some(AttrHostKind::Face),
+            RecordKind::Loop if !face_edge_only && (bits & R_LOOP) != 0 => Some(AttrHostKind::Loop),
             RecordKind::Coedge | RecordKind::TCoedge
-                if !face_edge_only && reach.has(canon, R_COEDGE) =>
+                if !face_edge_only && (bits & R_COEDGE) != 0 =>
             {
                 Some(AttrHostKind::Coedge)
             }
-            RecordKind::Edge | RecordKind::TEdge if reach.has(canon, R_EDGE) => {
+            RecordKind::Edge | RecordKind::TEdge if (bits & R_EDGE) != 0 => {
                 Some(AttrHostKind::Edge)
             }
             RecordKind::Vertex | RecordKind::TVertex
-                if !face_edge_only && reach.has(canon, R_VERTEX) =>
+                if !face_edge_only && (bits & R_VERTEX) != 0 =>
             {
                 Some(AttrHostKind::Vertex)
+            }
+            RecordKind::Plane
+            | RecordKind::Cone
+            | RecordKind::Sphere
+            | RecordKind::Torus
+            | RecordKind::MeshSurface
+            | RecordKind::Spline
+                if !face_edge_only
+                    && (bits & R_EMITTED_ENTITY) != 0
+                    && (bits & (R_SURFACE | R_UNKNOWN_SURFACE)) != 0 =>
+            {
+                Some(AttrHostKind::Surface)
+            }
+            RecordKind::Straight
+            | RecordKind::Ellipse
+            | RecordKind::DegenerateCurve
+            | RecordKind::Spline
+            | RecordKind::Intcurve
+                if !face_edge_only && (bits & R_EMITTED_ENTITY) != 0 && (bits & R_CURVE) != 0 =>
+            {
+                Some(AttrHostKind::Curve)
+            }
+            RecordKind::Point
+                if !face_edge_only && (bits & R_EMITTED_ENTITY) != 0 && (bits & R_POINT) != 0 =>
+            {
+                Some(AttrHostKind::Point)
             }
             _ => None,
         };
@@ -5078,6 +5337,10 @@ pub(super) fn emit_attributes_dense(
         )?;
     }
 
+    if !face_edge_only {
+        emit_body_collection_attributes_dense(out, records, view, reach, id_cache, format)?;
+    }
+
     if !has_attribs {
         return Ok(());
     }
@@ -5106,6 +5369,9 @@ pub(super) fn emit_attributes_dense(
             out.attributes
                 .push(source_attribute(record, target, id_cache, format)?);
         }
+    }
+    if !face_edge_only {
+        emit_referenced_eye_refinements_dense(out, records, view, reach, id_cache, format)?;
     }
     Ok(())
 }

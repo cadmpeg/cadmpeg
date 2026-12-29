@@ -289,7 +289,9 @@ pub(crate) fn decode_sketch_placements(
 
 const CURRENT_SKETCH_CONTAINER_VERSION: u32 = 18;
 const SKETCH_CONTAINER_MEMBER_TYPE_GUID: &str = "37AD519C-AFB3-4CE2-9E6D-E3269FC6CDB9";
-const SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID: &str = "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081";
+pub(super) const SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID: &str =
+    "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081";
+pub(super) const SKETCH_ORDINAL_COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
 const SKETCH_CONTAINER_MEMBER_VERSION: u32 = 4;
 
 type SketchContainerRow = (u64, DesignSketchVisibility, Option<String>);
@@ -476,10 +478,8 @@ fn decode_sketch_visibilities_with_frames(
         Ok(())
     };
     let mut collections = std::collections::BTreeMap::new();
-    let typed_collections = records.typed(
-        "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF",
-        "sketch ordinal collection",
-    );
+    let typed_collections =
+        records.typed(SKETCH_ORDINAL_COLLECTION_GUID, "sketch ordinal collection");
     refuse(typed_collections.refused, losses, &mut unread_containers)?;
     for frame in typed_collections.frames {
         let members = ([3, 4].contains(&frame.design_type.version)
@@ -542,13 +542,8 @@ fn decode_sketch_visibilities_with_frames(
     }
     let mut listed = std::collections::HashSet::new();
     let mut invalid = std::collections::BTreeMap::<u64, u64>::new();
-    for (&container, &(members, reference_len)) in &collections {
-        for target in members.chunks_exact(reference_len).filter_map(|reference| {
-            View::u64_le_at(
-                reference,
-                crate::layout::sketch_geometry_ordinal_collection_reference::TARGET,
-            )
-        }) {
+    for (&container, collection) in &collections {
+        for target in collection.targets() {
             let valid = visibilities.get(&target).is_some_and(|visibility| {
                 visibility.ordinal_collection.map(std::num::NonZeroU64::get) == Some(container)
             }) || folders
@@ -674,7 +669,29 @@ fn parse_sketch_folder(bytes: &[u8]) -> Option<SketchFolder> {
     })
 }
 
-fn ordinal_collection_members(bytes: &[u8], version: u32) -> Option<(&[u8], usize)> {
+pub(super) struct OrdinalCollection<'a> {
+    pub(super) members: &'a [u8],
+    pub(super) reference_len: usize,
+    pub(super) end: usize,
+}
+
+impl OrdinalCollection<'_> {
+    pub(super) fn targets(&self) -> impl Iterator<Item = u64> + '_ {
+        self.members
+            .chunks_exact(self.reference_len)
+            .filter_map(|reference| {
+                View::u64_le_at(
+                    reference,
+                    crate::layout::sketch_geometry_ordinal_collection_reference::TARGET,
+                )
+            })
+    }
+}
+
+pub(super) fn ordinal_collection_members(
+    bytes: &[u8],
+    version: u32,
+) -> Option<OrdinalCollection<'_>> {
     use crate::layout::sketch_geometry_ordinal_collection_reference as reference;
     use crate::layout::sketch_ordinal_collection_prefix as collection;
     use crate::layout::sketch_owner_typed_reference as typed_reference;
@@ -725,7 +742,11 @@ fn ordinal_collection_members(bytes: &[u8], version: u32) -> Option<(&[u8], usiz
             return None;
         }
     }
-    Some((run, reference_len))
+    Some(OrdinalCollection {
+        members: run,
+        reference_len,
+        end,
+    })
 }
 
 fn decode_sketch_visibility_member(
@@ -1176,15 +1197,9 @@ pub(crate) fn decode_persistent_references(
     scan: &ContainerScan,
 ) -> Result<Vec<PersistentReference>, CodecError> {
     let mut out = Vec::new();
-    for (entry_ordinal, entry) in scan
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        decode_persistent_references_from_stream(entry_ordinal, &entry.name, bytes, &mut out)?;
-    }
+    super::decode_design_bulk_streams(scan, |entry_ordinal, name, bytes| {
+        decode_persistent_references_from_stream(entry_ordinal, name, bytes, &mut out)
+    })?;
     Ok(finish_persistent_references(out))
 }
 
@@ -1287,14 +1302,9 @@ pub(crate) fn decode_lost_edge_references(
     scan: &ContainerScan,
 ) -> Result<Vec<LostEdgeReference>, CodecError> {
     let mut out = Vec::new();
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        decode_lost_edge_references_from_stream(&entry.name, bytes, &mut out)?;
-    }
+    super::decode_design_bulk_streams(scan, |_, name, bytes| {
+        decode_lost_edge_references_from_stream(name, bytes, &mut out)
+    })?;
     Ok(out)
 }
 
@@ -2471,21 +2481,62 @@ fn decode_sketch_points_with_frames(
     Ok(out)
 }
 
-/// Decode every sketch-point record ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata), `pt_tag`) from each design
-/// `BulkStream` entry in `scan`: its versioned identity, flags, coordinates,
-/// closure, trailing reference, and paired reverse curve-incidence record,
-/// converted centimetre→millimetre. Class version 0 supplies `(u,v)` and no
-/// persistent identity; later forms supply `(u,v,w)` and `pt_tag`. A known
-/// point record with a malformed or non-finite member sequence gives up its
-/// frame; the remaining points continue decoding.
-pub(crate) fn decode_sketch_points(
+pub(crate) struct DecodedSketchEntities {
+    pub(crate) points: Vec<SketchPoint>,
+    pub(crate) texts: Vec<SketchText>,
+    pub(crate) curve_identities: Vec<SketchCurveIdentity>,
+    pub(crate) geometry_groups: Vec<SketchGeometryGroup>,
+}
+
+/// Decode sketch points, texts, curve identities, and geometry groups in one
+/// pass over each design `BulkStream`'s primary frames.
+pub(crate) fn decode_sketch_entities(
     scan: &ContainerScan,
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
-) -> Result<Vec<SketchPoint>, CodecError> {
-    decode_sketch_streams_with_frames(scan, |bytes, meta, stream, frames| {
-        decode_sketch_points_with_frames(bytes, meta, stream, frames, losses, given_up)
-    })
+) -> Result<DecodedSketchEntities, CodecError> {
+    let mut out = DecodedSketchEntities {
+        points: Vec::new(),
+        texts: Vec::new(),
+        curve_identities: Vec::new(),
+        geometry_groups: Vec::new(),
+    };
+    for entry in scan
+        .entries
+        .iter()
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+    {
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
+            continue;
+        };
+        let frames = scan_design_primary_frames(scan, &entry.name, &meta)?;
+        let points =
+            decode_sketch_points_with_frames(bytes, &meta, &entry.name, &frames, losses, given_up)?;
+        let texts = decode_sketch_texts_with_frames(bytes, &entry.name, &frames, given_up)?;
+        let curves = decode_sketch_curve_identities_with_frames(
+            bytes,
+            &meta,
+            &entry.name,
+            &frames,
+            losses,
+            given_up,
+        )?;
+        let groups = decode_sketch_geometry_groups_with_frames(
+            bytes,
+            &meta,
+            &entry.name,
+            &frames,
+            (&points, &curves),
+            losses,
+            given_up,
+        )?;
+        out.points.extend(points);
+        out.texts.extend(texts);
+        out.curve_identities.extend(curves);
+        out.geometry_groups.extend(groups);
+    }
+    Ok(out)
 }
 
 const SKETCH_TEXT_TYPE_GUIDS: [&str; 2] = [
@@ -2550,15 +2601,6 @@ fn decode_sketch_texts_with_frames(
         }
     }
     Ok(out)
-}
-
-pub(crate) fn decode_sketch_texts(
-    scan: &ContainerScan,
-    given_up: &mut Vec<GivenUpFrame>,
-) -> Result<Vec<SketchText>, CodecError> {
-    decode_sketch_streams_with_frames(scan, |bytes, _meta, stream, frames| {
-        decode_sketch_texts_with_frames(bytes, stream, frames, given_up)
-    })
 }
 
 #[derive(Clone, Copy)]
@@ -3808,26 +3850,6 @@ fn collect_sketch_geometry_groups(
     Ok(groups)
 }
 
-pub(crate) fn decode_sketch_geometry_groups(
-    scan: &ContainerScan,
-    points: &[SketchPoint],
-    curves: &[SketchCurveIdentity],
-    losses: &mut Vec<LossNote>,
-    given_up: &mut Vec<GivenUpFrame>,
-) -> Result<Vec<SketchGeometryGroup>, CodecError> {
-    decode_sketch_streams_with_frames(scan, |bytes, meta, stream, frames| {
-        decode_sketch_geometry_groups_with_frames(
-            bytes,
-            meta,
-            stream,
-            frames,
-            (points, curves),
-            losses,
-            given_up,
-        )
-    })
-}
-
 #[cfg(test)]
 fn decode_sketch_geometry_groups_from_stream(
     bytes: &[u8],
@@ -4279,20 +4301,6 @@ fn decode_sketch_curve_identities_with_frames(
         ));
     }
     Ok(out)
-}
-
-/// Decode every sketch-curve record ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata), `crv_primary_id`/
-/// `crv_secondary_id`) from each design `BulkStream` entry in `scan`: the
-/// curve's persistent primary and secondary identities plus its NURBS, circular
-/// arc, line, or referenced analytic geometry.
-pub(crate) fn decode_sketch_curve_identities(
-    scan: &ContainerScan,
-    losses: &mut Vec<LossNote>,
-    given_up: &mut Vec<GivenUpFrame>,
-) -> Result<Vec<SketchCurveIdentity>, CodecError> {
-    decode_sketch_streams_with_frames(scan, |bytes, meta, stream, frames| {
-        decode_sketch_curve_identities_with_frames(bytes, meta, stream, frames, losses, given_up)
-    })
 }
 
 #[derive(Debug)]

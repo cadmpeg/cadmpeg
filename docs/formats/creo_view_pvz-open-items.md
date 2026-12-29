@@ -120,7 +120,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What do the 17 `tail` bytes of an appearance reference mean?
 
-**Known.** `creo_view_pvz.md` §5.2. The tail is a `u32` (`0xffffffff` or 0), one byte (0 or 1), and twelve `0xff` bytes.
+**Known.** `creo_view_pvz.md` §5.2. The tail is a `u32` (`0xffffffff` or 0), one byte (0 or 1), and twelve `0xff` bytes. The decoder parses and checks this 17-byte layout without rejecting unseen values, and still reports `pvz/attributes.appearance-tail-undecoded` because the meaning of the fields is open.
 
 **Need.** We must know whether the tail refers to textures or decals (PVZ-17).
 

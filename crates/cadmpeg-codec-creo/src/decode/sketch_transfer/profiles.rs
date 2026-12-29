@@ -12,9 +12,7 @@ use crate::decode::sketch_transfer::loci::{
     section_skamp_active, unique_bounded_curve_segment, unique_centered_line_segment,
     unique_circle_segment, unique_point_segment, unique_reference_line_segment,
 };
-use crate::feature::definitions::{
-    FeatureDefinition, FeatureRelationTable, FeatureSegment, FeatureSegmentKind,
-};
+use crate::feature::definitions::{FeatureDefinition, FeatureRelationTable, FeatureSegmentKind};
 use crate::feature::segment_rows::SegmentRow;
 use crate::uniqueness::exactly_one;
 use cadmpeg_ir::design::ids::SketchId;
@@ -40,10 +38,6 @@ pub(in super::super) fn chain_uses(
         .collect()
 }
 
-fn runs_against_its_points(segment: &FeatureSegment) -> bool {
-    matches!(segment.kind, FeatureSegmentKind::Arc(_)) && segment.arc_orientation == Some(0)
-}
-
 pub(in super::super) fn resolved_profile_chains(
     definition: &FeatureDefinition,
     sketch: &SketchId,
@@ -60,13 +54,6 @@ pub(in super::super) fn resolved_profile_chains(
         .iter()
         .filter_map(|row| Some((trim_segment_id(definition, row)?, row.vertices)))
         .collect::<Vec<_>>();
-    let against = |external_id: u32| {
-        definition
-            .segments
-            .as_ref()
-            .and_then(|table| table.segment(external_id))
-            .is_some_and(runs_against_its_points)
-    };
     let vertices = rows.iter().map(|row| row.1).collect::<Vec<_>>();
     chains(&vertices)
         .into_iter()
@@ -79,7 +66,7 @@ pub(in super::super) fn resolved_profile_chains(
             links
                 .iter()
                 .all(|link| emitted.contains(&rows[link.curve].0))
-                .then(|| chain_uses(sketch, links, |row| (rows[row].0, against(rows[row].0))))?
+                .then(|| chain_uses(sketch, links, |row| (rows[row].0, false)))?
         })
         .collect()
 }
@@ -124,10 +111,7 @@ fn resolved_segment_profile_chains(
             chain_uses(sketch, links, |row| {
                 let segment = rows[row];
                 let [first, second] = segment.point_ids();
-                (
-                    segment.external_id,
-                    (first > second) ^ runs_against_its_points(segment),
-                )
+                (segment.external_id, first > second)
             })
         })
         .collect()
@@ -683,6 +667,58 @@ mod tests {
             profiles[0][0].entity.as_str(),
             "creo:featdefs:sketch_entity#917:10"
         );
+    }
+
+    #[test]
+    fn arc_profile_uses_reverse_only_against_stored_incidence() {
+        let mut definition = two_segment_profile();
+        definition
+            .segments
+            .as_mut()
+            .expect("segments")
+            .rows
+            .edit_ordinary(|rows| {
+                for segment in rows {
+                    segment.kind = crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]);
+                    segment.arc_orientation = Some(0);
+                }
+            });
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#917");
+        let profiles = resolved_profile_chains(
+            &definition,
+            &sketch,
+            &std::collections::BTreeSet::from([10, 11]),
+        );
+        let [profile] = profiles.as_slice() else {
+            panic!("closed two-arc profile");
+        };
+        assert_eq!(
+            profile
+                .iter()
+                .map(|entity| entity.reversed)
+                .collect::<Vec<_>>(),
+            [false, true]
+        );
+        assert!(resolved_profile_chains(
+            &definition,
+            &sketch,
+            &std::collections::BTreeSet::from([10])
+        )
+        .is_empty());
+        let mut trimmed = single_trim_profile();
+        let mut arc = crate::test_support::feature_segment(
+            crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
+            42,
+            0,
+        );
+        arc.arc_orientation = Some(0);
+        trimmed.segments = Some(crate::test_support::segment_table(vec![arc]));
+        let profiles =
+            resolved_profile_chains(&trimmed, &sketch, &std::collections::BTreeSet::from([42]));
+        let [profile] = profiles.as_slice() else {
+            panic!("trimmed arc use");
+        };
+        assert!(!profile.first().expect("arc use").reversed);
     }
 
     fn midpoint(target: u32, point: u32) -> crate::feature::definitions::FeatureSkamp {

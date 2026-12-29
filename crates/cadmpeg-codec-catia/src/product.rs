@@ -277,7 +277,7 @@ pub(crate) fn admission(
     if kind != V5DocumentKind::CatProduct {
         return Ok(ProductAdmission::NotTransferred);
     }
-    let streams = RunStreams::of(data);
+    let streams = RunStreams::of_charged(ctx, data)?;
     let runs = streams.runs();
     let design = DesignSource::new(ctx, data, &runs, outer)?;
     let layer = ObjectLayer::for_design(ctx, &design)?;

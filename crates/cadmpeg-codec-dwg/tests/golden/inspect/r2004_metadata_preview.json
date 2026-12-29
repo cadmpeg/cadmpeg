@@ -1,0 +1,121 @@
+{
+  "container_kind": "binary",
+  "entries": [
+    {
+      "attributes": {
+        "codepage": "30",
+        "container_generation": "r2004-paged",
+        "maintenance_version": "6",
+        "release": "R2004",
+        "version_tag": "AC1018"
+      },
+      "kind": "stored",
+      "name": "file-header",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 256
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:SummaryInfo",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 89
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:Preview",
+      "role": "image",
+      "size": {
+        "kind": "exact",
+        "size": 61
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "false",
+        "pages": "1"
+      },
+      "kind": "stored",
+      "name": "AcDb:AppInfo",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 51
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "true",
+        "pages": "0"
+      },
+      "kind": "stored",
+      "name": "AcDb:AcDbObjects",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 2048
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "true",
+        "pages": "0"
+      },
+      "kind": "stored",
+      "name": "AcDb:Header",
+      "role": "document",
+      "size": {
+        "kind": "exact",
+        "size": 512
+      }
+    },
+    {
+      "attributes": {
+        "compressed": "true",
+        "pages": "0"
+      },
+      "kind": "stored",
+      "name": "AcDb:AcDsPrototype_1b",
+      "role": "acis-binary",
+      "size": {
+        "kind": "exact",
+        "size": 4096
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "codepage": "30",
+          "release": "R2004",
+          "version_tag": "AC1018"
+        },
+        "dialect": "dwg:ac1018"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "AutoCAD DWG AC1018 (R2004, r2004-paged, 6 section(s))",
+    "Paged section map: 4 physical page(s), 0 gap(s)"
+  ]
+}
