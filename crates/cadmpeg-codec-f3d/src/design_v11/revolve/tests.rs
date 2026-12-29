@@ -216,6 +216,21 @@ fn an_assumed_axis_direction_is_charged_and_keeps_the_stored_side() {
     }
 }
 
+#[test]
+fn an_axis_from_the_new_body_is_charged_and_inferred() {
+    let mut stored = turn();
+    stored["angle"] = std::f64::consts::TAU.into();
+    let mut scope = revolution(&stored);
+    scope.swept_selection.as_mut().unwrap().axis_sense = Some(DesignAxisSense::NewBody);
+    let stated = Document::new([scope]).groups(groups()).stated();
+    let code = F3dLossCode::FeatureRevolveAxisTransitionAssumed;
+    assert!(noted_with(&stated, code, "of the new body turns"));
+    assert!(!stated.noted(F3dLossCode::FeatureRevolveAxisSenseAssumed));
+    assert!(revolve(&stated).native_options.is_empty());
+    let resolved = json::to_value(axis()).unwrap();
+    assert_eq!(stated.inexact(), [(resolved, Exactness::Inferred)]);
+}
+
 /// The span between two targets starts away from the profile (DR-206), so its
 /// limits are unread and each target is a native option.
 #[test]

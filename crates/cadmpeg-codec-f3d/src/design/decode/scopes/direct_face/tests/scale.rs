@@ -810,7 +810,7 @@ fn axis_owner_scale_form(modern: bool) {
                 record_index: record,
                 scope_record_index: scope.record_index,
                 local_ordinal: u32::try_from(ordinal).unwrap(),
-                evaluated_value: value,
+                evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(value).unwrap(),
                 evaluated_value_offset: offset + 40,
                 parameter_record_index: parameter_index,
                 owned_ordinal: 1,

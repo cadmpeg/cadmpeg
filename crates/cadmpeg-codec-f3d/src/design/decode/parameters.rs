@@ -1748,7 +1748,7 @@ impl ParsedParameterOwner {
                     offset: offset.absolute(frame_start)?,
                 },
             ),
-            None => DesignParameterOwner::from_parts(wire),
+            None => DesignParameterOwner::try_from(wire),
         }
         .ok()
     }

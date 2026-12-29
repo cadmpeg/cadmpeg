@@ -93,3 +93,21 @@ fn a_component_without_a_known_place_does_not_keep_the_normal() {
     assert!(!kept(3, &[occurrence(2, 10, SPUN)]));
     assert!(!kept(3, &[occurrence(3, 70, SPUN)]));
 }
+
+#[test]
+fn a_place_at_the_pick_that_tips_the_component_turns_the_normal() {
+    use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+
+    let place = |rows: [[f64; 4]; 4]| DesignOccurrencePlace {
+        keys: Vec::new(),
+        placement: rows.try_into().unwrap(),
+    };
+    for (own, turned) in [(TIPPED, true), (SPUN, false)] {
+        let places = DesignProfilePlaces {
+            group_record_index: 5,
+            own: place(own),
+            source: place(TIPPED),
+        };
+        assert_eq!(is_turned(&places, UP), turned);
+    }
+}
