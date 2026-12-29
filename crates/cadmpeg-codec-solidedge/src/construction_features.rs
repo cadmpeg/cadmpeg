@@ -2,8 +2,8 @@
 //! Construction surface operations.
 
 use crate::extents::{
-    charge_key_point, extrusion, finite_depth, key_point_limit, optional_slot, slot, FeatureSlots,
-    KIND_KEY_POINT,
+    charge_external_vertex, charge_key_point, ends_at_key_points, extrusion, finite_depth,
+    key_point_limit, optional_slot, slot, FeatureSlots, KIND_KEY_POINT,
 };
 use crate::feature_list::{
     apply, construction_function, feature_id, Kind, Listed, EXTRUDE_FUNCTION,
@@ -140,6 +140,9 @@ const SECOND_DIRECTION: DirectionSlots = DirectionSlots {
     extent: construction_extrude_slots::SECOND_DEPTH,
 };
 
+/// The start of the option names that belong to the second direction.
+const SECOND_PREFIX: &str = "second-";
+
 /// The side value and the limit that the slots of one direction state.
 fn read_direction(
     cluster: &Cluster<'_>,
@@ -230,6 +233,7 @@ fn read_extrude(
     object: &Object<'_>,
     end: usize,
     ir: &CadIr,
+    losses: &mut Vec<LossNote>,
 ) -> Read {
     let (span, against, unread) = read_span(cluster, types, object, end)?;
     let profile = slot(object, end, construction_extrude_slots::PROFILE)?;
@@ -247,10 +251,18 @@ fn read_extrude(
         boolean: Some(Boolean::NewBody),
         ..SolidOutput::new()
     };
-    Ok((
-        extrusion(selection, span, against, output),
-        unread.into_iter().collect(),
-    ))
+    let mut operation = extrusion(selection, span, against, output);
+    let (first, second) = ends_at_key_points(&operation);
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    for (at_point, direction, prefix) in [
+        (first, &FIRST_DIRECTION, ""),
+        (second, &SECOND_DIRECTION, SECOND_PREFIX),
+    ] {
+        if at_point {
+            charge_external_vertex(&slots, direction.extent, prefix, &mut operation, losses);
+        }
+    }
+    Ok((operation, unread.into_iter().collect()))
 }
 
 /// The operation of a construction object, and the reason for each field that it
@@ -430,7 +442,7 @@ fn project_construction(
     let whole = |operation| (operation, Vec::new());
     let (read, assumed, unread, assumption) = match function.as_str() {
         EXTRUDE_FUNCTION => (
-            read_extrude(cluster, types, &object, end, ir),
+            read_extrude(cluster, types, &object, end, ir, losses),
             SolidEdgeLossCode::FeatureConstructionExtrudeAssumed,
             SolidEdgeLossCode::FeatureConstructionExtrudeUnread,
             "the extruded surface is read with no draft and with open ends",
@@ -481,6 +493,15 @@ pub(crate) fn project(
     for (position, entry) in listed.iter().enumerate() {
         if !matches!(entry.kind, Kind::Construction(_)) {
             continue;
+        }
+        if let Some(suppressed) = entry.suppressed {
+            losses.push(
+                SolidEdgeLossCode::FeatureConstructionStateAssumed.note(format!(
+                    "feature object {:#x}: the construction suppressed state {suppressed} is read \
+                 from bit 0x10 of its state word, as for a part function",
+                    entry.object
+                )),
+            );
         }
         let earlier = listed.get(..position).unwrap_or_default();
         project_construction(cluster, types, earlier, entry, ir, losses);

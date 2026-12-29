@@ -15,14 +15,13 @@ use cadmpeg_ir::scalar::{FiniteVector, UnitVector2};
 
 use crate::parse::{Exchange, RawRecord, Value};
 
-use super::super::geometry::nurbs_curve_definition;
+use super::super::csg::angles::{near_turn, FULL_TURN_RELATIVE_TOLERANCE};
+use super::super::geometry::{nurbs_curve_definition, prefers_cartesian_trim};
 use super::super::placement2::{direction2, placement2, point2, Placement2};
 use super::super::{named_parameter, RecordExt, ValueExt};
 use super::area;
 
 const ON_CONIC_RELATIVE_TOLERANCE: f64 = 1.0e-6;
-
-const FULL_TURN_RELATIVE_TOLERANCE: f64 = 1.0e-9;
 
 pub(super) fn atan2(y: f64, x: f64) -> f64 {
     y.portable_atan2(x)
@@ -117,7 +116,7 @@ fn curve_geometry(
         let trims = Trims {
             exchange,
             unit,
-            by_parameter: master.enumeration() != Some("CARTESIAN"),
+            by_parameter: !prefers_cartesian_trim(master.enumeration()),
         };
         let forward = sense.logical()?;
         let basis = exchange.records().get(basis_id)?;
@@ -179,9 +178,8 @@ fn nurbs(
 
 fn directed_sweep(ahead: f64) -> f64 {
     let turn = std::f64::consts::TAU;
-    let tolerance = turn * FULL_TURN_RELATIVE_TOLERANCE;
     let sweep = ahead.rem_euclid(turn);
-    if sweep <= tolerance || turn - sweep <= tolerance {
+    if sweep <= turn * FULL_TURN_RELATIVE_TOLERANCE || near_turn(sweep, turn) {
         turn
     } else {
         sweep

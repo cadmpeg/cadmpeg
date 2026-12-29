@@ -126,6 +126,7 @@ pub(crate) enum SldprtLossCode {
     SketchBitmapOwnershipAssumed,
     SketchSplineRecordUnread,
     SketchSplineListClassAssumed,
+    SketchSplineValueAssumed,
     /// A curve record of an `sgSketch` object that no sketch marker stands on
     /// and that writes no object and is no helper gives no sketch curve: its
     /// selector has bit 0 set (open item EV-27), its form does not read, or a
@@ -321,6 +322,8 @@ pub(crate) enum SldprtLossCode {
     GeometryParasolidNotTransferred,
     GeometryMeshBodyNotTransferred,
     GeometryImportedBodiesNotTransferred,
+    /// Stored face-bearing BODY identities have no transferred body.
+    GeometryBodiesNotTransferred,
     /// A body's stored `res_linear` states no linear precision
     /// (`parasolid.md` §4).
     BodyResolutionInvalid,
@@ -489,6 +492,8 @@ pub(crate) enum SldprtLossCode {
     /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread,
     DesignBodySelectionAssumed,
+    /// Unread targets taken to be the one solid before the feature.
+    DesignBodyTargetAssumed,
     DesignHoleBodyIdentifiersNative,
     DesignSweepLawAssumed,
     DesignHoleBodyChainAssumed,
@@ -708,6 +713,7 @@ impl SldprtLossCode {
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
             Self::SketchSplineListClassAssumed => "sketch.spline-list-class-assumed",
+            Self::SketchSplineValueAssumed => "sketch.spline-value-assumed",
             Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
             Self::SketchRecordsUnread => "sketch.records-unread",
             Self::SketchRecordHeadUnread => "sketch.record-head-unread",
@@ -883,6 +889,7 @@ impl SldprtLossCode {
             Self::GeometryImportedBodiesNotTransferred => {
                 "geometry.imported-bodies-not-transferred"
             }
+            Self::GeometryBodiesNotTransferred => "geometry.bodies-not-transferred",
             Self::BodyResolutionInvalid => "body.resolution-invalid",
             Self::BodyResolutionUnread => "body.resolution-unread",
             Self::TopologyGraphNotTransferred => "topology.graph-not-transferred",
@@ -1042,6 +1049,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
+            Self::DesignBodyTargetAssumed => "design.body-target-assumed",
             Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
             Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
             Self::DesignHoleBodyChainAssumed => "design.hole-body-chain-assumed",
@@ -1198,7 +1206,8 @@ impl SldprtLossCode {
             Self::ContainerNoParasolidStream
             | Self::TopologyFacesNotEmitted
             | Self::GeometryMeshBodyNotTransferred
-            | Self::GeometryImportedBodiesNotTransferred => Severity::Error,
+            | Self::GeometryImportedBodiesNotTransferred
+            | Self::GeometryBodiesNotTransferred => Severity::Error,
             Self::HistoryConstructionOrderAssumed
             | Self::HistoryApplicationNotTransferred
             | Self::HistoryApplicationNestingCut => Severity::Warning,
@@ -1260,6 +1269,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchSplineRecordUnread
             | Self::SketchSplineListClassAssumed
+            | Self::SketchSplineValueAssumed
             | Self::SketchCurveRecordUnread
             | Self::SketchRecordsUnread
             | Self::SketchRecordHeadUnread
@@ -1464,6 +1474,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignBodyTargetAssumed
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
@@ -1743,6 +1754,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignBodyTargetAssumed
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
@@ -1873,6 +1885,7 @@ impl SldprtLossCode {
             | Self::TopologyPcurveIntervalDropped
             | Self::GeometryParasolidNotTransferred
             | Self::GeometryMeshBodyNotTransferred
+            | Self::GeometryBodiesNotTransferred
             | Self::GeometryImportedBodiesNotTransferred
             | Self::ContainerParasolidProbeCapped => LossTaxonomy::GeometryNotTransferred,
             Self::GeometryPcurveAmbiguous | Self::GeometrySurfaceSolverWorkCapped => {
@@ -1959,6 +1972,7 @@ impl SldprtLossCode {
             | Self::SketchBitmapOwnershipAssumed
             | Self::SketchSplineRecordUnread
             | Self::SketchSplineListClassAssumed
+            | Self::SketchSplineValueAssumed
             | Self::SketchCurveRecordUnread
             | Self::SketchRecordsUnread
             | Self::SketchRecordHeadUnread
@@ -2193,6 +2207,7 @@ mod tests {
                 "sketch.bitmap-ownership-assumed",
                 "sketch.spline-record-unread",
                 "sketch.spline-list-class-assumed",
+                "sketch.spline-value-assumed",
                 "sketch.curve-record-unread",
                 "sketch.records-unread",
                 "sketch.record-head-unread",
@@ -2339,6 +2354,7 @@ mod tests {
                 "geometry.parasolid-not-transferred",
                 "geometry.mesh-body-not-transferred",
                 "geometry.imported-bodies-not-transferred",
+                "geometry.bodies-not-transferred",
                 "body.resolution-invalid",
                 "body.resolution-unread",
                 "topology.graph-not-transferred",
@@ -2465,6 +2481,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.body-selection-assumed",
+                "design.body-target-assumed",
                 "design.hole-body-identifiers-native",
                 "design.sweep-law-assumed",
                 "design.hole-body-chain-assumed",

@@ -19722,6 +19722,10 @@
                   "description": "The known effect of a non-modeling timeline item, if established.",
                   "$ref": "#/$defs/TimelineMarker"
                 },
+                "geometry": {
+                  "description": "What the source states about the feature's geometry, including\nbodies, faces, edges, and sketches. An absent field means unknown.",
+                  "$ref": "#/$defs/NativeGeometry"
+                },
                 "native_options": {
                   "description": "Options whose meaning is not established.",
                   "type": "object",
@@ -33803,6 +33807,21 @@
           "$ref": "#/$defs/NativeNamespace"
         }
       }
+    },
+    "NativeGeometry": {
+      "description": "What the source states about a native feature's geometric result.",
+      "oneOf": [
+        {
+          "description": "The source states no geometry for the feature.",
+          "type": "string",
+          "const": "none"
+        },
+        {
+          "description": "The source states geometry for the feature that the decoder did not read.",
+          "type": "string",
+          "const": "unread"
+        }
+      ]
     },
     "NativeName": {
       "description": "The source's own name for an entity or a state, tagged with its codec.",
@@ -54131,7 +54150,7 @@
                 },
                 "inside_radius": {
                   "description": "The inside radius.",
-                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 },
                 "relief": {
                   "description": "The bend relief.",

@@ -56,12 +56,11 @@ fn written(ir: &CadIr) -> Value {
 }
 
 fn constraint<'a>(document: &'a Value, sketch: &str, kind: &str) -> &'a Value {
-    feature(document, sketch)["sketch"]["constraints"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["type"] == kind)
-        .unwrap()
+    cadmpeg_test_support::wire::row(
+        &feature(document, sketch)["sketch"]["constraints"],
+        "type",
+        kind,
+    )
 }
 
 fn expect_solved(name: &str, document: &Value) {

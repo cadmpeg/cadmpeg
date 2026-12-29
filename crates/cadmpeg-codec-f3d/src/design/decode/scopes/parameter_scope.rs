@@ -87,7 +87,7 @@ use super::work_geometry::{
 };
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
-use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
+use crate::design::decode::body_consumers::{removals_of_moved_bodies, EXTRUDE_TYPE_GUID};
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::item_tail::{self, ClosingForm as ItemClosingForm};
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -534,8 +534,23 @@ fn read_streams(
         )?;
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            let unread =
-                records_without_scope(bytes, &records, &stream_types, &out[stream_scope_start..]);
+            let moves_to_components = body_owners.values().flatten().any(|owner| !owner.pastes());
+            let removals = moves_to_components
+                .then(|| {
+                    crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)
+                        .ok()
+                        .flatten()
+                })
+                .flatten()
+                .and_then(|metadata| removals_of_moved_bodies(stream_view, &metadata).ok())
+                .unwrap_or_default();
+            let unread = records_without_scope(
+                bytes,
+                &records,
+                &stream_types,
+                &out[stream_scope_start..],
+                &removals,
+            );
             losses.extend(
                 unread.iter().filter_map(|(family, records)| {
                     unread_records_loss(family, records, &entry.name)
@@ -555,21 +570,33 @@ fn read_streams(
 /// of the stream gives the type, because tables inside other records store
 /// class tags in the form of a record header. A rigid-group frame that is kept
 /// as undecoded is reported there. A paste object whose owned scope is read is
-/// read with that scope.
+/// read with that scope. So is each scope of `removals`, which gives the
+/// body-to-component object that names it.
 fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &crate::design::decode::meta::StreamTypes<'_>,
     scopes: &[DesignParameterScope],
+    removals: &HashMap<u64, u64>,
 ) -> BTreeMap<String, BTreeSet<u32>> {
+    let objects = scopes
+        .iter()
+        .filter_map(|scope| {
+            scope
+                .base_feature_construction()
+                .and_then(DesignBaseFeatureConstruction::timeline_owner)
+        })
+        .collect::<HashSet<_>>();
+    let is_read = |object: u64| u32::try_from(object).is_ok_and(|object| objects.contains(&object));
+    let removed = removals
+        .iter()
+        .filter(|(_, object)| is_read(**object))
+        .filter_map(|(removal, _)| u32::try_from(*removal).ok());
     let admitted = scopes
         .iter()
-        .flat_map(|scope| {
-            let owner = scope
-                .base_feature_construction()
-                .and_then(DesignBaseFeatureConstruction::timeline_owner);
-            std::iter::once(scope.record_index).chain(owner)
-        })
+        .map(|scope| scope.record_index)
+        .chain(objects.iter().copied())
+        .chain(removed)
         .collect::<HashSet<_>>();
     let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
     for (entity, (guid, _)) in types {
@@ -1188,11 +1215,24 @@ fn decode_header_chunk(
         {
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
-            let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
+            let sets = fillet_set_list(
+                bytes,
+                records,
+                &scope,
+                parameters,
+                parameter_owners,
+                stream_types,
+            )
                 .map(|(sets, notes)| {
                     if notes.run_flag_clear {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletRunFlagUnread.note(format!(
-                            "Fillet {} stores zero in the flag of its current flag run; the meaning of the flag is open (DR-390).",
+                            "Fillet {} stores zero in the flag of its flag run; the meaning of the flag is open (DR-390).",
+                            scope.id
+                        )));
+                    }
+                    if notes.earlier_form_assumed {
+                        losses.push(crate::loss::F3dLossCode::FeatureFilletSetVersionAssumed.note(format!(
+                            "Fillet {} stores a set or a flag run whose reading is assumed: a set in another form than the current one or of another type or type version than 10, a compact flag run, the current flag run in a scope of another type or type version than 3, a reference with an inline type, sets that state no order, or a set that names no tangency weight. In a list with a constant set, other than a short one, that names no tangency weight, the sizes and weights are read as without a set list, and no tangent chain or curvature continuity is stated (DR-390).",
                             scope.id
                         )));
                     }
@@ -1204,7 +1244,7 @@ fn decode_header_chunk(
                     }
                     sets
                 });
-            let full_rounds = full_round_list(bytes, records, &scope);
+            let full_rounds = full_round_list(bytes, records, &scope, stream_types);
             if full_rounds.is_some() {
                 losses.push(crate::loss::F3dLossCode::FeatureFilletFullRoundFieldsOpen.note(format!(
                     "Fillet {} is a full round; the native record keeps the identity references, the tail reference, the word, and the scalar of its selections, and its stored side faces are read as the automatic sides (DR-4212).",
@@ -3520,7 +3560,7 @@ fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {
         && typed_canvas_reference(
             tail,
             typed_canvas_tail::FIRST_COMPANION,
-            "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA",
+            crate::design::registrations::TRACKED_RESULTS_TABLE.guid,
         )
         .is_some_and(|index| index != 0)
         && View::u32_le_at(tail, typed_canvas_tail::HISTORY_STATE) == Some(u32::MAX)

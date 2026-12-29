@@ -2,7 +2,7 @@
 //! CC0 Fusion API saves of a Join Combine whose tools are the bodies of a
 //! three-element rectangular body pattern.
 
-use crate::test_support::design_facts::{feature, operation, pick_records, rows, wire};
+use crate::test_support::design_facts::{feature, operation, pick_records, wire};
 
 fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String>) {
     let result = crate::test_support::native_fixture::decode_full(bytes);
@@ -64,10 +64,8 @@ fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String
             })
             .expect("tool producer");
         let id = crate::record_ids::neutral_feature_id(producer);
-        let name = rows(&ir["design"]["features"])
-            .iter()
-            .find(|row| row["id"] == id.as_str())
-            .expect("producer feature")["name"]
+        let name = cadmpeg_test_support::wire::row(&ir["design"]["features"], "id", id.as_str())
+            ["name"]
             .as_str()
             .expect("producer name")
             .to_owned();

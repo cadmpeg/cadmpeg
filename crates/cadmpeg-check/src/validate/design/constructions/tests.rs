@@ -48,9 +48,8 @@ fn placed_at(z: f64) -> CadIr {
 }
 
 fn identity_findings(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
+    crate::validate::design::fixture::design_rule_findings(ir, IDENTITY, None)
         .into_iter()
-        .filter(|finding| finding.rule.as_str() == IDENTITY)
         .filter_map(|finding| finding.entity)
         .collect()
 }

@@ -68,9 +68,8 @@ fn d16(ir: &CadIr) -> bool {
 }
 
 fn d16_messages(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
+    crate::validate::design::fixture::design_rule_findings(ir, D16, Some(Severity::Error))
         .into_iter()
-        .filter(|finding| finding.severity == Severity::Error && finding.rule.as_str() == D16)
         .map(|finding| finding.message)
         .collect()
 }

@@ -1589,3 +1589,90 @@ fn a_path_array_matches_reversed_base_root_orientation_and_refuses_mismatch() {
     assert_eq!(refusals(&mixed).len(), 1);
     assert!(refusals(&mixed)[0].contains("more than one shape"));
 }
+
+#[test]
+fn section_plane_objects_list_does_not_take_an_array_shape() {
+    let base = at([0.0, 0.0, 0.0]);
+    let identity_copies = LOCATED_COPIES
+        .replace("2 1 1 2 1 3 1 0", "2 3 1 0")
+        .replace("2 1 1 2 1 4 1 0", "2 4 1 0");
+    let link_list = |name: &str, target: &str| {
+        format!(
+            r#"<Property name="{name}" type="App::PropertyLinkList"><LinkList count="1"><Link value="{target}"/></LinkList></Property>"#
+        )
+    };
+    let proxy = |module: &str, class: &str| {
+        format!(
+            r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="" encoded="yes" module="{module}" class="{class}"/></Property>"#
+        )
+    };
+
+    let section_plane = decode_result(
+        &[
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), base.property("Placement")],
+            ),
+            (
+                "PathArray",
+                "Part::FeaturePython",
+                path_array_props("Base", 2, &base),
+            ),
+            (
+                "Section",
+                "App::FeaturePython",
+                vec![
+                    proxy("ArchSectionPlane", "_SectionPlane"),
+                    link_list("Objects", "PathArray"),
+                ],
+            ),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+            ),
+            ("PathArray.Shape.brp", identity_copies.as_bytes().to_vec()),
+        ],
+    );
+    assert_valid_document(section_plane.ir());
+    assert!(
+        refusals(&section_plane).is_empty(),
+        "{:?}",
+        refusals(&section_plane)
+    );
+    assert_eq!(copies(section_plane.ir(), "PathArray").len(), 2);
+
+    let other_python = decode_result(
+        &[
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), base.property("Placement")],
+            ),
+            (
+                "PathArray",
+                "Part::FeaturePython",
+                path_array_props("Base", 2, &base),
+            ),
+            (
+                "Other",
+                "App::FeaturePython",
+                vec![
+                    proxy("OtherModule", "OtherClass"),
+                    link_list("Objects", "PathArray"),
+                ],
+            ),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+            ),
+            ("PathArray.Shape.brp", identity_copies.as_bytes().to_vec()),
+        ],
+    );
+    assert_eq!(refusals(&other_python).len(), 1);
+    assert!(refusals(&other_python)[0].contains("takes its shape"));
+}

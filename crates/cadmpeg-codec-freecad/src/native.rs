@@ -24,6 +24,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU64;
 
+/// Geometric tolerances shared across the `FreeCAD` codec.
+pub(crate) const POSITION_TOLERANCE_MM: f64 = 1.0e-5;
+pub(crate) const COINCIDENT_MM: f64 = 1.0e-6;
+pub(crate) const DIRECTION_TOLERANCE: f64 = 1.0e-6;
+/// OCCT `Precision::Confusion()`.
+pub(crate) const CONFUSION_MM: f64 = 1.0e-7;
+pub(crate) const PERPENDICULAR_TOLERANCE: f64 = 1.0e-9;
+pub(crate) const FULL_TURN_RAD: f64 = 1.0e-9;
+/// Cap used when rejecting revolutions whose stored sweep exceeds a full turn.
+pub(crate) const FULL_TURN_CAP_RAD: f64 = 1.0e-12;
+
 pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
     ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry && ctx.wants_native("fcstd")
 }

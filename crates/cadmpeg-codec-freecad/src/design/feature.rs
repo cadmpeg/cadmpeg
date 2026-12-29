@@ -33,6 +33,7 @@ pub(crate) struct ReadFeature {
     pub(super) refine: Option<bool>,
     pub(super) fuzzy: Option<ReadFuzzy>,
     pub(super) operation: ReadOperation,
+    pub(super) geometry: Option<cadmpeg_ir::design::feature::NativeGeometry>,
     pub(super) state: BTreeMap<NonBlankString, String>,
     pub(super) outputs: Vec<BodyId>,
     pub(super) dependencies: Vec<FeatureId>,

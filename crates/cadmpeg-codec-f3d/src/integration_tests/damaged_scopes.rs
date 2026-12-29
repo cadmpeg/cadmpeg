@@ -107,6 +107,23 @@ fn a_paste_object_with_a_read_scope_is_not_reported_and_each_unread_scope_is() {
     }
 }
 
+/// Each family of unread records has a loss of its own.
+#[test]
+fn a_removal_scope_of_a_moved_body_is_read_with_the_object_that_names_it() {
+    let moves = include_bytes!("../../../../corpus/f3d/joint_record_freedom_lanes.f3d");
+    let linked = include_bytes!("../../../../corpus/f3d/hidden_part_in_linked_design.f3z");
+    let code = F3dLossCode::FeatureScopeEnvelopeUnparsed.kind();
+    let count = |losses: &[LossNote]| losses.iter().filter(|loss| loss.code == code).count();
+    let (native, losses) = read(moves);
+    assert_eq!(count(&losses), 0, "{losses:#?}");
+    let (_, losses) = read(linked);
+    assert_eq!(count(&losses), 0, "{losses:#?}");
+    let owned = scope(&native, "Base Feature").expect("the scope of an object");
+    let at = owned.reference_count_offset();
+    let (_, losses) = damaged(moves, at, &u32::MAX.to_le_bytes());
+    assert_eq!(count(&losses), 2, "{losses:#?}");
+}
+
 #[test]
 fn a_feature_record_without_a_paired_header_is_reported() {
     let archive = include_bytes!("../../../../corpus/f3d/stitch_closed_box.f3d");
