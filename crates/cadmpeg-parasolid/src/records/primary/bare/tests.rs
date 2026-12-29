@@ -186,28 +186,6 @@ fn a_neutral_stream_is_not_bare() {
 }
 
 #[test]
-fn a_bare_stream_with_user_fields_stops_at_its_body_with_their_size() {
-    let mut cells = header("SCH_1_13006", None);
-    cells.pop();
-    cells.push(Cell::U32(2));
-    let (body, header) = streams(&cells);
-    cells.extend([Cell::U16(29), Cell::I16(3)]);
-    cells.extend(point_fields(7));
-    cells.extend(TERMINATOR);
-    let (bare, _) = streams(&cells);
-    assert_eq!(
-        read(&bare).unwrap(),
-        BareStream {
-            binary: header,
-            stop: Some(TransmitStop {
-                offset: body.len(),
-                reason: TransmitStopReason::UserFields { size: 2 },
-            }),
-        }
-    );
-}
-
-#[test]
 fn a_bare_stream_with_zero_user_fields_strips_them_and_refuses_nonzero_words() {
     let mut plain_cells = header("SCH_1_13006", None);
     plain_cells.extend([Cell::U16(29), Cell::I16(3)]);

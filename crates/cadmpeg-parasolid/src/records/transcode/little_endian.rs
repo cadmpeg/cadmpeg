@@ -168,4 +168,8 @@ impl Encoding for LittleEndian<'_> {
         }
         Ok(())
     }
+
+    fn allows_user_fields(&self) -> bool {
+        self.form == LittleEndianForm::Bare
+    }
 }
