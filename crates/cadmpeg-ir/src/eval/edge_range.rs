@@ -517,6 +517,35 @@ pub fn vertex_parameters(
     Ok(last.map(|last| [first, last]))
 }
 
+/// The largest finite distance from each vertex in `points` to `curve` at its
+/// corresponding parameter in `params`. Returns `0.0` where neither evaluation
+/// yields a finite point.
+///
+/// # Errors
+///
+/// Returns a resource-limit error where curve evaluation exhausts a ceiling of
+/// the session `ctx`.
+pub fn worst_endpoint_offset(
+    ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
+    curve: &CurveId,
+    points: [Point3; 2],
+    params: [f64; 2],
+) -> Result<f64, CodecError> {
+    let mut worst = 0.0f64;
+    for (point, parameter) in points.into_iter().zip(params) {
+        if let Some(foot) = finite_or_refusal(super::model_curve_point_by_id(
+            EvaluationAdmission::Decode(ctx),
+            index,
+            curve,
+            parameter,
+        ))? {
+            worst = worst.max(foot.get().distance(point));
+        }
+    }
+    Ok(worst)
+}
+
 /// The point where `curve` starts over `range`, and the distance from it to
 /// the point where the curve ends. The curve closes over `range` where that
 /// distance is within the tolerance of the edge.

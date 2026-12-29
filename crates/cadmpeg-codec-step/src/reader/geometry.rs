@@ -285,7 +285,13 @@ pub(super) fn infer_edge_parameter_ranges(
             ],
             closed,
         )? {
-            Some(range) => (range, start_offset, end_offset),
+            Some(range) => (
+                range,
+                start_offset
+                    .into_iter()
+                    .chain(end_offset)
+                    .fold(0.0f64, f64::max),
+            ),
             None if cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
                 solved, start, allowance,
             ) && cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
@@ -308,18 +314,14 @@ pub(super) fn infer_edge_parameter_ranges(
                     drop_range(losses, "analytic endpoints gave an empty parameter range");
                     continue;
                 };
-                let gap = |point: Point3, parameter: f64| -> Result<Option<f64>, CodecError> {
-                    let foot = cadmpeg_ir::eval::finite_or_refusal(
-                        cadmpeg_ir::eval::model_curve_point_by_id(
-                            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
-                            &model_index,
-                            curve,
-                            parameter,
-                        ),
-                    )?;
-                    Ok(foot.map(|foot| foot.get().distance(point)))
-                };
-                (range, gap(start, params[0])?, gap(end, params[1])?)
+                let worst = cadmpeg_ir::eval::edge_range::worst_endpoint_offset(
+                    ctx,
+                    &model_index,
+                    curve,
+                    [start, end],
+                    params,
+                )?;
+                (range, worst)
             }
             None => {
                 drop_range(
@@ -329,11 +331,7 @@ pub(super) fn infer_edge_parameter_ranges(
                 continue;
             }
         };
-        let (range, start_offset, end_offset) = range;
-        let worst = start_offset
-            .into_iter()
-            .chain(end_offset)
-            .fold(0.0f64, f64::max);
+        let (range, worst) = range;
         let mut edge_tolerance = None;
         if worst > allowance {
             edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance + worst);
@@ -341,7 +339,7 @@ pub(super) fn infer_edge_parameter_ranges(
                 format!("; the edge carries {:.6e} as its tolerance", bound.get())
             });
             losses.push(StepLossCode::EdgeVertexOffCarrier.note(format!(
-                "edge {}: a vertex lies {worst:.6e} off its conic carrier, \
+                "edge {}: a vertex lies {worst:.6e} off its carrier, \
                  {:.0}x the document's stated accuracy of {tolerance:.6e}; the arc's \
                  parameter range was derived from the carrier's own closed form, which \
                  the offset cannot change, and the vertex was transferred as \
