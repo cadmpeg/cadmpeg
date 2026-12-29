@@ -3680,10 +3680,10 @@ and `13` as positive two pi. The pcurve, two-chart, and cylinder-rotation
 scalar streams also read the nine-byte section full-width scalar `ed <tail8>`
 as a big-endian binary64 value; the opener is not part of the IEEE word and a
 non-finite value is refused. The three-byte form `00 K B`, with
-`K` in `0d`, `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754
+`K` in `03`, `0c`, `0d`, `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754
 byte of the corresponding constant with `B`. Those constants are positive one
-quarter, positive one half, positive one, negative one, positive pi, positive
-pi/2, and positive two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
+eighth, positive one tenth, positive one quarter, positive one half, positive
+one, negative one, positive pi, positive pi/2, and positive two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
 `3c X Y 00 00 00 00 00`; `34 X Y` reconstructs
 `bc X Y 00 00 00 00 00`. A bare `04` token is the largest double below one
 in the angular, legacy two-chart, revolution-endpoint, and pcurve streams. A
@@ -3696,8 +3696,10 @@ use `e4`, `e5`, and `e6`; pcurve streams also admit the counted `e7` form.
 The scalar stream uses the direct eight-slot pcurve literals and bounded
 repeats, including `12` positive pi/2 and `e7 <count>`. The first scalar is
 a literal. A counted body also reads constant-replacement heads `00..=02`
-with selector `04` (largest double below one), `0d`, `0e`, `0f`, `10`, `11..=16`
-(angular literals), or `18` (zero) and `n + 1` low-byte replacements, and
+with selector `03` (one eighth), `04` (largest double below one), `0c` (one
+tenth), `0d`, `0e`, `0f`, `10`, `11..=16` (angular literals), or `18` (zero) and
+`n + 1` low-byte replacements, the five-byte zero-padded big-endian binary64
+prefix `eb <b0..b3>` (finite values only), and
 the grouped lattice prefixes `19..=4a` of §9.1 (forms 0, 1, 2, and 4 as listed;
 form 3 as the four-byte `lead x y z 00 00 00 00` image). Prefix
 `a4 <tail6>` maps to the IEEE high bytes `bf c0`. In complete direct, replay,
@@ -3782,13 +3784,15 @@ exactly one directed circular interval. That interval supplies the edge's
 oriented circle and parameter range. The cap pcurve is the circle's complete
 projection through the admitted plane chart.
 
-A type-two named `crv_pnt_arr f9 <count> 04` stores the angular stream in
-`count` four-scalar rows, with `count >= 2`. Its bounded body ends at the
-following type-one `crv_hdr_geom_ptr[0]` field. Its unique prototype topology
-supplies both face identifiers. The first and final rows give the endpoints;
-all intermediate rows retain their corresponding chart samples. The array
-count, both face references, complete field boundary, and angular scalar
-production must all be defined.
+A type-two named `crv_pnt_arr f9 <count> 04` stores the angular or legacy
+two-chart stream in `count` four-scalar rows, with `count >= 2`. Its bounded
+body ends at the following type-one `crv_hdr_geom_ptr[0]` field. Its unique
+prototype topology supplies both face identifiers. The first and final rows
+give the endpoints; all intermediate rows retain their corresponding chart
+samples. The array count, both face references, complete field boundary, and
+angular or legacy scalar production must all be defined. When the legacy
+fallback decodes a named array that contains no angular token, the record is
+not marked as angular.
 
 The angular chart construction uses two independently defined, complete
 incident-face frames for its model-space constraints. Every corresponding model-space point is finite, and the two
@@ -6970,9 +6974,11 @@ A hidden plane with distinct outline corners stores a bounding box. The four
 parameter-rectangle corners, mapped through the stored frame, reproduce the
 coordinate minima and maxima of that box. The limits are increasing in both
 parameter directions. This rule applies to tilted planes as well as planes
-parallel to a model coordinate plane. A one-point outline supplies no extent;
-its point lies in the stored frame plane. The complete frame supplies the
-plane equation and parameter axes.
+parallel to a model coordinate plane. A one-point outline supplies no extent
+and need not lie in the stored frame plane of a hidden construction plane
+(`NovisGeom`). The complete right-handed orthonormal frame supplies the plane
+equation and parameter axes. An active datum plane (`ActDatums`) still requires
+the outline point to lie in the stored frame plane.
 
 A stored construction frame requires a complete counted row.
 Each materialized plane row in an incomplete counted array reports

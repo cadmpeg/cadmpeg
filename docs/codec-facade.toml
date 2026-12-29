@@ -362,3 +362,11 @@ id = "kompas"
 names = ["KompasCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls KompasCodec directly"
+
+
+
+[[crate]]
+id = "c3d"
+names = ["C3dCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls C3dCodec directly"

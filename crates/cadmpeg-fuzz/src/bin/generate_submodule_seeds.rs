@@ -399,6 +399,8 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/ckd_codec", "minimal", &synthetic_ckd_seed())?;
 
     write_seed("seeds/kompas_codec", "minimal", &synthetic_kompas_seed()?)?;
+
+    write_seed("seeds/c3d_codec", "minimal", &synthetic_c3d_seed()?)?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
 
@@ -2192,4 +2194,50 @@ fn synthetic_brlcad_seed() -> Vec<u8> {
     }
     out.extend_from_slice(&pack_v5_record(1, 30, "tri.bot", None, Some(&bot)));
     out
+}
+
+fn synthetic_c3d_seed() -> std::io::Result<Vec<u8>> {
+    let tag = b"C3D-Seed-2024";
+    let mut out = Vec::new();
+    out.extend_from_slice(b"C3D\0");
+    out.push(0x0A); // LE | zlib | double | extended header
+    out.push(0x01); // binary mode
+    out.extend_from_slice(&2024_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(
+        &u16::try_from(tag.len())
+            .expect("tag fits u16")
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(tag);
+
+    let meta = b"MbModel\0Name=SeedModel\0Units=mm\0";
+    out.extend_from_slice(b"C3DS");
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(
+        &u32::try_from(meta.len())
+            .expect("meta fits u32")
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(meta);
+
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(
+        &mut encoder,
+        b"MbSolid\0MbFace\0MbSurface\0MbCurve3D\0MbAssembly\0MbInstance\0MbAttribute\0",
+    )?;
+    let compressed = encoder.finish()?;
+    out.extend_from_slice(b"C3DS");
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(
+        &u32::try_from(compressed.len())
+            .expect("compressed fits u32")
+            .to_le_bytes(),
+    );
+    out.extend_from_slice(&compressed);
+    Ok(out)
 }
