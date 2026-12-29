@@ -2085,6 +2085,15 @@ impl CadIr {
         self.arenas().entity_count()
     }
 
+    /// Returns whether any geometry carrier, tessellation, or point cloud was
+    /// transferred into this document.
+    #[must_use]
+    pub fn has_transferred_geometry(&self) -> bool {
+        self.geometry.has_transferred_geometry()
+            || !self.model.tessellations.is_empty()
+            || !self.model.point_clouds.is_empty()
+    }
+
     /// Strict parser for tests that refuses any addition to the document.
     #[doc(hidden)]
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
