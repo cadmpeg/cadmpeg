@@ -19,8 +19,8 @@ use super::{
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
 use crate::native::{
-    malformed, parse_finite, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord,
-    ProductNode, ProductNodeRecord, PropertyRecord,
+    malformed, EntryRecord, LinkArray, LinkOccurrence, LinkTarget, ObjectRecord, ProductNode,
+    ProductNodeRecord, PropertyRecord,
 };
 
 pub(crate) struct ComponentMirror {
@@ -695,10 +695,9 @@ pub(super) fn vector(property: &PropertyRecord) -> Option<Vector3> {
     let [value] = property.values() else {
         return None;
     };
-    let component = |name: &str| parse_finite(value.attributes.get(name)?);
-    (value.tag == "PropertyVector").then_some(Vector3::new(
-        component("valueX")?,
-        component("valueY")?,
-        component("valueZ")?,
-    ))
+    let [x, y, z] = (value.tag == "PropertyVector")
+        .then(|| crate::facts::vector_value(value))
+        .flatten()?
+        .get();
+    Some(Vector3::new(x, y, z))
 }

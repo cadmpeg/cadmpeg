@@ -658,12 +658,12 @@ fn read_operation(
         "PartDesign::Draft" => dressup::read_draft(ctx, owned, links, references)?.map(Read::Draft),
         kind if is_fillet(kind) => match dressup::read_fillet(ctx, kind, owned, entries, links)? {
             Some(read) => Some(Read::Fillet(read)),
-            None => edge_sizes::read(ctx, kind, owned, entries, links)?.map(Read::SizedFillet),
+            None => edge_sizes::read(kind, owned, entries, links)?.map(Read::SizedFillet),
         },
         kind if is_chamfer(kind) => {
             match dressup::read_chamfer(ctx, kind, owned, entries, program_version, links)? {
                 Some(read) => Some(Read::Chamfer(read)),
-                None => edge_sizes::read(ctx, kind, owned, entries, links)?.map(Read::SizedChamfer),
+                None => edge_sizes::read(kind, owned, entries, links)?.map(Read::SizedChamfer),
             }
         }
         "Part::Scale" => shape_copy::read_scale(ctx, owned, links)?.map(Read::Scale),
