@@ -1670,7 +1670,7 @@ impl BlendSurfaceFrameCache {
     pub(super) fn absorb(&mut self, fork: Self) {
         let warm = &mut self.warm_surfaces;
         self.frames.absorb(fork.frames, |(surface, ..)| {
-            Self::mark_warm_in(warm, surface)
+            Self::mark_warm_in(warm, surface);
         });
         self.boundary_points
             .absorb(fork.boundary_points, |(surface, ..)| {
