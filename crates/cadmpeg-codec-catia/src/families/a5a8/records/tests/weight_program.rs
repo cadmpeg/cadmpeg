@@ -5,8 +5,11 @@ use super::*;
 #[track_caller]
 fn read_weights(bytes: &[u8], rows: usize, columns: usize, end: usize) -> (Vec<f64>, bool, usize) {
     let mut at = 0;
-    let weights = super::super::a5_weights(bytes, &mut at, rows, columns, end)
-        .expect("decode the weight program");
+    let weights = crate::test_support::with_service_context(|ctx| {
+        super::super::a5_weights(ctx, bytes, &mut at, rows, columns, end)
+    })
+    .expect("weight allocation")
+    .expect("decode the weight program");
     let values = weights
         .values
         .into_iter()

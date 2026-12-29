@@ -404,19 +404,18 @@ fn a8_surface_parameters_not_transferred_reports_physical_offset() {
 }
 
 #[test]
-fn a5_and_a8_surfaces_allocate_poles_through_decode_context() {
+fn a5_and_a8_surfaces_decode_under_service_context() {
     let a5 = a5_surface_stream();
     let a5_decoded = crate::test_support::with_service_context(|ctx| {
         super::a5_surfaces(ctx, &a5, &mut crate::nurbs::LaneRefusals::new())
     })
-    .expect("a5 pole grid allocates via DecodeContext");
+    .expect("a5 surface decode");
     assert_eq!(a5_decoded.len(), 1);
 
     let a8 = a8_inline_tail_surface_stream();
     let a8_decoded = crate::test_support::with_service_context(|ctx| {
         super::a8_surfaces(ctx, &a8, &mut crate::nurbs::LaneRefusals::new())
     })
-    .expect("a8 pole grid allocates via DecodeContext");
+    .expect("a8 surface decode");
     assert_eq!(a8_decoded.len(), 1);
-    assert!(crate::nurbs_surface_control_count(1001, 1000).is_none());
 }

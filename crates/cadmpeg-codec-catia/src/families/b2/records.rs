@@ -1018,7 +1018,16 @@ pub(crate) fn b2_owner_charts_from_records(
                 return None;
             }
             let owner = owners.get(&(owner_record.source_index(), owner_record.byte_offset()))?;
-            let bridge = owner_chart_bridge(data, references, carrier_kind)?;
+            let mut frames = family_frames_from_records(
+                std::slice::from_ref(references),
+                ConsolidatedFamily::B,
+                0x37,
+            );
+            let bridge_frame = frames.next()?;
+            if frames.next().is_some() {
+                return None;
+            }
+            let bridge = parse_owner_chart_bridge(data, bridge_frame, carrier_kind, true)?;
             let points = [
                 parameter_points.get(&side_05.byte_offset())?,
                 parameter_points.get(&side_09.byte_offset())?,
@@ -1138,20 +1147,6 @@ fn parse_owner_chart_bridge(
             references: [first, second, third, fourth, fifth, sixth, seventh, eighth],
         })
     }
-}
-
-fn owner_chart_bridge(
-    data: &[u8],
-    record: &ConsolidatedRecord,
-    carrier: B2OwnerChartCarrier,
-) -> Option<B2OwnerChartBridge> {
-    let mut frames =
-        family_frames_from_records(std::slice::from_ref(record), ConsolidatedFamily::B, 0x37);
-    let frame = frames.next()?;
-    if frames.next().is_some() {
-        return None;
-    }
-    parse_owner_chart_bridge(data, frame, carrier, true)
 }
 
 pub(crate) fn b2_rolling_ball_constructions_from_records(

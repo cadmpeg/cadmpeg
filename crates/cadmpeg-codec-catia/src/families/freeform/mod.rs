@@ -2692,6 +2692,7 @@ pub(in crate::families) fn append_shared_freeform_pools(
     let offsets = crate::families::b2::records::b2_offset_supports_from_records(data, records);
     let bindings = crate::families::b2::records::offset_support_carriers(&offsets, &surfaces);
     let mut unbound = Vec::new();
+    let mut ambiguous = Vec::new();
     for (offset, carrier) in offsets.iter().zip(bindings) {
         let carrier = match carrier {
             crate::families::b2::records::OffsetSupportBinding::Bound(carrier) => carrier,
@@ -2700,11 +2701,7 @@ pub(in crate::families) fn append_shared_freeform_pools(
                 continue;
             }
             crate::families::b2::records::OffsetSupportBinding::Ambiguous => {
-                unbound.push(offset.pos);
-                refusal.push_solver(
-                    format_args!("b2 offset support record at byte {}", offset.pos),
-                    "matches more than one NURBS surface carrier",
-                );
+                ambiguous.push(offset.pos);
                 continue;
             }
         };
@@ -2757,6 +2754,7 @@ pub(in crate::families) fn append_shared_freeform_pools(
         );
     }
     refusal.push_offset_supports_unbound(&unbound);
+    refusal.push_offset_supports_ambiguous(&ambiguous);
 
     append_consolidated_line_profiles(
         ir,

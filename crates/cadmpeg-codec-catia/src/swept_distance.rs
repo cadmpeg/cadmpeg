@@ -10,8 +10,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
-use cadmpeg_ir::scalar::UnitVector3;
-use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use crate::display_mesh::TopologyIndex;
 
@@ -149,24 +148,13 @@ impl<'a> SweptCarrier<'a> {
             .iter()
             .map(|(_, section)| self.sweep.distance(section, point))
             .collect::<Vec<_>>();
-        // A point on an offset lies about |offset| from the sweep, so the
-        // unsigned reach cannot be compared with the caller's allowance.
-        let on_sweep = self.offset == 0.0;
-        let reported = allowance.unwrap_or(f64::NEG_INFINITY);
-        let enough = if on_sweep {
-            reported
-        } else {
-            f64::NEG_INFINITY
-        };
-        let mut nearest = if on_sweep {
-            distances.iter().copied().fold(f64::INFINITY, f64::min)
-        } else {
-            f64::INFINITY
-        };
+        let enough = allowance.unwrap_or(f64::NEG_INFINITY);
+        let mut nearest = distances.iter().copied().fold(f64::INFINITY, f64::min);
         if nearest <= enough {
             return Ok(nearest);
         }
-        let prune = if on_sweep { allowance } else { None };
+        // Only prune base sweeps: an offset curve can bulge past TRAVEL_BOUND near a cusp.
+        let prune = (self.offset == 0.0).then_some(allowance).flatten();
         for index in self.refined_minima(&distances, prune) {
             let parameter = |at: Option<usize>| {
                 at.and_then(|at| self.sections.get(at))
@@ -181,19 +169,13 @@ impl<'a> SweptCarrier<'a> {
             let least = narrowed(bracket, from, REFINEMENT_STEPS, enough, |parameter| {
                 Ok(self
                     .sweep
-                    .section(ctx, parameter)?
+                    .section(ctx, parameter, self.offset)?
                     .map_or(f64::INFINITY, |section| {
                         self.sweep.distance(&section, point)
                     }))
             })?;
-            let gap = if on_sweep {
-                least.value
-            } else {
-                self.sweep
-                    .signed_gap(ctx, least.parameter, point, self.offset)?
-            };
-            nearest = nearest.min(gap);
-            if nearest <= reported {
+            nearest = nearest.min(least.value);
+            if nearest <= enough {
                 break;
             }
         }
@@ -228,7 +210,7 @@ fn sample<'a>(
                 continue;
             };
             let parameter = span[0] + (span[1] - span[0]) * (index / count);
-            if let Some(section) = sweep.section(ctx, parameter.min(span[1]))? {
+            if let Some(section) = sweep.section(ctx, parameter.min(span[1]), offset)? {
                 sections.push((parameter.min(span[1]), section));
             }
         }
@@ -273,13 +255,28 @@ impl Sweep<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         parameter: f64,
+        offset: f64,
     ) -> Result<Option<Section>, ResourceLimit> {
         use cadmpeg_ir::eval::finite_or_refusal;
         match self {
-            Self::Profile(profile, _) => Ok(finite_or_refusal(
-                cadmpeg_ir::eval::decode::curve_point(ctx, profile, parameter),
-            )?
-            .map(|point| Section::Swept(point.get()))),
+            Self::Profile(profile, motion) => {
+                let Some(on) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+                    ctx, profile, parameter,
+                ))?
+                else {
+                    return Ok(None);
+                };
+                if offset == 0.0 {
+                    return Ok(Some(Section::Swept(on.get())));
+                }
+                let Some(tangent) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_tangent(
+                    ctx, profile, parameter,
+                ))?
+                else {
+                    return Ok(None);
+                };
+                Ok(offset_point(*motion, on.get(), tangent.get(), offset).map(Section::Swept))
+            }
             Self::RollingBall(definition) => {
                 let mut arc = [Point3::new(0.0, 0.0, 0.0); 3];
                 for (point, transverse) in arc.iter_mut().zip([0.0, 0.5, 1.0]) {
@@ -315,67 +312,27 @@ impl Sweep<'_> {
             (Self::RollingBall(_), Section::Swept(profile)) => point.distance(*profile),
         }
     }
-
-    /// `|signed - offset|` at `parameter`. The search still minimizes the
-    /// unsigned reach; this is the distance from the offset surface there.
-    /// A line's normal is `tangent × direction`. A turn's is
-    /// `(axis × rotated radial) × turned tangent`.
-    fn signed_gap(
-        &self,
-        ctx: &DecodeContext<'_>,
-        parameter: f64,
-        point: Point3,
-        offset: f64,
-    ) -> Result<f64, ResourceLimit> {
-        let Self::Profile(profile, motion) = self else {
-            return Ok(f64::INFINITY);
-        };
-        let Some(on) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
-            ctx, profile, parameter,
-        ))?
-        else {
-            return Ok(f64::INFINITY);
-        };
-        let Some(tangent) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::decode::curve_tangent(ctx, profile, parameter),
-        )?
-        else {
-            return Ok(f64::INFINITY);
-        };
-        let Some(signed) = normal_distance(*motion, on.get(), tangent.get(), point) else {
-            return Ok(f64::INFINITY);
-        };
-        Ok((signed - offset).abs())
-    }
 }
 
-/// Signed distance from the sweep to `target`, along the oriented normal at the foot.
-fn normal_distance(
+/// Point on the offset sweep at `from` moved by `offset` along the oriented
+/// sweep normal: `tangent × direction` for a line, `(axis × radial) × tangent`
+/// for a turn.
+fn offset_point(
     motion: SweepMotion,
     from: Point3,
     tangent: Vector3,
-    target: Point3,
-) -> Option<f64> {
-    match motion {
-        SweepMotion::Line(direction) => {
-            let arm = target.vector_from(from);
-            let scale = direction.dot(direction);
-            if !scale.is_finite() || scale <= 0.0 {
-                return None;
-            }
-            let residual = arm - direction.scale(arm.dot(direction) / scale);
-            let normal = UnitVector3::normalized(tangent.cross(direction))?;
-            Some(residual.dot(*normal.as_raw()))
-        }
+    offset: f64,
+) -> Option<Point3> {
+    let normal = match motion {
+        SweepMotion::Line(direction) => UnitVector3::normalized(tangent.cross(direction))?,
         SweepMotion::Turn { origin, axis } => {
-            let (_, angle) = motion.reach(from, target);
-            let turn = Turn::new(UnitVector3::normalized(axis)?, angle?);
-            let rotated = turn.vector(from.vector_from(origin));
-            let du = turn.axis().cross(rotated);
-            let normal = UnitVector3::normalized(du.cross(turn.vector(tangent)))?;
-            Some(target.vector_from(origin + rotated).dot(*normal.as_raw()))
+            let du = UnitVector3::normalized(axis)?
+                .as_raw()
+                .cross(from.vector_from(origin));
+            UnitVector3::normalized(du.cross(tangent))?
         }
-    }
+    };
+    FinitePoint3::new(from + normal.as_raw().scale(offset)).map(FinitePoint3::get)
 }
 
 fn arc_distance([start, middle, end]: [Point3; 3], point: Point3) -> f64 {

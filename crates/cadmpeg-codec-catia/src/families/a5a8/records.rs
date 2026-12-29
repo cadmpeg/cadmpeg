@@ -2086,12 +2086,12 @@ fn a5_surface_with_offset(
     else {
         return Ok(None);
     };
-    let Some(mut pole_view) = View::over_retained(data).child(at, end_poles) else {
-        return Ok(None);
-    };
     if end_poles > end {
         return Ok(None);
     }
+    let Some(mut pole_view) = View::over_retained(data).child(at, end_poles) else {
+        return Ok(None);
+    };
     let Some(control_points) =
         crate::nurbs::read_surface_poles(ctx, &mut pole_view, poles, "catia_a5_nurbs_poles")?
     else {
@@ -2107,36 +2107,26 @@ fn a5_surface_with_offset(
         }
         0x05 => {
             let start = at;
-            let decoded = a5_weights_rows(data, &mut at, u_count, v_count, end)
-                .and_then(|weights| Some((weights, surface_tail(data, at, end, owner)?, false)))
-                .or_else(|| {
-                    let mut flat_at = start;
-                    let weights = a5_weights_flat(
-                        data,
-                        &mut flat_at,
-                        u_count,
-                        v_count,
-                        end,
-                        FlatWeights::Marked,
-                    )?;
-                    let tail = surface_tail(data, flat_at, end, owner)?;
-                    at = flat_at;
-                    Some((weights, tail, false))
-                })
-                .or_else(|| {
-                    let mut direct_at = start;
-                    let weights = a5_weights_flat(
-                        data,
-                        &mut direct_at,
-                        u_count,
-                        v_count,
-                        end,
-                        FlatWeights::UnmarkedPositive,
-                    )?;
-                    let tail = surface_tail(data, direct_at, end, owner)?;
-                    at = direct_at;
-                    Some((weights, tail, true))
-                });
+            let mut decoded = None;
+            for (flat_mode, unmarked) in [
+                (None, false),
+                (Some(FlatWeights::Marked), false),
+                (Some(FlatWeights::UnmarkedPositive), true),
+            ] {
+                let mut try_at = start;
+                let weights = match flat_mode {
+                    None => a5_weights_rows(ctx, data, &mut try_at, u_count, v_count, end)?,
+                    Some(flat) => {
+                        a5_weights_flat(ctx, data, &mut try_at, u_count, v_count, end, flat)?
+                    }
+                };
+                if let Some((weights, tail)) =
+                    weights.and_then(|w| Some((w, surface_tail(data, try_at, end, owner)?)))
+                {
+                    decoded = Some((weights, tail, unmarked));
+                    break;
+                }
+            }
             let Some((weights, tail, unmarked)) = decoded else {
                 refusal.push_solver(
                     format_args!("a5 NURBS surface record at byte {source_offset}"),
@@ -2551,28 +2541,29 @@ struct WeightProgram {
     inferred: bool,
 }
 
-fn read_weights(view: &mut View<'_>, count: usize, weights: &mut Vec<NonZeroReal>) -> Option<()> {
-    weights.reserve(view.counted(u64_from_index(count), 8)?.get());
-    for _ in 0..count {
-        weights.push(NonZeroReal::new(view.f64_le()?)?);
+fn fill_weights(view: &mut View<'_>, dst: &mut [NonZeroReal]) -> Option<()> {
+    view.counted(u64_from_index(dst.len()), 8)?;
+    for slot in dst {
+        *slot = NonZeroReal::new(view.f64_le()?)?;
     }
     Some(())
 }
 
 #[cfg(test)]
 fn a5_weights(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     at: &mut usize,
     rows: usize,
     cols: usize,
     end: usize,
-) -> Option<WeightProgram> {
+) -> Result<Option<WeightProgram>, CodecError> {
     let start = *at;
-    if let Some(program) = a5_weights_rows(bytes, at, rows, cols, end) {
-        return Some(program);
+    if let Some(program) = a5_weights_rows(ctx, bytes, at, rows, cols, end)? {
+        return Ok(Some(program));
     }
     *at = start;
-    a5_weights_flat(bytes, at, rows, cols, end, FlatWeights::Marked)
+    a5_weights_flat(ctx, bytes, at, rows, cols, end, FlatWeights::Marked)
 }
 
 #[derive(Clone, Copy)]
@@ -2582,133 +2573,166 @@ enum FlatWeights {
 }
 
 fn a5_weights_flat(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     at: &mut usize,
     rows: usize,
     cols: usize,
     end: usize,
     mode: FlatWeights,
-) -> Option<WeightProgram> {
-    let mut view = View::over_retained(bytes.get(*at..end)?);
-    if matches!(mode, FlatWeights::Marked) && view.u8()? != 0x00 {
-        return None;
+) -> Result<Option<WeightProgram>, CodecError> {
+    let Some(mut view) = bytes.get(*at..end).map(View::over_retained) else {
+        return Ok(None);
+    };
+    if matches!(mode, FlatWeights::Marked) && view.u8() != Some(0x00) {
+        return Ok(None);
     }
-    let mut values = Vec::new();
-    read_weights(&mut view, rows.checked_mul(cols)?, &mut values)?;
-    if matches!(mode, FlatWeights::UnmarkedPositive)
-        && values.iter().any(|weight| weight.get() <= 0.0)
+    let Some(count) = rows
+        .checked_mul(cols)
+        .filter(|&count| view.counted(u64_from_index(count), 8).is_some())
+    else {
+        return Ok(None);
+    };
+    let mut values = ctx.alloc_filled(count, NonZeroReal::ONE, "catia_a5_nurbs_weights")?;
+    if fill_weights(&mut view, &mut values).is_none()
+        || (matches!(mode, FlatWeights::UnmarkedPositive)
+            && values.iter().any(|weight| weight.get() <= 0.0))
     {
-        return None;
+        return Ok(None);
     }
-    *at = end.checked_sub(view.remaining())?;
-    Some(WeightProgram {
+    let Some(next) = end.checked_sub(view.remaining()) else {
+        return Ok(None);
+    };
+    *at = next;
+    Ok(Some(WeightProgram {
         values,
         inferred: false,
-    })
+    }))
 }
 
 fn a5_weights_rows(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     at: &mut usize,
     rows: usize,
     cols: usize,
     end: usize,
-) -> Option<WeightProgram> {
+) -> Result<Option<WeightProgram>, CodecError> {
     use crate::layout::{
         surface_weight_repeat_row_prefix as repeat_row, surface_weight_row_prefix as row_prefix,
         surface_weight_symmetric_03_prefix as symmetric_03,
         surface_weight_symmetric_07_prefix as symmetric_07,
     };
 
-    let mut view = View::over_retained(bytes.get(*at..end)?);
-    let mut weights = Vec::new();
-    let mut inferred = false;
-    let mut row_buf = Vec::new();
-    for _ in 0..rows {
-        let mut prefix = View::over_retained(view.unread());
-        prefix.seek(row_prefix::COMMAND)?;
-        let command = prefix.u8()?;
-        let row_start = weights.len();
-        if command == 0x00 {
-            view.u8()?;
-            read_weights(&mut view, cols, &mut weights)?;
-            continue;
+    let Some(mut view) = bytes.get(*at..end).map(View::over_retained) else {
+        return Ok(None);
+    };
+    let Some(total) = crate::nurbs_surface_control_count(rows, cols) else {
+        return Ok(None);
+    };
+    if rows > 0 {
+        let mut first = View::over_retained(view.unread());
+        let first_ok = (|| {
+            first.seek(row_prefix::COMMAND)?;
+            let command = first.u8()?;
+            matches!(
+                command,
+                0x00 | symmetric_03::COMMAND_VALUE | repeat_row::COMMAND_VALUE
+            )
+            .then_some(command)
+            .filter(|&command| command != 0x00 || first.counted(u64_from_index(cols), 8).is_some())
+        })();
+        if first_ok.is_none() {
+            return Ok(None);
         }
-        if command == 0x02 {
-            view.u8()?;
-            let previous_start = row_start.checked_sub(cols)?;
-            for column in 0..cols {
-                weights.push(weights[previous_start + column]);
-            }
-            continue;
-        }
-        if !matches!(
-            command,
-            symmetric_03::COMMAND_VALUE | repeat_row::COMMAND_VALUE
-        ) {
-            return None;
-        }
-        prefix.seek(row_prefix::MIRROR)?;
-        let mirror = prefix.u16_le()?;
-        let repeat = if command == repeat_row::COMMAND_VALUE {
-            prefix.seek(repeat_row::LEADING_REPEATS)?;
-            let repeat = usize::from(prefix.u16_le()?);
-            view.take(repeat_row::LEN)?;
-            repeat
-        } else {
-            view.take(row_prefix::LEN)?;
-            0
-        };
-        if repeat >= cols {
-            return None;
-        }
-        let symmetric = command == symmetric_03::COMMAND_VALUE
-            && matches!(
-                mirror,
-                symmetric_03::CONTROL_VALUE | symmetric_07::CONTROL_VALUE
-            );
-        inferred |= !symmetric;
-        let half = cols / 2;
-        row_buf.clear();
-        for _ in 0..cols {
-            row_buf.push(NonZeroReal::ONE);
-        }
-        for k in 0..half {
-            let left = if k > 0 && k <= repeat {
-                row_buf[0]
-            } else {
-                NonZeroReal::new(view.f64_le()?)?
-            };
-            row_buf[k] = left;
-            let mirrored = symmetric
-                || u32::try_from(k)
-                    .ok()
-                    .and_then(|shift| mirror.checked_shr(shift))
-                    .is_some_and(|bits| bits & 1 != 0);
-            let right_col = cols - 1 - k;
-            let right = if mirrored {
-                left
-            } else if right_col <= repeat {
-                row_buf[0]
-            } else {
-                NonZeroReal::new(view.f64_le()?)?
-            };
-            row_buf[right_col] = right;
-        }
-        if cols % 2 == 1 {
-            row_buf[half] = if half > 0 && half <= repeat {
-                row_buf[0]
-            } else {
-                NonZeroReal::new(view.f64_le()?)?
-            };
-        }
-        weights.extend_from_slice(&row_buf);
     }
-    *at = end.checked_sub(view.remaining())?;
-    Some(WeightProgram {
+    let mut weights = ctx.alloc_filled(total, NonZeroReal::ONE, "catia_a5_nurbs_weights")?;
+    let decode = (|| -> Option<(bool, usize)> {
+        let mut inferred = false;
+        for row in 0..rows {
+            let mut prefix = View::over_retained(view.unread());
+            prefix.seek(row_prefix::COMMAND)?;
+            let command = prefix.u8()?;
+            let row_start = row * cols;
+            if command == 0x00 {
+                view.u8()?;
+                fill_weights(&mut view, &mut weights[row_start..row_start + cols])?;
+                continue;
+            }
+            if command == 0x02 {
+                view.u8()?;
+                let previous_start = row_start.checked_sub(cols)?;
+                weights.copy_within(previous_start..row_start, row_start);
+                continue;
+            }
+            if !matches!(
+                command,
+                symmetric_03::COMMAND_VALUE | repeat_row::COMMAND_VALUE
+            ) {
+                return None;
+            }
+            prefix.seek(row_prefix::MIRROR)?;
+            let mirror = prefix.u16_le()?;
+            let repeat = if command == repeat_row::COMMAND_VALUE {
+                prefix.seek(repeat_row::LEADING_REPEATS)?;
+                let repeat = usize::from(prefix.u16_le()?);
+                view.take(repeat_row::LEN)?;
+                repeat
+            } else {
+                view.take(row_prefix::LEN)?;
+                0
+            };
+            if repeat >= cols {
+                return None;
+            }
+            let symmetric = command == symmetric_03::COMMAND_VALUE
+                && matches!(
+                    mirror,
+                    symmetric_03::CONTROL_VALUE | symmetric_07::CONTROL_VALUE
+                );
+            inferred |= !symmetric;
+            let half = cols / 2;
+            let row_dst = &mut weights[row_start..row_start + cols];
+            for k in 0..half {
+                let left = if k > 0 && k <= repeat {
+                    row_dst[0]
+                } else {
+                    NonZeroReal::new(view.f64_le()?)?
+                };
+                row_dst[k] = left;
+                let mirrored = symmetric
+                    || u32::try_from(k)
+                        .ok()
+                        .and_then(|shift| mirror.checked_shr(shift))
+                        .is_some_and(|bits| bits & 1 != 0);
+                let right_col = cols - 1 - k;
+                let right = if mirrored {
+                    left
+                } else if right_col <= repeat {
+                    row_dst[0]
+                } else {
+                    NonZeroReal::new(view.f64_le()?)?
+                };
+                row_dst[right_col] = right;
+            }
+            if cols % 2 == 1 {
+                row_dst[half] = if half > 0 && half <= repeat {
+                    row_dst[0]
+                } else {
+                    NonZeroReal::new(view.f64_le()?)?
+                };
+            }
+        }
+        Some((inferred, end.checked_sub(view.remaining())?))
+    })();
+    let Some((inferred, next)) = decode else {
+        return Ok(None);
+    };
+    *at = next;
+    Ok(Some(WeightProgram {
         values: weights,
         inferred,
-    })
+    }))
 }
 
 #[cfg(test)]
