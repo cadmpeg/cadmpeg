@@ -129,6 +129,7 @@ impl<'a> From<&'a Drawn<'_>> for ArrangedEntity<'a> {
             id: drawn.id,
             sketch: drawn.sketch,
             construction: false,
+            point: false,
             curve: Some(std::borrow::Cow::Borrowed(drawn.curve)),
         }
     }

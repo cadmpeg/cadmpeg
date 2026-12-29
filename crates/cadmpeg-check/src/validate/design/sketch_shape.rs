@@ -4,6 +4,7 @@
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchSpace, Spatial, SpatialCurve,
 };
+use cadmpeg_ir::design::stated_relation::EntityClass;
 use cadmpeg_ir::geometry::InlineCurve;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +44,21 @@ impl Shape {
     }
 
     pub(super) const fn circular(self) -> bool {
-        matches!(self, Self::Circle | Self::Arc)
+        self.entity_class().suits_circle()
+    }
+
+    pub(super) const fn entity_class(self) -> EntityClass {
+        match self {
+            Self::Point => EntityClass::Point,
+            Self::Line | Self::InfiniteLine => EntityClass::Line,
+            Self::Circle | Self::Arc => EntityClass::Circle,
+            Self::Ellipse(_) => EntityClass::Ellipse,
+            Self::Parabola(_)
+            | Self::Hyperbola(_)
+            | Self::Nurbs { .. }
+            | Self::Spatial { .. }
+            | Self::Other => EntityClass::Curve,
+        }
     }
 
     pub(super) const fn may_be_straight(self) -> bool {

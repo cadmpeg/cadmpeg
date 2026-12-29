@@ -8,11 +8,23 @@ fn entity(key: &str) -> SketchEntityId {
 }
 
 #[derive(Default)]
-struct Sketch(Vec<(SketchEntityId, Option<EntityClass>, Vec<[f64; 2]>)>);
+struct Sketch(
+    Vec<(
+        SketchEntityId,
+        Option<EntityClass>,
+        Option<bool>,
+        Vec<[f64; 2]>,
+    )>,
+);
 
 impl Sketch {
     fn with(mut self, key: &str, class: Option<EntityClass>, positions: &[[f64; 2]]) -> Self {
-        self.0.push((entity(key), class, positions.to_vec()));
+        self.0.push((entity(key), class, None, positions.to_vec()));
+        self
+    }
+
+    fn with_bounded(mut self, key: &str, class: Option<EntityClass>, bounded: bool) -> Self {
+        self.0.push((entity(key), class, Some(bounded), Vec::new()));
         self
     }
 }
@@ -41,6 +53,10 @@ impl SketchPlaces<Planar> for Sketch {
 
     fn class(&self, entity: &SketchEntityId) -> Option<EntityClass> {
         self.0.iter().find(|(id, ..)| id == entity)?.1
+    }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        self.0.iter().find(|(id, ..)| id == entity)?.2
     }
 }
 
@@ -458,4 +474,34 @@ fn angle_between_rejects_non_line_operands() {
         crate::scalar::Angle::new(std::f64::consts::FRAC_PI_4).expect("angle"),
     ));
     assert_eq!(stated.typed(&mut sketch, Some(&value), false), None);
+}
+
+#[test]
+fn sweep_rejects_non_arc_entity() {
+    let mut sketch = Sketch::default()
+        .with("line", Some(EntityClass::Line), &[])
+        .with_bounded("circle", Some(EntityClass::Circle), false)
+        .with_bounded("arc", Some(EntityClass::Circle), true)
+        .with_bounded("ellipse", Some(EntityClass::Ellipse), false)
+        .with_bounded("elliptic_arc", Some(EntityClass::Ellipse), true);
+    let value = ScalarDimension::Angle(Dimension::Literal(
+        crate::scalar::Angle::new(std::f64::consts::FRAC_PI_4).expect("angle"),
+    ));
+    for rejected in ["line", "circle", "ellipse"] {
+        let id = entity(rejected);
+        let stated = StatedRelation::<Planar>::Sweep(&id);
+        assert_eq!(
+            stated.typed(&mut sketch, Some(&value), false),
+            None,
+            "{rejected}"
+        );
+    }
+    for accepted in ["arc", "elliptic_arc"] {
+        let id = entity(accepted);
+        let stated = StatedRelation::<Planar>::Sweep(&id);
+        assert!(
+            stated.typed(&mut sketch, Some(&value), false).is_some(),
+            "{accepted}"
+        );
+    }
 }

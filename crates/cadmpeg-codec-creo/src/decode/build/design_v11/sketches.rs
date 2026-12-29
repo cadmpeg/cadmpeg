@@ -674,6 +674,25 @@ impl SketchPlaces<Planar> for Points {
             _ => None,
         }
     }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        if let Some(curve) = self.curves.get(entity).and_then(Option::as_ref) {
+            return Some(matches!(
+                curve,
+                PlanarCurve::Line { .. }
+                    | PlanarCurve::Arc { .. }
+                    | PlanarCurve::Ellipse { range: Some(_), .. }
+                    | PlanarCurve::Parabola { range: Some(_), .. }
+                    | PlanarCurve::Hyperbola { range: Some(_), .. }
+                    | PlanarCurve::Nurbs(_)
+            ));
+        }
+        match self.unread.get(entity)?.as_str() {
+            "arc" => Some(true),
+            "circle" => Some(false),
+            _ => None,
+        }
+    }
 }
 
 fn minted_point(record: &str) -> Option<SketchEntityId> {

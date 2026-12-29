@@ -14,7 +14,7 @@ use std::f64::consts::{PI, TAU};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use crate::design::ids::{SketchEntityId, SketchId};
-use crate::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
+use crate::design::ops::sketch::{EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity};
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::math::period::whole_periods;
@@ -67,6 +67,17 @@ impl Nearness {
 }
 
 /// A sketch entity as the arrangement reads it.
+/// The role of a sketch entity when checking whether it can bound a region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntityRole {
+    /// A construction entity that bounds no region.
+    Construction,
+    /// A point or unsolved frame entity that bounds no region.
+    Point,
+    /// A curve entity (solved or unread).
+    Curve,
+}
+
 #[derive(Debug, Clone, cadmpeg_derive::New)]
 pub struct ArrangedEntity<'a> {
     /// The entity's id.
@@ -75,16 +86,38 @@ pub struct ArrangedEntity<'a> {
     pub sketch: &'a SketchId,
     /// Whether the entity bounds no region.
     pub construction: bool,
+    /// Whether the entity is an unsolved frame (a point that bounds no region).
+    pub point: bool,
     /// The solved curve. `None` where it is not read.
     pub curve: Option<Cow<'a, PlanarCurve>>,
 }
 
+impl ArrangedEntity<'_> {
+    /// Whether this entity is a construction entity, a point, or a curve.
+    #[must_use]
+    pub fn role(&self) -> EntityRole {
+        if self.construction {
+            EntityRole::Construction
+        } else if self.point || matches!(self.curve.as_deref(), Some(PlanarCurve::Point(_))) {
+            EntityRole::Point
+        } else {
+            EntityRole::Curve
+        }
+    }
+}
+
 impl<'a> From<&'a SketchEntity<Planar>> for ArrangedEntity<'a> {
     fn from(entity: &'a SketchEntity<Planar>) -> Self {
+        let point = matches!(
+            &entity.definition,
+            EntityDefinition::Defined { form, solved: None }
+                if matches!(**form, EntityForm::Frame)
+        );
         Self {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.construction == Some(true),
+            point,
             curve: match &entity.definition {
                 EntityDefinition::Free(curve) => Some(curve),
                 EntityDefinition::Defined { solved, .. } => solved.as_ref(),
@@ -182,6 +215,13 @@ impl Met {
         Self {
             points: [Some(at), None],
             touch: Some(Touch { at, crossings }),
+        }
+    }
+
+    fn from_crossings(crossings: [Option<Point2>; 2], touch: Option<Point2>) -> Self {
+        match touch {
+            Some(at) => Self::touching(at, crossings.map(|crossing| crossing.unwrap_or(at))),
+            None => Self::at(crossings),
         }
     }
 }
@@ -668,12 +708,11 @@ fn angle_about(point: Point2, center: Point2, base: f64) -> f64 {
 
 fn line_circle(start: Point2, end: Point2, center: Point2, radius: f64, near: Nearness) -> Met {
     let crossings = line_circle_intersections(start, end, center, radius)
-        .map(|crossings| crossings.map(|(_, crossing)| crossing.get()));
-    if let Some((_, touch)) = line_circle_touch(start, end, center, radius, near.cut) {
-        let at = touch.get();
-        return Met::touching(at, crossings.unwrap_or([at; 2]));
-    }
-    crossings.map_or(Met::NOWHERE, |crossings| Met::at(crossings.map(Some)))
+        .map_or([None; 2], |crossings| {
+            crossings.map(|(_, crossing)| Some(crossing.get()))
+        });
+    let touch = line_circle_touch(start, end, center, radius, near.cut).map(|(_, at)| at.get());
+    Met::from_crossings(crossings, touch)
 }
 
 fn line_ellipse(
@@ -750,11 +789,8 @@ fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64, near: N
         .map_or([None; 2], |crossings| {
             crossings.map(|crossing| crossing.map(FinitePoint2::get))
         });
-    if let Some(touch) = circle_touch(first, radius, second, other, near.cut) {
-        let at = touch.get();
-        return Met::touching(at, crossings.map(|crossing| crossing.unwrap_or(at)));
-    }
-    Met::at(crossings)
+    let touch = circle_touch(first, radius, second, other, near.cut).map(FinitePoint2::get);
+    Met::from_crossings(crossings, touch)
 }
 
 #[derive(Debug)]
@@ -944,26 +980,29 @@ impl Arrangement {
             .map(Into::<ArrangedEntity<'a>>::into)
             .filter(|entity| entity.sketch == sketch)
         {
-            let slot = match Curve::of(entity.curve.as_deref(), near) {
-                _ if entity.construction => Slot::Construction,
-                Kind::Point => Slot::Point,
-                Kind::Curve(curve, bounds) => {
-                    admit(curves.len() + unread.len() + short.len())?;
-                    curves.push(curve);
-                    boxes.push(bounds);
-                    named.push(entity.id.clone());
-                    Slot::Curve(curves.len() - 1)
-                }
-                Kind::Short(ends) => {
-                    admit(curves.len() + unread.len() + short.len())?;
-                    short.push(ends);
-                    Slot::Short
-                }
-                Kind::Unread(curve) => {
-                    admit(curves.len() + unread.len() + short.len())?;
-                    unread.push(curve);
-                    Slot::Unread
-                }
+            let slot = match entity.role() {
+                EntityRole::Construction => Slot::Construction,
+                EntityRole::Point => Slot::Point,
+                EntityRole::Curve => match Curve::of(entity.curve.as_deref(), near) {
+                    Kind::Point => Slot::Point,
+                    Kind::Curve(curve, bounds) => {
+                        admit(curves.len() + unread.len() + short.len())?;
+                        curves.push(curve);
+                        boxes.push(bounds);
+                        named.push(entity.id.clone());
+                        Slot::Curve(curves.len() - 1)
+                    }
+                    Kind::Short(ends) => {
+                        admit(curves.len() + unread.len() + short.len())?;
+                        short.push(ends);
+                        Slot::Short
+                    }
+                    Kind::Unread(curve) => {
+                        admit(curves.len() + unread.len() + short.len())?;
+                        unread.push(curve);
+                        Slot::Unread
+                    }
+                },
             };
             slots.insert(entity.id.clone(), slot);
         }

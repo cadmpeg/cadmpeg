@@ -19,6 +19,7 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
     SketchPlane, SketchRelation, Spatial, SpatialCurve, TextAlign, TextLayout, TextVerticalBox,
 };
+use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::check::Finding;
@@ -1056,7 +1057,7 @@ fn check_relation<S: Space>(
                 ops.operand(operand, findings);
                 if ops
                     .shape(operand)
-                    .is_some_and(|shape| !shape.circular() && !matches!(shape, Shape::Ellipse(_)))
+                    .is_some_and(|shape| !shape.entity_class().suits_concentric())
                 {
                     ops.refuse(
                         findings,
@@ -1214,7 +1215,7 @@ fn check_relation<S: Space>(
                 AngleOperands::Sweep(arc) => {
                     ops.entity(arc, findings);
                     if ops.entities.refuses(S::entity(arc), |shape| {
-                        matches!(shape, Shape::Arc | Shape::Ellipse(true))
+                        shape.entity_class().suits_sweep(shape.bounded())
                     }) {
                         ops.refuse(
                             findings,
@@ -1243,16 +1244,8 @@ fn check_relation<S: Space>(
         }
         SketchRelation::Radial { of, measure, .. } => {
             ops.entity(of, findings);
-            let ellipse = matches!(
-                measure,
-                RadialMeasure::MajorRadius | RadialMeasure::MinorRadius
-            );
             let refused = ops.entities.refuses(S::entity(of), |shape| {
-                if ellipse {
-                    matches!(shape, Shape::Ellipse(_))
-                } else {
-                    shape.circular() || matches!(shape, Shape::Ellipse(_))
-                }
+                shape.entity_class().suits_radial(*measure)
             });
             if refused {
                 ops.refuse(
@@ -1747,9 +1740,7 @@ fn names_region_curve(
         .sketch_entities
         .get(boundary.entity.as_str())
         .is_some_and(|entity| {
-            &entity.sketch == sketch
-                && entity.construction != Some(true)
-                && stated_shape(&entity.definition) != Some(Shape::Point)
+            &entity.sketch == sketch && ArrangedEntity::from(entity).role() == EntityRole::Curve
         })
 }
 

@@ -1490,3 +1490,28 @@ fn stored_ends_that_do_not_meet_are_refused_where_curves_run_together() {
         Err("a trimmed boundary ring does not close")
     );
 }
+
+#[test]
+fn an_unsolved_frame_entity_does_not_block_sketch_regions() {
+    let mut entities = vec![
+        line("bottom", (0.0, 0.0), (10.0, 0.0)),
+        line("right", (10.0, 0.0), (10.0, 10.0)),
+        line("top", (10.0, 10.0), (0.0, 10.0)),
+        line("left", (0.0, 10.0), (0.0, 0.0)),
+    ];
+    entities.push(SketchEntity::new(
+        entity_id("origin_frame"),
+        sketch(),
+        EntityDefinition::Defined {
+            form: Box::new(crate::design::ops::sketch::EntityForm::Frame),
+            solved: None,
+        },
+    ));
+    let outer = [
+        stored("bottom", [0.0, 1.0], false),
+        stored("right", [0.0, 1.0], false),
+        stored("top", [0.0, 1.0], false),
+        stored("left", [0.0, 1.0], false),
+    ];
+    assert!(region_of(&entities, &outer, NO_HOLES).is_ok());
+}
