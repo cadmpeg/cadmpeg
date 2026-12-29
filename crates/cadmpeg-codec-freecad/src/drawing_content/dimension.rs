@@ -555,8 +555,470 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::is_false;
-    use crate::native::{PropertyBody, PropertyRecord, ValueRecord};
+    use crate::native::{
+        ObjectRecord, PropertyBody, PropertyFamily, PropertyRecord, RetainedXml, ValueRecord,
+    };
+    use cadmpeg_core::decode::View;
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, View as DrawingView};
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, DrawingId, EdgeId, Identity, PointId, VertexId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, NonzeroVector};
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
     use std::collections::BTreeMap;
+
+    fn obj(name: &str, type_name: &str, order: usize) -> ObjectRecord {
+        ObjectRecord {
+            identity: crate::native::object_identity::ObjectIdentity::from_name(name.to_owned()),
+            type_name: type_name.to_owned(),
+            persistent_id: None,
+            view_type: None,
+            attributes: BTreeMap::new(),
+            dependencies: Vec::new(),
+            dependency_allow_partial: None,
+            order,
+            data: None,
+        }
+    }
+
+    fn prop(
+        owner: &str,
+        name: &str,
+        type_name: &str,
+        values: Vec<ValueRecord>,
+        links: Vec<Option<crate::native::LinkTarget>>,
+        side_entries: Vec<String>,
+    ) -> PropertyRecord {
+        PropertyRecord {
+            id: format!("{owner}.{name}"),
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+            type_name: type_name.to_owned(),
+            family: PropertyFamily::Unknown,
+            status: None,
+            order: 0,
+            body: PropertyBody::Persisted {
+                values,
+                links,
+                side_entries,
+                dynamic: None,
+            },
+            xml: RetainedXml::from_text("<Property/>".to_owned(), 0).unwrap(),
+        }
+    }
+
+    fn val(tag: &str, attrs: &[(&str, &str)]) -> ValueRecord {
+        ValueRecord {
+            tag: tag.to_owned(),
+            order: 0,
+            attributes: attrs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            text: None,
+            raw_xml: String::new(),
+        }
+    }
+
+    fn line_brep(origin: [f64; 3], dir: [f64; 3], len: f64) -> Vec<u8> {
+        let [ox, oy, oz] = origin;
+        let [dx, dy, dz] = dir;
+        let [ex, ey, ez] = [ox + dx * len, oy + dy * len, oz + dz * len];
+        format!(
+            "DBRep_DrawableShape\n\n\
+CASCADE Topology V1, (c) Matra-Datavision\n\
+Locations 0\n\
+Curve2ds 0\n\
+Curves 1\n\
+1 {ox} {oy} {oz} {dx} {dy} {dz}\n\
+Polygon3D 0\n\
+PolygonOnTriangulations 0\n\
+Surfaces 0\n\
+Triangulations 0\n\
+\n\
+TShapes 3\n\
+Ve\n\
+1e-07\n\
+{ox} {oy} {oz}\n\
+0 0\n\
+\n\
+0101101\n\
+*\n\
+Ve\n\
+1e-07\n\
+{ex} {ey} {ez}\n\
+0 0\n\
+\n\
+0101101\n\
+*\n\
+Ed\n\
+ 1e-07 1 1 0\n\
+1  1 0 0 {len}\n\
+0\n\
+\n\
+0101000\n\
++3 0 -2 0 *\n\
+\n\
++1 0\n"
+        )
+        .into_bytes()
+    }
+
+    fn add_line_edge(
+        ir: &mut CadIr,
+        idx: usize,
+        owner: &str,
+        start: [f64; 3],
+        end: [f64; 3],
+        dir: [f64; 3],
+    ) {
+        let pid0 = PointId::mint(format!("p{idx}a")).unwrap();
+        let pid1 = PointId::mint(format!("p{idx}b")).unwrap();
+        let vid0 = VertexId::mint(format!("v{idx}a")).unwrap();
+        let vid1 = VertexId::mint(format!("v{idx}b")).unwrap();
+        let cid = CurveId::mint(format!("c{idx}")).unwrap();
+        let eid = EdgeId::mint(format!("e{idx}")).unwrap();
+        ir.geometry.points.push(Point::new(
+            pid0.clone(),
+            FinitePoint3::new(Point3::new(start[0], start[1], start[2])).unwrap(),
+        ));
+        ir.geometry.points.push(Point::new(
+            pid1.clone(),
+            FinitePoint3::new(Point3::new(end[0], end[1], end[2])).unwrap(),
+        ));
+        ir.geometry.vertices.push(Vertex::new(vid0.clone(), pid0));
+        ir.geometry.vertices.push(Vertex::new(vid1.clone(), pid1));
+        let mut curve = Curve::new(
+            cid.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(
+                    Point3::new(start[0], start[1], start[2]),
+                    Vector3::new(dir[0], dir[1], dir[2]),
+                )
+                .unwrap(),
+            )),
+        );
+        curve.source_object = Some(crate::application_geometry::association(owner).unwrap());
+        ir.geometry.curves.push(curve);
+        let len = (end[0] - start[0])
+            .hypot(end[1] - start[1])
+            .hypot(end[2] - start[2]);
+        ir.geometry.edges.push(Edge {
+            ends: Some(EdgeEnds {
+                start: vid0,
+                end: vid1,
+            }),
+            ..Edge::new(
+                eid,
+                EdgeCarrier::new(
+                    Some(cid),
+                    Some([FiniteReal::ZERO, FiniteReal::new(len).unwrap()]),
+                )
+                .unwrap(),
+            )
+        });
+    }
+
+    fn base_view_fixture(
+        angle: bool,
+    ) -> (
+        CadIr,
+        Vec<ObjectRecord>,
+        Vec<PropertyRecord>,
+        BTreeMap<String, Vec<u8>>,
+    ) {
+        let mut ir = CadIr::empty();
+        let cos30 = 0.866_025_403_784_438_6_f64;
+        let sin30 = 0.5_f64;
+        if angle {
+            // Rotated 30° orthogonal directions with ~8.66e-17 dot rounding noise.
+            let d1 = [cos30, 0.500_000_000_000_000_1_f64, 0.0];
+            let d2 = [-sin30, cos30, 0.0];
+            assert!((d1[0] * d2[0] + d1[1] * d2[1]).abs() > 0.0);
+            add_line_edge(
+                &mut ir,
+                0,
+                "obj:Box",
+                [0.0, 0.0, 0.0],
+                [10.0 * d1[0], 10.0 * d1[1], 0.0],
+                d1,
+            );
+            add_line_edge(
+                &mut ir,
+                1,
+                "obj:Box",
+                [0.0, 0.0, 0.0],
+                [10.0 * d2[0], 10.0 * d2[1], 0.0],
+                d2,
+            );
+        } else {
+            add_line_edge(
+                &mut ir,
+                0,
+                "obj:Box",
+                [-5.0, 0.0, 0.0],
+                [5.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+            );
+        }
+        let view = DrawingView {
+            direction: NonzeroVector::new([0.0, 0.0, 1.0]),
+            x_direction: NonzeroVector::new([1.0, 0.0, 0.0]),
+            ..DrawingView::new()
+        };
+        let drawing = Drawing {
+            native_ref: Some(Identity::new("obj:View").unwrap()),
+            ..Drawing::new(
+                DrawingId::mint("dwg:View").unwrap(),
+                DrawingDefinition::View(view),
+            )
+        };
+        ir.model.drawings.push(drawing);
+
+        let objects = vec![
+            obj("obj:View", "TechDraw::DrawViewPart", 0),
+            obj("obj:Dim", "TechDraw::DrawViewDimension", 1),
+        ];
+        let mut entries = BTreeMap::new();
+        let props = if angle {
+            let d1 = [cos30, 0.500_000_000_000_000_1_f64, 0.0];
+            let d2 = [-sin30, cos30, 0.0];
+            let cx = f64::midpoint(10.0 * d2[0], 10.0 * d1[0]);
+            let cy = f64::midpoint(-10.0 * d2[1], 0.0);
+            entries.insert(
+                "e0.brp".to_owned(),
+                line_brep([-cx, -cy, 0.0], [d2[0], -d2[1], 0.0], 10.0),
+            );
+            entries.insert(
+                "e1.brp".to_owned(),
+                line_brep([-cx, -cy, 0.0], [d1[0], -d1[1], 0.0], 10.0),
+            );
+            let link = serde_json::from_value(serde_json::json!({
+                "document": null,
+                "document_attribute": null,
+                "object": "obj:View",
+                "subelements": ["Edge1", "Edge0"]
+            }))
+            .unwrap();
+            let src = serde_json::from_value(serde_json::json!({
+                "document": null,
+                "document_attribute": null,
+                "object": "obj:Box",
+                "subelements": []
+            }))
+            .unwrap();
+            vec![
+                prop(
+                    "obj:View",
+                    "Perspective",
+                    "App::PropertyBool",
+                    vec![val("Bool", &[("value", "false")])],
+                    vec![],
+                    vec![],
+                ),
+                prop(
+                    "obj:View",
+                    "Source",
+                    "App::PropertyLinkList",
+                    vec![],
+                    vec![Some(src)],
+                    vec![],
+                ),
+                prop(
+                    "obj:Dim",
+                    "MeasureType",
+                    "App::PropertyEnumeration",
+                    vec![val("Integer", &[("value", "1")])],
+                    vec![],
+                    vec![],
+                ),
+                prop(
+                    "obj:Dim",
+                    "Type",
+                    "App::PropertyEnumeration",
+                    vec![val("Integer", &[("value", "6")])],
+                    vec![],
+                    vec![],
+                ),
+                prop(
+                    "obj:Dim",
+                    "References2D",
+                    "App::PropertyLinkSubList",
+                    vec![],
+                    vec![Some(link)],
+                    vec![],
+                ),
+                prop(
+                    "obj:Dim",
+                    "SavedGeometry",
+                    "Part::PropertyTopoShapeList",
+                    vec![],
+                    vec![],
+                    vec!["e0.brp".to_owned(), "e1.brp".to_owned()],
+                ),
+            ]
+        } else {
+            entries.insert(
+                "e0.brp".to_owned(),
+                line_brep([-5.0, 0.0, 0.0], [1.0, 0.0, 0.0], 10.0),
+            );
+            let link = serde_json::from_value(serde_json::json!({
+                "document": null,
+                "document_attribute": null,
+                "object": "obj:View",
+                "subelements": ["Edge0"]
+            }))
+            .unwrap();
+            let src = serde_json::from_value(serde_json::json!({
+                "document": null,
+                "document_attribute": null,
+                "object": "obj:Box",
+                "subelements": []
+            }))
+            .unwrap();
+            vec![
+                prop(
+                    "obj:View",
+                    "Perspective",
+                    "App::PropertyBool",
+                    vec![val("Bool", &[("value", "false")])],
+                    vec![],
+                    vec![],
+                ),
+                prop(
+                    "obj:View",
+                    "Source",
+                    "App::PropertyLinkList",
+                    vec![],
+                    vec![Some(src)],
+                    vec![],
+                ),
+                prop(
+                    "obj:Dim",
+                    "MeasureType",
+                    "App::PropertyEnumeration",
+                    vec![val("Integer", &[("value", "1")])],
+                    vec![],
+                    vec![],
+                ),
+                prop(
+                    "obj:Dim",
+                    "Type",
+                    "App::PropertyEnumeration",
+                    vec![val("Integer", &[("value", "0")])],
+                    vec![],
+                    vec![],
+                ),
+                prop(
+                    "obj:Dim",
+                    "References2D",
+                    "App::PropertyLinkSubList",
+                    vec![],
+                    vec![Some(link)],
+                    vec![],
+                ),
+                prop(
+                    "obj:Dim",
+                    "SavedGeometry",
+                    "Part::PropertyTopoShapeList",
+                    vec![],
+                    vec![],
+                    vec!["e0.brp".to_owned()],
+                ),
+            ]
+        };
+        (ir, objects, props, entries)
+    }
+
+    #[test]
+    fn angle_dimension_accepts_rotated_orthogonal_lines_with_rounding_noise() {
+        let (ir, objects, props, entry_bytes) = base_view_fixture(true);
+        let indexed = crate::native::properties_by_owner(&props);
+        let entries = entry_bytes
+            .iter()
+            .map(|(k, v)| (k.clone(), View::over_retained(v)))
+            .collect();
+        let mut losses = Vec::new();
+        let measured = super::measure(&ir, &objects, &indexed, &entries, &mut losses).unwrap();
+        let angle = measured
+            .get("obj:Dim")
+            .and_then(|m| m.value)
+            .map(FiniteReal::get);
+        assert_eq!(
+            angle,
+            Some(std::f64::consts::FRAC_PI_2),
+            "losses={losses:?}"
+        );
+    }
+
+    #[test]
+    fn unrelated_curveless_edge_does_not_clear_box_dimension_value() {
+        use cadmpeg_ir::geometry::analytic::SphereSurface;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+        use cadmpeg_ir::ids::{CoedgeId, FaceId, LoopId, ShellId, SurfaceId};
+        use cadmpeg_ir::topology::{Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Sense};
+        let (mut ir, objects, props, entry_bytes) = base_view_fixture(false);
+        let sphere_surface_id = SurfaceId::mint("s_sphere").unwrap();
+        let mut sphere_surface = Surface::new(
+            sphere_surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+                SphereSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    5.0,
+                )
+                .unwrap(),
+            )),
+        );
+        sphere_surface.source_object =
+            Some(crate::application_geometry::association("obj:Sphere").unwrap());
+        ir.geometry.surfaces.push(sphere_surface);
+        let shell_id = ShellId::mint("sh_sphere").unwrap();
+        let face_id = FaceId::mint("f_sphere").unwrap();
+        let loop_id = LoopId::mint("l_sphere").unwrap();
+        let coedge_id = CoedgeId::mint("ce_sphere").unwrap();
+        let pole_edge_id = EdgeId::mint("e_pole").unwrap();
+        ir.geometry.faces.push(Face::new(
+            face_id.clone(),
+            shell_id,
+            sphere_surface_id,
+            Sense::Forward,
+            FaceLoops::unspecified(vec![loop_id.clone()]),
+        ));
+        ir.geometry.loops.push(Loop {
+            id: loop_id.clone(),
+            face: face_id,
+            boundary: LoopBoundary::Ring(
+                LoopRing::new(vec![coedge_id.clone()], Vec::new()).unwrap(),
+            ),
+        });
+        ir.geometry
+            .edges
+            .push(Edge::new(pole_edge_id.clone(), EdgeCarrier::Free));
+        ir.geometry.coedges.push(Coedge::new(
+            coedge_id.clone(),
+            loop_id,
+            pole_edge_id,
+            coedge_id,
+            Sense::Forward,
+        ));
+
+        let indexed = crate::native::properties_by_owner(&props);
+        let entries = entry_bytes
+            .iter()
+            .map(|(k, v)| (k.clone(), View::over_retained(v)))
+            .collect();
+        let mut losses = Vec::new();
+        let measured = super::measure(&ir, &objects, &indexed, &entries, &mut losses).unwrap();
+        let length = measured
+            .get("obj:Dim")
+            .and_then(|m| m.value)
+            .map(FiniteReal::get);
+        assert_eq!(length, Some(10.0), "losses={losses:?}");
+    }
 
     #[test]
     fn is_false_accepts_zero_and_capitalized_false() {
