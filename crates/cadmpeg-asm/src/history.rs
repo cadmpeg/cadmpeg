@@ -1222,15 +1222,24 @@ const HEADER_TAGS: [u8; 8] = [0x04, 0x04, 0x04, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c];
 /// Walks SAB tokens from a token boundary so marker bytes inside a string or
 /// numeric payload cannot forge a state offset.
 pub fn delta_state_offsets(bytes: &[u8], width: RefWidth) -> Vec<usize> {
-    let mut pos = match crate::kernel_header::BinaryHeader::parse(bytes) {
-        Some(header) if header.width == width => {
-            let Some(start) = header.record_stream_start(bytes) else {
+    let mut pos = 0usize;
+    if bytes.first() == Some(&0)
+        && crate::kernel_header::BinaryHeader::parse(bytes).is_none()
+        && crate::sab::lex(bytes, 0, width).is_err()
+    {
+        pos = bytes
+            .iter()
+            .position(|&byte| byte != 0)
+            .unwrap_or(bytes.len());
+    }
+    if let Some(header) = crate::kernel_header::BinaryHeader::parse(&bytes[pos..]) {
+        if header.width == width {
+            let Some(start) = header.record_stream_start(&bytes[pos..]) else {
                 return Vec::new();
             };
-            start
+            pos += start;
         }
-        _ => 0,
-    };
+    }
     let mut offsets = Vec::new();
     let mut prev_terminator: Option<usize> = None;
     while pos < bytes.len() {
