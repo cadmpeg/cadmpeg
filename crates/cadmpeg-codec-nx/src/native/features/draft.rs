@@ -785,18 +785,14 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
         else {
             continue;
         };
-        let mut graph = references
-            .iter()
-            .filter(|reference| reference.operation_label == lane.operation_label)
-            .collect::<Vec<_>>();
-        graph.sort_by_key(|left| left.ordinal);
-        if graph
-            .iter()
-            .enumerate()
-            .any(|(ordinal, reference)| u32::try_from(ordinal) != Ok(reference.ordinal))
-        {
+        let Some(graph) = super::ordered_by_ordinal(
+            references,
+            &lane.operation_label,
+            |reference| &reference.operation_label,
+            |reference| reference.ordinal,
+        ) else {
             continue;
-        }
+        };
         let Ok(graph): Result<[&FeatureDraftConstructionReference; 4], _> = graph.try_into() else {
             continue;
         };
@@ -970,32 +966,19 @@ pub(in crate::native) fn feature_draft_construction_identity_frames(
 pub(in crate::native) fn feature_draft_construction_terminal_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureDraftConstructionTerminalLane>, cadmpeg_core::CodecError> {
-    let mut lanes = Vec::new();
-    visit_feature_history_operation_records(
+    super::collect_operation_lanes(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let Some(lane) = crate::om::draft_terminal::scan(record.payload_view())
+        "draft-construction-terminal-lane",
+        |payload, entry_offset| {
+            crate::om::draft_terminal::scan(payload)
                 .and_then(|lane| lane.into_absolute(entry_offset))
-            else {
-                return;
-            };
-            let id = format_feature_history_id(
-                "draft-construction-terminal-lane",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-
-            lanes.push(FeatureDraftConstructionTerminalLane {
-                id,
-                operation_label,
-                lane,
-            });
         },
-    )?;
-    Ok(lanes)
+        |id, operation_label, _, lane| FeatureDraftConstructionTerminalLane {
+            id,
+            operation_label,
+            lane,
+        },
+    )
 }
 
 use super::deserialize_reference_lane_count;

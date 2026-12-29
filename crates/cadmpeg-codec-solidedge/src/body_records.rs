@@ -40,7 +40,8 @@ const END_EXTENDED: u32 = 31;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignBody {
-    pub(crate) creator: u32,
+    pub(crate) body: Option<u32>,
+    pub(crate) creator: Option<u32>,
     pub(crate) features: BTreeSet<u32>,
 }
 
@@ -174,6 +175,13 @@ pub(crate) fn creator_body_ids(
 }
 
 pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Option<DesignBody> {
+    let mut created = design_records(cluster, types)?
+        .into_iter()
+        .filter(|body| body.creator.is_some());
+    created.next().filter(|_| created.next().is_none())
+}
+
+pub(crate) fn design_records(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Vec<DesignBody>> {
     let older_form = types.has_legacy_feature_storage();
     let mut sets = cluster
         .objects()
@@ -183,13 +191,12 @@ pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Opti
                 .map(design_bodies)
                 .or_else(|| older_form.then(|| older::records(object.bytes)).flatten())
         })
-        .filter(|bodies| !bodies.is_empty());
+        .filter(|bodies: &Vec<DesignBody>| bodies.iter().any(|body| body.creator.is_some()));
     let found = sets.next()?;
     if sets.next().is_some() {
         return None;
     }
-    let [body] = <[DesignBody; 1]>::try_from(found).ok()?;
-    Some(body)
+    Some(found)
 }
 
 /// The entry table of a part owner and the offset after it. The count is at
@@ -236,11 +243,10 @@ fn design_bodies(records: Vec<Record>) -> Vec<DesignBody> {
     records
         .into_iter()
         .filter(|record| record.kind == KIND_DESIGN)
-        .filter_map(|record| {
-            Some(DesignBody {
-                creator: record.creator?,
-                features: record.features,
-            })
+        .map(|record| DesignBody {
+            body: Some(record.body_id),
+            creator: record.creator,
+            features: record.features,
         })
         .collect()
 }
