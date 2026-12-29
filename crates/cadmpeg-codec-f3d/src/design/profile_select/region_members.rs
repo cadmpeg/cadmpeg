@@ -282,7 +282,9 @@ pub(super) fn resolve(
         return Ok(None);
     };
     let assumed = selected.assumed(allow_assumptions);
-    if !allow_assumptions && !ProfileNotes::PIECE_PARTITION.holds(assumed) {
+    if !allow_assumptions
+        && !ProfileNotes::PIECE_PARTITION.holds(selected.deciding(allow_assumptions))
+    {
         return Ok(None);
     }
     let mut regions = selected.regions;
@@ -433,7 +435,9 @@ fn resolve_atomic_regions(
                 return Ok(None);
             };
             let assumed = selected.assumed(allow_assumptions);
-            if !allow_assumptions && !ProfileNotes::PIECE_PARTITION.holds(assumed) {
+            if !allow_assumptions
+                && !ProfileNotes::PIECE_PARTITION.holds(selected.deciding(allow_assumptions))
+            {
                 return Ok(None);
             }
             let Some(resolved) = (selected.regions.len() == 1)

@@ -43,3 +43,23 @@ fn a_set_list_takes_precedence_over_fixed_lanes() {
     .unwrap();
     assert!(DesignFilletScope::admit(Some(fixed), None).fixed.is_some());
 }
+
+#[test]
+fn a_set_list_with_an_unnamed_weight_keeps_the_fixed_lanes() {
+    use crate::records::feature::fillet_set::DesignFilletScope;
+    let unnamed = cadmpeg_core::json!({
+        "record_index": 300, "byte_offset": 0, "frame_length": 80, "group_record_index": 100,
+        "law": {"kind": "constant", "radius_owner_record_index": 20},
+        "tangent_chain": true
+    });
+    let list: DesignFilletSetList =
+        json::from_value(wire(&cadmpeg_core::json!([unnamed]))).unwrap();
+    assert!(list.treating_sets().is_empty());
+    let fixed = json::from_value(cadmpeg_core::json!({"groups": [{
+        "radii": [0.2], "radius_offsets": [2020], "radius_record_indexes": [202]
+    }]}))
+    .unwrap();
+    let both = DesignFilletScope::admit(Some(fixed), Some(list.clone()));
+    assert!(both.fixed.is_some());
+    assert_eq!(both.sets, Some(list));
+}
