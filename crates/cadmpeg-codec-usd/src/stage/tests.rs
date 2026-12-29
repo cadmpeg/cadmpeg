@@ -227,6 +227,37 @@ fn instances_share_a_prototype_key_and_ignore_local_children() {
 }
 
 #[test]
+fn instances_below_an_instance_share_the_key_of_their_prototype() {
+    let text = "#usda 1.0\nclass \"Bolt\"\n{\n    def \"Head\" {\n    }\n}\nclass \"Plate\"\n{\n    def \"B1\" (\n        instanceable = true\n        references = </Bolt>\n    )\n    {\n        def \"Override\" {\n        }\n    }\n    def \"B2\" (\n        instanceable = true\n        references = </Bolt>\n    )\n    {\n    }\n}\ndef \"P\" (\n    instanceable = true\n    references = </Plate>\n)\n{\n}\ndef \"B3\" (\n    instanceable = true\n    references = </Bolt>\n)\n{\n}\n";
+    with_stage(text, |stage| {
+        let nested: Vec<_> = stage
+            .prims
+            .iter()
+            .map(|prim| {
+                let below = prim.nested.as_ref().map(|(_, below)| below.as_str());
+                (prim.path.as_str(), below)
+            })
+            .collect();
+        assert_eq!(
+            nested,
+            [
+                ("/P", None),
+                ("/P/B1", Some("")),
+                ("/P/B1/Head", Some("Head")),
+                ("/P/B2", Some("")),
+                ("/P/B2/Head", Some("Head")),
+                ("/B3", None),
+                ("/B3/Head", None),
+            ]
+        );
+        let key = |at: usize| stage.prims[at].nested.as_ref().map(|(key, _)| key.clone());
+        assert_eq!(key(1), key(4));
+        assert_eq!(key(1), stage.prims[5].instance_key);
+        assert!(stage.tally.instance_overrides.contains("/P/B1"));
+    });
+}
+
+#[test]
 fn a_time_sampled_attribute_resolves_to_its_default_or_first_sample() {
     let text = "#usda 1.0\ndef \"A\"\n{\n    float a = 5\n    float a.timeSamples = {\n        2: 3,\n        1: 4,\n    }\n    float b.timeSamples = {\n        2: 3,\n        1: 4,\n    }\n    float c = None\n}\n";
     with_stage(text, |stage| {
