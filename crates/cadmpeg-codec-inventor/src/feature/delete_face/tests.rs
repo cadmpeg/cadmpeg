@@ -4,6 +4,8 @@ use crate::feature::tests::{reference_list, test_feature, test_property};
 use std::collections::HashMap;
 
 fn types() -> HashMap<u32, &'static str> {
+    const WRAPPER_TYPE_ID: &str = "474d8790d011f8d10008cabc0663dc09";
+    const FACE_ITEM_TYPE_ID: &str = "ccb59f50d1114f6b0008a1ba32a3dc09";
     HashMap::from([
         (30, FACE_ITEM_TYPE_ID),
         (31, FACE_ITEM_TYPE_ID),

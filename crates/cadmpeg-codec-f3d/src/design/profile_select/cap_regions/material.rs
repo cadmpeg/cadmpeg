@@ -43,6 +43,7 @@ use super::{
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ring_names::RingNames;
+use crate::design::profile_select::transition_check::OutlineEdits;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity};
@@ -1611,9 +1612,8 @@ pub(in crate::design::profile_select) struct ChangedRegions {
     pub(in crate::design::profile_select) profile: PlanarProfileRef,
     /// How many regions without work for the step the stored rings rule out.
     pub(in crate::design::profile_select) ruled_out: usize,
-    /// Whether curves that no stored ring names join curves of a stored ring
-    /// that no longer meet.
-    pub(in crate::design::profile_select) rejoined: bool,
+    /// How the outline differs from the stored rings.
+    pub(in crate::design::profile_select) edits: OutlineEdits,
 }
 
 pub(in crate::design::profile_select) fn changed_regions(
@@ -1683,7 +1683,7 @@ pub(in crate::design::profile_select) fn changed_regions(
         .map(|profile| ChangedRegions {
             profile,
             ruled_out: idle.len(),
-            rejoined: false,
+            edits: OutlineEdits::default(),
         }))
 }
 
