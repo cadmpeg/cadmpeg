@@ -1034,7 +1034,7 @@ fn short_fc02_path_supplies_one_sided_endpoint_evidence() {
         curve_id: 846,
         type_byte: 0,
         scalar_tokens,
-        reference_geometry: [0, 0],
+        reference_geometry: [Some(0); 2],
         opaque_spans: vec![
             crate::curve::CurveParameterOpaqueSpan {
                 raw: vec![0xfc, 0x02],

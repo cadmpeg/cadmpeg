@@ -432,3 +432,20 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 **Conflict.** None.
 
 **Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`. A filled object that a step takes as its profile is a sketch of its stored curves, which do not follow these values, and emits `fcstd/design.draft-outline-as-curves`.
+
+## AP-5233A. Numbered link subelements
+
+**Question.** Which topology order numbers the `FaceN` and `SolidN` selectors of a link?
+
+**Known.** A local `LinkedObject` can hold numbered subelement selectors.
+`corpus/freecad_fcstd/fixtures/link_arrays.FCStd` holds a link to `Face1` and a link to `Solid2` of a
+compound of two solids. The file does not state which stored face or solid a number selects.
+
+**Need.** Saved links to later faces of a shape whose faces are shared or reversed, each with a
+second document that stores the selected face alone.
+
+**Conflict.** None.
+
+**Note.** The decoder numbers faces and solids in depth-first order of the stored shape and emits
+`feature.link-content-assumed`. An absent or unsupported selector emits
+`feature.link-subelement-unresolved` and selects no whole-object substitute.

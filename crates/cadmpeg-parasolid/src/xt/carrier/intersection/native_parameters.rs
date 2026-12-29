@@ -272,7 +272,7 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
     let start_serial = if workers > 1 && items.len() >= 8 && !budget.exhausted() {
         let ctx = budget.ctx;
         let remaining = budget.remaining();
-        let batch_workers = workers.min(items.len() / 2).max(1);
+        let batch_workers = workers.min(items.len()).max(1);
         let work_pool = Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(
             remaining,
             batch_workers,
