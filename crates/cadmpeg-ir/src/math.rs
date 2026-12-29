@@ -21,13 +21,19 @@ pub mod point_grid;
 #[doc(hidden)]
 pub mod portable;
 
+/// Canonicalizes negative zero (`-0.0`) to positive zero (`+0.0`).
+#[must_use]
+pub fn normalize_zero(value: f64) -> f64 {
+    value + 0.0
+}
+
 pub(crate) trait OneZeroFloat: Copy + Serialize {
     fn normalized_zero(self) -> Self;
 }
 
 impl OneZeroFloat for f64 {
     fn normalized_zero(self) -> Self {
-        self + 0.0
+        normalize_zero(self)
     }
 }
 
