@@ -952,17 +952,23 @@ fn xmt_txt_companion_stream_detects_inspects_and_decodes_like_x_t() {
 
 #[test]
 fn wire_only_closed_circle_reports_geometry_transferred() {
-    let decoded = circle_wire(WireCircle {
-        curve: b'+',
-        fin: b'+',
-        ring: true,
-    });
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+
+    let mut nodes = XtNodes::new();
+    nodes.circle(4, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.01);
+    let mut stream = b"PS".to_vec();
+    for text in [&b": TRANSMIT FILE (partition)"[..], b"SCH_999_999_13006"] {
+        stream.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        stream.extend_from_slice(text);
+    }
+    stream.extend_from_slice(&nodes.stream_body());
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
     let model = &decoded.ir().geometry;
     assert!(
-        model.faces.is_empty() && model.surfaces.is_empty(),
-        "expected wire-only fixture with no faces or surfaces"
+        model.faces.is_empty() && model.surfaces.is_empty() && model.points.is_empty(),
+        "expected curve-only fixture with no faces, surfaces, or points"
     );
-    assert!(!model.curves.is_empty() && !model.edges.is_empty());
+    assert!(!model.curves.is_empty());
     assert!(decoded.report().geometry_transferred());
     assert!(decoded
         .report()

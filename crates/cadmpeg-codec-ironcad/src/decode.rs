@@ -452,7 +452,8 @@ fn transfer(
     if let Some(largest) = stated.reduce(Tolerances::larger) {
         ir.tolerances = largest;
     }
-    let had_kernel_body = brep.is_some() || !parasolid.is_empty();
+    let had_kernel_body =
+        brep.is_some() || parasolid.iter().any(|decoded| decoded.framed_with_nodes);
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
     let mut retained_kinds = std::collections::BTreeMap::new();

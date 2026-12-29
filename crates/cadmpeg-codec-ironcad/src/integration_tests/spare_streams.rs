@@ -161,6 +161,33 @@ fn framed_acis_body_without_carriers_charges_blocking_loss() {
     assert_eq!(found.severity, Severity::Blocking);
 }
 
+#[test]
+fn empty_parasolid_transmit_does_not_charge_framed_without_carriers() {
+    const PARASOLID: u32 = 0x8000_0002;
+    let empty = crate::test_support::parasolid_record(
+        ": TRANSMIT FILE created by modeller version 3401176",
+        0,
+    );
+    let brep = framed(&node(&[node(&[
+        node(&[node(&[node(&[])]), record(PARASOLID, &empty)]),
+        record(PARASOLID, &empty),
+    ])]));
+    let result = decode(
+        &[
+            (BREP_DATA, &brep),
+            (DOCUMENT_DATA, &[]),
+            (SHAPE_DATA, &framed(&[0; 16])),
+        ],
+        &DecodeOptions::default(),
+    );
+    assert!(!result.report().geometry_transferred());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code.local_code() != "geometry.framed-without-carriers"));
+}
+
 /// `bytes` with the first two data sectors of the stream of `length` bytes
 /// exchanged in place and in the table, so that its chain is not contiguous.
 fn fragmented(mut bytes: Vec<u8>, content: &[u8]) -> Vec<u8> {

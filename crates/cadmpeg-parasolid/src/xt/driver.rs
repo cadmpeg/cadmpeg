@@ -3927,6 +3927,54 @@ impl std::fmt::Display for CarrierLoss {
     }
 }
 
+/// Runs carrier finishing on a projected IR: clears off-contract intersection
+/// support pcurves and states blend supports in rail order when `pre_cleared`
+/// is `None` (otherwise reuses the count cleared earlier by the caller), then
+/// states spindle torus sheets.
+///
+/// # Errors
+///
+/// Propagates resource refusals from pcurve checking, rail ordering, or torus
+/// sheet selection.
+pub fn finish_ir_carriers(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    pre_cleared: Option<usize>,
+    torus_sheet_id: impl Fn(&cadmpeg_ir::ids::SurfaceId, u64) -> cadmpeg_ir::ids::ProceduralSurfaceId,
+    on_loss: impl Fn(CarrierLoss) -> cadmpeg_ir::report::loss::LossNote,
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    let cleared = match pre_cleared {
+        Some(count) => count,
+        None => {
+            let cleared =
+                crate::xt::emitted::project::site::clear_off_contract_support_pcurves(ctx, ir)?;
+            // discarded-value: callers without CompletedRailOrders have no stats slot for rail counts
+            let _ = state_blend_supports_in_rail_order_with_solves(
+                ctx,
+                ir,
+                &crate::xt::carrier::blend::CompletedRailOrders::default(),
+                None,
+            )?;
+            cleared
+        }
+    };
+    let mut losses = Vec::new();
+    if cleared > 0 {
+        losses.push(on_loss(CarrierLoss::SupportPcurvesCleared(format!(
+            "{cleared} intersection support pcurve(s) whose ends miss the solved curve are not transferred."
+        ))));
+    }
+    cadmpeg_ir::eval::torus_sheet::state_spindle_sheets(
+        ctx,
+        ir,
+        &mut losses,
+        torus_sheet_id,
+        |msg| on_loss(CarrierLoss::TorusSheetUnresolved(msg)),
+        |msg| on_loss(CarrierLoss::TorusSheetAssumed(msg)),
+    )?;
+    Ok(losses)
+}
+
 impl XtDecode {
     /// Retains `bytes` on `unknown` once per host flag.
     ///
@@ -3991,7 +4039,7 @@ impl XtDecode {
         torus_sheet_ns: &cadmpeg_ir::ids::IdentityNamespace,
         on_loss: impl Fn(CarrierLoss) -> cadmpeg_ir::report::loss::LossNote,
     ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-        let cleared = if state_rails {
+        let pre_cleared = if state_rails {
             let cleared =
                 crate::xt::emitted::project::site::clear_off_contract_support_pcurves_with_solves(
                     ctx,
@@ -4004,21 +4052,13 @@ impl XtDecode {
         } else {
             self.stats.cleared_support_pcurves
         };
-        let mut losses = Vec::new();
-        if cleared > 0 {
-            losses.push(on_loss(CarrierLoss::SupportPcurvesCleared(format!(
-                "{cleared} intersection support pcurve(s) whose ends miss the solved curve are not transferred."
-            ))));
-        }
-        cadmpeg_ir::eval::torus_sheet::state_spindle_sheets(
+        finish_ir_carriers(
             ctx,
             &mut self.ir,
-            &mut losses,
+            Some(pre_cleared),
             |_, ordinal| cadmpeg_ir::ids::ProceduralSurfaceId::compose(torus_sheet_ns, ordinal),
-            |msg| on_loss(CarrierLoss::TorusSheetUnresolved(msg)),
-            |msg| on_loss(CarrierLoss::TorusSheetAssumed(msg)),
-        )?;
-        Ok(losses)
+            on_loss,
+        )
     }
 
     /// Runs boundary completion, carrier finishing, and live annotation

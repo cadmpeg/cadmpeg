@@ -45,6 +45,7 @@ pub(crate) struct TransmitGeometry {
     pub(crate) attributes: Vec<SourceAttribute>,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) given_up: Vec<GivenUpPart>,
+    pub(crate) framed_with_nodes: bool,
 }
 
 struct TransmitIdentity;
@@ -143,11 +144,13 @@ fn transmit(
         profile: &ParasolidFixedLayout,
         hooks: &mut host,
     };
+    let has_nodes = !cadmpeg_parasolid::stream::holds_no_node(neutral);
     let mut decoded = match cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host)? {
         Ok(decoded) => decoded,
         Err(refused) => {
             return Ok(TransmitGeometry {
                 given_up: refused.given_up,
+                framed_with_nodes: has_nodes,
                 ..TransmitGeometry::default()
             })
         }
@@ -210,6 +213,7 @@ fn transmit(
             .chain(unresolved)
             .collect(),
         given_up,
+        framed_with_nodes: has_nodes,
     })
 }
 
@@ -318,6 +322,7 @@ pub(crate) fn qualify(
         attributes,
         losses,
         mut given_up,
+        framed_with_nodes,
     } = decoded;
     let geometry = geometry.rewrite_identities(ctx, &mut map)?;
     let attributes = attributes.rewrite_identities(ctx, &mut map)?;
@@ -340,6 +345,7 @@ pub(crate) fn qualify(
         attributes,
         losses,
         given_up,
+        framed_with_nodes,
     })
 }
 

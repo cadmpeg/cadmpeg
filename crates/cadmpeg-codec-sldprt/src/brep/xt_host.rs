@@ -960,14 +960,6 @@ fn bind_entity_facts(
     super::site::bind_body_facts(&model.bodies, extras, &mut facts);
 }
 
-struct Admission<'a, 'ctx>(&'a DecodeContext<'ctx>);
-
-impl cadmpeg_parasolid::xt::emitted::project::EdgeAdmission for Admission<'_, '_> {
-    fn admit_entity(&mut self) -> Result<(), CodecError> {
-        super::site::admit_brep_entity(self.0)
-    }
-}
-
 fn derive_boundaries(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
@@ -981,7 +973,10 @@ fn derive_boundaries(
         decode,
         &super::identity::SldprtProjectionPolicy,
         stream,
-        &mut Admission(ctx),
+        &mut cadmpeg_parasolid::xt::emitted::project::ContextEdgeAdmission(
+            ctx,
+            "admit SLDPRT B-rep entity",
+        ),
     )?;
     let cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion {
         blends,
