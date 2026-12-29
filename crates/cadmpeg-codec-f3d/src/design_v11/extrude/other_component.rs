@@ -57,10 +57,9 @@ pub(super) fn state(
     else {
         return;
     };
-    if limited == FaceLimit::Start {
-        // The start group can hold a face of the component of the Extrude.
-        *target = record(limit.record_index);
-    }
+    // The group can hold a face of the component of the Extrude, in a state of
+    // its history. The face of the other component is in the input state.
+    *target = record(limit.record_index);
     let Picks::Named(members) = &target.picks else {
         return;
     };
