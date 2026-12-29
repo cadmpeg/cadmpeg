@@ -18,6 +18,7 @@
 //!   explicit per-kind loss notes.
 
 mod attachments;
+mod views;
 
 pub(crate) use attachments::apply_package_extras;
 
@@ -160,6 +161,10 @@ struct Projector<'a, 'r> {
     next_asset: usize,
     next_attr: usize,
     next_curve: usize,
+    next_camera: usize,
+    next_annot_view: usize,
+    pending_annot_views: Vec<(usize, String)>,
+    absorbed_pz: BTreeSet<SegmentId>,
     admitted: u64,
     pending_entities: usize,
     counters: Counters,
@@ -219,6 +224,10 @@ pub(super) fn apply<'a>(
         next_asset: ir.model.assets.len(),
         next_attr: ir.model.attributes.len(),
         next_curve: ir.geometry.curves.len(),
+        next_camera: 0,
+        next_annot_view: 0,
+        pending_annot_views: Vec::new(),
+        absorbed_pz: BTreeSet::new(),
         admitted: u64_from_index(ir.entity_count()),
         pending_entities: 0,
         counters: Counters {
@@ -227,6 +236,7 @@ pub(super) fn apply<'a>(
         },
     };
     projector.visit(tree, structure, ir, claimed, tree.root(), VisitScope::Other)?;
+    views::link_annot_view_pmi(ir, &projector.pending_annot_views);
     projector.emit_losses(tree, claimed, losses);
     projector.ctx.admit_entities(
         u64_from_index(ir.entity_count()),
@@ -335,7 +345,23 @@ impl Projector<'_, '_> {
 
         for record in &segment.records {
             match record.kind {
-                RecordKind::ViewCamera => self.counters.cameras += 1,
+                RecordKind::ViewCamera(span) => {
+                    let in_scope = seg_id == tree.root() || here_primary;
+                    if in_scope {
+                        if let Some(projected) =
+                            views::camera_from_record(tree, span).and_then(|cam| {
+                                views::project_camera(&cam, self.unit_scale, self.next_camera)
+                            })
+                        {
+                            self.next_camera += 1;
+                            self.counters.assumed_encoding += projected.assumed_encoding;
+                            ir.model.drawings.push(projected.drawing);
+                            self.maybe_admit(ir)?;
+                            continue;
+                        }
+                    }
+                    self.counters.cameras += 1;
+                }
                 RecordKind::Slot {
                     id,
                     kind: SlotKind::Text,
@@ -371,9 +397,36 @@ impl Projector<'_, '_> {
         if parent_name == Some("namedviews") && name.starts_with("nmvw_") {
             self.counters.named_views += 1;
         } else if parent_name == Some("annotviews") && name.starts_with("anvw_") {
-            self.counters.annot_views += 1;
+            let root_annot_views = segment
+                .parent
+                .and_then(|pid| tree.segment(pid))
+                .is_some_and(|p| p.parent == Some(tree.root()));
+            if here_primary || root_annot_views {
+                if let Some(projected) =
+                    views::project_annot_view(tree, segment, self.unit_scale, self.next_annot_view)
+                {
+                    self.next_annot_view += 1;
+                    self.counters.assumed_encoding += projected.assumed_encoding;
+                    self.counters.extra_matrices += projected.extra_matrices;
+                    if let Some(pz) = projected.absorbed_pz {
+                        self.absorbed_pz.insert(pz);
+                    }
+                    let idx = ir.model.drawings.len();
+                    ir.model.drawings.push(projected.drawing);
+                    if let Some(id) = projected.annot_view_id {
+                        self.pending_annot_views.push((idx, id));
+                    }
+                    self.maybe_admit(ir)?;
+                } else {
+                    self.counters.annot_views += 1;
+                }
+            } else {
+                self.counters.annot_views += 1;
+            }
         } else if name == "pzmatrix" {
-            self.counters.pz_matrices += 1;
+            if !self.absorbed_pz.contains(&seg_id) {
+                self.counters.pz_matrices += 1;
+            }
         } else if name == "sectionplanedata" {
             self.counters.section_planes += 1;
         } else if name == "reviews" {
@@ -1372,13 +1425,13 @@ impl Projector<'_, '_> {
                 parts.push(format!("{} zoom matrices", c.pz_matrices));
             }
             losses.push(EdrawingsLossCode::SavedViewsDropped.note(format!(
-                "{} have no neutral IR type and were not transferred",
+                "{} could not be projected to a neutral view and were not transferred",
                 parts.join(", ")
             )));
         }
         if c.cameras > 0 {
             losses.push(EdrawingsLossCode::CamerasDropped.note(format!(
-                "{} cameras have no neutral IR type and were not transferred",
+                "{} cameras could not be projected to a neutral view and were not transferred",
                 c.cameras
             )));
         }

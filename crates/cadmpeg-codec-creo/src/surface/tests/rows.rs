@@ -31,6 +31,19 @@ fn a_header_inside_a_row_body_does_not_repeat_the_id_of_a_row() {
 }
 
 #[test]
+fn a_header_inside_the_header_of_a_row_is_not_a_row() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[0x27, 0x22, 0x26, 0x01, 0xf6, 0, 0x18, 0xe3]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x00");
+
+    let ids_and_features: Vec<_> = rows(&payload)
+        .iter()
+        .map(|row| (row.id, row.feature_id))
+        .collect();
+    assert_eq!(ids_and_features, [(0x27, 0x26)]);
+}
+
+#[test]
 fn decode_reports_rows_that_share_one_surface_id() {
     let mut payload = b"srf_array\0\xf8\x02".to_vec();
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0x0f, 0xe3]);

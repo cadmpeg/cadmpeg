@@ -14,14 +14,14 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::assembly::{ComponentInstance, ComponentPattern};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, CompositeStage, InstanceOrientation, LinearLayout, LinearRun, PatternLayout,
     PatternRun, RunSides, Spacing,
 };
-use cadmpeg_ir::design::selection::{Anchor, Members, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, OccurrenceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -149,6 +149,7 @@ impl CopyLayout {
                     .is_some_and(|end| matches!(end, "X" | "Y" | "Z"))
             }),
             Self::Polar { .. } => matches!(name, "NumberPolar" | "Angle" | "Axis" | "Center"),
+            Self::Path { .. } => matches!(name, "Count"),
         }
     }
 }
@@ -271,6 +272,36 @@ impl Stating<'_> {
     fn layout(&mut self, layout: &CopyLayout) -> Option<PatternLayout> {
         let runs = match layout {
             CopyLayout::Ortho(runs) => runs,
+            CopyLayout::Path {
+                path_object,
+                count,
+                span,
+                ..
+            } => {
+                let path_sketch = SketchId::mint(format!(
+                    "fcstd:design:sketch#{}",
+                    crate::native::id_key(path_object)
+                ))
+                .ok()?;
+                let span = Length::new(*span)?;
+                return Some(PatternLayout::Path {
+                    path: Selection::new(
+                        Anchor::Current,
+                        Picks::Named(
+                            Members::new(vec![Picked::new(PickTarget::Sketch(path_sketch))])
+                                .ok()?,
+                        ),
+                    ),
+                    run: PatternRun::new(
+                        Spacing::Span {
+                            count: Some(self.dimension("Count", *count, f64::from(*count))),
+                            span: Some(Dimension::Literal(span)),
+                        },
+                        Some(RunSides::One),
+                    ),
+                    orientation: Some(InstanceOrientation::Fixed),
+                });
+            }
             CopyLayout::Polar {
                 count,
                 degrees,
