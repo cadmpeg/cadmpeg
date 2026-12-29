@@ -118,11 +118,12 @@ fn a_part_of_a_circle_keeps_its_ends_when_the_circle_becomes_a_spline() {
 fn scaling_instance_stretches_edge_vertex_and_face_tolerances() {
     use cadmpeg_ir::scalar::PositiveLength;
 
-    let data = vec![0_u8; 4];
-    with_expand_bytes(&data, |expand| {
-        let mut context = decode_context(&[], expand);
-        let before = context.session.checkpoint();
-        let geometry = context.session.append_geometry_mut().expect("append");
+    let scan = super::scan_with_objects(&[]);
+    with_expand(&scan, |expand| {
+        let mut context =
+            DecodeContext::new(RhinoCodec.native_token(), &scan, expand).expect("transaction");
+        let before = ModelCheckpoint::capture(context.session.document());
+        let geometry = &mut context.ir_mut().geometry;
         let point_id: cadmpeg_ir::ids::PointId = "rhino:object:point#p0".try_into().expect("id");
         let vertex_id: cadmpeg_ir::ids::VertexId = "rhino:object:vertex#v0".try_into().expect("id");
         let surface_id: cadmpeg_ir::ids::SurfaceId =
@@ -148,9 +149,10 @@ fn scaling_instance_stretches_edge_vertex_and_face_tolerances() {
             surface_id.clone(),
             cadmpeg_ir::geometry::SurfaceGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::from_origin_normal(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
                     )
                     .expect("plane"),
                 ),

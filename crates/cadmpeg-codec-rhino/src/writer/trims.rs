@@ -446,16 +446,17 @@ mod tests {
             ..trim
         };
         // Only the end-point check should allow 0.015 within reach 0.02.
-        let mut seen = Vec::new();
+        let seen = std::cell::RefCell::new(Vec::new());
         let res = trim_fault(&ctx, &start_only, &edge, along, |uv| {
-            seen.push(uv.u);
+            seen.borrow_mut().push(uv.u);
             Ok(Ok(Point3::new(uv.u, uv.v, 0.0)))
         })
         .expect("run");
         assert!(matches!(res, Some(super::TrimFault::OffEdge(_))));
         assert!(
-            seen.len() >= 2,
-            "start sample must pass within vertex reach: {seen:?}"
+            seen.borrow().len() >= 2,
+            "start sample must pass within vertex reach: {:?}",
+            seen.borrow()
         );
     }
 }

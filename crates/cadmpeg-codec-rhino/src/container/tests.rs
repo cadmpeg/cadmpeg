@@ -48,7 +48,7 @@ fn document_table_record_budget_rejects_compact_record_amplification() {
         matches!(
             error,
             CodecError::ResourceLimit(limit)
-                if limit.dimension == cadmpeg_core::error::resource::ResourceDimension::Entities
+                if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
                     && limit.limit == 1
                     && limit.used == 1
                     && limit.operation == "document table record budget"

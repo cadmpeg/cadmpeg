@@ -896,15 +896,15 @@ fn face_surface(
     }
 }
 
-struct CoedgePcurve {
-    id: String,
-    form: PcurveForm,
-    directed: bool,
+pub(super) struct CoedgePcurve {
+    pub(super) id: String,
+    pub(super) form: PcurveForm,
+    pub(super) directed: bool,
     /// The largest fit tolerance of the pcurves that the form joins.
-    fit_tolerance: Option<FitTolerance>,
+    pub(super) fit_tolerance: Option<FitTolerance>,
 }
 
-enum PcurveForm {
+pub(super) enum PcurveForm {
     AsIs,
     Stated(HomogeneousSpline),
     Patch(HomogeneousSpline),
@@ -2238,7 +2238,7 @@ pub(super) fn convert_scope(
 }
 
 mod analytic_pcurves;
-mod ring_band;
+pub(super) mod ring_band;
 
 #[cfg(test)]
 mod tests;

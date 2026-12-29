@@ -428,6 +428,7 @@ fn retain_stored(geometry: &mut cadmpeg_ir::brep::Topology) {
         .chain((geometry.loops.iter()).flat_map(|loop_| {
             loop_
                 .vertex_pcurves()
+                .map(|use_| use_.pcurve.as_str())
                 .chain(loop_.vertices().map(cadmpeg_ir::ids::VertexId::as_str))
         }))
         .chain((geometry.edges.iter()).flat_map(|edge| {
@@ -979,7 +980,7 @@ fn placed_brep(
     };
     use cadmpeg_ir::queries::body_placement::stretch_tolerances;
 
-    let linear = cadmpeg_ir::geometry::placement::Linear::of(transform);
+    let linear = cadmpeg_ir::geometry::placement::image::Linear::of(transform);
     if linear.singular() {
         return Err(CodecError::NotImplemented(
             "the body placement is singular, and a 3DM Brep holds no placement".into(),
@@ -2727,6 +2728,11 @@ fn admit_pcurve<'a>(
                     CodecError::NotImplemented(format!("pcurve {}: {error}", pcurve.id.as_str()))
                 })?;
             check_nurbs_curve(pcurve.id.as_str(), &curve)?;
+            let knot_domain = cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                curve.degree(),
+                curve.knots(),
+                curve.pole_count(),
+            );
             if curve.periodic() || knot_domain != Some(domain) {
                 return Err(unsupported(
                     "is not a nonperiodic NURBS curve over its whole knot domain",

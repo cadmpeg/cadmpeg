@@ -2882,12 +2882,12 @@ fn planar_pcurve(
             form: curve.form,
         }
     } else {
-        let mut off_plane = false;
+        let off_plane = std::cell::Cell::new(false);
         let traced = traced(
             &|t| {
                 let point = evaluate(curve, t)?;
                 if !in_plane(point) {
-                    off_plane = true;
+                    off_plane.set(true);
                     return None;
                 }
                 Some(project(point))
@@ -2896,7 +2896,7 @@ fn planar_pcurve(
             range[1],
             tolerance,
         )?;
-        if off_plane {
+        if off_plane.get() {
             return None;
         }
         traced

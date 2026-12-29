@@ -1239,7 +1239,8 @@ fn off_plane_nurbs_edge_projected_into_plane_is_refused() {
         &crate::writer::model::TrimChecks::default(),
         true,
     )
-    .expect_err("off-plane edge must be refused when projected into plane");
+    .err()
+    .expect("off-plane edge must be refused when projected into plane");
     assert!(
         err.to_string().contains("leaves its planar face"),
         "unexpected error: {err}"

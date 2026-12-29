@@ -1035,15 +1035,13 @@ fn scan_with_record_limit<'a>(
                 .checked_add(1)
                 .filter(|count| cadmpeg_core::decode::u64_from_index(*count) <= record_limit)
                 .ok_or_else(|| {
-                    CodecError::ResourceLimit(
-                        cadmpeg_core::error::resource::ResourceLimit::budget_exceeded(
-                            cadmpeg_core::error::resource::ResourceDimension::Entities,
-                            record_limit,
-                            cadmpeg_core::decode::u64_from_index(record_count),
-                            1,
-                            "document table record budget",
-                        ),
-                    )
+                    CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+                        cadmpeg_core::decode::ResourceDimension::Entities,
+                        record_limit,
+                        cadmpeg_core::decode::u64_from_index(record_count),
+                        1,
+                        "document table record budget",
+                    ))
                 })?;
             // This table's count is at most `record_count`, so the check above
             // already refused an oversized table. The value is the stored count.
