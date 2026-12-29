@@ -143,32 +143,11 @@ fn bevels_assign_to_the_group_with_their_setbacks() {
 }
 
 fn group() -> DesignConstructionOperandGroup {
-    json::from_value(cadmpeg_core::json!({
-        "id": GROUP_ID,
-        "byte_offset": 0,
-        "class_tag": "325",
-        "record_index": 43,
-        "scope_record_index": 42,
-        "scope_reference_ordinal": 0,
-        "members": [7],
-        "member_offsets": [0],
-        "role": 34_359_738_368_u64,
-        "role_offset": 0,
-        "paired_byte_offset": 200,
-        "paired_class_tag": "258",
-        "frame": {
-            "member_count_offset": 0,
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22,
-            "trailing_flags": [],
-            "trailing_record_indices": [],
-            "trailing_record_offsets": [],
-            "variant": false
-        }
-    }))
-    .unwrap()
+    let mut wire = crate::test_support::history::operand_group_wire(GROUP_ID, 42, &[7]);
+    wire["class_tag"] = cadmpeg_core::json!("325");
+    wire["role"] = cadmpeg_core::json!(34_359_738_368_u64);
+    wire["paired_class_tag"] = cadmpeg_core::json!("258");
+    json::from_value(wire).unwrap()
 }
 
 fn chamfer(edges: EdgeSelection, spec: ChamferSpec) -> Definition {

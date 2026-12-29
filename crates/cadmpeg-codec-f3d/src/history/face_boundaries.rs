@@ -104,14 +104,20 @@ pub(super) fn leaves_face_unchanged<'a>(
         .filter(|binding| binding.entity == face)
         .map(|binding| binding.carrier)
         .collect::<FastSet<_>>();
-    let edges = topology_queries
+    let mut edges = FastSet::default();
+    let complete = topology_queries
         .boundaries
         .get(
             topology,
             cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
         )
-        .stated_edges(face)
-        .collect::<FastSet<_>>();
+        .visit_complete_edges(face, |edge| {
+            edges.insert(edge);
+            Some(())
+        });
+    if complete.is_none() {
+        return false;
+    }
     history
         .interval(state, previous_state_id)
         .is_some_and(|interval| {
@@ -598,5 +604,75 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
         shared_edge_slots,
         changed_shared_edge_slots,
         changed_reference_edge_slots,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::leaves_face_unchanged;
+    use crate::history::topology_cache::TopologyQueryCache;
+    use crate::test_support::history::{delta_state, history};
+    use cadmpeg_f3d_native::history_records::{
+        AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+        AsmHistoricalTopologyDelta, AsmHistoricalTransition,
+    };
+
+    #[test]
+    fn leaves_face_unchanged_is_false_when_a_coedge_row_is_missing() {
+        let topology = AsmHistoricalTopology {
+            faces: vec![1].into(),
+            face_loops: vec![AsmHistoricalRelation {
+                owner_ref: 1,
+                member_refs: vec![10],
+            }]
+            .into(),
+            loop_coedges: vec![AsmHistoricalRelation {
+                owner_ref: 10,
+                member_refs: vec![100, 101],
+            }]
+            .into(),
+            coedge_topology: vec![AsmHistoricalCoedge {
+                coedge: 100,
+                owner_loop: 10,
+                edge: 200,
+                next: 101,
+                previous: 101,
+                radial_next: 100,
+            }]
+            .into(),
+            ..Default::default()
+        };
+        let mut current = delta_state("h:state#2".into(), "h", 2);
+        current.node_index = 0;
+        let mut delta = AsmHistoricalTopologyDelta::default();
+        delta.faces.updated.push(9);
+        delta.edges.updated.push(201);
+        current.transition = Some(AsmHistoricalTransition {
+            geometry_unchanged: false,
+            previous_state_id: Some(1),
+            records: cadmpeg_f3d_native::history_records::AsmHistoricalEntityDelta::default(),
+            topology: delta,
+            record_revisions: Vec::new(),
+            rows: cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default(),
+        });
+        let mut previous = delta_state("h:state#1".into(), "h", 1);
+        previous.node_index = 1;
+        let asm = history(
+            "h".into(),
+            0,
+            None,
+            false,
+            vec![
+                (current.clone(), None, Vec::new()),
+                (previous, Some(topology.clone()), Vec::new()),
+            ],
+        );
+        let mut cache = TopologyQueryCache::default();
+        assert!(!leaves_face_unchanged(
+            (&asm, &current, 1),
+            &topology,
+            &mut cache,
+            1
+        ));
     }
 }

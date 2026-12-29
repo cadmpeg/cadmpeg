@@ -1317,13 +1317,19 @@ impl FaceRecipeIndex {
         kept.next().is_none().then_some(face)
     }
 
-    pub(super) fn binds_face(&self, operand: &DesignFaceOperand, face: i64) -> bool {
-        self.resolve(operand) == Some(face)
+    pub(super) fn binds_face(
+        &self,
+        operand: &DesignFaceOperand,
+        face: i64,
+    ) -> Result<bool, BudgetExhausted> {
+        if self.resolve(operand) == Some(face)
             || self.resolve_every_name(operand) == Some(face)
             || self.resolve_loop(operand) == Some(face)
-            || self
-                .resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
-                .is_ok_and(|bound| bound == Some(face))
+        {
+            return Ok(true);
+        }
+        self.resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
+            .map(|bound| bound == Some(face))
     }
 
     pub(super) fn resolve_loop(&self, operand: &DesignFaceOperand) -> Option<i64> {

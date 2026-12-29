@@ -12,19 +12,21 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_closures::stable_ref;
-use super::extrude_target::{changed_faces, exact_plane, profile_frame, Target, Targets};
+use super::extrude_target::{
+    aligned, changed_faces, profile_frame, sole_face_member_by_id, Target, Targets,
+};
 use super::face_boundaries::{face_turnover_across_state_chain, FaceTurnover};
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
-use super::face_recipe::own_name::named_faces;
+use super::face_recipe::own_name::read_named_faces;
 use super::face_selections::scope_selection_state;
 use super::recipe_index::RecipeTopologyCache;
+use super::topology_rows::FacePlanes;
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
@@ -55,12 +57,17 @@ struct Travel {
 
 impl Travel {
     fn is_across(&self, plane: &AsmHistoricalPlane) -> bool {
-        (plane.normal.dot(self.sweep).abs() - 1.0).abs() <= self.angular_tolerance
+        aligned(plane.normal, self.sweep, self.angular_tolerance)
     }
 
     /// A point of the start plane at `face`, where the travel crosses its plane.
-    fn start(&self, topology: &AsmHistoricalTopology, face: i64) -> Option<Point3> {
-        let plane = exact_plane(topology, face).filter(|plane| self.is_across(plane))?;
+    fn start(
+        &self,
+        topology: &AsmHistoricalTopology,
+        planes: &FacePlanes<'_>,
+        face: i64,
+    ) -> Option<Point3> {
+        let plane = planes.plane(face).filter(|plane| self.is_across(plane))?;
         let outward = topology.outward_normal(face)?.unit()?;
         Some(plane.origin.translated(outward, self.offset))
     }
@@ -91,24 +98,25 @@ impl Travel {
 
     fn read_caps(
         &mut self,
-        before: &AsmHistoricalTopology,
-        after: &AsmHistoricalTopology,
+        before_planes: &FacePlanes<'_>,
+        after_planes: &FacePlanes<'_>,
         changed: &[i64],
         turnover: &FaceTurnover,
     ) {
-        let across = |topology: &AsmHistoricalTopology, face: &i64| {
-            exact_plane(topology, *face)
+        let across = |planes: &FacePlanes<'_>, face: &i64| {
+            planes
+                .plane(*face)
                 .filter(|plane| self.is_across(plane))
                 .map(|plane| plane.origin)
         };
         let caps: Vec<_> = changed
             .iter()
-            .filter_map(|face| Some((*face, across(after, face)?)))
+            .filter_map(|face| Some((*face, across(after_planes, face)?)))
             .collect();
         let deleted: Vec<_> = turnover
             .deleted
             .iter()
-            .filter_map(|face| across(before, face))
+            .filter_map(|face| across(before_planes, face))
             .collect();
         self.new_caps = caps
             .iter()
@@ -156,7 +164,7 @@ fn bind_start(
     let Some(mut travel) = travel(extrusion, sketches, input) else {
         return Ok(None);
     };
-    let Some(operand) = sole_member(id, input.groups, input.operands) else {
+    let Some(operand) = sole_face_member_by_id(id, input.groups, input.operands) else {
         return Ok(None);
     };
     let held = match operand.resolved_face_slots[..] {
@@ -186,27 +194,33 @@ fn bind_start(
     ) else {
         return Ok(None);
     };
-    travel.read_caps(&before, &after, &changed, &turnover);
-    let start = held.and_then(|face| travel.start(&before, face));
+    let before_planes = FacePlanes::new(&before);
+    let after_planes = FacePlanes::new(&after);
+    travel.read_caps(&before_planes, &after_planes, &changed, &turnover);
+    let start = held.and_then(|face| travel.start(&before, &before_planes, face));
     if held.is_some() && start.is_none_or(|start| travel.reaches_cap(start)) {
         return Ok(None);
     }
     let mut recipe = operand.clone();
-    if !names_in(&mut recipe, &before)?.is_empty() {
+    let named = names_in(&mut recipe, &before)?;
+    if named.as_ref().is_some_and(|faces| !faces.is_empty()) {
         return Ok(None);
     }
-    if let Some((state_id, face)) = former_face(&mut recipe, history, state.previous, &travel)? {
-        operand.resolved_face_slots = vec![face];
-        operand.resolved_active_face = None;
-        let loss = F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-            "Extrude start {} selects face {face} of state {state_id} by the names of the first prefix operand of its recipe: a later step deletes this face, no preceding face carries the names, and a plane of the Extrude lies at the stored distance from there (DR-335).",
-            operand.id
-        ));
-        let target = Target {
-            group: id.clone(),
-            face: Some((state_id, face)),
-        };
-        return Ok(Some((target, loss)));
+    if named.is_some() {
+        if let Some((state_id, face)) = former_face(&mut recipe, history, state.previous, &travel)?
+        {
+            operand.resolved_face_slots = vec![face];
+            operand.resolved_active_face = None;
+            let loss = F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+                "Extrude start {} selects face {face} of state {state_id} by the names of the first prefix operand of its recipe: a later step deletes this face, no preceding face carries the names, and a plane of the Extrude lies at the stored distance from there (DR-335).",
+                operand.id
+            ));
+            let target = Target {
+                group: id.clone(),
+                face: Some((state_id, face)),
+            };
+            return Ok(Some((target, loss)));
+        }
     }
     let Some((held, _)) = held
         .zip(start)
@@ -216,8 +230,13 @@ fn bind_start(
     };
     operand.resolved_face_slots.clear();
     operand.resolved_active_face = None;
+    let reason = if named.is_some() {
+        "no preceding face carries the names of the first prefix operand of its recipe, and "
+    } else {
+        ""
+    };
     let loss = F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
-        "Extrude start {} withdraws preceding face {held}: no preceding face carries the names of the first prefix operand of its recipe, and a new plane of the Extrude lies outside the travel from face {held}.",
+        "Extrude start {} withdraws preceding face {held}: {reason}a new plane of the Extrude lies outside the travel from face {held}.",
         operand.id
     ));
     let target = Target {
@@ -247,33 +266,17 @@ fn travel(extrusion: &Extrusion<'_>, sketches: &[Sketch], input: &Inputs<'_>) ->
     })
 }
 
-fn sole_member<'a>(
-    id: &str,
-    groups: &[DesignConstructionOperandGroup],
-    operands: &'a mut [DesignFaceOperand],
-) -> Option<&'a mut DesignFaceOperand> {
-    let group = sole(groups.iter().filter(|group| group.id == id))?;
-    let [member] = group.members() else {
-        return None;
-    };
-    sole(operands.iter_mut().filter(|operand| {
-        operand.scope_record_index == group.scope_record_index
-            && operand.group_record_index() == Some(group.record_index)
-            && operand.record_index() == member.value
-            && native_stream(&operand.id) == native_stream(&group.id)
-    }))
-}
-
-/// The faces of `topology` that the first prefix operand of `recipe` names.
+/// The faces of `topology` that the first prefix operand of `recipe` names,
+/// or `None` when that operand cannot be read.
 fn names_in(
     recipe: &mut DesignFaceOperand,
     topology: &AsmHistoricalTopology,
-) -> Result<BTreeSet<i64>, CodecError> {
+) -> Result<Option<BTreeSet<i64>>, CodecError> {
     let mut topologies = RecipeTopologyCache::default();
     for reference in &mut recipe.recipe_references {
         bind_historical_recipe_reference_candidates(reference, topology, &mut topologies)?;
     }
-    Ok(named_faces(recipe, topology))
+    Ok(read_named_faces(recipe, topology))
 }
 
 /// The state and the slot of the face that the last step before `entered`
@@ -300,12 +303,15 @@ fn former_face(
         let Some(topology) = history.topology(older) else {
             break;
         };
-        let mut named = names_in(recipe, &topology)?;
+        let Some(mut named) = names_in(recipe, &topology)? else {
+            break;
+        };
         named.retain(|face| deleted.contains(face));
         if !named.is_empty() {
+            let planes = FacePlanes::new(&topology);
             let face = sole(named.into_iter().filter(|face| {
                 travel
-                    .start(&topology, *face)
+                    .start(&topology, &planes, *face)
                     .is_some_and(|start| travel.ends_at_cap(start))
             }));
             return Ok(face.map(|face| (older.state_id, face)));

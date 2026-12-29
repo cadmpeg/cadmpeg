@@ -7,8 +7,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 
 use super::{
-    edge_is_straight, edge_piece, oriented_loops, sides_of_middle, HistoricalTopologyIndex,
-    PlaneFrame, PARALLEL_CAP, SIDE_OFFSET,
+    edge_is_straight, edge_piece, oriented_loops, parallel_vectors, sides_of_middle,
+    HistoricalTopologyIndex, PlaneFrame, PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::sketches::SketchFrame;
 
@@ -118,7 +118,7 @@ pub(crate) fn flat_face_top(
     tolerance: f64,
 ) -> Option<f64> {
     let (origin, normal) = plane(index, face)?;
-    if (normal.dot(direction).abs() - 1.0).abs() <= PARALLEL_CAP {
+    if parallel_vectors(normal, direction) {
         return Some(direction.dot(origin.vector_from(Point3::new(0.0, 0.0, 0.0))));
     }
     oriented_loops(index, face)?
@@ -202,7 +202,7 @@ impl Across {
         }
         let cylinder = index.surface_cylinders.sole(surface)?;
         let axis = cylinder.axis.unit()?;
-        if (axis.dot(direction).abs() - 1.0).abs() > PARALLEL_CAP {
+        if !parallel_vectors(axis, direction) {
             return None;
         }
         let frame = PlaneFrame::of_plane(cylinder.origin, direction)?;
