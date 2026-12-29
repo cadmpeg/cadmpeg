@@ -296,11 +296,17 @@ fn the_walks_find_each_native_ref_of_a_document() {
         let target = target(owner, property);
         assert!(stated.contains(target.as_str()), "{target}");
     }
+    let mut expected = stated;
+    for toolpath in &process.toolpaths {
+        if let crate::process::toolpath::ToolpathContent::Native(record) = &toolpath.content {
+            expected.insert(record.as_str().to_owned());
+        }
+    }
     let found = targets(&model, &design, &process)
         .into_iter()
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();
-    assert_eq!(found, stated);
+    assert_eq!(found, expected);
 }
 
 /// A `native_ref` names a native record at any depth of a record, as a
@@ -329,5 +335,21 @@ fn a_native_ref_names_its_text_at_any_depth() {
             "test:native:b#1".to_owned(),
             "test:native:c#1".to_owned(),
         ])
+    );
+}
+
+#[test]
+fn toolpath_content_native_is_included_in_targets() {
+    let model = Model::default();
+    let design = Design::default();
+    let mut process = processes().remove(1);
+    let tp_target = "test:native:tp#missing";
+    process.toolpaths[0].content = crate::process::toolpath::ToolpathContent::Native(
+        cadmpeg_core::nonblank_literal!("test:native:tp#missing"),
+    );
+    let found = targets(&model, &design, &process);
+    assert!(
+        found.contains(tp_target),
+        "targets omitted ToolpathContent::Native({tp_target}): {found:?}"
     );
 }

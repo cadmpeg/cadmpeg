@@ -4,11 +4,6 @@
 //! [`NativeModel::extract`] runs the extraction dependency DAG and groups
 //! record vectors into domain sub-structs. JT graph admission rejects
 //! inconsistent owners before attachment.
-//! Eager, best-effort extraction of the native NX object model.
-//!
-//! [`NativeModel::extract`] runs the extraction dependency DAG and groups
-//! record vectors into domain sub-structs. JT graph admission rejects
-//! inconsistent owners before attachment.
 
 use cadmpeg_jt::packets::ArithmeticWorkBound;
 
@@ -156,28 +151,26 @@ use super::features::{
 };
 use super::om::{
     audit_trail_rows, class_definitions, configuration_attribute_uses, configurations,
-    data_block_column_index_tables, data_block_control_class_references, data_block_control_forms,
-    data_block_control_handle_pairs, data_block_control_index_values,
-    data_block_control_references, data_block_control_values, data_block_references, data_blocks,
-    expression_declarations, expressions, external_reference_empty_records,
-    external_reference_indexed_records, external_reference_record_children,
-    external_reference_record_string_uses, external_reference_records,
-    external_reference_tail_reference_pairs, external_references, field_definitions,
-    material_texture_catalog_entries, object_record_handle_pairs, object_records,
-    object_references, om_record_areas, operation_state_counters, operation_state_groups,
-    operation_state_journal_groups, operation_state_messages, operation_state_status_rows,
-    part_attributes, part_color_tables, persistent_handles, rmfastload_object_id_table,
-    store_headers, string_values, ClassDefinition, Configuration, ConfigurationAttributeUse,
-    DataBlock, DataBlockColumnIndexTable, DataBlockControlClassReference, DataBlockControlForm,
-    DataBlockControlHandlePair, DataBlockControlIndexValue, DataBlockControlReference,
-    DataBlockControlValue, DataBlockReference, ExpressionDeclaration, ExternalReference,
-    ExternalReferenceEmptyRecord, ExternalReferenceIndexedRecord, ExternalReferenceRecord,
-    ExternalReferenceRecordChild, ExternalReferenceRecordStringUse,
-    ExternalReferenceTailReferencePair, FieldDefinition, IdentityBoundedSection,
-    MaterialTextureCatalogEntry, ObjectRecord, ObjectRecordHandlePair, ObjectReference,
-    OmAuditTrailRow, OmOperationStateCounter, OmOperationStateMessage, OmRecordArea,
-    ParameterFormula, PartAttribute, PartColorDefinition, PartColorTable, PersistentHandle,
-    RmFastLoadObjectId, RmFastLoadObjectIdTable, StoreHeader, StringValue,
+    data_block_column_index_tables, data_block_control_handle_pairs, data_block_controls,
+    data_block_references, data_blocks, expression_declarations, expressions,
+    external_reference_empty_records, external_reference_indexed_records,
+    external_reference_record_children, external_reference_record_string_uses,
+    external_reference_records, external_reference_tail_reference_pairs, external_references,
+    field_definitions, material_texture_catalog_entries, object_record_handle_pairs,
+    object_records, object_references, om_record_areas, operation_state_counters,
+    operation_state_groups, operation_state_journal_groups, operation_state_messages,
+    operation_state_status_rows, part_attributes, part_color_tables, persistent_handles,
+    rmfastload_object_id_table, store_headers, string_values, ClassDefinition, Configuration,
+    ConfigurationAttributeUse, DataBlock, DataBlockColumnIndexTable,
+    DataBlockControlClassReference, DataBlockControlForm, DataBlockControlHandlePair,
+    DataBlockControlIndexValue, DataBlockControlReference, DataBlockControlValue,
+    DataBlockReference, ExpressionDeclaration, ExternalReference, ExternalReferenceEmptyRecord,
+    ExternalReferenceIndexedRecord, ExternalReferenceRecord, ExternalReferenceRecordChild,
+    ExternalReferenceRecordStringUse, ExternalReferenceTailReferencePair, FieldDefinition,
+    IdentityBoundedSection, MaterialTextureCatalogEntry, ObjectRecord, ObjectRecordHandlePair,
+    ObjectReference, OmAuditTrailRow, OmOperationStateCounter, OmOperationStateMessage,
+    OmRecordArea, ParameterFormula, PartAttribute, PartColorDefinition, PartColorTable,
+    PersistentHandle, RmFastLoadObjectId, RmFastLoadObjectIdTable, StoreHeader, StringValue,
 };
 use super::parasolid::{
     parasolid_attribute_class_uses, parasolid_attribute_definitions, parasolid_attribute_facts,
@@ -361,6 +354,8 @@ pub(in crate::native) struct StructureRecords {
     pub(super) uuids: Vec<FastLoadComponentUuid>,
     pub(super) occurrences: super::structure::occurrences::FastLoadOccurrences,
     pub(super) object_groups: Vec<FastLoadComponentObjectGroup>,
+    /// Set when `/Root/FastLoad/Structure` is present and cannot be read as one roster.
+    pub(super) roster_loss: Option<(cadmpeg_ir::unknown::part::Cause, &'static str)>,
 }
 
 pub(in crate::native) struct ToggleRecords {
@@ -454,6 +449,7 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_surface_construction_references: Vec<FeatureSurfaceConstructionReference>,
     pub(super) feature_studio_post_branch_references: Vec<FeatureSurfaceConstructionReference>,
     pub(super) feature_surface_construction_payloads: Vec<FeatureSurfaceConstructionPayload>,
+    pub(super) feature_surface_conflicting_labels: usize,
     pub(super) feature_surface_construction_scalar_pairs: Vec<FeaturePayloadScalarPair>,
     pub(super) feature_surface_construction_strings: Vec<FeatureSurfaceConstructionString>,
     pub(super) feature_surface_construction_branches: Vec<FeatureSurfaceConstructionBranch>,
@@ -631,6 +627,8 @@ pub(in crate::native) struct OmRecords {
     pub(super) data_block_control_forms: Vec<DataBlockControlForm>,
     pub(super) data_block_control_values: Vec<DataBlockControlValue>,
     pub(super) data_block_control_class_references: Vec<DataBlockControlClassReference>,
+    pub(super) data_block_control_unproved_class_references: usize,
+    pub(super) data_block_control_bounded_class_references: usize,
     pub(super) data_block_control_index_values: Vec<DataBlockControlIndexValue>,
     pub(super) data_block_control_references: Vec<DataBlockControlReference>,
     pub(super) data_block_control_handle_pairs: Vec<DataBlockControlHandlePair>,
@@ -1285,14 +1283,15 @@ impl NativeModel {
             feature_studio_post_branch_references(ctx, container)?;
         let feature_surface_construction_branches =
             feature_surface_construction_branches(ctx, container)?;
-        let feature_surface_construction_payloads = feature_surface_construction_payloads(
-            ctx,
-            container,
-            &feature_surface_construction_references,
-            &feature_operation_labels,
-            &feature_surface_construction_branches,
-            &feature_studio_post_branch_references,
-        )?;
+        let (feature_surface_construction_payloads, feature_surface_conflicting_labels) =
+            feature_surface_construction_payloads(
+                ctx,
+                container,
+                &feature_surface_construction_references,
+                &feature_operation_labels,
+                &feature_surface_construction_branches,
+                &feature_studio_post_branch_references,
+            )?;
         let feature_surface_construction_scalar_pairs = feature_surface_construction_scalar_pairs(
             container,
             &feature_surface_construction_payloads,
@@ -1430,12 +1429,15 @@ impl NativeModel {
                 Some((table, object_ids)) => (vec![table], object_ids),
                 None => (Vec::new(), Vec::new()),
             };
-        let data_block_control_forms = data_block_control_forms(ctx, container)?;
-        let data_block_control_values = data_block_control_values(ctx, container)?;
-        let data_block_control_class_references =
-            data_block_control_class_references(ctx, container)?;
-        let data_block_control_index_values = data_block_control_index_values(ctx, container)?;
-        let data_block_control_references = data_block_control_references(ctx, container)?;
+        let super::om::DataBlockControls {
+            forms: data_block_control_forms,
+            values: data_block_control_values,
+            class_references: data_block_control_class_references,
+            unproved_class_references: data_block_control_unproved_class_references,
+            bounded_class_references: data_block_control_bounded_class_references,
+            index_values: data_block_control_index_values,
+            references: data_block_control_references,
+        } = data_block_controls(ctx, container)?;
         let data_block_control_handle_pairs =
             data_block_control_handle_pairs(ctx, &data_block_control_references)?;
         let data_block_references =
@@ -1528,6 +1530,7 @@ impl NativeModel {
             fast_load_component_prototypes,
             fast_load_component_uuids,
             fast_load_component_occurrences,
+            fast_load_roster_loss,
         ) = fast_load_component_roster(container)?;
         let fast_load_component_object_groups = fast_load_component_object_groups(
             &fast_load_component_uuids,
@@ -1639,6 +1642,7 @@ impl NativeModel {
                 uuids: fast_load_component_uuids,
                 occurrences: fast_load_component_occurrences,
                 object_groups: fast_load_component_object_groups,
+                roster_loss: fast_load_roster_loss,
             },
             toggle: ToggleRecords {
                 streams: saved_toggle_streams,
@@ -1722,6 +1726,7 @@ impl NativeModel {
                 feature_surface_construction_references,
                 feature_studio_post_branch_references,
                 feature_surface_construction_payloads,
+                feature_surface_conflicting_labels,
                 feature_surface_construction_scalar_pairs,
                 feature_surface_construction_strings,
                 feature_surface_construction_branches,
@@ -1800,6 +1805,8 @@ impl NativeModel {
                 data_block_control_forms,
                 data_block_control_values,
                 data_block_control_class_references,
+                data_block_control_unproved_class_references,
+                data_block_control_bounded_class_references,
                 data_block_control_index_values,
                 data_block_control_references,
                 data_block_control_handle_pairs,

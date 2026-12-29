@@ -2518,13 +2518,15 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 40 | 4 | `source` | `u32` | little | spec | \| 40 \| source feature \| |
 | 68 | 4 | `faces` | `u32` | little | spec | \| 68 \| face topology proxy \| |
+| 96 | 4 | `side` | `u32` | little | spec | \| 96 \| side `Double Value Object` \| |
 | 124 | 4 | `distance` | `u32` | little | spec | \| 124 \| distance dimension \| |
 
 Unstated regions:
 
 - `0..40` (40 B): Fields before the source identifier.
 - `44..68` (24 B): Fields before the face proxy identifier.
-- `72..124` (52 B): Fields before the distance dimension identifier.
+- `72..96` (24 B): Fields before the side identifier.
+- `100..124` (24 B): Fields before the distance dimension identifier.
 
 ## `key_point_extent`
 

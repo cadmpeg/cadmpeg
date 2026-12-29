@@ -803,6 +803,13 @@ Where that object has no property `property` and the owning object has a propert
 one of that property: `Length.Value` in a formula of a box is the box's own length although an object
 `Length` exists.
 
+CADIR decision: a native CAM property bag states `geometry: None` when its full property list
+has no shape, geometry, object-link, unknown-type, or unreadable property. A shape-list property
+also prevents this statement, and so does a geometry property whose archive member does not open. A
+native object with a `Part::PropertyPartShape` property whose payload is missing, does not open, or
+is unread states `geometry: Unread`. A decoded shape leaves the field absent.
+Object labels and the object type alone establish neither value.
+
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target
 `.Placement.Base.<axis>` binds the matching component of the owning object. A reference
@@ -1843,7 +1850,12 @@ An unread class, including
 `PartDesign::FeaturePython`, has a native operation whose kind is the FreeCAD runtime type.
 The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
 The Python Proxy `class` and `module` attributes, when present, are native options
-`fcstd:Proxy.class` and `fcstd:Proxy.module`. The decoder does not execute the Proxy.
+`fcstd:Proxy.class` and `fcstd:Proxy.module`. When a `Proxy` also carries a non-empty `value`
+other than `bnVsbA==` (JSON `null`), the stored `value` and optional `encoded` attributes are
+retained verbatim as `fcstd:Proxy.value` and `fcstd:Proxy.encoded`. An empty `App::PropertyMap`
+(`count="0"` with no `Item` children) is retained as an empty list native option, and a valid
+side-entry `App::PropertyVectorList` on a native operation or native-parameter sketch is retained
+as a list of vector native options. The decoder does not execute the Proxy.
 A base wall or a fold of the sheet metal add-on (§8, "Sheet metal base walls and folds") whose
 properties are read has a sheet metal operation, or `feature.sheet-metal-not-transferred` in place of
 `feature.native-kind-retained`.
