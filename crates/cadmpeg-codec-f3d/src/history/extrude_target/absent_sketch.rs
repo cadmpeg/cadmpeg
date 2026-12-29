@@ -5,7 +5,7 @@
 //! The end face of a blind extrusion repeats its profile. The stored rings of
 //! the selection name lost curves, but they give the number of the regions and
 //! of their loops. Two selections with equal rings of one Sketch take one
-//! region.
+//! region. A Cut through the body shows its profile at the face that it enters.
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -33,7 +33,9 @@ use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::extrude::cap_profile::{
     DesignExtrudeCapCurve, DesignExtrudeCapProfile, DesignExtrudeCapRegion,
 };
-use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeOperation, DesignExtrudePrologue,
+};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
@@ -41,6 +43,7 @@ use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegion
 
 pub(crate) mod component_turn;
 mod growth;
+mod mouths;
 
 const EPS_NORMAL: f64 = 1.0e-9;
 const EPS_FULL_TURN: f64 = 1.0e-9;
@@ -65,8 +68,12 @@ pub(crate) struct CapProfile {
 }
 
 enum Source {
-    EndFaces { met: bool },
+    EndFaces {
+        met: bool,
+    },
     SameRings(FeatureId),
+    /// The holes that a Cut makes in the face that it enters.
+    Mouths,
 }
 
 /// One region: its outer loop, then its holes.
@@ -108,7 +115,12 @@ pub(crate) fn read(
             let extrusion = extrusions
                 .iter()
                 .find(|extrusion| extrusion.scope.id == selection.scope_id)?;
-            if extrusion.profile_places.is_some() {
+            // The states have the frame of the component that the Extrude works in.
+            let turns = extrusion
+                .profile_places
+                .as_ref()
+                .is_some_and(|places| component_turn::is_turned(places, selection.normal));
+            if turns {
                 return None;
             }
             Some((selection, extrusion, inputs.step(extrusion.scope)?))
@@ -135,6 +147,10 @@ pub(crate) fn read(
                     .shared(&twins)
                     .filter(|(_, shown)| inputs.ends_on_a_face(extrusion, step, shown))
                     .map(|(twin, shown)| (shown.clone(), Source::SameRings(twin.feature.clone())))
+                    .or_else(|| {
+                        let shown = inputs.mouths(selection, extrusion, step)?;
+                        Some((shown, Source::Mouths))
+                    })
             }
         };
         let read = shown.and_then(|(shown, source)| {
@@ -171,12 +187,17 @@ impl CapProfile {
     /// Whether `loss` says that the profile stays native, because its Sketch
     /// is absent.
     pub(crate) fn settles(&self, loss: &LossNote) -> bool {
-        loss.code == F3dLossCode::FeatureExtrudeProfileSketchAbsent.kind()
-            && loss
-                .message
-                .strip_prefix("Feature ")
-                .and_then(|rest| rest.strip_prefix(self.feature.as_str()))
-                .is_some_and(|rest| rest.starts_with(':'))
+        let follows = if loss.code == F3dLossCode::FeatureExtrudeProfileSketchAbsent.kind() {
+            ":"
+        } else if loss.code == F3dLossCode::FeatureProfileRegionUnresolved.kind() {
+            " keeps its profile as a native pick:"
+        } else {
+            return false;
+        };
+        loss.message
+            .strip_prefix("Feature ")
+            .and_then(|rest| rest.strip_prefix(self.feature.as_str()))
+            .is_some_and(|rest| rest.starts_with(follows))
     }
 
     pub(crate) fn losses(&self) -> impl Iterator<Item = LossNote> {
@@ -200,6 +221,9 @@ impl CapProfile {
             Source::SameRings(twin) => format!(
                 "its selection stores the same rings as the selection of {twin}, and the profile of that feature is read as its profile"
             ),
+            Source::Mouths => {
+                "the holes that it cuts into the face that it enters are read as its profile, and the plane of that face as its profile plane".to_owned()
+            }
         };
         let asset = self
             .foreign_asset
@@ -269,17 +293,9 @@ impl Inputs<'_> {
         extrusion: &Extrusion<'_>,
         step: &Step,
     ) -> Option<Shown> {
-        let scope = extrusion.scope;
-        let prologue = scope.extrude_prologue()?;
         let travel = &extrusion.travel;
-        if !prologue.solid_operation()
-            || prologue.direction_reversed()
-            || matches!(
-                scope.payload(),
-                DesignScopePayload::Extrude(Some(extrude))
-                    if extrude.extrude_walls.as_ref().is_some_and(|walls| walls.thin)
-            )
-            || travel.start != TravelStart::ProfilePlane
+        if !is_solid_from_the_profile(extrusion)
+            || extrusion.scope.extrude_prologue()?.direction_reversed()
         {
             return None;
         }
@@ -505,6 +521,22 @@ const ORIGIN: Point3 = Point3 {
     y: 0.0,
     z: 0.0,
 };
+
+/// Whether `extrusion` makes a solid without a thin wall that starts at its
+/// profile plane.
+fn is_solid_from_the_profile(extrusion: &Extrusion<'_>) -> bool {
+    let is_thin = matches!(
+        extrusion.scope.payload(),
+        DesignScopePayload::Extrude(Some(extrude))
+            if extrude.extrude_walls.as_ref().is_some_and(|walls| walls.thin)
+    );
+    !is_thin
+        && extrusion.travel.start == TravelStart::ProfilePlane
+        && extrusion
+            .scope
+            .extrude_prologue()
+            .is_some_and(DesignExtrudePrologue::solid_operation)
+}
 
 /// The stored distance along the profile normal, where one side ends at an
 /// undrafted distance.
