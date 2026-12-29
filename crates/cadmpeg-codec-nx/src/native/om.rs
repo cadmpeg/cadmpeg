@@ -3755,6 +3755,7 @@ pub(super) fn data_blocks(
     Ok(output)
 }
 
+#[derive(Clone, Copy)]
 struct ControlRowSpec {
     ordinal_overflow: &'static str,
     offset_overflow: &'static str,
