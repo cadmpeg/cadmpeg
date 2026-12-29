@@ -20,6 +20,8 @@ use super::operations::FeatureOperation;
 use super::rows::FeatureGeometryTable;
 use super::segment_rows::{SegmentRow, SegmentRows};
 
+mod section_frames;
+pub(crate) mod section_owners;
 mod table_header;
 
 use table_header::TableHeader;
@@ -776,14 +778,20 @@ pub(crate) struct FeatureRelation {
     pub(crate) used: u32,
     pub(crate) operands: Vec<u8>,
     pub(crate) operand_vectors: Option<[[Option<u32>; 4]; 3]>,
-    pub(crate) sign: u32,
-    pub(crate) dimension_id: u32,
+    /// The stored token `f6` is minus one.
+    pub(crate) sign: i64,
+    pub(crate) dimension_id: Option<u32>,
     pub(crate) relation_type: u32,
     pub(crate) body: Vec<u8>,
     pub(crate) offset: usize,
 }
 
 impl FeatureRelation {
+    /// The index of the relation's dimension in the section's dimension table.
+    pub(crate) fn dimension_ordinal(&self) -> Option<usize> {
+        usize::try_from(self.dimension_id?).ok()
+    }
+
     pub(crate) fn bound_radius(&self) -> Option<u32> {
         if self.relation_type != 14 || self.sign != 1 {
             return None;
@@ -1180,12 +1188,8 @@ fn decode_parameter_scalar(
 fn variable_row_trailing_fields(payload: &[u8], mut cursor: usize, end: usize) -> Option<[u32; 3]> {
     let mut fields = [0; 3];
     for field in &mut fields {
-        let &head = payload.get(cursor)?;
-        if head >= 0xc0 {
-            return None;
-        }
-        let (value, next) = psb::compact_int(payload, cursor);
-        (next > cursor && next <= end).then_some(())?;
+        let (value, next) = psb::compact_int(payload, cursor)?;
+        (next <= end).then_some(())?;
         *field = value;
         cursor = next;
     }
@@ -1368,24 +1372,12 @@ fn decode_variable_guess(
     variable_type: VariableType,
 ) -> (ScalarLane, usize) {
     if payload.get(offset) == Some(&0x18) {
-        let mut trailing = offset + 1;
-        let complete_suffix = (0..3).all(|_| {
-            if trailing >= end || payload[trailing] >= 0xc0 {
-                return false;
-            }
-            let (_, next) = psb::compact_int(payload, trailing);
-            if next <= trailing {
-                return false;
-            }
-            trailing = next;
-            true
+        let suffix = (0..3).try_fold(offset + 1, |at, _| {
+            let (_, next) = psb::compact_int(payload, at).filter(|_| at < end)?;
+            Some(next)
         });
-        if complete_suffix
-            && (trailing == end
-                || payload
-                    .get(trailing)
-                    .is_some_and(|byte| matches!(byte, 0xe0..=0xe3 | 0xf1..=0xf3)))
-        {
+        let ends = |at| at == end || matches!(payload.get(at), Some(0xe0..=0xe3 | 0xf1..=0xf3));
+        if suffix.is_some_and(ends) {
             return (ScalarLane::Value(0.0), offset + 1);
         }
     }
@@ -1426,9 +1418,9 @@ fn named_variable_prototype(
     }
     let offset = cursor;
     cursor = variable_named_field(payload, cursor, b"type\0")?;
-    let (variable_type, next) = psb::complete_compact_int(payload, cursor)?;
+    let (variable_type, next) = psb::compact_int(payload, cursor)?;
     cursor = variable_named_field(payload, next, b"key\0")?;
-    let (key, next) = psb::complete_compact_int(payload, cursor)?;
+    let (key, next) = psb::compact_int(payload, cursor)?;
     let value_start = variable_named_field(payload, next, b"value\0")?;
     let (value, value_end) =
         decode_typed_variable_field(payload, value_start, end, cache, variable_type.into());
@@ -1449,7 +1441,7 @@ fn named_variable_prototype(
             .zip([b"known\0".as_slice(), b"homogeneity\0", b"uvar_id\0"])
     {
         cursor = variable_named_field(payload, cursor, name)?;
-        let (value, next) = psb::complete_compact_int(payload, cursor)?;
+        let (value, next) = psb::compact_int(payload, cursor)?;
         *state = Some(value);
         cursor = next;
     }
@@ -1479,9 +1471,8 @@ fn variable_row(
     end: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<(FeatureVariableRow, usize)> {
-    let (variable_type, key_start) = psb::complete_compact_int(payload, offset)?;
-    let (key, value_start) =
-        psb::complete_compact_int(payload, key_start).filter(|_| key_start < end)?;
+    let (variable_type, key_start) = psb::compact_int(payload, offset)?;
+    let (key, value_start) = psb::compact_int(payload, key_start).filter(|_| key_start < end)?;
     let variable_type = variable_type.into();
     let (value, value_end) =
         decode_typed_variable_field(payload, value_start, end, cache, variable_type);
@@ -1491,8 +1482,7 @@ fn variable_row(
     let mut next = guess_end;
     let mut states = [None; 3];
     for state in &mut states {
-        let Some((value, after)) = psb::complete_compact_int(payload, next).filter(|_| next < end)
-        else {
+        let Some((value, after)) = psb::compact_int(payload, next).filter(|_| next < end) else {
             break;
         };
         *state = Some(value);
@@ -1686,15 +1676,6 @@ fn next_solver_int(payload: &[u8], offset: &mut usize) -> Option<u32> {
     next_segment_int(payload, offset)
 }
 
-fn next_bounded_compact_int(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
-    let head = *payload.get(offset)?;
-    if (0x80..=0xbf).contains(&head) {
-        payload.get(offset + 1)?;
-    }
-    let (value, next) = psb::compact_int(payload, offset);
-    (next > offset).then_some((value, next))
-}
-
 fn next_nullable_segment_int(payload: &[u8], offset: &mut usize) -> Result<Option<u32>, ()> {
     if payload.get(*offset) == Some(&0xf6) {
         *offset += 1;
@@ -1819,7 +1800,7 @@ pub(crate) fn equation_table(
             break;
         };
         let explicit_argument_count = if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            let (count, next) = next_bounded_compact_int(payload, cursor + 1)?;
+            let (count, next) = psb::compact_int(payload, cursor + 1)?;
             cursor = next;
             Some(count)
         } else {
@@ -2008,7 +1989,7 @@ fn segment_table_body(
         let offset = find_bytes(payload, label, cursor, close)?;
         let mut p = offset + label.len();
         if payload.get(p) == Some(&psb::token::ARRAY_OPEN) {
-            let (declared, next) = psb::compact_int(payload, p + 1);
+            let (declared, next) = psb::compact_int(payload, p + 1)?;
             (usize::try_from(declared).ok()? == count).then_some(())?;
             p = next;
         }
@@ -2503,16 +2484,14 @@ fn positional_trim_bucket_count(
     match payload.get(cursor)? {
         &psb::token::ARRAY_OPEN => trim_bucket_array_count(payload, cursor, classes.bucket),
         0xf0 => {
-            (payload.get(cursor + 1) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (class, next) = psb::reference_id(payload, cursor + 2).ok()?;
+            let (class, next) = psb::entity_ref(payload, cursor + 1)?;
             (class == classes.bucket).then_some(())?;
             cursor = next;
             (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
             trim_bucket_array_count(payload, cursor, classes.bucket)
         }
         0xf1 => {
-            (payload.get(cursor + 1) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-            let (class, next) = psb::reference_id(payload, cursor + 2).ok()?;
+            let (class, next) = psb::entity_ref(payload, cursor + 1)?;
             (class == classes.table && payload.get(next) == Some(&0xe2)).then_some((0, next + 1))
         }
         0xe2 | 0xe0 if cursor < end => Some((0, cursor + 1)),
@@ -2601,7 +2580,7 @@ fn trim_vertex_entry_bounds(
 ) -> Option<(usize, u32, usize, usize)> {
     let mut cursor = offset;
     if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, next) = psb::compact_int(payload, cursor + 1);
+        let (count, next) = psb::compact_int(payload, cursor + 1)?;
         cursor = next;
         let entities_start = cursor;
         for _ in 0..count {
@@ -2715,10 +2694,9 @@ fn named_trim_vertex_prototype_complete(
     if payload.get(array) != Some(&psb::token::ARRAY_OPEN) {
         return false;
     }
-    let (count, mut cursor) = psb::compact_int(payload, array + 1);
-    if count < 2 {
+    let Some((count @ 2.., mut cursor)) = psb::compact_int(payload, array + 1) else {
         return false;
-    }
+    };
     for _ in 0..count {
         let (value, next) = segment_int(payload, cursor);
         if value.is_none() || next > end {
@@ -2769,8 +2747,7 @@ fn trim_table_header(
         return None;
     };
     let entry_class = (after_count..end).find_map(|offset| {
-        (payload.get(offset) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (class, after_reference) = psb::reference_id(payload, offset + 1).ok()?;
+        let (class, after_reference) = psb::entity_ref(payload, offset)?;
         if label == b"vert_tab\0" {
             let (first, next) = segment_int(payload, after_reference);
             let (second, next) = segment_int(payload, next);
@@ -2916,7 +2893,7 @@ fn trim_vertex_table(
         ) {
             let label = find_bytes(payload, b"ent_ids\0", table, first_marker)?;
             let array = label + b"ent_ids\0".len();
-            let (count, mut position) = psb::compact_int(payload, array + 1);
+            let (count, mut position) = psb::compact_int(payload, array + 1)?;
             let mut entities = Vec::new();
             for _ in 0..count {
                 entities.push(next_segment_int(payload, &mut position)?);
@@ -2962,8 +2939,8 @@ fn trim_vertex_table(
                     });
                     cursor = next;
                 } else {
-                    let (_, next) = psb::compact_int(payload, cursor + 1);
-                    cursor = next;
+                    cursor =
+                        psb::compact_int(payload, cursor + 1).map_or(cursor + 1, |(_, next)| next);
                 }
                 continue;
             }
@@ -3438,8 +3415,7 @@ fn positional_order_table(
     let header = TableHeader::sole(payload, start, end, table_class)?;
     let cursor = header.rows_start;
     let prototype = (|| {
-        (payload.get(cursor) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (_, mut prototype) = psb::reference_id(payload, cursor + 1).ok()?;
+        let (_, mut prototype) = psb::entity_ref(payload, cursor)?;
         for _ in 0..3 {
             let (_, next) = segment_int(payload, prototype);
             (next > prototype).then_some(())?;
@@ -3523,8 +3499,10 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     let mut reference_plane_datum_geometry_id = None;
     if let Some(references) = find_bytes(payload, b"\xe0\x00ref_planes\0", section, placement_end) {
         let mut cursor = references + b"\xe0\x00ref_planes\0".len();
-        if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            let (count, next) = psb::compact_int(payload, cursor + 1);
+        let array = (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN))
+            .then(|| psb::compact_int(payload, cursor + 1))
+            .flatten();
+        if let Some((count, next)) = array {
             cursor = next;
             for _ in 0..count {
                 if payload.get(cursor) != Some(&psb::token::ENTITY_REF) {
@@ -3563,8 +3541,10 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
         {
             cursor += 1;
         }
-        if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            let (count, next) = psb::compact_int(payload, cursor + 1);
+        let array = (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN))
+            .then(|| psb::compact_int(payload, cursor + 1))
+            .flatten();
+        if let Some((count, next)) = array {
             cursor = next;
             for _ in 0..count {
                 let (Some(value), next) = segment_int(payload, cursor) else {
@@ -3630,7 +3610,7 @@ pub(crate) fn positional_section_3d(
     if next_nullable_segment_int(payload, &mut cursor).is_err() {
         return Some(result);
     }
-    let (sketch_plane_entity_id, next) = segment_int(payload, cursor);
+    let (sketch_plane_entity_id, next) = section_frames::plane_id(payload, cursor);
     if next <= cursor {
         return Some(result);
     }
@@ -3733,7 +3713,7 @@ fn named_dimension_reference(
     let point_label = find_bytes(payload, b"point\0", cursor, end)?;
     cursor = point_label + b"point\0".len();
     (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (declared_count, after_count) = psb::compact_int(payload, cursor + 1);
+    let (declared_count, after_count) = psb::compact_int(payload, cursor + 1)?;
     (declared_count == 2).then_some(())?;
     cursor = after_count;
     let point = segment_slots(payload, &mut cursor, 2)?;
@@ -4495,8 +4475,7 @@ fn positional_skamp_item_array_candidate<'a>(
         .is_none_or(|expected| expected == table_class)
         .then_some(())?;
     let row_class_start = header.rows_start;
-    (payload.get(row_class_start) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    let (_, after_row_class) = psb::reference_id(payload, row_class_start + 1).ok()?;
+    let (_, after_row_class) = psb::entity_ref(payload, row_class_start)?;
     (after_row_class <= end).then_some(())?;
     let row_class = payload.get(row_class_start..after_row_class)?;
     expected_row_class
@@ -4849,32 +4828,23 @@ fn positional_relation_rows(
         else {
             break;
         };
-        let (relation_id, after_id) = psb::compact_int(payload, cursor);
-        if after_id <= cursor || after_id >= row_end {
+        let row = &payload[..row_end];
+        let Some((relation_id, after_id)) = psb::compact_int(row, cursor) else {
             break;
-        }
-        let (used, after_used) = psb::compact_int(payload, after_id);
-        if after_used <= after_id || after_used >= row_end {
+        };
+        let Some((used, after_used)) = psb::compact_int(row, after_id) else {
             break;
-        }
-        let mut suffix = None;
-        for suffix_start in after_used..row_end {
-            let (sign, after_sign) = psb::compact_int(payload, suffix_start);
-            let (dimension_id, after_dimension) = psb::compact_int(payload, after_sign);
-            let (relation_type, after_type) = psb::compact_int(payload, after_dimension);
-            if after_sign > suffix_start
-                && after_dimension > after_sign
-                && after_type > after_dimension
-                && after_type == row_end
-            {
-                if suffix.is_some() {
-                    suffix = None;
-                    break;
-                }
-                suffix = Some((suffix_start, sign, dimension_id, relation_type));
-            }
-        }
-        let Some((suffix_start, sign, dimension_id, relation_type)) = suffix else {
+        };
+        let mut suffixes = (after_used..row_end).filter_map(|start| {
+            let (sign, next) = psb::nullable_compact_int(row, start)?;
+            let (dimension_id, next) = psb::nullable_compact_int(row, next)?;
+            let (relation_type, next) = psb::compact_int(row, next)?;
+            let sign = sign.map_or(-1, i64::from);
+            (next == row_end).then_some((start, sign, dimension_id, relation_type))
+        });
+        let (Some((suffix_start, sign, dimension_id, relation_type)), None) =
+            (suffixes.next(), suffixes.next())
+        else {
             break;
         };
         let operands = payload[after_used..suffix_start].to_vec();
@@ -4904,8 +4874,7 @@ fn positional_relation_table(
     let header = TableHeader::sole(payload, start, end, table_class)?;
     let cursor = header.rows_start;
     let rows_start = (|| {
-        (payload.get(cursor) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (_, prototype) = psb::reference_id(payload, cursor + 1).ok()?;
+        let (_, prototype) = psb::entity_ref(payload, cursor)?;
         let prototype_end = find_class_close(payload, prototype, end, 0xf1, header.class_bytes)?;
         Some(prototype_end + header.class_bytes.len() + 2)
     })();
@@ -5345,7 +5314,7 @@ fn saved_named_scalars_span<const N: usize>(
         cursor += 1;
     }
     if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, next) = psb::compact_int(payload, cursor + 1);
+        let (count, next) = psb::compact_int(payload, cursor + 1)?;
         (usize::try_from(count).ok()? == N).then_some(())?;
         cursor = next;
     }
@@ -5380,8 +5349,9 @@ fn saved_repeat(
     filled: &[Option<f64>],
 ) -> Option<(Option<f64>, usize, usize)> {
     let copies = |byte: u8| match byte {
-        0xe4 => Some(1),
-        0xe5 => Some(2),
+        0xe4 | 0xe5 => {
+            psb::repeat_run(std::slice::from_ref(&byte), 0, |_, _| None).map(|(count, _)| count)
+        }
         _ => None,
     };
     if let Some(&previous) = filled.last() {
@@ -5845,9 +5815,9 @@ fn saved_spline_entities(
         if let Some(points_label) = points_label {
             let value_start = points_label + POINTS_LABEL.len();
             let extents_start = points_label + POINTS.len();
-            let (declared, dimensions_end) = psb::compact_int(payload, extents_start);
-            let (coordinate_count, mut cursor) = psb::compact_int(payload, dimensions_end);
-            if dimensions_end > extents_start && cursor > dimensions_end && coordinate_count == 3 {
+            let extents = psb::compact_int(payload, extents_start)
+                .and_then(|(declared, next)| Some((declared, psb::compact_int(payload, next)?)));
+            if let Some((declared, (3, mut cursor))) = extents {
                 declared_point_count = Some(declared);
                 interpolation_body_range = Some((value_start, cursor));
                 point_count = payload.get(cursor..body_end).and_then(|remaining| {
@@ -5939,8 +5909,8 @@ fn saved_spline_parameters(
     let label = find_bytes(payload, PARAMETERS, start, end)?;
     let value_start = label + PARAMETERS_LABEL.len();
     let count_at = label + PARAMETERS.len();
-    let (count, mut cursor) = psb::compact_int(payload, count_at);
-    if usize::try_from(count).ok() != Some(point_count) || cursor <= count_at {
+    let (count, mut cursor) = psb::compact_int(payload, count_at)?;
+    if usize::try_from(count).ok() != Some(point_count) {
         return None;
     }
     let mut values = Vec::new();
@@ -6052,9 +6022,16 @@ fn parameter_frame_owner(
 ) -> FeatureParameterFrameOwner {
     const PLACEMENT_RECORD_OPEN: &[u8] = b"\xe0\x00place_rec_ptr\0\xe3\xe0\x02";
     const SECTION_LOCATION_SUCCESSOR: &[u8] = b"\xe0\x00rigid_data\0";
-    if payload[..label].ends_with(PLACEMENT_RECORD_OPEN) {
+    if payload
+        .get(..label)
+        .is_some_and(|head| head.ends_with(PLACEMENT_RECORD_OPEN))
+    {
         FeatureParameterFrameOwner::PlacementRecord
-    } else if payload[body_end..].starts_with(SECTION_LOCATION_SUCCESSOR) {
+    } else if payload
+        .get(body_end..)
+        .is_some_and(|tail| tail.starts_with(SECTION_LOCATION_SUCCESSOR))
+        || section_frames::labelled_successors(payload, body_end)
+    {
         FeatureParameterFrameOwner::SectionLocation
     } else {
         FeatureParameterFrameOwner::Other
@@ -6073,94 +6050,20 @@ fn compact_section_location_frame(
     let supports = scalar::decode_compact_plane_rotation(body, cache)?
         .ok()?
         .get();
-    let u_axis = [supports[0], supports[1], supports[2]];
-    let v_axis = [supports[6], supports[7], supports[8]];
-    let normal = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(u_axis).cross(cadmpeg_ir::math::Vector3::from(v_axis)),
-    );
-    cadmpeg_ir::scalar::FiniteVector::new([
-        u_axis[0],
-        u_axis[1],
-        u_axis[2],
-        v_axis[0],
-        v_axis[1],
-        v_axis[2],
-        normal[0],
-        normal[1],
-        normal[2],
-        supports[9],
-        supports[10],
-        supports[11],
-    ])
+    let [ux, uy, uz, _, _, _, vx, vy, vz, x, y, z] = supports;
+    let [nx, ny, nz] = crate::vecmath::cross([ux, uy, uz], [vx, vy, vz]);
+    cadmpeg_ir::scalar::FiniteVector::new([ux, uy, uz, vx, vy, vz, nx, ny, nz, x, y, z])
 }
 
 fn section_location_values(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
-    if scalar::decode_compact_plane_rotation(body, cache)
-        .and_then(Result::ok)
-        .is_some_and(|frame| {
-            frame.get() == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
-        })
-    {
-        return cadmpeg_ir::scalar::FiniteVector::new([
-            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-        ]);
+    match scalar::decode_compact_plane_rotation(body, cache) {
+        Some(Ok(_)) => compact_section_location_frame(body, cache),
+        Some(Err(_)) => None,
+        None => scalar::decode_feature_local_system_slots(body, cache),
     }
-    scalar::decode_feature_local_system_slots(body, cache)
-        .or_else(|| compact_section_location_frame(body, cache))
-}
-
-pub(crate) fn unlabelled_section_location_frame(
-    payload: &[u8],
-    start: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<FeatureParameterFrame> {
-    const CLOSE: &[u8] = b"\xe1\xe3\xe1\xe3";
-    const BODY_WINDOW: usize = 48;
-    let header = find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).or_else(|| {
-        find_bytes(payload, b"\x07S2D", start, end)
-            .is_none()
-            .then_some(())?;
-        let body = payload.get(start..end)?;
-        let name = body.strip_prefix(b"\xe3S2D")?;
-        let length = name.iter().position(|byte| *byte == 0)?;
-        (length > 0 && name.get(..length)?.iter().all(u8::is_ascii_digit)).then_some(start)
-    })?;
-    let mut found = Vec::new();
-    for close in cadmpeg_core::bytes::find_iter(&payload[header..end], CLOSE) {
-        let close = header + close;
-        for class_offset in close.checked_sub(BODY_WINDOW).unwrap_or(header).max(header)..close {
-            if class_offset < header || payload[class_offset] != psb::token::ENTITY_REF {
-                continue;
-            }
-            let Ok((_, body_start)) = psb::reference_id(payload, class_offset + 1) else {
-                continue;
-            };
-            if body_start >= close {
-                continue;
-            }
-            let body = &payload[body_start..close];
-            if scalar::decode_compact_plane_rotation(body, cache)
-                .and_then(Result::ok)
-                .is_some()
-            {
-                found.push((class_offset, body));
-            }
-        }
-    }
-    let [(class_offset, body)] = found.as_slice() else {
-        return None;
-    };
-    Some(FeatureParameterFrame {
-        kind: FeatureParameterFrameKind::LocalSystem,
-        owner: FeatureParameterFrameOwner::SectionLocation,
-        decoded_values: section_location_values(body, cache),
-        body: body.to_vec(),
-        offset: *class_offset,
-    })
 }
 
 fn definitions_in_ranges(
@@ -6177,6 +6080,8 @@ fn definitions_in_ranges(
     let mut replay_trim_entity_classes: Option<TrimTableClasses> = None;
     let mut replay_trim_vertex_classes: Option<TrimTableClasses> = None;
     let mut replay_order_class = None;
+    let mut enclosing_placement = None;
+    let mut previous_start = 0;
     let mut next_schema_start = vec![payload.len(); starts.len()];
     let mut next_non_positional = payload.len();
     for i in (0..starts.len()).rev() {
@@ -6199,6 +6104,21 @@ fn definitions_in_ranges(
             .get(index + 1)
             .map_or(payload.len(), |entry| entry.offset);
         let schema_end = next_schema_start[index];
+        enclosing_placement = if positional {
+            // A labelled feature opens its own record. Only the section replays
+            // that follow a feature share its placement.
+            match section_frames::enclosing_placement(payload, previous_start, start, &cache) {
+                section_frames::EnclosingFeature::Placed(placement) => Some(placement),
+                section_frames::EnclosingFeature::Unplaced => None,
+                section_frames::EnclosingFeature::Absent => {
+                    enclosing_placement.filter(|_| owner_override.is_none())
+                }
+            }
+        } else {
+            None
+        };
+        previous_start = start;
+        let named_copy = section_frames::named_copy(payload, start, end, &cache);
         let mut parameter_frames = Vec::new();
         for &(needle, kind) in &[
             (
@@ -6221,11 +6141,19 @@ fn definitions_in_ranges(
                 )
                 .unwrap_or(end);
                 let body = payload[body_start..body_end].to_vec();
-                let owner = parameter_frame_owner(payload, field_offset, body_end);
+                let owner = if named_copy.is_some() && kind == FeatureParameterFrameKind::Transform
+                {
+                    FeatureParameterFrameOwner::PlacementRecord
+                } else {
+                    parameter_frame_owner(payload, field_offset, body_end)
+                };
                 let decoded_values = if kind == FeatureParameterFrameKind::LocalSystem
                     && owner == FeatureParameterFrameOwner::SectionLocation
                 {
                     section_location_values(&body, &cache)
+                } else if kind == FeatureParameterFrameKind::LocalSystem {
+                    compact_section_location_frame(&body, &cache)
+                        .or_else(|| scalar::decode_feature_local_system_slots(&body, &cache))
                 } else {
                     scalar::decode_feature_local_system_slots(&body, &cache)
                 };
@@ -6239,14 +6167,35 @@ fn definitions_in_ranges(
                 from = body_start;
             }
         }
-        if positional
-            && !parameter_frames
+        if let Some(array) = named_copy.filter(|_| {
+            parameter_frames
                 .iter()
-                .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation)
-        {
-            parameter_frames.extend(unlabelled_section_location_frame(
-                payload, start, end, &cache,
-            ));
+                .all(|frame| frame.kind != FeatureParameterFrameKind::Transform)
+        }) {
+            let body_end =
+                cadmpeg_core::bytes::find_byte_in(payload, psb::token::NAMED_RECORD, array, end)
+                    .unwrap_or(end);
+            parameter_frames.push(FeatureParameterFrame {
+                kind: FeatureParameterFrameKind::Transform,
+                owner: FeatureParameterFrameOwner::PlacementRecord,
+                decoded_values: None,
+                body: payload[array..body_end].to_vec(),
+                offset: array,
+            });
+        }
+        let labelled_location = parameter_frames
+            .iter()
+            .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation);
+        if !labelled_location {
+            parameter_frames.extend(section_frames::unlabelled(payload, start, end, &cache));
+        }
+        let own_placement = labelled_location
+            || find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).is_some()
+            || find_bytes(payload, b"\x07S2D", start, end).is_some();
+        if let Some((frame, copied)) = &enclosing_placement {
+            if *copied || !own_placement {
+                parameter_frames.push(frame.clone());
+            }
         }
         parameter_frames
             .as_mut_slice()
@@ -6764,6 +6713,50 @@ pub(crate) fn depdb_section_definition(
     .pop())
 }
 
+/// The feature whose datum table alone names the plane of a section without an
+/// owner.
+fn datum_table_owner(
+    definition: &FeatureDefinition,
+    geometry_tables: &[FeatureGeometryTable],
+) -> Option<u32> {
+    if definition.identity.owner_feature_id().is_some() {
+        return None;
+    }
+    let sketch_plane = definition.section_3d.as_ref()?.sketch_plane_entity_id?;
+    let owners = geometry_tables
+        .iter()
+        .filter(|table| {
+            table
+                .kind
+                .datum_ids()
+                .is_some_and(|ids| ids.contains(&sketch_plane))
+        })
+        .map(|table| table.feature_id);
+    all_equal(owners)
+}
+
+/// The features that a repeated section cannot take: those that own a section
+/// here, and those that a section without an owner still points to.
+pub(crate) fn section_claims(
+    definitions: &[FeatureDefinition],
+    geometry_tables: &[FeatureGeometryTable],
+) -> BTreeSet<u32> {
+    definitions
+        .iter()
+        .filter(|definition| definition.section_3d.is_some())
+        .filter_map(|definition| {
+            definition
+                .identity
+                .owner_feature_id()
+                .or_else(|| datum_table_owner(definition, geometry_tables))
+        })
+        .collect()
+}
+
+/// Bind each section without an owner to the feature whose datum table names its
+/// plane. A feature that a definition already names as its owner, here or in
+/// `external_claimed`, takes no other one. Two sections that name the same feature
+/// leave it unbound.
 pub(crate) fn bind_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     geometry_tables: &[FeatureGeometryTable],

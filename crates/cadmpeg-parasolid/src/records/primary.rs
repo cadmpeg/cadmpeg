@@ -496,6 +496,21 @@ impl<'a> PrimaryRecords<'a> {
         Self::has_sequence_record(stream, Sequence::Transmit)
     }
 
+    /// Whether the nodes of `stream` read to its terminator and none of them is a BODY.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an embedded field name is outside printable ASCII.
+    pub fn states_no_body(stream: &'a [u8]) -> Result<bool, CodecError> {
+        let read = Self::read(stream)?;
+        Ok(read.is_some_and(|read| {
+            let mut kinds = read.records.iter().map(|record| record.definition.kind);
+            read.is_complete()
+                && !read.records.is_empty()
+                && kinds.all(|kind| kind != node_type::BODY)
+        }))
+    }
+
     /// Report whether a `MESH FILE` stream frames at least one node record
     /// without framing the remainder of an established-base stream.
     ///

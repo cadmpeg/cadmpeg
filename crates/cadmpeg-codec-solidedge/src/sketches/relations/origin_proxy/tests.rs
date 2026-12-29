@@ -558,3 +558,158 @@ fn resolves_projected_2d_line_and_circle_proxies_and_rejects_malformed() {
     .is_none());
     assert!(super::resolve_projected_line(&cluster, &types, &frame, 206).is_none());
 }
+
+#[test]
+fn resolves_projected_2d_arc_and_offset_headers_and_rejects_invalid() {
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    let make_arc_proxy =
+        |header: [u8; 5], extended: bool, center_r: [f64; 3], dir: u8, start: f64, end: f64| {
+            let flags: u32 = if extended { 0x8000_0025 } else { 0x0020_0025 };
+            let hdr_off = if extended { 20 } else { 16 };
+            let mut raw = vec![0_u8; 220];
+            raw[8..12].copy_from_slice(&flags.to_le_bytes());
+            raw[hdr_off..hdr_off + 5].copy_from_slice(&header);
+            raw[100..100 + super::G2D_ARC_MARKER.len()].copy_from_slice(&super::G2D_ARC_MARKER);
+            let mut at = 100 + super::G2D_ARC_MARKER.len();
+            for v in center_r {
+                raw[at..at + 8].copy_from_slice(&v.to_le_bytes());
+                at += 8;
+            }
+            raw[at] = dir;
+            at += 1;
+            for v in [start, end] {
+                raw[at..at + 8].copy_from_slice(&v.to_le_bytes());
+                at += 8;
+            }
+            raw[8..].to_vec()
+        };
+
+    let make_line_proxy = |header: [u8; 5], vals: [f64; 4]| {
+        let mut raw = vec![0_u8; 220];
+        raw[16..21].copy_from_slice(&header);
+        raw[100..100 + super::G2D_LINE_MARKER.len()].copy_from_slice(&super::G2D_LINE_MARKER);
+        let mut at = 100 + super::G2D_LINE_MARKER.len();
+        for v in vals {
+            raw[at..at + 8].copy_from_slice(&v.to_le_bytes());
+            at += 8;
+        }
+        raw[8..].to_vec()
+    };
+
+    let mut dup_arc = make_arc_proxy(
+        super::PROFILE_PROXY_HEADER,
+        false,
+        [0.0, 0.0, 0.005],
+        0,
+        3.0 * FRAC_PI_2,
+        FRAC_PI_2,
+    );
+    dup_arc.extend_from_slice(&super::G2D_ARC_MARKER);
+    dup_arc.extend_from_slice(&[0_u8; 41]);
+
+    let objects = [
+        // CW arc on profile proxy header (0xC8 0x04 0x93 0x49 0x02).
+        Object {
+            id: 300,
+            form: 0,
+            flags: 0x2000,
+            body: make_arc_proxy(
+                super::PROFILE_PROXY_HEADER,
+                false,
+                [0.01, 0.02, 0.005],
+                0,
+                3.0 * FRAC_PI_2,
+                FRAC_PI_2,
+            ),
+        },
+        // Alt edge proxy header (0xC8 0x02 0x93 0x47 0x02) carrying a line.
+        Object {
+            id: 301,
+            form: 0,
+            flags: 0x2000,
+            body: make_line_proxy(super::EDGE_PROXY_ALT_HEADER, [0.0, 0.0, 0.02, 0.0]),
+        },
+        // Invalid direction byte (2).
+        Object {
+            id: 302,
+            form: 0,
+            flags: 0x2000,
+            body: make_arc_proxy(
+                super::PROFILE_PROXY_HEADER,
+                false,
+                [0.0, 0.0, 0.005],
+                2,
+                0.0,
+                PI,
+            ),
+        },
+        // Zero radius.
+        Object {
+            id: 303,
+            form: 0,
+            flags: 0x2000,
+            body: make_arc_proxy(
+                super::PROFILE_PROXY_HEADER,
+                false,
+                [0.0, 0.0, 0.0],
+                1,
+                0.0,
+                PI,
+            ),
+        },
+        // Duplicate arc marker.
+        Object {
+            id: 304,
+            form: 0,
+            flags: 0x2000,
+            body: dup_arc,
+        },
+        // Reference-plane header carrying a line marker (must be rejected).
+        Object {
+            id: 305,
+            form: 0,
+            flags: 0x2000,
+            body: make_line_proxy(super::REF_PLANE_PROXY_HEADER, [0.0, 0.0, 0.02, 0.0]),
+        },
+    ];
+    let classes = ["CLSID_JMTopologyProxy"];
+    let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
+    let frame = xy_frame([0.0, 0.0, 0.0]);
+
+    let arc = super::resolve_projected_curve(&cluster, &types, &frame, 300).expect("arc curve");
+    match arc.curve {
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => {
+            assert!((center.get().u - 10.0).abs() < 1e-9);
+            assert!((center.get().v - 20.0).abs() < 1e-9);
+            assert!((radius.get() - 5.0).abs() < 1e-9);
+            assert!((start.get() - FRAC_PI_2).abs() < 1e-9);
+            assert!((end.get() - 3.0 * FRAC_PI_2).abs() < 1e-9);
+        }
+        other => panic!("expected arc, got {other:?}"),
+    }
+
+    let line = super::resolve_projected_curve(&cluster, &types, &frame, 301).expect("alt line");
+    assert!(matches!(line.curve, PlanarCurve::Line { .. }));
+
+    // Existing resolve_projected_line stays restricted to EDGE_PROXY_HEADER.
+    assert!(super::resolve_projected_line(&cluster, &types, &frame, 301).is_none());
+
+    // Negative controls.
+    for bad in [302, 303, 304, 305] {
+        assert!(
+            super::resolve_projected_curve(&cluster, &types, &frame, bad).is_none(),
+            "expected proxy {bad} to be rejected"
+        );
+    }
+}

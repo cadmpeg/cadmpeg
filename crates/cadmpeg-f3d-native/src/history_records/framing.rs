@@ -218,8 +218,9 @@ impl HistoryFraming {
         let duplicate = take_tagged_int(bytes, &mut position, 0x04, width)?;
         let zero = take_tagged_int(bytes, &mut position, 0x04, width)?;
         let history_entry_count = take_tagged_int(bytes, &mut position, 0x04, width)?;
-        (stream_size == duplicate && zero == 0).then_some(AsmPreamble {
+        (duplicate >= stream_size && zero == 0).then_some(AsmPreamble {
             stream_size,
+            larger_duplicate: (duplicate > stream_size).then_some(duplicate),
             history_entry_count,
         })
     }
@@ -266,6 +267,23 @@ mod tests {
         put_fields, put_header, put_int, put_name, put_plain, put_state, REF,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    #[test]
+    fn a_preamble_with_a_larger_repeated_stream_size_is_read() {
+        let width = RefWidth::Four;
+        let read = |words: [i64; 4]| {
+            let mut bytes = PREAMBLE.to_vec();
+            for word in words {
+                put_int(&mut bytes, width, 0x04, word);
+            }
+            HistoryFraming::scan(&bytes, 0)
+                .preamble(&bytes, width)
+                .map(|preamble| (preamble.words(), preamble.larger_duplicate))
+        };
+        assert_eq!(read([5, 5, 0, 3]), Some(([5, 5, 0, 3], None)));
+        assert_eq!(read([5, 7, 0, 3]), Some(([5, 7, 0, 3], Some(7))));
+        assert_eq!(read([5, 4, 0, 3]), None);
+    }
 
     #[test]
     fn header_cache_preserves_boundary_zero_vs_history_boundary_and_archive_independence() {

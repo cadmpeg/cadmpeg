@@ -556,7 +556,7 @@ fn assume_bevels<'a>(stored: &DesignChamferScope, sets: &[BevelSet<'a>], source:
         {
             source.assume(
                 F3dLossCode::FeatureChamferSetLayoutAssumed,
-                "the size of the only set is also the size of a face group that it does not name, beside its face group or beside several edge groups (DR-460)",
+                "the size of the only set is also the size of a face group that it does not name, although the set names another face group or the scope does not have exactly one edge group that is read (DR-460)",
             );
         }
     }
@@ -653,6 +653,8 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         source.unstated("the size of a set");
     }
     let sided = matches!(bevel, Bevel::Distances(_) | Bevel::DistanceAngle(_));
+    // Only a set of the list has a chain flag.
+    let without_reversal = reversed.is_none() && chain.is_some();
     let rotate_angle = holds_only(source, &["Rotate Angle"], &["rotateAngle", "Angle"]);
     let named = match bevel {
         Bevel::Distances(_) => holds_only(
@@ -675,6 +677,8 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
             F3dLossCode::ChamferReferenceFaceAssumed,
             if source.scope.chamfer_specification().is_some() {
                 "the prefix of the scope stores one specification with no known field for a reversal, which is read as not reversed, with the first size on the reference face (DR-341, DR-460)"
+            } else if without_reversal {
+                "the set stores no reversal byte, which is read as not reversed, with the first size on the reference face (DR-341, DR-460)"
             } else {
                 "the first size of a set that is not known to treat one convex edge between two unsplit plane faces, or whose parameters do not have the current names, is read as the size on its reference face (DR-341)"
             },
@@ -686,6 +690,11 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
             "the stored angle is read as the angle from the face of the distance (DR-343)",
         );
     }
+    let reversed = if without_reversal {
+        Some(false)
+    } else {
+        reversed
+    };
     if sided && reversed.is_none() {
         source.unstated("the side of a set");
     }

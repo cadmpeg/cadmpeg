@@ -999,21 +999,6 @@ pub(super) fn project(
                     ),
                 );
             }
-            if matches!(
-                kind,
-                AnnotationKind::AngularDimension
-                    | AnnotationKind::CurveDimension
-                    | AnnotationKind::DiameterDimension
-                    | AnnotationKind::LinearDimension
-                    | AnnotationKind::OrdinateDimension
-                    | AnnotationKind::PointDimension
-                    | AnnotationKind::RadiusDimension
-            ) {
-                // Keep valid dimensions in `decoded` so attached notes still find
-                // their owner, while charging EntityRetainedUnprojected because
-                // no neutral dimension record is emitted.
-                losses.push(super::retained_note(entry));
-            }
             decoded.insert(entry.sequence);
         } else {
             let message = match kind {
@@ -1046,6 +1031,8 @@ pub(super) fn project(
     Ok(ProjectionOutcome { decoded, losses })
 }
 
+mod callouts;
+mod frame;
 pub(crate) mod notes;
 
 #[cfg(test)]

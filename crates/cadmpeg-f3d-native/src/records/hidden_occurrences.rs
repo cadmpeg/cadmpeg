@@ -13,10 +13,10 @@ pub struct DesignHiddenOccurrence {
     pub stream: String,
     /// Record index of the hidden-occurrence record.
     pub record_index: u32,
-    /// Record index of the hidden occurrence carrier.
+    /// Record index of the last occurrence carrier that the path names, or of
+    /// the external occurrence for a part inside its design.
     pub target: u32,
-    /// Record indexes of the carriers that the path names before the target,
-    /// in record order without repeats.
+    /// Record indexes of the other carriers of the path.
     pub ancestors: Vec<u32>,
     /// What the record hides.
     pub part: HiddenPart,
@@ -25,7 +25,7 @@ pub struct DesignHiddenOccurrence {
 /// What a hidden-occurrence record hides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HiddenPart {
-    /// The target occurrence.
+    /// The occurrence of the path that is inside all the others.
     Target,
     /// The occurrence of this placement record of the design that the
     /// target, an external occurrence, places; the target stays displayed.

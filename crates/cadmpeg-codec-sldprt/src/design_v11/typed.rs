@@ -757,6 +757,18 @@ impl SketchNotes {
     }
 }
 
+/// One note naming the Origin features of inserted parts, which the first Origin places.
+pub(super) fn further_origins(origins: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
+    counted_note(
+        SldprtLossCode::DesignDatumSupportAssumed,
+        origins,
+        format_args!(
+            "Origin features of inserted parts are assumed to lie on the origin of the part"
+        ),
+        |(feature, name)| named(feature, name.as_deref()),
+    )
+}
+
 pub(super) fn counted_note<T>(
     code: SldprtLossCode,
     items: &[T],

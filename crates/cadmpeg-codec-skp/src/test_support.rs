@@ -3,7 +3,7 @@
 
 use std::io::{Cursor, Write};
 
-use zip::write::SimpleFileOptions;
+use cadmpeg_container::member_options;
 use zip::{CompressionMethod, ZipWriter};
 
 use cadmpeg_ir::assets::PNG_MAGIC;
@@ -190,7 +190,7 @@ pub(crate) fn build_vff_skp(
     let mut cursor = Cursor::new(Vec::new());
     {
         let mut writer = ZipWriter::new(&mut cursor);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        let options = member_options(CompressionMethod::Deflated);
         for (name, bytes) in entries {
             writer.start_file(*name, options).expect("start zip member");
             writer.write_all(bytes).expect("write zip member");

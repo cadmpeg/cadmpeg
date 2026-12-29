@@ -34,7 +34,8 @@ use super::{
     PATTERN_SPACING,
 };
 use crate::carchive::reader::{
-    PatternBodyCarrier, TablePatternData, TablePatternSkipped, WalkedEntity, WalkedFill,
+    PatternBodyCarrier, TablePatternData, TablePatternSkipped, TableReference, WalkedEntity,
+    WalkedFill,
 };
 use crate::classification::FeatureClass;
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
@@ -752,6 +753,23 @@ impl Reader<'_> {
         }
     }
 
+    fn table_reference(&self, table: &TablePatternData) -> Option<Picked> {
+        let TableReference::SketchPoint { sketch, slot } = table.reference else {
+            return None;
+        };
+        let (record, feature) = self.preceding(sketch)?;
+        if classify(record) != Some(FeatureClass::Sketch) {
+            return None;
+        }
+        self.table_point(sketch, slot, table.reference_point)
+            .or_else(|| {
+                picks::text(
+                    &format!("sgPointHandle:{slot}"),
+                    Some(NativeOwner::Feature(feature.clone())),
+                )
+            })
+    }
+
     fn table_pattern_options(
         &mut self,
         table: &TablePatternData,
@@ -826,10 +844,25 @@ impl Reader<'_> {
             None => self.table_pattern_unread("the reference point of a table-driven pattern"),
         }
 
-        if table.has_selected_reference_point {
-            self.table_pattern_unread("the selected reference point of a table-driven pattern");
-        } else if let Some(key) = option_name("table_pattern_reference_mode") {
-            native_options.insert(key, NativeOption::text("centroid"));
+        if table.reference == TableReference::Centroid {
+            if let Some(key) = option_name("table_pattern_reference_mode") {
+                native_options.insert(key, NativeOption::text("centroid"));
+            }
+        } else {
+            let picked = self.table_reference(table);
+            let resolved = matches!(
+                picked.as_ref().map(|pick| &pick.target),
+                Some(PickTarget::SketchEntity(_))
+            );
+            if let (Some(key), Some(picks)) = (
+                option_name("table_pattern_reference_selection"),
+                picks::named(std::iter::once(picked)),
+            ) {
+                native_options.insert(key, NativeOption::OrderedSelection(self.selection(picks)));
+            }
+            if !resolved {
+                self.table_pattern_unread("the selected reference point of a table-driven pattern");
+            }
         }
 
         match &table.skipped_instances {
