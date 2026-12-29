@@ -110,9 +110,9 @@ pub(crate) fn try_resolve_array<U, const N: usize>(
 
 pub(crate) fn positioned_compact_stream<
     'a,
-    Item,
-    Out,
-    O: Copy + std::ops::Add<Output = O> + From<u16>,
+    Item: 'a,
+    Out: 'a,
+    O: Copy + std::ops::Add<Output = O> + From<u16> + 'a,
 >(
     items: &'a [Item],
     mut offset: O,

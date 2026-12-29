@@ -6,10 +6,9 @@
 //! `UGS::SKETCH_new_sketch`, planar sketch `Line`/`ARC`/`POINT` entities, and
 //! `DatumAxis`/`DatumPlane` records).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::bytes::find;
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};

@@ -128,7 +128,8 @@ impl<B> DatumPlaneBranch<B> {
                 descriptor.0.raw().len()
                     + form.separator().len()
                     + object.0.raw().len()
-                    + form.suffix().len()
+                    + form.suffix_parts().0.len()
+                    + form.suffix_parts().1.len()
             }
             Self::Double {
                 form,
@@ -137,7 +138,8 @@ impl<B> DatumPlaneBranch<B> {
                 first.0.raw().len()
                     + form.separator().len()
                     + second.0.raw().len()
-                    + form.suffix().len()
+                    + form.suffix_parts().0.len()
+                    + form.suffix_parts().1.len()
             }
         };
         10 + cadmpeg_core::decode::u64_from_index(length)
