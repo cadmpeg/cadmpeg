@@ -17,7 +17,6 @@ pub(crate) enum IronCadLossCode {
     KernelPrologueUnreadable,
     KernelDialectUnverified,
     HeaderMetadataUnresolved,
-    HeaderScaleUnverified,
     HeaderToleranceUnresolved,
     DialectLayerCollision,
     ParasolidBodyPartial,
@@ -87,10 +86,6 @@ impl IronCadLossCode {
             Self::HeaderMetadataUnresolved => (
                 "header.metadata-unresolved",
                 LossTaxonomy::NoncanonicalSourceSyntax,
-            ),
-            Self::HeaderScaleUnverified => (
-                "header.scale-unverified",
-                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::HeaderToleranceUnresolved => (
                 "header.tolerance-unresolved",

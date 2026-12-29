@@ -367,7 +367,6 @@ pub(crate) enum InventorLossCode {
     KernelRecordsUnread,
     KernelRecordNameUnresolved,
     KernelHeaderMetadataUnresolved,
-    KernelHeaderScaleUnverified,
     KernelHeaderToleranceUnresolved,
     ContainerNoncanonical,
     KernelHistoryUnclosed,
@@ -791,7 +790,6 @@ impl InventorLossCode {
             Self::KernelRecordsUnread => "source.kernel-records-unread",
             Self::KernelRecordNameUnresolved => "source.kernel-record-name-unresolved",
             Self::KernelHeaderMetadataUnresolved => "source.kernel-header-metadata-unresolved",
-            Self::KernelHeaderScaleUnverified => "source.kernel-header-scale-unverified",
             Self::KernelHeaderToleranceUnresolved => "source.kernel-header-tolerance-unresolved",
             Self::ContainerNoncanonical => "container.noncanonical",
             Self::KernelHistoryUnclosed => "source.kernel-history-unclosed",
@@ -894,9 +892,7 @@ impl InventorLossCode {
             | Self::ContainerNoncanonical
             | Self::PropertySetCodePageAssumed
             | Self::RseRecordSelectorAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
-            Self::KernelHeaderScaleUnverified | Self::KernelHeaderToleranceUnresolved => {
-                LossTaxonomy::GeometryNotTransferred
-            }
+            Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::FeatureOperationGraphOpen
             | Self::FeatureEdgeSelectionEmptyItemsNative
             | Self::FeatureEdgeSelectionNative

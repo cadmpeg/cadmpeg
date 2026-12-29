@@ -393,12 +393,6 @@ fn build_result(
     if text_dialect.is_none() {
         crate::loss::binary_header_losses(header, &mut losses);
     }
-    if let Some(scale) = header.unverified_scale() {
-        losses.push(SatLossCode::HeaderScaleUnverified.note(format!(
-            "the header scale is {scale}, not the {} millimetres per unit the decoder reads every length in; lengths may be off by the ratio",
-            cadmpeg_asm::units::LEN_TO_MM
-        )));
-    }
     header.state_tolerances(&mut ir.tolerances);
     for (name, value) in header.refused_tolerances() {
         losses.push(SatLossCode::HeaderToleranceUnresolved.note(format!(

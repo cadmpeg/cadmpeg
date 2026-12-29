@@ -1055,7 +1055,6 @@ pub(crate) enum F3dLossCode {
     GeometrySharedPcurveUnitConflict,
     DialectLayerCollision,
     TextHeaderNoncanonical,
-    KernelHeaderScaleUnverified,
     KernelHeaderToleranceUnresolved,
     KernelHeaderMetadataUnresolved,
     ManifestMetadataUnresolved,
@@ -2311,7 +2310,6 @@ impl F3dLossCode {
             Self::GeometrySharedPcurveUnitConflict => "geometry.shared-pcurve-unit-conflict",
             Self::DialectLayerCollision => "source.dialect-layer-collision",
             Self::TextHeaderNoncanonical => "brep.text-header-noncanonical",
-            Self::KernelHeaderScaleUnverified => "brep.header-scale-unverified",
             Self::KernelHeaderToleranceUnresolved => "brep.header-tolerance-unresolved",
             Self::KernelHeaderMetadataUnresolved => "brep.header-metadata-unresolved",
             Self::ManifestMetadataUnresolved => "source.manifest-metadata-unresolved",
@@ -3211,7 +3209,6 @@ impl F3dLossCode {
             | Self::GeometrySharedPcurveUnitConflict
             | Self::DialectLayerCollision
             | Self::TextHeaderNoncanonical
-            | Self::KernelHeaderScaleUnverified
             | Self::KernelHeaderToleranceUnresolved
             | Self::KernelHeaderMetadataUnresolved
             | Self::ManifestMetadataUnresolved
@@ -4163,9 +4160,7 @@ impl F3dLossCode {
                 LossTaxonomy::SourceDialectUnverified
             }
             Self::TextHeaderNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
-            Self::KernelHeaderScaleUnverified | Self::KernelHeaderToleranceUnresolved => {
-                LossTaxonomy::GeometryNotTransferred
-            }
+            Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::KernelHeaderMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestAssetFolderInferred => LossTaxonomy::NoncanonicalSourceSyntax,

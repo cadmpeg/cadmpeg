@@ -3737,12 +3737,6 @@ fn apply_kernel_header(
             )),
         );
     }
-    if let Some(scale) = header.unverified_scale() {
-        losses.push(InventorLossCode::KernelHeaderScaleUnverified.note(format!(
-            "kernel header scale is {scale}, not the {} millimetres per unit the decoder reads every length in; lengths may be off by the ratio",
-            cadmpeg_asm::units::LEN_TO_MM
-        )));
-    }
     for (name, value) in header.refused_tolerances() {
         losses.push(InventorLossCode::KernelHeaderToleranceUnresolved.note(format!(
             "kernel {name} tolerance {value} cannot supply a positive finite tolerance; keeping the default"

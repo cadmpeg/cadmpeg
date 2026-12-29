@@ -619,19 +619,6 @@ fn binary_kernel_metadata_recovery_preserves_geometry_and_valid_tolerance_peers(
             assert!(validation_findings(recovered.ir()).is_empty());
         }
     }
-    let mut scaled = original;
-    scaled[cursor + 1..cursor + 9].copy_from_slice(&1.0_f64.to_le_bytes());
-    let unverified = decode(&scaled);
-    assert!(unverified
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == InventorLossCode::KernelHeaderScaleUnverified.kind()));
-    assert!(!expected
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == InventorLossCode::KernelHeaderScaleUnverified.kind()));
 }
 
 #[test]

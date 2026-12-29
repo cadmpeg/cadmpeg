@@ -154,9 +154,6 @@ pub const EXTENDED_ACIS_SAVE_FORMATS: std::ops::Range<u32> = 1100..10_000;
 /// Flag bits 1 to 7, which hold the save format's revision number.
 pub const FORMAT_REVISION_FLAGS: u64 = 0xfe;
 
-/// Tolerance for comparing a declared header scale against [`crate::units::LEN_TO_MM`].
-const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
-
 impl KernelHeader {
     /// Product fields whose independently framed payload could not be decoded.
     pub fn unreadable_product_fields(&self) -> impl Iterator<Item = &'static str> + '_ {
@@ -190,15 +187,6 @@ impl KernelHeader {
         [("linear", linear), ("angular", angular)]
             .into_iter()
             .filter_map(|(name, value)| Some((name, value?)))
-    }
-
-    /// Returns the declared header scale when it is not within `1e-9` of
-    /// [`crate::units::LEN_TO_MM`].
-    #[must_use]
-    pub fn unverified_scale(&self) -> Option<f64> {
-        let scale = self.scale?;
-        (!scale.is_finite() || (scale - crate::units::LEN_TO_MM).abs() > HEADER_SCALE_TOLERANCE)
-            .then_some(scale)
     }
 
     /// States the two tolerances of the header in `tolerances`. One that the
@@ -441,32 +429,5 @@ mod tests {
             );
             assert_eq!(header.refused_tolerances().collect::<Vec<_>>(), refused);
         }
-    }
-
-    #[test]
-    fn unverified_scale_accepts_centimetres_and_flags_other_or_non_finite_values() {
-        let header = |scale| super::KernelHeader {
-            save_format_version: None,
-            entity_count: None,
-            flags: None,
-            product_family: None,
-            product_version: None,
-            save_date: None,
-            scale,
-            linear: None,
-            angular: None,
-        };
-        assert_eq!(header(None).unverified_scale(), None);
-        assert_eq!(header(Some(10.0)).unverified_scale(), None);
-        assert_eq!(header(Some(10.0 + 5e-10)).unverified_scale(), None);
-        assert_eq!(header(Some(1.0)).unverified_scale(), Some(1.0));
-        assert_eq!(header(Some(25.4)).unverified_scale(), Some(25.4));
-        assert_eq!(
-            header(Some(f64::INFINITY)).unverified_scale(),
-            Some(f64::INFINITY)
-        );
-        assert!(header(Some(f64::NAN))
-            .unverified_scale()
-            .is_some_and(f64::is_nan));
     }
 }

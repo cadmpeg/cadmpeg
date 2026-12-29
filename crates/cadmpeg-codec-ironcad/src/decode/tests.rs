@@ -625,7 +625,7 @@ fn acis_header_tolerances_and_unreadable_metadata_are_transferred() {
         assert_eq!(count(&decoded.body.losses, code), 0);
     }
 
-    let mut damaged = body.clone();
+    let mut damaged = body;
     damaged[first_string_at] = 0xff;
     damaged[resabs_at..resabs_at + 8].copy_from_slice(&(-1.0_f64).to_le_bytes());
     let payload = part(&damaged, &damaged);
@@ -634,24 +634,6 @@ fn acis_header_tolerances_and_unreadable_metadata_are_transferred() {
     for code in codes {
         assert_eq!(count(&decoded.body.losses, code), 1);
     }
-
-    let scale_at = cursor + 1;
-    let mut scaled = body;
-    scaled[scale_at..scale_at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
-    let payload = part(&scaled, &scaled);
-    let (bodies, losses) = classified(&payload);
-    let unverified = transferred(&payload, bodies, super::Scene::default(), losses);
-    assert_eq!(
-        count(
-            &unverified.body.losses,
-            IronCadLossCode::HeaderScaleUnverified
-        ),
-        1
-    );
-    assert_eq!(
-        count(&decoded.body.losses, IronCadLossCode::HeaderScaleUnverified),
-        0
-    );
 }
 
 #[test]
