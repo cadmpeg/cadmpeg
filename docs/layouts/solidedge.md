@@ -1517,21 +1517,7 @@ Parsed by:
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
-- `34..62` (28 B): No field is stated in this range.
-
-## `assembly_point_compact`
-
-Spec §9.9 · layout: byte offsets · size: 34 B
-
-Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-
-Unstated regions:
-
-- `0..34` (34 B): The fields are those of `assembly_point` at the same offsets.
+- `34..62` (28 B): No field is stated in this range. The 34-byte form ends before it.
 
 ## `assembly_gear`
 

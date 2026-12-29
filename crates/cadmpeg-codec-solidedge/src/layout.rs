@@ -1235,14 +1235,6 @@ pub(crate) mod assembly_point {
     pub(crate) const FLAGS: usize = 30;
 }
 
-/// Byte offsets for the `assembly_point_compact` record.
-///
-/// Spec §9.9. Record length 34 B.
-pub(crate) mod assembly_point_compact {
-    /// Record length in bytes. Spec §9.9.
-    pub(crate) const LEN: usize = 34;
-}
-
 /// Byte offsets for the `assembly_gear` record.
 ///
 /// Spec §9.10. Record length 41 B.

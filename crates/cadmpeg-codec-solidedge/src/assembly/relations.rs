@@ -61,9 +61,8 @@ use crate::layout::{
     assembly_angular, assembly_angular_operand, assembly_angular_three_picks, assembly_axial,
     assembly_axial_compact, assembly_axis_pick, assembly_center_plane, assembly_coordinate_system,
     assembly_gear, assembly_ground, assembly_planar, assembly_plane_pick, assembly_point,
-    assembly_point_compact, assembly_ref_plane_frame, assembly_ref_plane_prefix,
-    assembly_rigid_set, assembly_tangent, old_constraint_entry, old_constraints_collection,
-    references_collection,
+    assembly_ref_plane_frame, assembly_ref_plane_prefix, assembly_rigid_set, assembly_tangent,
+    old_constraint_entry, old_constraints_collection, references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -1118,7 +1117,7 @@ fn placement(
             }
         }
         POINT_CLASS => {
-            if bytes.len() != assembly_point_compact::LEN {
+            if bytes.len() != assembly_point::FLAGS + size_of::<u32>() {
                 check_len(bytes, assembly_point::LEN, "point relation")?;
             }
             record.kind = "point";
