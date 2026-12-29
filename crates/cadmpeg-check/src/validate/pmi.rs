@@ -530,7 +530,6 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                                 "presentation curve {curve} names no curve"
                             ),
                         );
-                        break;
                     }
                 }
                 for asset in &presentation.assets {
@@ -543,7 +542,6 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                                 "presentation asset {asset} names no asset"
                             ),
                         );
-                        break;
                     }
                 }
                 check_placement(

@@ -134,6 +134,12 @@ pub(super) fn check<'a>(
 }
 
 fn picks_bodies(pick: &Picked) -> bool {
+    if matches!(
+        pick.target,
+        PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_) | PickTarget::Datum { .. }
+    ) {
+        return false;
+    }
     possible_kinds(None, &pick.target).is_none_or(super::fit::KindSet::contains_body)
 }
 

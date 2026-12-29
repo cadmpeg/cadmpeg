@@ -93,10 +93,6 @@ fn check_tool(
                 "process.tool-flute-count-positive",
                 "tool's flute count is zero"
             ),
-            cadmpeg_ir::rule!(
-                "process.tool-flute-count-positive",
-                "tool's flute count is zero"
-            ),
         );
     }
     if let Some(insert) = &tool.insert {
@@ -174,10 +170,6 @@ fn check_tool_length(
         findings,
         id,
         breach(records, value, Length::get, outside),
-        cadmpeg_ir::rule!(
-            "process.tool-dimension-range",
-            "tool's {name} is outside its allowed range"
-        ),
         cadmpeg_ir::rule!(
             "process.tool-dimension-range",
             "tool's {name} is outside its allowed range"
@@ -335,16 +327,10 @@ fn count_breach(
     }
 }
 
-fn report_breach(
-    findings: &mut Vec<Finding>,
-    entity: &str,
-    breach: Breach,
-    literal: Ruled<'_>,
-    cache: Ruled<'_>,
-) {
+fn report_breach(findings: &mut Vec<Finding>, entity: &str, breach: Breach, rule: Ruled<'_>) {
     match breach {
-        Breach::Literal => super::error(findings, entity, literal),
-        Breach::Cache => super::warning(findings, entity, cache),
+        Breach::Literal => super::error(findings, entity, rule),
+        Breach::Cache => super::warning(findings, entity, rule),
         Breach::Clear => {}
     }
 }
@@ -517,10 +503,6 @@ fn check_operation(
                 findings,
                 id,
                 breach(records, lift, Length::get, |lift| lift < 0.0),
-                cadmpeg_ir::rule!(
-                    "process.literal-linking-lift-negative-lift-raises",
-                    "a literal `linking.lift` is negative; a lift raises the tool"
-                ),
                 cadmpeg_ir::rule!(
                     "process.literal-linking-lift-negative-lift-raises",
                     "`linking.lift` is negative; a lift raises the tool"
@@ -712,10 +694,6 @@ fn check_leads(
                 breach(records, angle, Angle::get, outside),
                 cadmpeg_ir::rule!(
                     "process.literal-lead-angle-lies-outside-0",
-                    "a literal lead angle lies outside 0° to 90°"
-                ),
-                cadmpeg_ir::rule!(
-                    "process.literal-lead-angle-lies-outside-0",
                     "a lead angle lies outside 0° to 90°"
                 ),
             );
@@ -824,10 +802,6 @@ fn check_cycle(
                 findings,
                 id,
                 breach(records, break_through, Length::get, |depth| depth < 0.0),
-                cadmpeg_ir::rule!(
-                    "process.literal-cycle-depth-break-through-negative",
-                    "a literal `cycle.depth.break_through` is negative"
-                ),
                 cadmpeg_ir::rule!(
                     "process.literal-cycle-depth-break-through-negative",
                     "`cycle.depth.break_through` is negative"
@@ -969,103 +943,68 @@ fn check_technology(
     jet: bool,
     findings: &mut Vec<Finding>,
 ) {
-    let length = |findings: &mut Vec<Finding>,
-                  dimension: &ProcessDimension<Length>,
-                  outside: fn(f64) -> bool,
-                  literal: &str,
-                  cache: &str| {
-        report_breach(
-            findings,
-            holder,
-            breach(records, dimension, Length::get, outside),
-            cadmpeg_ir::rule!("process.technology-value-ranges", "{literal}"),
-            cadmpeg_ir::rule!("process.technology-value-ranges", "{cache}"),
-        );
+    let opt_length = |d: Option<&ProcessDimension<Length>>, outside: fn(f64) -> bool| {
+        d.map_or(Breach::Clear, |d| breach(records, d, Length::get, outside))
     };
-    let count = |findings: &mut Vec<Finding>,
-                 dimension: &ProcessDimension<u32>,
-                 literal: &str,
-                 cache: &str| {
-        report_breach(
-            findings,
-            holder,
-            count_breach(records, dimension, |count| count == 0),
-            cadmpeg_ir::rule!("process.technology-value-ranges", "{literal}"),
-            cadmpeg_ir::rule!("process.technology-value-ranges", "{cache}"),
-        );
+    let opt_zero = |d: Option<&ProcessDimension<u32>>| {
+        d.map_or(Breach::Clear, |d| count_breach(records, d, |n| n == 0))
     };
-    if let Some(overlap) = &technology.closed_pass_overlap {
-        length(
-            findings,
-            overlap,
-            |value| value < 0.0,
-            "a literal `closed_pass_overlap` is negative",
+    let negative = |v: f64| v < 0.0;
+    let not_positive = |v: f64| v <= 0.0;
+    let tabs = technology.tabs.as_ref();
+    let placement = tabs.map(|tabs| &tabs.placement);
+    for (status, message) in [
+        (
+            opt_length(technology.closed_pass_overlap.as_ref(), negative),
             "`closed_pass_overlap` is negative",
-        );
-    }
-    if let Some(passes) = &technology.roughing_pass_count {
-        count(
-            findings,
-            passes,
-            "a literal `roughing_pass_count` is 0",
+        ),
+        (
+            opt_zero(technology.roughing_pass_count.as_ref()),
             "`roughing_pass_count` is 0",
-        );
-    }
-    if let Some(tabs) = &technology.tabs {
-        if let Some(height) = &tabs.height {
-            length(
-                findings,
-                height,
-                |value| value <= 0.0,
-                "a literal `tabs.height` is not positive",
-                "`tabs.height` is not positive",
-            );
-        }
-        if let Some(width) = &tabs.width {
-            length(
-                findings,
-                width,
-                |value| value <= 0.0,
-                "a literal `tabs.width` is not positive",
-                "`tabs.width` is not positive",
-            );
-        }
-        match &tabs.placement {
-            TabPlacement::PerContour(count_of) => count(
-                findings,
-                count_of,
-                "a literal `per_contour` tab count is 0",
-                "`per_contour` tab count is 0",
+        ),
+        (
+            opt_length(tabs.and_then(|t| t.height.as_ref()), not_positive),
+            "`tabs.height` is not positive",
+        ),
+        (
+            opt_length(tabs.and_then(|t| t.width.as_ref()), not_positive),
+            "`tabs.width` is not positive",
+        ),
+        (
+            match placement {
+                Some(TabPlacement::PerContour(n)) => count_breach(records, n, |n| n == 0),
+                _ => Breach::Clear,
+            },
+            "`per_contour` tab count is 0",
+        ),
+        (
+            match placement {
+                Some(TabPlacement::Spacing(s)) => breach(records, s, Length::get, not_positive),
+                _ => Breach::Clear,
+            },
+            "tab `spacing` is not positive",
+        ),
+        (
+            if matches!(placement, Some(TabPlacement::AtPoints(p)) if p.is_empty()) {
+                Breach::Literal
+            } else {
+                Breach::Clear
+            },
+            "`at_points` tabs hold no point",
+        ),
+        (
+            opt_length(
+                technology.chamfer.as_ref().and_then(|c| c.width.as_ref()),
+                negative,
             ),
-            TabPlacement::Spacing(spacing) => length(
-                findings,
-                spacing,
-                |value| value <= 0.0,
-                "a literal tab `spacing` is not positive",
-                "tab `spacing` is not positive",
-            ),
-            TabPlacement::AtPoints(points) if points.is_empty() => super::error(
-                findings,
-                holder,
-                cadmpeg_ir::rule!(
-                    "process.technology-value-ranges",
-                    "`at_points` tabs hold no point"
-                ),
-            ),
-            TabPlacement::AtPoints(_) | TabPlacement::Native(_) => {}
-        }
-    }
-    if let Some(width) = technology
-        .chamfer
-        .as_ref()
-        .and_then(|chamfer| chamfer.width.as_ref())
-    {
-        length(
-            findings,
-            width,
-            |value| value < 0.0,
-            "a literal `chamfer.width` is negative",
             "`chamfer.width` is negative",
+        ),
+    ] {
+        report_breach(
+            findings,
+            holder,
+            status,
+            cadmpeg_ir::rule!("process.technology-value-ranges", "{message}"),
         );
     }
     if matches!(

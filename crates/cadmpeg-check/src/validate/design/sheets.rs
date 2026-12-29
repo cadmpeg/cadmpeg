@@ -73,7 +73,7 @@ impl<'a> Reading<'a> {
 
     /// Whether a feature is suppressed; `None` where that is a dimension
     /// that is not literal (§10, Bounded values), or is not known.
-    fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
+    pub(super) fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
         match index
             .records
             .feature_overrides(&feature.id, self.configuration, self.arrangement)?

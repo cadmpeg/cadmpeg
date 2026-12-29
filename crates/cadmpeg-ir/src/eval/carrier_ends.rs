@@ -916,7 +916,13 @@ fn compare_images<'ir>(
             surface_id: &face.surface,
             geometry,
         };
-        let declared = if coedge.pcurves.len() == 1 {
+        let stated_interval = first_use
+            .parameter_range
+            .zip(last_use.parameter_range)
+            .map(|(a, b)| [a.endpoints()[0], b.endpoints()[1]]);
+        let declared = if procedural_only {
+            None
+        } else if coedge.pcurves.len() == 1 {
             pcurve_parameter_ranges(
                 ctx,
                 first,
@@ -945,13 +951,11 @@ fn compare_images<'ir>(
         let mut nearest: Option<[ComparedEnd<'ir>; 2]> = None;
         let mut qualified = false;
         let mut against_use = false;
-        let states_interval =
-            first_use.parameter_range.is_some() && last_use.parameter_range.is_some();
-        let mut qualifies = |ranges: &Option<Vec<[f64; 2]>>,
+        let states_interval = stated_interval.is_some();
+        let mut qualifies = |ranges: &[[f64; 2]],
                              first_is_stated: bool|
          -> Result<bool, ResourceLimit> {
-            let ranges = ranges.iter().flat_map(|ranges| ranges.iter()).copied();
-            for (place, [t0, t1]) in ranges.enumerate() {
+            for (place, &[t0, t1]) in ranges.iter().enumerate() {
                 let pcurve_point = |geometry, parameter| match crate::eval::decode::pcurve_uv(
                     ctx, geometry, parameter,
                 ) {
@@ -1011,12 +1015,15 @@ fn compare_images<'ir>(
             }
             Ok(false)
         };
-        let declared_ok = qualifies(&declared, states_interval)?;
         if procedural_only {
+            let Some(interval) = stated_interval else {
+                continue;
+            };
+            qualifies(std::slice::from_ref(&interval), true)?;
             if !against_use {
                 continue;
             }
-        } else if !declared_ok {
+        } else if !qualifies(declared.as_deref().unwrap_or(&[]), states_interval)? {
             let recovered = edge_pcurve_parameter_ranges(
                 ctx,
                 &surface_context,
@@ -1026,7 +1033,7 @@ fn compare_images<'ir>(
                 last,
                 recovery_bound,
             )?;
-            qualifies(&recovered, false)?;
+            qualifies(recovered.as_deref().unwrap_or(&[]), false)?;
         }
         let (Some(mismatch), Some(ends)) = (minimum_mismatch, nearest) else {
             continue;
@@ -1275,24 +1282,30 @@ fn push_knot_span_midpoints(knots: &[f64], domain: Option<[f64; 2]>, seeds: &mut
     let Some(last) = knots.len().checked_sub(1) else {
         return;
     };
-    let Some(spans) = crate::geometry::nurbs::nonzero_knot_spans(knots, 0, last) else {
-        return;
+    let span_midpoints = || {
+        crate::geometry::nurbs::nonzero_knot_spans(knots, 0, last)
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, [a, b])| {
+                let [lo, hi] = match domain {
+                    Some([d0, d1]) => [a.max(d0), b.min(d1)],
+                    None => [a, b],
+                };
+                (lo < hi).then(|| lo.midpoint(hi))
+            })
     };
-    let midpoints: Vec<f64> = spans
-        .filter_map(|(_, [a, b])| {
-            let [lo, hi] = match domain {
-                Some([d0, d1]) => [a.max(d0), b.min(d1)],
-                None => [a, b],
-            };
-            (lo < hi).then(|| lo.midpoint(hi))
-        })
-        .collect();
-    if midpoints.len() <= MAX_SPAN_SEEDS {
-        seeds.extend(midpoints);
+    let count = span_midpoints().count();
+    if count <= MAX_SPAN_SEEDS {
+        seeds.extend(span_midpoints());
     } else {
+        let mut iter = span_midpoints();
+        let mut seen = 0;
         for i in 0..MAX_SPAN_SEEDS {
-            let idx = i * (midpoints.len() - 1) / (MAX_SPAN_SEEDS - 1);
-            seeds.push(midpoints[idx]);
+            let target = i * (count - 1) / (MAX_SPAN_SEEDS - 1);
+            if let Some(mid) = iter.nth(target - seen) {
+                seeds.push(mid);
+                seen = target + 1;
+            }
         }
     }
 }

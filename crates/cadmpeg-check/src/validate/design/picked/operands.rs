@@ -277,11 +277,15 @@ impl<'a> Probe<'_, 'a> {
         let readings = sheets::readings(self.index, MemberKey::Feature(self.feature.id.as_str()));
         let mut short = BTreeMap::new();
         for state in self.states(&corners.at) {
-            for reading in readings
-                .iter()
-                .copied()
-                .filter(|reading| reading.configuration == state.configuration)
-            {
+            for reading in readings.iter().copied().filter(|reading| {
+                reading.configuration == state.configuration
+                    && reading.suppressed(self.index, self.feature) != Some(true)
+                    && self
+                        .index
+                        .records
+                        .definition_in(self.feature, reading.configuration, reading.arrangement)
+                        .is_some_and(|definition| std::ptr::eq(definition, self.definition))
+            }) {
                 let Some(thinnest) =
                     sheets::entering(self.index, self.feature.id.as_str(), reading)
                         .and_then(|entering| entering.thicknesses)

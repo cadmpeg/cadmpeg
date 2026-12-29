@@ -255,7 +255,9 @@ impl<'a> Probe<'_, 'a> {
             anchor,
             owner: self.index.owner_definition(self.feature.id.as_str()),
         };
-        let scope = self.index.owner_definition(self.feature.id.as_str());
+        let scope = records.scope_of(cadmpeg_ir::queries::design::MemberKey::Feature(
+            self.feature.id.as_str(),
+        ));
         anchored_states(self.index, self.matchers.states(), site)
             .into_iter()
             .filter_map(|state| {
@@ -266,7 +268,7 @@ impl<'a> Probe<'_, 'a> {
                         .is_some_and(|definition| std::ptr::eq(definition, self.definition))
                 };
                 let arranged = records.ir.design.arrangements.iter().any(|arrangement| {
-                    scope.is_some_and(|scope| arrangement.scope.as_str() == scope.as_str())
+                    scope.is_some_and(|scope| arrangement.scope.as_str() == scope)
                         && arrangement
                             .configuration
                             .as_ref()

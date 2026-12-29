@@ -331,6 +331,14 @@ fn a_break_corner_reads_the_sheet_of_an_arrangement() {
         overrides,
     ));
     assert_eq!(ruled(&ir, rule).len(), 1);
+    ir.design.arrangements[0].overrides.features.insert(
+        ir.design.features[1].id.clone(),
+        FeatureStateOverride {
+            suppressed: Some(true),
+            ..FeatureStateOverride::new()
+        },
+    );
+    assert!(ruled(&ir, rule).is_empty());
 }
 
 #[test]
