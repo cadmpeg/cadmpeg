@@ -551,12 +551,22 @@ impl Reader<'_, '_> {
         .filter(|carrier| carrier.inputs_complete) else {
             return Ok(DatumInputName::Unread);
         };
-        let inputs = carrier.local_inputs().collect::<Vec<_>>();
-        match (inputs.as_slice(), carrier.position, carrier.direction) {
-            ([input], Some(position), Some(direction)) => self.selection(
-                input.value,
-                DatumLocus::Axis(point(position), vector(direction)),
-            ),
+        match (
+            carrier.inputs.as_slice(),
+            carrier.position,
+            carrier.direction,
+        ) {
+            ([input], Some(position), Some(direction)) => {
+                let Some(target) = input
+                    .value
+                    .local()
+                    .and_then(|(target, _)| u32::try_from(target).ok())
+                    .filter(|target| *target != 0)
+                else {
+                    return Ok(DatumInputName::Unread);
+                };
+                self.selection(target, DatumLocus::Axis(point(position), vector(direction)))
+            }
             _ => Ok(DatumInputName::Unread),
         }
     }

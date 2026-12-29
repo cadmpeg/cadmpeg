@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Shared framing for Fusion occurrence-path wrapper (`FF415D89`) and typed
+//! occurrence-path (`96CBEA21`) records.
+
+use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
+
+use super::scopes::shared_frames::zero_run_end;
+use super::text::{fixed_relaxed_guid_text, occurrence_key_text};
+use crate::layout::{
+    assembly_operand_path_wrapper as wrapper, assembly_root_operand_path as root,
+    indexed_design_record_header as header,
+};
+
+pub(crate) const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
+pub(crate) const PATH_WRAPPER_VERSION: u32 = 1;
+pub(crate) const TYPED_OCCURRENCE_PATH_VERSION: u32 = 4;
+pub(crate) const OCCURRENCE_KEY_LIMIT: usize = 64;
+pub(super) const PATH_ZEROS: usize = 10;
+const ROOT_KEY_TEXT: &str = "00000000-0000-0000-0000-000000000000";
+
+/// Validate a single-path `FF415D89` wrapper frame and return its referenced
+/// `96CBEA21` path record index (accepting plain or inline-typed local references).
+pub(super) fn parse_wrapper_path(frame: &[u8]) -> Option<u32> {
+    zero_run_end(
+        frame,
+        wrapper::ZERO_RUN_10,
+        wrapper::CONSTANT_ONE_BYTE - wrapper::ZERO_RUN_10,
+    )?;
+    if frame.get(wrapper::CONSTANT_ONE_BYTE) != Some(&1)
+        || View::u32_le_at(frame, wrapper::CONSTANT_ONE_WORD)? != 1
+    {
+        return None;
+    }
+    let mut at = wrapper::PATH_REFERENCE;
+    let (path, _) = take_reference(frame, &mut at)?.into_local()?;
+    (at == frame.len()).then(|| u32::try_from(path).ok())?
+}
+
+/// Validate a zero-count `96CBEA21` root occurrence-path frame and return its
+/// `(root_key, first_identity, second_identity)`.
+pub(super) fn parse_root_path(
+    frame: &[u8],
+) -> Option<(
+    DesignRelaxedGuidText,
+    DesignRelaxedGuidText,
+    DesignRelaxedGuidText,
+)> {
+    if frame.len() != root::LEN
+        || View::u32_le_at(frame, root::EMPTY_REFERENCE)? != 0
+        || View::u64_le_at(frame, root::CONSTANT_ONE)? != 1
+        || View::u32_le_at(frame, root::CONSTANT_TWO)? != 2
+        || frame.get(root::ZERO_TAIL..root::LEN)? != [0; 8]
+    {
+        return None;
+    }
+    let (root_key, _) = fixed_relaxed_guid_text(frame, root::ROOT_KEY)?;
+    if root_key.as_str() != ROOT_KEY_TEXT {
+        return None;
+    }
+    let (first, _) = fixed_relaxed_guid_text(frame, root::FIRST_IDENTITY)?;
+    let (second, _) = fixed_relaxed_guid_text(frame, root::SECOND_IDENTITY)?;
+    Some((root_key, first, second))
+}
+
+/// Validate a `count >= 1` `96CBEA21` occurrence-path frame header, keys, first
+/// identity GUID pair, and trailing `u32 == 2` marker.
+pub(super) fn parse_path_keys(
+    path: &[u8],
+) -> Option<(Vec<DesignOccurrenceKey>, DesignRelaxedGuidText)> {
+    let count_at = zero_run_end(path, header::LEN, PATH_ZEROS)?;
+    let count = usize::try_from(View::u32_le_at(path, count_at)?).ok()?;
+    if !(1..=OCCURRENCE_KEY_LIMIT).contains(&count) {
+        return None;
+    }
+    let mut at = count_at + 4;
+    let mut keys = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (key, after) = occurrence_key_text(path, at)?;
+        keys.push(key);
+        at = after;
+    }
+    let (_, after_first) = fixed_relaxed_guid_text(path, at)?;
+    let (context, after_second) = fixed_relaxed_guid_text(path, after_first)?;
+    (View::u32_le_at(path, after_second)? == 2).then_some((keys, context))
+}

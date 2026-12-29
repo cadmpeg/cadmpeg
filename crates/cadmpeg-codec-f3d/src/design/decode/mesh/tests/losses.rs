@@ -1,8 +1,5 @@
 use super::*;
-use crate::design::decode::mesh::{
-    mesh_body_frame_losses, mesh_component_flag_losses, mesh_face_group_losses,
-    mesh_operation_record_losses, mesh_wrapper_tail_losses,
-};
+use crate::design::decode::mesh::{mesh_face_group_losses, mesh_feature_losses};
 
 fn notes(notes: impl Iterator<Item = cadmpeg_ir::report::loss::LossNote>) -> Vec<(String, String)> {
     notes
@@ -78,22 +75,29 @@ fn operation_bodies_report_their_compact_matrix_frame_and_wrapper_tail() {
         panic!("one operation body");
     };
     assert_eq!(operation.body.placement.record().record_index(), 117);
+    let by_code = |features, code| {
+        notes(
+            mesh_feature_losses(features)
+                .into_iter()
+                .filter(|loss| loss.code.local_code() == code),
+        )
+    };
     assert_eq!(
-        notes(mesh_body_frame_losses(&features)),
+        by_code(&features, "mesh.body-bytes-uninterpreted"),
         note(
             "mesh.body-bytes-uninterpreted",
             "mesh-body record 117 retains its frame with uninterpreted bytes"
         )
     );
     assert_eq!(
-        notes(mesh_wrapper_tail_losses(&features)),
+        by_code(&features, "mesh.wrapper-bytes-uninterpreted"),
         note(
             "mesh.wrapper-bytes-uninterpreted",
             "mesh-wrapper record 121 retains its uninterpreted tail"
         )
     );
     assert_eq!(
-        notes(mesh_operation_record_losses(&features)),
+        by_code(&features, "mesh.operation-records-native"),
         note(
             "mesh.operation-records-native",
             "mesh operation scope 122 retains its source records and input GUID links in the native record"
@@ -111,7 +115,14 @@ fn stream_and_face_group_emitters_name_each_retained_record() {
         &mut no_texture_asset,
     )
     .expect("mesh graph");
-    assert!(notes(mesh_component_flag_losses(&features)).is_empty());
+    let component_flags = |features| {
+        notes(
+            mesh_feature_losses(features)
+                .into_iter()
+                .filter(|loss| loss.code.local_code() == "mesh.component-flag-uninterpreted"),
+        )
+    };
+    assert!(component_flags(&features).is_empty());
     assert!(notes(mesh_face_group_losses(&features)).is_empty());
     let body = features[0].body_at_mut(0).unwrap();
     body.split_streams
@@ -121,7 +132,7 @@ fn stream_and_face_group_emitters_name_each_retained_record() {
             component_flag: true,
         });
     assert_eq!(
-        notes(mesh_component_flag_losses(&features)),
+        component_flags(&features),
         note(
             "mesh.component-flag-uninterpreted",
             "mesh body 104 stream v reads a payload flagged Z: true as unflagged f32 components; the native record retains the flag"

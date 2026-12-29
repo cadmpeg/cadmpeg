@@ -7,7 +7,7 @@ use super::recipe_structure::{face_recipe_next_boundary_in, face_recipe_nodes};
 use super::sketch_profiles::parse_sketch_profile_region_selection_frame;
 use super::tail_marker::{nested_record, NestedRecord, NESTED_AFTER_MARKER};
 use crate::design::decode::dimension_frames::recipe_envelope;
-use crate::design::decode::sampled_fingerprint;
+use crate::design::decode::SliceCache;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
@@ -24,67 +24,53 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::cell::RefCell;
 
-struct CachedRecipeIndex {
-    ptr: usize,
-    len: usize,
-    fingerprint: u64,
-    by_stream: FastMap<String, Vec<(usize, u64, ConstructionRecipeKind)>>,
-}
+type RecipeIndexByStream = FastMap<String, Vec<(usize, u64, ConstructionRecipeKind)>>;
 
 std::thread_local! {
-    static RECIPE_INDEX_CACHE: RefCell<Option<CachedRecipeIndex>> = const { RefCell::new(None) };
+    static RECIPE_INDEX_CACHE: RefCell<SliceCache<RecipeIndexByStream>> =
+        const { RefCell::new(SliceCache::new()) };
 }
 
-fn recipe_fingerprint(recipes: &[ConstructionRecipe]) -> u64 {
-    sampled_fingerprint(recipes, |mut hash, recipe| {
-        hash = hash.rotate_left(13) ^ recipe.byte_offset;
-        hash = hash.rotate_left(7) ^ cadmpeg_core::decode::u64_from_index(recipe.id.len());
-        if let Some(&first) = recipe.id.as_bytes().first() {
-            hash ^= u64::from(first);
-        }
-        if let Some(&last) = recipe.id.as_bytes().last() {
-            hash ^= u64::from(last) << 8;
-        }
-        hash
-    })
+fn full_recipe_fingerprint(recipes: &[ConstructionRecipe]) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = cadmpeg_f3d_native::history_records::fast_map::IdentityHasher::default();
+    hasher.write_usize(recipes.len());
+    for recipe in recipes {
+        hasher.write_u64(recipe.byte_offset);
+        hasher.write_u8(recipe.kind as u8);
+        hasher.write(recipe.id.as_bytes());
+        hasher.write_u8(0);
+    }
+    hasher.finish()
 }
 
 fn with_recipe_index_cache<R>(
     recipes: &[ConstructionRecipe],
-    f: impl FnOnce(&FastMap<String, Vec<(usize, u64, ConstructionRecipeKind)>>) -> Option<R>,
+    f: impl FnOnce(&RecipeIndexByStream) -> Option<R>,
 ) -> Option<R> {
-    let ptr = recipes.as_ptr().addr();
-    let len = recipes.len();
-    let fingerprint = recipe_fingerprint(recipes);
     RECIPE_INDEX_CACHE.with(|cell| {
-        let mut cache = cell.borrow_mut();
-        let rebuild = cache
-            .as_ref()
-            .is_none_or(|c| c.ptr != ptr || c.len != len || c.fingerprint != fingerprint);
-        if rebuild {
-            let mut by_stream: FastMap<String, Vec<(usize, u64, ConstructionRecipeKind)>> =
-                FastMap::default();
-            for (index, recipe) in recipes.iter().enumerate() {
-                let Some(s) = native_stream(&recipe.id) else {
-                    continue;
-                };
-                by_stream.entry(s.to_owned()).or_default().push((
-                    index,
-                    recipe.byte_offset,
-                    recipe.kind,
-                ));
-            }
-            for entries in by_stream.values_mut() {
-                entries.sort_by_key(|&(index, offset, _)| (offset, index));
-            }
-            *cache = Some(CachedRecipeIndex {
-                ptr,
-                len,
-                fingerprint,
-                by_stream,
-            });
-        }
-        f(&cache.as_ref()?.by_stream)
+        cell.borrow_mut().with(
+            recipes,
+            full_recipe_fingerprint,
+            || {
+                let mut by_stream: RecipeIndexByStream = FastMap::default();
+                for (index, recipe) in recipes.iter().enumerate() {
+                    let Some(s) = native_stream(&recipe.id) else {
+                        continue;
+                    };
+                    by_stream.entry(s.to_owned()).or_default().push((
+                        index,
+                        recipe.byte_offset,
+                        recipe.kind,
+                    ));
+                }
+                for entries in by_stream.values_mut() {
+                    entries.sort_by_key(|&(index, offset, _)| (offset, index));
+                }
+                by_stream
+            },
+            |by_stream| f(by_stream),
+        )
     })
 }
 

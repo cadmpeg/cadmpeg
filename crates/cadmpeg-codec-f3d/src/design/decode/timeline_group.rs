@@ -20,7 +20,7 @@ const GROUP_BASE: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 const LABEL_CODE_UNITS: std::ops::RangeInclusive<usize> = 0..=256;
 
 fn trailing_flags(row: &SegmentTypeData) -> Option<usize> {
-    let registered = row.has_base(GROUP_BASE) && row.module == DESIGN_MODULE_FUSION;
+    let registered = super::meta::has_module_and_base(row, DESIGN_MODULE_FUSION, GROUP_BASE);
     match (registered, row.version) {
         (true, 1) => Some(1),
         (true, 2) => Some(2),
@@ -89,6 +89,10 @@ pub(crate) fn decode(
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
         let Some(index) = readable(crate::metastream::RecordIndex::new(bytes, &meta))? else {
+            losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
+                "{}: record index cannot be read; its timeline groups stand in no folder",
+                bulk_entry.name
+            )));
             continue;
         };
         for (tag, row) in rows {
@@ -143,11 +147,16 @@ mod tests {
             &[(40, 9999)],
         );
         let bytes = f3d_with_smbh_and_instance_properties_and_design_with_metastream(
-            b"", b"", &[0; 16], &meta,
+            b"",
+            &[],
+            &[0; 16],
+            &meta,
         );
         let mut losses = Vec::new();
         let groups = with_decode_policy(&DecodePolicy::service(), |ctx| {
-            let scan = crate::container::scan(ctx, &bytes).unwrap();
+            let scan =
+                crate::container::scan(ctx, cadmpeg_core::decode::View::over_retained(&bytes))
+                    .unwrap();
             decode(ctx, &scan, &mut losses)
         })
         .unwrap();

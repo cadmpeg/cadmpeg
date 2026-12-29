@@ -56,14 +56,7 @@ macro_rules! parameter_text {
 
 pub(crate) fn decode_recipes(scan: &ContainerScan) -> Result<Vec<ConstructionRecipe>, CodecError> {
     let mut out = Vec::new();
-    for entry in scan
-        .entries
-        .iter()
-        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
-    {
-        let bytes = scan.entry_bytes(&entry.name)?;
-        decode_stream(bytes, &entry.name, &mut out)?;
-    }
+    super::decode_design_bulk_streams(scan, |_, name, bytes| decode_stream(bytes, name, &mut out))?;
     Ok(out)
 }
 

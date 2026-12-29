@@ -21,18 +21,20 @@ fn read(records: &[PinRecord]) -> Option<Vec<String>> {
     let mut bytes = Vec::new();
     let mut frames = HashMap::new();
     let mut types = crate::metastream::RegisteredTypes::default();
-    for (ordinal, (type_guid, _, index, body)) in records.iter().enumerate() {
+    let mut versions = HashMap::new();
+    for (ordinal, (type_guid, version, index, body)) in records.iter().enumerate() {
         let start = bytes.len();
         bytes.extend(tagged(256 + ordinal, body));
         frames.insert(*index, (start, bytes.len()));
         types.insert(*index, type_guid);
+        versions.insert(*index, *version);
     }
     let tails = ItemTails {
         bytes: &bytes,
         types: &types,
         frames,
     };
-    let keys = tails.pinned_path(PIN)?;
+    let keys = tails.pinned_path(PIN, &versions)?;
     Some(keys.iter().map(|key| key.as_str().to_owned()).collect())
 }
 

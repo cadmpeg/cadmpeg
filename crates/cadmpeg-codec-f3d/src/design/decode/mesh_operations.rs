@@ -193,31 +193,14 @@ pub(crate) fn read(
             if parsed.prefix_word.is_some() {
                 omitted.push("the combine prefix word");
             }
-            let (mut member_facts, mut body_facts) = (false, false);
-            for reference in parsed.target.iter().chain(&parsed.tools) {
-                let group = match *reference {
-                    MeshReference::Local(group) => Some(group),
-                    MeshReference::TypedLocal {
-                        target,
-                        inline_type,
-                    } if inline_type.eq_ignore_ascii_case(mesh::MESH_OPERATION_GROUP_TYPE_GUID) => {
-                        Some(target)
-                    }
-                    _ => None,
-                };
-                if let Some(group) = group {
-                    let captured = records.group_body_references(ctx, group)?;
-                    member_facts |= captured.declared_count.is_some()
-                        || captured.member_references.iter().any(|member| *member != 0);
-                    body_facts |= captured.references.iter().any(|body| *body != 0);
-                }
-            }
-            if member_facts {
-                omitted.push("the combine group membership");
-            }
-            if body_facts {
-                omitted.push("the combine group body references");
-            }
+            push_omitted_group_facts(
+                ctx,
+                &records,
+                parsed.target.iter().chain(&parsed.tools),
+                "the combine group membership",
+                "the combine group body references",
+                &mut omitted,
+            )?;
             out.omitted(scope, &omitted);
             continue;
         }
@@ -264,31 +247,14 @@ pub(crate) fn read(
             {
                 omitted.push("the plane-cut auxiliary controls");
             }
-            let (mut member_facts, mut body_facts) = (false, false);
-            for reference in parsed.references[..2].iter().flatten() {
-                let group = match *reference {
-                    MeshReference::Local(group) => Some(group),
-                    MeshReference::TypedLocal {
-                        target,
-                        inline_type,
-                    } if inline_type.eq_ignore_ascii_case(mesh::MESH_OPERATION_GROUP_TYPE_GUID) => {
-                        Some(target)
-                    }
-                    _ => None,
-                };
-                if let Some(group) = group {
-                    let captured = records.group_body_references(ctx, group)?;
-                    member_facts |= captured.declared_count.is_some()
-                        || captured.member_references.iter().any(|member| *member != 0);
-                    body_facts |= captured.references.iter().any(|body| *body != 0);
-                }
-            }
-            if member_facts {
-                omitted.push("the plane-cut group membership");
-            }
-            if body_facts {
-                omitted.push("the plane-cut group body references");
-            }
+            push_omitted_group_facts(
+                ctx,
+                &records,
+                parsed.references[..2].iter().flatten(),
+                "the plane-cut group membership",
+                "the plane-cut group body references",
+                &mut omitted,
+            )?;
             out.omitted(scope, &omitted);
             continue;
         }
@@ -761,24 +727,19 @@ enum SourceRecord {
     Body,
 }
 
-struct ScopeCursor<'a>(View<'a>);
-
-impl ScopeCursor<'_> {
-    fn word(&mut self, field: &'static str) -> Result<u32, MeshOperationFraming> {
-        self.0.u32_le().ok_or(MeshOperationFraming(field))
-    }
-
-    fn byte(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
-        self.0.u8().ok_or(MeshOperationFraming(field))
-    }
-}
-
 struct Cursor<'a> {
     view: View<'a>,
     deviations: Vec<(&'static str, u32)>,
 }
 
 impl<'a> Cursor<'a> {
+    fn new(view: View<'a>) -> Self {
+        Self {
+            view,
+            deviations: Vec::new(),
+        }
+    }
+
     fn at(
         bytes: &'a [u8],
         offset: usize,
@@ -786,10 +747,7 @@ impl<'a> Cursor<'a> {
     ) -> Result<Self, MeshOperationFraming> {
         let mut view = View::over_retained(bytes);
         view.seek(offset).ok_or(MeshOperationFraming(field))?;
-        Ok(Self {
-            view,
-            deviations: Vec::new(),
-        })
+        Ok(Self::new(view))
     }
 
     fn u8(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
@@ -826,20 +784,33 @@ impl<'a> Cursor<'a> {
             .ok_or(MeshOperationFraming(field))
     }
 
-    fn expect_u8(&mut self, field: &'static str, expected: u8) -> Result<(), MeshOperationFraming> {
-        let value = self.u8(field)?;
-        if value != expected {
-            self.deviations.push((field, u32::from(value)));
+    fn read_checked<T: CursorInt>(
+        &mut self,
+        field: &'static str,
+        valid: impl FnOnce(T) -> bool,
+    ) -> Result<T, MeshOperationFraming> {
+        let value = T::read(self, field)?;
+        if !valid(value) {
+            self.deviations.push((field, value.into()));
         }
+        Ok(value)
+    }
+
+    fn expect<T: CursorInt>(
+        &mut self,
+        field: &'static str,
+        expected: T,
+    ) -> Result<(), MeshOperationFraming> {
+        self.read_checked(field, |value| value == expected)?;
         Ok(())
     }
 
+    fn expect_u8(&mut self, field: &'static str, expected: u8) -> Result<(), MeshOperationFraming> {
+        self.expect(field, expected)
+    }
+
     fn boolean(&mut self, field: &'static str) -> Result<bool, MeshOperationFraming> {
-        let value = self.u8(field)?;
-        if value > 1 {
-            self.deviations.push((field, u32::from(value)));
-        }
-        Ok(value == 1)
+        Ok(self.read_checked(field, |value: u8| value <= 1)? == 1)
     }
 
     fn expect_u32(
@@ -847,12 +818,68 @@ impl<'a> Cursor<'a> {
         field: &'static str,
         expected: u32,
     ) -> Result<(), MeshOperationFraming> {
-        let value = self.u32(field)?;
-        if value != expected {
-            self.deviations.push((field, value));
-        }
-        Ok(())
+        self.expect(field, expected)
     }
+}
+
+trait CursorInt: Copy + PartialEq + Into<u32> {
+    fn read(cursor: &mut Cursor<'_>, field: &'static str) -> Result<Self, MeshOperationFraming>;
+}
+
+impl CursorInt for u8 {
+    fn read(cursor: &mut Cursor<'_>, field: &'static str) -> Result<Self, MeshOperationFraming> {
+        cursor.u8(field)
+    }
+}
+
+impl CursorInt for u32 {
+    fn read(cursor: &mut Cursor<'_>, field: &'static str) -> Result<Self, MeshOperationFraming> {
+        cursor.u32(field)
+    }
+}
+
+struct RecordSpec {
+    label: &'static str,
+    type_guid: &'static str,
+    base_type_guid: &'static str,
+    module: &'static str,
+    version: Option<u32>,
+}
+
+fn push_omitted_group_facts<'a>(
+    ctx: &DecodeContext<'_>,
+    records: &MeshOperationRecords<'_>,
+    refs: impl IntoIterator<Item = &'a MeshReference<'a>>,
+    membership_label: &'static str,
+    body_label: &'static str,
+    omitted: &mut Vec<&'static str>,
+) -> Result<(), CodecError> {
+    let (mut member_facts, mut body_facts) = (false, false);
+    for reference in refs {
+        let group = match *reference {
+            MeshReference::Local(group) => Some(group),
+            MeshReference::TypedLocal {
+                target,
+                inline_type,
+            } if inline_type.eq_ignore_ascii_case(mesh::MESH_OPERATION_GROUP_TYPE_GUID) => {
+                Some(target)
+            }
+            _ => None,
+        };
+        if let Some(group) = group {
+            let captured = records.group_body_references(ctx, group)?;
+            member_facts |= captured.declared_count.is_some()
+                || captured.member_references.iter().any(|member| *member != 0);
+            body_facts |= captured.references.iter().any(|body| *body != 0);
+        }
+    }
+    if member_facts {
+        omitted.push(membership_label);
+    }
+    if body_facts {
+        omitted.push(body_label);
+    }
+    Ok(())
 }
 
 pub(crate) fn read_scope(
@@ -1020,6 +1047,26 @@ impl<'a> MeshOperationRecords<'a> {
             "Fusion",
             Some(version),
         )
+    }
+
+    fn decode_record<T>(
+        &self,
+        index: u32,
+        spec: RecordSpec,
+        parse: impl FnOnce(View<'a>) -> Result<Result<T, MeshOperationFraming>, CodecError>,
+    ) -> Result<Result<T, MeshOperationFraming>, CodecError> {
+        let record = match self.record(
+            index,
+            spec.label,
+            spec.type_guid,
+            spec.base_type_guid,
+            spec.module,
+            spec.version,
+        ) {
+            Ok(record) => record,
+            Err(error) => return Ok(Err(error)),
+        };
+        parse(record)
     }
 
     fn record(

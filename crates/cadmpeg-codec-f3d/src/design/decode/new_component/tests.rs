@@ -264,10 +264,11 @@ fn an_unreadable_record_index_is_reported() {
         &[(GROUP, 9999)],
     );
     let bytes =
-        f3d_with_smbh_and_instance_properties_and_design_with_metastream(b"", b"", &[0; 16], &meta);
+        f3d_with_smbh_and_instance_properties_and_design_with_metastream(b"", &[], &[0; 16], &meta);
     let mut losses = Vec::new();
     let groups = with_decode_policy(&DecodePolicy::service(), |ctx| {
-        let scan = crate::container::scan(ctx, &bytes).unwrap();
+        let scan =
+            crate::container::scan(ctx, cadmpeg_core::decode::View::over_retained(&bytes)).unwrap();
         decode(ctx, &scan, &mut losses)
     })
     .unwrap();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{bind_extrude_profiles, LimitPlace, LimitPlaces, Reader, PATH_WRAPPER_TYPE_GUID};
+use super::{bind_extrude_profiles, LimitPlace, LimitPlaces, Reader};
+use crate::design::decode::occurrence_path::PATH_WRAPPER_TYPE_GUID;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::layout::{
     assembly_typed_rigid_group_identity_locator as identity_locator,
@@ -113,7 +114,8 @@ fn locator_at(index: u32, version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8
     bytes.extend(2_u32.to_le_bytes());
     bytes.extend([0; 8]);
     header(&mut bytes, "258", index + 2);
-    bytes.extend([0; 11]);
+    bytes.extend([0; 10]);
+    bytes.push(1);
     bytes.extend(1_u32.to_le_bytes());
     versioned_reference(
         &mut bytes,
@@ -219,6 +221,9 @@ fn malformed_wrapper_and_path_records_are_rejected() {
         .unwrap();
     bad_zero[wrapper_at + 11] = 1;
     assert_eq!(reader(&bad_zero).place(SCOPE, 100), None);
+    let mut bad_marker = locator(3, None, &KEYS);
+    bad_marker[wrapper_at + 21] = 0;
+    assert_eq!(reader(&bad_marker).place(SCOPE, 100), None);
 
     let mut bad_root = locator(3, None, &[]);
     let path_at = bad_root

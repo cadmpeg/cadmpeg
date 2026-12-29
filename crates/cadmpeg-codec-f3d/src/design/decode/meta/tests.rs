@@ -162,13 +162,14 @@ fn unreadable_primary_headers_keep_their_indexed_sibling() {
             secondary_records: Vec::new(),
         };
         let mut given_up = Vec::new();
-        let (frames, _) = super::collect_design_primary_frames_with_cache(
+        let cached = super::collect_design_primary_frames_with_cache(
             &bytes,
             &meta,
             "Design/BulkStream.dat",
             &mut given_up,
         )
         .unwrap();
+        let frames = super::materialize_primary_frames(&cached, &meta).unwrap();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].entity_id, 42);
         assert_eq!(frames[0].start, sibling_start);

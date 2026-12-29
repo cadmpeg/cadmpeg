@@ -232,6 +232,10 @@ pub(crate) fn decode(
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
         let Some(index) = readable(RecordIndex::new(bytes, &meta))? else {
+            losses.push(F3dLossCode::HistoryNewComponentUnread.note(format!(
+                "{}: record index cannot be read; its new-component groups are not read",
+                bulk_entry.name
+            )));
             continue;
         };
         let states_member_byte = stores_member_byte(&meta);
