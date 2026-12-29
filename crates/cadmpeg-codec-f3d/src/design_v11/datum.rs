@@ -1198,17 +1198,12 @@ fn unread_rule(source: &Source<'_>) -> String {
     .unwrap_or_default()
 }
 
-fn absent_edge_list(source: &Source<'_>) -> &'static str {
-    let absent = crate::design::decode::placement_construction::work_planes::unique_placement(
+fn lacks_edge_list(source: &Source<'_>) -> bool {
+    crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
         source.read.index.placements,
     )
-    .is_some_and(|placement| placement.fields.edge_references.is_none());
-    if absent {
-        "; its placement stores no edge-reference list, which is taken as naming no edge"
-    } else {
-        ""
-    }
+    .is_some_and(|placement| placement.fields.edge_references.is_none())
 }
 
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
@@ -1233,15 +1228,18 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                     .or_else(|| path_rule(source)),
             };
             let reading = match rule {
-                Some(Ok((_, inputs, unchecked))) => Ok((
-                    unchecked.map(|note| {
-                        (
-                            F3dLossCode::WorkPlaneInputRolesUnchecked,
-                            note + absent_edge_list(source),
-                        )
-                    }),
-                    inputs,
-                )),
+                Some(Ok((_, inputs, unchecked))) => {
+                    if lacks_edge_list(source) {
+                        source.assume(
+                            F3dLossCode::WorkPlaneEdgeListAssumed,
+                            "the placement of the plane stores no edge-reference list, which is taken as naming no edge (DR-12)",
+                        );
+                    }
+                    Ok((
+                        unchecked.map(|note| (F3dLossCode::WorkPlaneInputRolesUnchecked, note)),
+                        inputs,
+                    ))
+                }
                 Some(Err(reason)) => Err(format!("; its inputs are not stated because {reason}")),
                 None => match plane_offset(source) {
                     Some(Ok(distance)) => {

@@ -122,6 +122,7 @@ pub(crate) enum F3dLossCode {
     WorkPlaneOffsetParentUnread,
     WorkPlaneOffsetParentInferred,
     WorkPlaneInputRolesUnchecked,
+    WorkPlaneEdgeListAssumed,
     CylinderPlacementUnbound,
     CylinderLocalFrameAssumed,
     CylinderBodiesUnparsed,
@@ -1167,6 +1168,7 @@ impl F3dLossCode {
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
             Self::WorkPlaneOffsetParentInferred => "work-plane.offset-parent-inferred",
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
+            Self::WorkPlaneEdgeListAssumed => "work-plane.edge-list-assumed",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
             Self::CylinderBodiesUnparsed => "feature.cylinder-bodies-unparsed",
@@ -2478,6 +2480,7 @@ impl F3dLossCode {
             | Self::WorkPlaneOffsetParentUnread
             | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
+            | Self::WorkPlaneEdgeListAssumed
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::CylinderBodiesUnparsed
@@ -3505,6 +3508,7 @@ impl F3dLossCode {
             | Self::WorkPlaneOffsetParentUnread
             | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
+            | Self::WorkPlaneEdgeListAssumed
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::CylinderBodiesUnparsed
@@ -4276,6 +4280,7 @@ mod tests {
                 "work-plane.offset-parent-unread",
                 "work-plane.offset-parent-inferred",
                 "work-plane.input-roles-unchecked",
+                "work-plane.edge-list-assumed",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",
                 "feature.cylinder-bodies-unparsed",

@@ -237,6 +237,7 @@ fn stated(
     let codes = [
         F3dLossCode::WorkPlaneConstructionUnread,
         F3dLossCode::WorkPlaneInputRolesUnchecked,
+        F3dLossCode::WorkPlaneEdgeListAssumed,
     ];
     (
         relations.collect(),
@@ -300,11 +301,18 @@ fn a_work_plane_rule_reads_a_placement_with_no_edge_list_as_one_with_an_empty_li
         } else {
             vec![F3dLossCode::WorkPlaneInputRolesUnchecked]
         };
-        let expected = (relations.into_iter().map(Some).collect::<Vec<_>>(), codes);
-        for edges in [EdgeList::Absent, EdgeList::Empty] {
+        let relations = relations.into_iter().map(Some).collect::<Vec<_>>();
+        for (edges, assumed) in [
+            (
+                EdgeList::Absent,
+                Some(F3dLossCode::WorkPlaneEdgeListAssumed),
+            ),
+            (EdgeList::Empty, None),
+        ] {
+            let codes = codes.iter().copied().chain(assumed).collect();
             assert_eq!(
                 stated(ref_type, &table, edges),
-                expected,
+                (relations.clone(), codes),
                 "refType {ref_type}, {edges:?}"
             );
         }
