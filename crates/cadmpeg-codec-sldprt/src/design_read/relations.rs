@@ -461,6 +461,8 @@ pub(crate) struct RowRelations {
     pub(crate) dimensions: Vec<RowDimension>,
     /// The relation instances whose dimension the sketch does not apply, by id.
     pub(crate) unapplied: HashSet<String>,
+    /// The marker records that head an `sgSlot_c` object, which states no relation, by id.
+    pub(crate) slot_records: HashSet<String>,
     /// The lanes whose rows are those that the walk of the archive read, by lane id, each with the
     /// rows that belong to no known sketch.
     pub(crate) unowned: HashMap<String, Vec<UnownedRow>>,
@@ -472,6 +474,8 @@ pub(crate) struct UnownedRow {
     pub(crate) id: String,
     /// The feature that owns most records of the block of the row.
     pub(crate) feature: Option<String>,
+    /// Whether the sketch applies the relation of the row.
+    pub(crate) applied: bool,
 }
 
 impl RowRelations {
@@ -481,6 +485,7 @@ impl RowRelations {
             self.slots.entry(slot).or_insert(entity);
         }
         self.unapplied.extend(read.unapplied);
+        self.slot_records.extend(read.slot_records);
         for dimension in read.dimensions {
             let known = |known: &RowDimension| known.id == dimension.id;
             if !self.dimensions.iter().any(known) {
