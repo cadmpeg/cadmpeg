@@ -37,7 +37,7 @@ fn scan(buf: &[u8]) -> Vec<super::RawFaceAtom> {
 }
 
 fn scan_body_modifiers(buf: &[u8]) -> Vec<super::BodyModifier> {
-    super::body_modifiers(&facts(buf))
+    crate::brep::site::unique_body_modifiers(super::body_modifiers(&facts(buf)))
 }
 
 fn scan_face_payloads(buf: &[u8]) -> Vec<(u32, Vec<u32>)> {
@@ -581,8 +581,11 @@ fn wrapped_face_lists_keep_the_face_lists_longer_than_a_native_list() {
 
 #[test]
 fn cross_stream_body_modifier_conflict_invalidates_body() {
-    let mut modifiers = scan_body_modifiers(&body_modifier_stream(&[&[2], &[3]], 333));
-    modifiers.extend(scan_body_modifiers(&body_modifier_stream(&[&[2]], 333)));
+    let mut modifiers = super::body_modifiers(&facts(&body_modifier_stream(&[&[2], &[3]], 333)));
+    modifiers.extend(super::body_modifiers(&facts(&body_modifier_stream(
+        &[&[2]],
+        333,
+    ))));
     let unique = crate::brep::site::unique_body_modifiers(modifiers);
     assert!(
         unique.is_empty(),

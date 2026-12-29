@@ -305,9 +305,9 @@ fn an_archive_depth_stop_leaves_the_context_available() {
     let policy = recursion_depth_policy(0);
     let arena = DecodeArena::new();
     let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let walk = super::super::walk_configuration(&ctx, &known(), &bytes, None, &[])
-        .unwrap()
-        .unwrap();
+    let opening = super::super::Opening::stated(&bytes).unwrap();
+    let walk =
+        super::super::walk_configuration(&ctx, &known(), &bytes, opening, None, &[]).unwrap();
     assert_eq!(walk.status, Status::Stop(Stop::DepthLimit));
     assert!(walk.stop_description().unwrap().contains("nesting limit"));
     assert!(ctx.resource_refusal().is_none());

@@ -663,4 +663,20 @@ fn a_concentric_mate_with_a_third_entity_relates_its_two_axial_entities() {
     assert_eq!(occurrence_path(pick(&joint.connectors[1])), [BUSH]);
 }
 
+#[test]
+fn duplicate_mate_names_report_order_assumption() {
+    let first = record("moMateCoincident", "Mate1", None);
+    let mut second = record("moMateConcentric", "Mate1", None);
+    second.ordinal = 1;
+    let walked = vec![
+        mate("moMateCoincident", "Mate1", Vec::new()),
+        mate("moMateConcentric", "Mate1", Vec::new()),
+    ];
+    let joints = project(&[&first, &second], Some(&walked), &tree());
+    assert!(
+        !joints.assumed.is_empty(),
+        "pairing duplicate mate names by list order must record an assumption"
+    );
+}
+
 mod face_sides;

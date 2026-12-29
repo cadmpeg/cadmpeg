@@ -8,7 +8,7 @@
 use crate::stored::IR_TO_NATIVE;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_parasolid::xt::emitted::spline as emitted;
@@ -16,6 +16,7 @@ use cadmpeg_parasolid::xt::encode::metres;
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology::{Graph, Node};
+use std::collections::HashMap;
 
 /// Overwrite the big-endian values of `bytes` from byte `at` with `values`.
 /// False where they leave `bytes`.
@@ -64,12 +65,25 @@ pub(crate) fn patch_point_values(
 pub(crate) struct StreamPatch<'a> {
     stream: &'a mut [u8],
     graph: Graph,
+    curves: HashMap<u32, (usize, CurveGeometry)>,
+    nurbs: Option<HashMap<u32, (usize, NurbsCurve)>>,
 }
 
 impl<'a> StreamPatch<'a> {
     pub(crate) fn new(stream: &'a mut [u8]) -> Self {
         let graph = Graph::parse(stream, &ParasolidFixedLayout);
-        Self { stream, graph }
+        let mut curves = HashMap::new();
+        for node in graph.nodes() {
+            if let Some(geometry) = node.curve_geometry() {
+                curves.entry(node.xmt()).or_insert((node.end(), geometry));
+            }
+        }
+        Self {
+            stream,
+            graph,
+            curves,
+            nurbs: None,
+        }
     }
 
     pub(crate) fn point(&mut self, xmt: u32, xyz_m: [f64; 3]) -> bool {
@@ -79,18 +93,14 @@ impl<'a> StreamPatch<'a> {
             .is_some_and(|at| write_values(self.stream, at, &xyz_m))
     }
 
-    pub(crate) fn curve(&self, xmt: u32) -> Option<CurveGeometry> {
-        self.graph
-            .nodes()
-            .filter(|node| node.xmt() == xmt)
-            .find_map(Node::curve_geometry)
+    pub(crate) fn curve(&self, xmt: u32) -> Option<&CurveGeometry> {
+        self.curves.get(&xmt).map(|(_, geometry)| geometry)
     }
 
     pub(crate) fn curve_values(&mut self, xmt: u32, values: &[f64]) -> bool {
-        self.graph
-            .nodes()
-            .find(|node| node.xmt() == xmt && node.curve_geometry().is_some())
-            .is_some_and(|node| write_trailing_values(self.stream, node.end(), values))
+        self.curves
+            .get(&xmt)
+            .is_some_and(|&(end, _)| write_trailing_values(self.stream, end, values))
     }
 
     /// Patch NURBS curve node `xmt` to `new` without changing its storage
@@ -100,22 +110,34 @@ impl<'a> StreamPatch<'a> {
     ///
     /// Propagates an offset overflow of the wrapper record.
     pub(crate) fn nurbs(&mut self, xmt: u32, new: &NurbsCurve) -> Result<bool, CodecError> {
-        let parsed = cadmpeg_parasolid::xt::carrier::nurbs::parse_with_graph(
-            &ParasolidFixedLayout,
-            self.stream,
-            &self.graph,
-        );
-        let Some(curve) = parsed.curves.iter().find(|curve| {
-            self.graph
-                .at_pos(curve.pos)
-                .is_some_and(|node| node.xmt() == xmt)
-        }) else {
+        let nurbs = self.nurbs.get_or_insert_with(|| {
+            cadmpeg_parasolid::xt::carrier::nurbs::parse_with_graph(
+                &ParasolidFixedLayout,
+                self.stream,
+                &self.graph,
+            )
+            .curves
+            .into_iter()
+            .filter_map(|curve| {
+                let xmt = self.graph.at_pos(curve.pos)?.xmt();
+                let SolvedCurveGeometry::Nurbs(old) = curve.geometry.solved()? else {
+                    return None;
+                };
+                Some((xmt, (curve.pos, old.clone())))
+            })
+            .collect()
+        });
+        let Some((pos, old)) = nurbs.get_mut(&xmt) else {
             return Ok(false);
         };
-        let Some(SolvedCurveGeometry::Nurbs(old)) = curve.geometry.solved() else {
-            return Ok(false);
-        };
-        Ok(patch_nurbs_curve(self.stream, curve.pos, old, new)?.is_some())
+        let patched = patch_nurbs(self.stream, *pos, |bytes, offset| {
+            emitted::curve_patch_plan(bytes, offset, old, new, IR_TO_NATIVE)
+        })?
+        .is_some();
+        if patched {
+            *old = new.clone();
+        }
+        Ok(patched)
     }
 }
 
@@ -125,33 +147,15 @@ fn apply_writes(bytes: &mut [u8], writes: &[emitted::ArrayWrite]) -> bool {
         .all(|write| write_values(bytes, write.start, &write.values))
 }
 
-pub(crate) fn patch_nurbs_curve(
+pub(crate) fn patch_nurbs(
     bytes: &mut [u8],
     wrapper_offset: usize,
-    old: &NurbsCurve,
-    new: &NurbsCurve,
+    plan: impl FnOnce(&[u8], usize) -> Option<Vec<emitted::ArrayWrite>>,
 ) -> Result<Option<()>, CodecError> {
     wrapper_offset
         .checked_add(2)
         .ok_or_else(|| CodecError::malformed("Parasolid patch wrapper offset overflow"))?;
-    let Some(writes) = emitted::curve_patch_plan(bytes, wrapper_offset, old, new, IR_TO_NATIVE)
-    else {
-        return Ok(None);
-    };
-    Ok(apply_writes(bytes, &writes).then_some(()))
-}
-
-pub(crate) fn patch_nurbs_surface(
-    bytes: &mut [u8],
-    wrapper_offset: usize,
-    old: &NurbsSurface,
-    new: &NurbsSurface,
-) -> Result<Option<()>, CodecError> {
-    wrapper_offset
-        .checked_add(2)
-        .ok_or_else(|| CodecError::malformed("Parasolid patch wrapper offset overflow"))?;
-    let Some(writes) = emitted::surface_patch_plan(bytes, wrapper_offset, old, new, IR_TO_NATIVE)
-    else {
+    let Some(writes) = plan(bytes, wrapper_offset) else {
         return Ok(None);
     };
     Ok(apply_writes(bytes, &writes).then_some(()))

@@ -501,14 +501,12 @@ fn resolved_face_scope_keeps_sibling_face_appearance() {
     let face_b = FaceId::mint("sldprt:brep:face#23").unwrap();
     let body_id = cadmpeg_ir::ids::BodyId::mint("sldprt:brep:body#1").unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    let mut body = cadmpeg_ir::topology::Body::new(body_id.clone());
+    let body =
+        cadmpeg_ir::topology::Body::new(body_id.clone(), cadmpeg_ir::topology::BodyKind::Solid);
     let shell_id = cadmpeg_ir::ids::ShellId::mint("sldprt:brep:shell#1").unwrap();
-    let mut shell = cadmpeg_ir::topology::Shell::new(shell_id.clone());
-    shell.faces = vec![face_a.clone(), face_b.clone()];
     let region_id = cadmpeg_ir::ids::RegionId::mint("sldprt:brep:region#1").unwrap();
-    let mut region = cadmpeg_ir::topology::Region::new(region_id.clone());
-    region.shells = vec![shell_id.clone()];
-    body.regions = vec![region_id.clone()];
+    let shell = cadmpeg_ir::topology::Shell::new(shell_id.clone(), region_id.clone());
+    let region = cadmpeg_ir::topology::Region::new(region_id, body_id, vec![shell_id]);
     ir.geometry.bodies.push(body);
     ir.geometry.regions.push(region);
     ir.geometry.shells.push(shell);

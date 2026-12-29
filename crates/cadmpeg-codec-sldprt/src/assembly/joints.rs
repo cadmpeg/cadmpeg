@@ -522,11 +522,32 @@ impl Form {
 pub(super) fn project(records: &[&MateRecord], walked: Option<&[V]>, tree: &Tree) -> Joints {
     let mut joints = Joints::default();
     let mut used = BTreeSet::new();
+    let mut name_counts = BTreeMap::<&str, usize>::new();
+    for record in records {
+        *name_counts.entry(record.name.as_str()).or_default() += 1;
+    }
     for record in records {
         let mate = walked.and_then(|walked| {
-            let (index, mate) = walked.iter().enumerate().find(|(index, mate)| {
-                !used.contains(index) && mate.get("name").as_str() == Some(record.name.as_str())
-            })?;
+            let matching: Vec<_> = walked
+                .iter()
+                .enumerate()
+                .filter(|(i, m)| !used.contains(i) && m.get("name").as_str() == Some(&record.name))
+                .collect();
+            let pool: Vec<_> = matching
+                .iter()
+                .copied()
+                .filter(|(_, m)| {
+                    record
+                        .class
+                        .as_deref()
+                        .is_some_and(|c| m.get("class").as_str() == Some(c))
+                })
+                .collect();
+            let chosen = if pool.is_empty() { &matching } else { &pool };
+            let &(index, mate) = chosen.first()?;
+            if chosen.len() > 1 || name_counts.get(record.name.as_str()).copied().unwrap_or(0) > 1 {
+                joints.assumed.push(record.name.clone());
+            }
             used.insert(index);
             Some(mate)
         });

@@ -211,26 +211,42 @@ impl<'a> Solver<'_, '_, 'a> {
         if let Some(known) = self.holds_flexible.get(model) {
             return Ok(*known);
         }
-        let _depth = self
-            .ctx
-            .enter_nested("find SolidWorks flexible instances")?;
-        self.holds_flexible.insert(model, false);
-        let references = self
-            .model(model)
-            .map(|model| model.references.clone())
-            .unwrap_or_default();
-        let mut holds = false;
-        for reference in references {
-            if reference.attribute("swSuppressed") == Some("YES") {
+        let mut seen = BTreeSet::from([model]);
+        let mut pending = vec![model];
+        while let Some(current) = pending.pop() {
+            if let Some(known) = self.holds_flexible.get(current) {
+                if *known {
+                    self.holds_flexible.insert(model, true);
+                    return Ok(true);
+                }
                 continue;
             }
-            holds |= reference.attribute("swFlexible") == Some("YES");
-            if let Some(child) = reference.attribute("swModelRef") {
-                holds |= self.holds_flexible(child)?;
+            let _depth = self
+                .ctx
+                .enter_nested("find SolidWorks flexible instances")?;
+            let references = self
+                .model(current)
+                .map(|model| model.references.clone())
+                .unwrap_or_default();
+            for reference in references {
+                if reference.attribute("swSuppressed") == Some("YES") {
+                    continue;
+                }
+                if reference.attribute("swFlexible") == Some("YES") {
+                    self.holds_flexible.insert(model, true);
+                    return Ok(true);
+                }
+                if let Some(child) = reference.attribute("swModelRef") {
+                    if seen.insert(child) {
+                        pending.push(child);
+                    }
+                }
             }
         }
-        self.holds_flexible.insert(model, holds);
-        Ok(holds)
+        for node in seen {
+            self.holds_flexible.insert(node, false);
+        }
+        Ok(false)
     }
 
     fn children(&mut self, model: &'a str, frame: Frame<'_>) -> Result<Arrangement, CodecError> {

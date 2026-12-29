@@ -1615,6 +1615,9 @@ pub(crate) struct Snapshot {
     base_bodies: usize,
     sheet_allowances: usize,
     fillet_end: Option<FilletEnd>,
+    checkpoints: Vec<Checkpoint>,
+    end_direction: Option<[f64; 3]>,
+    last_tag: Option<(usize, u16)>,
 }
 
 impl<'b> Reader<'b> {
@@ -1883,6 +1886,9 @@ impl<'b> Reader<'b> {
             base_bodies: self.base_bodies.len(),
             sheet_allowances: self.sheet_allowances.len(),
             fillet_end: self.fillet_end,
+            checkpoints: self.checkpoints.clone(),
+            end_direction: self.end_direction,
+            last_tag: self.last_tag,
         }
     }
 
@@ -1989,6 +1995,9 @@ impl<'b> Reader<'b> {
             .truncate(snapshot.fillet_zero_blocks);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
         self.fillet_end = snapshot.fillet_end;
+        self.checkpoints = snapshot.checkpoints;
+        self.end_direction = snapshot.end_direction;
+        self.last_tag = snapshot.last_tag;
         self.stop_site = None;
         self.stop_chamfer = None;
     }
@@ -2062,21 +2071,18 @@ impl<'b> Reader<'b> {
         Ok(text)
     }
 
-    pub(crate) fn u32_list_storage(&self, count: u32) -> Res<Vec<V>> {
+    pub(crate) fn list_storage(
+        &self,
+        count: u32,
+        min_item_bytes: usize,
+        what: &'static str,
+    ) -> Res<Vec<V>> {
         let remaining = self.len().checked_sub(self.p).ok_or(Stop::End(self.p))?;
-        let count = cadmpeg_core::decode::bounded_count(u64::from(count), 4, remaining)
-            .ok_or(Stop::End(self.p))?;
+        let count =
+            cadmpeg_core::decode::bounded_count(u64::from(count), min_item_bytes, remaining)
+                .ok_or(Stop::End(self.p))?;
         self.ctx
-            .alloc_filled_bounded(count, V::None, "read SLDPRT archive u32 list")
-            .map_err(stopped)
-    }
-
-    pub(crate) fn object_list_storage(&self, count: u32) -> Res<Vec<V>> {
-        let remaining = self.len().checked_sub(self.p).ok_or(Stop::End(self.p))?;
-        let count = cadmpeg_core::decode::bounded_count(u64::from(count), 2, remaining)
-            .ok_or(Stop::End(self.p))?;
-        self.ctx
-            .alloc_filled_bounded(count, V::None, "read SLDPRT archive object list")
+            .alloc_filled_bounded(count, V::None, what)
             .map_err(stopped)
     }
 
@@ -2331,32 +2337,30 @@ impl<'b> Reader<'b> {
         Ok(self.take::<1>()?[0])
     }
 
-    pub(crate) fn u16(&mut self) -> Res<u16> {
+    fn scalar<T, const N: usize>(
+        &mut self,
+        read: impl FnOnce(&[u8], usize) -> Option<T>,
+    ) -> Res<T> {
         self.check_depth_stop()?;
-        let value = View::u16_le_at(self.b, self.p).ok_or(Stop::End(self.p))?;
-        self.p += 2;
+        let value = read(self.b, self.p).ok_or(Stop::End(self.p))?;
+        self.p += N;
         Ok(value)
+    }
+
+    pub(crate) fn u16(&mut self) -> Res<u16> {
+        self.scalar::<_, 2>(View::u16_le_at)
     }
 
     pub(crate) fn u32(&mut self) -> Res<u32> {
-        self.check_depth_stop()?;
-        let value = View::u32_le_at(self.b, self.p).ok_or(Stop::End(self.p))?;
-        self.p += 4;
-        Ok(value)
+        self.scalar::<_, 4>(View::u32_le_at)
     }
 
     pub(crate) fn u64(&mut self) -> Res<u64> {
-        self.check_depth_stop()?;
-        let value = View::u64_le_at(self.b, self.p).ok_or(Stop::End(self.p))?;
-        self.p += 8;
-        Ok(value)
+        self.scalar::<_, 8>(View::u64_le_at)
     }
 
     pub(crate) fn f64(&mut self) -> Res<f64> {
-        self.check_depth_stop()?;
-        let value = View::f64_le_at(self.b, self.p).ok_or(Stop::End(self.p))?;
-        self.p += 8;
-        Ok(value)
+        self.scalar::<_, 8>(View::f64_le_at)
     }
 
     pub(crate) fn skip(&mut self, n: usize) {
@@ -2583,29 +2587,31 @@ impl<'b> Reader<'b> {
         Ok(())
     }
 
-    pub(crate) fn expect_bytes(&mut self, bytes: &[u8], what: &str) -> Res<()> {
+    fn expect_span(
+        &mut self,
+        len: usize,
+        matches: impl FnOnce(&Self) -> bool,
+        expected: impl FnOnce() -> String,
+        what: &str,
+    ) -> Res<()> {
         self.check_depth_stop()?;
-        if !self.eq(self.p, bytes) {
+        if !matches(self) {
             return Err(bad(format!(
                 "expected {} {what} at +{}",
-                lower_hex(bytes),
+                expected(),
                 self.p
             )));
         }
-        self.p += bytes.len();
+        self.p += len;
         Ok(())
     }
 
+    pub(crate) fn expect_bytes(&mut self, bytes: &[u8], what: &str) -> Res<()> {
+        self.expect_span(bytes.len(), |r| r.eq(r.p, bytes), || lower_hex(bytes), what)
+    }
+
     pub(crate) fn expect_zeros(&mut self, n: usize, what: &str) -> Res<()> {
-        self.check_depth_stop()?;
-        if !self.zeros(self.p, n) {
-            return Err(bad(format!(
-                "expected {n} zero bytes {what} at +{}",
-                self.p
-            )));
-        }
-        self.p += n;
-        Ok(())
+        self.expect_span(n, |r| r.zeros(r.p, n), || format!("{n} zero bytes"), what)
     }
 
     /// `r.cstring()`: an MFC `CString` (`ff fe ff`, a u8 or `ff` and a u16

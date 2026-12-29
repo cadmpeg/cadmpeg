@@ -353,19 +353,6 @@ impl Opening {
     }
 }
 
-/// Walk `resolved` (a `Config-N-ResolvedFeatures` stream) with the class map
-/// `known` its `Config-N` stream ended with (`ftop.run`): the map count u32,
-/// a u16, then top-level objects to the end.
-pub(crate) fn walk<'b>(
-    ctx: &'b DecodeContext<'b>,
-    known: &BTreeMap<u32, String>,
-    resolved: &'b [u8],
-    ver: Option<u32>,
-    names: &[crate::records::FeatureInputName],
-) -> Option<Walk> {
-    Some(read(ctx, known, resolved, Opening::stated(resolved)?, ver, names).0)
-}
-
 struct Rest {
     mates: Vec<reader::V>,
     known: HashMap<u32, Arc<str>>,
@@ -638,19 +625,9 @@ pub(crate) fn walk_part(
     Ok(part_walk(r, read.is_ok()))
 }
 
+/// Walk `resolved` (a `Config-N-ResolvedFeatures` stream) from `opening` with
+/// the class map `map` its `Config-N` stream ended with (`ftop.run`).
 pub(crate) fn walk_configuration(
-    ctx: &DecodeContext<'_>,
-    map: &BTreeMap<u32, String>,
-    resolved: &[u8],
-    ver: Option<u32>,
-    names: &[crate::records::FeatureInputName],
-) -> Result<Option<Walk>, cadmpeg_core::CodecError> {
-    walk(ctx, map, resolved, ver, names)
-        .map(refusal_as_error)
-        .transpose()
-}
-
-pub(crate) fn walk_configuration_from(
     ctx: &DecodeContext<'_>,
     map: &BTreeMap<u32, String>,
     resolved: &[u8],

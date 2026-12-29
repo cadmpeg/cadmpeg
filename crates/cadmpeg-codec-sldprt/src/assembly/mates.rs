@@ -196,7 +196,7 @@ pub(super) fn read_list(
             }
             ClassTag::Reference(tag) => match (&first_reference, later_classes.as_slice()) {
                 (Some((first_tag, name)), _) if first_tag == tag => Some(name.clone()),
-                (Some(_), [only]) => Some(only.clone()),
+                (Some((first_tag, _)), [only]) if tag > first_tag => Some(only.clone()),
                 _ => None,
             },
         };

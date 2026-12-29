@@ -9,7 +9,7 @@
 //! result does not join is a native operation. A joined mirror whose plane,
 //! orientation code, or placements do not read is unresolved.
 
-use cadmpeg_core::decode::{utf16le_units, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -26,7 +26,7 @@ use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
+use crate::framed_string::text_range;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 use crate::stored::millimetres;
@@ -39,9 +39,6 @@ const DATA_CLASS: &str = "moMirrorCompFeatData_c";
 const WORD_ARRAY_CLASS: &str = "su_CDWordArray";
 const PATTERN_COMPONENT_CLASS: &str = "moReferencePattern_c";
 const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
-/// The tag that opens a class declaration. A u16 class schema, the u16 name
-/// length, and the name follow it.
-const DECLARATION: [u8; 2] = [0xff, 0xff];
 const EPS_PLANE_FRAME: f64 = 1e-9;
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
 const EPS_RESULT_ROTATION: f64 = 1e-9;
@@ -89,24 +86,13 @@ pub(super) struct Streams<'a> {
 }
 
 fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)> {
-    let mut name = u16::try_from(class.len()).ok()?.to_le_bytes().to_vec();
-    name.extend_from_slice(class.as_bytes());
-    let head = DECLARATION.len() + 2;
-    bytes
-        .get(from..)?
-        .windows(head + name.len())
-        .position(|window| window.starts_with(&DECLARATION) && window[head..] == name)
-        .map(|at| (from + at, from + at + head + name.len()))
+    crate::declaration::declarations(bytes.get(from..)?)
+        .find(|declaration| declaration.name == class)
+        .map(|declaration| (from + declaration.offset, from + declaration.body()))
 }
 
 fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
-    let count = u8::try_from(units.len())
-        .ok()
-        .filter(|count| *count < u8::MAX)?;
-    let mut encoded = STRING_MARKER.to_vec();
-    encoded.push(count);
-    encoded.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-    Some(encoded)
+    crate::framed_string::encode_units(units)
 }
 
 /// The name units and object identifier of the named object whose class
@@ -115,7 +101,8 @@ fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
 fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
     let text = text_range(bytes, at.checked_add(2)?)?;
     let after = text.end;
-    let units = utf16le_units(bytes.get(text)?).collect();
+    let decoded = cadmpeg_core::decode::utf16le(bytes.get(text)?)?;
+    let units = decoded.encode_utf16().collect();
     if View::u32_le_at(bytes, after)? != 0 {
         return None;
     }

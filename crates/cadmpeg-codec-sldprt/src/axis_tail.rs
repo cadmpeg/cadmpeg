@@ -32,6 +32,18 @@ impl AxisTail {
         })
     }
 
+    /// The tail that has these seven values: a positive length, a finite point
+    /// and a unit direction.
+    pub(crate) fn from_values([length, x, y, z, a, b, c]: [f64; 7]) -> Option<Self> {
+        let point = [x, y, z];
+        (length.is_finite() && length > 0.0 && point.iter().all(|value| value.is_finite()))
+            .then_some(Self {
+                length,
+                point,
+                direction: unit_direction_values([a, b, c])?,
+            })
+    }
+
     /// The start of the segment, in millimetres.
     pub(crate) fn origin(self) -> Option<FinitePoint3> {
         millimetres(self.point)
@@ -56,11 +68,18 @@ impl AxisTail {
     }
 }
 
-/// The three numbers at `at`, where they are a direction of unit length.
-pub(crate) fn unit_direction(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
-    let direction = triple(bytes, at)?;
+/// `direction`, where its three numbers are finite and of unit length.
+pub(crate) fn unit_direction_values(direction: [f64; 3]) -> Option<[f64; 3]> {
+    if !direction.iter().all(|value| value.is_finite()) {
+        return None;
+    }
     let square: f64 = direction.iter().map(|value| value * value).sum();
     ((square - 1.0).abs() <= EPS_UNIT_DIRECTION).then_some(direction)
+}
+
+/// The three numbers at `at`, where they are a direction of unit length.
+pub(crate) fn unit_direction(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
+    unit_direction_values(triple(bytes, at)?)
 }
 
 #[cfg(test)]

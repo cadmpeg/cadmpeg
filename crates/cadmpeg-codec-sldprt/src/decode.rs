@@ -2440,6 +2440,7 @@ struct DisplayMeshTarget<'a> {
     annotations: &'a mut Annotations,
     unknowns: &'a mut Vec<UnknownRecord>,
     eligible_features: &'a BTreeSet<FeatureSourceId>,
+    configurations: &'a [crate::design_read::configurations::Configuration],
 }
 
 fn push_display_meshes(
@@ -2453,6 +2454,7 @@ fn push_display_meshes(
     annotations: &mut Annotations,
     unknowns: &mut Vec<UnknownRecord>,
     eligible_features: &BTreeSet<FeatureSourceId>,
+    configurations: &[crate::design_read::configurations::Configuration],
 ) -> Result<DisplayPush, CodecError> {
     push_display_meshes_with_schedule(
         ctx,
@@ -2463,6 +2465,7 @@ fn push_display_meshes(
             annotations,
             unknowns,
             eligible_features,
+            configurations,
         },
         cadmpeg_core::parallelism::Schedule::default(),
     )
@@ -2483,9 +2486,10 @@ fn push_display_meshes_with_schedule(
         annotations,
         unknowns,
         eligible_features,
+        configurations,
     } = target;
     let mut display_appearances = DisplayAppearanceIndex::from_ir(ir);
-    let features = crate::appearance::feature_assignments(scan);
+    let features = crate::appearance::feature_assignments(ctx, scan, configurations)?;
     let feature_appearance_sources = features
         .iter()
         .map(|assignment| assignment.feature_source_id)
@@ -3678,6 +3682,7 @@ fn build_ir(
         &mut annotations,
         &mut unknowns,
         &native_appearance_plan.feature_sources,
+        &read.configurations,
     )?;
     for appearance in &ir.model.appearances {
         appearance_ids.insert(appearance.id.clone());

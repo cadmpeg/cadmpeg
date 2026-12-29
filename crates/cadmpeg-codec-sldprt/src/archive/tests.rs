@@ -349,7 +349,7 @@ fn coverage_does_not_overwrite_conflicting_duplicate_stream_names() {
     let scan = scan(&source);
     let coverage = super::coverage(&scan, &test_context()).unwrap();
     assert_eq!(
-        coverage.get(super::WALKED_CONFIGURATION_COUNT),
+        coverage.get(&super::WALKED_CONFIGURATION_COUNT),
         None,
         "conflicting duplicate Config-0 streams must not silently pick one"
     );

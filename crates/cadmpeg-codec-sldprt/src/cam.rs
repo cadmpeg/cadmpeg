@@ -190,23 +190,24 @@ fn transfer_member(
                 notes.push(SldprtLossCode::CamStockValueUnsupported.note(format!(
                     "CAM stock offsets in metres {offsets:?} exceed the model's length range"
                 )));
-                return Ok(());
+                None
+            } else {
+                Some(Choice {
+                    value: Some(StockRule::Relative(BoxOffsets::new(
+                        [
+                            dimensions[1].clone(),
+                            dimensions[3].clone(),
+                            dimensions[5].clone(),
+                        ],
+                        [
+                            dimensions[0].clone(),
+                            dimensions[2].clone(),
+                            dimensions[4].clone(),
+                        ],
+                    ))),
+                    ..Choice::new()
+                })
             }
-            Some(Choice {
-                value: Some(StockRule::Relative(BoxOffsets::new(
-                    [
-                        dimensions[1].clone(),
-                        dimensions[3].clone(),
-                        dimensions[5].clone(),
-                    ],
-                    [
-                        dimensions[0].clone(),
-                        dimensions[2].clone(),
-                        dimensions[4].clone(),
-                    ],
-                ))),
-                ..Choice::new()
-            })
         }
         None => {
             notes.push(SldprtLossCode::CamStockRecordUnread.note(

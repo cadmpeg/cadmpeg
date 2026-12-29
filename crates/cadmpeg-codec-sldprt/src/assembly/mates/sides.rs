@@ -159,11 +159,14 @@ impl SideReader {
         let first = self.wrappers.first()?;
         let first_wrapper = self
             .base
-            .and_then(|base| base.checked_add(FIRST_WRAPPER_OFFSET));
-        if first_wrapper == Some(u32::from(index)) {
+            .and_then(|base| base.checked_add(FIRST_WRAPPER_OFFSET))?;
+        let index = u32::from(index);
+        if index == first_wrapper {
             return Some(first.clone());
         }
-        sole(&self.wrappers[1..]).cloned()
+        (index > first_wrapper)
+            .then(|| sole(&self.wrappers[1..]).cloned())
+            .flatten()
     }
 
     fn tag_ending_at(&self, bytes: &[u8], end: usize) -> Option<Tag> {
