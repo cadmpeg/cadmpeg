@@ -1143,6 +1143,7 @@ mod tests {
                         support,
                         FiniteReal::new(2.0).expect("offset"),
                     )),
+                    None,
                 ),
             )
             .expect("attach offset");
