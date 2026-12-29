@@ -6908,12 +6908,12 @@ impl Reader<'_, '_> {
 
     fn apply_names(
         &mut self,
-        changed: &[&str],
-        removed: &[&str],
-        current_names: &CurrentNamesById<'_>,
-        unheld_names: &mut Vec<&str>,
-        names_delta: &mut BTreeMap<EntityRef, Option<NameEntry>>,
-        named: &mut BTreeSet<EntityRef>,
+        (changed, removed): (&[&str], &[&str]),
+        (current_names, unheld_names): (&CurrentNamesById<'_>, &mut Vec<&str>),
+        (names_delta, named): (
+            &mut BTreeMap<EntityRef, Option<NameEntry>>,
+            &mut BTreeSet<EntityRef>,
+        ),
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
@@ -6969,12 +6969,9 @@ impl Reader<'_, '_> {
         changed.sort_unstable();
         changed.dedup();
         self.apply_names(
-            &changed,
-            &removed,
-            current_names,
-            unheld_names,
-            names_delta,
-            named,
+            (&changed, &removed),
+            (current_names, unheld_names),
+            (names_delta, named),
             holds,
             evaluation,
         );
@@ -6995,12 +6992,9 @@ impl Reader<'_, '_> {
         let changed = sorted_topology_ids(&delta.records);
         let removed = delta.removed.iter().map(RecordRef::id).collect::<Vec<_>>();
         self.apply_names(
-            &changed,
-            &removed,
-            current_names,
-            unheld_names,
-            &mut delta.names,
-            named,
+            (&changed, &removed),
+            (current_names, unheld_names),
+            (&mut delta.names, named),
             holds,
             evaluation,
         );
