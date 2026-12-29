@@ -1284,6 +1284,7 @@ fn group_wire(
     journal: Journal,
     extents: &LogicalExtents,
     group_position: usize,
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<super::wire_body::WireBody> {
     let slots = domain_slots(payload(bytes, group)?, false)?;
     let alloc = runs.reaching(bytes, source, journal, group.source_range().start);
@@ -1298,6 +1299,7 @@ fn group_wire(
         &slots,
         |index, reference, end_anchored| alloc.resolve(index, reference, end_anchored),
         |position| extents.physical(position),
+        refusal,
     )
 }
 
@@ -1509,6 +1511,7 @@ pub(super) fn patches(
                     journal,
                     extents,
                     group_position,
+                    refusal,
                 )
             });
             if let Some(wire) = wire.flatten() {
