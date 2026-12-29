@@ -495,7 +495,8 @@ pub(crate) fn open_conversion(
         }
         ResolvedDestination::File(_) | ResolvedDestination::Stdout => None,
     };
-    let readers = if format == Format::Cadir {
+    let readers = if format == Format::Cadir && matches!(destination, ResolvedDestination::File(_))
+    {
         loader::DigestReaders::Any
     } else if target.encoder.compares_unedited() {
         loader::DigestReaders::Writer(target.encoder.id())

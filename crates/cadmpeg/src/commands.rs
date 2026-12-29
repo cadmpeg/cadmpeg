@@ -5,8 +5,9 @@ use crate::reporting::{
     admit_report_destination, command_report_json, fidelity_diff, fidelity_differs,
     listing::FullReport, print_check_report, print_decode_report, print_dry_run,
     print_export_emission, print_fidelity_summary, print_id_delta, print_source_diff,
-    report_destination_refused, report_failure, write_payload_report, CommandReportBody,
-    CommandResult, Outputs, Payload, ReportCommand, WrittenOutput, REPORT_ON_STDOUT_ADVICE,
+    report_destination_refused, report_failure, report_failure_with, write_payload_report,
+    CommandReportBody, CommandResult, Outputs, Payload, ReportCommand, WrittenOutput,
+    REPORT_ON_STDOUT_ADVICE,
 };
 
 use std::fs::File;
@@ -194,6 +195,7 @@ pub(crate) fn inspect(
     report_path: Option<&ReportDestination>,
     limits: cadmpeg_core::decode::ResourceLimits,
 ) -> CommandResult<()> {
+    let mut refusal_selection = None;
     let result: CommandResult<()> = (|| {
         admit_report_destination(report_path, Some(REPORT_ON_STDOUT_ADVICE))?;
         check_destination_and_report(path, None, report_path)?;
@@ -220,7 +222,12 @@ pub(crate) fn inspect(
             Err(InspectError::Cadir | InspectError::Unrecognized) => {
                 return Err(inspect_unrecognized(inputs, path).into());
             }
-            Err(InspectError::Codec { format, error, .. }) => {
+            Err(InspectError::Codec {
+                format,
+                selection: selected,
+                error,
+            }) => {
+                refusal_selection = Some(InputSelection::from(selected));
                 return Err(ApplicationError::from_codec_failure(
                     path,
                     format,
@@ -279,15 +286,20 @@ pub(crate) fn inspect(
         }
         Ok(())
     })();
-    report_failure(
+    report_failure_with(
         result,
         path,
         report_path,
         ReportCommand::Inspect,
         json,
-        false,
-        false,
-        None,
+        || match refusal_selection {
+            Some(selection) => cadmpeg_core::serde_erase::json::to_value(InspectPayload {
+                selection,
+                summary: None,
+            })
+            .unwrap_or_else(|_| cadmpeg_core::json!({ "summary": null })),
+            None => cadmpeg_core::json!({ "summary": null }),
+        },
     )
 }
 

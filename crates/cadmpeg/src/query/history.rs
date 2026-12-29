@@ -111,8 +111,12 @@ fn table(
             }
             let body_count = match bodies.at(at, limits) {
                 Ok(set) => Some(set.len()),
-                Err(error) if error.resource_limit().is_some() => return Err(error.into()),
-                Err(_) => None,
+                Err(error) => {
+                    if let Some(limit) = error.resource_limit() {
+                        return Err(cadmpeg_core::CodecError::ResourceLimit(limit).into());
+                    }
+                    None
+                }
             };
             let stored = StoredCounts {
                 bodies: body_count,

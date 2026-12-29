@@ -754,7 +754,7 @@ fn switching_to_a_status_only_failed_evaluation_keeps_its_status_and_consumes_it
 fn switching_to_an_exact_content_evaluation_keeps_unapplied_fallback_status_evaluation() {
     let mut document = configured();
     let at = Position::After(Member::Container(id("container", 1)));
-    let fallback = Position::After(Member::Feature(id("feature", 1)));
+    let fallback = after(3);
     let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {
         panic!("ordered");
     };
@@ -791,5 +791,38 @@ fn switching_to_an_exact_content_evaluation_keeps_unapplied_fallback_status_eval
             .iter()
             .any(|evaluation| evaluation.id == id("evaluation", 9)),
         "unapplied status-only fallback evaluation must not be deleted"
+    );
+}
+
+#[test]
+fn switching_with_exact_status_only_and_fallback_content_applies_exact_status() {
+    let mut document = configured();
+    let at = Position::After(Member::Container(id("container", 1)));
+    let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {
+        panic!("ordered");
+    };
+    *rollback = None;
+    document.design.scopes[0].current[0].at = at.clone();
+    let mut exact_failed = evaluation(9, Evaluated::State(at), Some(configuration(2)), None);
+    exact_failed.status = EvaluationStatus::Failed;
+    document.design.evaluations.push(exact_failed);
+
+    switched(&mut document, 2);
+
+    assert_eq!(
+        document.design.scopes[0].current[0].status,
+        EvaluationStatus::Failed
+    );
+    assert_eq!(
+        document.design.scopes[0].current[0].bodies,
+        vec![id::<BodyId>("body", 1)]
+    );
+    assert!(
+        !document
+            .design
+            .evaluations
+            .iter()
+            .any(|evaluation| evaluation.id == id("evaluation", 9)),
+        "applied exact status-only evaluation should be consumed"
     );
 }

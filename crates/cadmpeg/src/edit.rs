@@ -568,7 +568,7 @@ fn switched_features(
     let before_states = match switched.old {
         Some(old) => match before.configured_feature_states(switched.scope, old) {
             Ok(states) => Some(states),
-            Err(EditError::Unstated { .. }) => before_base()?,
+            Err(EditError::Unstated { .. }) => None,
             Err(error) => return Err(rejected(&error)),
         },
         None => before_base()?,
@@ -1233,6 +1233,82 @@ mod tests {
         assert!(
             affected.contains(&feature),
             "switching from Some(false) to None suppression must report feature as affected: {affected:?}"
+        );
+    }
+
+    #[test]
+    fn switched_features_from_unstated_old_config_marks_stated_base_feature_affected() {
+        use cadmpeg_ir::design::configuration::FeatureStateOverride;
+        use cadmpeg_ir::topology::Unstated;
+
+        let mut ir = CadIr::empty();
+        let scope: ProductDefinitionId = id("product-definition", "part");
+        let container: ContainerId = id("container", "timeline");
+        let feature: FeatureId = id("feature", "f1");
+        let old_cfg: ConfigurationId = id("configuration", "old_unstated");
+        let new_cfg: ConfigurationId = id("configuration", "new_stated");
+        ir.model
+            .product_definitions
+            .push(ProductDefinition::new(scope.clone(), Storage::Embedded));
+        ir.design.containers.push(Container::Ordered {
+            id: container.clone(),
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: vec![Member::Feature(feature.clone())],
+            folders: Vec::new(),
+            rollback: Some(Rollback::End),
+            placement: None,
+        });
+        let mut f = Feature::new(
+            feature.clone(),
+            FeatureDefinition::new(FeatureOperation::Native {
+                kind: cadmpeg_ir::codec_name!("test:op"),
+                marker: None,
+                geometry: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            }),
+        );
+        f.suppressed = Some(Dimension::Literal(false));
+        ir.design.features.push(f);
+        ir.design.configurations.push(DesignConfiguration {
+            unstated: Some(Unstated::Members),
+            ..DesignConfiguration::new(old_cfg.clone(), scope.clone(), Overrides::default())
+        });
+        let mut new_overrides = Overrides::default();
+        new_overrides.features.insert(
+            feature.clone(),
+            FeatureStateOverride {
+                suppressed: Some(false),
+                ..FeatureStateOverride::new()
+            },
+        );
+        ir.design.configurations.push(DesignConfiguration::new(
+            new_cfg.clone(),
+            scope.clone(),
+            new_overrides,
+        ));
+        ir.design.scopes.push(DesignScope {
+            definition: scope.clone(),
+            roots: vec![container],
+            active_configuration: Some(old_cfg.clone()),
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+        ir.finalize();
+
+        let switched = SwitchedConfiguration {
+            scope: &scope,
+            old: Some(&old_cfg),
+            new: &new_cfg,
+        };
+        let affected = switched_features(&ir, &ir, &switched).unwrap();
+        assert!(
+            affected.contains(&feature),
+            "switching from an unstated old configuration must mark overridden features affected even when base matches new: {affected:?}"
         );
     }
 }
