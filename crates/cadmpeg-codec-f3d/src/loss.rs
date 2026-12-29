@@ -122,6 +122,7 @@ pub(crate) enum F3dLossCode {
     WorkPlaneOffsetParentUnread,
     WorkPlaneOffsetParentInferred,
     WorkPlaneInputRolesUnchecked,
+    WorkPlaneEdgeListAssumed,
     CylinderPlacementUnbound,
     CylinderLocalFrameAssumed,
     CylinderBodiesUnparsed,
@@ -362,6 +363,7 @@ pub(crate) enum F3dLossCode {
     FeatureComponentInsertMembershipAssumed,
     FeatureComponentInsertAmbiguous,
     FeatureComponentInsertFrameFormAssumed,
+    FeatureComponentInsertKeyAssumed,
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
     FeatureDerivedInstanceUnplacedSuppressed,
@@ -377,6 +379,7 @@ pub(crate) enum F3dLossCode {
     FeatureTimelineOwnerCompeting,
     FeatureTimelineNullSlotAssumed,
     FeatureTimelineOwnerUnpaired,
+    FeatureOrderUnread,
     FeaturePatternFeatureSeedSubstituted,
     /// The axis selection of a Revolve identifies no line, or an entity that does
     /// not state the stored line, so the axis is the line that the selection stores.
@@ -1186,6 +1189,7 @@ impl F3dLossCode {
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
             Self::WorkPlaneOffsetParentInferred => "work-plane.offset-parent-inferred",
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
+            Self::WorkPlaneEdgeListAssumed => "work-plane.edge-list-assumed",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
             Self::CylinderBodiesUnparsed => "feature.cylinder-bodies-unparsed",
@@ -1436,6 +1440,7 @@ impl F3dLossCode {
             Self::FeatureComponentInsertFrameFormAssumed => {
                 "feature.component-insert-frame-form-assumed"
             }
+            Self::FeatureComponentInsertKeyAssumed => "feature.component-insert-key-assumed",
             Self::FeatureDerivedInstanceSourcesUnresolved => {
                 "feature.derived-instance-sources-unresolved"
             }
@@ -1462,6 +1467,7 @@ impl F3dLossCode {
             Self::FeatureTimelineOwnerCompeting => "feature.timeline-owner-competing",
             Self::FeatureTimelineNullSlotAssumed => "feature.timeline-null-slot-assumed",
             Self::FeatureTimelineOwnerUnpaired => "feature.timeline-owner-unpaired",
+            Self::FeatureOrderUnread => "feature.order-unread",
             Self::FeaturePatternFeatureSeedSubstituted => {
                 "feature.pattern-feature-seed-substituted"
             }
@@ -2514,6 +2520,7 @@ impl F3dLossCode {
             | Self::WorkPlaneOffsetParentUnread
             | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
+            | Self::WorkPlaneEdgeListAssumed
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::CylinderBodiesUnparsed
@@ -2682,6 +2689,7 @@ impl F3dLossCode {
             | Self::FeatureComponentInsertMembershipAssumed
             | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
+            | Self::FeatureComponentInsertKeyAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
             | Self::FeatureDerivedInstanceUnplacedSuppressed
@@ -2694,6 +2702,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerCompeting
             | Self::FeatureTimelineNullSlotAssumed
             | Self::FeatureTimelineOwnerUnpaired
+            | Self::FeatureOrderUnread
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
@@ -3489,6 +3498,7 @@ impl F3dLossCode {
             | Self::FeatureComponentInsertMembershipAssumed
             | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
+            | Self::FeatureComponentInsertKeyAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
             | Self::FeatureDerivedInstanceUnplacedSuppressed
@@ -3501,6 +3511,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerCompeting
             | Self::FeatureTimelineNullSlotAssumed
             | Self::FeatureTimelineOwnerUnpaired
+            | Self::FeatureOrderUnread
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
@@ -3555,6 +3566,7 @@ impl F3dLossCode {
             | Self::WorkPlaneOffsetParentUnread
             | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
+            | Self::WorkPlaneEdgeListAssumed
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::CylinderBodiesUnparsed
@@ -4335,6 +4347,7 @@ mod tests {
                 "work-plane.offset-parent-unread",
                 "work-plane.offset-parent-inferred",
                 "work-plane.input-roles-unchecked",
+                "work-plane.edge-list-assumed",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",
                 "feature.cylinder-bodies-unparsed",
@@ -4541,6 +4554,7 @@ mod tests {
                 "feature.component-insert-membership-assumed",
                 "feature.component-insert-ambiguous",
                 "feature.component-insert-frame-form-assumed",
+                "feature.component-insert-key-assumed",
                 "feature.derived-instance-sources-unresolved",
                 "feature.derived-instance-carrier-placement-assumed",
                 "feature.derived-instance-unplaced-suppressed",
@@ -4553,6 +4567,7 @@ mod tests {
                 "feature.timeline-owner-competing",
                 "feature.timeline-null-slot-assumed",
                 "feature.timeline-owner-unpaired",
+                "feature.order-unread",
                 "feature.pattern-feature-seed-substituted",
                 "feature.revolve-axis-stored-line-assumed",
                 "feature.revolve-plane-work-plane-assumed",

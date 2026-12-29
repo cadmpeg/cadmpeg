@@ -4,7 +4,7 @@ use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use crate::feature::maps::{BoundaryPiece, ProfileRead, RegionRead};
-use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+use crate::sketch::read::{CurveUse, PlaneFrame, ReadCurve, ReadEntity, ReadSketch};
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -103,7 +103,7 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
             })
             .collect::<Vec<_>>()
     };
-    let axes = SketchAxes::new(
+    let axes = PlaneFrame::new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
@@ -115,8 +115,8 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
         name: None,
         frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
             axes.origin,
-            axes.normal,
-            axes.u_axis,
+            axes.normal.into(),
+            axes.u_axis.into(),
         ),
         axes,
         profiles: vec![uses(0..4), uses(4..5)],
@@ -329,10 +329,25 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("synthetic profile fixture");
-    let wires = super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
+    let (wires, incomplete) =
+        super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
+    assert_eq!(incomplete, super::IncompleteWires::default());
     assert_eq!(wires, vec![profile_body((0.0, 0.0)).wires.remove(0)]);
-    brep.coedges.pop();
-    let wires = super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
+    let popped = brep.coedges.pop().expect("coedge");
+    let (wires, incomplete) =
+        super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
+    assert_eq!(incomplete.missing_coedges, 1);
+    assert_eq!(incomplete.missing_vertices, 0);
+    assert_eq!(wires.len(), 1);
+    assert_eq!(wires[0].key, 7);
+    assert!(wires[0].edges.is_empty());
+
+    brep.coedges.push(popped);
+    brep.vertices.pop();
+    let (wires, incomplete) =
+        super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
+    assert_eq!(incomplete.missing_coedges, 0);
+    assert_eq!(incomplete.missing_vertices, 1);
     assert_eq!(wires.len(), 1);
     assert_eq!(wires[0].key, 7);
     assert!(wires[0].edges.is_empty());
@@ -1137,5 +1152,75 @@ fn ring_nesting_refuses_crossing_loops() {
     };
     assert!(
         super::ring_nesting(&[rect(0.0, 0.0, 10.0, 10.0), rect(5.0, 5.0, 15.0, 15.0)]).is_none()
+    );
+}
+
+#[test]
+fn trimmed_marked_regions_honor_explicit_inner_marks() {
+    let (sketch, mut entities) = square_with_hole();
+    entities.push(entity(
+        16,
+        PlanarCurve::Line {
+            start: point(15.0, 0.0),
+            end: point(15.0, 20.0),
+        },
+    ));
+    let mut body = profile_body((0.0, 0.0));
+    body.wires[0] = ProfileWire {
+        key: 7,
+        edges: vec![
+            edge(1, (0.0, 0.0), (15.0, 0.0)),
+            edge(6, (15.0, 0.0), (15.0, 20.0)),
+            edge(3, (15.0, 20.0), (0.0, 20.0)),
+            edge(4, (0.0, 20.0), (0.0, 0.0)),
+        ],
+    };
+    let bodies = [body];
+    let links = [kernel_link(20, 7), kernel_link(21, 8)];
+    let index = index(&bodies, &links, &entities);
+    let profile = index
+        .material_marked(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            &[false, false],
+        )
+        .expect("trimmed marked profile");
+    let regions = regions_of(profile);
+    assert_eq!(regions.len(), 2, "{regions:?}");
+    let mut found = regions
+        .into_iter()
+        .map(|region| {
+            let crate::feature::maps::RegionRead::Trimmed { outer, holes } = region else {
+                panic!("trimmed region");
+            };
+            let mut ids = outer
+                .into_iter()
+                .map(|piece| piece.entity.as_str().to_owned())
+                .collect::<Vec<_>>();
+            ids.sort();
+            let holes = holes
+                .into_iter()
+                .map(|hole| {
+                    let mut ids = hole
+                        .into_iter()
+                        .map(|piece| piece.entity.as_str().to_owned())
+                        .collect::<Vec<_>>();
+                    ids.sort();
+                    ids
+                })
+                .collect::<Vec<_>>();
+            (ids, holes)
+        })
+        .collect::<Vec<_>>();
+    found.sort();
+    let id = |ordinal| format!("inventor:design:sketch-entity#segment-{ordinal}");
+    assert_eq!(
+        found,
+        [
+            (vec![id(11), id(13), id(14), id(16)], vec![vec![id(15)]]),
+            (vec![id(15)], vec![]),
+        ]
     );
 }
