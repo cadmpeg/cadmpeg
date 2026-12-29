@@ -1753,11 +1753,13 @@ fn container_inventory(data: &[u8], outer: Option<&InnerDir>) -> OuterContainerI
     }
 }
 
+type OuterInventoryRead<'a> = (OuterContainerInventory, Option<Cow<'a, [u8]>>);
+
 fn outer_container_inventory_charged<'a>(
     ctx: Option<&DecodeContext<'_>>,
     data: &'a [u8],
     outer: &InnerDir,
-) -> Result<(OuterContainerInventory, Option<Cow<'a, [u8]>>), CodecError> {
+) -> Result<OuterInventoryRead<'a>, CodecError> {
     let mut data_descriptors = outer
         .descriptors
         .iter()

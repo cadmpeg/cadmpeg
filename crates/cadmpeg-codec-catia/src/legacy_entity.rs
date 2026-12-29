@@ -123,10 +123,10 @@ impl<'a> RunStreams<'a> {
             None => Vec::new(),
         };
         Ok(Self {
-            fragmented,
             data,
             openers,
             directory_offset,
+            fragmented,
         })
     }
 
