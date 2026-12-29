@@ -2349,8 +2349,8 @@ mod tests {
             .try_into()
             .expect("one face run");
         assert!(super::edge_walk(&bytes, range.end).is_none());
-        assert!(point_run::display_run(&bytes, range.start, 1).is_some());
-        assert!(parse_trim_chain(&bytes, range.start, 1, 1).is_none());
+        assert!(super::point_run::display_run(&bytes, range.start, 1).is_some());
+        assert!(super::parse_trim_chain(&bytes, range.start, 1, 1).is_none());
         let (ir, report, _) = attached(&bytes);
         assert!(ir.model.tessellations.is_empty());
         let loss = report
