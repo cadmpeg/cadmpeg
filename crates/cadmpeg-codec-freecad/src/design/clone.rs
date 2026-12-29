@@ -101,11 +101,7 @@ fn read_copy(
 }
 
 fn placement(owned: &[&PropertyRecord]) -> Option<Transform> {
-    match property(owned, "Placement") {
-        Some(property) => crate::placement::placement_matrix_unreported(property)
-            .map(crate::native::frame::FiniteFrame::transform),
-        None => Some(Transform::identity()),
-    }
+    crate::placement::placement_transform_or_identity(property(owned, "Placement"))
 }
 
 pub(super) fn settle(geometry: &Topology, features: &mut [ReadFeature]) {

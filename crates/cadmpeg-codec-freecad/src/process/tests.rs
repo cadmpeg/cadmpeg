@@ -1488,6 +1488,7 @@ fn a_cyclic_group_in_a_job_reports_a_loss() {
     let read = Read::new(
         "",
         &document(&[
+            SOLID,
             ("Path::FeaturePython", "Job", &job),
             ("App::DocumentObjectGroup", "Operations", &ops),
             ("App::DocumentObjectGroup", "GroupA", &group_a),

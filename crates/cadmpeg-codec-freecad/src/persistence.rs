@@ -150,12 +150,6 @@ pub(crate) fn resolve_side_entries(
             continue;
         };
         for name in side_entries.iter().filter(|name| !has_entry(name)) {
-            if required_files.contains(name) && property.type_name != EXACT_SHAPE_TYPE {
-                return Err(CodecError::malformed(format_args!(
-                    "property {} references missing side entry {name}",
-                    property.id
-                )));
-            }
             if given_up.contains(name) {
                 continue;
             }
@@ -823,16 +817,33 @@ pub(crate) fn sole_element<'a, 'input>(
     elements.next().filter(|_| elements.next().is_none())
 }
 
+pub(crate) fn sole_element_or<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    missing_or_multiple: impl std::fmt::Display,
+) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
+    sole_element(node).ok_or_else(|| CodecError::malformed(missing_or_multiple))
+}
+
+pub(crate) fn sole_tagged_element<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+    tag: &str,
+    missing_or_multiple: impl std::fmt::Display,
+    wrong_tag: impl std::fmt::Display,
+) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
+    let root = sole_element_or(node, missing_or_multiple)?;
+    if !root.has_tag_name(tag) {
+        return Err(CodecError::malformed(wrong_tag));
+    }
+    Ok(root)
+}
+
 fn single_value_element<'a, 'input>(
     property: roxmltree::Node<'a, 'input>,
     tag: &str,
     type_name: &str,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    sole_element(property)
-        .filter(|value| value.has_tag_name(tag))
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!("{type_name} requires exactly one {tag} value"))
-        })
+    let message = format_args!("{type_name} requires exactly one {tag} value");
+    sole_tagged_element(property, tag, message, message)
 }
 
 fn counted_children<'a, 'input>(
@@ -996,19 +1007,29 @@ fn bool_attr(value: Option<&str>) -> Option<bool> {
     value.map(|value| matches!(value, "1" | "true" | "True" | "TRUE"))
 }
 
+pub(crate) fn unique_child_element<'a, 'input>(
+    parent: roxmltree::Node<'a, 'input>,
+    tag: &str,
+    duplicate_error: impl std::fmt::Display,
+) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
+    let mut children = parent.children().filter(|node| node.has_tag_name(tag));
+    let first = children.next();
+    if children.next().is_some() {
+        Err(CodecError::malformed(duplicate_error))
+    } else {
+        Ok(first)
+    }
+}
+
 pub(crate) fn unique_section<'a, 'input>(
     root: roxmltree::Node<'a, 'input>,
     tag: &str,
 ) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
-    let mut sections = root.children().filter(|node| node.has_tag_name(tag));
-    let first = sections.next();
-    if sections.next().is_some() {
-        Err(CodecError::malformed(format_args!(
-            "Document.xml has duplicate {tag} sections"
-        )))
-    } else {
-        Ok(first)
-    }
+    unique_child_element(
+        root,
+        tag,
+        format_args!("Document.xml has duplicate {tag} sections"),
+    )
 }
 
 #[cfg(test)]

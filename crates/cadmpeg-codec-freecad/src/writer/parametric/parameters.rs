@@ -288,26 +288,15 @@ pub(super) fn formula_of<'a>(
 fn check(
     parameter: &DesignParameter,
     scope: &ProductDefinitionId,
-    rows: &BTreeMap<&ParameterId, usize>,
+    ids: &std::collections::BTreeSet<&ParameterId>,
 ) -> Result<(), CodecError> {
-    let id = &parameter.id;
     if &parameter.scope != scope {
-        return Err(unsupported(format!("parameter {id}: foreign scope")));
+        return Err(unsupported(format!(
+            "parameter {}: foreign scope",
+            parameter.id
+        )));
     }
-    let ParameterDefinition::Expression(Expression::Neutral(tree)) = &parameter.definition else {
-        return Ok(());
-    };
-    let mut targets = tree
-        .0
-        .references()
-        .into_iter()
-        .filter_map(ParameterRef::local);
-    match targets.find(|target| !rows.contains_key(target)) {
-        Some(target) => Err(CodecError::malformed(format_args!(
-            "parameter {id}: unresolved parameter reference to {target}"
-        ))),
-        None => Ok(()),
-    }
+    super::records::check_local_targets(parameter, ids)
 }
 
 impl Parameters {
@@ -322,14 +311,12 @@ impl Parameters {
                 "parameter count exceeds the FreeCAD sheet row limit",
             ));
         }
+        let ids = super::records::check_unique_parameter_ids(records)?;
         let by_id: BTreeMap<_, _> = records.iter().map(|p| (&p.id, p)).collect();
-        if by_id.len() != records.len() {
-            return Err(CodecError::malformed("duplicate parameter id"));
-        }
         let rows: BTreeMap<_, _> = by_id.keys().copied().zip(1..).collect();
         let parameters = by_id.into_values().collect::<Vec<_>>();
         for parameter in &parameters {
-            check(parameter, scope, &rows)?;
+            check(parameter, scope, &ids)?;
         }
         let quantity = |index: usize| match parameters[index].kind {
             Some(ValueKind::Quantity(quantity)) => Some(quantity),

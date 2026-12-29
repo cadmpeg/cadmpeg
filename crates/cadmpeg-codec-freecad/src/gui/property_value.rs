@@ -386,11 +386,10 @@ fn sole_gui_value<'a, 'input>(
     property_name: &str,
     tag: &str,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    crate::persistence::sole_element(property).ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "GUI property {property_name} requires one {tag} value"
-        ))
-    })
+    crate::persistence::sole_element_or(
+        property,
+        format_args!("GUI property {property_name} requires one {tag} value"),
+    )
 }
 
 pub(super) fn sole_gui_list<'a, 'input>(
@@ -398,13 +397,12 @@ pub(super) fn sole_gui_list<'a, 'input>(
     property_name: &str,
     tag: &str,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    let root = sole_gui_value(property, property_name, tag)?;
-    if !root.has_tag_name(tag) {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires a leading {tag} value"
-        )));
-    }
-    Ok(root)
+    crate::persistence::sole_tagged_element(
+        property,
+        tag,
+        format_args!("GUI property {property_name} requires one {tag} value"),
+        format_args!("GUI property {property_name} requires a leading {tag} value"),
+    )
 }
 
 pub(super) fn gui_list_count(

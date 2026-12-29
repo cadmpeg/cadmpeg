@@ -84,6 +84,30 @@ fn recover(error: CodecError) -> Result<(), CodecError> {
     }
 }
 
+fn read_arena_each<'a, T: DeserializeOwned>(
+    ctx: &DecodeContext<'_>,
+    namespace: &'a NativeNamespace,
+    arena: &str,
+) -> Result<Vec<(&'a str, Option<T>)>, CodecError> {
+    let ids = namespace
+        .arenas()
+        .get(arena)
+        .into_iter()
+        .flatten()
+        .map(cadmpeg_ir::native::NativeRecord::id);
+    let mut read = Vec::new();
+    for (id, record) in ids.zip(namespace.arena_iter_as_for_decode::<T>(ctx, arena)) {
+        match record {
+            Ok(record) => read.push((id, Some(record))),
+            Err(error) => {
+                recover(error.into())?;
+                read.push((id, None));
+            }
+        }
+    }
+    Ok(read)
+}
+
 fn read_arena<T: DeserializeOwned + Send>(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -95,21 +119,12 @@ fn read_arena<T: DeserializeOwned + Send>(
     }) {
         return Ok((read, Vec::new()));
     }
-    let ids = namespace
-        .arenas()
-        .get(arena)
-        .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id);
     let mut read = Vec::new();
     let mut unreadable = Vec::new();
-    for (id, record) in ids.zip(namespace.arena_iter_as_for_decode::<T>(ctx, arena)) {
+    for (id, record) in read_arena_each::<T>(ctx, namespace, arena)? {
         match record {
-            Ok(record) => read.push(record),
-            Err(error) => {
-                recover(error.into())?;
-                unreadable.push(id.to_owned());
-            }
+            Some(record) => read.push(record),
+            None => unreadable.push(id.to_owned()),
         }
     }
     Ok((read, unreadable))
@@ -427,7 +442,10 @@ fn written_document(
     };
     let mut writable = properties.to_vec();
     let mut kept = BTreeSet::new();
-    for _ in 0..4 {
+    // Each property transitions at most twice (edited -> stored -> kept), plus one final check.
+    let max_rounds = 2 * properties.len() + 1;
+    for _ in 0..max_rounds {
+        let before = (stored.len(), kept.len());
         let patch = patch_document(ctx, source, &writable, &kept)?;
         if fall_back(&mut writable, &mut stored, &mut kept, patch.unwritten) {
             continue;
@@ -474,6 +492,9 @@ fn written_document(
             ));
         }
         fall_back(&mut writable, &mut stored, &mut kept, differing);
+        if (stored.len(), kept.len()) == before {
+            break;
+        }
     }
     stored_document(
         ctx,

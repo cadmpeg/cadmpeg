@@ -314,7 +314,7 @@ pub(super) fn lower(
         geometry.push(item);
     }
     check_region(region, &curves)?;
-    boundary::check(&geometry)?;
+    boundary::check(&geometry, ir.tolerances.linear.get())?;
     if !sketch.loops.is_empty() {
         dropped(
             losses,

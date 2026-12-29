@@ -39,18 +39,11 @@ pub(super) fn unique_child<'a, 'input>(
     parent: roxmltree::Node<'a, 'input>,
     tag: &str,
 ) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
-    let mut children = parent
-        .children()
-        .filter(|child| child.is_element() && child.has_tag_name(tag));
-    let Some(first) = children.next() else {
-        return Ok(None);
-    };
-    if children.next().is_some() {
-        return Err(CodecError::Malformed(
-            "GUI record has multiple child containers".into(),
-        ));
-    }
-    Ok(Some(first))
+    crate::persistence::unique_child_element(
+        parent,
+        tag,
+        "GUI record has multiple child containers",
+    )
 }
 
 pub(super) fn append_native_provider(

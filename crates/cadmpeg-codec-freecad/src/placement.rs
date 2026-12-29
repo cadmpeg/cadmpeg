@@ -128,6 +128,15 @@ pub(crate) fn placement_matrix_unreported(property: &PropertyRecord) -> Option<F
     placement_matrix_value(property).ok()
 }
 
+pub(crate) fn placement_transform_or_identity(
+    property: Option<&PropertyRecord>,
+) -> Option<Transform> {
+    match property {
+        Some(property) => placement_matrix_unreported(property).map(FiniteFrame::transform),
+        None => Some(Transform::identity()),
+    }
+}
+
 pub(crate) fn placement_components(values: &[f64]) -> Option<FiniteFrame> {
     let [px, py, pz, x, y, z, w] = *<&[f64; 7]>::try_from(values).ok()?;
     placement_components_admitted(FiniteVector::new([px, py, pz, x, y, z, w])?)

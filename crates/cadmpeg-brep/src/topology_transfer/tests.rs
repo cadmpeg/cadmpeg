@@ -441,17 +441,17 @@ fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
 }
 
 fn transfer_text_brep(text: &str) -> cadmpeg_ir::document::CadIr {
-    let (shape_set, _) = crate::parse_text(text.as_bytes()).expect("parse text brep");
+    let (facts, version) = crate::parse_text(text.as_bytes()).expect("parse text brep");
+    let shape_payload = crate::ShapePayload::Text { version, facts };
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let mut ir = cadmpeg_ir::document::CadIr::new(cadmpeg_ir::document::IrDocument::new(
-        cadmpeg_ir::codec_id!("brep"),
-    ));
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut losses = Vec::new();
     let payload = crate::BrepPayloadRef {
         id: "test-payload",
-        payload: &shape_set,
+        property: "test-property",
+        payload: &shape_payload,
     };
     super::transfer(
         &ctx,
@@ -485,12 +485,12 @@ Ed 0.001 1 1 0 7 1 2 1 0 0 1001000 +3 0 -2 0 *\n\
 +1 0 *";
     let ir = transfer_text_brep(text);
     let referenced: std::collections::HashSet<&str> = ir
-        .topology
+        .model
         .edges
         .iter()
         .filter_map(|edge| edge.curve().map(|id| id.as_str()))
         .chain(
-            ir.topology
+            ir.model
                 .coedges
                 .iter()
                 .filter_map(|coedge| coedge.use_curve.as_ref().map(|id| id.as_str())),
@@ -531,7 +531,7 @@ Fa 0 0.001 0 0 2 1 1001000 *\n\
     let TessellationMesh::List {
         triangles: placed_tris,
         ..
-    } = &ir.model.tessellations[0].mesh
+    } = ir.model.tessellations[0].mesh()
     else {
         panic!("expected list tessellation");
     };

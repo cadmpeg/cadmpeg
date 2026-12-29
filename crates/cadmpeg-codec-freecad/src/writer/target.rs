@@ -565,22 +565,7 @@ fn read_entries(
             Vec::new(),
         ));
     }
-    let ids = namespace
-        .arenas()
-        .get("entries")
-        .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id);
-    let mut read = Vec::new();
-    for (id, record) in ids.zip(namespace.arena_iter_as_for_decode::<StoredEntry>(ctx, "entries")) {
-        match record {
-            Ok(record) => read.push((id, Some(record))),
-            Err(error) => {
-                super::recover(error.into())?;
-                read.push((id, None));
-            }
-        }
-    }
+    let read = super::read_arena_each::<StoredEntry>(ctx, namespace, "entries")?;
     let checked = Schedule::default().map(read.len(), |at| {
         read[at].1.as_ref().and_then(StoredEntry::check)
     });

@@ -610,7 +610,7 @@ fn mirrors(
 }
 
 fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, LinkOccurrence)> {
-    let property = |name: &str| owned.iter().copied().find(|property| property.name == name);
+    let property = |name: &str| crate::native::property(owned, name);
     let [Some(source)] = property("Source")?.links() else {
         return None;
     };
@@ -692,6 +692,9 @@ fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, L
 }
 
 pub(super) fn vector(property: &PropertyRecord) -> Option<Vector3> {
+    if !crate::property_type::is_vector_type(&property.type_name) {
+        return None;
+    }
     let [value] = property.values() else {
         return None;
     };
