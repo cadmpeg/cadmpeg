@@ -80,6 +80,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeaturePartCopyAssumed,
     FeaturePartCopyUnread,
     FeatureBooleanTargetAssumed,
+    FeatureBooleanTargetUnread,
     FeatureRollbackUnread,
     FeatureFolderUnread,
     FeatureFolderNameUnread,
@@ -112,6 +113,8 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureBodyBoxAssumed,
     FeatureOpenProfileClosureAssumed,
     FeatureOpenProfileClosureUnread,
+    FeatureExternalVertexAssumed,
+    FeatureConstructionStateAssumed,
     FeatureKeyPointPickAssumed,
     FeatureKeyPointSidesAssumed,
     FeatureLimitPlanesAssumed,
@@ -142,6 +145,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeaturePatternUnread,
     FeaturePatternOccurrencesUnread,
     FeaturePatternSeedsAssumed,
+    FeaturePatternCurveAssumed,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
     FeatureConstructionExtrudeAssumed,
@@ -183,6 +187,7 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalLoftedFlangeUnread,
     SheetMetalLoftedFlangeAssumed,
     SheetMetalLoftedFlangeNotTransferred,
+    SheetMetalContourFlangeAttachmentAssumed,
     SheetMetalContourThicknessAssumed,
     SheetMetalBendOperandUnread,
     SheetMetalCornerFieldUnread,
@@ -487,6 +492,10 @@ impl SolidEdgeLossCode {
                 "feature.boolean-target-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeatureBooleanTargetUnread => (
+                "feature.boolean-target-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::FeaturePartCopyUnread => {
                 ("feature.part-copy-unread", LossTaxonomy::RecordNotTyped)
             }
@@ -683,6 +692,14 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureCsysUnread => ("feature.csys-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureExternalVertexAssumed => (
+                "feature.external-vertex-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureConstructionStateAssumed => (
+                "feature.construction-state-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureConstructionOffsetAssumed => (
                 "feature.construction-offset-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -717,6 +734,10 @@ impl SolidEdgeLossCode {
             ),
             Self::FeaturePatternSeedsAssumed => (
                 "feature.pattern-seeds-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeaturePatternCurveAssumed => (
+                "feature.pattern-curve-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
@@ -830,6 +851,10 @@ impl SolidEdgeLossCode {
             ),
             Self::FeatureConstructionLoftAssumed => (
                 "feature.construction-loft-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SheetMetalContourFlangeAttachmentAssumed => (
+                "sheet-metal.contour-flange-attachment-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SheetMetalContourFlangeUnread => (
@@ -1182,6 +1207,7 @@ mod tests {
             SolidEdgeLossCode::FeatureCurveByTableAssumed,
             SolidEdgeLossCode::SheetMetalTabAssumed,
             SolidEdgeLossCode::SheetMetalInsertBendAssumed,
+            SolidEdgeLossCode::FeaturePatternCurveAssumed,
         ] {
             assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
         }
@@ -1209,6 +1235,10 @@ mod tests {
             (
                 SolidEdgeLossCode::FeatureCurveByTableAssumed,
                 "feature.curve-by-table-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeaturePatternCurveAssumed,
+                "feature.pattern-curve-assumed",
             ),
             (
                 SolidEdgeLossCode::SheetMetalTabAssumed,

@@ -16,22 +16,6 @@ pub struct DesignEdgeRecipeSelectorContext {
     pub boundary_count_matching_edge_slots: Vec<i64>,
 }
 
-#[derive(Serialize)]
-struct DesignEdgeRecipeSelectorContextRef<'a> {
-    selector: i32,
-    clause_entries: SliceColumn<
-        'a,
-        Option<DesignEdgeRecipeSelectorClause>,
-        Option<&'a DesignTopologyRecipeEntry>,
-    >,
-    clause_triplet_edge_slots:
-        SliceColumn<'a, Option<DesignEdgeRecipeSelectorClause>, Option<&'a [Vec<i64>; 2]>>,
-    incidence_matching_edge_slots: &'a [i64],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    unique_incidence_edge_slot: Option<i64>,
-    boundary_count_matching_edge_slots: &'a [i64],
-}
-
 impl Serialize for DesignEdgeRecipeSelectorContext {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignEdgeRecipeSelectorContextRef {
@@ -65,31 +49,32 @@ impl DesignEdgeRecipeSelectorContext {
     }
 }
 
-/// Serialized selector context.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DesignEdgeRecipeSelectorContextWire {
-    /// Selector value stored in each grouped entry.
-    selector: i32,
-    /// Entry from each ordered recipe clause; a selector occurs at most once in
-    /// one clause.
-    clause_entries: Vec<Option<DesignTopologyRecipeEntry>>,
-    /// Changed historical edge slots at the loop position named by each of the
-    /// two triplets in each present clause entry.
-    clause_triplet_edge_slots: Vec<Option<[Vec<i64>; 2]>>,
-    /// Changed historical edges satisfying both triplets of every present
-    /// clause entry.
-    incidence_matching_edge_slots: Vec<i64>,
-    /// The sole incidence-compatible historical edge when the matching set is
-    /// a singleton.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_unique_incidence_edge_slot"
-    )]
-    unique_incidence_edge_slot: Option<i64>,
-    /// Changed historical edges whose incident loop counts satisfy every
-    /// present clause entry.
-    boundary_count_matching_edge_slots: Vec<i64>,
+crate::wire_forms::wire_forms! {
+    /// Serialized selector context.
+    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    struct DesignEdgeRecipeSelectorContextWire;
+    #[derive(Serialize)]
+    struct DesignEdgeRecipeSelectorContextRef<'a>;
+    {
+        /// Selector value stored in each grouped entry.
+        selector: i32,
+        /// Entry from each ordered recipe clause; a selector occurs at most once in
+        /// one clause.
+        clause_entries: Vec<Option<DesignTopologyRecipeEntry>> => SliceColumn< 'a, Option<DesignEdgeRecipeSelectorClause>, Option<&'a DesignTopologyRecipeEntry>, >,
+        /// Changed historical edge slots at the loop position named by each of the
+        /// two triplets in each present clause entry.
+        clause_triplet_edge_slots: Vec<Option<[Vec<i64>; 2]>> => SliceColumn<'a, Option<DesignEdgeRecipeSelectorClause>, Option<&'a [Vec<i64>; 2]>>,
+        /// Changed historical edges satisfying both triplets of every present
+        /// clause entry.
+        incidence_matching_edge_slots: Vec<i64> => &'a [i64],
+        /// The sole incidence-compatible historical edge when the matching set is
+        /// a singleton.
+        #[serde(default, deserialize_with = "deserialize_unique_incidence_edge_slot", skip_serializing_if = "Option::is_none")]
+        unique_incidence_edge_slot: Option<i64>,
+        /// Changed historical edges whose incident loop counts satisfy every
+        /// present clause entry.
+        boundary_count_matching_edge_slots: Vec<i64> => &'a [i64],
+    }
 }
 
 impl TryFrom<DesignEdgeRecipeSelectorContextWire> for DesignEdgeRecipeSelectorContext {
@@ -133,29 +118,6 @@ impl TryFrom<DesignEdgeRecipeSelectorContextWire> for DesignEdgeRecipeSelectorCo
     }
 }
 
-#[cfg(test)]
-impl From<DesignEdgeRecipeSelectorContext> for DesignEdgeRecipeSelectorContextWire {
-    fn from(context: DesignEdgeRecipeSelectorContext) -> Self {
-        let unique_incidence_edge_slot = context.unique_incidence_edge_slot();
-        let (clause_entries, clause_triplet_edge_slots) = context
-            .clauses
-            .into_iter()
-            .map(|clause| match clause {
-                Some(clause) => (Some(clause.entry), Some(clause.triplet_edge_slots)),
-                None => (None, None),
-            })
-            .unzip();
-        Self {
-            selector: context.selector,
-            clause_entries,
-            clause_triplet_edge_slots,
-            incidence_matching_edge_slots: context.incidence_matching_edge_slots,
-            unique_incidence_edge_slot,
-            boundary_count_matching_edge_slots: context.boundary_count_matching_edge_slots,
-        }
-    }
-}
-
 /// Standard delimiter structure following an edge recipe's common prologue.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignEdgeRecipeStructure {
@@ -191,12 +153,6 @@ pub struct DesignSurfacePatchRecipeStructure {
     pub clauses: [DesignSurfacePatchRecipeClause; 2],
 }
 
-#[derive(Serialize)]
-struct DesignSurfacePatchRecipeStructureRef<'a> {
-    root: i32,
-    clauses: &'a [DesignSurfacePatchRecipeClause; 2],
-}
-
 impl Serialize for DesignSurfacePatchRecipeStructure {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignSurfacePatchRecipeStructureRef {
@@ -207,10 +163,15 @@ impl Serialize for DesignSurfacePatchRecipeStructure {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct DesignSurfacePatchRecipeStructureWire {
-    root: i32,
-    clauses: Vec<DesignSurfacePatchRecipeClause>,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    struct DesignSurfacePatchRecipeStructureWire;
+    #[derive(Serialize)]
+    struct DesignSurfacePatchRecipeStructureRef<'a>;
+    {
+        root: i32,
+        clauses: Vec<DesignSurfacePatchRecipeClause> => &'a [DesignSurfacePatchRecipeClause; 2],
+    }
 }
 
 impl TryFrom<DesignSurfacePatchRecipeStructureWire> for DesignSurfacePatchRecipeStructure {
@@ -224,16 +185,6 @@ impl TryFrom<DesignSurfacePatchRecipeStructureWire> for DesignSurfacePatchRecipe
             "surface patch recipe clauses must contain exactly two clauses".to_owned()
         })?;
         Ok(Self { clauses })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignSurfacePatchRecipeStructure> for DesignSurfacePatchRecipeStructureWire {
-    fn from(value: DesignSurfacePatchRecipeStructure) -> Self {
-        Self {
-            root: 2,
-            clauses: value.clauses.into(),
-        }
     }
 }
 
@@ -251,15 +202,6 @@ pub struct DesignSurfacePatchRecipeClause {
     pub entries: Vec<DesignTopologyRecipeEntry>,
 }
 
-#[derive(Serialize)]
-struct DesignSurfacePatchRecipeClauseRef<'a> {
-    fields: &'a [Vec<i32>],
-    face_reference_ordinals: &'a [u32],
-    edge_reference_ordinals: [u32; 2],
-    payload_entry_count: usize,
-    entries: &'a [DesignTopologyRecipeEntry],
-}
-
 impl Serialize for DesignSurfacePatchRecipeClause {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignSurfacePatchRecipeClauseRef {
@@ -273,18 +215,23 @@ impl Serialize for DesignSurfacePatchRecipeClause {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct DesignSurfacePatchRecipeClauseWire {
-    /// Boundary-face and incident-edge fields before the counted topology payload.
-    fields: Vec<Vec<i32>>,
-    /// Zero-based face-reference ordinals named by the clause's leading face fields.
-    face_reference_ordinals: Vec<u32>,
-    /// Zero-based edge-reference ordinals named by the third and fifth fields.
-    edge_reference_ordinals: [u32; 2],
-    /// Number of eight-word topology entries in the payload.
-    payload_entry_count: usize,
-    /// Ordered topology entries in the payload.
-    entries: Vec<DesignTopologyRecipeEntry>,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    struct DesignSurfacePatchRecipeClauseWire;
+    #[derive(Serialize)]
+    struct DesignSurfacePatchRecipeClauseRef<'a>;
+    {
+        /// Boundary-face and incident-edge fields before the counted topology payload.
+        fields: Vec<Vec<i32>> => &'a [Vec<i32>],
+        /// Zero-based face-reference ordinals named by the clause's leading face fields.
+        face_reference_ordinals: Vec<u32> => &'a [u32],
+        /// Zero-based edge-reference ordinals named by the third and fifth fields.
+        edge_reference_ordinals: [u32; 2],
+        /// Number of eight-word topology entries in the payload.
+        payload_entry_count: usize,
+        /// Ordered topology entries in the payload.
+        entries: Vec<DesignTopologyRecipeEntry> => &'a [DesignTopologyRecipeEntry],
+    }
 }
 
 impl TryFrom<DesignSurfacePatchRecipeClauseWire> for DesignSurfacePatchRecipeClause {
@@ -299,19 +246,6 @@ impl TryFrom<DesignSurfacePatchRecipeClauseWire> for DesignSurfacePatchRecipeCla
             edge_reference_ordinals: wire.edge_reference_ordinals,
             entries: wire.entries,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignSurfacePatchRecipeClause> for DesignSurfacePatchRecipeClauseWire {
-    fn from(value: DesignSurfacePatchRecipeClause) -> Self {
-        Self {
-            payload_entry_count: value.entries.len(),
-            fields: value.fields,
-            face_reference_ordinals: value.face_reference_ordinals,
-            edge_reference_ordinals: value.edge_reference_ordinals,
-            entries: value.entries,
-        }
     }
 }
 
@@ -346,16 +280,6 @@ impl DesignTopologyRecipeSide {
     }
 }
 
-#[derive(Serialize)]
-struct DesignTopologyRecipeSideRef<'a> {
-    field_count: usize,
-    header_value: i32,
-    scalars: &'a [i32],
-    payload_prefix: &'a [i32],
-    payload_entry_count: usize,
-    entries: &'a [DesignTopologyRecipeEntry],
-}
-
 impl Serialize for DesignTopologyRecipeSide {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignTopologyRecipeSideRef {
@@ -370,20 +294,25 @@ impl Serialize for DesignTopologyRecipeSide {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct DesignTopologyRecipeSideWire {
-    /// Encoded number of fields after the header count: scalar fields plus the payload.
-    field_count: usize,
-    /// Second word of the side header.
-    header_value: i32,
-    /// Ordered scalar fields following the side header.
-    scalars: Vec<i32>,
-    /// Exact field program preceding the topology-entry count.
-    payload_prefix: Vec<i32>,
-    /// Encoded number of eight-word topology entries following the field program.
-    payload_entry_count: usize,
-    /// Ordered eight-word payload entries.
-    entries: Vec<DesignTopologyRecipeEntry>,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    struct DesignTopologyRecipeSideWire;
+    #[derive(Serialize)]
+    struct DesignTopologyRecipeSideRef<'a>;
+    {
+        /// Encoded number of fields after the header count: scalar fields plus the payload.
+        field_count: usize,
+        /// Second word of the side header.
+        header_value: i32,
+        /// Ordered scalar fields following the side header.
+        scalars: Vec<i32> => &'a [i32],
+        /// Exact field program preceding the topology-entry count.
+        payload_prefix: Vec<i32> => &'a [i32],
+        /// Encoded number of eight-word topology entries following the field program.
+        payload_entry_count: usize,
+        /// Ordered eight-word payload entries.
+        entries: Vec<DesignTopologyRecipeEntry> => &'a [DesignTopologyRecipeEntry],
+    }
 }
 
 impl TryFrom<DesignTopologyRecipeSideWire> for DesignTopologyRecipeSide {
@@ -401,20 +330,6 @@ impl TryFrom<DesignTopologyRecipeSideWire> for DesignTopologyRecipeSide {
             payload_prefix: wire.payload_prefix,
             entries: wire.entries,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignTopologyRecipeSide> for DesignTopologyRecipeSideWire {
-    fn from(value: DesignTopologyRecipeSide) -> Self {
-        Self {
-            field_count: value.field_count(),
-            payload_entry_count: value.entries.len(),
-            header_value: value.header_value,
-            scalars: value.scalars,
-            payload_prefix: value.payload_prefix,
-            entries: value.entries,
-        }
     }
 }
 

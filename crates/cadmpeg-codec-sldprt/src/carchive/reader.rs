@@ -5,6 +5,7 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use super::references::WRAPPER_SUFFIX;
 use super::surface_words::CLOSED_CLASSES;
 use crate::word::{
     self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
@@ -765,7 +766,161 @@ pub(crate) enum WalkedEntity {
         slot: Option<u16>,
         held: Option<[f64; 3]>,
     },
-    Sketch(u32),
+    /// The sketch or the curve whose feature has this number.
+    Curve(u32),
+    /// The members of an entity group.
+    Group(Vec<WalkedEntity>),
+}
+
+/// What a record of an `sgSketch` object states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WalkedRecordKind {
+    Point,
+    Line,
+    /// An arc or a circle.
+    Arc,
+    Ellipse,
+    Spline,
+    Parabola,
+    /// A text, or a face, a plane or a cylinder projected into the sketch.
+    Other,
+}
+
+/// The records and the relation entries of an `sgSketch` object, in stream order.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct WalkedSketch {
+    /// Whether the object is that of the origin feature, which is no sketch of the design.
+    pub(crate) origin: bool,
+
+    /// Where the object starts, and its index in the object map.
+    pub(crate) at: usize,
+    pub(crate) index: Option<u32>,
+    /// Where each record starts.
+    pub(crate) records: Vec<(usize, WalkedRecordKind)>,
+    /// The relations outside the groups.
+    pub(crate) rows: Vec<WalkedRow>,
+    pub(crate) groups: Vec<WalkedGroup>,
+    pub(crate) offsets: Vec<WalkedOffset>,
+    pub(crate) dimensions: Vec<WalkedDimension>,
+}
+
+/// A dimension of a sketch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedDimension {
+    /// Where the object starts and ends.
+    pub(crate) at: usize,
+    pub(crate) end: usize,
+    pub(crate) class: String,
+    /// The name of its parameter.
+    pub(crate) name: String,
+    /// The relation code of what the parameter measures.
+    pub(crate) measure: Option<u32>,
+    /// Whether the sketch applies the dimension.
+    pub(crate) applied: bool,
+    /// The class of each operand handle and the slot that it names.
+    pub(crate) operands: Vec<(String, Option<u16>)>,
+}
+
+/// An offset dimension of a sketch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedOffset {
+    /// The name of its parameter.
+    pub(crate) name: String,
+    /// Whether it sizes the relations of type 47 (`sgSkOffsetDim`), and not one of type 16.
+    pub(crate) sketch: bool,
+    /// Whether the sketch applies the dimension.
+    pub(crate) applied: bool,
+    pub(crate) operand: Option<u16>,
+}
+
+/// Whether the sketch applies the dimension of `parameter`: bit 0 of the word after its operand
+/// count is clear.
+pub(crate) fn applied(parameter: &V) -> bool {
+    let word = parameter.get("role").as_int();
+    word.is_some_and(|word| word & 1 == 0)
+}
+
+/// A relation of a sketch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedRow {
+    /// Where the relation type stands.
+    pub(crate) at: usize,
+    /// Where the first operand handle stands.
+    pub(crate) cells: usize,
+    /// The relation group that lists it, and its position there.
+    pub(crate) place: Option<(usize, usize)>,
+    /// Whether the sketch applies the relation.
+    pub(crate) applied: bool,
+    /// The last word of its head.
+    pub(crate) index: u32,
+    /// The class of each operand handle and the slot that it names.
+    pub(crate) operands: Vec<(String, Option<u16>)>,
+}
+
+/// The polygons or the patterns of one relation group, with the relations that bind their members.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedGroup {
+    pub(crate) entries: Vec<WalkedEntry>,
+    pub(crate) members: Vec<WalkedMember>,
+}
+
+/// An entry of a relation group.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedEntry {
+    /// The identifier; `None` for a placeholder.
+    pub(crate) id: Option<u32>,
+    /// The name of the count parameter.
+    pub(crate) count: Option<String>,
+    pub(crate) form: WalkedForm,
+}
+
+/// What an entry of a relation group makes. A slot is the position of a record among the sketch's
+/// records of its kind.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum WalkedForm {
+    Polygon {
+        ordinal: u16,
+        circle: Option<u16>,
+        center: Option<u16>,
+    },
+    Circular {
+        ordinal: u16,
+        instances: u16,
+        center: Option<u16>,
+        /// Where the center stands in the sketch, in metres.
+        at: [f64; 2],
+    },
+    /// One direction of a linear pattern.
+    Linear {
+        /// The entries of the two directions; one entry twice for a pattern of one direction.
+        ordinals: [u16; 2],
+        instances: [u16; 2],
+        direction: [f64; 2],
+        /// The line that gives the direction.
+        line: Option<u16>,
+        /// The distance between neighbours, in metres.
+        pitch: f64,
+    },
+}
+
+impl WalkedForm {
+    /// The slot of the center point.
+    pub(crate) fn center(&self) -> Option<u16> {
+        match self {
+            Self::Polygon { center, .. } | Self::Circular { center, .. } => *center,
+            Self::Linear { .. } => None,
+        }
+    }
+}
+
+/// A relation that binds a member of a polygon or a pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedMember {
+    pub(crate) row: WalkedRow,
+    /// The entry of the group that it belongs to.
+    pub(crate) entry: u16,
+    /// The steps of the copy from the seed in each direction.
+    pub(crate) steps: [u16; 2],
 }
 
 /// What a sketch record projected from outside its sketch names.
@@ -912,12 +1067,19 @@ const HELD_LINE_REACH: usize = 64;
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
 const CONTACT_CLASSES: &[&str] = &[
     "moCompEdge_c",
-    PROFILE_CLASS,
+    "moCompProfile_c",
     "moCompRefCurve_c",
     "moCompReferenceCurve_c",
 ];
 const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
-const PROFILE_CLASS: &str = "moCompProfile_c";
+/// The classes of a component that names a sketch or another curve feature.
+const CURVE_CLASSES: &[&str] = &[
+    "moCompProfile_c",
+    "moCompRefCurve_c",
+    "moCompReferenceCurve_c",
+];
+/// The class of a component that names a group of entities.
+const GROUP_CLASS: &str = "moCompEntGroup_c";
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
 /// The tables of the mesh of a macro feature: the offset of the first record of each and the
@@ -1133,8 +1295,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) favflag: Option<usize>,
     pub(crate) open: Vec<(Arc<str>, usize)>,
     pub(crate) checkpoints: Vec<Checkpoint>,
-    /// Where each profile-family object and each object of [`CLOSED_CLASSES`] ends, by its tag
-    /// position.
+    /// Where each profile-family object and each object of [`CLOSED_CLASSES`], each
+    /// component and each wrapper of a component ends, by its tag position.
     pub(crate) ends: LayeredMap<usize, usize>,
     pub(crate) profile_bodies: Vec<ProfileBody>,
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
@@ -1198,6 +1360,10 @@ pub(crate) struct Reader<'b> {
     references: LayeredMap<usize, usize>,
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
     pub(crate) projections: Vec<WalkedProjection>,
+    pub(crate) sketches: Vec<WalkedSketch>,
+    /// The profile features whose sketch object an earlier stream holds, by name, each with the
+    /// index of that object in the object map.
+    pub(crate) shared_sketches: Vec<(String, u32)>,
     /// The curves of sketches that components name, by where each component starts.
     sketch_curves: HashMap<usize, WalkedEntity>,
     pub(crate) fillet_lists: Vec<WalkedList>,
@@ -1411,6 +1577,8 @@ pub(crate) struct Snapshot {
     references: LayeredMap<usize, usize>,
     entity_reads: usize,
     projections: usize,
+    sketches: usize,
+    shared_sketches: usize,
     fillet_lists: usize,
     edge_radii: usize,
     starts: usize,
@@ -1522,6 +1690,8 @@ impl<'b> Reader<'b> {
             references: LayeredMap::default(),
             entity_reads: Vec::new(),
             projections: Vec::new(),
+            sketches: Vec::new(),
+            shared_sketches: Vec::new(),
             sketch_curves: HashMap::new(),
             fillet_lists: Vec::new(),
             edge_radii: Vec::new(),
@@ -1675,6 +1845,8 @@ impl<'b> Reader<'b> {
             references: self.references.clone(),
             entity_reads: self.entity_reads.len(),
             projections: self.projections.len(),
+            sketches: self.sketches.len(),
+            shared_sketches: self.shared_sketches.len(),
             fillet_lists: self.fillet_lists.len(),
             edge_radii: self.edge_radii.len(),
             starts: self.starts.len(),
@@ -1775,6 +1947,8 @@ impl<'b> Reader<'b> {
         self.references = snapshot.references;
         self.entity_reads.truncate(snapshot.entity_reads);
         self.projections.truncate(snapshot.projections);
+        self.sketches.truncate(snapshot.sketches);
+        self.shared_sketches.truncate(snapshot.shared_sketches);
         self.fillet_lists.truncate(snapshot.fillet_lists);
         self.edge_radii.truncate(snapshot.edge_radii);
         self.starts.truncate(snapshot.starts);
@@ -2657,6 +2831,9 @@ impl<'b> Reader<'b> {
         if PROFILE_FAMILY.contains(&&*class)
             || CLOSED_CLASSES.contains(&&*class)
             || &*class == SPLIT_PROJECTION_CLASS
+            || ENTITY_CLASSES.contains(&&*class)
+            || CURVE_CLASSES.contains(&&*class)
+            || class.ends_with(WRAPPER_SUFFIX)
         {
             self.ends.insert(at, self.p);
         }
@@ -2692,10 +2869,13 @@ impl<'b> Reader<'b> {
         if REFERENCE_CLASSES.contains(&&*class) {
             self.references.insert(at, self.p);
         }
-        if &*class == PROFILE_CLASS {
-            let feature = value.get("fid").as_int();
-            let feature = feature.and_then(|feature| u32::try_from(feature).ok());
-            self.entities.insert(at, feature.map(WalkedEntity::Sketch));
+        if CURVE_CLASSES.contains(&&*class) {
+            let curve = self.curve_feature(at, &value);
+            self.entities.insert(at, curve);
+        }
+        if &*class == GROUP_CLASS {
+            let group = self.group(at);
+            self.entities.insert(at, group);
         }
         let retained = retained_value_bytes(&value)?;
         self.ctx
@@ -2704,12 +2884,21 @@ impl<'b> Reader<'b> {
         Ok(Ptr::Obj { class, value })
     }
 
+    /// Whether the object read from `at` on names an entity of another part, through a context
+    /// component. Its feature number is then none of this part.
+    fn in_context(&self, at: usize) -> bool {
+        let mut read = self.trace.iter().rev().take_while(|object| object.at > at);
+        read.any(|object| &*object.class == "moContextChainComponent_c")
+    }
+
+    /// The sketch or the curve feature that the component `value`, read from `at` on, names.
+    fn curve_feature(&self, at: usize, value: &V) -> Option<WalkedEntity> {
+        let feature = u32::try_from(value.get("fid").as_int()?).ok()?;
+        (!self.in_context(at)).then_some(WalkedEntity::Curve(feature))
+    }
+
     fn entity(&self, class: &str, at: usize, value: &V) -> Option<WalkedEntity> {
-        let read = self.trace.iter().rev().take_while(|object| object.at > at);
-        if read
-            .into_iter()
-            .any(|object| &*object.class == "moContextChainComponent_c")
-        {
+        if self.in_context(at) {
             return None;
         }
         if matches!(class, PLANE_CLASS | "moCompRefAxis_c") {
@@ -2801,6 +2990,25 @@ impl<'b> Reader<'b> {
         self.component(read.find(|object| object.at == at)?.body)
     }
 
+    /// The members of the entity group whose tag stands at `at`: what each component in it names
+    /// that stands in no other one.
+    fn group(&self, at: usize) -> Option<WalkedEntity> {
+        let first = self.trace.partition_point(|object| object.at <= at);
+        let mut members = Vec::new();
+        let mut inside = at;
+        for object in self.trace.get(first..)? {
+            let class = &&*object.class;
+            if object.at < inside
+                || !(ENTITY_CLASSES.contains(class) || CURVE_CLASSES.contains(class))
+            {
+                continue;
+            }
+            inside = *self.ends.get(&object.at)?;
+            members.push(self.component(object.at)?);
+        }
+        (!members.is_empty()).then_some(WalkedEntity::Group(members))
+    }
+
     pub(super) fn component(&self, at: usize) -> Option<WalkedEntity> {
         self.entities.get(&at).cloned().flatten()
     }
@@ -2825,6 +3033,97 @@ impl<'b> Reader<'b> {
             self.note_empty_list(at);
         }
         fillet
+    }
+
+    /// Whether the object being read stands in one of class `class`.
+    pub(crate) fn stands_in(&self, class: &str) -> bool {
+        let mut around = self.open.iter().rev().skip(1);
+        around.next().is_some_and(|(outer, _)| &**outer == class)
+    }
+
+    /// The class of the handle `handle`, or of the earlier one that it points to, and the slot that
+    /// the handle names.
+    fn handle(&self, handle: &Ptr) -> Option<(String, Option<u16>)> {
+        let slot = |slot: i64| u16::try_from(slot).ok();
+        match handle {
+            Ptr::Obj { class, value } if class.ends_with("Handle") => {
+                Some((class.to_string(), value.as_int().and_then(slot)))
+            }
+            Ptr::Ref { index, .. } => {
+                let at = *self.positions.get(index)?;
+                let mut read = self.trace.iter().rev();
+                let object = read.find(|object| object.at == at)?;
+                let class = object.class.to_string();
+                let named = class.ends_with("Handle");
+                named.then(|| (class, self.pu16(object.body).ok()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The dimension that `dimension`, read from `start` on, is.
+    pub(crate) fn dimension(&self, start: usize, dimension: &Ptr) -> Option<WalkedDimension> {
+        let class = dimension.obj_class()?;
+        let Some(V::Ptr(parameter)) = dimension.value() else {
+            return None;
+        };
+        let parameter = parameter.value()?;
+        let V::Str(name) = parameter.get("name") else {
+            return None;
+        };
+        let stored = parameter.get("ops").as_list().unwrap_or_default().iter();
+        let stored = stored.filter_map(|operand| match operand {
+            V::Ptr(operand) => self.handle(operand),
+            _ => None,
+        });
+        let mut operands = stored.collect::<Vec<_>>();
+        if operands.is_empty() {
+            let read = self.trace.iter().rev();
+            let read = read.take_while(|object| object.at >= start);
+            let handles = read.filter(|object| object.class.ends_with("Handle"));
+            operands = handles
+                .map(|object| (object.class.to_string(), self.pu16(object.body).ok()))
+                .collect();
+            operands.reverse();
+        }
+        let word = |key| {
+            parameter
+                .get(key)
+                .as_int()
+                .and_then(|word| u32::try_from(word).ok())
+        };
+        Some(WalkedDimension {
+            at: start,
+            end: self.p,
+            class: class.to_owned(),
+            name: name.clone(),
+            measure: word("measure"),
+            applied: applied(parameter),
+            operands,
+        })
+    }
+
+    /// Keep that the profile feature `name` has the sketch object that `sketch` points to, where an
+    /// earlier stream holds that object.
+    pub(crate) fn note_shared_sketch(&mut self, name: &V, sketch: &Ptr) {
+        if let (V::Str(name), Ptr::Ref { index, .. }) = (name, sketch) {
+            if !self.positions.contains_key(index) {
+                self.shared_sketches.push((name.clone(), *index));
+            }
+        }
+    }
+
+    /// Where the object being read starts.
+    pub(crate) fn object_start(&self) -> usize {
+        self.open.last().map_or(self.p, |(_, at)| *at)
+    }
+
+    /// The name of the parameter of class `class` that the object read from `start` on holds.
+    pub(crate) fn parameter_name(&self, start: usize, class: &str) -> Option<String> {
+        let read = self.trace.iter().rev();
+        let inside = read.take_while(|object| object.at >= start);
+        let parameter = sole(inside.filter(|object| &*object.class == class))?;
+        self.names.get(&parameter.at).cloned()
     }
 
     /// Keep the size object of `form` being read: the name of its length parameter, and what its

@@ -141,10 +141,22 @@ pub(crate) fn transfer<'a>(
         .iter()
         .map(|object| object.id().as_str())
         .collect::<HashSet<_>>();
+    let section_plane_ids = objects
+        .iter()
+        .filter(|object| {
+            let owned = by_owner.get(object.id().as_str());
+            is_arch_section_plane(object, owned.map_or(&[][..], Vec::as_slice))
+        })
+        .map(|object| object.id().as_str())
+        .collect::<HashSet<_>>();
     let takers = properties
         .iter()
         .filter(|property| match property.name.as_str() {
             "Group" | "ElementList" | "LinkedObject" => false,
+            "Objects" => {
+                !(property.type_name == "App::PropertyLinkList"
+                    && section_plane_ids.contains(property.owner.as_str()))
+            }
             "Base" => !array_ids.contains(property.owner.as_str()),
             _ => true,
         })
@@ -215,7 +227,13 @@ pub(crate) fn transfer<'a>(
         if record.element_transforms().len() < 2 {
             continue;
         }
-        match super::array_layout::read(record, document.owned(&record.object)) {
+        let owned = document.owned(&record.object);
+        let path_array = document
+            .objects
+            .get(record.object.as_str())
+            .is_some_and(|object| is_draft_path_array(object, owned));
+        let lookup = |target: &str| Some((*document.objects.get(target)?, document.owned(target)));
+        match super::array_layout::read(ctx, record, owned, path_array, lookup) {
             Ok(pattern) => {
                 nodes.patterns.push(pattern);
             }
@@ -259,6 +277,14 @@ pub(crate) fn is_draft_path_array(object: &ObjectRecord, properties: &[&Property
             .iter()
             .filter(|property| property.name == "Proxy")
             .any(|proxy| proxy.is_python_class("draftobjects.patharray", "PathArray"))
+}
+
+fn is_arch_section_plane(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    object.type_name == "App::FeaturePython"
+        && properties
+            .iter()
+            .filter(|property| property.name == "Proxy")
+            .any(|proxy| proxy.is_python_class("ArchSectionPlane", "_SectionPlane"))
 }
 
 pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
@@ -330,7 +356,20 @@ fn array(
                 return Err(Refusal::Reason(format!("{taker} takes its shape")));
             }
             let placement = document.placement(ctx, base)?;
-            let stored = crate::brep::copies::read(ctx, shape, document.shapes, placement)?;
+            let base_orientation = document
+                .shape(base)
+                .map(|base_shape| {
+                    crate::brep::copies::root_orientation(ctx, base_shape, document.shapes)
+                })
+                .transpose()?
+                .unwrap_or(cadmpeg_brep::TextOrientation::Forward);
+            let stored = crate::brep::copies::read(
+                ctx,
+                shape,
+                document.shapes,
+                placement,
+                base_orientation,
+            )?;
             let frame = |transform: Transform| {
                 FiniteFrame::try_from(transform.rows())
                     .map_err(|_| Refusal::from("a stored copy is not placed by a rigid motion"))

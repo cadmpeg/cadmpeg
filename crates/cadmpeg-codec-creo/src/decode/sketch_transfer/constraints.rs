@@ -196,7 +196,7 @@ impl<'a> JoinedIncidences<'a> {
     }
 
     pub(in super::super) fn disabled(&self, id: u32) -> bool {
-        self.activity(id) == Some(false)
+        !section_row_is_active(self.activity(id))
     }
 
     fn joined(
@@ -223,6 +223,10 @@ impl<'a> JoinedIncidences<'a> {
                 .collect(),
         )
     }
+}
+
+pub(in super::super) fn section_row_is_active(active: Option<bool>) -> bool {
+    active != Some(false)
 }
 
 pub(in super::super) fn relation_incidences(
@@ -418,16 +422,16 @@ fn section_segment_radius_bindings(
 }
 
 fn section_segment_radius_constraint(
-    binding: SectionSegmentRadiusBinding,
+    binding: &SectionSegmentRadiusBinding,
     sketch: &SketchId,
 ) -> Result<Option<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let Some(entity) = sketch_entity_id(sketch, &binding.suffix) else {
         return Ok(None);
     };
-    let (definition, kind) = match binding.typed_circle {
-        Some((dimension_type, parameter)) if matches!(dimension_type, 3 | 4) => (
-            circular_dimension_constraint(entity, parameter, dimension_type),
-            if dimension_type == 4 {
+    let (definition, kind) = match &binding.typed_circle {
+        Some((dimension_type, parameter)) if matches!(*dimension_type, 3 | 4) => (
+            circular_dimension_constraint(entity, parameter.clone(), *dimension_type),
+            if *dimension_type == 4 {
                 "diameter"
             } else {
                 "radius"
@@ -448,32 +452,18 @@ fn section_segment_radius_constraint(
     Ok(SectionRelation::new(id, definition, None).map(|constraint| (constraint, binding.offset)))
 }
 
-pub(in super::super) fn section_segment_radius_constraints(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let mut constraints = Vec::new();
-    for binding in section_segment_radius_bindings(definition, sketch)? {
-        if let Some(constraint) = section_segment_radius_constraint(binding, sketch)? {
-            constraints.push(constraint);
-        }
-    }
-    Ok(constraints)
-}
-
 pub(in super::super) fn section_segment_radius_constraints_for_emitted(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     emitted: &BTreeSet<SketchEntityId>,
     available_parameters: &BTreeSet<ParameterId>,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let bindings = section_segment_radius_bindings(definition, sketch)?;
     let mut constraints = Vec::new();
-    for ((mut constraint, offset), binding) in
-        section_segment_radius_constraints(definition, sketch)?
-            .into_iter()
-            .zip(bindings)
-    {
+    for binding in section_segment_radius_bindings(definition, sketch)? {
+        let Some((mut constraint, offset)) = section_segment_radius_constraint(&binding, sketch)?
+        else {
+            continue;
+        };
         let reconciled = reconcile_constraint_or_native(
             &mut constraint.kind,
             emitted,
@@ -1106,7 +1096,7 @@ pub(in super::super) fn section_equation_unsigned_distance_constraints(
                 let solved = [equation.first, equation.second]
                     .map(|point| coordinates.get(&point)?[equation.coordinate.index()]);
                 if let ([Some(first), Some(second)], true) =
-                    (solved, equation.active != Some(false))
+                    (solved, section_row_is_active(equation.active))
                 {
                     if linear_binding_contradicts(equation.value, [first, 0.0], [second, 0.0], None)
                     {
@@ -1182,7 +1172,7 @@ fn native_section_dimension_constraint_definition(
     let parameter = match definition
         .dimensions
         .as_ref()
-        .zip(usize::try_from(relation.dimension_id).ok())
+        .zip(relation.dimension_ordinal())
     {
         Some((dimensions, ordinal)) => {
             resolved_feature_dimension_parameter(sketch, dimensions, ordinal)?
@@ -1281,8 +1271,10 @@ fn radius_binding_contradicts(
             .then(|| dimension.value.resolved())
             .flatten()
     };
-    let radius_id = relation.dimension_id;
-    let Some(bound) = radius_of(radius_id) else {
+    let Some((radius_id, bound)) = relation
+        .dimension_id
+        .and_then(|id| Some((id, radius_of(id)?)))
+    else {
         return false;
     };
     let scalars = definition
@@ -1300,7 +1292,7 @@ fn radius_binding_contradicts(
         .iter()
         .flat_map(|relations| &relations.rows)
         .filter(|row| row.bound_radius() == Some(radius_id))
-        .filter_map(|row| radius_of(row.dimension_id));
+        .filter_map(|row| radius_of(row.dimension_id?));
     scalars
         .chain(radial_relations)
         .any(|stated| linear_binding_contradicts(bound, [0.0; 2], [stated, 0.0], None))
@@ -1550,7 +1542,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                 let dimension = match definition
                     .dimensions
                     .as_ref()
-                    .zip(usize::try_from(relation.dimension_id).ok())
+                    .zip(relation.dimension_ordinal())
                 {
                     Some((dimensions, ordinal)) => crate::capture_refusal(
                         &mut coordinate_refusal,
@@ -1583,14 +1575,20 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             parameter,
                         });
                     }
+                    let zero_schema_orientation = dimension.unit()
+                        == crate::feature::definitions::DimensionUnit::SchemaDefined
+                        && dimension.value.resolved() == Some(0.0);
+                    let unindexed_orientation =
+                        relation.sign == 0 && relation.dimension_id == Some(0);
                     if relation.relation_type == 0
-                        && matches!(relation.sign, 0 | 1 | 0xf6)
-                        && dimension.unit()
-                            == crate::feature::definitions::DimensionUnit::SchemaDefined
-                        && dimension.value.resolved() == Some(0.0)
+                        && matches!(relation.sign, -1..=1)
+                        && (zero_schema_orientation || unindexed_orientation)
                     {
-                        let vectors = relation.operand_vectors?;
-                        if section_linear_distance_vectors(vectors) {
+                        if let Some(orientation) = (|| {
+                            let vectors = relation.operand_vectors?;
+                            if !section_linear_distance_vectors(vectors) {
+                                return None;
+                            }
                             let [Some(first_id), Some(second_id), _, _] = vectors[0] else {
                                 return None;
                             };
@@ -1607,11 +1605,30 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             }
                             let measured =
                                 unique_decoded_section_segment(definition, item.entity_id)?;
-                            if matches!(
-                                measured.kind,
-                                crate::feature::definitions::FeatureSegmentKind::Line(_)
-                            ) && (measured.point_ids() == [first_id, second_id]
-                                || measured.point_ids() == [second_id, first_id])
+                            let endpoints_agree = zero_schema_orientation
+                                || match (
+                                    resolved_coordinates
+                                        .get(&first_id)
+                                        .and_then(|point| point[fixed.index()]),
+                                    resolved_coordinates
+                                        .get(&second_id)
+                                        .and_then(|point| point[fixed.index()]),
+                                ) {
+                                    (Some(first), Some(second)) => !linear_binding_contradicts(
+                                        0.0,
+                                        [first, 0.0],
+                                        [second, 0.0],
+                                        Some(SectionAxis::U),
+                                    ),
+                                    _ => false,
+                                };
+                            if endpoints_agree
+                                && matches!(
+                                    measured.kind,
+                                    crate::feature::definitions::FeatureSegmentKind::Line(_)
+                                )
+                                && (measured.point_ids() == [first_id, second_id]
+                                    || measured.point_ids() == [second_id, first_id])
                                 && measured
                                     .vertical_horizontal
                                     .and_then(SectionAxis::from_selector)
@@ -1621,6 +1638,9 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                                 let entity = sketch_entity_id(sketch, measured.external_id)?;
                                 return Some(SectionRelationKind::fixed_line(fixed, entity));
                             }
+                            None
+                        })() {
+                            return Some(orientation);
                         }
                     }
                     if dimension.unit() != crate::feature::definitions::DimensionUnit::Millimeters {
@@ -1665,7 +1685,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             ));
                         }
                     }
-                    if relation.relation_type != 0 || !matches!(relation.sign, 0 | 1 | 0xf6) {
+                    if relation.relation_type != 0 || !matches!(relation.sign, -1..=1) {
                         return None;
                     }
                     if let Some(vectors) = relation.operand_vectors {
@@ -1753,7 +1773,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                 if coordinate_refusal.is_some() {
                     return None;
                 }
-                let holds = active != Some(false);
+                let holds = section_row_is_active(active);
                 let radius_contradicts = holds
                     && matches!(relation.relation_type, 5 | 6)
                     && matches!(
@@ -1783,7 +1803,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                 if (distance_contradicts || typed.is_none())
                     && unique_relation_id
                     && relation.relation_type == 0
-                    && matches!(relation.sign, 0 | 1 | 0xf6)
+                    && matches!(relation.sign, -1..=1)
                 {
                     if let Some((dimension, parameter)) = dimension.as_ref() {
                         let linear = dimension.unit()
@@ -1988,7 +2008,7 @@ mod tests {
                 operands: vec![],
                 operand_vectors: None,
                 sign: 1,
-                dimension_id: 0,
+                dimension_id: Some(0),
                 relation_type: 0,
                 body: vec![],
                 offset: 0,
@@ -2094,24 +2114,18 @@ mod tests {
             ..blank_definition(5, None)
         };
         let sketch = mint::<SketchId>("creo:model:sketch#5");
-        let rows =
-            super::section_segment_radius_constraints(&definition, &sketch).expect("radius row");
+        let emitted = BTreeSet::from([mint::<SketchEntityId>("creo:featdefs:sketch_entity#5:42")]);
+        let rows = super::section_segment_radius_constraints_for_emitted(
+            &definition,
+            &sketch,
+            &emitted,
+            &BTreeSet::new(),
+        )
+        .expect("emitted radius row");
         assert_eq!(rows.len(), 1);
         assert_eq!(
             rows[0].0.id.as_str(),
             "creo:featdefs:sketch_constraint#5:segtab-radius:42"
-        );
-        let emitted = BTreeSet::from([mint::<SketchEntityId>("creo:featdefs:sketch_entity#5:42")]);
-        assert_eq!(
-            super::section_segment_radius_constraints_for_emitted(
-                &definition,
-                &sketch,
-                &emitted,
-                &BTreeSet::new(),
-            )
-            .expect("emitted radius row")
-            .len(),
-            1
         );
     }
 
@@ -2206,7 +2220,7 @@ mod tests {
             operands: Vec::new(),
             operand_vectors: None,
             sign: 1,
-            dimension_id: 0,
+            dimension_id: Some(0),
             relation_type: 0,
             body: Vec::new(),
             offset: 11,
@@ -2287,7 +2301,7 @@ mod binding_tests {
             operands: Vec::new(),
             operand_vectors: None,
             sign: 1,
-            dimension_id: 0,
+            dimension_id: Some(0),
             relation_type: 0,
             body: Vec::new(),
             offset: 11,

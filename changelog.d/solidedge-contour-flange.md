@@ -1,0 +1,1 @@
+Read the width, bend relief and own bend value of Solid Edge contour flanges, also of those that start at an edge of the sheet. A flange follows the document value only when a stored relation links the two. Miter and corner controls stay native options and are reported.

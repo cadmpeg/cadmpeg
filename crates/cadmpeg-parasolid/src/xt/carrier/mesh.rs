@@ -210,8 +210,12 @@ fn surface(
         INTEGER_COMB,
         "names no position indices",
     )?;
-    let components = vector_pool(&position_pool, pools)?;
-    let indices = integer_pool(&position_indices, pools)?;
+    let components = read_pool(&position_pool, pools, &CombPool::Vectors, |tooth| {
+        tooth.reals("values")
+    })?;
+    let indices = read_pool(&position_indices, pools, &CombPool::Integers, |tooth| {
+        tooth.integers("values")
+    })?;
     let placement = placement(mesh, nodes)?;
     let mut vertices = Vec::new();
     vertices
@@ -269,9 +273,16 @@ fn vertex_normals(
         "names no normal indices",
     )
     .ok()?;
-    let components = vector_pool(&pool, pools).ok()?;
+    let components = read_pool(&pool, pools, &CombPool::Vectors, |tooth| {
+        tooth.reals("values")
+    })
+    .ok()?;
     if components.len() / POSITION_COMPONENTS != vertex_count
-        || integer_pool(&indices, pools).ok()? != position_indices
+        || read_pool(&indices, pools, &CombPool::Integers, |tooth| {
+            tooth.integers("values")
+        })
+        .ok()?
+            != position_indices
     {
         return None;
     }
@@ -306,61 +317,55 @@ fn triangles(indices: &[u32], vertex_count: u32) -> Result<Vec<[u32; 3]>, &'stat
     Ok(triangles)
 }
 
-fn vector_pool(comb: &Node<'_>, nodes: &BTreeMap<u32, Node<'_>>) -> Result<Vec<f64>, &'static str> {
-    let count = comb
-        .integer("n_vectors")
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or("states no position count")?;
-    let mut values = Vec::new();
-    for index in teeth(comb)? {
-        let tooth = linked(
-            nodes,
-            Some(index),
-            VECTOR_TOOTH,
-            "names a missing vector tooth",
-        )?;
-        values.extend(
-            tooth
-                .reals("values")
-                .ok_or("states a vector tooth without values")?,
-        );
-    }
-    let needed = count
-        .checked_mul(POSITION_COMPONENTS)
-        .ok_or("states a position count that overflows")?;
-    if values.len() < needed {
-        return Err("states more positions than its teeth carry");
-    }
-    values.truncate(needed);
-    Ok(values)
+enum CombPool {
+    Vectors,
+    Integers,
 }
 
-fn integer_pool(
+fn read_pool<T>(
     comb: &Node<'_>,
     nodes: &BTreeMap<u32, Node<'_>>,
-) -> Result<Vec<u32>, &'static str> {
+    pool: &CombPool,
+    values_of: impl Fn(&Node<'_>) -> Option<Vec<T>>,
+) -> Result<Vec<T>, &'static str> {
+    let (count_field, tooth_kind, missing_count, missing_tooth, missing_values, short) = match pool
+    {
+        CombPool::Vectors => (
+            "n_vectors",
+            VECTOR_TOOTH,
+            "states no position count",
+            "names a missing vector tooth",
+            "states a vector tooth without values",
+            "states more positions than its teeth carry",
+        ),
+        CombPool::Integers => (
+            "n_integers",
+            INTEGER_TOOTH,
+            "states no index count",
+            "names a missing integer tooth",
+            "states an integer tooth without values",
+            "states more indices than its teeth carry",
+        ),
+    };
     let count = comb
-        .integer("n_integers")
+        .integer(count_field)
         .and_then(|count| usize::try_from(count).ok())
-        .ok_or("states no index count")?;
+        .ok_or(missing_count)?;
     let mut values = Vec::new();
     for index in teeth(comb)? {
-        let tooth = linked(
-            nodes,
-            Some(index),
-            INTEGER_TOOTH,
-            "names a missing integer tooth",
-        )?;
-        values.extend(
-            tooth
-                .integers("values")
-                .ok_or("states an integer tooth without values")?,
-        );
+        let tooth = linked(nodes, Some(index), tooth_kind, missing_tooth)?;
+        values.extend(values_of(&tooth).ok_or(missing_values)?);
     }
-    if values.len() < count {
-        return Err("states more indices than its teeth carry");
+    let needed = match pool {
+        CombPool::Vectors => count
+            .checked_mul(POSITION_COMPONENTS)
+            .ok_or("states a position count that overflows")?,
+        CombPool::Integers => count,
+    };
+    if values.len() < needed {
+        return Err(short);
     }
-    values.truncate(count);
+    values.truncate(needed);
     Ok(values)
 }
 

@@ -7,12 +7,33 @@ mod v16100;
 mod v26105;
 mod v30000;
 mod v30100;
+mod v35001;
+
+/// Field list of an earlier schema: `index[i]` names the field of `source` at
+/// that position. Schema 30100 holds the field definitions; 30000 is a prefix
+/// and 26105 a selection.
+pub(super) const fn select_fields<const N: usize, const M: usize>(
+    source: &[BorrowedField<'static>; M],
+    index: &[usize; N],
+) -> [BorrowedField<'static>; N] {
+    let mut out = [source[0]; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = source[index[i]];
+        i += 1;
+    }
+    out
+}
 
 pub(super) fn assumed_fields(
     lists: AssumedFieldLists,
     kind: u16,
 ) -> Option<&'static [BorrowedField<'static>]> {
     match lists {
+        AssumedFieldLists::V1012 => pre11004::fields_1012(kind),
+        AssumedFieldLists::V3000 => pre11004::fields_3000(kind),
+        AssumedFieldLists::V4039 => pre11004::fields_4039(kind),
+        AssumedFieldLists::V5059 => pre11004::fields_5059(kind),
         AssumedFieldLists::V7007 => pre11004::fields_7007(kind),
         AssumedFieldLists::V9003 => pre11004::fields_9003(kind),
         AssumedFieldLists::V9008 => pre11004::fields_9008(kind),
@@ -22,11 +43,16 @@ pub(super) fn assumed_fields(
         AssumedFieldLists::V26105 => v26105::fields(kind),
         AssumedFieldLists::V30000 => v30000::fields(kind),
         AssumedFieldLists::V30100 => v30100::fields(kind),
+        AssumedFieldLists::V35001 => v35001::fields(kind),
     }
 }
 
 pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Item = u16>) -> bool {
     match lists {
+        AssumedFieldLists::V1012 => kinds.any(pre11004::assumes_1012),
+        AssumedFieldLists::V3000 => kinds.any(pre11004::assumes_3000),
+        AssumedFieldLists::V4039 => kinds.any(pre11004::assumes_4039),
+        AssumedFieldLists::V5059 => kinds.any(pre11004::assumes_5059),
         AssumedFieldLists::V7007 | AssumedFieldLists::V9003 => {
             kinds.any(pre11004::assumes_9003_or_7007)
         }
@@ -35,12 +61,17 @@ pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Ite
         AssumedFieldLists::V11004 | AssumedFieldLists::V16100 | AssumedFieldLists::V30100 => true,
         AssumedFieldLists::V26105 => kinds.any(v26105::assumes),
         AssumedFieldLists::V30000 => kinds.any(v30000::assumes),
+        AssumedFieldLists::V35001 => kinds.any(v35001::assumes),
     }
 }
 
 pub(super) fn assumed_maximum(lists: AssumedFieldLists) -> u16 {
     match lists {
-        AssumedFieldLists::V7007
+        AssumedFieldLists::V1012
+        | AssumedFieldLists::V3000
+        | AssumedFieldLists::V4039
+        | AssumedFieldLists::V5059
+        | AssumedFieldLists::V7007
         | AssumedFieldLists::V9003
         | AssumedFieldLists::V9008
         | AssumedFieldLists::V10004
@@ -49,6 +80,7 @@ pub(super) fn assumed_maximum(lists: AssumedFieldLists) -> u16 {
         AssumedFieldLists::V26105 => v26105::MAXIMUM,
         AssumedFieldLists::V30000 => v30000::MAXIMUM,
         AssumedFieldLists::V30100 => v30100::MAXIMUM,
+        AssumedFieldLists::V35001 => v35001::MAXIMUM,
     }
 }
 

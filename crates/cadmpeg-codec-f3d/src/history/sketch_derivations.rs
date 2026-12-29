@@ -36,6 +36,7 @@ use crate::design::decode::operands::construction_groups::{
     parse_construction_operand_group, ConstructionOperandGroupParse, RecordFrame,
 };
 use crate::design::decode::operands::face_operand_frames::{parse_face_operand, FaceOperandFrame};
+use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use crate::design::decode::operands::recipe_operands::{
     parse_recipe_operand, parse_vertex_recipe, RecipeOperandTerminator,
 };
@@ -101,7 +102,7 @@ const DERIVATION_PROJECT_ROLE: u64 = 0x0000_0081_0000_0000;
 pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) timelines: &'a [DesignFeatureTimeline],
-    pub(crate) headers: &'a [DesignRecordHeader],
+    pub(crate) headers: &'a OperandHeaderIndex<'a>,
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
@@ -254,11 +255,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
     if derivations.is_empty() {
         return Ok(None);
     }
-    let headers_by_key: FastMap<(&str, u32), &DesignRecordHeader> = inputs
-        .headers
-        .iter()
-        .filter_map(|header| Some(((native_stream(&header.id)?, header.record_index), header)))
-        .collect();
+    let headers_by_key = inputs.headers;
     let scopes_by_key: FastMap<(&str, u32), &DesignParameterScope> = inputs
         .scopes
         .iter()
@@ -2577,6 +2574,8 @@ mod tests {
                     byte_offset: u64::try_from(frame.start).unwrap(),
                 })
                 .collect();
+            let header_index =
+                crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
             let mut recipes = crate::design::decode::parameters::decode_recipes(scan).unwrap();
             recipes.retain(|recipe| recipe.kind == ConstructionRecipeKind::Edge);
             let scope_histories: HashMap<String, String> = histories
@@ -2630,7 +2629,7 @@ mod tests {
                 &SourceResolutionInputs {
                     scopes: &scopes,
                     timelines: &crate::design::test_support::synthetic_feature_timelines(&scopes),
-                    headers: &headers,
+                    headers: &header_index,
                     recipes: &recipes,
                     histories,
                     scope_histories: &scope_histories,

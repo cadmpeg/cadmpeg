@@ -3,8 +3,14 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(
+    repr = u8,
+    start = 0,
+    method = code,
+    error = "field_codes must contain declared attribute storage codes 0 through 10"
+)]
 /// The declared storage family of a type-80 attribute field.
 pub enum AttributeField {
     /// The field stores no value.
@@ -29,50 +35,4 @@ pub enum AttributeField {
     Pointer,
     /// The field stores a Unicode string.
     Unicode,
-}
-
-impl AttributeField {
-    /// Return the serialized code.
-    pub fn code(self) -> u8 {
-        match self {
-            Self::Ignored => 0,
-            Self::Integer => 1,
-            Self::Real => 2,
-            Self::Character => 3,
-            Self::Point => 4,
-            Self::Vector => 5,
-            Self::Direction => 6,
-            Self::Axis => 7,
-            Self::Tag => 8,
-            Self::Pointer => 9,
-            Self::Unicode => 10,
-        }
-    }
-}
-
-impl From<AttributeField> for u8 {
-    fn from(value: AttributeField) -> Self {
-        value.code()
-    }
-}
-
-impl TryFrom<u8> for AttributeField {
-    type Error = &'static str;
-
-    fn try_from(code: u8) -> Result<Self, Self::Error> {
-        match code {
-            0 => Ok(Self::Ignored),
-            1 => Ok(Self::Integer),
-            2 => Ok(Self::Real),
-            3 => Ok(Self::Character),
-            4 => Ok(Self::Point),
-            5 => Ok(Self::Vector),
-            6 => Ok(Self::Direction),
-            7 => Ok(Self::Axis),
-            8 => Ok(Self::Tag),
-            9 => Ok(Self::Pointer),
-            10 => Ok(Self::Unicode),
-            _ => Err("field_codes must contain declared attribute storage codes 0 through 10"),
-        }
-    }
 }

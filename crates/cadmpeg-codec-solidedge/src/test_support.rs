@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+pub(crate) mod missing_readings;
+
 use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 use std::io::Cursor;
@@ -1261,6 +1263,31 @@ pub(crate) fn profile_run_document(
     profile_side: Slot,
     depth: Slot,
 ) -> Vec<u8> {
+    profile_run_document_with_set(function, profiles, duplicate, profile_side, depth, false)
+}
+
+pub(crate) fn profile_run_document_in_set(
+    function: &str,
+    profiles: &[(ProfileFrame, Vec<Member2d>)],
+) -> Vec<u8> {
+    profile_run_document_with_set(
+        function,
+        profiles,
+        false,
+        Slot::Empty,
+        Slot::Double(0.01),
+        true,
+    )
+}
+
+fn profile_run_document_with_set(
+    function: &str,
+    profiles: &[(ProfileFrame, Vec<Member2d>)],
+    duplicate: bool,
+    profile_side: Slot,
+    depth: Slot,
+    shared: bool,
+) -> Vec<u8> {
     let count = profiles.len();
     let mut body = part_body_with_profile(function, 72, run_profile(0));
     let end = body.len() - 72 - 4;
@@ -1277,6 +1304,16 @@ pub(crate) fn profile_run_document(
         let at = end + 72 + 20 * index;
         body[at..at + 4].copy_from_slice(&profile.to_le_bytes());
         extra.extend(profile_group(set, frame, 1, set + 100, members));
+    }
+    if shared {
+        let set = run_profile(0) - 1;
+        extra.retain(|object| object.form != 5 || object.id == set);
+        let ids = (0..count).map(run_profile).collect::<Vec<_>>();
+        extra
+            .iter_mut()
+            .find(|object| object.id == set)
+            .unwrap()
+            .body = profile_set_body(&ids, &[], true);
     }
     let mut classes = EXTENT_CLASSES.to_vec();
     number_profile_classes(&mut extra, &mut classes);
@@ -1608,7 +1645,7 @@ pub(crate) use assembly::{
 mod flange;
 pub(crate) use flange::{flange_document, FlangeSpec};
 
-mod kinds;
+pub(crate) mod kinds;
 pub(crate) use kinds::{bends_proxy, edges_proxy, kind_document, BendSpec, EdgeSpec, Operand};
 
 mod helix;
@@ -1867,5 +1904,7 @@ pub(crate) fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> 
         .map(str::to_owned)
         .collect()
 }
+
+pub(crate) mod bodies;
 
 pub(crate) mod pattern_tables;

@@ -55,6 +55,7 @@ fn project_spatial_dimension_constraints(
         spatial_entities,
         EPS_DIMENSION_PROJECTION_LINEAR,
     )
+    .constraints
 }
 
 fn presentation_frame(
@@ -141,6 +142,8 @@ fn millimetre_parameter(
 mod numerical_ranges;
 
 mod container_companions;
+mod frames_outside_payloads;
+mod spatial_typed_frames;
 mod typed_frames;
 
 pub(super) fn sketch_entity(

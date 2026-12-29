@@ -59,7 +59,14 @@ fn decode_with_warnings(
             archive,
             depth,
             &|reader, depth| {
-                crate::curves::decode_embedded_curve(ctx, data, reader, scale, archive, depth)
+                crate::curves::decode_embedded_curve(
+                    ctx,
+                    data,
+                    reader,
+                    crate::curves::CurveSpace::Model(scale),
+                    archive,
+                    depth,
+                )
             },
         )?;
         warnings.append(&mut decoded_warnings);
@@ -112,7 +119,14 @@ fn read_revolution(
 ) -> Result<DecodedSurface, GeometryError> {
     with_test_context(|ctx| {
         super::read_revolution(reader, scale, depth, &|reader, depth| {
-            crate::curves::decode_embedded_curve(ctx, data, reader, scale, archive, depth)
+            crate::curves::decode_embedded_curve(
+                ctx,
+                data,
+                reader,
+                crate::curves::CurveSpace::Model(scale),
+                archive,
+                depth,
+            )
         })
     })
 }
@@ -707,7 +721,7 @@ fn a_sum_construction_lies_on_its_solved_surface() {
                 ctx,
                 &bytes,
                 reader,
-                scale,
+                crate::curves::CurveSpace::Model(scale),
                 ArchiveVersion::V5,
                 depth,
             )

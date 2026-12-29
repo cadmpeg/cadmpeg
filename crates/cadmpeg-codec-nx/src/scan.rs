@@ -13,6 +13,17 @@ pub(crate) struct Scan<'a> {
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
+/// The content of a file that has no inline Parasolid stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodylessContent {
+    /// The geometry is in the parts that the external references name.
+    Assembly,
+    /// The part has no body.
+    Part,
+    /// The file does not state where its geometry is.
+    Unstated,
+}
+
 impl Scan<'_> {
     pub(crate) fn count(&self, kind: StreamKind) -> usize {
         self.streams.iter().filter(|s| s.kind() == kind).count()

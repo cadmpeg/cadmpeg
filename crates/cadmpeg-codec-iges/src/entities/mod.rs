@@ -15,7 +15,7 @@ use cadmpeg_ir::unknown::part::{
 };
 use cadmpeg_ir::{CadIr, SourceFidelity, StreamName};
 
-use crate::directory::{stated_sequence, DirectoryEntry, QuarantinedDirectoryRecord};
+use crate::directory::{entry_of, stated_sequence, DirectoryEntry, QuarantinedDirectoryRecord};
 use crate::ids::DirectoryId;
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, QuarantinedParameterRecord};
@@ -159,7 +159,7 @@ fn push_given_up_loss(
     give_up(losses, entry, cause, attributed_note(entry, code, message));
 }
 
-fn entity_record(sequence: u32) -> Identity {
+pub(crate) fn entity_record(sequence: u32) -> Identity {
     Identity::compose(
         &cadmpeg_ir::identity_namespace!("iges", "entity", "directory"),
         sequence,
@@ -266,7 +266,7 @@ fn marker_cause(marker: &LossNote) -> Cause {
 fn why_at(losses: &[LossNote], at: usize, sequence: u32) -> Option<usize> {
     let before = at.checked_sub(1)?;
     let why = losses.get(before)?;
-    (entity_tag(why) == Some(sequence) && !gives_up(&why.code) && needs(why).is_none())
+    (entry_of(why) == Some(sequence) && !gives_up(&why.code) && needs(why).is_none())
         .then_some(before)
 }
 
@@ -284,7 +284,7 @@ fn settle_given_up(losses: &mut Vec<LossNote>, decoded: &BTreeSet<u32>) {
     let mut removed = BTreeSet::new();
     for (at, loss) in losses.iter().enumerate() {
         let marker = needs(loss).is_some();
-        let Some(sequence) = entity_tag(loss).filter(|_| marker || gives_up(&loss.code)) else {
+        let Some(sequence) = entry_of(loss).filter(|_| marker || gives_up(&loss.code)) else {
             continue;
         };
         if decoded.contains(&sequence) {
@@ -301,22 +301,12 @@ fn given_up_entity(loss: &LossNote) -> Option<u32> {
     if !gives_up(&loss.code) {
         return None;
     }
-    entity_tag(loss)
+    entry_of(loss)
 }
 
 fn marker(loss: &LossNote) -> Option<(&Identity, u32)> {
     let (record, needed) = needs(loss)?;
     Some((record, DirectoryId::sequence(needed.as_str())?))
-}
-
-fn entity_tag(loss: &LossNote) -> Option<u32> {
-    loss.provenance
-        .as_ref()?
-        .tag
-        .as_deref()?
-        .strip_prefix("directory_entry:D")?
-        .parse()
-        .ok()
 }
 
 pub(crate) fn give_up_entities(
@@ -430,7 +420,7 @@ fn settle_needs(
         let Some((record, needed)) = marker(loss) else {
             continue;
         };
-        let Some(entity) = entity_tag(loss) else {
+        let Some(entity) = entry_of(loss) else {
             records.push((at, record.clone(), needed));
             continue;
         };
@@ -849,6 +839,24 @@ pub(crate) fn directrix_file_interval(is_line: bool, stated: Option<[f64; 2]>) -
     } else {
         stated
     }
+}
+
+/// Admits one record that decoding adds after the model, as entities that the
+/// model may have left no budget for. A refusal states `lost` with the reason.
+fn admit_last(
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<LossNote>,
+    entities: u64,
+    operation: &'static str,
+    lost: impl FnOnce(&str) -> LossNote,
+) -> bool {
+    let admitted = ctx.admit_optional(0, entities, operation).is_ok();
+    if !admitted {
+        losses.push(lost(
+            "is not stated: the entities budget left by the model cannot hold it",
+        ));
+    }
+    admitted
 }
 
 mod analytic_surfaces;
