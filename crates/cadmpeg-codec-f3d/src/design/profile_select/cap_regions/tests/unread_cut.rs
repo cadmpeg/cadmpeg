@@ -167,6 +167,37 @@ fn an_unread_plane_that_loses_a_face_inside_the_regions_refuses_them() {
     assert_eq!(stated, None);
 }
 
+/// A region of the Sketch reaches past the side of the plate at u = 20.
+#[test]
+fn a_region_that_reaches_past_the_removed_material_is_refused() {
+    let wide = rectangle((14.0, 0.0), (24.0, 4.0));
+    let notched = vec![
+        (-20.0, -20.0),
+        (20.0, -20.0),
+        (20.0, 0.0),
+        (14.0, 0.0),
+        (14.0, 4.0),
+        (20.0, 4.0),
+        (20.0, 20.0),
+        (-20.0, 20.0),
+    ];
+    for (region, expected) in [
+        (wide, None),
+        (rectangle((14.0, 0.0), (20.0, 4.0)), Some((1, true))),
+    ] {
+        let stated = cut(
+            RemovedScope::BeyondProfile,
+            &[region],
+            &[0.0],
+            [
+                &[(0.0, vec![plate()]), (LOWER, vec![plate()])],
+                &[(0.0, vec![notched.clone()]), (LOWER, vec![notched.clone()])],
+            ],
+        );
+        assert_eq!(stated, expected);
+    }
+}
+
 /// A cut around the island, which stays. The faces `before` and `after` are beside
 /// it, and the loops `open` are open in the read face in both states.
 fn cut_around_the_island(

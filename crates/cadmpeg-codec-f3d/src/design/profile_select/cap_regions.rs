@@ -1238,7 +1238,7 @@ pub(super) fn removed_regions(
     if !gaps.is_empty()
         && !unread_cut::confirms(
             (&step, &before),
-            &gaps,
+            (&planes, &gaps),
             sketch,
             entities,
             (&sampled, &selected, &undecided),

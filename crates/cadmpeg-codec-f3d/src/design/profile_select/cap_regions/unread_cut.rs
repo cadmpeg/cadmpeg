@@ -6,7 +6,7 @@ use super::compact::split_piece;
 use super::{
     boundary_use_carrier, carrier_pieces_contain, distance, edge_is_closed, edge_piece,
     oriented_loops, parallel_plane, ring_uses, HistoricalTopologyIndex, ParallelPlane, PlaneFrame,
-    Sampled, Step,
+    PlaneSides, Sampled, Step,
 };
 use crate::design::geometry::{analytic_segment_intersections, ProfileGeometryWork};
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -114,8 +114,11 @@ fn joints(pieces: &[PlanarSegment]) -> Vec<Point2> {
     points
 }
 
-/// Whether the changed faces on the planes `gaps` lose no material beside the
-/// `selected` regions.
+/// Whether the changed faces on the read `planes` lose the `selected` regions
+/// whole, and those on the planes `gaps` lose no material beside them.
+///
+/// A region that reaches past the lost material has a part of its outline on no
+/// edge of a read plane.
 ///
 /// On each plane, the boundary of an area that is lost runs along edges that the
 /// faces gain and edges that they lose. Each gained part of an edge lies on the
@@ -124,7 +127,7 @@ fn joints(pieces: &[PlanarSegment]) -> Vec<Point2> {
 /// finds.
 pub(super) fn confirms(
     (step, before): (&Step<'_>, &AsmHistoricalTopology),
-    gaps: &[(f64, bool)],
+    (planes, gaps): (&[PlaneSides], &[(f64, bool)]),
     sketch: &Sketch,
     entities: &[SketchEntity],
     (sampled, selected, undecided): (&[Sampled<'_>], &[usize], &[usize]),
@@ -140,6 +143,9 @@ pub(super) fn confirms(
     let Some(outline) = outline else {
         return false;
     };
+    if !follows_edges(&outline, planes, tolerance, work) {
+        return false;
+    }
     let states = [
         (before, [faces.deleted.as_slice(), &faces.updated]),
         (&*step.after, [faces.inserted.as_slice(), &faces.updated]),
@@ -164,6 +170,32 @@ pub(super) fn confirms(
         old.has_unread_of(&new, tolerance)
             && loses_within(&outline, [&old.pieces, &new.pieces], tolerance, work)
     }) && !encloses_undecided(sampled, (selected, undecided), entities, tolerance, work)
+}
+
+/// Whether each part of `outline` that bounds one region alone lies on an edge of
+/// the changed faces on `planes`.
+fn follows_edges(
+    outline: &[PlanarSegment],
+    planes: &[PlaneSides],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> bool {
+    let edges = planes
+        .iter()
+        .flat_map(|plane| plane.before.iter().chain(&plane.after))
+        .flat_map(|cap| cap.pieces.iter().copied())
+        .collect::<Vec<_>>();
+    let all = [outline, &edges].concat();
+    if !work.charge_walks(all.len().checked_mul(all.len())) {
+        return false;
+    }
+    let breaks = joints(&all);
+    let around = sole_parts(outline, &breaks, tolerance);
+    let edges = parts_of(&edges, &breaks, tolerance);
+    work.charge_walks(around.len().checked_mul(edges.len()))
+        && around
+            .iter()
+            .all(|part| edges.iter().any(|edge| is_same(part, edge, tolerance)))
 }
 
 /// Whether the edges `new` gained in place of `old` lie on `outline`, and the lost
