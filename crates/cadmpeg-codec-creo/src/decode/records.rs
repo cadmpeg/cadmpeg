@@ -1190,7 +1190,7 @@ pub(super) fn feature_choice_field_records<'a>(
                 },
             },
             offset: field.offset,
-            source_section,
+            source_section: source_section_ref(scan, field.offset),
         });
     }
     records
