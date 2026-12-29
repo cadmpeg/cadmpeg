@@ -5818,7 +5818,7 @@ pub fn state_blend_supports_in_rail_order(
 }
 
 /// Exchanges the supports of a blend of constant radius.
-fn swap_blend_supports(procedural: &mut ProceduralSurface) -> bool {
+pub(crate) fn swap_blend_supports(procedural: &mut ProceduralSurface) -> bool {
     let mut swapped = false;
     procedural.edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Blend(payload) = definition else {

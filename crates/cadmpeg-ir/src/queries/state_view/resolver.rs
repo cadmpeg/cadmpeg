@@ -6,16 +6,16 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
 use super::super::EditError;
 use super::chains::StateChains;
 use super::{ResolvedState, StateResolutionError};
 use crate::brep::Topology;
-use crate::design::evaluation::{Evaluation, StateDelta};
-use crate::design::ids::EvaluationId;
+use crate::design::evaluation::{Evaluation, EvaluationStatus, StateDelta};
+use crate::design::ids::{ConfigurationId, EvaluationId};
 use crate::design::names::NameEntry;
-use crate::design::refs::{EntityRef, Position, RecordRef};
+use crate::design::refs::{EntityRef, Evaluated, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -894,6 +894,58 @@ impl<'a> EvaluationResolver<'a> {
         limits: &ResourceLimits,
     ) -> Result<ResolvedState, StateResolutionError> {
         self.resolve_internal(id, None, limits)
+    }
+
+    /// The state that [`CadIr::usable_state_at`] gives, reusing session caches.
+    ///
+    /// # Errors
+    ///
+    /// As [`CadIr::usable_state_at`].
+    pub fn usable_state_at<'p>(
+        &mut self,
+        scope: &ProductDefinitionId,
+        configuration: Option<&ConfigurationId>,
+        positions: impl IntoIterator<Item = &'p Position>,
+        limits: &ResourceLimits,
+    ) -> Result<Option<(&'a Evaluation, ResolvedState)>, ResourceLimit> {
+        let refused = |error: StateResolutionError| error.resource_limit().map_or(Ok(()), Err);
+        let design = &self.ir.design;
+        let holds = |evaluation: &Evaluation| {
+            evaluation.scope == *scope
+                && evaluation.configuration.as_ref() == configuration
+                && evaluation.status == EvaluationStatus::Current
+        };
+        for position in positions {
+            let Some(index) = design.evaluations.iter().position(|evaluation| {
+                matches!(&evaluation.of, Evaluated::State(at) if at == position)
+                    && holds(evaluation)
+            }) else {
+                continue;
+            };
+            let chain = match self.chains.chain(index, limits) {
+                Ok(chain) => chain,
+                Err(error) => {
+                    refused(error)?;
+                    continue;
+                }
+            };
+            let current = chain.root.is_none_or(|(scope_idx, current_idx)| {
+                design.scopes[scope_idx].current[current_idx].status == EvaluationStatus::Current
+                    && design.scopes.iter().any(|held| {
+                        held.definition == *scope
+                            && held.active_configuration.as_ref() == configuration
+                    })
+            });
+            if !current || !chain.evaluations.iter().copied().all(holds) {
+                continue;
+            }
+            let evaluation = &design.evaluations[index];
+            match self.resolve(&evaluation.id, limits) {
+                Ok(state) => return Ok(Some((evaluation, state))),
+                Err(error) => refused(error)?,
+            }
+        }
+        Ok(None)
     }
 
     /// Resolves each evaluation for which `wanted` holds, once and after its

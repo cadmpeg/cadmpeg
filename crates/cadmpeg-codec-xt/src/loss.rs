@@ -30,6 +30,8 @@ pub(crate) enum XtLossCode {
     GeometryPcurveNotTransferred,
     GeometryCompletionBudgetExhausted,
     GeometryPcurveCompletionUnresolved,
+    SurfaceTorusSheetUnresolved,
+    SurfaceTorusSheetAssumed,
     TopologyNotTransferred,
     TopologyFacesNotEmitted,
     TopologyFinPcurveIncidenceAssumed,
@@ -93,6 +95,8 @@ impl XtLossCode {
         Self::GeometryPcurveNotTransferred,
         Self::GeometryCompletionBudgetExhausted,
         Self::GeometryPcurveCompletionUnresolved,
+        Self::SurfaceTorusSheetUnresolved,
+        Self::SurfaceTorusSheetAssumed,
         Self::TopologyNotTransferred,
         Self::TopologyFacesNotEmitted,
         Self::TopologyFinPcurveIncidenceAssumed,
@@ -155,6 +159,8 @@ impl XtLossCode {
             Self::GeometryPcurveNotTransferred => "geometry.pcurve-not-transferred",
             Self::GeometryCompletionBudgetExhausted => "geometry.completion-budget-exhausted",
             Self::GeometryPcurveCompletionUnresolved => "geometry.pcurve-completion-unresolved",
+            Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
+            Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::TopologyNotTransferred => "topology.not-transferred",
             Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::TopologyFinPcurveIncidenceAssumed => "topology.fin-pcurve-incidence-assumed",
@@ -219,6 +225,8 @@ impl XtLossCode {
             | Self::GeometryPcurveNotTransferred
             | Self::GeometryCompletionBudgetExhausted
             | Self::GeometryPcurveCompletionUnresolved
+            | Self::SurfaceTorusSheetUnresolved
+            | Self::SurfaceTorusSheetAssumed
             | Self::TopologyNotTransferred
             | Self::TopologyFinPcurveIncidenceAssumed
             | Self::TopologyFinPcurveRejected
@@ -278,6 +286,7 @@ impl XtLossCode {
             Self::SourceKernelDialectUnverified
             | Self::KernelSchemaFieldsAssumed
             | Self::KernelTextReadingAssumed => LossTaxonomy::SourceDialectUnverified,
+            Self::SurfaceTorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryFramedWithoutCarriers
             | Self::GeometryFamilyNotTransferred
             | Self::GeometryCarrierNotTransferred
@@ -285,6 +294,7 @@ impl XtLossCode {
             | Self::GeometryPcurveNotTransferred
             | Self::GeometryCompletionBudgetExhausted
             | Self::GeometryPcurveCompletionUnresolved
+            | Self::SurfaceTorusSheetUnresolved
             | Self::TopologyNotTransferred
             | Self::TopologyFacesNotEmitted
             | Self::TopologyFinPcurveIncidenceAssumed

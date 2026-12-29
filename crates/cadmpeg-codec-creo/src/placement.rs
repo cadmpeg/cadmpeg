@@ -178,6 +178,36 @@ struct SectionFrameCandidate {
     reference: SignedPlaneEquation,
 }
 
+fn close_placement(left: f64, right: f64) -> bool {
+    (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
+}
+
+pub(super) fn vectors_close_placement(left: [f64; 3], right: [f64; 3]) -> bool {
+    left.into_iter()
+        .zip(right)
+        .all(|(left, right)| close_placement(left, right))
+}
+
+fn sole_transform(
+    solutions: impl IntoIterator<Item = FeatureSectionTransform>,
+) -> Option<FeatureSectionTransform> {
+    let mut sole: Option<FeatureSectionTransform> = None;
+    for candidate in solutions {
+        if let Some(previous) = &sole {
+            if !vectors_close_placement(previous.origin(), candidate.origin())
+                || !vectors_close_placement(previous.u_axis(), candidate.u_axis())
+                || !vectors_close_placement(previous.v_axis(), candidate.v_axis())
+                || !vectors_close_placement(previous.normal(), candidate.normal())
+            {
+                return None;
+            }
+        } else {
+            sole = Some(candidate);
+        }
+    }
+    sole
+}
+
 fn generated_cylinder_section_transform(
     definition: &FeatureDefinition,
     sources: &PlacementSources<'_>,
@@ -247,9 +277,7 @@ fn generated_cylinder_section_transform(
             .flat_map(|(local, model, _, _)| local.iter().chain(model))
             .map(|value| value.abs())
             .fold(1.0, f64::max);
-        let close = |left: f64, right: f64| {
-            (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
-        };
+        let close = close_placement;
         correspondences
             .iter()
             .all(|(_, _, axis, _)| {
@@ -260,7 +288,7 @@ fn generated_cylinder_section_transform(
             })
             .then_some(())?;
 
-        let mut frame = None::<([f64; 3], [f64; 3], [f64; 3])>;
+        let mut solutions = Vec::new();
         for second in correspondences.iter().skip(1) {
             let local = [second.0[0] - first.0[0], second.0[1] - first.0[1]];
             let model = std::array::from_fn::<_, 3, _>(|index| second.1[index] - first.1[index]);
@@ -301,28 +329,19 @@ fn generated_cylinder_section_transform(
             }) {
                 continue;
             }
-            if let Some(previous) = frame {
-                if !candidate
-                    .0
-                    .iter()
-                    .chain(candidate.1.iter())
-                    .chain(candidate.2.iter())
-                    .zip(
-                        previous
-                            .0
-                            .iter()
-                            .chain(previous.1.iter())
-                            .chain(previous.2.iter()),
-                    )
-                    .all(|(left, right)| close(*left, *right))
-                {
-                    return None;
-                }
-            } else {
-                frame = Some(candidate);
-            }
+            let Some(transform) = FeatureSectionTransform::new(
+                definition.identity.id(),
+                Some(feature_id),
+                candidate.0,
+                candidate.1,
+                candidate.2,
+                0,
+            ) else {
+                continue;
+            };
+            solutions.push(transform);
         }
-        let frame = frame?;
+        let transform = sole_transform(solutions)?;
         let offset = definition.section_3d.as_ref().map_or_else(
             || correspondences.iter().map(|item| item.3).min(),
             |section| Some(section.offset),
@@ -330,9 +349,9 @@ fn generated_cylinder_section_transform(
         FeatureSectionTransform::new(
             definition.identity.id(),
             Some(feature_id),
-            frame.0,
-            frame.1,
-            frame.2,
+            transform.origin(),
+            transform.u_axis(),
+            transform.v_axis(),
             offset,
         )
     })();
@@ -426,14 +445,7 @@ fn generated_planar_section_transform(
         ));
     }
 
-    let close = |left: f64, right: f64| {
-        (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
-    };
-    let vectors_close = |left: [f64; 3], right: [f64; 3]| {
-        left.into_iter()
-            .zip(right)
-            .all(|(left, right)| close(left, right))
-    };
+    let close = close_placement;
     let mut candidates = Vec::new();
     for first_index in 0..sides.len() {
         for second_index in first_index + 1..sides.len() {
@@ -525,22 +537,12 @@ fn generated_planar_section_transform(
                     ) else {
                         continue;
                     };
-                    if !candidates.iter().any(|existing: &FeatureSectionTransform| {
-                        vectors_close(existing.origin(), candidate.origin())
-                            && vectors_close(existing.u_axis(), candidate.u_axis())
-                            && vectors_close(existing.v_axis(), candidate.v_axis())
-                            && vectors_close(existing.normal(), candidate.normal())
-                    }) {
-                        candidates.push(candidate);
-                    }
+                    candidates.push(candidate);
                 }
             }
         }
     }
-    let [transform] = candidates.as_slice() else {
-        return None;
-    };
-    Some(transform.clone())
+    sole_transform(candidates)
 }
 
 fn generated_planar_table_shape(table: &FeatureEntityTable) -> bool {
@@ -842,12 +844,10 @@ fn surface_plane_equations(id: u32, sources: &PlacementSources<'_>) -> Vec<Signe
         .filter(|record| record.surface_id == id)
         .flat_map(|record| {
             (0..3).filter_map(|axis| {
-                (record.corner_coordinate_equal[axis] == Some(true)).then_some(())?;
-                let mut normal = [0.0; 3];
-                normal[axis] = 1.0;
+                let plane = record.plane_on(axis)?;
                 Some(SignedPlaneEquation {
-                    normal,
-                    offset: record.corners_3d()[0][axis]?,
+                    normal: plane.normal(),
+                    offset: plane.origin[axis],
                 })
             })
         })
@@ -974,7 +974,7 @@ fn zero_offset_standard_section_plane_equation(
     instructions
         .all(|candidate| {
             candidate.kind == instruction.kind
-                && candidate.zero_offset == instruction.zero_offset
+                && candidate.offset_value == instruction.offset_value
                 && candidate.dimension_id == instruction.dimension_id
                 && candidate.reference_id == instruction.reference_id
                 && candidate.geometry1_id == instruction.geometry1_id
@@ -984,7 +984,7 @@ fn zero_offset_standard_section_plane_equation(
         })
         .then_some(())?;
     (instruction.kind == 20_127
-        && instruction.zero_offset
+        && instruction.offset_value.is_zero()
         && instruction.dimension_id.is_none()
         && instruction.reference_id.is_none()
         && instruction.geometry1_id == Some(reference_id)
