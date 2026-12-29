@@ -4200,6 +4200,9 @@ fn largest_ball(surfaces: &[cadmpeg_ir::geometry::ProceduralSurface]) -> f64 {
 /// The least speed of a border against its fastest point, below which the wall
 /// has no common way to go on there.
 const LEAST_BORDER_SPEED: f64 = 0.1;
+/// The relative spread of the weight ratios across a border that still counts as
+/// one ratio.
+const WEIGHT_RATIO_SPREAD: f64 = 1.0e-12;
 
 /// The B-spline wall `surface` with a straight piece of at least `length` past
 /// each open border, along the tangents that cross the border. The stored part
@@ -4273,7 +4276,7 @@ fn continued_columns(
         let ratio = *ratios.first()?;
         if ratios
             .iter()
-            .any(|other| (other - ratio).abs() > 1.0e-12 * ratio.abs())
+            .any(|other| (other - ratio).abs() > WEIGHT_RATIO_SPREAD * ratio.abs())
         {
             return None;
         }
