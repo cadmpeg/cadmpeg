@@ -58,25 +58,15 @@ pub(super) struct TableRows {
     pub(super) tshapes: usize,
 }
 
-fn values<S: RecordSource, T>(
-    source: &mut S,
-    count: usize,
-    mut read: impl FnMut(&mut S) -> Result<T, CodecError>,
-) -> Result<Vec<T>, CodecError> {
-    let mut values = Vec::new();
-    for _ in 0..count {
-        values.push(read(source)?);
-    }
-    Ok(values)
-}
-
 fn optional_values<S: RecordSource, T>(
     source: &mut S,
     present: bool,
     count: usize,
-    read: impl FnMut(&mut S) -> Result<T, CodecError>,
+    mut read: impl FnMut(&mut S) -> Result<T, CodecError>,
 ) -> Result<Option<Vec<T>>, CodecError> {
-    present.then(|| values(source, count, read)).transpose()
+    present
+        .then(|| source.read_indexed(count, |source, _| read(source)))
+        .transpose()
 }
 
 fn table_index(index: usize) -> Result<u32, CodecError> {
