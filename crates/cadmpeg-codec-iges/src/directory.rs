@@ -449,6 +449,14 @@ impl<T> SeqIndex<T> {
         }
         self.overflow.get(&sequence)
     }
+
+    pub(crate) fn contains_key(&self, sequence: u32) -> bool {
+        self.get(sequence).is_some()
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.dense.iter().flatten().chain(self.overflow.values())
+    }
 }
 
 pub(crate) fn seq_index<'a>(
@@ -694,30 +702,23 @@ pub(crate) fn negated_sequence(value: i64) -> Option<u32> {
 /// The Directory Entry that a pointer field states.
 pub(crate) fn stated_target<'a>(
     value: i64,
-    entries: &BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &SeqIndex<&'a DirectoryEntry>,
 ) -> Option<&'a DirectoryEntry> {
-    entries.get(&stated_sequence(value)?).copied()
+    entries.get(stated_sequence(value)?).copied()
 }
 
 /// The Directory Entry whose sequence a field states as its negative.
 pub(crate) fn negated_target<'a>(
     value: i64,
-    entries: &BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &SeqIndex<&'a DirectoryEntry>,
 ) -> Option<&'a DirectoryEntry> {
-    entries.get(&negated_sequence(value)?).copied()
+    entries.get(negated_sequence(value)?).copied()
 }
 
 /// Whether a field states the negative of a text font definition's sequence.
-pub(crate) fn negated_text_font(value: i64, entries: &BTreeMap<u32, &DirectoryEntry>) -> bool {
+pub(crate) fn negated_text_font(value: i64, entries: &SeqIndex<&DirectoryEntry>) -> bool {
     negated_target(value, entries)
         .is_some_and(|target| target.entity_type == 310 && target.form == 0)
-}
-
-pub(crate) fn by_sequence(entries: &[DirectoryEntry]) -> BTreeMap<u32, &DirectoryEntry> {
-    entries
-        .iter()
-        .map(|entry| (entry.sequence, entry))
-        .collect()
 }
 
 pub(crate) fn summary_notes(entries: &[DirectoryEntry]) -> Vec<String> {

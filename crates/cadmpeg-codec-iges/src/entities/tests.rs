@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::directory_target;
-use std::collections::BTreeMap;
 
 #[test]
 fn affine_parameter_map_retains_finite_ratio_of_overflowing_span() {
@@ -107,10 +106,7 @@ fn an_entity_that_needs_a_given_up_entity_is_dropped_with_it_and_others_keep_the
     needing(&mut losses, 15, 1, Cause::Undecoded);
     needing(&mut losses, 19, 15, Cause::Undecoded);
     needing(&mut losses, 21, 23, Cause::Undecoded);
-    let by_sequence = entries
-        .iter()
-        .map(|entry| (entry.sequence, entry))
-        .collect::<BTreeMap<_, _>>();
+    let by_sequence = crate::directory::seq_index(&entries);
 
     super::settle_needs(&mut losses, &by_sequence, &ids).unwrap();
 

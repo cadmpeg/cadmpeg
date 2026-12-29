@@ -585,7 +585,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
                 feature
             } else {
-                self.joints_beyond_depth = true;
+                self.design_beyond_depth = true;
                 None
             };
             if feature.is_some() {
@@ -624,6 +624,7 @@ impl super::Builder<'_, '_, '_, '_> {
             admitted.insert(joint_id.clone());
             self.admit("usd_joint")?;
             let target = feature.map(|feature| {
+                self.joint_paths.insert(path.clone(), feature.clone());
                 self.joint_features.insert(joint_id, feature.clone());
                 SolverTarget::Joint { joint: feature }
             });
@@ -639,7 +640,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 );
             }
         }
-        self.joint_scope()
+        Ok(())
     }
 
     fn joint_feature(
@@ -722,16 +723,6 @@ impl super::Builder<'_, '_, '_, '_> {
             )
         });
         Some(id)
-    }
-
-    fn joint_scope(&mut self) -> Result<(), cadmpeg_core::CodecError> {
-        if self.joint_features.is_empty() {
-            return Ok(());
-        }
-        let joints = std::mem::take(&mut self.ir.design.features);
-        self.ir
-            .add_scope_group(&crate::ids::stage(), crate::ids::joint_group(), joints);
-        self.admit("usd_joint_scope")
     }
 }
 
