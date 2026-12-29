@@ -17,6 +17,7 @@ pub mod native;
 pub mod records;
 #[doc(hidden)]
 pub mod scoped;
+mod wire_forms;
 
 pub(crate) fn sole_position<T>(items: &[T], mut pred: impl FnMut(&T) -> bool) -> Option<usize> {
     let mut matches = items
