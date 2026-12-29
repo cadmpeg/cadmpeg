@@ -631,6 +631,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-topsolid"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-u3d"
 version = "0.7.18"
 dependencies = [
@@ -800,6 +810,7 @@ dependencies = [
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
  "cadmpeg-codec-svg",
+ "cadmpeg-codec-topsolid",
  "cadmpeg-codec-u3d",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vda",
