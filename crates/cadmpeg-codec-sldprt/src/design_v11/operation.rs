@@ -7,6 +7,7 @@ use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
 };
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, TimelineMarker};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
@@ -64,6 +65,16 @@ pub(super) fn origin() -> FeatureOperation {
     )]))))
 }
 
+/// The datum of an Origin feature after the feature `first`: one point coincident with the point
+/// of `first`.
+pub(super) fn further_origin(first: FeatureId) -> FeatureOperation {
+    let pick = Picked::new(PickTarget::Datum {
+        feature: first,
+        part: None,
+    });
+    FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Points(vec![on(pick)]))))
+}
+
 /// The principal entity a built-in reference plane lists (§6.2): Front is
 /// the XY plane, Top the XZ plane, and Right the YZ plane
 /// (`docs/formats/sldprt.md`).
@@ -88,6 +99,11 @@ pub(super) fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Constru
         entity,
         container: None,
     });
+    on(pick)
+}
+
+/// The construction with one input, which lies on `pick`.
+fn on<K: ConstructionKind>(pick: Picked) -> Construction<K> {
     let input = ConstructionInput {
         role: Some(InputRole {
             subject: Subject::Whole,

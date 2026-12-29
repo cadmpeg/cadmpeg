@@ -7,7 +7,12 @@
 //! admitted. Any other `SAB_DATA` content is `alibre:unknown`, refused: decode
 //! returns [`cadmpeg_core::CodecError::UnsupportedDialect`]. A compound file with
 //! the `CONSTITUENTS` and `STEP_DATA` streams and no `SAB_DATA` stream is an
-//! assembly, `alibre:cfb-assembly`, admitted, with no kernel layer.
+//! assembly, `alibre:cfb-assembly`, admitted, with no kernel layer, unless it
+//! carries Alibre drawing workspace evidence. A compound file without
+//! `SAB_DATA` that carries Alibre drawing workspace evidence (a dedicated
+//! Alibre drawing stream, a `VERSION` stream with kind `3`, `PROP_DATA` with
+//! `subType = 3`, or `STEP_DATA` drawing workspace entities) is a drawing,
+//! `alibre:ad-drw`, admitted, with no kernel layer.
 //! The ACIS save format is banded on the separate `acis:` kernel layer owned by
 //! `cadmpeg-asm`. Save format 33, which every committed Alibre part declares, is
 //! admitted, as are the verified Spatial ACIS bands (217 and 218); any other
@@ -23,7 +28,9 @@ use crate::loss::AlibreLossCode;
 
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
-use self::registry_ids::{ALIBRE_CFB_ACIS_BINARY, ALIBRE_CFB_ASSEMBLY, ALIBRE_UNKNOWN};
+use self::registry_ids::{
+    ALIBRE_AD_DRW, ALIBRE_CFB_ACIS_BINARY, ALIBRE_CFB_ASSEMBLY, ALIBRE_UNKNOWN,
+};
 
 pub(crate) struct KernelStream {
     pub(crate) header: BinaryHeader,
@@ -61,6 +68,13 @@ pub(crate) fn classify(kernel: Option<&KernelStream>) -> Classification {
 pub(crate) fn classify_assembly() -> Classification {
     Classification {
         host: DialectMatch::admitted(ALIBRE_CFB_ASSEMBLY),
+        kernel: None,
+    }
+}
+
+pub(crate) fn classify_drawing() -> Classification {
+    Classification {
+        host: DialectMatch::admitted(ALIBRE_AD_DRW),
         kernel: None,
     }
 }

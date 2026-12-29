@@ -10,10 +10,11 @@
 
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{Picks, SetSelection};
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use super::super::names::class;
 use super::Reader;

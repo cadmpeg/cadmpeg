@@ -25,9 +25,9 @@ use cadmpeg_ir::design::options::{
     Targets, ThinWall,
 };
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
 
 use super::{Read, Source};

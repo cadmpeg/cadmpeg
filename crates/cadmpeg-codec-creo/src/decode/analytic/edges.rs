@@ -9,12 +9,16 @@ use cadmpeg_ir::eval::edge_range::{
     forward_arc, seam_allowance,
 };
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{parameter_fraction, reflect_parameter, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{parameter_fraction, reflect_parameter};
+use cadmpeg_ir::topology::Sense;
 
-use super::super::surfaces::intersection_resolve::curve_contains_points;
+use super::super::surfaces::intersection_resolve::{
+    curve_contains_points, curve_contains_stored_sample,
+};
 
 use super::planes::valid_positive_nurbs_curve;
 use super::vertices::{finite_model_point, model_points_agree_within};
@@ -249,7 +253,7 @@ pub(super) fn nurbs_control_extent(nurbs: &NurbsCurve) -> f64 {
 
 pub(super) fn nurbs_points(
     nurbs: &NurbsCurve,
-) -> impl Iterator<Item = cadmpeg_ir::units::FinitePoint3> + '_ {
+) -> impl Iterator<Item = cadmpeg_ir::scalar::FinitePoint3> + '_ {
     (0..nurbs.pole_count()).filter_map(|index| nurbs.pole_rows().point_at(index))
 }
 
@@ -809,7 +813,7 @@ pub(in crate::decode) fn circle_interval_in_cylinder_frames(
     let SolvedCurveGeometry::Circle(circle) = geometry.solved()? else {
         return None;
     };
-    curve_contains_points(geometry, points).then_some(())?;
+    curve_contains_stored_sample(geometry, points, tolerances.position_scale).then_some(())?;
     let center = <[f64; 3]>::from(circle.center().get());
     let axis = <[f64; 3]>::from(*circle.frame().axis().as_raw());
     let parameter =
@@ -869,7 +873,8 @@ pub(in crate::decode) fn circle_interval_in_cylinder_frames(
         let interior = std::array::from_fn(|i| {
             origin[i] + radius * (u[i] * theta.cos() + v[i] * theta.sin()) + n[i] * height
         });
-        curve_contains_points(geometry, [interior; 2]).then_some(())?;
+        curve_contains_stored_sample(geometry, [interior; 2], tolerances.position_scale)
+            .then_some(())?;
         let interior_angle = parameter(interior)?;
         let span = if arc_runs_forward(
             first_angle,

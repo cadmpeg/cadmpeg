@@ -18,15 +18,16 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Point, Vertex};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 use std::cell::LazyCell;
@@ -354,13 +355,13 @@ fn planar_point_on_segment(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> b
         .fold(0.0_f64, f64::max);
     let tolerance = 16.0 * f64::EPSILON * scale;
     let (Some(point), Some(start), Some(end)) = (
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(point[0], point[1])),
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(start[0], start[1])),
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(end[0], end[1])),
+        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(point[0], point[1])),
+        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(start[0], start[1])),
+        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(end[0], end[1])),
     ) else {
         return false;
     };
-    cadmpeg_ir::math::planar::point_segment_distance(point, start, end) <= tolerance
+    cadmpeg_ir::numeric::planar::point_segment_distance(point, start, end) <= tolerance
 }
 
 fn planar_segments_intersect_beyond_endpoint(
@@ -851,6 +852,54 @@ impl DeclaredInterval {
     pub(super) fn overlaps(self, other: Self) -> bool {
         self.lower <= other.upper && other.lower <= self.upper
     }
+}
+
+/// Checks a Type 126 or Type 128 `PROP3` polynomial/rational weight claim
+/// against the serialized positive weights and returns whether all serialized
+/// weights are bit-identical (allowing a polynomial neutral carrier).
+pub(super) fn check_spline_weight_claim(
+    (record, entry): (&ParameterRecord, &DirectoryEntry),
+    (weight_start, declared_polynomial, kind): (usize, bool, &str),
+    native_weights: &[PositiveReal],
+    precision: RealPrecision,
+    losses: &mut Vec<LossNote>,
+) -> bool {
+    let non_double_digits = if declared_polynomial {
+        precision.single_significance
+    } else {
+        record.rational_weight_digits(weight_start, native_weights.len(), precision)
+    };
+    let uncertainty = |index: usize, value: f64| {
+        record.weight_uncertainty(index, value, non_double_digits, precision)
+    };
+    let equal_weights = native_weights.first().is_some_and(|first| {
+        native_weights.iter().enumerate().all(|(offset, weight)| {
+            (first.get() - weight.get()).abs()
+                <= uncertainty(weight_start, first.get())
+                    + uncertainty(weight_start + offset, weight.get())
+        })
+    });
+    if declared_polynomial && !equal_weights {
+        super::push_attributed_loss(
+            losses,
+            entry,
+            crate::loss::IgesLossCode::SplineClaimRecovered,
+            format_args!("polynomial {kind} has unequal weights"),
+        );
+    }
+    if !declared_polynomial && equal_weights {
+        super::push_attributed_loss(
+            losses,
+            entry,
+            crate::loss::IgesLossCode::SplineClaimRecovered,
+            format_args!("rational {kind} has equal weights but PROP3 declares rational"),
+        );
+    }
+    native_weights.first().is_some_and(|first| {
+        native_weights
+            .iter()
+            .all(|weight| weight.get() == first.get())
+    })
 }
 
 /// Return declared intervals for the Type 126 pole coordinates.
@@ -1485,6 +1534,7 @@ impl WireProjectionOutcome {
 #[derive(Default)]
 pub(crate) struct Projection {
     pub(crate) placement_rejections: BTreeMap<u32, super::structure::PlacementRejection>,
+    pub(crate) root_occurrences: Vec<cadmpeg_ir::ids::OccurrenceId>,
     pub(crate) decoded: BTreeSet<u32>,
     pub(crate) consumed: BTreeSet<u32>,
     pub(crate) losses: Vec<LossNote>,
@@ -1592,8 +1642,8 @@ fn point_on_plane(point: Point3, plane: (Point3, Vector3), resolution: f64) -> b
 
 fn normal_matches_plane(normal: Vector3, plane_normal: Vector3) -> bool {
     let unit = |vector| {
-        cadmpeg_ir::units::FiniteVector3::new(vector)
-            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
+        cadmpeg_ir::scalar::FiniteVector3::new(vector)
+            .and_then(cadmpeg_ir::scalar::FiniteVector3::unit_nonzero)
     };
     let (Some(normal), Some(plane_normal)) = (unit(normal), unit(plane_normal)) else {
         return false;
@@ -1711,7 +1761,7 @@ impl CoplanarCheck<'_, '_, '_> {
             }),
             SolvedCurveGeometry::Polyline(polyline) => polyline
                 .points()
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 .all(point_valid),
             SolvedCurveGeometry::Composite { segments, .. } => {
                 let mut valid = true;
@@ -2068,38 +2118,13 @@ fn stage_type126_entry(
         |left_index: usize, left: f64, right_index: usize, right: f64| {
             (left - right).abs() <= uncertainty(left_index, left) + uncertainty(right_index, right)
         };
-    let equal_weights = native_weights.first().is_some_and(|first| {
-        native_weights.iter().enumerate().all(|(offset, weight)| {
-            equal_within_significance(
-                weight_start,
-                first.get(),
-                weight_start + offset,
-                weight.get(),
-            )
-        })
-    });
-    let declared_polynomial = flags[2] == Some(1);
-    if declared_polynomial && !equal_weights {
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            crate::loss::IgesLossCode::SplineClaimRecovered,
-            format_args!("polynomial spline has unequal weights"),
-        );
-    }
-    if !declared_polynomial && equal_weights {
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            crate::loss::IgesLossCode::SplineClaimRecovered,
-            format_args!("rational spline has equal weights but PROP3 declares rational"),
-        );
-    }
-    let polynomial = native_weights.first().is_some_and(|first| {
-        native_weights
-            .iter()
-            .all(|weight| weight.get() == first.get())
-    });
+    let polynomial = check_spline_weight_claim(
+        (record, entry),
+        (weight_start, flags[2] == Some(1), "spline"),
+        &native_weights,
+        precision,
+        &mut losses,
+    );
     let Some(native_poles) = collect_numbers(poles) else {
         super::push_geometry_loss(
             &mut losses,
@@ -2543,7 +2568,7 @@ pub(crate) fn project_geometry(
         };
         let Some(basis_x) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
-            .map(cadmpeg_ir::units::FiniteVector3::get)
+            .map(cadmpeg_ir::scalar::FiniteVector3::get)
         else {
             super::push_geometry_loss(
                 &mut losses,
@@ -2555,7 +2580,7 @@ pub(crate) fn project_geometry(
         };
         let Some(basis_y) = transform
             .apply_vector(Vector3::new(0.0, 1.0, 0.0))
-            .map(cadmpeg_ir::units::FiniteVector3::get)
+            .map(cadmpeg_ir::scalar::FiniteVector3::get)
         else {
             super::push_geometry_loss(
                 &mut losses,
@@ -3109,7 +3134,11 @@ pub(crate) fn project_geometry(
     super::csg::project(ir, directory, parameters, global, ctx)?
         .merge_into(&mut decoded, &mut losses);
 
-    let (structure_projection, placement_rejections) = super::structure::project(
+    let super::structure::StructureProjection {
+        outcome: structure_projection,
+        placement_rejections,
+        root_occurrences,
+    } = super::structure::project(
         ir,
         super::structure::ProjectInputs {
             directory,
@@ -3140,7 +3169,7 @@ pub(crate) fn project_geometry(
             .retain(|point| !locations.contains(&point.id) || vertex_points.contains(&point.id));
     }
 
-    super::presentation::project(
+    let (outcome, line_colors) = super::presentation::project(
         ir,
         directory,
         parameters,
@@ -3151,8 +3180,8 @@ pub(crate) fn project_geometry(
             sequences: &sequences,
             admitted: &decoded,
         },
-    )?
-    .merge_into(&mut decoded, &mut losses);
+    )?;
+    outcome.merge_into(&mut decoded, &mut losses);
 
     let mut drawings = Vec::new();
     super::drawing::project(
@@ -3176,6 +3205,8 @@ pub(crate) fn project_geometry(
             pending: &mut notes,
             decoded: &decoded,
             trailing_pointer_analysis,
+            line_colors: &line_colors,
+            drawings: &mut drawings,
         },
     )?;
     outcome.merge_into(&mut decoded, &mut losses);
@@ -3183,6 +3214,7 @@ pub(crate) fn project_geometry(
 
     Ok(Projection {
         placement_rejections,
+        root_occurrences,
         decoded,
         consumed,
         losses,

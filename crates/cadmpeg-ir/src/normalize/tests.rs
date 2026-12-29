@@ -20,7 +20,8 @@ use crate::geometry::{Curve, CurveGeometry, InlineCurve, SolvedCurveGeometry};
 use crate::ids::FormatId;
 use crate::ids::{EdgeId, OccurrenceId, ProductDefinitionId};
 use crate::math::Point3;
-use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use crate::products::{Occurrence, ProductDefinition, Storage};
+use crate::provenance::ExternalDocument;
 use crate::report::loss::LossNote;
 use crate::report::Severity;
 use crate::source_fidelity::SourceFidelity;
@@ -1652,8 +1653,8 @@ fn normalizing_preserves_block_instance_placements_and_references() {
 
     use crate::math::Point2;
     use crate::one_zero::OneZero;
+    use crate::scalar::FinitePoint2;
     use crate::transform::Transform2;
-    use crate::units::FinitePoint2;
 
     let mut ir = CadIr::empty();
     let host: SketchId = id("sketch", "host");

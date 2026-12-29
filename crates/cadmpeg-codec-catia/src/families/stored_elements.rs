@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::b5::graph::{one_face_on_each_plane, AXIS_SYSTEM_CARRIERS};
 use super::chart_curve::{lane_values, ChartCurve};

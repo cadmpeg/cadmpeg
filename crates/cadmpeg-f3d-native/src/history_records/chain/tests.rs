@@ -852,6 +852,47 @@ fn linear_merges_reconstruct_all_small_membership_and_row_changes() {
     }
 }
 
+type AxisPages = Vec<Arc<Vec<AsmHistoricalCurveAxis>>>;
+
+#[test]
+fn shared_pages_change_nothing_in_a_row_delta() {
+    let axis = |curve, height| AsmHistoricalCurveAxis {
+        curve,
+        origin: Point3::new(0.0, 0.0, height),
+        direction: Vector3::new(0.0, 0.0, 1.0),
+    };
+    let rows = (0..2000).map(|row| axis(row / 3, 0.0)).collect::<Vec<_>>();
+    let older = SharedVec::from(rows);
+    let edited = |edit: &dyn Fn(&mut AxisPages)| {
+        let mut newer = older.clone();
+        let mut pages = newer.take_pages_for_edit();
+        edit(&mut pages);
+        newer.commit_pages(pages);
+        newer
+    };
+    let unshared = |table: &SharedVec<AsmHistoricalCurveAxis>| {
+        SharedVec::from(table.iter().cloned().collect::<Vec<_>>())
+    };
+    let pages = older.pages().len();
+    assert!(pages > 3);
+    for page in 0..pages {
+        let newer = edited(&|pages| {
+            let rows = Arc::make_mut(&mut pages[page]);
+            rows.last_mut().unwrap().origin.z = 1.0;
+            rows.remove(rows.len() / 2);
+        });
+        let delta = AsmHistoricalRowDelta::between(&older, &newer);
+        assert!(delta.as_ref().is_some_and(|delta| !delta.set.is_empty()));
+        assert_eq!(
+            delta,
+            AsmHistoricalRowDelta::between(&unshared(&older), &unshared(&newer)),
+            "page {page}"
+        );
+    }
+    let backwards = edited(&|pages| pages[1] = Arc::new(vec![axis(0, 0.0)]));
+    assert_eq!(AsmHistoricalRowDelta::between(&older, &backwards), None);
+}
+
 #[test]
 fn key_run_replacement_matches_a_keyed_model() {
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
@@ -1366,10 +1407,19 @@ fn visiting_states_matches_their_materializations() {
 }
 
 fn linear_history(len: usize) -> AsmHistory {
+    linear_history_with_bounds(len, |_| Vec::new())
+}
+
+/// [`linear_history`] whose state `index` has the face bounds `bounds(index)`.
+fn linear_history_with_bounds(
+    len: usize,
+    bounds: impl Fn(usize) -> Vec<AsmHistoricalEnvelope>,
+) -> AsmHistory {
     let bodies = |index: usize| (1..=i64::try_from(index + 1).unwrap()).collect::<Vec<_>>();
     let topologies = (0..len)
         .map(|index| AsmHistoricalTopology {
             bodies: bodies(index).into(),
+            face_envelopes: bounds(index).into(),
             ..Default::default()
         })
         .collect::<Vec<_>>();
@@ -1424,6 +1474,38 @@ fn linear_history(len: usize) -> AsmHistory {
         changes: Vec::new(),
         snapshot_edges: Vec::new(),
     }
+}
+
+#[test]
+fn the_face_bounds_of_a_state_are_the_same_from_its_own_checkpoint() {
+    // Each state adds a face and moves the bounds of the first face.
+    let bounds = |index: usize| {
+        let row = |entity: usize, high: usize| AsmHistoricalEnvelope {
+            entity: i64::try_from(entity).unwrap(),
+            boundary: Vec::new(),
+            low: Point3::new(0.0, 0.0, 0.0),
+            high: Point3::new(f64::from(u32::try_from(high).unwrap()), 1.0, 1.0),
+        };
+        std::iter::once(row(1, index))
+            .chain((1..=index).map(|added| row(added + 1, added)))
+            .collect::<Vec<_>>()
+    };
+    let len = 16;
+    let history = linear_history_with_bounds(len, bounds);
+    let [.., before, newest] = history.states() else {
+        panic!("sixteen states")
+    };
+    let read = |state| history.face_envelopes(state).unwrap().to_vec();
+    assert_eq!(read(newest), bounds(len - 1));
+    let checkpoints = &history.materialized.states;
+    assert_eq!(checkpoints.lock().unwrap().envelope_checkpoints.len(), 1);
+    assert_eq!(read(newest), bounds(len - 1));
+    assert_eq!(read(before), bounds(len - 2));
+    let (first, second) = history
+        .topology_pair_with_envelopes(before, newest)
+        .unwrap();
+    assert_eq!(first.face_envelopes.to_vec(), bounds(len - 2));
+    assert_eq!(second.face_envelopes.to_vec(), bounds(len - 1));
 }
 
 #[test]

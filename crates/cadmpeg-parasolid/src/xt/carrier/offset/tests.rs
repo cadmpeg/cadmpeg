@@ -226,7 +226,7 @@ fn offset_inverse_continues_past_a_linear_support_boundary() {
             .try_map_control_points(|_, point| {
                 let mut point = point.get();
                 point.z = -1.0;
-                cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+                cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                     cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                         "control_points contains a non-finite point".into(),
                     )
@@ -625,14 +625,11 @@ fn a_serialized_lane_on_an_offset_cylinder_continues_across_the_seam() {
     assert_eq!(periods, [Some(TAU), None]);
     assert_eq!(
         periods,
-        super::surface_parameter_periods_with_index(
-            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
-            &offset
-        )
+        super::model_surface_periods(&cadmpeg_ir::index::ModelIndex::new_model_only(&ir), &offset)
     );
     let map = maps.get(&ir, &geometry).expect("an offset of a cylinder");
     let lane = [[TAU - 0.02, 0.001], [0.03, 0.002], [0.08, 0.003]]
-        .map(|pair| cadmpeg_ir::units::FiniteVector::new(pair).expect("finite"));
+        .map(|pair| cadmpeg_ir::scalar::FiniteVector::new(pair).expect("finite"));
     let side = super::intersection_side(
         Some((&offset, Some((map, periods)))),
         Some((&lane, &[0.0, 1.0, 2.0])),
@@ -711,6 +708,43 @@ fn a_serialized_lane_on_a_blend_with_a_closed_spine_continues_across_the_seam() 
 }
 
 #[test]
+fn a_lane_on_a_blend_continues_across_the_ends_of_a_spline_spine_that_meet() {
+    let ring = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+        [0.0, 0.0],
+    ]
+    .map(|[x, y]| Point3::new(x, y, 0.0));
+    let ring = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
+        ring.to_vec(),
+        None,
+        false,
+    )
+    .expect("a closed spline");
+    let (ir, blend) = blend_along(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(ring));
+    assert_lane_near(
+        &continued_lane(
+            &ir,
+            &blend,
+            vec![
+                Point2::new(0.2, 1.0),
+                Point2::new(3.9, 1.0),
+                Point2::new(3.5, 0.9),
+            ],
+        ),
+        &[
+            Point2::new(0.2, 1.0),
+            Point2::new(-0.1, 1.0),
+            Point2::new(-0.5, 0.9),
+        ],
+    );
+}
+
+#[test]
 fn a_blend_with_an_open_spine_has_no_parameter_period() {
     let line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -719,10 +753,7 @@ fn a_blend_with_an_open_spine_has_no_parameter_period() {
     .expect("a line");
     let (ir, blend) = blend_along(cadmpeg_ir::geometry::SolvedCurveGeometry::Line(line));
     assert_eq!(
-        super::surface_parameter_periods_with_index(
-            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
-            &blend
-        ),
+        super::model_surface_periods(&cadmpeg_ir::index::ModelIndex::new_model_only(&ir), &blend),
         [None, None]
     );
 }
@@ -730,7 +761,7 @@ fn a_blend_with_an_open_spine_has_no_parameter_period() {
 fn continued_lane(ir: &CadIr, surface: &SurfaceId, mut uv: Vec<Point2>) -> Vec<Point2> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     cadmpeg_ir::geometry::periods::unwrap_lane(
-        super::surface_parameter_periods_with_index(&index, surface),
+        super::model_surface_periods(&index, surface),
         &mut uv,
     );
     uv

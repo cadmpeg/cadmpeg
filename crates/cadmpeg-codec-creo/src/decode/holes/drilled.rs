@@ -404,17 +404,13 @@ fn drilled_patch_corners_after_parameters(body: &[u8], mut cursor: usize) -> Opt
             cursor = next;
         }
     }
-    if body.get(cursor) == Some(&crate::psb::token::ENTITY_REF) {
-        let (_, next) = crate::psb::reference_id(body, cursor + 1).ok()?;
-        cursor = next;
-        if body.get(cursor) == Some(&crate::psb::token::COMPOUND_CLOSE) {
-            return Some(corners);
-        }
-    }
-    if body.get(cursor) == Some(&crate::psb::token::COMPOUND_CLOSE) {
-        cursor += 1;
-    }
-    (cursor == body.len()).then_some(corners)
+    let end = crate::psb::skip_entity_ref(body, cursor)?;
+    let closed = match body.get(end..)? {
+        [] => true,
+        [crate::psb::token::COMPOUND_CLOSE, tail @ ..] => end > cursor || tail.is_empty(),
+        _ => false,
+    };
+    closed.then_some(corners)
 }
 
 fn simple_drilled_hole_corner_envelopes(
@@ -660,7 +656,7 @@ pub(in crate::decode) fn simple_drilled_axis_placement_from_frames(
         })
         .then_some(crate::decode::operation::HolePlacement::Axis {
             origin: first.frame().finite_origin(),
-            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::from(axis))?,
+            axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::from(axis))?,
         })
 }
 
@@ -963,9 +959,9 @@ mod tests {
     #[test]
     fn reflected_directed_placements_do_not_gain_an_axis_binding() {
         let axis = crate::decode::operation::HolePlacement::Axis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, -1.0, 9.5))
+            origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, -1.0, 9.5))
                 .expect("finite"),
-            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
+            axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
                 .expect("unit"),
         };
         assert!(directed_placement_matches_axis(

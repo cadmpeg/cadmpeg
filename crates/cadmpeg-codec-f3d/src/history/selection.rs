@@ -17,10 +17,7 @@ use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     fast_map::{FastMap, FastSet},
     same_axis_line,
-    states::{
-        effective_scope_previous_history_state_id, histories_of_scope, history_state_reaches,
-        scope_state_pair,
-    },
+    states::{effective_scope_previous_history_state_id, histories_of_scope, scope_state_pair},
     AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
     AsmTopologyScope, FamilySlots,
 };
@@ -33,8 +30,8 @@ use cadmpeg_f3d_native::records::{
         extrude_selection::{DesignExtrudeSelectionMember, DesignOperandRole},
     },
 };
-use cadmpeg_ir::geometry::parallel;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -1348,8 +1345,8 @@ fn apply_mirror_plane(
         return;
     }
     let (Some(origin), Some(normal)) = (
-        cadmpeg_ir::units::FinitePoint3::new(plane.origin),
-        cadmpeg_ir::units::FiniteVector3::new(plane.normal),
+        cadmpeg_ir::scalar::FinitePoint3::new(plane.origin),
+        cadmpeg_ir::scalar::FiniteVector3::new(plane.normal),
     ) else {
         return;
     };
@@ -2650,17 +2647,9 @@ impl EdgeIdentityPlan<'_> {
                 let cached = treatment_candidates_by_current
                     .entry(current_state_id)
                     .or_insert_with(|| {
-                        let mut current_states = history
-                            .states()
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, state)| state.state_id == current_state_id);
-                        let (current_index, current_state) = current_states.next()?;
-                        if current_states.next().is_some()
-                            || !history_state_reaches(history, current_state, previous_state_id)
-                        {
-                            return None;
-                        }
+                        let (current_index, _) =
+                            history.links().pair(current_state_id, previous_state_id)?;
+                        let current_state = &history.states()[current_index];
                         let direct_transition = current_state
                             .transition
                             .as_ref()

@@ -15,8 +15,8 @@ use crate::geometry::sampled::GeometryLayoutError;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::{FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3};
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3};
 
 pub(super) const SIMILARITY_TOLERANCE: f64 = 1.0e-9;
 

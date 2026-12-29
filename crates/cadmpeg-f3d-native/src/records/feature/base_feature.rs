@@ -2,6 +2,7 @@
 //! Base features, the body references they carry and the results they state.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::transform::Transform;
 
 use crate::layout::base_feature_local_reference_field as local_field;
 use crate::records::serde_column::SliceColumn;
@@ -243,10 +244,34 @@ pub struct DesignMovedBody {
         deserialize_with = "deserialize_moved_transform"
     )]
     pub transform: Option<Located<SketchPlacementMatrix>>,
+    /// The placements that give the map where the paste object stores none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_move_placements"
+    )]
+    pub placements: Option<DesignMovePlacements>,
     /// The paste object stores no map, and the placements of the two
     /// occurrences that its body group names do not give one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unplaced: bool,
+}
+
+/// The placements in the root component of the two occurrences between which a
+/// body moves, in centimetres, each at the offset of its identity flag.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignMovePlacements {
+    pub target: Located<SketchPlacementMatrix>,
+    pub source: Located<SketchPlacementMatrix>,
+}
+
+impl DesignMovePlacements {
+    fn map(self) -> Option<Transform> {
+        let target = Transform::from_matrix(self.target.value.rows())?;
+        let source = Transform::from_matrix(self.source.value.rows())?;
+        target.try_inverse_affine().ok()?.compose(source).ok()
+    }
 }
 
 impl DesignMovedBody {
@@ -254,15 +279,38 @@ impl DesignMovedBody {
         Self {
             source,
             transform,
+            placements: None,
             unplaced: false,
+        }
+    }
+
+    pub fn between(source: Located<u64>, placements: DesignMovePlacements) -> Self {
+        Self {
+            placements: Some(placements),
+            ..Self::placed(source, None)
         }
     }
 
     pub fn unplaced(source: Located<u64>) -> Self {
         Self {
-            source,
-            transform: None,
             unplaced: true,
+            ..Self::placed(source, None)
+        }
+    }
+
+    /// The rows of the map from the frame of the source component to the frame
+    /// of the target component, in centimetres.
+    pub fn map(&self) -> Option<[[f64; 4]; 4]> {
+        if self.unplaced {
+            return None;
+        }
+        match self.placements {
+            Some(placements) => placements.map().map(Transform::rows),
+            None => Some(
+                self.transform
+                    .map_or(SketchPlacementMatrix::IDENTITY, |map| map.value)
+                    .rows(),
+            ),
         }
     }
 }
@@ -271,6 +319,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_moved_transform,
     Located<SketchPlacementMatrix>,
     "transform"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_move_placements,
+    DesignMovePlacements,
+    "placements"
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

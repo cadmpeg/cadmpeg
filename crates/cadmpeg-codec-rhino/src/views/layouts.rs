@@ -5,16 +5,17 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, Placed, Sheet, SheetSize, View};
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed, Sheet, SheetSize, View};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{MeasuredAlong, Placement};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 use super::{ViewListKind, ViewRecord, ViewTables, Viewport};
 use crate::history::v11::options::Options;

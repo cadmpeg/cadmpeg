@@ -166,7 +166,7 @@ fn cut_list_quantity_role(feature: &Feature, history_features: &[Feature]) -> Op
 
 const MATE_REFERENCES_TOKEN: &str = "MateReferences";
 
-const END_TAG_SUFFIX: &str = "___EndTag___";
+pub(crate) const END_TAG_SUFFIX: &str = "___EndTag___";
 
 fn mate_reference_role(feature: &Feature, history_features: &[Feature]) -> Option<TreeNodeRole> {
     if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {

@@ -1429,11 +1429,20 @@ angle is the identity and a nonzero angle rotates about Z. A nonzero finite axis
 Missing or non-finite components in the selected representation, duplicate values, invalid
 rotation norms, and zero quaternions are malformed.
 A nested scalar link selects the first linked object with its own shape or container content;
-its content chain also supplies each enabled placement and scale, in link order. A link in the
+its content chain also supplies each enabled placement and each scale, in link order. With
+`LinkTransform` false, a link leaves out the placement of its immediate linked object only. The
+scale of that object, the placement and scale of each array element, and the placements further
+along the chain still apply. A link in the
 chain that has its own shape supplies the root location of that shape as its placement, and the
-chain ends there. CADIR decision: a link to an array link or to a link that selects
-subelements, without its own shape, keeps the definition of that link, which states no content, and
-emits `feature.link-content-unresolved`.
+chain ends there. CADIR decision: the content of an array link is a definition with one occurrence
+per element. A link to that array places the definition once, with the array's scale, and with the
+array's placement when the link follows it. In `corpus/freecad_fcstd/fixtures/link_arrays.FCStd`,
+`ArrayLists` has placement (10, 0, 0) and scale 2, its third element has placement (7, 6, 0) and
+scale 3, and the prototype has placement (5, 0, 0). FreeCAD 1.1.4 places that element at (54, 12, 0)
+in the array, at (54, 32, 0) in `FollowsLists`, and at (44, 32, 0) in `OverridesLists`, whose
+`LinkTransform` is false. `ArrayObjects` states the same elements as objects. CADIR decision: a link
+to numbered subelements uses a definition that holds the selected shape only. The numbering is
+recorded in [AP-5233A](freecad_fcstd-open-items.md#ap-5233a-numbered-link-subelements).
 For nested links, `prototype_transform` records the linked placement chain selected by
 `LinkTransform`; the evaluated occurrence is container × local × prototype, each exactly once.
 The chain resolves each local product target through its unique product record. A local target with
@@ -1447,7 +1456,9 @@ CADIR decision: a scalar link whose `LinkTransform` is true and whose linked obj
 occurrence in the document's scope emits `feature.link-placement-unresolved`; its v11 `Place`
 states no placement. The occurrence's transform holds the link's placement and scale composed
 after the linked object's placement where the document holds that object, and the link's
-placement and scale alone where the object is in a document that was not read.
+placement and scale alone where the object is in a document that was not read. A scalar link whose
+`LinkTransform` is false emits the same loss, and its `Place` states no placement, when the scale or
+the content placement of the link it targets is part of the occurrence's transform.
 
 Component identity keeps the stable source object name separately from its user-visible label,
 description, part number, and additional named BOM fields. Generated BOM spreadsheets remain
@@ -1503,7 +1514,8 @@ the number of copies. The array states its copies in one of two carriers:
   or holds the full placement of each copy of the `Shape`, in the same order, as in
   `corpus/freecad_fcstd/fixtures/polar_arrays.FCStd`. A list that places other copies than the
   `Shape` leaves the copies unstated. The `Shape`
-  is a forward compound whose children are forward uses of one shape. The location of each child
+  is a forward compound whose children are uses of one shape with the same root orientation as
+  the base shape (forward when the base stores no shape). The location of each child
   is a factor chain that starts with the placement of the base and the inverse of that placement,
   and the remaining factors move the copy. The chain proves that the shape is in the frame of the
   base, and the composed location is the full placement of the copy. For a base at the identity, a
@@ -1551,9 +1563,22 @@ interval along one axis. A bound number that the layout does not name emits
 `feature.operand-not-transferred`.
 
 An array of two or more copies that is no such pattern emits `feature.array-layout-unstated`, which
-names the reason: its `ArrayType` is absent or another type, as for a point array or a path array; a number does not
+names the reason: its `ArrayType` is absent or another type, as for a point array or a path array
+outside the line-path rule below; a number does not
 read; an interval, the axis, or the angle is zero; `AxisReference` names an object; `IntervalAxis` is
 not zero; its copies are scaled; or its numbers do not give a stored placement.
+
+A `PathArray` without `ArrayType` is a `PatternLayout::Path` `ComponentPattern` when
+`PathObject` is a local link to a `Sketcher::SketchObject` holding one non-construction
+`Part::GeomLineSegment`, `PathSubelements` is empty or names only `Edge1` of `PathObject`, `Align`
+is absent or false, `Count` is at
+least 2, and `StartOffset` and `EndOffset` are nonnegative lengths leaving a positive span
+`length − StartOffset − EndOffset`. The sketch's `Placement` (identity when absent with no
+`AttachmentSupport`) rotates the segment vector into the array frame. Each copy must agree with
+copy 0 translated by `i · (span / (Count − 1))` along that direction within the same position and
+axis tolerances. The layout names the path sketch, `Spacing::Span` with `Count` and the net span,
+and `InstanceOrientation::Fixed`. Any other `PathArray` keeps its placed copies and emits
+`feature.array-layout-unstated` with the reason.
 
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
@@ -1893,6 +1918,16 @@ Draft B-spline are of the second class) whose Proxy module is in the package `dr
 sketch, and `design.draft-outline-as-curves` reports that the curves do not follow them. Where the
 stored shape makes no such sketch, for example of a closed Draft B-spline, which is periodic, the
 object keeps its native kind and `design.draft-outline-unstated` names the condition.
+
+A `Part::Part2DObjectPython` whose Proxy module is `SprocketFeature` and class is `Sprocket`, whose
+stored shape consists only of closed planar wire loops in the XY plane of its `Placement` (no faces,
+free vertices, or subdivision cages, with every vertex of degree 2 and every edge meeting the curve
+and placement rules above), and that precedes a `PartDesign::` extrusion or revolution in one Body
+taking it as `Profile`, is likewise stated as a `Sketch` feature of its stored curves. With more
+than one loop in a shape, exactly one loop must contain all others. Its stored scalar properties
+and Proxy class/module are native options of the sketch, and `design.sprocket-outline-as-curves`
+reports that the curves do not follow them; where any condition fails, the object keeps its native
+kind and `design.sprocket-outline-unstated` names the condition.
 
 A `Part::FeaturePython` or a `Part::Part2DObjectPython` that stores a `Shape`, and whose Proxy
 module is in the package `draftobjects`, or a `Part::FeaturePython` with a stored `Shape` whose

@@ -911,21 +911,21 @@ impl AsmEditSet {
                 transform.rows()[2][2],
             ],
             [
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     translation_x,
                     LENGTH_PER_MILLIMETRE,
                     FiniteReal::ONE,
                 )
                 .ok_or_else(|| CodecError::malformed("native transform translation is non-finite"))?
                 .get(),
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     translation_y,
                     LENGTH_PER_MILLIMETRE,
                     FiniteReal::ONE,
                 )
                 .ok_or_else(|| CodecError::malformed("native transform translation is non-finite"))?
                 .get(),
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     translation_z,
                     LENGTH_PER_MILLIMETRE,
                     FiniteReal::ONE,

@@ -13,9 +13,10 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{CadIr, Exactness};
 
 use super::super::exactness::{Mark, MarkOwner};

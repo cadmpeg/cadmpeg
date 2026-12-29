@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed prefixes of binary geometric-tolerance rows.
 
-use crate::psb::{annotation_array, array_header, compact, expect, framing, optional};
+use crate::psb::{
+    annotation_array, array_header, compact, consume_if, expect, framing, skip_class_ref,
+};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -114,7 +116,7 @@ pub(crate) fn prefixes_for_annotation_slots<'a>(
         array.seek(array_offset.checked_add(GEOM_TOL_ARRAY.len())?)?;
         let (header, leading_nulls) = annotation_array(&mut array)?;
         let named = named_prefix(section.child(array.position(), sibling_offset)?)?;
-        let array_count = u32::try_from(header.count).ok()?;
+        let array_count = u32::try_from(header.count.get()).ok()?;
         if named.prefix.owner_id >= array_count {
             return None;
         }
@@ -188,7 +190,9 @@ pub(crate) fn dimension_attachments(
     let mut attachments = Vec::new();
     for offset in find_iter(lane.window(), &[COMPOUND_OPEN]) {
         let link = section.child(anchor.checked_add(offset)?, end)?;
-        if let Some(AttachmentPrefix::Inline { reference_type, id }) = attachment_prefix(link) {
+        if let Some(AttachmentPrefix::Inline { reference_type, id }) =
+            dimension_attachment_prefix(link)
+        {
             attachments.push((reference_type, id));
         }
     }
@@ -199,9 +203,7 @@ fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Op
     let mut ends = find_iter(element.window(), &[COMPOUND_OPEN]).filter_map(|offset| {
         let mut view = element.child(element.start().checked_add(offset)?, element.end())?;
         expect(&mut view, &[COMPOUND_OPEN])?;
-        if view.unread().first() == Some(&CLASS_REFERENCE) {
-            class_reference(&mut view)?;
-        }
+        skip_class_ref(&mut view, compact)?;
         let named = view.unread().starts_with(REF_TYPE_FIELD);
         if named {
             expect(&mut view, REF_TYPE_FIELD)?;
@@ -222,16 +224,12 @@ fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Op
 
 pub(crate) fn positional_prefix(mut row: View<'_>) -> Option<GeometricTolerancePrefix<'_>> {
     expect(&mut row, &[COMPOUND_OPEN])?;
-    if row.unread().first() == Some(&CLASS_REFERENCE) {
-        class_reference(&mut row)?;
-    }
+    skip_class_ref(&mut row, compact)?;
     expect(&mut row, NAMED_ITEM_FIELDS)?;
     item_name(&mut row)?;
     let tolerance_type = compact(&mut row)?;
     compact(&mut row)?;
-    if row.unread().first() == Some(&NULL_FEATURE) {
-        row.skip(1)?;
-    } else {
+    if !consume_if(&mut row, NULL_FEATURE)? {
         compact(&mut row)?;
     }
     let value_string = positional_value_strings(&mut row)?;
@@ -261,9 +259,7 @@ fn named_prefix(mut row: View<'_>) -> Option<NamedPrefix<'_>> {
     expect(&mut row, b"\xe0\x01tol_class\0")?;
     compact(&mut row)?;
     expect(&mut row, b"\xe0\x01feat_id\0")?;
-    if row.unread().first() == Some(&NULL_FEATURE) {
-        row.skip(1)?;
-    } else {
+    if !consume_if(&mut row, NULL_FEATURE)? {
         compact(&mut row)?;
     }
     expect(&mut row, b"\xe0\x0avalue_string\0")?;
@@ -288,11 +284,10 @@ fn named_prefix(mut row: View<'_>) -> Option<NamedPrefix<'_>> {
 
 /// Consume a null or NUL-terminated `dtl_item` name.
 fn item_name(row: &mut View<'_>) -> Option<()> {
-    if row.unread().first() == Some(&NULL_ELEMENT) {
-        row.skip(1)
-    } else {
-        nul_terminated(row).map(|_| ())
+    if !consume_if(row, NULL_ELEMENT)? {
+        nul_terminated(row)?;
     }
+    Some(())
 }
 
 fn positional_value_strings<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
@@ -324,19 +319,15 @@ fn value_text<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
 }
 
 fn positional_texts(row: &mut View<'_>) -> Option<u32> {
-    let count = array_header(row, compact)?.count;
+    let count = array_header(row, compact).ok()?.count.get();
     let mut owner = None;
     for index in 0..count {
         if index > 0 && row.unread().first() == Some(&0xf1) {
             row.skip(1)?;
         }
-        if row.unread().first() == Some(&CLASS_REFERENCE) {
-            class_reference(row)?;
-        }
+        skip_class_ref(row, compact)?;
         expect(row, &[COMPOUND_OPEN])?;
-        if row.unread().first() == Some(&CLASS_REFERENCE) {
-            class_reference(row)?;
-        }
+        skip_class_ref(row, compact)?;
         compact(row)?;
         compact(row)?;
         nul_terminated(row)?;
@@ -420,9 +411,7 @@ fn placement_prefix(mut view: View<'_>) -> Option<PlacementPrefix> {
     if matches!(view.unread().first(), Some(0xf1..=0xf3)) {
         view.skip(1)?;
     }
-    if view.unread().first() == Some(&CLASS_REFERENCE) {
-        class_reference(&mut view)?;
-    }
+    skip_class_ref(&mut view, compact)?;
     expect(&mut view, &[COMPOUND_OPEN])?;
     let named = view.unread().starts_with(TYPE_FIELD);
     let (placement_type, id) = if named {
@@ -466,7 +455,11 @@ fn point(mut view: View<'_>) -> Option<View<'_>> {
     while coordinates < 3 {
         let head = view.u8()?;
         let repeats = match head {
-            0xe4..=0xe6 if coordinates > 0 => head - 0xe3,
+            0xe4..=0xe6 if coordinates > 0 => {
+                let at = view.read_len().checked_sub(1)?;
+                let (count, _) = crate::psb::repeat_run(view.window(), at, |_, _| None)?;
+                u8::try_from(count).ok()?
+            }
             _ => {
                 crate::scalar::frame_scalar(head, &mut view)?;
                 1
@@ -477,14 +470,28 @@ fn point(mut view: View<'_>) -> Option<View<'_>> {
     (coordinates == 3).then_some(view)
 }
 
-fn attachment_prefix(mut view: View<'_>) -> Option<AttachmentPrefix> {
+fn attachment_prefix(view: View<'_>) -> Option<AttachmentPrefix> {
+    parse_attachment_prefix(view, false)
+}
+
+/// Dimension `attach_ptr` links always carry a framed `att_offsets` array
+/// (`f8 <count> f7 <class> fb`). Requiring the class reference and array close
+/// keeps nested compounds inside `att_offsets` from matching as links.
+fn dimension_attachment_prefix(view: View<'_>) -> Option<AttachmentPrefix> {
+    parse_attachment_prefix(view, true)
+}
+
+fn parse_attachment_prefix(
+    mut view: View<'_>,
+    require_offsets_header: bool,
+) -> Option<AttachmentPrefix> {
     if view.unread().first() == Some(&NULL_ELEMENT) {
         return Some(AttachmentPrefix::Other);
     }
     expect(&mut view, &[COMPOUND_OPEN])?;
     let (reference_type, id) = if view.unread().starts_with(TYPE_FIELD) {
         expect(&mut view, TYPE_FIELD)?;
-        optional(&mut view, VALUE_PREFIX)?;
+        consume_if(&mut view, VALUE_PREFIX)?;
         let reference_type = compact(&mut view)?;
         expect(&mut view, ATTACH_ID_FIELD)?;
         framing(&mut view)?;
@@ -492,16 +499,19 @@ fn attachment_prefix(mut view: View<'_>) -> Option<AttachmentPrefix> {
         expect(&mut view, ATT_OFFSETS_FIELD)?;
         (reference_type, id)
     } else {
-        optional(&mut view, VALUE_PREFIX)?;
-        if view.unread().first() == Some(&CLASS_REFERENCE) {
-            class_reference(&mut view)?;
-        }
+        consume_if(&mut view, VALUE_PREFIX)?;
+        skip_class_ref(&mut view, compact)?;
         (compact(&mut view)?, compact(&mut view)?)
     };
-    if view.unread().first() == Some(&CLASS_REFERENCE) {
-        class_reference(&mut view)?;
-    }
+    skip_class_ref(&mut view, compact)?;
     expect(&mut view, &[ARRAY_OPEN])?;
+    if require_offsets_header {
+        let count = compact(&mut view)?;
+        if count > 0 {
+            class_reference(&mut view)?;
+            expect(&mut view, &[ARRAY_CLOSE])?;
+        }
+    }
     Some(AttachmentPrefix::Inline { reference_type, id })
 }
 

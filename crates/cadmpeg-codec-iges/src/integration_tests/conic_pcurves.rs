@@ -11,8 +11,8 @@ use cadmpeg_ir::geometry::pcurve::{
 };
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::PcurveUse;
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measures_agree;
 use cadmpeg_test_support::solids::CYLINDER_RADIUS;
@@ -166,7 +166,7 @@ fn plane_uses_run_with_their_coedges(ir: &CadIr) -> bool {
                         .finite_components()
                         .map(cadmpeg_ir::scalar::FiniteReal::get)
                 },
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
+                cadmpeg_ir::scalar::DirectedParameterRange::endpoints,
             );
             let uv = pcurve_uv(
                 Standard,

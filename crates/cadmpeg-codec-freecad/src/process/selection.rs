@@ -10,7 +10,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::process::operation::GeometrySource;
 use cadmpeg_ir::process::{ProcessConstruction, WorkpieceSelection};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::source::Graph;
 use super::stock::Workpieces;

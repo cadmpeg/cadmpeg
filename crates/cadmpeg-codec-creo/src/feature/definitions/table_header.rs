@@ -3,6 +3,7 @@
 
 use crate::psb;
 use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::View;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TableHeader<'a> {
@@ -15,20 +16,16 @@ pub(super) struct TableHeader<'a> {
 
 impl<'a> TableHeader<'a> {
     pub(super) fn at(payload: &'a [u8], offset: usize) -> Option<Self> {
-        let (declared_count, Some((class, class_bytes)), class_end) =
-            psb::array_count_and_entity_ref(payload, offset)?
-        else {
-            return None;
-        };
-        let rows_start = class_end + 2;
-        (payload.get(class_end..rows_start) == Some(&[psb::token::ARRAY_CLOSE, 0xe2]))
-            .then_some(())?;
+        let mut view = View::over_retained(payload);
+        view.seek(offset)?;
+        let header = psb::raw_array_header(&mut view, psb::complete_compact, psb::reference)?;
+        psb::expect(&mut view, &[0xe2])?;
         Some(Self {
             offset,
-            declared_count,
-            class,
-            class_bytes,
-            rows_start,
+            declared_count: header.count,
+            class: header.class,
+            class_bytes: header.class_bytes,
+            rows_start: view.position(),
         })
     }
 
@@ -55,8 +52,7 @@ impl<'a> TableHeader<'a> {
         class: u32,
     ) -> Option<(Self, usize)> {
         let header = Self::sole(payload, start, end, class)?;
-        (payload.get(header.rows_start) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-        let (_, rows_start) = psb::reference_id(payload, header.rows_start + 1).ok()?;
+        let (_, rows_start) = psb::entity_ref(payload, header.rows_start)?;
         Some((header, rows_start))
     }
 }

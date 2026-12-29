@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::ids::DrawingId;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{CurveId, PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{
     HorizontalAnchor, Placement, PmiDefinition, PmiTarget, Presentation, PresentationForm,
@@ -15,7 +16,7 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{Meshed, TessellationId};
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
@@ -991,9 +992,9 @@ impl Reader<'_, '_> {
     fn tip_first(
         &self,
         leader: u64,
-        mut path: Vec<cadmpeg_ir::units::FiniteVector<2>>,
+        mut path: Vec<cadmpeg_ir::scalar::FiniteVector<2>>,
         placement: Option<&Placement>,
-    ) -> Vec<cadmpeg_ir::units::FiniteVector<2>> {
+    ) -> Vec<cadmpeg_ir::scalar::FiniteVector<2>> {
         let exchange = self.source.exchange;
         let terminators = exchange.entities_any(&["LEADER_TERMINATOR", "TERMINATOR_SYMBOL"]);
         for (_, record) in terminators {

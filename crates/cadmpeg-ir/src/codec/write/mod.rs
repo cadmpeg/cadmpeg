@@ -12,13 +12,14 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use crate::design::container::Container;
+use crate::design::nested_override::RepresentationRef;
 use crate::document::CadIr;
 use crate::document_digest::Rendering;
 use crate::hash::digest::Sha256Digest;
 use crate::ids::FormatId;
 use crate::ids::ProductDefinitionId;
 use crate::native::NativeToken;
-use crate::products::{ProductDefinition, RepresentationRef, Storage};
+use crate::products::{ProductDefinition, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
     export::{
@@ -661,7 +662,7 @@ fn visit_occurrence_representations<'a>(
     mut visit: impl FnMut(
         &'a str,
         Option<&'a crate::design::selection::OccurrencePath>,
-        &'a crate::products::RepresentationRef,
+        &'a crate::design::nested_override::RepresentationRef,
     ),
 ) {
     for occurrence in &ir.model.occurrences {

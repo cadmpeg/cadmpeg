@@ -4,9 +4,10 @@ use crate::eval::admission::EvaluationAdmission;
 use crate::eval::decode::pcurve_uv;
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
-use crate::geometry::procedural_curves::{DirectedParameterRange, SupportPcurve};
+use crate::geometry::procedural_curves::SupportPcurve;
 use crate::math::Point2;
-use crate::units::FinitePoint2;
+use crate::scalar::DirectedParameterRange;
+use crate::scalar::FinitePoint2;
 
 const EPS_REVERSED_POINT: f64 = 1.0e-12;
 

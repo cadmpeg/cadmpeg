@@ -8,8 +8,8 @@ use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeome
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::Length;
 use std::collections::HashMap;
 
@@ -69,6 +69,8 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
         assumed: Vec::new(),
         complete,
         absent: false,
+        coincident: Vec::new(),
+        open: false,
     }
 }
 

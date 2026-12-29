@@ -30,7 +30,7 @@ fn a_mirror_plane_that_is_no_origin_of_its_own_component_is_an_assumption() {
             plane_selection_record_index: Some(31),
             plane: cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
                 FinitePoint3::ZERO,
-                cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
             ),
             plane_frame: None,
             construction_plane_scope: None,
