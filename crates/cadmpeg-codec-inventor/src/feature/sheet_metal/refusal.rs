@@ -10,6 +10,8 @@ pub(crate) enum PlateRefusal {
     ReservedSlot,
     /// Slot 12 of a contour flange selects this many input edges.
     EdgeAttached(usize),
+    /// Slot 12 of a contour flange selects attachment edges that were not decoded.
+    AttachmentEdgesUnread,
     /// Slot 16 is not the part operation of the form.
     PartOperation,
     /// Slot 6 is not a surface-body property.
@@ -78,6 +80,7 @@ impl PlateRefusal {
             Self::PropertyCount => "property-count",
             Self::StyleVersion => "style-version",
             Self::ReservedSlot => "reserved-slot",
+            Self::AttachmentEdgesUnread => "attachment-edges-unread",
             Self::PartOperation => "part-operation",
             Self::ResultBody => "result-body",
             Self::ProfileSelection => "profile-selection",
@@ -155,5 +158,39 @@ impl From<PlateRefusal> for PlateError {
 impl From<cadmpeg_core::CodecError> for PlateError {
     fn from(error: cadmpeg_core::CodecError) -> Self {
         Self::Codec(error)
+    }
+}
+
+#[derive(Debug)]
+pub(in crate::feature) struct Refusals<R>(std::collections::BTreeMap<String, R>);
+
+impl<R> Default for Refusals<R> {
+    fn default() -> Self {
+        Self(std::collections::BTreeMap::new())
+    }
+}
+
+impl<R> Refusals<R> {
+    pub(in crate::feature) fn contains(&self, source: &str) -> bool {
+        self.0.contains_key(source)
+    }
+
+    pub(in crate::feature) fn insert(&mut self, source: String, refusal: R) {
+        self.0.entry(source).or_insert(refusal);
+    }
+
+    pub(super) fn get(&self, source: &str) -> Option<&R> {
+        self.0.get(source)
+    }
+
+    pub(super) fn native_losses(
+        &self,
+        nodes: crate::feature::node::Nodes<'_>,
+        mut note: impl FnMut(&crate::feature::node::Node, &R) -> cadmpeg_ir::report::loss::LossNote,
+    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        nodes
+            .native()
+            .filter_map(|(node, _)| Some(note(node, self.get(node.record.as_str())?)))
+            .collect()
     }
 }

@@ -72,7 +72,8 @@ pub(crate) mod operation;
 pub(crate) mod pattern;
 pub(crate) mod profile;
 pub(crate) mod result;
-pub(crate) mod revolve;
+use profile::ProfileMode;
+mod revolve;
 mod sheet_cut;
 pub(crate) mod sheet_metal;
 pub(crate) mod shell;
@@ -3179,7 +3180,7 @@ pub(crate) fn project(
         .stated()
         .filter(|(_, operation)| operation.has_native_section())
         .count();
-    extrusion_losses.extend(index.profiles.split_limit_loss());
+    extrusion_losses.extend(index.profiles.split_losses());
     Ok(FeatureProjection {
         feature_options,
         unresolved_features: total
@@ -3587,20 +3588,21 @@ impl<'a> BoundaryProfile<'a> {
                 let token = self.sketch.identity.segment_token.as_str();
                 let ordinal = self.sketch.identity.record_ordinal;
                 let marked = if self.inner.first() == Some(&false) {
-                    index.profiles.material_marked(
-                        token,
-                        ordinal,
-                        neutral,
-                        &self.links,
-                        &self.inner,
-                    )
+                    let mode = ProfileMode::MaterialMarked(&self.inner);
+                    index
+                        .profiles
+                        .select(token, ordinal, neutral, &self.links, mode)
                 } else {
                     None
                 };
                 marked.or_else(|| {
-                    index
-                        .profiles
-                        .material(token, ordinal, neutral, &self.links)
+                    index.profiles.select(
+                        token,
+                        ordinal,
+                        neutral,
+                        &self.links,
+                        ProfileMode::Material,
+                    )
                 })
             })
             .unwrap_or_else(|| self.selection())
@@ -3653,13 +3655,16 @@ fn open_sketch_regions(
     }
     let ordinal = raw.identity.record_ordinal;
     let marked = if inner.first() == Some(&false) {
-        index
-            .profiles
-            .material_marked(token, ordinal, neutral, &links, &inner)
+        let mode = ProfileMode::MaterialMarked(&inner);
+        index.profiles.select(token, ordinal, neutral, &links, mode)
     } else {
         None
     };
-    let read = marked.or_else(|| index.profiles.material(token, ordinal, neutral, &links))?;
+    let read = marked.or_else(|| {
+        index
+            .profiles
+            .select(token, ordinal, neutral, &links, ProfileMode::Material)
+    })?;
     matches!(read, maps::ProfileRead::Regions { .. }).then_some(read)
 }
 
@@ -4163,9 +4168,10 @@ fn plate_profile(
         .and_then(Option::as_ref)?;
     let sketch_id = index.sketch_ids.get(sketch.id().as_str())?.clone();
     let neutral_sketch = index.sketches_by_id.get(sketch_id.as_str())?;
+    let mode = ProfileMode::Material;
     let profile = index
         .profiles
-        .material(token, sketch_ordinal, neutral_sketch, &[link])?;
+        .select(token, sketch_ordinal, neutral_sketch, &[link], mode)?;
     Some((profile, neutral_sketch.axes.normal.into()))
 }
 

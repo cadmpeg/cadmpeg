@@ -441,7 +441,10 @@ fn release_current(
     };
     let current = cadmpeg_core::decode::unique_index((0..closed.active_count).filter_map(|slot| {
         let record = archive.get(&slot)?;
-        match (record.head(), record.chunk(1)) {
+        match (
+            super::naming_attribute::record_head(record),
+            record.chunk(1),
+        ) {
             ("body", Some(Token::Long(key))) => Some((*key, slot)),
             _ => None,
         }

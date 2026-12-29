@@ -220,10 +220,13 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
         index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
         None
     );
-    let limit_loss = index.split_limit_loss().expect("split-loop limit loss");
+    let limit_losses = index.split_losses();
     assert_eq!(
-        limit_loss.code.local_code(),
-        "feature.profile-split-loop-limit-reached"
+        limit_losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-split-loop-limit-reached"]
     );
 }
 
@@ -667,5 +670,12 @@ fn stray_line_inside_material_records_refusal_instead_of_silent_fallback() {
         index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
         None
     );
-    assert!(index.split_limit_loss().is_some());
+    let losses = index.split_losses();
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-split-refused"]
+    );
 }

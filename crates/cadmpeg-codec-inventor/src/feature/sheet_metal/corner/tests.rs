@@ -451,7 +451,7 @@ fn an_incomplete_archive_stays_native() {
         for (control, relief, secondary) in ASSUMED_TREATMENTS {
             let (corner, codes) = project_treatment(control, relief, secondary, edges, false);
             assert!(!corner);
-            assert_eq!(codes, ["feature.design-operation-native"]);
+            assert!(codes.is_empty(), "{codes:?}");
         }
     }
 }
@@ -712,7 +712,13 @@ fn native_corner_with_readable_operands_emits_one_loss_note() {
         },
         Some(2),
     );
-    let mut corner_node = Node::feature(&feature(300, &slots(&source)).identity, feature(300, &slots(&source)).id(), 0, None).expect("node");
+    let mut corner_node = Node::feature(
+        &feature(300, &slots(&source)).identity,
+        feature(300, &slots(&source)).id(),
+        0,
+        None,
+    )
+    .expect("node");
     corner_node.kind = NodeKind::Feature("SheetMetalCorner".to_owned());
     let inventory = FeatureInventory {
         features: vec![plate, feature(300, &slots(&source))],

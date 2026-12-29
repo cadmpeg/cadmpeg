@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{
     flange::Flange,
-    operands::{self, JOINED_EDGE_SLOT, SELECTION_LIST_SLOT},
+    operands,
     refusal::{require, PlateError, PlateRefusal, Refuse},
     style::Style,
 };
@@ -117,46 +117,16 @@ pub(crate) fn style<'a>(styles: &'a [Style], token: &str) -> Option<&'a Style> {
     candidates.next().is_none().then_some(first)
 }
 
-fn slot_is_null(source: &PmDcFeature, slot: usize) -> bool {
-    source
-        .properties
-        .references()
-        .get(slot)
-        .is_some_and(|reference| reference.index() == 0)
-}
-
 fn attachment_collections<'a>(
     source: &PmDcFeature,
     index: &'a ProjectionIndex<'a>,
 ) -> Result<(&'a PmDcFeatureProperty, Vec<&'a PmDcFeatureProperty>), PlateRefusal> {
     let token = source.identity.segment_token.as_str();
-    if slot_is_null(source, SELECTION_LIST_SLOT) {
-        return match (
-            operands::PlateForm::of(source),
-            slot_is_null(source, JOINED_EDGE_SLOT),
-        ) {
-            (Some(_), true) => Err(PlateRefusal::AttachmentNotStored),
-            (Some(operands::PlateForm::Collection), false) => {
-                let collection = crate::feature::slot_property(source, JOINED_EDGE_SLOT, index)
-                    .refuse(PlateRefusal::SelectionList)?;
-                match &collection.kind {
-                    PmDcFeaturePropertyKind::References {
-                        family: PmDcFeatureReferenceFamily::EdgeCollection,
-                        items,
-                    } if items.references().len() == 1 => Ok((collection, vec![collection])),
-                    _ => Err(PlateRefusal::SelectionList),
-                }
-            }
-            _ => Err(PlateRefusal::SelectionList),
-        };
-    }
-    let selection = crate::feature::slot_property(source, SELECTION_LIST_SLOT, index)
-        .refuse(PlateRefusal::SelectionList)?;
-    let collections = operands::attachment_list(selection, |reference| {
-        resolve_property(token, reference.index(), index)
-    })
-    .refuse(PlateRefusal::SelectionList)?;
-    Ok((selection, collections))
+    operands::attachment_collections(
+        source,
+        |reference| resolve_property(token, reference.index(), index),
+        true,
+    )
 }
 
 fn generated_attachment(
@@ -273,7 +243,7 @@ fn attachment_geometry(
     inputs.iter().all(|input| {
         let key = (token.to_owned(), *input);
         match attachment {
-            EdgeRead::Generated { .. } => true,
+            EdgeRead::Generated { .. } => inventory.edge_inputs.geometry.contains_key(&key),
             EdgeRead::Historical { .. } => {
                 inventory.edge_inputs.historical.contains_key(&key)
                     || inventory.edge_inputs.geometry.contains_key(&key)
@@ -431,8 +401,11 @@ fn partial_plate_profile(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> O
             .get(source_sketch.id().as_str())
             .and_then(|id| index.sketches_by_id.get(id.as_str()))
             .and_then(|sketch| {
-                link.and_then(|link| index.profiles.material(token, ordinal, sketch, &[link]))
-                    .or_else(|| index.profiles.whole_sketch(token, ordinal, sketch))
+                link.and_then(|link| {
+                    let mode = crate::feature::profile::ProfileMode::Material;
+                    index.profiles.select(token, ordinal, sketch, &[link], mode)
+                })
+                .or_else(|| index.profiles.whole_sketch(token, ordinal, sketch))
             })
             .unwrap_or_else(|| ProfileRead::Native(source_sketch.id())),
     )
@@ -711,18 +684,9 @@ fn historical_producers(
     Ok(Some(features))
 }
 
-#[derive(Debug, Default)]
-pub(in crate::feature) struct Refusals(BTreeMap<String, PlateRefusal>);
+pub(in crate::feature) type Refusals = super::refusal::Refusals<PlateRefusal>;
 
 impl Refusals {
-    pub(in crate::feature) fn contains(&self, source: &str) -> bool {
-        self.0.contains_key(source)
-    }
-
-    pub(in crate::feature) fn insert(&mut self, source: String, refusal: PlateRefusal) {
-        self.0.entry(source).or_insert(refusal);
-    }
-
     fn record(&mut self, operation: Option<&Operation>, node: &Node, refusal: PlateRefusal) {
         if let Some(Operation::AttachedPlate { .. }) = operation {
             self.insert(node.record.clone(), refusal);
@@ -737,7 +701,7 @@ impl Refusals {
             .nodes
             .iter()
             .filter_map(|node| {
-                let refusal = self.0.get(node.record.as_str())?;
+                let refusal = self.get(node.record.as_str())?;
                 if matches!(
                     node.operation(nodes.operations),
                     Some(Operation::WallWithUnreadAttachment { .. })

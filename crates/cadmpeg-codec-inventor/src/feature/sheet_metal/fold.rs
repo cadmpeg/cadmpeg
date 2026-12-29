@@ -2,8 +2,6 @@
 //! Unfold and Refold: the eight-property records that flatten and restore
 //! sheet-metal bends.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -199,31 +197,20 @@ pub(in crate::feature) fn project<'a>(
     Ok(Ok(operation))
 }
 
-#[derive(Debug, Default)]
-pub(in crate::feature) struct Refusals(BTreeMap<String, FoldRefusal>);
+pub(in crate::feature) type Refusals = super::refusal::Refusals<FoldRefusal>;
 
 impl Refusals {
-    pub(in crate::feature) fn insert(&mut self, source: String, refusal: FoldRefusal) {
-        self.0.entry(source).or_insert(refusal);
-    }
-
     pub(in crate::feature) fn losses(
         &self,
         nodes: crate::feature::node::Nodes<'_>,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        nodes
-            .native()
-            .filter_map(|(node, _)| {
-                let refusal = self.0.get(node.record.as_str())?;
-                Some(
-                    crate::loss::InventorLossCode::FeatureSheetMetalFoldRefused.note(format!(
-                        "Retained {} as native: the first refused unfold or refold check is {}.",
-                        node.id,
-                        refusal.detail()
-                    )),
-                )
-            })
-            .collect()
+        self.native_losses(nodes, |node, refusal| {
+            crate::loss::InventorLossCode::FeatureSheetMetalFoldRefused.note(format!(
+                "Retained {} as native: the first refused unfold or refold check is {}.",
+                node.id,
+                refusal.detail()
+            ))
+        })
     }
 }
 

@@ -805,5 +805,10 @@ fn attachment_geometry_requires_stored_geometry_for_generated_edges() {
     };
     let inputs = [SELECTED];
     let inventory = FeatureInventory::default();
-    assert!(!attachment_geometry(&attachment, "fixture", &inputs, &inventory));
+    assert!(!attachment_geometry(
+        &attachment,
+        "fixture",
+        &inputs,
+        &inventory
+    ));
 }

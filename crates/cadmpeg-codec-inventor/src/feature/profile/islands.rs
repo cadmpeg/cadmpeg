@@ -130,16 +130,39 @@ fn split_encloses(curves: &[SplitCurve], point: Point2) -> bool {
     total.is_finite() && total.abs() > PI
 }
 
-fn split_ring_nesting(rings: &[Vec<SplitCurve>]) -> Option<Nesting> {
+pub(super) fn simple_disjoint_nesting<T>(
+    rings: &[Vec<T>],
+    meet: impl Fn(&T, &T) -> bool,
+    sample: impl Fn(&T, f64) -> Point2,
+    touches: impl Fn(&T, Point2) -> bool,
+    encloses: impl Fn(&[T], Point2) -> bool,
+) -> Option<Nesting> {
+    let self_intersects = |ring: &[T]| {
+        let n = ring.len();
+        n >= 4
+            && (0..n)
+                .any(|i| ((i + 2)..n).any(|j| !(i == 0 && j == n - 1) && meet(&ring[i], &ring[j])))
+    };
+    if rings.iter().any(|ring| self_intersects(ring))
+        || (0..rings.len()).any(|a| {
+            ((a + 1)..rings.len()).any(|b| {
+                rings[a]
+                    .iter()
+                    .any(|left| rings[b].iter().any(|right| meet(left, right)))
+            })
+        })
+    {
+        return None;
+    }
     Nesting::try_new(rings.len(), |outer, inner| {
         let mut contained = None;
         for curve in &rings[inner] {
             for t in [0.25, 0.5, 0.75] {
-                let point = curve.sample(t);
-                if rings[outer].iter().any(|other| other.touches(point)) {
+                let point = sample(curve, t);
+                if rings[outer].iter().any(|other| touches(other, point)) {
                     continue;
                 }
-                let inside = split_encloses(&rings[outer], point);
+                let inside = encloses(&rings[outer], point);
                 if contained.is_some_and(|prev| prev != inside) {
                     return Err(());
                 }
@@ -178,7 +201,19 @@ impl ProfileIndex<'_> {
                     .collect::<Option<Vec<_>>>()
             })
             .collect::<Option<Vec<_>>>()?;
-        let nesting = split_ring_nesting(&curves)?;
+        let Some(nesting) = simple_disjoint_nesting(
+            &curves,
+            split_curves_meet,
+            SplitCurve::sample,
+            SplitCurve::touches,
+            split_encloses,
+        ) else {
+            if count > selected.len() {
+                self.split_refused_hits
+                    .set(self.split_refused_hits.get() + 1);
+            }
+            return None;
+        };
         let mut regions = Vec::new();
         let mut involved = HashSet::new();
         let mut split = false;
@@ -227,7 +262,12 @@ impl ProfileIndex<'_> {
                 .filter(|other| other != loop_)
                 .any(|other| loops_meet(&curves[*loop_], &curves[other]))
         });
-        (!outside && !meets).then_some(regions)
+        if outside || meets {
+            self.split_refused_hits
+                .set(self.split_refused_hits.get() + 1);
+            return None;
+        }
+        Some(regions)
     }
 }
 
@@ -294,7 +334,7 @@ fn split_curves_meet(left: &SplitCurve, right: &SplitCurve) -> bool {
     }
 }
 
-fn curves_meet(left: LoopCurve, right: LoopCurve) -> bool {
+pub(super) fn curves_meet(left: LoopCurve, right: LoopCurve) -> bool {
     let mut candidates = [left.ends(), right.ends()].concat();
     match (left, right) {
         (LoopCurve::Line { start: a, end: b }, LoopCurve::Line { start: c, end: d }) => {

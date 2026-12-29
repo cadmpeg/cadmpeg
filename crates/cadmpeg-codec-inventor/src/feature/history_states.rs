@@ -123,7 +123,7 @@ pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
 }
 
 fn classify(record: &Record) -> Option<Class> {
-    if record.head() == "body" {
+    if super::naming_attribute::record_head(record) == "body" {
         return Some(Class::Body(long(record, 1).filter(|key| *key >= 0)?));
     }
     naming_tag(record).map(|(schema, sources)| Class::Naming(schema, sources))

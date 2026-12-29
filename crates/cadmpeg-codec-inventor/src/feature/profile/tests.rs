@@ -374,7 +374,13 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
     let links = [kernel_link(20, 7)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Regions,
+        )
         .expect("selected square resolves");
     let regions = regions_of(profile);
     let [RegionRead::Loops { outer, holes, .. }] = regions.as_slice() else {
@@ -397,12 +403,12 @@ fn a_region_selection_inside_another_region_is_a_face_of_its_own() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .material_marked(
+        .select(
             "segment",
             SKETCH_ORDINAL,
             &sketch,
             &[20, 21],
-            &[false, false],
+            super::ProfileMode::MaterialMarked(&[false, false]),
         )
         .expect("resolved profile");
     let regions = regions_of(profile);
@@ -424,7 +430,13 @@ fn a_region_selection_of_two_wires_keeps_the_inner_wire_as_a_hole() {
         let bodies = [body];
         let links = [kernel_link(20, 7)];
         let index = index(&bodies, &links, &entities);
-        let profile = index.material_marked("segment", SKETCH_ORDINAL, &sketch, &[20], &[false]);
+        let profile = index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::MaterialMarked(&[false]),
+        );
         assert_eq!(region_list(profile), [loop_region(&sketch, 0, &[1])]);
     }
 }
@@ -462,21 +474,33 @@ fn an_inner_loop_selection_is_only_a_hole_of_the_region_before_it() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .material_marked(
+        .select(
             "segment",
             SKETCH_ORDINAL,
             &sketch,
             &[20, 21],
-            &[false, true],
+            super::ProfileMode::MaterialMarked(&[false, true]),
         )
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
     assert!(index
-        .material_marked("segment", SKETCH_ORDINAL, &sketch, &[21], &[true])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[21],
+            super::ProfileMode::MaterialMarked(&[true]),
+        )
         .is_none());
     assert!(index
-        .material_marked("segment", SKETCH_ORDINAL, &sketch, &[20, 21], &[false])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            super::ProfileMode::MaterialMarked(&[false]),
+        )
         .is_none());
 }
 
@@ -520,12 +544,24 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            super::ProfileMode::Regions,
+        )
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
     let disc = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[21])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[21],
+            super::ProfileMode::Regions,
+        )
         .expect("resolved disc");
     let regions = regions_of(disc);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 1, &[])]);
@@ -667,7 +703,13 @@ fn a_block_instance_orders_curves_by_definition_link_and_bases_on_max_sketch_id(
         );
     }
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            super::ProfileMode::Regions,
+        )
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
@@ -701,7 +743,13 @@ fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
     let links = [kernel_link(20, 7)];
     let index_unique = index(&bodies, &links, &entities);
     assert_eq!(
-        region_list(index_unique.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        region_list(index_unique.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Material,
+        )),
         [loop_region(&sketch, 0, &[1]), loop_region(&sketch, 1, &[])]
     );
     entities.push(entity(
@@ -713,7 +761,13 @@ fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
     ));
     let index_ambiguous = index(&bodies, &links, &entities);
     assert!(index_ambiguous
-        .material("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Material,
+        )
         .is_none());
 }
 
@@ -743,7 +797,13 @@ fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
     let links = [kernel_link(20, 9)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Regions,
+        )
         .expect("resolved profile");
     let regions = regions_of(profile);
     let boundary_use = |ordinal: u32, range: [f64; 2]| BoundaryPiece {
@@ -788,7 +848,13 @@ fn trimmed_boundary(
     let links = [kernel_link(20, 9)];
     let index = index(&bodies, &links, entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, sketch, &[20])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            sketch,
+            &[20],
+            super::ProfileMode::Regions,
+        )
         .expect("resolved profile");
     let regions = regions_of(profile);
     let [region] = regions.as_slice() else {
@@ -917,7 +983,13 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
     let bodies = [body.clone()];
     let links = [kernel_link(20, 7)];
     let selected = index(&bodies, &links, &entities)
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Regions,
+        )
         .expect("exact spline profile");
     assert_eq!(
         selected,
@@ -949,7 +1021,13 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
         }
         let bodies = [changed];
         assert!(index(&bodies, &links, &entities)
-            .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+            .select(
+                "segment",
+                SKETCH_ORDINAL,
+                &sketch,
+                &[20],
+                super::ProfileMode::Regions,
+            )
             .is_none());
     }
 }
@@ -982,19 +1060,43 @@ fn material_covers_an_unselected_loop_with_a_face_of_its_own() {
     let index = index(&bodies, &links, &entities);
     let region = |outer, holes: &[usize]| loop_region(&sketch, outer, holes);
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        region_list(index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Material,
+        )),
         [region(0, &[1]), region(1, &[])]
     );
     assert_eq!(
-        region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        region_list(index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Regions,
+        )),
         [region(0, &[])]
     );
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
+        region_list(index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            super::ProfileMode::Material,
+        )),
         [region(0, &[1])]
     );
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[21])),
+        region_list(index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[21],
+            super::ProfileMode::Material,
+        )),
         [region(1, &[])]
     );
 }
@@ -1082,22 +1184,46 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
     )];
     let index = ProfileIndex::new(&[], &[], &links, &raw, &entities);
     assert_eq!(
-        index.regions("segment", SKETCH_ORDINAL, &sketch, &[60]),
+        index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[60],
+            super::ProfileMode::Regions,
+        ),
         Some(ProfileRead::Regions {
             sketch: sketch.id.clone(),
             regions: vec![loop_region(&sketch, 0, &[])],
         })
     );
     assert!(index
-        .regions("segment", SKETCH_ORDINAL + 1, &sketch, &[60])
+        .select(
+            "segment",
+            SKETCH_ORDINAL + 1,
+            &sketch,
+            &[60],
+            super::ProfileMode::Regions,
+        )
         .is_none());
     assert!(index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[61])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[61],
+            super::ProfileMode::Regions,
+        )
         .is_none());
     let mut other = sketch.clone();
     other.id = mint::<SketchId>("test:design:sketch#other");
     assert!(index
-        .regions("segment", SKETCH_ORDINAL, &other, &[60])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &other,
+            &[60],
+            super::ProfileMode::Regions,
+        )
         .is_none());
     let mut spline = entities.clone();
     spline[0].curve = ReadCurve::geometric(PlanarCurve::Nurbs(
@@ -1117,7 +1243,13 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
         .expect("closed spline"),
     ));
     assert!(ProfileIndex::new(&[], &[], &links, &raw, &spline)
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[60],
+            super::ProfileMode::Regions,
+        )
         .is_some());
     let mut open = entities.clone();
     open[0].curve = ReadCurve::geometric(PlanarCurve::Line {
@@ -1125,12 +1257,24 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
         end: point(1., 0.),
     });
     assert!(ProfileIndex::new(&[], &[], &links, &raw, &open)
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[60],
+            super::ProfileMode::Regions,
+        )
         .is_none());
     let mut two = entities.to_vec();
     two.push(all[0].clone());
     assert!(ProfileIndex::new(&[], &[], &links, &raw, &two)
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[60],
+            super::ProfileMode::Regions,
+        )
         .is_none());
 }
 
@@ -1238,12 +1382,12 @@ fn trimmed_marked_regions_honor_explicit_inner_marks() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .material_marked(
+        .select(
             "segment",
             SKETCH_ORDINAL,
             &sketch,
             &[20, 21],
-            &[false, false],
+            super::ProfileMode::MaterialMarked(&[false, false]),
         )
         .expect("trimmed marked profile");
     let regions = regions_of(profile);

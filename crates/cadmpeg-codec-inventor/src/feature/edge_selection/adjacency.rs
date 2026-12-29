@@ -3,8 +3,7 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_asm::kernel_header::KernelFamily;
-use cadmpeg_asm::sab::{Record, Token};
+use cadmpeg_asm::sab::Record;
 
 const COEDGE_PARTNER: usize = 5;
 const COEDGE_EDGE: usize = 6;
@@ -13,10 +12,7 @@ const EDGE_COEDGE: usize = 7;
 const LOOP_FACE: usize = 5;
 
 fn is_kind(record: &Record, kinds: &[&str]) -> bool {
-    kinds.contains(&record.head())
-        || (KernelFamily::of_history_section_end(&record.name).is_some()
-            && matches!(record.tokens.first(),
-                Some(Token::Ident(name)) if kinds.contains(&name.as_str())))
+    kinds.contains(&crate::feature::naming_attribute::record_head(record))
 }
 
 pub(super) fn faces(edge: i64, by_index: &HashMap<i64, &Record>) -> Option<[i64; 2]> {

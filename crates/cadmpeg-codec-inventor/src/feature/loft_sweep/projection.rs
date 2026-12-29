@@ -2,6 +2,7 @@
 //! Loft and circular sweep construction from typed operands and owned result faces.
 
 use crate::feature::operation::{BodyBoolean, Operation};
+use crate::feature::profile::ProfileMode;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 
 use super::super::result::FeatureResult;
@@ -216,7 +217,13 @@ fn face_loop_operands<'a, 't>(
     }
     let sketch_read = index
         .profiles
-        .regions(token, *sketch_ordinal, sketch, &[sketch_link])
+        .select(
+            token,
+            *sketch_ordinal,
+            sketch,
+            &[sketch_link],
+            ProfileMode::Regions,
+        )
         .ok_or(NativeReason::Profile)?;
     if require_whole_sketch
         && index
@@ -300,10 +307,13 @@ fn loft<'a>(
                     let mut profiles = sketches
                         .iter()
                         .filter_map(|(ordinal, sketch)| {
-                            let read =
-                                index
-                                    .profiles
-                                    .regions(token, *ordinal, sketch, &[link_ordinal])?;
+                            let read = index.profiles.select(
+                                token,
+                                *ordinal,
+                                sketch,
+                                &[link_ordinal],
+                                ProfileMode::Regions,
+                            )?;
                             Some((*ordinal, *sketch, read))
                         })
                         .collect::<Vec<_>>();
@@ -563,9 +573,11 @@ fn resolve_profile_selection(
     let Some(link) = selection_link_ordinal(record) else {
         return;
     };
-    let mut found = sketches
-        .iter()
-        .filter_map(|(ordinal, sketch)| index.profiles.regions(token, *ordinal, sketch, &[link]));
+    let mut found = sketches.iter().filter_map(|(ordinal, sketch)| {
+        index
+            .profiles
+            .select(token, *ordinal, sketch, &[link], ProfileMode::Regions)
+    });
     let Some(read) = found.next() else {
         return;
     };

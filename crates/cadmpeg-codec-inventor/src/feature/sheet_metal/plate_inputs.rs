@@ -9,16 +9,14 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_asm::history::materialize_record_refs;
-use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
-use cadmpeg_core::error::readable;
-use cadmpeg_core::CodecError;
-
-use super::open_history::{self, OpenHistory};
+use super::open_history;
 use super::operands;
-use crate::feature::edge_selection::historical::{self, EdgeKey, SelectedEdge};
-use crate::feature::history_states::{Cut, History, StateReader, Walked};
+use crate::feature::edge_selection::historical::{EdgeKey, SelectedEdge};
+use crate::feature::history_states::{History, StateReader, Walked};
 use crate::feature::{FeatureFamily, FeatureInventory};
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 
 // resource-cap: MAX_PLATE_INPUT_WORK = 4
 const MAX_PLATE_INPUT_WORK: usize = 1 << 21;
@@ -81,7 +79,7 @@ fn keep(
 ) {
     match resolved.get(&key) {
         Some((prev_rev, previous))
-            if *prev_rev != revision || previous.geometry != edge.geometry =>
+            if *prev_rev != revision || !previous.geometry.same_as(&edge.geometry) =>
         {
             ambiguous.insert(key);
         }
@@ -102,17 +100,13 @@ pub(in crate::feature) fn read(
     if plates.is_empty() {
         return Ok(());
     }
-    let Some(OpenHistory {
-        selectors,
-        schema,
-        chain,
-    }) = open_history::read(ctx, document, history)?
-    else {
+    let Some(open) = open_history::read(ctx, document, history)? else {
         return Ok(());
     };
     let mut before = BTreeMap::<u32, Vec<&Wanted<'_>>>::new();
     for wanted in &plates {
-        let after = chain
+        let after = open
+            .chain
             .index
             .first
             .get(&wanted.plate.header.source_index)
@@ -124,57 +118,42 @@ pub(in crate::feature) fn read(
     let Some((&oldest, _)) = before.first_key_value() else {
         return Ok(());
     };
-    let Some(stream) = chain.stream() else {
-        return Ok(());
-    };
-    let work = WorkBudget::new(MAX_PLATE_INPUT_WORK);
     let mut resolved = HashMap::<Key, (i64, SelectedEdge)>::new();
     let mut ambiguous = HashSet::<Key>::new();
-    let walked = chain.walk_back_to(oldest, |state| {
-        let Some(before) = before.get(&state.ordinal) else {
-            return Ok(());
-        };
-        if !work.charge_by(work_units(state.versions.len())) {
-            return Err(Cut::Bounded);
-        }
-        let Some(table) = materialize_record_refs(
-            state.versions,
-            |slot| state.versions.contains_key(&slot),
-            |revision| stream.archive.get(&revision),
-        ) else {
-            return Ok(());
-        };
-        for wanted in before {
-            let token = wanted.plate.identity.segment_token.as_str();
-            let Some(stored) = selectors.get(token) else {
-                continue;
-            };
-            let selected = historical::selected(ctx, &table, stream.subtypes, stored, schema);
-            let Some(mut selected) = readable(selected)? else {
-                continue;
-            };
-            for source in &wanted.sources {
-                let key = (token.to_owned(), *source);
-                let Some(edge) = selected.remove(source).filter(|edge| edge.owners == 1) else {
+    let walked = open.walk_selected_states(
+        ctx,
+        oldest,
+        MAX_PLATE_INPUT_WORK,
+        |ordinal, _| Ok(before.get(&ordinal)),
+        |_, versions, selected, before| {
+            for wanted in before {
+                let token = wanted.plate.identity.segment_token.as_str();
+                if !open.selectors.contains_key(token) {
                     continue;
-                };
-                let Some(&revision) = state.versions.get(&edge.owner) else {
-                    continue;
-                };
-                keep(&mut resolved, &mut ambiguous, key, revision, edge);
+                }
+                for source in &wanted.sources {
+                    let key = (token.to_owned(), *source);
+                    let Some(edge) = selected.remove(source).filter(|edge| edge.owners == 1) else {
+                        continue;
+                    };
+                    let Some(&revision) = versions.get(&edge.owner) else {
+                        continue;
+                    };
+                    keep(&mut resolved, &mut ambiguous, key, revision, edge);
+                }
             }
-        }
-        Ok(())
-    })?;
-    if walked == Walked::Bounded {
-        chain.note_cut(StateReader::PlateEdges, plates.len());
+        },
+    )?;
+    if walked == Some(Walked::Bounded) {
+        open.chain.note_cut(StateReader::PlateEdges, plates.len());
         return Ok(());
     }
     for (key, (_, edge)) in resolved {
         if ambiguous.contains(&key) {
             continue;
         }
-        let Some(generators) = selectors
+        let Some(generators) = open
+            .selectors
             .get(key.0.as_str())
             .and_then(|stored| stored.iter().find(|selector| selector.key() == Some(key.1)))
             .map(|selector| selector.generators.clone())
