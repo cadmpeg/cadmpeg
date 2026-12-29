@@ -84,7 +84,8 @@ fn decode_with_variables(
     let streams = if table.is_empty() {
         Vec::new()
     } else {
-        vec![("CustomPropertyVariableInfo", variable_table(6, table))]
+        let count = u32::try_from(table.len()).unwrap();
+        vec![("CustomPropertyVariableInfo", variable_table(count, table))]
     };
     crate::test_support::decode(kind_document_bound(
         "JMContourFlangeFunction",
