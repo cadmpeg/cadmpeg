@@ -6019,6 +6019,8 @@ fn parse_surface_contour_chain(
 ) -> Result<ContourChainParse, CodecError> {
     let mut cursor = start;
     let mut chain = Vec::new();
+    let closed_before_start = start.checked_sub(2).and_then(|idx| payload.get(idx)) == Some(&0xe1);
+    let has_header_lead = |offset: usize| matches!(payload.get(offset), Some(0x80..=0xdf));
     let damaged = |kept: Vec<SurfaceContourRecord>, stopped_at: usize, reason: &'static str| {
         ContourChainParse::Damaged {
             kept,
@@ -6036,7 +6038,7 @@ fn parse_surface_contour_chain(
             });
         }
         if cursor.checked_add(2).is_none_or(|next| next > end) {
-            return Ok(if chain.is_empty() {
+            return Ok(if chain.is_empty() && !has_header_lead(cursor) {
                 ContourChainParse::Absent
             } else {
                 damaged(chain, cursor, "truncated curve header reference")
@@ -6045,17 +6047,19 @@ fn parse_surface_contour_chain(
         let Some((curve_header_id, after_head)) =
             compact_int(payload, cursor).filter(|&(id, after)| after == cursor + 2 && id != 0)
         else {
-            return Ok(if chain.is_empty() {
-                ContourChainParse::Absent
-            } else {
-                damaged(chain, cursor, "invalid curve header reference")
-            });
+            return Ok(
+                if chain.is_empty() && (closed_before_start || !has_header_lead(cursor)) {
+                    ContourChainParse::Absent
+                } else {
+                    damaged(chain, cursor, "invalid curve header reference")
+                },
+            );
         };
         let Some(&trv) = payload.get(after_head) else {
             return Ok(damaged(chain, after_head, "missing contour role byte"));
         };
         if !matches!(trv, 0x00..=0x03 | 0xf6) {
-            return Ok(if chain.is_empty() {
+            return Ok(if chain.is_empty() && closed_before_start {
                 ContourChainParse::Absent
             } else {
                 damaged(chain, after_head, "invalid contour role byte")
