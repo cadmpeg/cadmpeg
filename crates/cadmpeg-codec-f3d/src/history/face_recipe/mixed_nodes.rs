@@ -9,9 +9,7 @@ use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use super::{
     fan_matches, has_distinct_edges, nodes_take_edges, sides_hold, ClauseDirection, FaceRecipeIndex,
 };
-use crate::design::decode::operands::recipe_structure::{
-    edge_recipe_entries, is_recipe_ordinal_tag, recipe_delimiter, recipe_ordinal_tag,
-};
+use crate::design::decode::operands::recipe_structure::{is_recipe_ordinal_tag, recipe_delimiter};
 use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
 use cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide;
 use cadmpeg_f3d_native::records::topology::face::{
@@ -140,52 +138,24 @@ pub(super) fn side_candidates<'w>(
     words: &'w [i32],
     min_faces: u32,
 ) -> Vec<(ParsedSide, &'w [i32])> {
-    let Some(face_count) = words
-        .first()
-        .and_then(|word| u32::try_from(*word).ok())
-        .filter(|&count| count >= min_faces)
+    use crate::design::decode::operands::recipe_structure::{
+        read_counted_side_header, read_counted_side_payload,
+    };
+    let Some((header_value, scalars, remaining)) = read_counted_side_header(words, min_faces)
     else {
         return Vec::new();
     };
-    let Some(scalar_count) = usize::try_from(face_count)
-        .ok()
-        .and_then(|count| count.checked_sub(1))
-    else {
-        return Vec::new();
-    };
-    let Some(&header_value) = words.get(1) else {
-        return Vec::new();
-    };
-    let Some(mut remaining) = words.get(2..).and_then(recipe_ordinal_tag) else {
-        return Vec::new();
-    };
-    if scalar_count > remaining.len() {
-        return Vec::new();
-    }
-    let mut scalars = Vec::with_capacity(scalar_count);
-    for _ in 0..scalar_count {
-        let Some((&scalar, tail)) = remaining.split_first() else {
-            return Vec::new();
-        };
-        scalars.push(scalar);
-        let Some(tail) = recipe_ordinal_tag(tail) else {
-            return Vec::new();
-        };
-        remaining = tail;
-    }
     let (entry_count_at, edge_ordinals) = match remaining.first().copied() {
         Some(0) => (1usize, Vec::new()),
         Some(count_word) => {
-            let Ok(count) = usize::try_from(count_word) else {
+            let Some(len) = usize::try_from(count_word)
+                .ok()
+                .and_then(|count| count.checked_mul(5))
+                .and_then(|n| n.checked_add(1))
+            else {
                 return Vec::new();
             };
-            let Some(len) = count.checked_mul(5).and_then(|n| n.checked_add(1)) else {
-                return Vec::new();
-            };
-            let Some(prefix) = remaining.get(..len) else {
-                return Vec::new();
-            };
-            let Some(edge_ordinals) = parse_side_edge_prefix(prefix) else {
+            let Some(edge_ordinals) = remaining.get(..len).and_then(parse_side_edge_prefix) else {
                 return Vec::new();
             };
             (len, edge_ordinals)
@@ -195,42 +165,13 @@ pub(super) fn side_candidates<'w>(
     if !budget.charge_by(entry_count_at) {
         return Vec::new();
     }
-    let prefix = &remaining[..entry_count_at];
-    let Some(payload_entry_count) = remaining
-        .get(entry_count_at)
-        .and_then(|word| u32::try_from(*word).ok())
+    let Some((side, tail)) =
+        read_counted_side_payload(remaining, entry_count_at, header_value, scalars, true)
     else {
         return Vec::new();
     };
-    if entry_count_at != 1 && payload_entry_count == 0 {
+    let Some(tail) = recipe_delimiter(tail) else {
         return Vec::new();
-    }
-    let Some(payload_len) = usize::try_from(payload_entry_count)
-        .ok()
-        .and_then(|count| count.checked_mul(8))
-    else {
-        return Vec::new();
-    };
-    let Some(entries_at) = entry_count_at.checked_add(1) else {
-        return Vec::new();
-    };
-    let Some(entries_end) = entries_at.checked_add(payload_len) else {
-        return Vec::new();
-    };
-    let Some(entries_words) = remaining.get(entries_at..entries_end) else {
-        return Vec::new();
-    };
-    let Some(tail) = remaining.get(entries_end..).and_then(recipe_delimiter) else {
-        return Vec::new();
-    };
-    let Some(entries) = edge_recipe_entries(entries_words) else {
-        return Vec::new();
-    };
-    let side = DesignTopologyRecipeSide {
-        header_value,
-        scalars,
-        payload_prefix: prefix.to_vec(),
-        entries,
     };
     vec![((side, edge_ordinals), tail)]
 }

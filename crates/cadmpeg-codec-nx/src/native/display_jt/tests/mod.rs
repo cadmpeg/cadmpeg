@@ -594,6 +594,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         ordinal: 0,
         object_type_id: [0; 16].into(),
         object_id: 7,
+        object_base_type: crate::native::ConstU8,
         body_byte_len: 0,
         body_sha256: "00".repeat(32).try_into().unwrap(),
         source_offset: 100,
@@ -625,7 +626,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         family_data_sha256: "00".repeat(32).try_into().unwrap(),
         source_offset: 120,
     };
-    let compressed: DisplayJtCompressedElement = super::DisplayJtCompressedElementWire {
+    let compressed = DisplayJtCompressedElement {
         id: "scene-element".into(),
         segment: "scene-segment".into(),
         segment_type: 1,
@@ -633,13 +634,11 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         object_type_id: [0; 16].into(),
         object_base_type: 2,
         object_id: 9,
-        body_byte_len: 0,
+        body_byte_len: 0.try_into().unwrap(),
         body_sha256: "00".repeat(32).try_into().unwrap(),
         inflated_offset: 0,
         source_offset: 120,
-    }
-    .try_into()
-    .unwrap();
+    };
     let instance_base = DisplayJtBaseNodeData {
         id: "instance-base".into(),
         element: "instance-element".into(),
@@ -652,7 +651,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         family_data_sha256: "00".repeat(32).try_into().unwrap(),
         source_offset: 122,
     };
-    let instance_element: DisplayJtCompressedElement = super::DisplayJtCompressedElementWire {
+    let instance_element = DisplayJtCompressedElement {
         id: "instance-element".into(),
         segment: "scene-segment".into(),
         segment_type: 1,
@@ -660,13 +659,11 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         object_type_id: [0; 16].into(),
         object_base_type: 0,
         object_id: 11,
-        body_byte_len: 0,
+        body_byte_len: 0.try_into().unwrap(),
         body_sha256: "00".repeat(32).try_into().unwrap(),
         inflated_offset: 0,
         source_offset: 122,
-    }
-    .try_into()
-    .unwrap();
+    };
     let instance = DisplayJtInstanceNode {
         id: "instance-node".into(),
         base_node: "instance-base".into(),
@@ -705,7 +702,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         family_data_sha256: "00".repeat(32).try_into().unwrap(),
         source_offset: 124,
     };
-    let group_element: DisplayJtCompressedElement = super::DisplayJtCompressedElementWire {
+    let group_element = DisplayJtCompressedElement {
         id: "group-element".into(),
         segment: "scene-segment".into(),
         segment_type: 1,
@@ -713,13 +710,11 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         object_type_id: [0; 16].into(),
         object_base_type: 1,
         object_id: 20,
-        body_byte_len: 0,
+        body_byte_len: 0.try_into().unwrap(),
         body_sha256: "00".repeat(32).try_into().unwrap(),
         inflated_offset: 0,
         source_offset: 124,
-    }
-    .try_into()
-    .unwrap();
+    };
     let group = DisplayJtGroupNodeData {
         id: "group-node".into(),
         base_node: "group-base".into(),
@@ -767,7 +762,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         .unwrap(),
         source_offset: 121,
     };
-    let material_element: DisplayJtCompressedElement = super::DisplayJtCompressedElementWire {
+    let material_element = DisplayJtCompressedElement {
         id: "material-element".into(),
         segment: "scene-segment".into(),
         segment_type: 1,
@@ -775,13 +770,11 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         object_type_id: [0; 16].into(),
         object_base_type: 3,
         object_id: 13,
-        body_byte_len: 0,
+        body_byte_len: 0.try_into().unwrap(),
         body_sha256: "00".repeat(32).try_into().unwrap(),
         inflated_offset: 0,
         source_offset: 126,
-    }
-    .try_into()
-    .unwrap();
+    };
     let material = DisplayJtMaterialAttribute {
         id: "material".into(),
         element: "material-element".into(),
@@ -1444,6 +1437,7 @@ fn jt9_topology_packets_retain_decoded_primal_values() {
         ]
         .into(),
         object_id: 1,
+        object_base_type: crate::native::ConstU8,
         body_byte_len: u32::try_from(body.len()).expect("fixture value fits u32"),
         body_sha256: Sha256Digest::digest(&[]),
         source_offset,
@@ -1891,6 +1885,7 @@ fn jt9_topology_packets_skip_single_bad_element_and_keep_valid_sibling() {
             ordinal: 0,
             object_type_id: shape_type.into(),
             object_id: 1,
+            object_base_type: crate::native::ConstU8,
             body_byte_len: u32::try_from(good_body.len()).unwrap(),
             body_sha256: Sha256Digest::digest(&[]),
             source_offset: 64,
@@ -1901,6 +1896,7 @@ fn jt9_topology_packets_skip_single_bad_element_and_keep_valid_sibling() {
             ordinal: 1,
             object_type_id: shape_type.into(),
             object_id: 2,
+            object_base_type: crate::native::ConstU8,
             body_byte_len: u32::try_from(bad_body.len()).unwrap(),
             body_sha256: Sha256Digest::digest(&[]),
             source_offset: bad_offset,
