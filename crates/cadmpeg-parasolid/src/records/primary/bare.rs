@@ -4,8 +4,8 @@
 
 use cadmpeg_core::CodecError;
 
-use crate::records::transcode::little_endian::{LittleEndian, LittleEndianForm};
-use crate::records::transcode::{self, transcode, TransmitStop};
+use crate::records::transcode::little_endian::{self, LittleEndian, LittleEndianForm};
+use crate::records::transcode::{self, TransmitStop};
 
 /// One bare-binary stream read into its neutral-binary encoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,16 +27,7 @@ pub struct BareStream {
 ///
 /// Returns an error when an embedded field name is outside printable ASCII.
 pub fn read(stream: &[u8]) -> Result<BareStream, CodecError> {
-    let mut source = LittleEndian::new(stream, LittleEndianForm::Bare);
-    let mut binary = Vec::with_capacity(stream.len());
-    let stop = transcode(&mut source, |bytes| {
-        binary.extend_from_slice(bytes);
-        Ok(())
-    })?
-    .stop;
-    if stop.is_none() {
-        binary.extend_from_slice(source.view.unread());
-    }
+    let (binary, stop) = little_endian::transcode_to_vec(stream, LittleEndianForm::Bare)?;
     Ok(BareStream { binary, stop })
 }
 

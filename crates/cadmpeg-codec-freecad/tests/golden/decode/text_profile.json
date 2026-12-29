@@ -5002,11 +5002,25 @@
                 "value": "ShapeString"
               }
             },
+            "fcstd:Proxy.encoded": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "yes"
+              }
+            },
             "fcstd:Proxy.module": {
               "kind": "text",
               "value": {
                 "kind": "literal",
                 "value": "draftobjects.shapestring"
+              }
+            },
+            "fcstd:Proxy.value": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "IlNoYXBlU3RyaW5nIg=="
               }
             },
             "fcstd:ScaleToSize": {
@@ -5219,11 +5233,25 @@
                 "value": "ShapeString"
               }
             },
+            "fcstd:Proxy.encoded": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "yes"
+              }
+            },
             "fcstd:Proxy.module": {
               "kind": "text",
               "value": {
                 "kind": "literal",
                 "value": "draftobjects.shapestring"
+              }
+            },
+            "fcstd:Proxy.value": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "IlNoYXBlU3RyaW5nIg=="
               }
             },
             "fcstd:ScaleToSize": {
@@ -5436,11 +5464,25 @@
                 "value": "ShapeString"
               }
             },
+            "fcstd:Proxy.encoded": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "yes"
+              }
+            },
             "fcstd:Proxy.module": {
               "kind": "text",
               "value": {
                 "kind": "literal",
                 "value": "draftobjects.shapestring"
+              }
+            },
+            "fcstd:Proxy.value": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "IlNoYXBlU3RyaW5nIg=="
               }
             },
             "fcstd:ScaleToSize": {
@@ -22808,42 +22850,6 @@
           }
         },
         "message": "text fcstd:native:object#ShapeString002 is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.native-value-omitted",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "feature fcstd:design:feature#ShapeString: Proxy are not stated in the design operation.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.native-value-omitted",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "feature fcstd:design:feature#ShapeString001: Proxy are not stated in the design operation.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.native-value-omitted",
-            "kind": "feature_history_retained",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "feature fcstd:design:feature#ShapeString002: Proxy are not stated in the design operation.",
         "severity": "warning"
       }
     ],

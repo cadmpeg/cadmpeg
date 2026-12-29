@@ -103,6 +103,7 @@ fn feature_id(name: &str) -> FeatureId {
 
 fn read_feature(name: &str, operation: ReadOperation) -> ReadFeature {
     ReadFeature {
+        geometry: None,
         id: feature_id(name),
         object: name.to_owned(),
         kind: String::new(),

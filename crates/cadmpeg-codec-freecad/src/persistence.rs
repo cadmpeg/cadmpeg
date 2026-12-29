@@ -54,6 +54,15 @@ pub(crate) struct Graph {
     pub(crate) extensions: Vec<ExtensionRecord>,
     pub(crate) properties: Vec<PropertyRecord>,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) dropped: DroppedGeometry,
+}
+
+/// The objects that lost a geometry property to an archive member that does
+/// not open, by object id.
+#[derive(Default)]
+pub(crate) struct DroppedGeometry {
+    pub(crate) shape_owners: HashSet<String>,
+    pub(crate) other_owners: HashSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -105,6 +114,12 @@ pub(crate) fn drop_unreadable(
                 .records
                 .push(property.id.clone());
             dropped.insert(property.id.clone());
+            let owners = if property.type_name == EXACT_SHAPE_TYPE {
+                &mut graph.dropped.shape_owners
+            } else {
+                &mut graph.dropped.other_owners
+            };
+            owners.insert(property.owner.clone());
         }
     }
     graph
@@ -493,6 +508,7 @@ pub(crate) fn parse_document(
         extensions,
         properties,
         losses,
+        dropped: DroppedGeometry::default(),
     })
 }
 

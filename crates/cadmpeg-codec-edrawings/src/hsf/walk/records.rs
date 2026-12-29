@@ -240,12 +240,20 @@ impl<'a> Walker<'a> {
                 "unsupported near-limit camera field for stream version",
             );
         }
-        let count = 11 + usize::try_from((projection & 0x1c).count_ones()).unwrap_or(0);
-        self.take(count * F32_BYTES)?;
-        if named {
-            self.pstr()?;
+        let extra_count = usize::try_from((projection & 0x1c).count_ones()).unwrap_or(0);
+        let vals = self.f32s::<11>()?;
+        if extra_count > 0 {
+            self.take(extra_count * F32_BYTES)?;
         }
-        Ok(Record::ViewCamera)
+        let name = if named { Some(self.pstr()?) } else { None };
+        Ok(Record::ViewCamera(super::Camera {
+            projection,
+            position: [vals[0], vals[1], vals[2]],
+            target: [vals[3], vals[4], vals[5]],
+            up: [vals[6], vals[7], vals[8]],
+            field: [vals[9], vals[10]],
+            name,
+        }))
     }
 
     pub(super) fn condition(&mut self) -> Result<Record<'a>, WalkError> {

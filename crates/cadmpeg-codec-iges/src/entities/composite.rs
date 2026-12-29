@@ -5,7 +5,6 @@ use super::curve_conversion::TURN_ARCS;
 use super::curve_uses::agreed_range;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{entry_transform, points_coincide, WireProjectionOutcome};
-use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use crate::directory::{DirectoryEntry, Hierarchy, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
@@ -13,6 +12,7 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::bezier::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{
     HomogeneousSpline, RestrictionError, RANGE_ROUNDING,
 };
@@ -1071,7 +1071,7 @@ type ChildEnds = (FinitePoint3, FinitePoint3);
 /// `tolerance`, where the stated senses do not join them. Of two such choices,
 /// the one with fewer reversed children holds, and then the one that keeps the
 /// first child. A child whose two ends coincide has no sense, so it gives none.
-fn joining_senses(endpoints: &[ChildEnds], tolerance: f64) -> Option<Vec<Sense>> {
+pub(super) fn joining_senses(endpoints: &[ChildEnds], tolerance: f64) -> Option<Vec<Sense>> {
     let meet = |left: FinitePoint3, right: FinitePoint3| {
         close_with_tolerance(left.get(), right.get(), Some(tolerance))
     };
@@ -1350,6 +1350,26 @@ fn project_ordered_composite(
     Ok(edge)
 }
 
+/// Charges a composite whose children join end to start only when `reversed`
+/// of `total` constituents run backward.
+pub(super) fn charge_reversed_child_composite(
+    losses: &mut Vec<LossNote>,
+    entry: &DirectoryEntry,
+    reversed: usize,
+    total: usize,
+) {
+    super::push_attributed_loss(
+        losses,
+        entry,
+        IgesLossCode::CompositeChildSenseAssumed,
+        format_args!(
+            "the children of IGES Type 102 entity D{} join end to start only when {reversed} \
+             of {total} run backward, and are read so",
+            entry.sequence,
+        ),
+    );
+}
+
 /// The composite whose children join when the senses of [`joining_senses`]
 /// replace the stated ones, `None` where no such senses exist.
 fn project_reversed_child_composite(
@@ -1383,17 +1403,7 @@ fn project_reversed_child_composite(
     else {
         return Ok(None);
     };
-    super::push_attributed_loss(
-        losses,
-        carrier.entry,
-        IgesLossCode::CompositeChildSenseAssumed,
-        format_args!(
-            "the children of IGES Type 102 entity D{} join end to start only when {reversed} \
-             of {} run backward, and are read so",
-            carrier.entry.sequence,
-            carrier.child_curves.len(),
-        ),
-    );
+    charge_reversed_child_composite(losses, carrier.entry, reversed, carrier.child_curves.len());
     Ok(Some(edge))
 }
 

@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::schema::{index, integers, read_attribute, token, vectors3, Issues};
+use crate::schema::{choice, index, integers, read_attribute, token, vectors3, Issues};
 use crate::stage::{Prim, Resolved, Stage};
 use crate::text::syntax::{MetaValue, Value};
 
@@ -54,6 +54,7 @@ pub(crate) struct MeshData {
     pub(crate) dropped_normals: bool,
     pub(crate) texture_coordinates: Vec<TextureCoordinates>,
     pub(crate) dropped_texture_coordinates: Vec<String>,
+    pub(crate) unread_tokens: Vec<String>,
 }
 
 /// Interpolation of a primvar (§11.1).
@@ -191,7 +192,15 @@ pub(crate) fn read(
         .into_iter()
         .filter_map(index)
         .collect();
-    let left_handed = token(prim, "orientation", issues).as_deref() == Some("leftHanded");
+    let mut unread_tokens = Vec::new();
+    let left_handed = choice(
+        prim,
+        "orientation",
+        &[("rightHanded", false), ("leftHanded", true)],
+        issues,
+        &mut unread_tokens,
+    )
+    .unwrap_or(false);
     let subdivision = match token(prim, "subdivisionScheme", issues) {
         Some(scheme) if scheme == "none" => None,
         Some(scheme) => Some(scheme),
@@ -326,6 +335,7 @@ pub(crate) fn read(
         dropped_normals,
         texture_coordinates,
         dropped_texture_coordinates,
+        unread_tokens,
     })
 }
 

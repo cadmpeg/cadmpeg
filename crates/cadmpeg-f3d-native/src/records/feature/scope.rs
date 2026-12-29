@@ -5,9 +5,6 @@ use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 
 use super::align::DesignAlignEnvelope;
 use super::assembly::DesignAssemblyAlignment;
-#[cfg(test)]
-use crate::records::identity::serialize_absent_u64_offset;
-
 use super::assembly_features::{
     DesignComponentInsertConstruction, DesignComponentInsertPlacement, DesignComponentInsertScope,
     DesignCopyPasteComponentOperation, DesignDerivedInstanceConstruction,
@@ -1335,6 +1332,10 @@ pub struct DesignParameterScope {
     /// on a scope that sweeps a profile and is no Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub operand_places: Vec<DesignProfilePlaces>,
+    /// The tools of a `Combine` whose selections store the entities of their
+    /// bodies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub combine_tool_entities: Vec<super::combine::DesignCombineToolEntity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     /// Family-specific construction records.
@@ -1394,7 +1395,6 @@ pub struct DesignParameterScopeDraft {
 
 /// Wire form of [`DesignParameterScope`] with the historical flat field set.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 struct DesignParameterScopeSerde {
     #[serde(
         default,
@@ -1504,6 +1504,8 @@ struct DesignParameterScopeSerde {
     group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     operand_places: Vec<DesignProfilePlaces>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    combine_tool_entities: Vec<super::combine::DesignCombineToolEntity>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -1599,11 +1601,7 @@ struct DesignParameterScopeSerde {
     )]
     previous_history_state_id: Option<i64>,
     /// Byte offset of the encoded preceding-state identity, when present.
-    #[serde(
-        default,
-        serialize_with = "serialize_absent_u64_offset",
-        deserialize_with = "deserialize_absent_u64_offset"
-    )]
+    #[serde(default, deserialize_with = "deserialize_absent_u64_offset")]
     previous_history_state_id_offset: Option<u64>,
     /// Byte offset of the ordered reference-table count.
     reference_count_offset: u64,
@@ -2493,31 +2491,27 @@ pub struct DesignSketchEntityBinding {
     pub entity_reference_offset: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignSketchEntityBindingWire {
-    /// Full Design entity id of a sketch scope.
-    #[serde(rename = "entity_id")]
-    id: String,
-    /// Numeric suffix of `entity_id`.
-    #[serde(rename = "entity_suffix")]
-    suffix: u64,
-    /// Byte offset of the sketch entity suffix.
-    #[serde(rename = "entity_reference_offset")]
-    reference_offset: u64,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignSketchEntityBindingWire;
+    #[derive(Serialize)]
+    struct DesignSketchEntityBindingWireRef<'a>;
+    {
+        /// Full Design entity id of a sketch scope.
+        #[serde(rename = "entity_id")]
+        id: String => &'a str,
+        /// Numeric suffix of `entity_id`.
+        #[serde(rename = "entity_suffix")]
+        suffix: u64,
+        /// Byte offset of the sketch entity suffix.
+        #[serde(rename = "entity_reference_offset")]
+        reference_offset: u64,
+    }
 }
 
 impl Serialize for DesignSketchEntityBinding {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            #[serde(rename = "entity_id")]
-            id: &'a str,
-            #[serde(rename = "entity_suffix")]
-            suffix: u64,
-            #[serde(rename = "entity_reference_offset")]
-            reference_offset: u64,
-        }
-        WireRef {
+        DesignSketchEntityBindingWireRef {
             id: self.entity_id.as_str(),
             suffix: self.entity_id.suffix(),
             reference_offset: self.entity_reference_offset,
@@ -2538,18 +2532,6 @@ impl TryFrom<DesignSketchEntityBindingWire> for DesignSketchEntityBinding {
             entity_id,
             entity_reference_offset: wire.reference_offset,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignSketchEntityBinding> for DesignSketchEntityBindingWire {
-    fn from(value: DesignSketchEntityBinding) -> Self {
-        let entity_suffix = value.entity_id.suffix();
-        Self {
-            id: value.entity_id.into_string(),
-            suffix: entity_suffix,
-            reference_offset: value.entity_reference_offset,
-        }
     }
 }
 
@@ -3285,6 +3267,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let profile_regions = std::mem::take(&mut wire.profile_regions);
         let group_profiles = std::mem::take(&mut wire.group_profiles);
         let operand_places = std::mem::take(&mut wire.operand_places);
+        let combine_tool_entities = std::mem::take(&mut wire.combine_tool_entities);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -3531,6 +3514,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.profile_regions = profile_regions;
         admitted.group_profiles = group_profiles;
         admitted.operand_places = operand_places;
+        admitted.combine_tool_entities = combine_tool_entities;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -3574,335 +3558,6 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.component_item = wire.component_item;
         admitted.component_unread = wire.component_unread;
         Ok(admitted)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignParameterScope> for DesignParameterScopeSerde {
-    fn from(scope: DesignParameterScope) -> Self {
-        let kind = scope.kind();
-        let history_state_id_offset = scope.history_state_id_offset();
-        let (reference_members, reference_member_offsets) = scope.reference_members.into_wire();
-        let mut wire = DesignParameterScopeSerde {
-            captured_positions: scope.captured_positions,
-            occurrence_transfer: scope.occurrence_transfer,
-            occurrence_transfer_intent: scope.occurrence_transfer_intent,
-            placed_occurrences: scope.placed_occurrences,
-            component_pattern: scope.component_pattern,
-            swept_selection: scope.swept_selection,
-            mesh_sources: scope.mesh_sources,
-            mesh_tessellation: scope.mesh_tessellation,
-            mesh_operation: scope.mesh_operation,
-            decal_prefix: scope.decal_prefix,
-            form_evidence: scope.form_evidence,
-            form_cages: scope.form_cages,
-            input_states: scope.input_states,
-            datum_inputs: scope.datum_inputs,
-            output_bodies: scope.output_bodies,
-            unbound_outputs: scope.unbound_outputs,
-            history_inferred: scope.history_inferred,
-            inserted_body_kind: scope.inserted_body_kind,
-            product_owner: scope.product_owner,
-            configured_suppression: scope.configured_suppression,
-            linked_scopes: scope.linked_scopes,
-            result_sketches: scope.result_sketches,
-            identity_history: scope.identity_history,
-            profile_regions: scope.profile_regions,
-            group_profiles: scope.group_profiles,
-            operand_places: scope.operand_places,
-            id: scope.id,
-            byte_offset: scope.byte_offset,
-            class_tag: scope.class_tag.into(),
-            record_index: scope.record_index,
-            frame_length: scope.frame_length,
-            kind,
-            source_kind: scope.source_kind,
-            kind_offset: scope.kind_offset,
-            extrude: None,
-            coil: None,
-            feature_ordinal: scope.feature_ordinal.get(),
-            feature_ordinal_offset: scope.feature_ordinal_offset,
-            label: scope.label,
-            display_name: scope.display_name,
-            item_name: scope.item_name,
-            tail_flags: scope.tail_flags,
-            companion_suppressed: scope.companion_suppressed,
-            flange_side: scope.flange_side,
-            history_state_id: scope.history_state_id,
-            history_state_id_offset,
-            previous_history_state_id: scope.previous_history_state_id,
-            previous_history_state_id_offset: scope.previous_history_state_id_offset,
-            reference_count_offset: scope.reference_count_offset,
-            reference_members,
-            reference_member_offsets,
-            solid_primitive: None,
-            direct_face_operation: None,
-            align_envelope: None,
-            move_operation: None,
-            modify_operation: None,
-            scale_operation: None,
-            linked_motions: None,
-            geometric_relationship: None,
-            silhouette_split_operation: None,
-            rib_operation: None,
-            reverse_normal_operation: None,
-            path_pattern_settings: None,
-            contour_flange_operation: None,
-            bend_operation: None,
-            convert_operation: None,
-            rip_operation: None,
-            corner_closure_operation: None,
-            unfold_operation: None,
-            refold_operation: None,
-            mesh_face_groups: None,
-            unstitch_operation: None,
-            split_tool_extension: None,
-            surface_stitch_operation: None,
-            surface_extend_operation: None,
-            surface_untrim_operation: None,
-            replace_face_operation: None,
-            surface_offset_operation: None,
-            ruled_surface_operation: None,
-            base_flange: None,
-            surface_patch_boundaries: Vec::new(),
-            surface_patch_normal: None,
-            surface_patch_selection: None,
-            edge_flange_operation: None,
-            edge_flange_construction: None,
-            hem_operation: None,
-            fixed_fillet_parameters: None,
-            fillet_sets: None,
-            fillet_full_rounds: None,
-            fixed_chamfer_parameters: None,
-            chamfer_sets: None,
-            chamfer_specification: None,
-            path_feature: None,
-            combine_operation: None,
-            combine_named_tail: None,
-            split_face_operation: None,
-            boundary_fill: None,
-            boundary_fill_named_tail: None,
-            thread_construction: None,
-            emboss_construction: None,
-            draft_operation: None,
-            circular_pattern_construction: None,
-            rectangular_pattern_construction: None,
-            assembly_alignment: None,
-            component_insert_construction: None,
-            component_insert_placement: None,
-            derived_instance_construction: None,
-            copy_paste_component_operation: None,
-            copy_paste_bodies_operation: None,
-            mirror_construction: None,
-            base_feature_construction: None,
-            work_plane_frame: None,
-            work_axis_construction: None,
-            joint_origin_frame: None,
-            work_point_construction: None,
-            unclosed_construction_operand_groups: scope.unclosed_construction_operand_groups,
-            deleted_members: scope.deleted_members,
-            derived_base_owner: scope.derived_base_owner,
-            derived_base_source: scope.derived_base_source,
-            derived_base_run: scope.derived_base_run,
-            component_item: scope.component_item,
-            component_unread: scope.component_unread,
-            hole_construction: None,
-            hole_extent: None,
-            sketch_entity: None,
-            paired_class_tag: scope.paired_class_tag.into(),
-            paired_byte_offset: scope.paired_byte_offset,
-        };
-        match scope.payload {
-            DesignScopePayload::Extrude(value) => wire.extrude = value,
-            DesignScopePayload::SpirePrimitive(value)
-            | DesignScopePayload::CoilPrimitive(value) => wire.coil = value,
-            DesignScopePayload::BaseFlange(value) => wire.base_flange = value,
-            DesignScopePayload::Revolve(value) => {
-                wire.path_feature = value.map(|value| DesignPathFeatureWire {
-                    path_feature_construction: Some(DesignPathFeatureConstruction::Revolve(value)),
-                    sweep_profile: None,
-                });
-            }
-            DesignScopePayload::Loft(value) => {
-                wire.path_feature = value.map(|value| DesignPathFeatureWire {
-                    path_feature_construction: Some(DesignPathFeatureConstruction::Loft(value)),
-                    sweep_profile: None,
-                });
-            }
-            DesignScopePayload::Sweep(value) => {
-                wire.path_feature = value.map(|sweep| DesignPathFeatureWire {
-                    path_feature_construction: sweep
-                        .construction
-                        .map(DesignPathFeatureConstruction::Sweep),
-                    sweep_profile: sweep.sweep_profile,
-                });
-            }
-            DesignScopePayload::Pipe(value) => {
-                wire.path_feature = value.map(|value| DesignPathFeatureWire {
-                    path_feature_construction: Some(DesignPathFeatureConstruction::Pipe(value)),
-                    sweep_profile: None,
-                });
-            }
-            DesignScopePayload::WorkPlane(value) => {
-                wire.work_plane_frame = value;
-            }
-            DesignScopePayload::JointOrigin(value)
-            | DesignScopePayload::CoordinateSystem(value) => {
-                wire.joint_origin_frame = value;
-            }
-            DesignScopePayload::Sketch(value) => wire.sketch_entity = value,
-            DesignScopePayload::SpherePrimitive(value) => {
-                wire.solid_primitive = value.map(DesignSolidPrimitive::Sphere);
-            }
-            DesignScopePayload::TorusPrimitive(value) => {
-                wire.solid_primitive = value.map(DesignSolidPrimitive::Torus);
-            }
-            DesignScopePayload::BoxPrimitive(value) => {
-                wire.solid_primitive = value.map(DesignSolidPrimitive::Box);
-            }
-            DesignScopePayload::CylinderPrimitive(value) => {
-                wire.solid_primitive = value.map(DesignSolidPrimitive::Cylinder);
-            }
-            DesignScopePayload::ReplaceFace(value) => wire.replace_face_operation = value,
-            DesignScopePayload::OffsetFaces(value) => {
-                wire.direct_face_operation = value.map(DesignDirectFaceOperation::OffsetFaces);
-            }
-            DesignScopePayload::Shell(value) => {
-                wire.direct_face_operation = value.map(DesignDirectFaceOperation::Shell);
-            }
-            DesignScopePayload::Thicken(value) => {
-                wire.direct_face_operation = value.map(DesignDirectFaceOperation::Thicken);
-            }
-            DesignScopePayload::Align(value) => wire.align_envelope = value,
-            DesignScopePayload::Move(value) | DesignScopePayload::MoveFace(value) => {
-                wire.move_operation = value;
-            }
-            DesignScopePayload::Modify(value) => wire.modify_operation = value,
-            DesignScopePayload::Scale(value) => {
-                wire.scale_operation = value;
-            }
-            DesignScopePayload::MotionLink(value) => wire.linked_motions = value,
-            DesignScopePayload::GeometricRelationship(value) => {
-                wire.geometric_relationship = value;
-            }
-            DesignScopePayload::SilhouetteSplit(value) => {
-                wire.silhouette_split_operation = value;
-            }
-            DesignScopePayload::Rib(value) | DesignScopePayload::Web(value) => {
-                wire.rib_operation = value;
-            }
-            DesignScopePayload::ReverseNormal(value) => {
-                wire.reverse_normal_operation = value;
-            }
-            DesignScopePayload::PathPattern(value) => wire.path_pattern_settings = value,
-            DesignScopePayload::GenerateFaceGroups(value)
-            | DesignScopePayload::CombineFaceGroups(value) => wire.mesh_face_groups = value,
-            DesignScopePayload::UnStitch(value) => wire.unstitch_operation = value,
-            DesignScopePayload::SurfaceStitch(value) => wire.surface_stitch_operation = value,
-            DesignScopePayload::SurfaceExtend(value) => wire.surface_extend_operation = value,
-            DesignScopePayload::SurfaceUntrim(value) => wire.surface_untrim_operation = value,
-            DesignScopePayload::SurfaceOffset(value) => wire.surface_offset_operation = value,
-            DesignScopePayload::SurfaceRuled(value) => wire.ruled_surface_operation = value,
-            DesignScopePayload::SurfacePatch(value) => {
-                wire.surface_patch_boundaries = value.boundaries;
-                wire.surface_patch_normal = value.normal;
-                wire.surface_patch_selection = value.selection;
-            }
-            DesignScopePayload::EdgeFlange(value) => match value {
-                DesignEdgeFlangeScope::Legacy(operation) => {
-                    wire.edge_flange_operation = Some(operation);
-                }
-                DesignEdgeFlangeScope::ReferenceFramed(construction) => {
-                    wire.edge_flange_construction = Some(construction);
-                }
-                DesignEdgeFlangeScope::Unresolved => {}
-            },
-            DesignScopePayload::Hem(value) => wire.hem_operation = value,
-            DesignScopePayload::ContourFlange(value) => wire.contour_flange_operation = value,
-            DesignScopePayload::Bend(value) => wire.bend_operation = value,
-            DesignScopePayload::ConvertToSheetMetal(value) => wire.convert_operation = value,
-            DesignScopePayload::Rip(value) => wire.rip_operation = value,
-            DesignScopePayload::CornerClosure(value) => wire.corner_closure_operation = value,
-            DesignScopePayload::Unfold(value) => wire.unfold_operation = value,
-            DesignScopePayload::Refold(value) => wire.refold_operation = value,
-            DesignScopePayload::Fillet(value) => {
-                wire.fixed_fillet_parameters = value.fixed;
-                wire.fillet_sets = value.sets;
-                wire.fillet_full_rounds = value.full_rounds;
-            }
-            DesignScopePayload::Chamfer(value) => {
-                wire.fixed_chamfer_parameters = value.fixed;
-                wire.chamfer_sets = value.sets;
-                wire.chamfer_specification = value.specification;
-            }
-            DesignScopePayload::Combine(value) => {
-                wire.combine_operation = value.operation;
-                wire.combine_named_tail = value.named_tail;
-            }
-            DesignScopePayload::SplitFace(value) => {
-                wire.split_face_operation = value;
-            }
-            DesignScopePayload::BoundaryFill(value) => {
-                wire.boundary_fill = value.prefix;
-                wire.boundary_fill_named_tail = value.named_tail;
-            }
-            DesignScopePayload::Thread(value) => wire.thread_construction = value,
-            DesignScopePayload::Emboss(value) => wire.emboss_construction = value,
-            DesignScopePayload::Draft(value) => wire.draft_operation = value,
-            DesignScopePayload::CPattern(value) | DesignScopePayload::CircularPattern(value) => {
-                wire.circular_pattern_construction = value;
-            }
-            DesignScopePayload::RPattern(value) | DesignScopePayload::RectangularPattern(value) => {
-                wire.rectangular_pattern_construction = value;
-            }
-            DesignScopePayload::Assemble(value) | DesignScopePayload::AsBuilt(value) => {
-                wire.assembly_alignment = value;
-            }
-            DesignScopePayload::ComponentInsert(value) => {
-                wire.component_insert_construction = value.construction;
-                wire.component_insert_placement = value.unresolved_placement;
-            }
-            DesignScopePayload::DerivedInstance(value) => {
-                wire.derived_instance_construction = value;
-            }
-            DesignScopePayload::CopyPaste(value) => wire.copy_paste_component_operation = value,
-            DesignScopePayload::CopyPasteBodies(value) => wire.copy_paste_bodies_operation = value,
-            DesignScopePayload::Mirror(value) => {
-                wire.mirror_construction = value;
-            }
-            DesignScopePayload::BaseFeature(value) => wire.base_feature_construction = value,
-            DesignScopePayload::WorkAxis(value) => wire.work_axis_construction = value,
-            DesignScopePayload::WorkPoint(value) => wire.work_point_construction = value,
-            DesignScopePayload::Hole(value) => {
-                wire.hole_construction = value.point;
-                wire.hole_extent = value.extent;
-            }
-            DesignScopePayload::Split(value) => wire.split_tool_extension = value.extend_tool,
-            DesignScopePayload::SurfaceTrim
-            | DesignScopePayload::Canvas
-            | DesignScopePayload::Decal
-            | DesignScopePayload::BaseMeshFeature
-            | DesignScopePayload::CustomFeature
-            | DesignScopePayload::Form
-            | DesignScopePayload::DeleteFace
-            | DesignScopePayload::SurfaceDeleteFace
-            | DesignScopePayload::RemoveBody
-            | DesignScopePayload::Face
-            | DesignScopePayload::Native(_) => {}
-        }
-        if base_flange_scope_is_absent(wire.base_flange.as_ref()) {
-            wire.base_flange = None;
-        }
-        if coil_scope_is_absent(wire.coil.as_ref()) {
-            wire.coil = None;
-        }
-        if extrude_scope_is_absent(wire.extrude.as_ref()) {
-            wire.extrude = None;
-        }
-        if path_feature_scope_is_absent(wire.path_feature.as_ref()) {
-            wire.path_feature = None;
-        }
-        wire
     }
 }
 
@@ -4305,6 +3960,7 @@ impl DesignParameterScope {
             profile_regions: Vec::new(),
             group_profiles: Vec::new(),
             operand_places: Vec::new(),
+            combine_tool_entities: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,

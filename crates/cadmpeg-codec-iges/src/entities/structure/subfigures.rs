@@ -7,16 +7,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ShellId};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;
+use cadmpeg_ir::CadIr;
 
+use super::super::geometry::SourceSequences;
 use super::super::{
-    pointer, push_attributed_loss, push_entity_loss, push_entity_loss_needing, retained_note,
+    entity_record, pointer, push_attributed_loss, push_entity_loss, push_entity_loss_needing,
+    retained_note,
 };
 use super::{
-    placement_affine, subfigure_definition_directory_fields,
-    subfigure_definition_label_display_valid, subfigure_definition_transform_valid,
-    PlacementFailure, PlacementRejection, SubfigureDirectoryFields,
+    entry_transform, placement_affine, subfigure_definition_directory_fields,
+    subfigure_definition_label_display_valid, PlacementFailure, PlacementRejection,
+    SubfigureDirectoryFields,
 };
 use crate::directory::{stated_target, DirectoryEntry};
 use crate::global::{GlobalTable, ProjectedGlobal};
@@ -66,13 +72,16 @@ pub(super) struct Sources<'a> {
     pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
     pub(super) global: &'a ProjectedGlobal,
+    pub(super) sequences: &'a SourceSequences,
 }
 
 struct Definition {
     kind: Subfigure,
     depth: usize,
+    name: Option<String>,
     members: Vec<u32>,
     connect_points: Vec<Option<u32>>,
+    transform: Option<Transform>,
     fields_valid: bool,
     noncanonical_use_flag: bool,
 }
@@ -85,7 +94,7 @@ struct Instance {
 }
 
 enum InstanceFields {
-    Valid,
+    Valid(Transform),
     Damaged,
     Unplaced(PlacementFailure),
 }
@@ -160,22 +169,36 @@ impl<'a> Sources<'a> {
         };
         let directory_fields =
             subfigure_definition_directory_fields(entry, self.global.global_table());
-        let fields_valid = record.string(2).is_some_and(|name| !name.is_empty())
+        let transform = match entry_transform(
+            entry,
+            self.entries,
+            self.records,
+            self.global.matrix_context(),
+            ctx,
+        ) {
+            Ok(transform) => Some(transform),
+            Err(error) => {
+                error.non_resource()?;
+                None
+            }
+        };
+        let raw_name = record.string(2);
+        let name = raw_name
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        let fields_valid = raw_name.is_some_and(|name| !name.is_empty())
             && network.valid
             && directory_fields != SubfigureDirectoryFields::Invalid
             && subfigure_definition_label_display_valid(entry, self.entries)
-            && subfigure_definition_transform_valid(
-                entry,
-                self.entries,
-                self.records,
-                self.global,
-                ctx,
-            )?;
+            && transform.is_some();
         Ok(Ok(Definition {
             kind,
             depth,
+            name,
             members,
             connect_points,
+            transform,
             fields_valid,
             noncanonical_use_flag: directory_fields
                 == SubfigureDirectoryFields::NoncanonicalUseFlag,
@@ -184,11 +207,12 @@ impl<'a> Sources<'a> {
 }
 
 pub(super) fn project(
+    ir: &mut CadIr,
     sources: &Sources<'_>,
     decoded: &mut BTreeSet<u32>,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
-) -> Result<BTreeMap<u32, PlacementRejection>, CodecError> {
+) -> Result<(BTreeMap<u32, PlacementRejection>, Vec<OccurrenceId>), CodecError> {
     let entries = sources.entries;
     let global = sources.global;
     let mut rejections = BTreeMap::new();
@@ -222,7 +246,7 @@ pub(super) fn project(
                     .is_some_and(|definition| definition.kind == kind)
             });
             let network = sources.network_fields(kind, record, 8, record.integer_or(8, 0));
-            let placement = match placement_affine(
+            let (local_transform, placement) = match placement_affine(
                 entry,
                 record,
                 entries,
@@ -230,8 +254,8 @@ pub(super) fn project(
                 global.matrix_context(),
                 ctx,
             ) {
-                Ok(_) => None,
-                Err(error) => Some(error.non_resource()?),
+                Ok((_, transform)) => (Some(transform), None),
+                Err(error) => (None, Some(error.non_resource()?)),
             };
             if placement.is_some() {
                 rejections.insert(entry.sequence, PlacementRejection::InvalidPlacement);
@@ -269,10 +293,11 @@ pub(super) fn project(
                 );
                 continue;
             };
-            let fields = match placement {
+            let fields = match (placement, local_transform) {
                 _ if !network.valid => InstanceFields::Damaged,
-                Some(failure) => InstanceFields::Unplaced(failure),
-                None => InstanceFields::Valid,
+                (Some(failure), _) => InstanceFields::Unplaced(failure),
+                (None, Some(transform)) => InstanceFields::Valid(transform),
+                (None, None) => InstanceFields::Damaged,
             };
             instances.insert(
                 entry.sequence,
@@ -286,6 +311,15 @@ pub(super) fn project(
         }
     }
 
+    let looped = cadmpeg_core::graph::keyed_cycles(definitions.iter().map(|(sequence, row)| {
+        let instances = row
+            .members
+            .iter()
+            .filter_map(|member| instances.get(member));
+        (*sequence, instances.map(|instance| instance.definition))
+    }))
+    .unordered()
+    .collect::<BTreeSet<_>>();
     let member = |owner: u32, member: u32, depth: usize, kind: Subfigure| {
         let Some(member_entry) = entries.get(&member) else {
             return Member::Needed(member);
@@ -301,8 +335,8 @@ pub(super) fn project(
             Some(child) if child.depth >= depth => {
                 if kind == Subfigure::Plain
                     && child.fields_valid
-                    && matches!(instance.fields, InstanceFields::Valid)
-                    && !definition_reaches_cycle(owner, &definitions, &instances)
+                    && matches!(instance.fields, InstanceFields::Valid(_))
+                    && !looped.contains(&owner)
                 {
                     Member::NoncanonicalDepth {
                         member,
@@ -314,7 +348,7 @@ pub(super) fn project(
                 }
             }
             Some(child)
-                if child.fields_valid && matches!(instance.fields, InstanceFields::Valid) =>
+                if child.fields_valid && matches!(instance.fields, InstanceFields::Valid(_)) =>
             {
                 Member::Held
             }
@@ -337,6 +371,13 @@ pub(super) fn project(
                 kind,
             );
         }
+    }
+    let (projected_instances, root_occurrences) = if ctx.container_only() {
+        (BTreeSet::new(), Vec::new())
+    } else {
+        project_neutral_subfigures(ir, sources, &definitions, &instances, &looped, decoded, ctx)?
+    };
+    for kind in Subfigure::ALL {
         for (sequence, instance) in instances.iter().filter(|(_, row)| row.kind == kind) {
             let entry = entries[sequence];
             let connected = definitions
@@ -349,11 +390,16 @@ pub(super) fn project(
                     )
                 });
             let definition_decoded = decoded.contains(&instance.definition);
-            if matches!(instance.fields, InstanceFields::Valid) && connected && definition_decoded {
-                // Keep valid Type 408/420 instances in `decoded` so native occurrence
-                // expansion runs, while charging EntityRetainedUnprojected because
-                // no neutral product occurrence is emitted.
-                losses.push(retained_note(entry));
+            if matches!(instance.fields, InstanceFields::Valid(_))
+                && connected
+                && definition_decoded
+            {
+                // Valid Type 408 instances projected into neutral occurrences need no
+                // retained-unprojected loss. Type 420 and non-body Type 408 instances
+                // remain native-only and keep their EntityRetainedUnprojected note.
+                if !projected_instances.contains(sequence) {
+                    losses.push(retained_note(entry));
+                }
                 decoded.insert(*sequence);
                 continue;
             }
@@ -375,7 +421,7 @@ pub(super) fn project(
                     failure.cause(),
                     format_args!("{name} placement is invalid: {failure}"),
                 ),
-                InstanceFields::Valid if connected => push_entity_loss_needing(
+                InstanceFields::Valid(_) if connected => push_entity_loss_needing(
                     losses,
                     entry,
                     Some(instance.definition),
@@ -391,7 +437,234 @@ pub(super) fn project(
             }
         }
     }
-    Ok(rejections)
+    Ok((rejections, root_occurrences))
+}
+
+/// Projects decoded, acyclic Type 308/408 subfigures whose definitions hold
+/// bodies directly (Type 186), via sewn faces (Type 143/144), or transitively
+/// through nested projected occurrences into neutral `ProductDefinition` and
+/// `Occurrence` records.
+fn project_neutral_subfigures(
+    ir: &mut CadIr,
+    sources: &Sources<'_>,
+    definitions: &BTreeMap<u32, Definition>,
+    instances: &BTreeMap<u32, Instance>,
+    looped: &BTreeSet<u32>,
+    decoded: &BTreeSet<u32>,
+    ctx: &DecodeContext<'_>,
+) -> Result<(BTreeSet<u32>, Vec<OccurrenceId>), CodecError> {
+    let entries = sources.entries;
+    let sequences = sources.sequences;
+    let plain_decoded = |sequence: u32| {
+        decoded.contains(&sequence)
+            && definitions
+                .get(&sequence)
+                .is_some_and(|def| def.kind == Subfigure::Plain)
+            && !looped.contains(&sequence)
+    };
+
+    // Map each decoded plain definition's direct body and face member sequences.
+    let mut body_claims = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut face_claims = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for (&def_seq, def) in definitions {
+        if !plain_decoded(def_seq) {
+            continue;
+        }
+        for &member in &def.members {
+            match entries.get(&member).map(|entry| entry.entity_type) {
+                Some(186) => {
+                    body_claims.entry(member).or_default().insert(def_seq);
+                }
+                Some(143 | 144) => {
+                    face_claims.entry(member).or_default().insert(def_seq);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Build shell -> body lookup so sewn face bodies inherit a unique owning definition.
+    let region_to_body = ir
+        .geometry
+        .regions
+        .iter()
+        .map(|region| (&region.id, &region.body))
+        .collect::<BTreeMap<_, _>>();
+    let shell_to_body = ir
+        .geometry
+        .shells
+        .iter()
+        .filter_map(|shell| {
+            region_to_body
+                .get(&shell.region)
+                .map(|&body| (&shell.id, body))
+        })
+        .collect::<BTreeMap<&ShellId, &BodyId>>();
+    let mut body_face_defs = BTreeMap::<&BodyId, BTreeSet<Option<u32>>>::new();
+    for face in &ir.geometry.faces {
+        let Some(&body_id) = shell_to_body.get(&face.shell) else {
+            continue;
+        };
+        let owner = sequences
+            .face(&face.id)
+            .and_then(|seq| face_claims.get(&seq))
+            .filter(|owners| owners.len() == 1)
+            .and_then(|owners| owners.iter().next().copied());
+        body_face_defs.entry(body_id).or_default().insert(owner);
+    }
+
+    let mut def_bodies = BTreeMap::<u32, Vec<BodyId>>::new();
+    for body in &ir.geometry.bodies {
+        let direct_owners = sequences
+            .body(&body.id)
+            .and_then(|seq| body_claims.get(&seq));
+        let owner = match direct_owners {
+            Some(owners) if owners.len() == 1 => owners.iter().next().copied(),
+            Some(_) => None,
+            None => body_face_defs
+                .get(&body.id)
+                .filter(|owners| owners.len() == 1)
+                .and_then(|owners| owners.iter().next().copied())
+                .flatten(),
+        };
+        if let Some(owner) = owner {
+            def_bodies.entry(owner).or_default().push(body.id.clone());
+        }
+    }
+
+    // Record every Type 308/320 member reference to each Type 408 instance, including
+    // rejected parent definitions so their children are never promoted to root.
+    let mut instance_parents = BTreeMap::<u32, Vec<u32>>::new();
+    for (&def_seq, def) in definitions {
+        for &member in &def.members {
+            if entries
+                .get(&member)
+                .is_some_and(|entry| entry.entity_type == 408)
+            {
+                instance_parents.entry(member).or_default().push(def_seq);
+            }
+        }
+    }
+
+    // Compute combined transforms for valid Type 408 instances referencing decoded
+    // acyclic Type 308 definitions.
+    let mut instance_transforms = BTreeMap::<u32, Transform>::new();
+    for (&inst_seq, instance) in instances {
+        if instance.kind != Subfigure::Plain || !plain_decoded(instance.definition) {
+            continue;
+        }
+        let InstanceFields::Valid(local) = instance.fields else {
+            continue;
+        };
+        let Some(def_transform) = definitions[&instance.definition].transform else {
+            continue;
+        };
+        if let Ok(combined) = local.compose(def_transform) {
+            instance_transforms.insert(inst_seq, combined);
+        }
+    }
+
+    // Fixed-point collect projected definitions: those with bodies directly or with
+    // at least one uniquely owned child occurrence placing a projected definition.
+    let mut projected_defs = def_bodies
+        .iter()
+        .filter(|(_, bodies)| !bodies.is_empty())
+        .map(|(&def_seq, _)| def_seq)
+        .collect::<BTreeSet<_>>();
+    loop {
+        let mut added = false;
+        for (&def_seq, def) in definitions {
+            if projected_defs.contains(&def_seq) || !plain_decoded(def_seq) {
+                continue;
+            }
+            let has_projected_child = def.members.iter().any(|&member| {
+                instance_parents
+                    .get(&member)
+                    .is_some_and(|parents| parents.as_slice() == [def_seq])
+                    && instance_transforms.contains_key(&member)
+                    && instances
+                        .get(&member)
+                        .is_some_and(|inst| projected_defs.contains(&inst.definition))
+            });
+            if has_projected_child {
+                projected_defs.insert(def_seq);
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    if projected_defs.is_empty() {
+        return Ok((BTreeSet::new(), Vec::new()));
+    }
+
+    let mut projected_instances = BTreeSet::new();
+    let mut def_occurrences = BTreeMap::<u32, Vec<OccurrenceId>>::new();
+    let mut root_occurrences = Vec::new();
+    for (&inst_seq, instance) in instances {
+        if !projected_defs.contains(&instance.definition)
+            || !instance_transforms.contains_key(&inst_seq)
+        {
+            continue;
+        }
+        let occ_id = crate::ids::occurrence(&crate::ids::Stem::directory(inst_seq));
+        match instance_parents.get(&inst_seq).map(Vec::as_slice) {
+            None | Some([]) => {
+                projected_instances.insert(inst_seq);
+                root_occurrences.push(occ_id);
+            }
+            Some([parent_seq]) if projected_defs.contains(parent_seq) => {
+                projected_instances.insert(inst_seq);
+            }
+            _ => {}
+        }
+    }
+    for &def_seq in &projected_defs {
+        let mut seen = BTreeSet::new();
+        for &member in &definitions[&def_seq].members {
+            if projected_instances.contains(&member)
+                && instance_parents
+                    .get(&member)
+                    .is_some_and(|parents| parents.as_slice() == [def_seq])
+                && seen.insert(member)
+            {
+                def_occurrences
+                    .entry(def_seq)
+                    .or_default()
+                    .push(crate::ids::occurrence(&crate::ids::Stem::directory(member)));
+            }
+        }
+    }
+
+    for &def_seq in &projected_defs {
+        ctx.charge_entities(1, "iges_product_definition")?;
+        let def = &definitions[&def_seq];
+        let mut product = ProductDefinition::new(
+            crate::ids::product_definition(&crate::ids::Stem::directory(def_seq)),
+            Storage::Embedded,
+        );
+        product.source_name.clone_from(&def.name);
+        product.bodies = def_bodies.remove(&def_seq).unwrap_or_default();
+        product.occurrences = def_occurrences.remove(&def_seq).unwrap_or_default();
+        ir.model.product_definitions.push(product);
+    }
+    for &inst_seq in &projected_instances {
+        ctx.charge_entities(1, "iges_product_occurrence")?;
+        let instance = &instances[&inst_seq];
+        let mut occurrence = Occurrence::new(
+            crate::ids::occurrence(&crate::ids::Stem::directory(inst_seq)),
+            crate::ids::product_definition(&crate::ids::Stem::directory(instance.definition)),
+            Some(instance_transforms[&inst_seq]),
+        );
+        if !entries[&inst_seq].status.is_visible() {
+            occurrence.visible = Some(false);
+        }
+        occurrence.native_ref = Some(entity_record(inst_seq));
+        ir.model.occurrences.push(occurrence);
+    }
+
+    Ok((projected_instances, root_occurrences))
 }
 
 fn network_connect_points(
@@ -452,44 +725,6 @@ enum Member {
     },
     TooDeep(u32),
     Needed(u32),
-}
-
-fn definition_reaches_cycle(
-    start: u32,
-    definitions: &BTreeMap<u32, Definition>,
-    instances: &BTreeMap<u32, Instance>,
-) -> bool {
-    fn dfs(
-        current: u32,
-        definitions: &BTreeMap<u32, Definition>,
-        instances: &BTreeMap<u32, Instance>,
-        visiting: &mut BTreeSet<u32>,
-        visited: &mut BTreeSet<u32>,
-    ) -> bool {
-        if !visiting.insert(current) {
-            return true;
-        }
-        if let Some(definition) = definitions.get(&current) {
-            for &member in &definition.members {
-                if let Some(instance) = instances.get(&member) {
-                    let next = instance.definition;
-                    if visiting.contains(&next)
-                        || (!visited.contains(&next)
-                            && dfs(next, definitions, instances, visiting, visited))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-        visiting.remove(&current);
-        visited.insert(current);
-        false
-    }
-
-    let mut visiting = BTreeSet::new();
-    let mut visited = BTreeSet::new();
-    dfs(start, definitions, instances, &mut visiting, &mut visited)
 }
 
 /// Decodes the Type 308 or Type 320 definition `entry` whose members are
