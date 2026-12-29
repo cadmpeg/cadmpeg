@@ -140,7 +140,7 @@ fn detailcabinet_short_tail_keeps_stream_version_and_records_assumption() {
     use std::collections::HashMap;
 
     for extra_zeros in [0_usize, 4] {
-        let mut bytes = named_feature_object(false, true);
+        let mut bytes = named_feature_object(true, true);
         bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
         bytes.extend(vec![0; extra_zeros]);
         bytes.extend_from_slice(&1_u16.to_le_bytes());
@@ -152,7 +152,22 @@ fn detailcabinet_short_tail_keeps_stream_version_and_records_assumption() {
         read_with_classes(&bytes, classes, 2, Some(17_000), |reader| {
             detailcabinet(reader).expect("detailcabinet succeeds");
             assert_eq!(reader.ver, Some(17_000));
-            assert_eq!(reader.layout_assumptions.is_empty(), extra_zeros == 4);
+            if extra_zeros == 0 {
+                assert!(
+                    reader
+                        .layout_assumptions
+                        .iter()
+                        .any(|note| note.contains("assume feature block tail length 64")),
+                    "{:?}",
+                    reader.layout_assumptions
+                );
+            } else {
+                assert!(
+                    reader.layout_assumptions.is_empty(),
+                    "{:?}",
+                    reader.layout_assumptions
+                );
+            }
         });
     }
 }

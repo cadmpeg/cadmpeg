@@ -61,9 +61,10 @@ fn a_cut_list_reads_more_than_64_items_before_its_tail() {
         named_feature_object, read_with_classes, AFTER_NAMED_OBJECT,
     };
     use cadmpeg_test_support::bytes::push_fields;
+    use std::sync::Arc;
 
     for count in [65_usize, 66] {
-        let mut bytes = named_feature_object(false, true);
+        let mut bytes = named_feature_object(true, true);
         bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
         bytes.extend_from_slice(&[0; 4]); // swVersion >= 10000 block tail
         bytes.extend_from_slice(&[0; 4]); // folder u32 0
@@ -71,15 +72,23 @@ fn a_cut_list_reads_more_than_64_items_before_its_tail() {
         bytes.extend_from_slice(&[0x02, 0x80]); // suObList
         bytes.extend_from_slice(&0_u32.to_le_bytes()); // empty list
         for _ in 0..count {
-            let item = cut_item_with_last_word_lead(10, 0);
-            bytes.extend_from_slice(&item[..item.len() - COMPONENT.len()]);
-            bytes.extend_from_slice(&[0x00, 0x00]); // null item ptr
+            bytes.extend_from_slice(&[0xff; 4]); // cut_item_lead / cut_item_lead_words
+            bytes.extend_from_slice(&[0x03, 0x80]); // moCompFeature_c
+            bytes.extend_from_slice(&4_u16.to_le_bytes()); // back-ref to moUnitComponent_c
+            bytes.extend_from_slice(&1_u32.to_le_bytes()); // fid
+            bytes.extend_from_slice(&2_u32.to_le_bytes()); // ts
         }
         // Valid cut_list_tail: u32 1, i32 -1, word 2, 23 zero bytes, flag 0, u32 1.
         push_fields(&mut bytes, "u32:1 ff*4 u32:2 00*23 u32:0 u32:1");
-        let classes = HashMap::from([(1, "moNodeName_c".into()), (2, "suObList".into())]);
+        let classes = HashMap::from([
+            (1, "moNodeName_c".into()),
+            (2, "suObList".into()),
+            (3, "moCompFeature_c".into()),
+            (4, "moUnitComponent_c".into()),
+        ]);
         let read: crate::carchive::reader::Res<usize> =
-            read_with_classes(&bytes, classes, 3, Some(17_000), |reader| {
+            read_with_classes(&bytes, classes, 5, Some(17_000), |reader| {
+                reader.objs.insert(4, Arc::from("moUnitComponent_c"));
                 let value = cutlist(reader)?;
                 Ok(value
                     .get("items")
