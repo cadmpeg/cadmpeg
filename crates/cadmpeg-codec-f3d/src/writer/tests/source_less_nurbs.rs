@@ -1792,22 +1792,52 @@ fn generated_source_less_sphere_lune_round_trips_pole_edges_without_curves() {
     assert_eq!(geometry.coedges.len(), 4);
     assert_eq!(geometry.edges.len(), 4);
     assert_eq!(geometry.vertices.len(), 2);
-    let pole_edges: Vec<_> = geometry
-        .edges
-        .iter()
-        .filter(|edge| edge.curve().is_none())
-        .collect();
-    assert_eq!(pole_edges.len(), 2);
-    for edge in pole_edges {
-        let ends = edge.ends.as_ref().expect("pole edge endpoints");
-        assert_eq!(ends.start, ends.end);
-    }
-    assert_eq!(
+    let curve_of = |edge: &cadmpeg_ir::topology::Edge| {
+        let curve_id = edge.curve().expect("edge carrier");
         geometry
-            .edges
+            .curves
             .iter()
-            .filter(|edge| edge.curve().is_some())
-            .count(),
-        2
-    );
+            .find(|curve| &curve.id == curve_id)
+            .expect("curve record")
+            .geometry
+            .solved()
+            .expect("solved curve")
+    };
+    let point_of = |vertex_id: &VertexId| {
+        let vertex = geometry
+            .vertices
+            .iter()
+            .find(|vertex| &vertex.id == vertex_id)
+            .expect("vertex record");
+        geometry
+            .points
+            .iter()
+            .find(|point| point.id == vertex.point)
+            .expect("point record")
+            .position()
+            .get()
+    };
+    let mut pole_z = Vec::new();
+    let mut meridian_count = 0usize;
+    for edge in &geometry.edges {
+        let ends = edge.ends.as_ref().expect("edge endpoints");
+        match curve_of(edge) {
+            SolvedCurveGeometry::Degenerate(degenerate) => {
+                assert_eq!(ends.start, ends.end);
+                let at = point_of(&ends.start);
+                assert!(at.distance(degenerate.point().get()) < 1.0e-9);
+                pole_z.push(at.z);
+            }
+            SolvedCurveGeometry::Circle(_) => {
+                assert_ne!(ends.start, ends.end);
+                meridian_count += 1;
+            }
+            other => panic!("unexpected edge carrier after round trip: {other:?}"),
+        }
+    }
+    pole_z.sort_by(f64::total_cmp);
+    assert_eq!(pole_z.len(), 2);
+    assert!((pole_z[0] + radius).abs() < 1.0e-9);
+    assert!((pole_z[1] - radius).abs() < 1.0e-9);
+    assert_eq!(meridian_count, 2);
 }
