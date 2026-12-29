@@ -45,30 +45,14 @@ pub(crate) fn standard_color(number: i64) -> Option<Color> {
 }
 
 fn presentation_note(entry: &DirectoryEntry, reason: &str) -> cadmpeg_ir::report::loss::LossNote {
-    super::attributed_note(
-        entry,
-        IgesLossCode::DisplayDataNotProjected,
-        format_args!(
-            "IGES entity type {} form {} display data was not projected: {reason}",
-            entry.entity_type, entry.form
-        ),
-    )
-}
-
-fn push_presentation_loss(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    entry: &DirectoryEntry,
-    cause: Cause,
-    reason: &str,
-) {
-    super::give_up(losses, entry, cause, presentation_note(entry, reason));
+    super::LossDomain::DisplayData.note(entry, format_args!("{reason}"))
 }
 
 /// The decoded Definition Levels property whose sequence a level field states as
 /// its negative.
 fn definition_levels<'a>(
     level: i64,
-    entries: &BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&'a DirectoryEntry>,
     decoded: &BTreeSet<u32>,
 ) -> Option<&'a DirectoryEntry> {
     negated_target(level, entries).filter(|target| {
@@ -86,7 +70,7 @@ fn push_retained_presentation_loss(
 
 pub(super) fn general_note_font_valid_for_global_table(
     value: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
 ) -> bool {
     let standard = match global_table {
@@ -116,7 +100,7 @@ pub(super) fn new_general_note_font_valid(value: i64) -> bool {
 
 pub(super) fn new_general_note_charset_valid(
     value: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     matches!(value, 1 | 1001 | 1002 | 1003 | 2001 | 3001) || negated_text_font(value, entries)
 }
@@ -184,7 +168,7 @@ impl Colors {
 fn text_font_definition(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
 ) -> Option<TextFontDefinition> {
     let parameter_end = record.parameter_end();
@@ -262,7 +246,7 @@ pub(super) fn project(
         admitted,
     } = *earlier;
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut colors = Colors::default();
@@ -436,11 +420,12 @@ pub(super) fn project(
         .filter(|entry| color_definition_type(entry.entity_type, entry.form))
     {
         let Some(record) = records.get(&entry.sequence).copied() else {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "Parameter Data record is missing",
+                format_args!("Parameter Data record is missing"),
             );
             continue;
         };
@@ -450,11 +435,12 @@ pub(super) fn project(
                 .filter(|value| (0.0..=100.0).contains(value))
         });
         let [Some(red), Some(green), Some(blue)] = components else {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "RGB percentage is outside 0 through 100",
+                format_args!("RGB percentage is outside 0 through 100"),
             );
             continue;
         };
@@ -477,11 +463,12 @@ pub(super) fn project(
                 | crate::parameter::TokenValue::Real(_)
                 | crate::parameter::TokenValue::Unreadable(_),
             ) => {
-                push_presentation_loss(
+                super::push_domain_loss(
                     &mut losses,
                     entry,
+                    super::LossDomain::DisplayData,
                     Cause::Unreadable,
-                    "optional color name is not a string",
+                    format_args!("optional color name is not a string"),
                 );
                 continue;
             }
@@ -490,20 +477,22 @@ pub(super) fn project(
             entry.status.subordinate(),
             entry.status.use_flag(global.global_table()),
         ) else {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "color definition Directory fields are invalid",
+                format_args!("color definition Directory fields are invalid"),
             );
             continue;
         };
         if !entry.color.is_none_or(|color| matches!(color, 0..=8)) {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "color definition Directory fields are invalid",
+                format_args!("color definition Directory fields are invalid"),
             );
             continue;
         }
@@ -520,11 +509,12 @@ pub(super) fn project(
         }
         let color = Color::new(red / 100.0, green / 100.0, blue / 100.0, 1.0);
         let Some(color) = color else {
-            push_presentation_loss(
+            super::push_domain_loss(
                 &mut losses,
                 entry,
+                super::LossDomain::DisplayData,
                 Cause::Unreadable,
-                "color definition components are outside [0, 100]",
+                format_args!("color definition components are outside [0, 100]"),
             );
             continue;
         };
@@ -622,7 +612,7 @@ pub(super) fn project(
     });
     for (sequence, word, target) in bodies.chain(faces) {
         let Some((sequence, color_number)) =
-            sequence.and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
+            sequence.and_then(|sequence| Some((sequence, entries.get(sequence)?.color?)))
         else {
             continue;
         };
@@ -651,7 +641,7 @@ pub(super) fn project(
             &records,
         ) {
             PropertyRead::Conflicting => {
-                if let Some(entry) = entries.get(&sequence) {
+                if let Some(entry) = entries.get(sequence) {
                     push_attributed_loss(
                         &mut losses,
                         entry,
@@ -672,7 +662,7 @@ pub(super) fn project(
     for face in &mut ir.geometry.faces {
         let Some((sequence, entry)) = sequences
             .face(&face.id)
-            .and_then(|sequence| Some((sequence, entries.get(&sequence)?)))
+            .and_then(|sequence| Some((sequence, entries.get(sequence)?)))
             .filter(|(_, entry)| entry.entity_type == 510)
         else {
             continue;

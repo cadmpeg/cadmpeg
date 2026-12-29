@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::entities) fn charge_assumed(
     ir: &CadIr,
     brep_faces: &[Face],
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global: &ProjectedGlobal,
     sequences: &SourceSequences,
     ctx: &DecodeContext<'_>,

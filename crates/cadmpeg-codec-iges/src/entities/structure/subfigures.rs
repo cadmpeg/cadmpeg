@@ -69,7 +69,7 @@ impl Subfigure {
 
 pub(super) struct Sources<'a> {
     pub(super) directory: &'a [DirectoryEntry],
-    pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    pub(super) entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
     pub(super) global: &'a ProjectedGlobal,
     pub(super) sequences: &'a SourceSequences,
@@ -321,7 +321,7 @@ pub(super) fn project(
     .unordered()
     .collect::<BTreeSet<_>>();
     let member = |owner: u32, member: u32, depth: usize, kind: Subfigure| {
-        let Some(member_entry) = entries.get(&member) else {
+        let Some(member_entry) = entries.get(member) else {
             return Member::Needed(member);
         };
         let instance_types = Subfigure::ALL.map(Subfigure::instance_type);
@@ -471,7 +471,7 @@ fn project_neutral_subfigures(
             continue;
         }
         for &member in &def.members {
-            match entries.get(&member).map(|entry| entry.entity_type) {
+            match entries.get(member).map(|entry| entry.entity_type) {
                 Some(186) => {
                     body_claims.entry(member).or_default().insert(def_seq);
                 }
@@ -670,7 +670,7 @@ fn project_neutral_subfigures(
 fn network_connect_points(
     record: &ParameterRecord,
     count_index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
 ) -> Option<Vec<Option<u32>>> {
     let count = record.count(count_index)?;

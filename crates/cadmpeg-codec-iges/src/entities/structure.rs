@@ -104,7 +104,7 @@ fn subfigure_definition_directory_fields(
 
 fn subfigure_definition_label_display_valid(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     entry.label_display.is_none_or(|pointer| {
         pointer == 0
@@ -115,7 +115,7 @@ fn subfigure_definition_label_display_valid(
 
 fn subfigure_definition_transform_valid(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
@@ -337,7 +337,7 @@ fn legacy_primary_end_valid(
 
 struct LegacyAssociativityContext<'map, 'data> {
     entry: &'map DirectoryEntry,
-    entries: &'map BTreeMap<u32, &'data DirectoryEntry>,
+    entries: &'map crate::directory::SeqIndex<&'data DirectoryEntry>,
     records: &'map BTreeMap<u32, &'data ParameterRecord>,
     trailing_pointer_analysis: &'map BTreeMap<u32, TrailingPointerAnalysis>,
 }
@@ -354,7 +354,7 @@ impl LegacyAssociativityContext<'_, '_> {
             let Some(sequence) = existing_pointer(record, index, self.entries) else {
                 return false;
             };
-            let Some(target) = self.entries.get(&sequence) else {
+            let Some(target) = self.entries.get(sequence) else {
                 return false;
             };
             accepts(target)
@@ -381,7 +381,7 @@ fn point_target(target: &DirectoryEntry) -> bool {
 fn negative_font_pointer_valid(
     record: &ParameterRecord,
     index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     match record.integer_or(index, 1) {
         Some(value) if value > 0 => true,
@@ -393,7 +393,7 @@ fn negative_font_pointer_valid(
 fn legacy_associativity_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
     global_table: GlobalTable,
@@ -483,7 +483,7 @@ fn attribute_value_valid(
     record: &ParameterRecord,
     index: usize,
     data_type: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     match (data_type, record.value(index)) {
         (0 | 5, Some(TokenValue::Omitted))
@@ -676,7 +676,7 @@ fn generic_property_value_valid(
     record: &ParameterRecord,
     index: usize,
     data_type: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     match data_type {
         0 => matches!(record.value(index), Some(TokenValue::Omitted)),
@@ -724,7 +724,7 @@ fn property_fields_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
     end: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     let exact = |count: u64| {
         record
@@ -1009,7 +1009,7 @@ fn type402_structure_valid(entry: &DirectoryEntry, global_table: GlobalTable) ->
 fn predefined_associativity_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
     association_owners: &BTreeMap<u32, Vec<u32>>,
@@ -1084,7 +1084,7 @@ fn predefined_associativity_valid(
                     })
             };
             let plane_parent = existing_pointer(record, 3, entries)
-                .and_then(|parent| entries.get(&parent))
+                .and_then(|parent| entries.get(parent))
                 .is_some_and(|parent| parent.entity_type == 108 && parent.form == 1);
             let plane_slot = |index: usize| {
                 plane_parent
@@ -1157,7 +1157,7 @@ fn predefined_associativity_valid(
         21 => {
             let geometry_count = record.count(2).filter(|count| *count > 0);
             let dimension = existing_pointer(record, 3, entries);
-            let dimension_entry = dimension.and_then(|sequence| entries.get(&sequence).copied());
+            let dimension_entry = dimension.and_then(|sequence| entries.get(sequence).copied());
             let orientation_valid = record.integer(4).is_some_and(|orientation| {
                 dimension_entry.is_some_and(|dimension| match dimension.entity_type {
                     202 => matches!(orientation, 0..=3),
@@ -1459,7 +1459,7 @@ fn plane_boundary(
     (origin, normal): (Point3, UnitVector3),
     face_normal: UnitVector3,
     (boundary_index, boundary_sequence): (usize, u32),
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     rules: PlaneBoundaryRules<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<PlaneBoundary, PlaneBoundaryError> {
@@ -1697,7 +1697,7 @@ struct LegacyFace {
 fn legacy_single_parent_face(
     index: &ModelIndex<'_>,
     source: LegacyPlaneSource<'_>,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     rules: PlaneBoundaryRules<'_>,
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
@@ -1722,12 +1722,12 @@ fn legacy_single_parent_face(
     }
     let has_plane_child = children.iter().any(|(_, sequence)| {
         sequence
-            .and_then(|sequence| entries.get(&sequence))
+            .and_then(|sequence| entries.get(sequence))
             .is_some_and(|child| child.entity_type == 108 && child.form == -1)
     });
     let has_independent_plane = children.iter().any(|(_, sequence)| {
         sequence
-            .and_then(|sequence| entries.get(&sequence))
+            .and_then(|sequence| entries.get(sequence))
             .is_some_and(|child| child.entity_type == 108 && child.form == 1)
     });
     if !has_plane_child
@@ -1773,7 +1773,7 @@ fn legacy_single_parent_face(
     let mut lost = Vec::new();
     for (offset, (pointer, child)) in children.into_iter().enumerate().filter(|(_, (_, child))| {
         !child
-            .and_then(|id| entries.get(&id))
+            .and_then(|id| entries.get(id))
             .is_some_and(|entry| entry.entity_type == 108 && entry.form == 1)
             && (has_plane_child || child.is_none())
     }) {
@@ -1878,7 +1878,7 @@ fn state_holes_unstated(candidate: &mut ModelDraft) {
 /// Reads `count` pointers from `cursor`. A zero is null.
 fn read_flow_pointers(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     cursor: &mut usize,
     count: usize,
 ) -> Option<Vec<Option<u32>>> {
@@ -1894,7 +1894,7 @@ fn read_flow_pointers(
 fn flow_associativity(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
     global_table: GlobalTable,
@@ -2079,7 +2079,7 @@ impl PlacementAffineError {
 pub(crate) fn placement_affine(
     instance: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     matrices: MatrixContext,
     ctx: &DecodeContext<'_>,
@@ -2188,7 +2188,7 @@ pub(super) fn project(
         limits,
     } = inputs;
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let association_owners =
         pointer_owners(trailing_pointer_analysis, ResolvedGroups::associations);
     let sheet_identity = |record: &'_ ParameterRecord| -> Option<(i64, Vec<u8>)> {

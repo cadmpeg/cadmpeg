@@ -44,7 +44,7 @@ pub(crate) enum PropertyRead<'a> {
 pub(crate) fn attached_property<'a>(
     properties: &[u32],
     form: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &'a ParameterRecord>,
 ) -> PropertyRead<'a> {
     let mut read = PropertyRead::Absent;

@@ -1799,7 +1799,7 @@ fn binary_integer(value: Option<i64>) -> Option<bool> {
 }
 
 struct OccurrenceExpansion<'a, 'ctx> {
-    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
     definitions: &'a BTreeMap<u32, OccurrenceDefinition>,
     neutral_links: &'a BTreeMap<u32, Vec<String>>,
@@ -1833,7 +1833,7 @@ impl OccurrenceExpansion<'_, '_> {
             return Ok(None);
         }
         let (Some(instance), Some(record)) = (
-            self.entries.get(&instance_sequence).copied(),
+            self.entries.get(instance_sequence).copied(),
             self.records.get(&instance_sequence).copied(),
         ) else {
             malformed_placement_sequences.insert(instance_sequence);
@@ -2006,7 +2006,7 @@ fn native_cards<'a>(scan: &'a CardScan<'_>) -> Vec<NativeCard<'a>> {
 struct NativeInputIndexes<'a> {
     cards: Vec<NativeCard<'a>>,
     by_directory: BTreeMap<u32, &'a ParameterRecord>,
-    entries: BTreeMap<u32, &'a DirectoryEntry>,
+    entries: crate::directory::SeqIndex<&'a DirectoryEntry>,
 }
 
 fn index_native_inputs<'a>(
@@ -2016,7 +2016,7 @@ fn index_native_inputs<'a>(
 ) -> NativeInputIndexes<'a> {
     let cards = native_cards(scan);
     let by_directory = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     NativeInputIndexes {
         cards,
         by_directory,
