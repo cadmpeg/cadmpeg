@@ -63,11 +63,13 @@ fn faces_sharing_a_surface_emit_one_surface_record() {
     ir.geometry.faces[planes[1]].surface = shared_surface;
     let mut zip = zip::ZipArchive::new(Cursor::new(archive_of(&ir))).expect("read written zip");
     let brp_name = (0..zip.len())
-        .filter_map(|index| {
+        .find_map(|index| {
             let name = zip.by_index(index).ok()?.name().ok()?.into_owned();
-            name.ends_with(".brp").then_some(name)
+            std::path::Path::new(&name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("brp"))
+                .then_some(name)
         })
-        .next()
         .expect("written .brp entry");
     let mut text = String::new();
     zip.by_name(&brp_name)

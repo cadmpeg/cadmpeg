@@ -899,13 +899,12 @@ fn expression(
     if let Some(literal) = literal(text, parameter.value.as_ref(), carrier) {
         return Expression::Neutral(Neutral(literal));
     }
-    let node = match neutral::parse_formula(
+    let Ok(node) = neutral::parse_formula(
         text,
         format_args!("FCStd parameter {}", parameter.id.as_str()),
         losses,
-    ) {
-        Ok(node) => node,
-        Err(_) => return Expression::source(ExpressionDialect::FreeCad, text, [], []),
+    ) else {
+        return Expression::source(ExpressionDialect::FreeCad, text, [], []);
     };
     let mut lookup = Lookup {
         catalog: context.catalog,

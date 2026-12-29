@@ -488,7 +488,7 @@ Ed 0.001 1 1 0 7 1 2 1 0 0 1001000 +3 0 -2 0 *\n\
         .geometry
         .edges
         .iter()
-        .filter_map(|edge| edge.curve().map(|id| id.as_str()))
+        .filter_map(|edge| edge.curve().map(cadmpeg_ir::ids::CurveId::as_str))
         .chain(
             ir.geometry
                 .coedges
