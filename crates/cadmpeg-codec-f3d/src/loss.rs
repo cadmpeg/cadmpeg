@@ -365,6 +365,10 @@ pub(crate) enum F3dLossCode {
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
     FeatureDerivedInstanceUnplacedSuppressed,
+    /// The suppression of an occurrence follows its creating item by an
+    /// assumed reading, or the item or its state is not joined to the
+    /// occurrence.
+    FeatureOccurrenceSuppressionAssumed,
     FeatureDerivedInstanceScopePlacementAssumed,
     FeatureDerivedInstanceContextTransformAssumed,
     FeatureDerivedInstancePlacementUnrepresentable,
@@ -1441,6 +1445,7 @@ impl F3dLossCode {
             Self::FeatureDerivedInstanceUnplacedSuppressed => {
                 "feature.derived-instance-unplaced-suppressed"
             }
+            Self::FeatureOccurrenceSuppressionAssumed => "feature.occurrence-suppression-assumed",
             Self::FeatureDerivedInstanceScopePlacementAssumed => {
                 "feature.derived-instance-scope-placement-assumed"
             }
@@ -2680,6 +2685,7 @@ impl F3dLossCode {
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
             | Self::FeatureDerivedInstanceUnplacedSuppressed
+            | Self::FeatureOccurrenceSuppressionAssumed
             | Self::FeatureDerivedInstanceScopePlacementAssumed
             | Self::FeatureDerivedInstanceContextTransformAssumed
             | Self::FeatureDerivedInstancePlacementUnrepresentable
@@ -3486,6 +3492,7 @@ impl F3dLossCode {
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
             | Self::FeatureDerivedInstanceUnplacedSuppressed
+            | Self::FeatureOccurrenceSuppressionAssumed
             | Self::FeatureDerivedInstanceScopePlacementAssumed
             | Self::FeatureDerivedInstanceContextTransformAssumed
             | Self::FeatureDerivedInstancePlacementUnrepresentable
@@ -4537,6 +4544,7 @@ mod tests {
                 "feature.derived-instance-sources-unresolved",
                 "feature.derived-instance-carrier-placement-assumed",
                 "feature.derived-instance-unplaced-suppressed",
+                "feature.occurrence-suppression-assumed",
                 "feature.derived-instance-scope-placement-assumed",
                 "feature.derived-instance-context-transform-assumed",
                 "feature.derived-instance-placement-unrepresentable",
