@@ -416,81 +416,56 @@ impl DesignDecalImage {
     }
 }
 
-/// Exact image and target binding owned by one Design `Decal` scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignDecalImageWire {
-    /// Globally unique deterministic identifier for this native binding.
-    id: String,
-    /// Decal scope record index.
-    scope_record_index: u32,
-    scope_layout: DesignDecalScopeLayout,
-    /// Byte offset of the scope's marked image-asset reference.
-    asset_reference_offset: u64,
-    /// Scope code byte between the image-asset and target-group references.
-    scope_code: u8,
-    /// Byte offset of `scope_code`.
-    scope_code_offset: u64,
-    /// Target construction-group record index.
-    target_group_record_index: u32,
-    /// Byte offset of the scope's marked target-group reference.
-    target_group_reference_offset: u64,
-    /// Dynamic class tag of the primary image-asset record.
-    asset_class_tag: String,
-    /// Primary image-asset record index.
-    asset_record_index: u32,
-    /// Byte offset of the primary image-asset record.
-    asset_byte_offset: u64,
-    /// Byte length from the primary image header to the name-record header.
-    asset_frame_length: u64,
-    /// Design entity suffix carried by the primary image record.
-    asset_entity_suffix: u32,
-    /// Byte offset of the marked Design entity-suffix reference.
-    asset_entity_reference_offset: u64,
-    /// Dynamic class tag of the image-name record.
-    name_class_tag: String,
-    /// Image-name record index.
-    name_record_index: u32,
-    /// Byte offset of the image-name record.
-    name_byte_offset: u64,
-    /// Byte length of the complete image-name record.
-    name_frame_length: u64,
-    /// Archive entry basename stored by the image-name record.
-    asset_name: String,
-    /// Byte offset of the asset name's UTF-16LE code units.
-    asset_name_offset: u64,
-    /// Frame of the Decal placement record.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_placement"
-    )]
-    placement: Option<DesignDecalPlacement>,
-}
-
-#[derive(Serialize)]
-struct DesignDecalImageWireRef<'a> {
-    id: &'a str,
-    scope_record_index: u32,
-    scope_layout: DesignDecalScopeLayout,
-    asset_reference_offset: u64,
-    scope_code: u8,
-    scope_code_offset: u64,
-    target_group_record_index: u32,
-    target_group_reference_offset: u64,
-    asset_class_tag: &'a str,
-    asset_record_index: u32,
-    asset_byte_offset: u64,
-    asset_frame_length: u64,
-    asset_entity_suffix: u32,
-    asset_entity_reference_offset: u64,
-    name_class_tag: &'a str,
-    name_record_index: u32,
-    name_byte_offset: u64,
-    name_frame_length: u64,
-    asset_name: &'a str,
-    asset_name_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    placement: Option<&'a DesignDecalPlacement>,
+crate::wire_forms::wire_forms! {
+    /// Exact image and target binding owned by one Design `Decal` scope.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignDecalImageWire;
+    #[derive(Serialize)]
+    struct DesignDecalImageWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native binding.
+        id: String => &'a str,
+        /// Decal scope record index.
+        scope_record_index: u32,
+        scope_layout: DesignDecalScopeLayout,
+        /// Byte offset of the scope's marked image-asset reference.
+        asset_reference_offset: u64,
+        /// Scope code byte between the image-asset and target-group references.
+        scope_code: u8,
+        /// Byte offset of `scope_code`.
+        scope_code_offset: u64,
+        /// Target construction-group record index.
+        target_group_record_index: u32,
+        /// Byte offset of the scope's marked target-group reference.
+        target_group_reference_offset: u64,
+        /// Dynamic class tag of the primary image-asset record.
+        asset_class_tag: String => &'a str,
+        /// Primary image-asset record index.
+        asset_record_index: u32,
+        /// Byte offset of the primary image-asset record.
+        asset_byte_offset: u64,
+        /// Byte length from the primary image header to the name-record header.
+        asset_frame_length: u64,
+        /// Design entity suffix carried by the primary image record.
+        asset_entity_suffix: u32,
+        /// Byte offset of the marked Design entity-suffix reference.
+        asset_entity_reference_offset: u64,
+        /// Dynamic class tag of the image-name record.
+        name_class_tag: String => &'a str,
+        /// Image-name record index.
+        name_record_index: u32,
+        /// Byte offset of the image-name record.
+        name_byte_offset: u64,
+        /// Byte length of the complete image-name record.
+        name_frame_length: u64,
+        /// Archive entry basename stored by the image-name record.
+        asset_name: String => &'a str,
+        /// Byte offset of the asset name's UTF-16LE code units.
+        asset_name_offset: u64,
+        /// Frame of the Decal placement record.
+        #[serde(default, deserialize_with = "deserialize_placement", skip_serializing_if = "Option::is_none")]
+        placement: Option<DesignDecalPlacement> => Option<&'a DesignDecalPlacement>,
+    }
 }
 
 impl Serialize for DesignDecalImage {
@@ -595,49 +570,6 @@ impl TryFrom<DesignDecalImageWire> for DesignDecalImage {
         }
         image.placement = wire.placement;
         Ok(image)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignDecalImage> for DesignDecalImageWire {
-    fn from(value: DesignDecalImage) -> Self {
-        let scope_record_index = value.scope_record_index();
-        let asset_reference_offset = value.asset_reference_offset();
-        let scope_code_offset = value.scope_code_offset();
-        let target_group_reference_offset = value.target_group_reference_offset();
-        let asset_record_index = value.asset.record_index;
-        let asset_byte_offset = value.asset.byte_offset;
-        let asset_frame_length = value.asset.primary_frame_length;
-        let asset_entity_suffix = value.asset.entity_suffix;
-        let asset_entity_reference_offset = value.asset.entity_reference_offset();
-        let name_record_index = value.asset.name_record_index();
-        let name_byte_offset = value.asset.name_byte_offset();
-        let name_frame_length = value.asset.name_frame_length();
-        let asset_name_offset = value.asset.name_offset();
-        let [asset_class_tag, name_class_tag] = value.asset.class_tags;
-        Self {
-            id: value.id,
-            scope_record_index,
-            scope_layout: value.layout,
-            asset_reference_offset,
-            scope_code: value.scope_code,
-            scope_code_offset,
-            target_group_record_index: value.target_group_record_index,
-            target_group_reference_offset,
-            asset_class_tag,
-            asset_record_index,
-            asset_byte_offset,
-            asset_frame_length,
-            asset_entity_suffix,
-            asset_entity_reference_offset,
-            name_class_tag,
-            name_record_index,
-            name_byte_offset,
-            name_frame_length,
-            asset_name: value.asset.name,
-            asset_name_offset,
-            placement: value.placement,
-        }
     }
 }
 

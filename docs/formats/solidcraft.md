@@ -120,10 +120,14 @@ vertices, all in millimetres and radians. A face or an edge can carry
 `nurbs`, the NURBS form whose parameters its domain, pcurves, and interval
 use. On a cylindrical or conical face that carries `nurbs`, rulings (lines or
 two-point degree-1 splines) and coaxial circular edges project onto the
-analytic cylinder or cone `(u, v)` as linear derived pcurves; edges without an
-exact linear analytic pcurve on that surface omit their pcurves
-(`solidcraft/geometry.pcurve-omitted`). Loops are stored about the surface's
-natural normal; an oriented face with `forward` false uses the face reversed.
+analytic cylinder or cone `(u, v)` as linear derived pcurves; non-coaxial
+ellipses on a circular cylinder project as exact polar harmonic pcurves when
+their departure and sampled surface residual lie within tolerance; and positive-weight
+spline or rational-spline edges that lie on the cylinder or cone without
+crossing the half-turn seam project as exact polar NURBS pcurves. Other edges
+omit their pcurves (`solidcraft/geometry.pcurve-omitted`). Loops are stored
+about the surface's natural normal; an oriented face with `forward` false uses
+the face reversed.
 
 A slice that starts with `SCMESH01` is a mesh body: a 32-bit little-endian
 header length, the JSON header (`positions`, `triangles`,
@@ -206,6 +210,9 @@ no sketch entity.
 ### 3.5 Operations
 
 An `extrude` sweeps the profiles of its `sketch` along the sketch normal.
+A `profiles` record of type `curves` selects a single-curve loop as its
+sketch entity, or resolves multi-curve loops (with optional `sides` entries)
+to unique non-pinched, non-doubled sketch regions.
 Its `extent` has a `distance`, a `direction` (`positive`, `negative`, or
 `symmetric`), and optionally `distance2` (the other side), `start_offset`,
 `through_all`, `through_all2` (the other side), `to`, and `from`.
@@ -282,7 +289,9 @@ rectangular pattern whose `distance1` or `distance2` is `count_extent`, the
 the direction, `left` against it, and `center` alternately on both sides;
 `reversed` turns the direction round. With `center`, the decoder reads the count
 of a rectangular run as the copies on each side, and the count of a circular
-pattern as all copies. A `mirror` reflects its `features` or `bodies` in its
+pattern as all copies. Explicit `body_names` on a `pattern`, `mirror`, or copy
+`move` register that feature as the maker of those named copies without
+resuming implicit `BodyN` numbering. A `mirror` reflects its `features` or `bodies` in its
 `plane`. A `sweep` moves a profile of its `sketch` along the `path` curves of `path_sketch`; a `loft` blends the profiles of
 its `sections`. A `coil` sweeps a `circular` or `square` section of
 `section_size` along a helix of `diameter`, `pitch`, and `turns` about
@@ -416,7 +425,8 @@ pitch, -cos yaw cos pitch, sin pitch)`, and an `fov` of 0 is orthographic.
 The sections `metadata`, `plugin_data`, `render`, `favorites`,
 `browser_groups`, `browser_order`, `configs`, `plastic`,
 `sheet`, `parts`, `text_params`, `param_comments`, `print_faces`,
-`body_components`, `body_offsets`, `notes`, `canvases`, and `point_clouds`
+`body_components`, `body_offsets`, `reserved_body_names`,
+`deleted_feature_names`, `notes`, `canvases`, and `point_clouds`
 are application data that a rewrite keeps as the section. Unrepresented
 `timeline_groups` entries (empty, parented, non-contiguous, or crossing)
 stay in the retained `timeline_groups` section.
@@ -461,7 +471,7 @@ of value are not stated, and each is noted in the source fidelity:
 
 - A parameter's `value` evaluated from an expression that names other
   parameters is `derived`.
-- An analytic pcurve projected onto a cylindrical or conical face that carries
+- A pcurve projected onto a cylindrical or conical face that carries
   a NURBS form is `derived`.
 - The `definition` of a dimension parameter is this decoder's literal, built
   from the dimension's value, so it is `inferred`.
