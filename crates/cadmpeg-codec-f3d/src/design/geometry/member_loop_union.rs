@@ -312,6 +312,12 @@ pub(in crate::design) fn resolve(
     Ok(resolved.map(|(regions, _, _)| regions))
 }
 
+type ProgramResolution = (
+    Vec<crate::design::profiles::SketchProfileRegion>,
+    incidence::PieceReading,
+    Vec<SketchArrangementFace>,
+);
+
 fn resolve_program(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -320,14 +326,7 @@ fn resolve_program(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
     assume_twin_circles: bool,
-) -> Result<
-    Option<(
-        Vec<crate::design::profiles::SketchProfileRegion>,
-        incidence::PieceReading,
-        Vec<SketchArrangementFace>,
-    )>,
-    CodecError,
-> {
+) -> Result<Option<ProgramResolution>, CodecError> {
     let unsupported = entities
         .iter()
         .filter(|entity| !supports_entity(sketch, entity))
