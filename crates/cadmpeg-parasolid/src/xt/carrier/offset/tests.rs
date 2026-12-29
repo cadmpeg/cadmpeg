@@ -877,8 +877,9 @@ fn a_derived_lane_on_an_analytic_support_unwraps_its_angles() {
 #[test]
 fn offset_parameter_maps_match_parameterization_support_at_depth_limit() {
     use cadmpeg_ir::eval::swept::MAX_OFFSET_DEPTH;
+    use std::f64::consts::TAU;
 
-    let (mut ir, _, mut current) = offset_cylinder_model(0.0, None, 10.0, 1.0);
+    let (mut ir, mut current) = offset_cylinder_model(0.0, None, 10.0, 1.0);
     // offset_cylinder_model already added 1 offset over the cylinder.
     for _ in 1..MAX_OFFSET_DEPTH {
         (_, current) = push_offset(&mut ir, current, 0.5);

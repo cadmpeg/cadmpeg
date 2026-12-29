@@ -1236,8 +1236,10 @@ fn unresolved_intersection_unknown_id_uses_stream_ordinal() {
     };
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
-    use cadmpeg_ir::document::{CadIr, SourceMeta};
-    use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurveDefinition};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::CurveGeometry;
+    use cadmpeg_ir::SourceMeta;
 
     struct NoopHooks {
         admitted: u64,
@@ -1385,6 +1387,7 @@ fn unresolved_intersection_unknown_id_uses_stream_ordinal() {
             sense: true,
             references: [None; 6],
             pos: 0,
+            end: 0,
         }],
         charted: BTreeMap::new(),
         uncharted: BTreeMap::new(),
