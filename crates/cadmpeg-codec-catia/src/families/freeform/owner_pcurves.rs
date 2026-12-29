@@ -530,7 +530,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     metadata: PcurveMetadata::general(
                         None,
                         cadmpeg_ir::scalar::FiniteVector::new(range),
-                        Some(fit),
+                        (fit.get() > 0.0).then_some(fit),
                     ),
                 };
                 if matches!(coedge.pcurves.as_slice(), [usage]

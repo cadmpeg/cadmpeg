@@ -538,8 +538,9 @@ fn axial_directrix_on_a_plane_reports_assumed_sign() {
     let mut line = vec![0x03, 0x40];
     line.extend(numbers(&[2.0, 6.0, 0.0, 0.0]));
     frame(&mut bytes, 0x18, &line);
-    let mut plane = vec![0x84, 0x00];
-    plane.extend(numbers(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
+    let mut plane = numbers(&[0.0, 0.0, 0.0]);
+    plane.push(0xc0);
+    plane.extend(numbers(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
     frame(&mut bytes, 0x27, &plane);
 
     let notes = with_carrier(&bytes, 0, &BTreeMap::new(), |carrier, refusal, _| {
