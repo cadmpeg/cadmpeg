@@ -241,9 +241,26 @@ the opaque prefix and name-extension fields.
 
 **Question.** Which objects store the seed selection and local reversal of an associative assembly mirror, and does an assembly mirror use the assembly copy definition?
 
-**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.15). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 0 is the copy kind (`3` for mirror), the word at relative offset 4 links to `CLSID_JAssemblyCopyReference` (or `0`), and the word at relative offset 8 links to its mirror plane (`JAsmRefPlane` or `ReferencePlaneObject`) (§9.16). For `kind = 3` with a `ReferencePlaneObject` plane, the 80-byte mirror entries and their `CLSID_JExtRefObject` records (mode at offset 56: `5` rotated copy, `1` opposite-hand; axis reversal selector at offset 175: `0` Z, `1` X, `2` Y; basis vector at offset 203) are decoded and geometrically verified into typed `MirrorComponents` features. Copy definitions using `JAsmRefPlane` or non-mirror copy kinds remain native.
+**Known.** A mirrored occurrence stores a proper rotation and translation.
+Its group names the result at offset 17 (§9.15). The assembly copy definition
+stores excluded seed references before its seed-to-result entries (§9.16).
+Each entry names an external reference. Its flags at offset 56 state rotated
+or mirrored mode through bit `0x4`. Its point at offset 179 and unit normal at
+203 state the part plane. Reflection in that plane, the seed placement and
+reflection in the mirror plane give the stored result position and rotation.
+Kinds `0`, `1` and `2` name the XY, YZ and XZ planes. Kinds `3` and `4` can
+place the plane away from the part origin. Definitions with readable
+`ReferencePlaneObject` and `JAsmRefPlane` planes are decoded. Linked seeds
+keep their native identifiers and charge `assembly.copy-operands-pending`.
 
-**Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
+**Need.** Save an associative assembly mirror and change only the seed
+selection, then only the reversal control. Compare the definition with an
+assembly mirror copy. Save each part-plane control separately, including
+kinds `3` and `4`, and compare the plane point, normal and kind. Save one
+copy with only flag bit `0x2` changed and one with only bit `0x8` changed.
+Save the definition suppressed, and save a plain copy without a mirror plane.
+Save a result moved after the copy, and compare its stored placement with the
+placement that the definition gives.
 
 ### DR-1034. Flange constants and options
 
@@ -370,9 +387,28 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which constraints does the reference-plane construction selector apply to its parents?
 
-**Known.** Section 8.2 states the resolved point, normal, stored local X-axis (offset 61), 5-point display rectangle (offset 102), older construction offsets (438/466/494/522 with parameter/side/option slots at 550/578/606, slot header at 430), and current construction offsets (441/469/497/525 with parameter/side/option slots at 553/581/609, slot header at 433). Selector `11` with one principal or earlier listed `ReferencePlaneObject` parent, side `1` (`-normal`) or `2` (`+normal`), and a finite distance verified against the stored plane now emits a typed `Relation::Offset` construction input (with `PostStep::Flip` when the stored normal opposes the neutral reference normal) and omits `feature.plane-construction-assumed`. Selector `12` with a finite angle (angled planes modulo half-turn), selector `12` without a dimension parameter (partial midplane evidence), selectors `21`/`22` (normal to a straight-edge proxy), and selectors `13`/`25`/`26` remain open; those planes stay at their stored position with `feature.plane-construction-assumed`.
+**Known.** Section 8.2 states the resolved frame, display rectangle, fixed
+construction slots and function-name-relative operand slots. Types `11`,
+`12`, `18` and the single-arc profile form of type `13` state parent
+relations when the calculated plane agrees with the stored plane. The
+parallel-offset form from a reference plane uses a `1e-3` mm distance
+tolerance and the normal flip for both operand layouts. The other parent
+constructions use `1e-4` mm. The origin within the plane and an undirected x axis remain stored values for types
+`11` and `12`. Type `13` retains its x axis and uses the stored endpoint to
+resolve scalar values `14` and `15`, with `feature.plane-origin-assumed`.
+Type `13` with topology-proxy operands, type `12` without an angle scalar,
+other side and edge-sense combinations for two-plane angles, and types
+`21`, `22`, `25` and `26` keep their stored frame with
+`feature.plane-construction-assumed`. The transform operand at name end
++236 remains unread. Native scalar and parent values remain available.
 
-**Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
+**Need.** Save each plane construction with one parent moved, one construction
+parameter changed, and one parent suppressed, in separate saves. Reopen and
+rebuild each variant. For an arc-normal plane, select each endpoint with
+both curve directions and compare the end scalar, profile and stored frame.
+For two-plane angles, change only the side, then only the edge sense.
+Compare the construction operands and resolved frame. Establish the operands
+that control the origin within the plane and the undirected x axis.
 
 ### DR-3807. Absent sketch members and the remaining spline fields
 
@@ -672,22 +708,25 @@ folded and flattened states.
 
 ### DR-4522. Older variable-table layout, remaining dimension encodings, and feature parameter bindings
 
-**Question.** What layout does an older `Name Manager object` use? What do the
+**Question.** What do the eight words after the owner ids of owner tag `5` in a
+`Name Manager object` state? What do the
 remaining `CLSID_JDim` kind bytes, non-zero tail words,
 and diameter-vs-radius indicators encode? What does a `1E`-prefixed relation
 formula mean?
 
 **Known.** Section 17 of [solidedge.md](solidedge.md) describes the
-`Name Manager object` (owner tags `0` to `3`), `Double Value Object` units
+`Name Manager object` (owner tags `0` to `3` and `5`, and the older entries
+without owners), `Double Value Object` units
 and flags, `CLSID_JDim` tail layout, and `Assoc subsystem Standard Relation
 implementation` (`0E` expressions and `0M` links from `CLSID_JMembassy`
 objects). The payload layout and target resolution of `CLSID_JMembassy` objects
 referenced by `0M` relations remain unread; named variables driven by `0M`
 relations keep their cached literal value and emit
-`parameters.expression-unread`. An older `Name Manager
-object` form uses a different header/entry framing without the owner-tag
-word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9`, a non-zero `f64` inside the
-52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
+`parameters.expression-unread`. The owner tag `5` belongs to the distances and
+curve fractions of profile planes, and its eight words are not read. An older
+table does not state which of its dimensionless values are option codes, so the
+decoder transfers them all. Further `CLSID_JDim` forms hold kind byte `9`, a
+non-zero `f64` inside the 52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
 the `0x01 0x00` tail marker. A `1E`-prefixed relation text with no input
 ports (`%>i`) carries no neutral translation. It emits
 `parameters.expression-unread` for a named variable and
@@ -704,8 +743,8 @@ the driving state for 38-byte sketch dimension operands and the parameters of
 formula inputs that are readable sketch dimensions. The state and selectors
 of shorter operands remain open in DR-5496.
 
-**Need.** Save a part in an early release with one named variable and one
-driven formula. Save a part with a radial/diameter dimension and change only
+**Need.** Change the profile plane distance of one extrusion and compare the
+tag `5` words. Save a part with a radial/diameter dimension and change only
 diameter vs radius display. Save a part with a
 constant `1E`-prefixed relation, a revolve angle, a scale-body factor, and a
 two-sided asymmetric finite cutout bound to named variables, and compare the

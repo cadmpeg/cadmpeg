@@ -1125,9 +1125,7 @@ impl Graph {
 }
 
 /// Whether `value` is the null real of the format.
-fn is_null_real(value: f64) -> bool {
-    value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()
-}
+use crate::records::fields::is_null_real;
 
 /// The profile bounds that a `SPUN_SURF` states with `start_param` and
 /// `end_param`: none where one is null or not finite, or where both are the

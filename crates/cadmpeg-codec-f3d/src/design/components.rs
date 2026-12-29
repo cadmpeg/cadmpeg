@@ -704,10 +704,12 @@ impl<'a> Projector<'a> {
     ) {
         use cadmpeg_f3d_native::records::feature::assembly_features::DesignDerivedInstancePlacement;
 
-        if matches!(
-            construction.context_placement,
-            DesignDerivedInstancePlacement::Matrix { .. }
-        ) {
+        if construction.component_mirror.is_none()
+            && matches!(
+                construction.context_placement,
+                DesignDerivedInstancePlacement::Matrix { .. }
+            )
+        {
             self.derived.context_transforms.push(scope);
         }
         let unplaced_copy = construction.places_no_source();
@@ -4213,6 +4215,7 @@ mod tests {
             primary_reference: DesignDerivedInstanceReference::plain(u64::from(relation)),
             context_placement: DesignDerivedInstancePlacement::Identity { flag_offset: 233 },
             trailer_guid: guid("12345678-1234-4234-8234-123456789abc"),
+            component_mirror: None,
             sources: vec![DesignDerivedInstanceSource {
                 reference: DesignDerivedInstanceReference::plain(u64::from(relation)),
                 relation: Some(DesignDerivedInstanceRelation {
@@ -4254,6 +4257,8 @@ mod tests {
                     neutron_role: role.into(),
                     neutron_role_offset: 0,
                     occurrence_key: None,
+                    carrier_moved: false,
+                    key_yields: false,
                     placement: None,
                 },
             );

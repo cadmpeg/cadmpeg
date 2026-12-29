@@ -6,8 +6,8 @@ use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::names::{CodecName, GenerationRole, Generator, NameKind, TopoName};
 use cadmpeg_ir::design::ops::sketch::{
-    Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchConstraint, SketchOffset,
-    SketchRelation,
+    DefiningRole, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchConstraint,
+    SketchEntity, SketchOffset, SketchRelation,
 };
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Selection};
 use cadmpeg_ir::design::stated_relation::Statement;
@@ -140,7 +140,11 @@ pub(in crate::design_v11) fn rows(
             let relation = row.relation.clone();
             stated.derived.push((relation, entity, derivation));
         } else {
-            let statement = relation(row.code, operands);
+            let statement = if let Some(ends) = halved(context.entities, row.code, &operands) {
+                Some(Statement::Relations(ends, Vec::new()))
+            } else {
+                relation(row.code, operands)
+            };
             let mut own = row.operands.iter();
             let own = own.all(|(_, place)| matches!(place, Place::Own(_)));
             let statement = statement
@@ -181,6 +185,40 @@ pub(super) fn kept<'a>(context: &'a Context<'_>, entity: &'a SketchEntityId) -> 
     let mut merged = context.merged.iter();
     let kept = merged.find(|(dropped, _)| &dropped.id == entity);
     kept.map_or(entity, |(_, kept)| kept)
+}
+
+/// A midpoint relation whose point lies outside the sketch, by the ends of its line: they mirror
+/// each other about that point. `Midpoint` takes a point of the sketch alone.
+fn halved(
+    entities: &[SketchEntity<Planar>],
+    code: u32,
+    operands: &[(ArrayKind, Operand<Planar>)],
+) -> Option<SketchRelation<Planar>> {
+    use ArrayKind::{Line, Point};
+    let (
+        12,
+        [(Point, about), (Line, Operand::Entity(line))]
+        | [(Line, Operand::Entity(line)), (Point, about)],
+    ) = (code, operands)
+    else {
+        return None;
+    };
+    if !matches!(about, Operand::Model(_)) {
+        return None;
+    }
+    let end = |role: &DefiningRole| {
+        let defines = |entity: &&SketchEntity<Planar>| {
+            let mut roles = entity.roles.iter();
+            roles.any(|held| &held.of == line && &held.role == role)
+        };
+        let point = crate::sole::sole(entities.iter().filter(defines))?;
+        Some(Operand::Entity(point.id.clone()))
+    };
+    Some(SketchRelation::Symmetric {
+        a: end(&DefiningRole::Start)?,
+        b: end(&DefiningRole::End)?,
+        about: about.clone(),
+    })
 }
 
 /// The entity of the sketch and the model entity that a use-edge row names.
@@ -272,7 +310,7 @@ fn relation(code: u32, operands: Vec<(ArrayKind, Operand<Planar>)>) -> Option<St
             _ => None,
         },
         (17, [_]) => one(SketchRelation::Fixed { of: stored.next()? }),
-        (9, [Point, _] | [_, Point]) | (12, [Point, Line] | [Line, Point]) => {
+        (9, [Point, _] | [_, Point]) | (12, [Point, Line | Arc] | [Line | Arc, Point]) => {
             for (kind, operand) in kinds.iter().zip(stored) {
                 match kind {
                     Point => points.push(operand),
@@ -519,6 +557,43 @@ mod tests {
                 )],
             ))
         );
+    }
+
+    #[test]
+    fn a_line_halved_by_a_point_outside_the_sketch_has_its_ends_symmetric_about_it() {
+        use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityRole};
+        use cadmpeg_ir::scalar::FinitePoint2;
+        use ArrayKind::{Line, Point};
+
+        let point = |name: &str, role| {
+            let place = PlanarCurve::Point(FinitePoint2::ZERO);
+            let sketch = mint("sldprt:model:sketch#test");
+            SketchEntity {
+                roles: vec![EntityRole {
+                    of: entity("line"),
+                    role,
+                }],
+                ..SketchEntity::new(entity(name), sketch, EntityDefinition::Free(place))
+            }
+        };
+        let ends = [
+            point("first", DefiningRole::Start),
+            point("last", DefiningRole::End),
+        ];
+        let line = || (Line, own("line"));
+        let symmetric = SketchRelation::Symmetric {
+            a: own("first"),
+            b: own("last"),
+            about: model(),
+        };
+        let halved = |code, operands: &[_]| halved(&ends, code, operands);
+        assert_eq!(
+            halved(12, &[(Point, model()), line()]),
+            Some(symmetric.clone())
+        );
+        assert_eq!(halved(12, &[line(), (Point, model())]), Some(symmetric));
+        assert_eq!(halved(12, &[line(), (Point, own("first"))]), None);
+        assert_eq!(halved(9, &[(Point, model()), line()]), None);
     }
 
     #[test]

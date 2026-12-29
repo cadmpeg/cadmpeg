@@ -190,19 +190,30 @@ fn value_offsets_with_references(
     primary: Option<&PrimaryRecords<'_>>,
     references: &BTreeSet<u32>,
 ) -> Vec<usize> {
-    let mut candidates = BTreeMap::<u32, Vec<usize>>::new();
+    let mut candidates = BTreeMap::<(u16, u32), Vec<usize>>::new();
     match primary {
         Some(primary) => {
             for node in primary.nodes() {
                 if VALUE_NODE_TYPES.contains(&node.kind()) && references.contains(&node.index()) {
                     candidates
-                        .entry(node.index())
+                        .entry((node.kind(), node.index()))
                         .or_default()
                         .push(node.range().start);
                 }
             }
         }
-        None => candidates = value_records::value_record_candidates(bytes, references),
+        None => {
+            for (xmt, positions) in value_records::value_record_candidates(bytes, references) {
+                for offset in positions {
+                    if let Some(&tag) = bytes.get(offset + 1) {
+                        candidates
+                            .entry((u16::from(tag), xmt))
+                            .or_default()
+                            .push(offset);
+                    }
+                }
+            }
+        }
     }
     candidates
         .into_values()
@@ -660,8 +671,34 @@ fn definition_prefix_at(
     let field_count = View::u32_be_at(bytes, at)?;
     at += 4;
     let xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
-    let next_definition_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
-    let identifier_xmt = NonNullXmt::try_from(read_xmt(bytes, &mut at)?).ok()?;
+    let next_at = at;
+    let next_definition_xmt = match read_xmt(bytes, &mut at) {
+        Some(raw) => XmtTarget::from_wire(raw),
+        None => {
+            let first = View::u16_be_at(bytes, next_at)?.cast_signed();
+            let mut id_at = next_at.checked_add(if first < 0 { 4 } else { 2 })?;
+            let id = NonNullXmt::try_from(read_xmt(bytes, &mut id_at)?).ok()?;
+            return identifiers.contains_key(&u32::from(id)).then_some(Err(xmt));
+        }
+    };
+    let identifier_at = at;
+    let Some(identifier_xmt) =
+        read_xmt(bytes, &mut at).and_then(|raw| NonNullXmt::try_from(raw).ok())
+    else {
+        let first = View::u16_be_at(bytes, identifier_at)?.cast_signed();
+        let mut tail_at = identifier_at.checked_add(if first < 0 { 4 } else { 2 })?;
+        let valid_type_id = View::u32_be_at(bytes, tail_at).is_some_and(|id| id != 0);
+        tail_at = tail_at.checked_add(4)?;
+        let actions_end = tail_at.checked_add(8)?;
+        let valid_actions = bytes.get(tail_at..actions_end).is_some_and(|actions| {
+            actions
+                .iter()
+                .all(|byte| AttributeAction::try_from(*byte).is_ok())
+        });
+        tail_at = actions_end;
+        let valid_names = read_xmt(bytes, &mut tail_at).is_some();
+        return (valid_type_id && valid_actions && valid_names).then_some(Err(xmt));
+    };
     let mut prefix = || -> Option<DefinitionPrefix> {
         let type_id = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
         at += 4;

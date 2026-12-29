@@ -20,6 +20,7 @@ use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{WalkedThread, WalkedThreadEnd};
 use crate::resolved_features::helix::{axial_sweep, pole_lines};
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::unanimous;
 use crate::stored::millimetres;
 
@@ -31,7 +32,7 @@ const START_OFFSET: &str = "D2";
 
 pub(super) fn modeled_thread(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
-    let walked = context.read.thread(reader.record);
+    let walked = context.read.named(reader.record, ExactProfiles::thread);
     let face = walked
         .and_then(|walked| reader.listed_face(walked.face.as_deref()?))
         .unwrap_or_else(|| reader.unread_picks("the face of a modeled thread"));

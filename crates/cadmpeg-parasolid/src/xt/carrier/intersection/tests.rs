@@ -420,8 +420,8 @@ fn chart_record(
     chart[24..28].copy_from_slice(&chart_count.to_be_bytes());
     put_f64(&mut chart, 28, chordal_error);
     put_f64(&mut chart, 36, angular_error);
-    put_f64(&mut chart, 44, super::MISSING_PARAMETER);
-    put_f64(&mut chart, 52, super::MISSING_PARAMETER);
+    put_f64(&mut chart, 44, crate::records::fields::NULL_REAL);
+    put_f64(&mut chart, 52, crate::records::fields::NULL_REAL);
     for (index, point) in points.iter().enumerate() {
         put_vec3(&mut chart, 60 + index * 24, *point);
     }
@@ -673,8 +673,8 @@ fn auxiliary_source_parsers_reject_reserved_record_identities() {
         put_f64(&mut chart, 16, 1.0);
         chart[24..28].copy_from_slice(&2_u32.to_be_bytes());
         put_f64(&mut chart, 28, 0.01);
-        put_f64(&mut chart, 44, super::MISSING_PARAMETER);
-        put_f64(&mut chart, 52, super::MISSING_PARAMETER);
+        put_f64(&mut chart, 44, crate::records::fields::NULL_REAL);
+        put_f64(&mut chart, 52, crate::records::fields::NULL_REAL);
         put_vec3(&mut chart, 84, [1.0, 0.0, 0.0]);
         let mut term = record(41, 58);
         term[2..6].copy_from_slice(&2_u32.to_be_bytes());

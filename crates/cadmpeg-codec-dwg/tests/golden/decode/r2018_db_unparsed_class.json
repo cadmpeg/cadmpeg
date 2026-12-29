@@ -1,0 +1,622 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.angular_format",
+          "name": "dwg.header.angular_format",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 0
+            },
+            {
+              "kind": "integer",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.celtscale",
+          "name": "dwg.header.celtscale",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 1.0
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.elevation",
+          "name": "dwg.header.elevation",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.extents",
+          "name": "dwg.header.extents",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.insbase",
+          "name": "dwg.header.insbase",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.limits",
+          "name": "dwg.header.limits",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.linear_format",
+          "name": "dwg.header.linear_format",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 2
+            },
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.ltscale",
+          "name": "dwg.header.ltscale",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 1.0
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.lwdisplay",
+          "name": "dwg.header.lwdisplay",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.paper_extents",
+          "name": "dwg.header.paper_extents",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.paper_limits",
+          "name": "dwg.header.paper_limits",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.pdmode",
+          "name": "dwg.header.pdmode",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.pdsize",
+          "name": "dwg.header.pdsize",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.pelevation",
+          "name": "dwg.header.pelevation",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.pinsbase",
+          "name": "dwg.header.pinsbase",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.psvpscale",
+          "name": "dwg.header.psvpscale",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.tilemode",
+          "name": "dwg.header.tilemode",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.ucs",
+          "name": "dwg.header.ucs",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            {
+              "kind": "vector",
+              "value": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.units",
+          "name": "dwg.header.units",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "millimeters"
+            },
+            {
+              "kind": "integer",
+              "value": 4
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "dwg:model:product-definition#root",
+          "instance_bodies": [],
+          "kind": "assembly",
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "length": "mm"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "dwg": {
+        "dictionaries": [
+          {
+            "cloning": "1",
+            "entries": [
+              "ok=0x10"
+            ],
+            "hard_owner": "false",
+            "id": "dwg:native:record#dict-hc",
+            "owner_handle": "0x0"
+          }
+        ],
+        "proxies": [
+          {
+            "app_name": "TestApp",
+            "class_name": "TestCpp",
+            "dxf_name": "MY_CUSTOM_WIDGET",
+            "handle": "30",
+            "id": "dwg:native:record#custom_object-h30",
+            "kind": "custom_object",
+            "type_code": 500
+          }
+        ]
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "dwg.app_version": "0",
+        "dwg.appid_count": "1",
+        "dwg.class_count": "1",
+        "dwg.codepage": "30",
+        "dwg.container_generation": "r2004-paged",
+        "dwg.control_count": "1",
+        "dwg.dictionary_count": "1",
+        "dwg.handle_map_entries": "5",
+        "dwg.lunits": "2",
+        "dwg.maintenance_version": "4",
+        "dwg.measurement": "1",
+        "dwg.object_count": "5",
+        "dwg.page_count": "6",
+        "dwg.release": "R2018",
+        "dwg.section_count": "5",
+        "dwg.section_logical_bytes": "1280",
+        "dwg.sections": "AcDb:Header,AcDb:Classes,AcDb:Handles,AcDb:AcDbObjects,AcDb:Template",
+        "dwg.units": "millimeters",
+        "dwg.version_tag": "AC1032"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "codepage": "30",
+              "release": "R2018",
+              "version_tag": "AC1032"
+            },
+            "dialect": "dwg:ac1032"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "codepage": "30",
+            "release": "R2018",
+            "version_tag": "AC1032"
+          },
+          "dialect": "dwg:ac1032"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "header.unreadable",
+            "kind": "metadata_not_transferred",
+            "namespace": "dwg"
+          }
+        },
+        "message": "AcDb:Header declared length extends past section bounds",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "object.type-unparsed",
+            "kind": "object_records_untransferred",
+            "namespace": "dwg"
+          }
+        },
+        "message": "1 object record(s) of type MY_CUSTOM_WIDGET have no parser registered",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "c7f9de593ed77aebe83e11faa8e00ee632d2db72778528c06d5cd4faf2283846",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

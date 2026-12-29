@@ -485,6 +485,13 @@ impl StepSchema {
         self.supports_tessellation()
     }
 
+    /// Whether the schema carries mass, centre-of-mass, moments-of-inertia,
+    /// directional thermal-expansion, and temperature-applicability material
+    /// property records.
+    pub(crate) const fn supports_mass_property_records(self) -> bool {
+        self.supports_semantic_pmi()
+    }
+
     /// Whether the schema holds `cartesian_transformation_operator_3d`.
     pub(crate) const fn supports_operator_3d(self) -> bool {
         !matches!(self, Self::Ap203Edition1)

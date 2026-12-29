@@ -185,17 +185,20 @@ pub(crate) fn decode_joint_motions(
 }
 
 fn skipped_loss(records: &[SkippedMotion], code: F3dLossCode, what: &str) -> Option<LossNote> {
-    (!records.is_empty()).then(|| {
-        code.note(format!(
-            "{} joint motion record(s) {what}: {}",
-            records.len(),
-            records
-                .iter()
-                .map(|record| format!("{}#{}", record.stream, record.record_index))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))
-    })
+    if records.is_empty() {
+        return None;
+    }
+    let named = records.iter().fold(
+        crate::loss::named_records::NamedRecords::default(),
+        |mut acc, record| {
+            acc.push(&format!("{}#{}", record.stream, record.record_index));
+            acc
+        },
+    );
+    Some(code.note(format!(
+        "{} joint motion record(s) {what}: {named}",
+        records.len(),
+    )))
 }
 
 pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<LossNote> {
@@ -254,12 +257,18 @@ pub(crate) fn assumed_motion_loss(
         }
     }
     (!unmoved.is_empty()).then(|| {
+        let mut named_scopes = crate::loss::named_records::NamedRecords::default();
+        for scope in &unmoved {
+            named_scopes.push(scope);
+        }
+        let mut named_records = crate::loss::named_records::NamedRecords::default();
+        for record in &records {
+            named_records.push(record);
+        }
         F3dLossCode::AssemblyJointMotionAssumedRigid.note(format!(
-            "{} joint scope(s) bind no motion record and take the motion of their joint kind, rigid for a fixed joint, where {} record(s) of freedom entries of their stream bind no joint record: {}; {}",
+            "{} joint scope(s) bind no motion record and take the motion of their joint kind, rigid for a fixed joint, where {} record(s) of freedom entries of their stream bind no joint record: {named_scopes}; {named_records}",
             unmoved.len(),
             records.len(),
-            unmoved.join(", "),
-            records.join(", ")
         ))
     })
 }

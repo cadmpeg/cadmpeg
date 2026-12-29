@@ -94,6 +94,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterSuppressedOccurrenceOmitted,
     WriterSuppressedComponentOmitted,
     WriterSuppressedOccurrenceFeatureOmitted,
+    /// A step of the path of a hidden occurrence has no record, so the document does not state that it is hidden.
+    WriterHiddenOccurrenceOmitted,
     WriterJointOptionOmitted,
     WriterLookOmitted,
     WriterWeldOmitted,
@@ -191,6 +193,7 @@ impl SolidcraftLossCode {
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
+        Self::WriterHiddenOccurrenceOmitted,
         Self::WriterJointOptionOmitted,
         Self::WriterLookOmitted,
         Self::WriterWeldOmitted,
@@ -284,6 +287,7 @@ impl SolidcraftLossCode {
             Self::WriterSuppressedOccurrenceFeatureOmitted => {
                 "writer.suppressed-occurrence-feature-omitted"
             }
+            Self::WriterHiddenOccurrenceOmitted => "writer.hidden-occurrence-omitted",
             Self::WriterJointOptionOmitted => "writer.joint-option-omitted",
             Self::WriterLookOmitted => "writer.look-omitted",
             Self::WriterWeldOmitted => "writer.weld-omitted",
@@ -365,6 +369,7 @@ impl SolidcraftLossCode {
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
+            | Self::WriterHiddenOccurrenceOmitted
             | Self::SelectionUnread
             | Self::LookUnplaced
             | Self::LookParameterUnread
@@ -435,9 +440,8 @@ impl SolidcraftLossCode {
             | Self::AssemblyPlacementUnread
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
-            | Self::WriterSuppressedOccurrenceFeatureOmitted => {
-                LossTaxonomy::AssemblyPlacementsNotTransferred
-            }
+            | Self::WriterSuppressedOccurrenceFeatureOmitted
+            | Self::WriterHiddenOccurrenceOmitted => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::AssemblyLinksUndecoded
             | Self::PendingChangeUnread
             | Self::ParametersUndecoded
@@ -580,6 +584,7 @@ mod tests {
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",
+                "writer.hidden-occurrence-omitted",
                 "writer.joint-option-omitted",
                 "writer.look-omitted",
                 "writer.weld-omitted",
