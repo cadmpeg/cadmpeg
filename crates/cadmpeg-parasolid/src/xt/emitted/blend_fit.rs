@@ -734,8 +734,10 @@ const MAX_CENTER_SOLVES: usize = 1 << 20;
 /// a nearest point on a contact track takes up to three per step.
 // resource-cap: MAX_POLYLINE_FALLBACK_SOLVES = 4
 const MAX_POLYLINE_FALLBACK_SOLVES: usize = 1 << 10;
+/// The same for a ball that rolls on another blend, whose own ball is solved
+/// again at each of those steps.
 // resource-cap: MAX_NESTED_POLYLINE_FALLBACK_SOLVES = 4
-const MAX_NESTED_POLYLINE_FALLBACK_SOLVES: usize = 4;
+const MAX_NESTED_POLYLINE_FALLBACK_SOLVES: usize = 16;
 const WINDOW_BOUNDARY_FRACTION: f64 = 1.0e-6;
 const MIN_CENTER_TRANSVERSALITY: f64 = 1.0e-8;
 const COINCIDENT_OFFSETS_MM: f64 = 1.0e-7;
@@ -910,6 +912,26 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         self.nurbs_seeds.borrow_mut().clear();
         self.center_solves.set(0);
         self.fallback_solves.set(0);
+    }
+
+    /// The spine parameter that the next nearest-point search starts from.
+    pub(crate) fn spine_seed(&self) -> Option<f64> {
+        *self.last_parameter.borrow()
+    }
+
+    pub(crate) fn start_from(&self, spine_seed: Option<f64>) {
+        *self.last_parameter.borrow_mut() = spine_seed;
+    }
+
+    /// Allows the fallback solves of one fit to the next station, for this
+    /// ball and each ball that it rolls on.
+    pub(crate) fn allow_station(&self) {
+        self.fallback_solves.set(0);
+        for side in self.sides.iter().flatten() {
+            if let Side::Blend(blend) = side {
+                blend.allow_station();
+            }
+        }
     }
 
     fn reset_seeds(&self, blends: &[Rc<Self>]) {
