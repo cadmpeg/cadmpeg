@@ -439,6 +439,15 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             Some(NativeOption::text(text))
         }),
         "App::PropertyIntegerList" => items("I", "v", &integer),
+        "App::PropertyMap" => {
+            let [root] = property.values() else {
+                return None;
+            };
+            (root.tag == "Map"
+                && root.attributes.len() == 1
+                && root.attributes.get("count").map(String::as_str) == Some("0"))
+            .then_some(NativeOption::List(Vec::new()))
+        }
         _ => None,
     }
 }

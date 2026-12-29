@@ -1348,7 +1348,6 @@ impl Serialize for FeaturePayloadScalarPair {
 
 /// One exactly framed signed Q1.55 pair in a reconstructed datum-CSYS payload.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "pair_wire::FeatureDatumCsysPayloadFixedPairWire")]
 pub(super) struct FeatureDatumCsysPayloadFixedPair {
     /// Globally unique fixed-pair identity.
     pub(super) id: String,
@@ -1359,8 +1358,10 @@ pub(super) struct FeatureDatumCsysPayloadFixedPair {
     /// Zero-based frame order within the payload.
     ordinal: u32,
     /// Ordered dimensionless Q1.55 values.
+    #[serde(flatten, deserialize_with = "crate::om::fixed::pair_wire::deserialize")]
     values: [Q155; 2],
     /// Closed pair framing and checked payload position.
+    #[serde(flatten)]
     position: PairPosition<DatumPairForm>,
     /// Absolute source offset of the discriminator.
     source_offset: u64,
@@ -2032,7 +2033,6 @@ pub(in crate::native) enum FeaturePatternKind {
 
 /// One exactly framed scaled shifted-binary64 pair in a reconstructed sketch payload.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "pair_wire::FeatureSketchPayloadFixedPairWire")]
 pub(super) struct FeatureSketchPayloadFixedPair {
     /// Globally unique fixed-pair identity.
     pub(super) id: String,
@@ -2043,8 +2043,13 @@ pub(super) struct FeatureSketchPayloadFixedPair {
     /// Zero-based frame order within the payload.
     pub(super) ordinal: u32,
     /// Ordered values reconstructed from the `30` shifted-binary64 atoms and scaled by `1/4`.
+    #[serde(
+        flatten,
+        deserialize_with = "crate::om::sketch_scalar::pair_wire::deserialize"
+    )]
     values: [SketchScaledAtom; 2],
     /// Closed pair framing and checked payload position.
+    #[serde(flatten)]
     position: PairPosition<SketchPairForm>,
     /// Absolute source offset of the discriminator.
     pub(super) source_offset: u64,
@@ -2054,7 +2059,6 @@ pub(super) struct FeatureSketchPayloadFixedPair {
 
 /// One exactly framed mixed scaled shifted-binary64/binary32 pair in a reconstructed sketch payload.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "pair_wire::FeatureSketchPayloadMixedPairWire")]
 pub(super) struct FeatureSketchPayloadMixedPair {
     /// Globally unique mixed-pair identity.
     pub(super) id: String,
@@ -2065,8 +2069,10 @@ pub(super) struct FeatureSketchPayloadMixedPair {
     /// Zero-based frame order within the payload.
     pub(super) ordinal: u32,
     /// Exact scaled binary64 and binary32 atoms.
+    #[serde(flatten)]
     scalars: SketchMixedScalars,
     /// Closed pair framing and checked payload position.
+    #[serde(flatten)]
     position: PairPosition<MixedPairForm>,
     /// Absolute source offset of the discriminator.
     pub(super) source_offset: u64,

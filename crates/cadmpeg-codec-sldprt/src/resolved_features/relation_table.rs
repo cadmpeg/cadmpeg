@@ -33,22 +33,27 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::declaration::schema_one_declarations;
 use crate::design_read::relations::{
-    ArrayKind, RowPlace, RowRelation, RowRelations, SketchConstraint,
+    ArrayKind, RowDimension, RowGroup, RowPlace, RowRelation, RowRelations, SketchConstraint,
     SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchNativeOperand,
-    SketchSameCoordinate,
+    SketchSameCoordinate, UnownedRow,
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::nonblank_literal;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Residual, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 
+use super::assembly::is_supplemental_config_lane;
 use super::markers::sketch_marker_prefix_at;
 use super::measure;
 use super::sketch_lists::{external_pointer, point_array_record};
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
+use crate::carchive::reader::{
+    WalkedDimension, WalkedEntry, WalkedGroup, WalkedOffset, WalkedRecordKind, WalkedRow,
+    WalkedSketch,
+};
 use crate::records::{FeatureInputLane, SketchInputEntity};
 
 const ROW_HEADER_TAIL: [u8; 10] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfe, 0xff, 0x00, 0x00];
@@ -81,6 +86,49 @@ pub(crate) struct RelationRow {
     pub(crate) code: u32,
     pub(crate) flag: u16,
     pub(crate) operands: Vec<RowOperand>,
+    /// The name of the offset dimension that sizes the relation.
+    pub(crate) size: Option<String>,
+}
+
+impl RelationRow {
+    fn walked(payload: &[u8], row: &WalkedRow, offsets: &[WalkedOffset]) -> Option<Self> {
+        let (mut operands, _) = handle_cells(payload, row.cells);
+        if operands.len() != row.operands.len() {
+            let named = row.operands.iter().map(|(class, slot)| {
+                let tag = HandleTag::Declared(class.clone());
+                Some(RowOperand {
+                    tag,
+                    slot: (*slot)?,
+                })
+            });
+            operands = named.collect::<Option<_>>()?;
+        }
+        let code = View::u32_le_at(payload, row.at)?;
+        let sizes = |offset: &&WalkedOffset| {
+            if !offset.applied {
+                return false;
+            }
+            let operand = offset.operand.map(usize::from);
+            match code {
+                OFFSET_EDGE => {
+                    let position = row.place.map(|(_, position)| position);
+                    !offset.sketch && operand.is_some() && operand == position
+                }
+                SKETCH_OFFSET => {
+                    offset.sketch && operand.is_some() && operand == usize::try_from(row.index).ok()
+                }
+                _ => false,
+            }
+        };
+        let size = offsets.iter().find(sizes);
+        Some(Self {
+            offset: row.at,
+            code,
+            flag: u16::from(!row.applied),
+            operands,
+            size: size.map(|offset| offset.name.clone()),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -88,6 +136,12 @@ pub(crate) struct SketchTable {
     pub(crate) points: Vec<usize>,
     pub(crate) lines: Vec<usize>,
     pub(crate) arcs: Vec<usize>,
+    /// The records of the other curves, which only the walk of the archive tells apart.
+    pub(crate) ellipses: Vec<usize>,
+    pub(crate) splines: Vec<usize>,
+    pub(crate) parabolas: Vec<usize>,
+    pub(crate) groups: Vec<WalkedGroup>,
+    pub(crate) dimensions: Vec<WalkedDimension>,
     pub(crate) rows: Vec<RelationRow>,
 }
 
@@ -97,8 +151,35 @@ impl SketchTable {
             ArrayKind::Point => &self.points,
             ArrayKind::Line => &self.lines,
             ArrayKind::Arc => &self.arcs,
+            ArrayKind::Ellipse => &self.ellipses,
+            ArrayKind::Spline => &self.splines,
+            ArrayKind::Parabola => &self.parabolas,
         };
         array.get(usize::from(slot)).copied()
+    }
+
+    /// The arrays and the relations of the sketch that the walk of the archive read.
+    fn walked(payload: &[u8], sketch: &WalkedSketch) -> Self {
+        let mut table = Self::default();
+        for &(at, kind) in &sketch.records {
+            match kind {
+                WalkedRecordKind::Point => table.points.push(at),
+                WalkedRecordKind::Line => table.lines.push(at),
+                WalkedRecordKind::Arc => table.arcs.push(at),
+                WalkedRecordKind::Ellipse => table.ellipses.push(at),
+                WalkedRecordKind::Spline => table.splines.push(at),
+                WalkedRecordKind::Parabola => table.parabolas.push(at),
+                WalkedRecordKind::Other => {}
+            }
+        }
+        let members = sketch.groups.iter().flat_map(|group| &group.members);
+        let rows = sketch.rows.iter().chain(members.map(|member| &member.row));
+        table.groups.clone_from(&sketch.groups);
+        table.dimensions.clone_from(&sketch.dimensions);
+        table.rows = rows
+            .filter_map(|row| RelationRow::walked(payload, row, &sketch.offsets))
+            .collect();
+        table
     }
 }
 
@@ -293,6 +374,7 @@ fn rows_between(payload: &[u8], start: usize, end: usize) -> Vec<RelationRow> {
                     code,
                     flag,
                     operands,
+                    size: None,
                 });
                 offset = after.max(offset + 14);
                 continue;
@@ -493,17 +575,12 @@ fn tag_kinds_with_declarations<'a>(
         .into_iter()
         .map(|(_, _, name)| name)
         .collect::<Vec<_>>();
-    let class_of = |kind: ArrayKind| match kind {
-        ArrayKind::Point => POINT_HANDLE,
-        ArrayKind::Line => LINE_HANDLE,
-        ArrayKind::Arc => ARC_HANDLE,
-    };
     let mut anchors = kinds
         .iter()
         .filter_map(|(tag, kind)| match tag {
             HandleTag::Class(tag) => order
                 .iter()
-                .position(|name| name == class_of(*kind))
+                .position(|name| class_kind(name) == Some(*kind))
                 .map(|position| (*tag, position)),
             _ => None,
         })
@@ -565,6 +642,9 @@ pub(crate) fn class_kind(class: &str) -> Option<ArrayKind> {
         POINT_HANDLE => Some(ArrayKind::Point),
         LINE_HANDLE => Some(ArrayKind::Line),
         ARC_HANDLE => Some(ArrayKind::Arc),
+        "sgEllipseHandle" => Some(ArrayKind::Ellipse),
+        "sgSplineHandle" => Some(ArrayKind::Spline),
+        "sgParabolaHandle" => Some(ArrayKind::Parabola),
         _ => None,
     }
 }
@@ -637,8 +717,26 @@ impl<'a> RecordEntities<'a> {
     fn entity(&self, record: usize) -> Option<&'a SketchEntity> {
         match self.marker(record) {
             Some(marker) => self.by_marker.get(marker.id()).copied(),
-            None => self.by_list_record.get(&record).copied(),
+            None => None,
         }
+        .or_else(|| self.by_list_record.get(&record).copied())
+    }
+
+    /// The sketch that shares the object `sketch`, where no marker of a feature stands for its
+    /// records.
+    fn shared(&self, sketch: &SketchTable) -> Option<&'a SketchId> {
+        let mut counts = BTreeMap::<&SketchId, usize>::new();
+        for record in sketch
+            .points
+            .iter()
+            .chain(&sketch.lines)
+            .chain(&sketch.arcs)
+        {
+            if let Some(entity) = self.by_list_record.get(record) {
+                *counts.entry(&entity.sketch).or_default() += 1;
+            }
+        }
+        most_named(&counts)
     }
 }
 
@@ -672,7 +770,31 @@ const DIRECTION_TOLERANCE: f64 = 1e-7;
 
 /// The codes of rows that the design states with operands outside the sketch, and those of its own
 /// rows that [`typed_definition`] does not type.
-const ROW_CODES: [u32; 16] = [4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 17, 25, 26, 27, 28, 32];
+const ROW_CODES: [u32; 20] = [
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    OFFSET_EDGE,
+    17,
+    25,
+    26,
+    27,
+    28,
+    32,
+    40,
+    SKETCH_OFFSET,
+];
+/// The codes of rows whose second curve is the offset of the first.
+pub(crate) const OFFSET_EDGE: u32 = 16;
+pub(crate) const SKETCH_OFFSET: u32 = 47;
 
 const TYPED_CODES: [u32; 14] = [4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 25, 26, 27, 28];
 
@@ -741,7 +863,11 @@ fn row_relation(
         }
         code = COINCIDENT;
     }
-    Some(RowRelation { code, operands })
+    Some(RowRelation {
+        code,
+        operands,
+        size: row.size.clone(),
+    })
 }
 
 fn geometry_kind(entity: &SketchEntity) -> Option<ArrayKind> {
@@ -751,7 +877,9 @@ fn geometry_kind(entity: &SketchEntity) -> Option<ArrayKind> {
         SketchGeometryDefinition::Arc { .. } | SketchGeometryDefinition::Circle { .. } => {
             Some(ArrayKind::Arc)
         }
-        _ => None,
+        SketchGeometryDefinition::Ellipse { .. } => Some(ArrayKind::Ellipse),
+        SketchGeometryDefinition::Nurbs { .. } => Some(ArrayKind::Spline),
+        SketchGeometryDefinition::Native { .. } => None,
     }
 }
 
@@ -921,17 +1049,30 @@ pub(super) fn project_relation_tables_with_cache(
     let tables = lanes
         .iter()
         .map(|lane| {
-            if let Some(cached) = cache.and_then(|cache| cache.get(lane)) {
+            let walked = context
+                .exact
+                .and_then(|exact| exact.walked_sketches(&lane.id));
+            if let Some(walked) = walked {
+                let tables = walked.iter().filter(|sketch| !sketch.origin);
+                let tables = tables.map(|sketch| SketchTable::walked(&lane.native_payload, sketch));
+                std::borrow::Cow::Owned(tables.collect())
+            } else if let Some(cached) = cache.and_then(|cache| cache.get(lane)) {
                 std::borrow::Cow::Borrowed(cached.relation_tables())
             } else {
                 std::borrow::Cow::Owned(lane_tables(&lane.native_payload))
             }
         })
         .collect::<Vec<_>>();
-    if tables
-        .iter()
-        .all(|sketches| sketches.iter().all(|sketch| sketch.rows.is_empty()))
-    {
+    for lane in lanes {
+        let exact = context.exact;
+        if exact.is_some_and(|exact| exact.walked_sketches(&lane.id).is_some()) {
+            read.unowned.insert(lane.id.clone(), Vec::new());
+        }
+    }
+    if tables.iter().all(|sketches| {
+        let bare = |sketch: &SketchTable| sketch.rows.is_empty() && sketch.dimensions.is_empty();
+        sketches.iter().all(bare)
+    }) {
         return read;
     }
     let cached_declarations = cache.and_then(|cache| {
@@ -969,6 +1110,10 @@ pub(super) fn project_relation_tables_with_cache(
     }
     for (lane, sketches) in lanes.iter().zip(&tables) {
         let lane_key = lane.key();
+        let walked = context
+            .exact
+            .and_then(|exact| exact.walked_sketches(&lane.id));
+        let mut unowned = Vec::new();
         let classes = context.exact.and_then(|exact| exact.known_tags(&lane.id));
         let records = RecordEntities {
             markers: lane
@@ -999,13 +1144,41 @@ pub(super) fn project_relation_tables_with_cache(
             }
         }
         for sketch in sketches.as_ref() {
+            let unapplied = sketch.dimensions.iter();
+            for dimension in unapplied.filter(|dimension| !dimension.applied) {
+                let span = u64_from_index(dimension.at)..u64_from_index(dimension.end);
+                let instances = lane.relation_instances.iter();
+                let within = instances.filter(|instance| span.contains(&instance.offset));
+                read.unapplied
+                    .extend(within.map(|instance| instance.id.clone()));
+            }
             let block_feature = block_feature(sketch, &records);
-            let bound = block_feature.and_then(|feature| sketches_by_feature.get(feature));
-            if let Some(&bound) = bound {
+            let block_sketch = block_feature.and_then(|feature| {
+                let bound = sketches_by_feature.get(feature).copied();
+                let own = lane_sketches.get(feature);
+                let own = own.filter(|_| !bound.is_some_and(is_profile_stream_sketch));
+                own.and_then(most_named).or(bound)
+            });
+            let shared = is_supplemental_config_lane(lane)
+                .then(|| records.shared(sketch))
+                .flatten();
+            let block_sketch = shared.or(block_sketch);
+            let records_of = [&sketch.points, &sketch.lines, &sketch.arcs];
+            let block_sketch = block_sketch.filter(|bound| {
+                let mut stated = records_of.into_iter().flatten();
+                stated.any(|&record| {
+                    let entity = records.entity(record);
+                    entity.is_some_and(|entity| &entity.sketch == *bound)
+                })
+            });
+            if let Some(bound) = block_sketch {
                 for (kind, array) in [
                     (ArrayKind::Point, &sketch.points),
                     (ArrayKind::Line, &sketch.lines),
                     (ArrayKind::Arc, &sketch.arcs),
+                    (ArrayKind::Ellipse, &sketch.ellipses),
+                    (ArrayKind::Spline, &sketch.splines),
+                    (ArrayKind::Parabola, &sketch.parabolas),
                 ] {
                     for (slot, &record) in (0..=u16::MAX).zip(array) {
                         let entity = records.entity(record);
@@ -1019,10 +1192,94 @@ pub(super) fn project_relation_tables_with_cache(
                     }
                 }
             }
-            if sketch.rows.is_empty() {
+            let projected = |record: usize| {
+                let at = external_pointer(&lane.native_payload, record)?;
+                let exact = context.exact?;
+                exact.known_tags(&lane.id)?;
+                Some(RowPlace::Outside(exact.projection(&lane.id, at).cloned()))
+            };
+            if let Some(bound) = block_sketch {
+                let center = |entry: &WalkedEntry| {
+                    let slot = entry.form.center()?;
+                    let own = read.slots.get(&(bound.clone(), ArrayKind::Point, slot));
+                    let own = own.map(|entity| RowPlace::Own(SketchLocus::Entity(entity.clone())));
+                    own.or_else(|| projected(*sketch.points.get(usize::from(slot))?))
+                };
+                let groups = sketch.groups.iter().map(|group| RowGroup {
+                    sketch: bound.clone(),
+                    lane: lane_key.to_owned(),
+                    centers: group.entries.iter().map(center).collect(),
+                    group: group.clone(),
+                });
+                let groups = groups.collect::<Vec<_>>();
+                read.groups.extend(groups);
+            }
+            if sketch.rows.is_empty() && sketch.dimensions.is_empty() {
                 continue;
             }
             let curves = CurveIndex::new(&lane.native_payload, sketch);
+            let resolve = |operand: &RowOperand| {
+                let kind = operand_kind(operand, &kinds, classes);
+                let record = kind.and_then(|kind| sketch.record(kind, operand.slot));
+                let marker = record.and_then(|record| records.marker(record));
+                let entity = record
+                    .and_then(|record| records.entity(record))
+                    .filter(|entity| kind.is_some() && geometry_kind(entity) == kind)
+                    .map(|entity| entity.id().clone());
+                let locus = match kind {
+                    Some(ArrayKind::Point) => point_locus_on_curves(
+                        &lane.native_payload,
+                        sketch,
+                        &curves,
+                        operand.slot,
+                        &records,
+                    )
+                    .or_else(|| entity.clone().map(SketchLocus::Entity)),
+                    Some(_) => entity.clone().map(SketchLocus::Entity),
+                    None => None,
+                };
+                Resolved {
+                    kind,
+                    tag: operand.tag.clone(),
+                    slot: operand.slot,
+                    record,
+                    marker,
+                    entity,
+                    locus,
+                }
+            };
+            if let Some(bound) = block_sketch {
+                let in_sketch = |entity: &SketchEntityId| {
+                    let owner = entities.get(entity);
+                    owner.is_some_and(|owner| &owner.sketch == bound)
+                };
+                let applied = sketch.dimensions.iter();
+                let applied = applied.filter(|dimension| dimension.applied);
+                let dimensions = applied.filter_map(|dimension| {
+                    let handles = dimension.operands.iter();
+                    let handles = handles.filter(|(class, _)| class_kind(class).is_some());
+                    let operands = handles.map(|(class, slot)| {
+                        let operand = resolve(&RowOperand {
+                            tag: HandleTag::Declared(class.clone()),
+                            slot: (*slot)?,
+                        });
+                        let own = operand.locus.clone();
+                        let own = own.filter(|_| operand.complete(in_sketch));
+                        let place = own.map(RowPlace::Own);
+                        Some((operand.kind?, place.or_else(|| projected(operand.record?))?))
+                    });
+                    Some(RowDimension {
+                        id: SketchConstraintId::mint(row_id(lane_key, dimension.at)).ok()?,
+                        sketch: bound.clone(),
+                        class: dimension.class.clone(),
+                        name: dimension.name.clone(),
+                        measure: dimension.measure,
+                        operands: operands.collect(),
+                    })
+                });
+                let dimensions = dimensions.collect::<Vec<_>>();
+                read.dimensions.extend(dimensions);
+            }
             for row in &sketch.rows {
                 let row_identity = row_id(lane_key, row.offset);
                 let earlier = existing.get(&row_identity).copied();
@@ -1031,55 +1288,29 @@ pub(super) fn project_relation_tables_with_cache(
                 {
                     continue;
                 }
-                let mut resolved = Vec::new();
-                let mut owners = HashSet::new();
-                for operand in &row.operands {
-                    let kind = operand_kind(operand, &kinds, classes);
-                    let record = kind.and_then(|kind| sketch.record(kind, operand.slot));
-                    let marker = record.and_then(|record| records.marker(record));
-                    if let Some(feature) = marker.and_then(|marker| marker.feature_ref.as_deref()) {
-                        owners.insert(feature);
-                    }
-                    let entity = record
-                        .and_then(|record| records.entity(record))
-                        .filter(|entity| kind.is_some() && geometry_kind(entity) == kind)
-                        .map(|entity| entity.id().clone());
-                    let locus = match kind {
-                        Some(ArrayKind::Point) => point_locus_on_curves(
-                            &lane.native_payload,
-                            sketch,
-                            &curves,
-                            operand.slot,
-                            &records,
-                        )
-                        .or_else(|| entity.clone().map(SketchLocus::Entity)),
-                        Some(_) => entity.clone().map(SketchLocus::Entity),
-                        None => None,
-                    };
-                    resolved.push(Resolved {
-                        kind,
-                        tag: operand.tag.clone(),
-                        slot: operand.slot,
-                        record,
-                        marker,
-                        entity,
-                        locus,
-                    });
-                }
-                let feature = match owners.into_iter().collect::<Vec<_>>()[..] {
-                    [feature] => feature,
-                    [] => match block_feature {
-                        Some(feature) => feature,
-                        None => continue,
-                    },
-                    _ => continue,
+                let resolved = row.operands.iter().map(resolve).collect::<Vec<_>>();
+                let owners = resolved.iter().filter_map(|operand| operand.marker);
+                let owners = owners.filter_map(|marker| marker.feature_ref.as_deref());
+                let owners = owners.collect::<HashSet<_>>();
+                let block_owner = UnownedRow {
+                    id: row_identity.clone(),
+                    feature: block_feature.map(str::to_owned),
                 };
-                let bound = sketches_by_feature.get(feature).copied();
-                let lane_sketch = lane_sketches
-                    .get(feature)
-                    .filter(|_| !bound.is_some_and(is_profile_stream_sketch))
-                    .and_then(most_named);
-                let Some(sketch_id) = lane_sketch.or(bound) else {
+                let owner = match owners.into_iter().collect::<Vec<_>>()[..] {
+                    [feature] => Some(feature),
+                    [] => block_feature,
+                    _ => None,
+                };
+                let owned = owner.and_then(|feature| {
+                    let bound = sketches_by_feature.get(feature).copied();
+                    let lane_sketch = lane_sketches
+                        .get(feature)
+                        .filter(|_| !bound.is_some_and(is_profile_stream_sketch))
+                        .and_then(most_named);
+                    lane_sketch.or(bound)
+                });
+                let Some(sketch_id) = shared.or(owned) else {
+                    unowned.push(block_owner);
                     continue;
                 };
                 let in_sketch = |entity: &SketchEntityId| {
@@ -1098,12 +1329,6 @@ pub(super) fn project_relation_tables_with_cache(
                 };
                 let rank = resolution(&definition);
                 let relation = if rank < 2 {
-                    let projected = |record: usize| {
-                        let at = external_pointer(&lane.native_payload, record)?;
-                        let exact = context.exact?;
-                        exact.known_tags(&lane.id)?;
-                        Some(RowPlace::Outside(exact.projection(&lane.id, at).cloned()))
-                    };
                     row_relation(row, &resolved, in_sketch, projected)
                 } else {
                     None
@@ -1140,6 +1365,9 @@ pub(super) fn project_relation_tables_with_cache(
                     }
                 }
             }
+        }
+        if walked.is_some() {
+            read.unowned.insert(lane.id.clone(), unowned);
         }
     }
     read
@@ -1202,6 +1430,9 @@ fn native_definition(
                 Some(ArrayKind::Point) => "point",
                 Some(ArrayKind::Line) => "line",
                 Some(ArrayKind::Arc) => "arc",
+                Some(ArrayKind::Ellipse) => "ellipse",
+                Some(ArrayKind::Spline) => "spline",
+                Some(ArrayKind::Parabola) => "parabola",
                 None => "unknown",
             };
             let resolved = operand.record.is_some() && operand.complete(in_sketch);
