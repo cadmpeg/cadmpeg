@@ -746,6 +746,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfileHoleBoundaryInferred,
     FeatureProfileRegionHoleInferred,
     FeatureProfileRegionDivisionAssumed,
+    FeatureProfileRegionDivisionSkipped,
     FeatureProfileTransitionRegionAssumed,
     FeatureProfilePartsOutlineAssumed,
     FeatureProfileLengthenedLineAssumed,
@@ -1884,6 +1885,7 @@ impl F3dLossCode {
             Self::FeatureProfileHoleBoundaryInferred => "feature.profile-hole-boundary-inferred",
             Self::FeatureProfileRegionHoleInferred => "feature.profile-region-hole-inferred",
             Self::FeatureProfileRegionDivisionAssumed => "feature.profile-region-division-assumed",
+            Self::FeatureProfileRegionDivisionSkipped => "feature.profile-region-division-skipped",
             Self::FeatureProfileTransitionRegionAssumed => {
                 "feature.profile-transition-region-assumed"
             }
@@ -2957,6 +2959,7 @@ impl F3dLossCode {
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
+            | Self::FeatureProfileRegionDivisionSkipped
             | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfilePartsOutlineAssumed
             | Self::FeatureProfileLengthenedLineAssumed
@@ -3749,6 +3752,7 @@ impl F3dLossCode {
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
+            | Self::FeatureProfileRegionDivisionSkipped
             | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfilePartsOutlineAssumed
             | Self::FeatureProfileLengthenedLineAssumed
@@ -4802,6 +4806,7 @@ mod tests {
                 "feature.profile-hole-boundary-inferred",
                 "feature.profile-region-hole-inferred",
                 "feature.profile-region-division-assumed",
+                "feature.profile-region-division-skipped",
                 "feature.profile-transition-region-assumed",
                 "feature.profile-parts-outline-assumed",
                 "feature.profile-lengthened-line-assumed",

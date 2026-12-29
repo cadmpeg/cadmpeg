@@ -247,3 +247,102 @@ fn half_line_span_match_records_loss_note() {
         loss.code == crate::loss::F3dLossCode::FeatureProfileHalfLineSpanAssumed.kind()
     }));
 }
+
+#[test]
+fn edge_entity_faces_follows_loop_coedges_over_disagreeing_owner_loop() {
+    use cadmpeg_f3d_native::history_records::AsmHistoricalCoedge;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+
+    let mut topo = face_member_topology(false);
+    topo.faces.push(20);
+    topo.loops.push(21);
+    topo.face_loops.push(AsmHistoricalRelation {
+        owner_ref: 20,
+        member_refs: vec![21],
+    });
+    topo.coedges.push(30);
+    topo.loop_coedges.push(AsmHistoricalRelation {
+        owner_ref: 11,
+        member_refs: vec![30],
+    });
+    topo.coedge_topology.push(AsmHistoricalCoedge {
+        coedge: 30,
+        owner_loop: 21,
+        edge: 40,
+        next: 30,
+        previous: 30,
+        radial_next: 30,
+    });
+    let faces = topo.entity_faces(AsmHistoricalEntityKind::Edge, 40, true, true);
+    assert!(
+        faces.contains(&10),
+        "expected loop_coedges face 10: {faces:?}"
+    );
+    assert!(
+        !faces.contains(&20),
+        "must not insert disagreeing owner_loop face 20: {faces:?}"
+    );
+}
+
+#[test]
+fn axes_parallel_handles_tiny_angular_tolerance() {
+    let normal = Vector3::new(0.0, 0.0, 1.0);
+    let slightly_off = Vector3::new(5.0e-10, 0.0, 1.0);
+    let beyond = Vector3::new(2.0e-9, 0.0, 1.0);
+    assert!(super::super::axes_parallel(slightly_off, normal, 1.0e-9));
+    assert!(!super::super::axes_parallel(beyond, normal, 1.0e-9));
+}
+
+#[test]
+fn region_division_skipped_emits_loss_code() {
+    use crate::design::profiles::SketchProfileRegion;
+
+    let sk_id = SketchId::mint("f3d:model:sketch#div_skip").unwrap();
+    let outer = circle_entity(&sk_id, "outer", Point2::new(0.0, 0.0), 4.0);
+    let inner = circle_entity(&sk_id, "inner", Point2::new(0.0, 0.0), 1.0);
+    let chord = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#div-chord").unwrap(),
+        sk_id.clone(),
+        SketchGeometry::line(Point2::new(-5.0, 2.0), Point2::new(5.0, 2.0)).unwrap(),
+    );
+    let sketch = make_sketch(
+        "f3d:model:sketch#div_skip",
+        vec![vec![outer.id().clone()], vec![inner.id().clone()]],
+    );
+    let entities = [outer, inner, chord];
+    let mut profile = ProfileRef::Planar(
+        PlanarProfileRef::sketch_regions(
+            sk_id,
+            vec![SketchProfileRegion::loops(0, vec![]).unwrap()],
+        )
+        .unwrap(),
+    );
+    let mut losses = Vec::new();
+    let result = crate::test_support::with_decode_context(|ctx| {
+        let profile_work = ProfileGeometryWork::new();
+        let scope_histories = HashMap::new();
+        let resolution = ExtrudeProfileResolution {
+            entities: &entities,
+            spatial_sketches: &[],
+            spatial_entities: &[],
+            histories: &[],
+            scope_histories: &scope_histories,
+            linear_tolerance: EPS,
+            angular_tolerance: 1.0e-9,
+            profile_work: &profile_work,
+            ctx,
+        };
+        super::super::divide_loop_regions(
+            &mut profile,
+            std::slice::from_ref(&sketch),
+            &resolution,
+            None,
+            "extrude#1",
+            &mut losses,
+        )
+    });
+    assert!(result.is_none());
+    assert!(losses.iter().any(|loss| {
+        loss.code == crate::loss::F3dLossCode::FeatureProfileRegionDivisionSkipped.kind()
+    }));
+}

@@ -1940,7 +1940,6 @@ impl AsmHistoricalTopology {
                 .filter(|coedge| coedge.edge == edge_ref)
             {
                 add_coedge_loops(coedge.coedge, out);
-                out.insert(coedge.owner_loop);
             }
         };
         match kind {

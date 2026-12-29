@@ -44,7 +44,7 @@ fn divide(
     sketch: &Sketch,
     entities: &[SketchEntity],
     regions: &[SketchProfileRegion],
-) -> Option<Vec<SketchProfileRegion>> {
+) -> LoopDivision {
     atomic_loop_regions(
         sketch,
         entities,
@@ -59,7 +59,7 @@ fn region_whose_hole_skips_a_nested_loop_divides_at_that_loop() {
     let (sketch, entities) = circles(&[(0.0, 9.0), (0.0, 1.0), (0.0, 4.0)]);
     assert_eq!(
         divide(&sketch, &entities, &[loops(0, &[1])]),
-        Some(vec![loops(0, &[2]), loops(2, &[1])])
+        LoopDivision::Divided(vec![loops(0, &[2]), loops(2, &[1])])
     );
 }
 
@@ -68,20 +68,26 @@ fn region_that_lists_no_hole_for_an_inner_loop_covers_that_loop() {
     let (sketch, entities) = circles(&[(0.0, 4.0), (0.0, 1.0), (20.0, 1.0)]);
     assert_eq!(
         divide(&sketch, &entities, &[loops(0, &[]), loops(2, &[])]),
-        Some(vec![loops(0, &[1]), loops(1, &[]), loops(2, &[])])
+        LoopDivision::Divided(vec![loops(0, &[1]), loops(1, &[]), loops(2, &[])])
     );
 }
 
 #[test]
 fn hole_outside_its_exterior_leaves_the_regions_undivided() {
     let (sketch, entities) = circles(&[(0.0, 4.0), (20.0, 1.0), (0.0, 1.0)]);
-    assert_eq!(divide(&sketch, &entities, &[loops(0, &[1])]), None);
+    assert_eq!(
+        divide(&sketch, &entities, &[loops(0, &[1])]),
+        LoopDivision::Unchanged
+    );
 }
 
 #[test]
 fn loop_that_crosses_the_exterior_leaves_the_regions_undivided() {
     let (sketch, entities) = circles(&[(0.0, 4.0), (0.0, 1.0), (4.0, 2.0)]);
-    assert_eq!(divide(&sketch, &entities, &[loops(0, &[])]), None);
+    assert_eq!(
+        divide(&sketch, &entities, &[loops(0, &[])]),
+        LoopDivision::Unchanged
+    );
 }
 
 #[test]
@@ -197,7 +203,10 @@ fn self_intersecting_loop_leaves_the_regions_undivided() {
         ],
         native_ref: None,
     };
-    assert_eq!(divide(&sketch, &entities, &[loops(0, &[])]), None);
+    assert_eq!(
+        divide(&sketch, &entities, &[loops(0, &[])]),
+        LoopDivision::Refused
+    );
 }
 
 #[test]
@@ -209,5 +218,32 @@ fn unlooped_curve_crossing_outer_leaves_the_regions_undivided() {
         sketch.id.clone(),
         SketchGeometry::line(Point2::new(-5.0, 2.0), Point2::new(5.0, 2.0)).unwrap(),
     ));
-    assert_eq!(divide(&sketch, &entities, &[loops(0, &[])]), None);
+    assert_eq!(
+        divide(&sketch, &entities, &[loops(0, &[])]),
+        LoopDivision::Refused
+    );
+}
+
+#[test]
+fn unrelated_text_and_exterior_touching_curve_do_not_block_division() {
+    let (sketch, mut entities) = circles(&[(0.0, 4.0), (0.0, 1.0)]);
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#note").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::Text(Box::new(
+            cadmpeg_f3d_native::records::sketch_geometry::SketchText {
+                text: "label".to_owned(),
+                ..crate::test_support::sketch_text::neutral_text_record()
+            },
+        )),
+    ));
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#outside-spur").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::line(Point2::new(4.0, 0.0), Point2::new(8.0, 0.0)).unwrap(),
+    ));
+    assert_eq!(
+        divide(&sketch, &entities, &[loops(0, &[])]),
+        LoopDivision::Divided(vec![loops(0, &[1]), loops(1, &[])])
+    );
 }
