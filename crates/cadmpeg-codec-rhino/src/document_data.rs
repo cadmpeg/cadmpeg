@@ -31,7 +31,6 @@ const RENDER_SETTINGS: u32 = 0x2000_803d;
 const RENDER_USERDATA: u32 = 0x2000_8136;
 const ANONYMOUS: u32 = 0x4000_8000;
 const CLASS_USERDATA: u32 = 0x0002_7ffd;
-const CLASS_END: u32 = 0x8002_7fff;
 
 #[derive(Debug, PartialEq, Eq)]
 struct RenderUserdataDescriptor {
