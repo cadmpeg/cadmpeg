@@ -84,7 +84,7 @@ pub(crate) fn visit_resolved_states(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     visit: &mut dyn FnMut(StateView<'_, '_>) -> Result<(), ResourceLimit>,
-) -> Result<(), ResourceLimit> {
+) -> Result<(), CodecError> {
     let design = std::sync::Arc::new(DesignRecords::new(ir));
     let records = ProcessRecords::new(design.clone());
     visit_states(
@@ -100,7 +100,7 @@ fn visit_states<'a>(
     index: &DesignRecords<'a>,
     scope: impl Fn(&ProcessState) -> Option<&'a str>,
     visit: &mut dyn FnMut(StateView<'_, '_>) -> Result<(), ResourceLimit>,
-) -> Result<(), ResourceLimit> {
+) -> Result<(), CodecError> {
     let ir = index.ir;
     let evaluations = &ir.design.evaluations;
     let states = &ir.process.states;
@@ -123,17 +123,13 @@ fn visit_states<'a>(
     if holders.is_empty() {
         return Ok(());
     }
-    let graph =
-        match Resolver::graph_for_deltas(ctx, index, None, records().filter_map(Stored::delta)) {
-            Ok(graph) => graph,
-            Err(CodecError::ResourceLimit(limit)) => return Err(limit),
-            Err(_) => return Ok(()),
-        };
+    let graph = Resolver::graph_for_deltas(ctx, index, None, records().filter_map(Stored::delta))?;
     let resolver = Resolver::new(index, &graph);
     let mut seen = HashSet::with_capacity_and_hasher(total_records, FastBuildHasher::default());
     let firsts: Vec<bool> = records()
         .map(|record| seen.insert((matches!(record, Stored::Process(_)), record.id())))
         .collect();
+    let mut first_error: Option<CodecError> = None;
     for (forest, process) in [
         (Forest::of_evaluations(evaluations), false),
         (Forest::of_process_states(evaluations, states, &scope), true),
@@ -142,38 +138,52 @@ fn visit_states<'a>(
         let bottoms: Vec<_> = bottoms.into_iter().collect();
         let resolved = Schedule::at_once(cadmpeg_core::parallelism())
             .map(bottoms.len(), |at| resolver.bottom(false, bottoms[at].0));
+        let mut walked = Ok(());
         for ((_, roots), state) in bottoms.into_iter().zip(resolved) {
             let state = match state {
                 Ok(Some(state)) => state,
                 Ok(None) => continue,
-                Err(CodecError::ResourceLimit(limit)) => return Err(limit),
-                Err(_) => return Ok(()),
-            };
-            let walked = forest.walk_roots(state, &roots, &children, true, |at, record, state| {
-                let Some(delta) = record.delta() else {
-                    return Ok(());
-                };
-                let applied = state.apply(false, delta, None)?;
-                let holder = record.id();
-                if process != matches!(record, Stored::Process(_)) || !firsts[at] {
-                    return Ok(());
+                Err(error) => {
+                    walked = Err(error);
+                    break;
                 }
-                visit(StateView {
-                    holder,
-                    forest: &forest,
-                    at,
-                    state,
-                    applied: &applied,
-                    holders: &holders,
+            };
+            if let Err(error) =
+                forest.walk_roots(state, &roots, &children, true, |at, record, state| {
+                    let Some(delta) = record.delta() else {
+                        return Ok(());
+                    };
+                    let applied = state.apply(false, delta, None)?;
+                    let holder = record.id();
+                    if process != matches!(record, Stored::Process(_)) || !firsts[at] {
+                        return Ok(());
+                    }
+                    visit(StateView {
+                        holder,
+                        forest: &forest,
+                        at,
+                        state,
+                        applied: &applied,
+                        holders: &holders,
+                    })
+                    .map_err(CodecError::from)
                 })
-                .map_err(CodecError::from)
-            });
-            match walked {
-                Ok(()) => {}
-                Err(CodecError::ResourceLimit(limit)) => return Err(limit),
-                Err(_) => return Ok(()),
+            {
+                walked = Err(error);
+                break;
+            }
+        }
+        if let Err(error) = walked {
+            if matches!(error, CodecError::ResourceLimit(_)) {
+                return Err(error);
+            }
+            if first_error.is_none() {
+                first_error = Some(error);
             }
         }
     }
-    Ok(())
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
