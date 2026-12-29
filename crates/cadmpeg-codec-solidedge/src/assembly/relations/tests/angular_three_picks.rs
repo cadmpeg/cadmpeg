@@ -75,7 +75,7 @@ fn assert_fields(result: &DecodeResult, dimension: Option<u32>, suppressed: Opti
 }
 
 fn controls(record: &Map<String, Value>) -> NativeBytes {
-    serde_json::from_value(record["unread_controls"].clone()).unwrap()
+    cadmpeg_core::serde_erase::json::from_value(record["unread_controls"].clone()).unwrap()
 }
 
 #[test]
