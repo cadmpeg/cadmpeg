@@ -2386,7 +2386,7 @@ mod tests {
         previous.node_index = 1;
         let mut state = delta_state("state#2".into(), "history", 2);
         state.node_index = 0;
-        state.previous_ref = Some(previous.id.clone());
+        state.previous_ref = Some(previous.node_index);
         state.transition = Some(AsmHistoricalTransition {
             geometry_unchanged: false,
             previous_state_id: Some(1),
