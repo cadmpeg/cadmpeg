@@ -3972,12 +3972,17 @@ pub(super) struct FeatureEdgePick {
     pub(super) number: u32,
 }
 
-/// The edges that each feature operation picks, by the id of its label.
-pub(super) fn feature_operation_edge_picks(
+/// Gives `visit` the bytes of each feature-history section, its operations by
+/// header offset and payload, and the ids of their labels.
+fn visit_feature_history_operations(
     container: &Container,
-) -> Result<BTreeMap<String, Vec<FeatureEdgePick>>, cadmpeg_core::CodecError> {
+    mut visit: impl FnMut(
+        &[u8],
+        &[(usize, crate::om::operation_record::OperationPayload<'_>)],
+        &[String],
+    ),
+) -> Result<(), cadmpeg_core::CodecError> {
     let sections = container.om_sections()?;
-    let mut picks = BTreeMap::new();
     for history in feature_history_sections(container, &sections, None)? {
         let (entry, section) = &sections[history.position];
         let bytes = entry
@@ -4002,7 +4007,18 @@ pub(super) fn feature_operation_edge_picks(
                 format_feature_history_id("operation-label", &section_key, *ordinal, None)
             })
             .collect::<Vec<_>>();
-        let edges = crate::om::edge_picks::picked_edges(bytes, &operations);
+        visit(bytes, &operations, &labels);
+    }
+    Ok(())
+}
+
+/// The edges that each feature operation picks, by the id of its label.
+pub(super) fn feature_operation_edge_picks(
+    container: &Container,
+) -> Result<BTreeMap<String, Vec<FeatureEdgePick>>, cadmpeg_core::CodecError> {
+    let mut picks = BTreeMap::new();
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let edges = crate::om::edge_picks::picked_edges(bytes, operations);
         for (label, edges) in labels.iter().zip(edges) {
             let Some(edges) = edges else {
                 continue;
@@ -4018,8 +4034,128 @@ pub(super) fn feature_operation_edge_picks(
                 .collect();
             picks.insert(label.clone(), edges);
         }
-    }
+    })?;
     Ok(picks)
+}
+
+/// The label of the `DATUM_CSYS` on which each sketch lies, by the id of the
+/// label of the sketch.
+pub(super) fn feature_sketch_frames(
+    container: &Container,
+) -> Result<BTreeMap<String, String>, cadmpeg_core::CodecError> {
+    let mut frames = BTreeMap::new();
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let stated = crate::om::sketch_frames::sketch_frames(bytes, operations);
+        for (label, frame) in labels.iter().zip(stated) {
+            if let Some(frame) = frame {
+                frames.insert(label.clone(), labels[frame].clone());
+            }
+        }
+    })?;
+    Ok(frames)
+}
+
+/// A body of a feature-history section: the number of the section and that of
+/// the name record of the body.
+pub(super) type HistoryBody = (usize, usize);
+
+/// The bodies that a feature operation combines and writes.
+pub(super) struct FeatureBodies {
+    /// The targets and the tools. `None` where they do not read.
+    pub(super) combined: Option<[Vec<HistoryBody>; 2]>,
+    pub(super) written: Vec<HistoryBody>,
+}
+
+/// The bodies of each feature operation, by the id of its label.
+pub(super) fn feature_operation_bodies(
+    container: &Container,
+) -> Result<BTreeMap<String, FeatureBodies>, cadmpeg_core::CodecError> {
+    let mut bodies = BTreeMap::new();
+    let mut section = 0;
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let named = |numbers: Vec<usize>| {
+            numbers
+                .into_iter()
+                .map(|number| (section, number))
+                .collect::<Vec<_>>()
+        };
+        let stated = crate::om::boolean_bodies::operation_bodies(bytes, operations);
+        for (label, stated) in labels.iter().zip(stated) {
+            let bodies_of = FeatureBodies {
+                combined: stated
+                    .combined
+                    .map(|combined| [named(combined.targets), named(combined.tools)]),
+                written: named(stated.written.into_iter().collect()),
+            };
+            bodies.insert(label.clone(), bodies_of);
+        }
+        section += 1;
+    })?;
+    Ok(bodies)
+}
+
+/// What a `Pattern Feature` operation repeats, by the ids of operation labels.
+pub(super) struct FeaturePatternMembers {
+    pub(super) seeds: Vec<String>,
+    pub(super) copies: Option<FeaturePatternCopies>,
+}
+
+/// The operations of the seeds and of the instances of a pattern.
+pub(super) struct FeaturePatternCopies {
+    /// The seeds and the operations that they own.
+    pub(super) originals: Vec<String>,
+    pub(super) members: Vec<FeaturePatternMember>,
+}
+
+pub(super) struct FeaturePatternMember {
+    /// The place in the grid of the pattern, from 0 in each direction.
+    pub(super) place: [u32; 2],
+    /// The `Instance Feature` operations of the instance.
+    pub(super) instances: Vec<String>,
+    /// The operations that these own.
+    pub(super) copies: Vec<String>,
+}
+
+/// The seeds and members of each `Pattern Feature`, by the id of its label.
+pub(super) fn feature_pattern_members(
+    container: &Container,
+) -> Result<BTreeMap<String, FeaturePatternMembers>, cadmpeg_core::CodecError> {
+    let mut patterns = BTreeMap::new();
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let ids = |operations: BTreeSet<usize>| {
+            operations
+                .into_iter()
+                .map(|operation| labels[operation].clone())
+                .collect::<Vec<_>>()
+        };
+        let members = crate::om::pattern_members::pattern_members(bytes, operations);
+        for (label, members) in labels.iter().zip(members) {
+            let Some(members) = members else {
+                continue;
+            };
+            let copies = members.copies.map(|copies| FeaturePatternCopies {
+                originals: ids(copies.originals),
+                members: copies
+                    .members
+                    .into_iter()
+                    .map(|member| FeaturePatternMember {
+                        place: member.place,
+                        instances: ids(member.instances),
+                        copies: ids(member.copies),
+                    })
+                    .collect(),
+            });
+            let seeds = members.seeds.into_iter().map(|seed| labels[seed].clone());
+            patterns.insert(
+                label.clone(),
+                FeaturePatternMembers {
+                    seeds: seeds.collect(),
+                    copies,
+                },
+            );
+        }
+    })?;
+    Ok(patterns)
 }
 
 pub(super) fn feature_boolean_operations(

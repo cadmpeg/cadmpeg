@@ -54,22 +54,15 @@ pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
         let lists = |items: &[Placed], listed: fn(&Drawing) -> bool| {
             items.iter().all(|item| accepts(&item.drawing, listed))
         };
-        if drawing
-            .assets
-            .iter()
-            .any(|asset| !assets.contains(asset.as_str()))
-        {
-            error(cadmpeg_ir::rule!(
-                "drawings.asset-unresolved",
-                "drawing asset names no asset"
-            ));
+        for asset in &drawing.assets {
+            if !assets.contains(asset.as_str()) {
+                error(cadmpeg_ir::rule!(
+                    "drawings.asset-unresolved",
+                    "drawing asset {asset} names no asset"
+                ));
+            }
         }
-        for key in drawing
-            .native_options
-            .keys()
-            .filter(|key| drawing.source_settings.contains_key(*key))
-        {
-            let key = key.as_str();
+        for key in super::shared_option_keys(&drawing.native_options, &drawing.source_settings) {
             error(cadmpeg_ir::rule!(
                 "drawings.key-both-native-options-source-settings",
                 "key {key:?} is in both native_options and source_settings of one record"
@@ -438,6 +431,30 @@ mod tests {
         stated.assets = vec![cadmpeg_ir::assets::AssetId::mint("test:model:drawing#view").unwrap()];
         ir.model.drawings = vec![stated];
         assert_eq!(flagged(&ir), ["test:model:drawing#view"]);
+    }
+
+    #[test]
+    fn an_absent_drawing_asset_is_reported_once_in_full_validation() {
+        let mut ir = CadIr::empty();
+        let mut stated = drawing("view", view());
+        let missing = cadmpeg_ir::assets::AssetId::mint("test:model:asset#missing").unwrap();
+        stated.assets = vec![missing.clone()];
+        ir.model.drawings = vec![stated];
+        let report = crate::validate::validate_neutral(&ir).expect("validate");
+        let errors: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|finding| {
+                finding.check == cadmpeg_ir::report::check::Check::ReferentialIntegrity
+                    && finding.entity.as_deref() == Some("test:model:drawing#view")
+            })
+            .collect();
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert!(
+            errors[0].message.contains(missing.as_str()),
+            "expected missing id in {:?}",
+            errors[0].message
+        );
     }
 
     #[test]

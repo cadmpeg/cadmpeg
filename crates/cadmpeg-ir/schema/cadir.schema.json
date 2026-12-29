@@ -54150,7 +54150,7 @@
                 },
                 "inside_radius": {
                   "description": "The inside radius.",
-                  "$ref": "#/$defs/Dimension_PositiveLength_ParameterId"
+                  "$ref": "#/$defs/Dimension_NonNegativeLength_ParameterId"
                 },
                 "relief": {
                   "description": "The bend relief.",
