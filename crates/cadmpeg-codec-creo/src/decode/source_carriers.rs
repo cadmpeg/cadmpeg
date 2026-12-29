@@ -261,7 +261,9 @@ impl CarrierGeometry for CurveGeometry {
     }
 }
 
-trait ScaledProcedural: cadmpeg_ir::brep::procedural::ProceduralConstruction {
+pub(super) trait ScaledProcedural:
+    cadmpeg_ir::brep::procedural::ProceduralConstruction
+{
     fn scale_mm(&mut self, scale: PositiveReal) -> Result<(), CodecError>;
 }
 
