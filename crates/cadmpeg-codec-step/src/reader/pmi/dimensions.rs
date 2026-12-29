@@ -466,7 +466,7 @@ mod tests {
             2,
             NonzeroVector::new([0.6000000000000001, 0.8, 0.0]).expect("unit"),
         );
-        let mut dimension = PmiDimension::default();
+        let mut dimension = PmiDimension::new(PmiDimensionKind::Linear);
         let mut losses = Vec::new();
         statements.apply_direction(10, &mut dimension, &mut losses);
         assert!(dimension.along.is_some());

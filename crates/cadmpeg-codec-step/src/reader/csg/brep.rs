@@ -738,7 +738,7 @@ fn diagonal(points: &[Point3]) -> f64 {
 }
 
 fn ord_bits(value: f64) -> u64 {
-    let bits = value.to_bits();
+    let bits = if value == 0.0 { 0.0 } else { value }.to_bits();
     if bits >> 63 != 0 {
         !bits
     } else {

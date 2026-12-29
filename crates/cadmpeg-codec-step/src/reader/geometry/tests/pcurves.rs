@@ -115,7 +115,7 @@ fn trimmed_curve_resolves_a_surface_curve_basis_carrier() {
 
 #[test]
 fn pcurve_trimmed_opposed_sense_has_an_ordered_parameter_range() {
-    let decoded = crate::test_support::decode_sheet(&[
+    let decoded = crate::test_support::exchange::decode_sheet(&[
         ("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);"),
         (
             "#54=LINE('',#51,#53);",
@@ -569,7 +569,7 @@ fn decode_maps_a_two_dimensional_polyline_to_a_pcurve_nurbs() {
 
 #[test]
 fn planar_pcurve_coordinates_follow_the_document_length_unit() {
-    let decoded = crate::test_support::decode_sheet(&[(
+    let decoded = crate::test_support::exchange::decode_sheet(&[(
         "SI_UNIT(.MILLI.,.METRE.)",
         "SI_UNIT(.CENTI.,.METRE.)",
     )]);
@@ -628,7 +628,7 @@ fn cylindrical_pcurve_uses_surface_parameter_without_degree_repair() {
 
 #[test]
 fn bounded_surface_curve_resolves_its_3d_curve_and_pcurve() {
-    let decoded = crate::test_support::decode_sheet(&[(
+    let decoded = crate::test_support::exchange::decode_sheet(&[(
         "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
         "#57=BOUNDED_SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
     )]);

@@ -2102,7 +2102,7 @@ fn style_application_order(
             last = Some(current);
             count = count.checked_add(1)?;
         }
-        if chain.cut_by_cycle || !exchange.records().contains_key(&last?) {
+        if chain.cut_by_cycle || !exchange.records().contains_key(last?) {
             return None;
         }
         count.checked_sub(1)

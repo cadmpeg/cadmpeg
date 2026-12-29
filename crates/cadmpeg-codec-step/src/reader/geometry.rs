@@ -3433,7 +3433,13 @@ pub(super) fn associate_pcurve_supports(exchange: &Exchange, ir: &mut CadIr, ind
         let Some(surface_index) = index.surfaces.get(&surface_id).copied() else {
             continue;
         };
-        attach_geometry_source(ir, FreeCarrier::Surface(surface_index.0), pcurve_id, None);
+        if ir.geometry.surfaces[surface_index.0]
+            .source_object
+            .is_none()
+        {
+            ir.geometry.surfaces[surface_index.0].source_object =
+                Some(super::step_source_association(pcurve_id));
+        }
     }
 }
 
