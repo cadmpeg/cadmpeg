@@ -75,7 +75,7 @@ const CIRCULAR_STEP: &str = "D2";
 const CIRCULAR_ARMS: [[&str; 2]; 2] = [["D1", CIRCULAR_STEP], ["D4", "D5"]];
 const CIRCULAR_TURNS: [&str; 2] = ["D3", "D6"];
 
-fn count(value: f64) -> Option<u32> {
+pub(super) fn count(value: f64) -> Option<u32> {
     truncate_f64_to_u32(value).filter(|count| *count > 0 && f64::from(*count) == value)
 }
 

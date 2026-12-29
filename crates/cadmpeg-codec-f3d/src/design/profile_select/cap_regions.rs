@@ -34,6 +34,7 @@ pub(super) mod overlap;
 pub(super) mod placed;
 pub(super) mod section_face;
 pub(super) mod spatial;
+pub(super) mod turned;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -1462,39 +1463,15 @@ fn unique_state_pair_with_envelopes(
     after_history.topology_pair_with_envelopes(before_state, after_state)
 }
 
-enum CoedgeRefs<'a> {
-    One(&'a AsmHistoricalCoedge),
-    Two([&'a AsmHistoricalCoedge; 2]),
-    Many(Vec<&'a AsmHistoricalCoedge>),
-}
-
-impl<'a> CoedgeRefs<'a> {
-    #[inline]
-    fn as_slice(&self) -> &[&'a AsmHistoricalCoedge] {
-        match self {
-            Self::One(row) => std::slice::from_ref(row),
-            Self::Two(pair) => pair.as_slice(),
-            Self::Many(rows) => rows.as_slice(),
-        }
-    }
-
-    #[inline]
-    fn push(&mut self, row: &'a AsmHistoricalCoedge) {
-        match self {
-            Self::One(first) => *self = Self::Two([*first, row]),
-            Self::Two([a, b]) => *self = Self::Many(vec![*a, *b, row]),
-            Self::Many(rows) => rows.push(row),
-        }
-    }
-}
-
 struct CoedgesByEdge<'a> {
-    by_edge: FastMap<i64, CoedgeRefs<'a>>,
+    by_edge: FastMap<i64, crate::small_list::SmallList<&'a AsmHistoricalCoedge>>,
 }
 
 impl<'a> CoedgesByEdge<'a> {
     fn get(&self, edge: i64) -> Option<&[&'a AsmHistoricalCoedge]> {
-        self.by_edge.get(&edge).map(CoedgeRefs::as_slice)
+        self.by_edge
+            .get(&edge)
+            .map(crate::small_list::SmallList::as_slice)
     }
 }
 
@@ -1576,15 +1553,13 @@ impl<'a> HistoricalTopologyIndex<'a> {
     fn coedges_by_edge(&self) -> &CoedgesByEdge<'a> {
         self.coedges_by_edge.get_or_init(|| {
             use std::hash::BuildHasherDefault;
-            let mut by_edge: FastMap<i64, CoedgeRefs<'a>> = FastMap::with_capacity_and_hasher(
-                self.topology.edge_vertices.len(),
-                BuildHasherDefault::default(),
-            );
+            let mut by_edge: FastMap<i64, crate::small_list::SmallList<&'a AsmHistoricalCoedge>> =
+                FastMap::with_capacity_and_hasher(
+                    self.topology.edge_vertices.len(),
+                    BuildHasherDefault::default(),
+                );
             for row in &self.topology.coedge_topology {
-                by_edge
-                    .entry(row.edge)
-                    .and_modify(|refs| refs.push(row))
-                    .or_insert(CoedgeRefs::One(row));
+                by_edge.entry(row.edge).or_default().push(row);
             }
             CoedgesByEdge { by_edge }
         })

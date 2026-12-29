@@ -82,6 +82,7 @@ mod body_identity;
 mod consumed_slots;
 mod datum_faces;
 mod tail_slots;
+mod tool_entities;
 mod topo;
 
 #[derive(Clone, Copy)]
@@ -575,6 +576,7 @@ fn walk_feature_in_scope(
         given_up: &mut walked.given_up,
         unresolved: Vec::new(),
         loft_losses: Vec::new(),
+        unbound_tools: std::cell::RefCell::default(),
     };
     walker.operation(&mut feature.definition.operation);
     let losses = &mut walked.losses;
@@ -651,6 +653,12 @@ fn walk_feature_in_scope(
     if unbound > 0 {
         losses.push(F3dLossCode::FeatureBodyTailUnbound.note(format!(
             "feature {}: {unbound} body browser nodes of its whole-body reference tail bind no body",
+            feature.id
+        )));
+    }
+    for (record, reason) in walker.unbound_tools.take() {
+        losses.push(F3dLossCode::FeatureCombineToolEntityUnbound.note(format!(
+            "feature {}: the tool {record} stores the entity of its body, and {reason}; the tool stays native",
             feature.id
         )));
     }
@@ -1483,6 +1491,7 @@ struct OperandSlots<'a> {
     member_unresolved: FastMap<OperandKey<'a>, DesignUnresolvedMember>,
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
     vertex_operands: FastSet<OperandKey<'a>>,
+    tool_bodies: tool_entities::ToolBodies<'a>,
     edge_operands: HashMap<OperandKey<'a>, Option<&'a DesignEdgeOperand>>,
 }
 
@@ -1988,6 +1997,7 @@ impl<'a> OperandSlots<'a> {
             member_unresolved,
             face_operands,
             vertex_operands,
+            tool_bodies: tool_entities::bodies(records),
             edge_operands,
         }
     }
@@ -3234,6 +3244,7 @@ struct FeatureWalker<'a, 'b> {
     given_up: &'a mut Vec<GivenUp>,
     unresolved: Vec<(F3dLossCode, String, String)>,
     loft_losses: Vec<(F3dLossCode, String)>,
+    unbound_tools: std::cell::RefCell<BTreeMap<u32, &'static str>>,
 }
 
 impl FeatureWalker<'_, '_> {
@@ -3488,6 +3499,9 @@ impl FeatureWalker<'_, '_> {
         expected: ExpectedKind,
         asm_slot_direct: bool,
     ) -> Option<(Vec<EntityRef>, Exactness)> {
+        if let Some(tool) = self.stored_tool(pick, expected, asm_slot_direct) {
+            return self.resolve_stored_tool(stored, tool);
+        }
         if let Some(found) = self
             .datum_element
             .then(|| self.resolve_datum_input(stored, pick, false))

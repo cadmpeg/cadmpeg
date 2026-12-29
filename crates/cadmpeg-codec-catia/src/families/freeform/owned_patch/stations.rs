@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::View;
 
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
-use crate::families::parameter_map::{interpolated_image, site_image, AffineMap};
+use crate::families::parameter_map::{interpolated_image, is_identity_map, site_image, AffineMap};
 use crate::layout::consolidated_vertex_wide_roster as wide_roster;
 use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::{
@@ -17,7 +17,6 @@ use crate::wire::records::{
 use super::payload;
 
 const STATION_TOLERANCE: f64 = 1.0e-9;
-const SAMPLED_IDENTITY_ROUNDOFF: f64 = 4.0 * f64::EPSILON;
 
 #[derive(Clone, Copy)]
 pub(super) struct Domain<'a> {
@@ -388,15 +387,7 @@ fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Optio
         }
         Class25SourceRelation::Sampled { samples, .. } => {
             let pairs = samples.pairs().map(|pair| [pair[axis], pair[1 - axis]]);
-            site_image(pairs, t).or_else(|| {
-                samples
-                    .pairs()
-                    .all(|[a, b]| {
-                        let roundoff = SAMPLED_IDENTITY_ROUNDOFF * a.abs().max(b.abs());
-                        (a - b).abs() <= STATION_TOLERANCE.max(roundoff)
-                    })
-                    .then_some(t)
-            })
+            site_image(pairs.clone(), t).or_else(|| is_identity_map(pairs).then_some(t))
         }
         Class25SourceRelation::Absent => None,
     }

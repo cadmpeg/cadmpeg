@@ -232,6 +232,7 @@ pub(crate) fn native(name: &str, native_options: NativeOptions) -> Option<Featur
     Some(FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name)?,
         marker: None,
+        geometry: None,
         native_options,
         source_settings: BTreeMap::new(),
     })

@@ -57,6 +57,7 @@ use cadmpeg_f3d_native::records::{
 };
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cap_regions::material::ChangedRegions;
 use picked_loops::{
     loops_of_curves, loops_using, member_run, only_loop, picked_curve, sole_loop, ProfileLoop,
 };
@@ -234,11 +235,13 @@ mod own_rings;
 mod picked_loops;
 mod region_members;
 mod region_outline;
+mod ring_names;
 mod spatial_regions;
 mod stored_loop_cap;
 mod stored_rings;
 mod text_picks;
 mod transition_check;
+mod turned_profile;
 use transition_check::{Checked, ShownBy};
 
 #[derive(Clone, Copy)]
@@ -545,7 +548,7 @@ fn own_ring_profile(
 
 /// The regions over which a stored step changes material.
 struct ChangedMaterial {
-    profile: crate::design::profiles::PlanarProfileRef,
+    shown: ChangedRegions,
     contradicts_rings: bool,
 }
 
@@ -569,28 +572,40 @@ fn changed_material_profile(
         return Ok(None);
     };
     let scoped = resolution.scoped(histories);
-    if let Some(shown) = cap_regions::material::changed_regions(sketch, scoped, states, travel)? {
+    let names = ring_names::RingNames::of_extrude(scope, sketch, selection, scoped);
+    let shown =
+        cap_regions::material::changed_regions(sketch, scoped, states, travel, names.as_ref())?;
+    if let Some(shown) = shown {
         let operand = scope
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
+        let shown_by = if shown.ruled_out == 0 {
+            ShownBy::Material
+        } else {
+            ShownBy::Faces
+        };
         let checked = transition_check::of_extrude(
-            &shown,
+            &shown.profile,
             operand,
             scope,
             sketch,
-            (selection, ShownBy::Material),
+            (selection, shown_by),
             scoped,
         )?;
         let contradicts_rings = match checked {
             Checked::Agrees => false,
-            Checked::Assumed(assumed) if assumed == shown => false,
-            Checked::Refused if travel.operation == DesignExtrudeOperation::NewBody => true,
+            Checked::Assumed(assumed) if assumed == shown.profile => false,
+            Checked::Refused
+                if travel.operation == DesignExtrudeOperation::NewBody && shown.ruled_out == 0 =>
+            {
+                true
+            }
             Checked::Assumed(_) | Checked::Stored(_) | Checked::Refused | Checked::Unread => {
                 return Ok(None)
             }
         };
         return Ok(Some(ChangedMaterial {
-            profile: shown,
+            shown,
             contradicts_rings,
         }));
     }
@@ -2057,6 +2072,7 @@ fn bind_one_extrude_profile_selection_indexed(
         };
         // The faces that a Cut leaves beside the picked area can name the same
         // curves, so a cap of the state after it does not outrank the material.
+        // Material that decides with the names of the rings bars no cap.
         let cut_away = if cut && stays_native(profile) {
             material()?
         } else {
@@ -2111,9 +2127,10 @@ fn bind_one_extrude_profile_selection_indexed(
                         PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
                             .ok()
                             .filter(|selected| {
-                                cut_away
-                                    .as_ref()
-                                    .is_none_or(|(shown, _)| shown.profile == *selected)
+                                cut_away.as_ref().is_none_or(|(changed, _)| {
+                                    changed.shown.ruled_out > 0
+                                        || changed.shown.profile == *selected
+                                })
                             })
                     {
                         resolution
@@ -2185,23 +2202,29 @@ fn bind_one_extrude_profile_selection_indexed(
         if stays_native(profile) {
             let shown = if cut { cut_away } else { material()? };
             let shown = shown
-                .filter(|(shown, _)| !shown.contradicts_rings || profile_places.is_none())
-                .map(|(shown, assumptions)| {
-                    let rings = if shown.contradicts_rings {
+                .filter(|(changed, _)| !changed.contradicts_rings || profile_places.is_none())
+                .map(|(changed, assumptions)| {
+                    let rings = if changed.contradicts_rings {
                         "the stored rings contradict them or cannot be compared with them, and a new body shows its whole profile"
                     } else {
                         "no stored ring contradicts them"
                     };
-                    (ProfileRef::Planar(shown.profile), assumptions, rings)
+                    let ChangedRegions { profile, ruled_out } = changed.shown;
+                    (ProfileRef::Planar(profile), ruled_out, assumptions, rings)
                 });
-            if let Some((selected, assumptions, rings)) =
+            if let Some((selected, ruled_out, assumptions, rings)) =
                 shown.filter(|(shown, ..)| !unstated(shown))
             {
                 resolution.profile_work.assume(assumptions);
                 *profile = selected;
                 *inferred = true;
+                let others = if ruled_out == 0 {
+                    "over every other region of its Sketch the step leaves material or air in its reach".to_owned()
+                } else {
+                    format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
+                };
                 losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
-                    format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; over every other region of its Sketch the step leaves material or air in its reach; {rings} (DR-4294).")
+                    format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; {others}; {rings} (DR-4294).")
                 ));
             }
         }
@@ -5871,6 +5894,7 @@ fn resolve_profile_curve_arrangement_regions(
     let mut assumed = false;
     let mut flags_read = false;
     let mut ring_assumptions = ProfileNotes::NONE;
+    let mut coincident_direction = ProfileNotes::NONE;
     let mut unions = Vec::new();
     let mut cursor = 0usize;
     for selection in stored_rings::member_selections(group, resolution.profile_curves) {
@@ -5984,11 +6008,17 @@ fn resolve_profile_curve_arrangement_regions(
                             (None, false)
                         };
                         if let Some(selected) = matched {
-                            if selected.identity_unique
-                                && ProfileNotes::PIECE_PARTITION.holds(selected.assumptions)
+                            let assumptions = if resolve_unions {
+                                selected.deciding(false)
+                            } else {
+                                selected.assumptions
+                            };
+                            if (resolve_unions || selected.identity_unique)
+                                && ProfileNotes::PIECE_PARTITION.holds(assumptions)
                             {
                                 if let [region] = selected.regions.as_slice() {
-                                    ring_assumptions |= selected.assumptions;
+                                    ring_assumptions |= assumptions;
+                                    coincident_direction |= selected.assumed(false);
                                     subset_further |= from_subset;
                                     if position > 0 {
                                         further_found.push(region.clone());
@@ -6147,7 +6177,9 @@ fn resolve_profile_curve_arrangement_regions(
         if flags_read {
             scoped.profile_work.note(ProfileNotes::LOOP_FLAGS);
         }
-        scoped.profile_work.note(ring_assumptions);
+        scoped
+            .profile_work
+            .note(ring_assumptions | coincident_direction);
     }
     Ok(profile)
 }
@@ -7728,6 +7760,13 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     }
                     losses.extend(assumed);
                 }
+            }
+            if let Some((shown, loss)) =
+                turned_profile::read(revolution, profile, resolution, scoped)?
+            {
+                *profile = ProfileRef::Planar(shown);
+                inferred.insert(revolution.group.clone());
+                losses.push(loss);
             }
             if let Some(reason) =
                 unresolved_revolve_reason(revolution.scope, profile, operand.as_ref(), resolution)
