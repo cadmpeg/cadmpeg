@@ -2453,6 +2453,7 @@ pub(in crate::decode) fn unique_oriented_native_pcurve(
     Ok(selected)
 }
 
+pub(in crate::decode) mod conic_samples;
 pub(super) mod stated_accuracy;
 
 #[cfg(test)]

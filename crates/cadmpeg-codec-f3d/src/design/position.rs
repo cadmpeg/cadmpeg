@@ -109,6 +109,7 @@ mod tests {
             )
             .unwrap()
             .unwrap()
+            .0
         });
         let matrix = captured.rows[0].matrix;
         scope.captured_positions = Some(Box::new(captured));
