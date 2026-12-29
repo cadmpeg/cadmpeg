@@ -144,10 +144,12 @@ fn plane_side_loss_is_not_emitted_when_extrusion_result_is_missing() {
     let mut losses = Vec::new();
     let feature = build_extent_extrusion(
         ASSUMED_SIDE,
-        &[(11, 43), (28, 0), (29, 0)],
+        &[(11, 43)],
         reverse_boolean(),
         IDENTITY_MATRIX,
-        |_| {},
+        |index| {
+            index.properties.remove(&("generated", 7));
+        },
         |source, label, index, _| {
             let arena = DecodeArena::new();
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
