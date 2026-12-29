@@ -7707,7 +7707,12 @@ fn plane_frame(slots: &[Option<f64>]) -> PlaneFrame {
     let first = supports[first_index];
     let second = supports[second_index];
     let u_axis = plane_unit_direction(first, magnitudes[first_index]);
-    let normal_vec = cross(first, second);
+    // Fused multiply-add catches cross-component overflow at the f64 boundary.
+    let normal_vec = [
+        first[1].mul_add(second[2], -(first[2] * second[1])),
+        first[2].mul_add(second[0], -(first[0] * second[2])),
+        first[0].mul_add(second[1], -(first[1] * second[0])),
+    ];
     if normal_vec.iter().any(|component| !component.is_finite()) {
         return PlaneFrame {
             cross_overflow: true,
