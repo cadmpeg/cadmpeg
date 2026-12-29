@@ -181,7 +181,7 @@ pub(super) fn solve<'a>(
         path: Vec::new(),
         unsolved: BTreeSet::new(),
     };
-    if !solver.holds_flexible(root_model)? {
+    if !solver.holds_flexible(root_model) {
         return Ok(Solution::default());
     }
     solver.models.insert(root_model);
@@ -207,9 +207,9 @@ impl<'a> Solver<'_, '_, 'a> {
         self.walk.models.get(id)
     }
 
-    fn holds_flexible(&mut self, model: &'a str) -> Result<bool, CodecError> {
+    fn holds_flexible(&mut self, model: &'a str) -> bool {
         if let Some(known) = self.holds_flexible.get(model) {
-            return Ok(*known);
+            return *known;
         }
         let mut seen = BTreeSet::from([model]);
         let mut pending = vec![model];
@@ -217,7 +217,7 @@ impl<'a> Solver<'_, '_, 'a> {
             if let Some(known) = self.holds_flexible.get(current) {
                 if *known {
                     self.holds_flexible.insert(model, true);
-                    return Ok(true);
+                    return true;
                 }
                 continue;
             }
@@ -231,7 +231,7 @@ impl<'a> Solver<'_, '_, 'a> {
                 }
                 if reference.attribute("swFlexible") == Some("YES") {
                     self.holds_flexible.insert(model, true);
-                    return Ok(true);
+                    return true;
                 }
                 if let Some(child) = reference.attribute("swModelRef") {
                     if seen.insert(child) {
@@ -243,7 +243,7 @@ impl<'a> Solver<'_, '_, 'a> {
         for node in seen {
             self.holds_flexible.insert(node, false);
         }
-        Ok(false)
+        false
     }
 
     fn children(&mut self, model: &'a str, frame: Frame<'_>) -> Result<Arrangement, CodecError> {
@@ -292,7 +292,7 @@ impl<'a> Solver<'_, '_, 'a> {
                     return Ok(unchanged);
                 };
                 let flexible = reference.attribute("swFlexible") == Some("YES");
-                if !flexible && !self.holds_flexible(child)? {
+                if !flexible && !self.holds_flexible(child) {
                     return Ok(unchanged);
                 }
                 let name = self.path.join("/");

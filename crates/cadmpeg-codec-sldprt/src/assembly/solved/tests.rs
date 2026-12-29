@@ -142,6 +142,6 @@ fn cycle_back_to_ancestor_with_later_flexible_child_still_holds_flexible() {
         path: Vec::new(),
         unsolved: std::collections::BTreeSet::new(),
     };
-    assert!(solver.holds_flexible("A").unwrap());
-    assert!(solver.holds_flexible("B").unwrap());
+    assert!(solver.holds_flexible("A"));
+    assert!(solver.holds_flexible("B"));
 }

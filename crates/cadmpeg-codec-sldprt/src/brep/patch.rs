@@ -120,7 +120,7 @@ impl<'a> StreamPatch<'a> {
             )
             .curves
             {
-                let Some(xmt) = self.graph.at_pos(curve.pos).map(|node| node.xmt()) else {
+                let Some(xmt) = self.graph.at_pos(curve.pos).map(Node::xmt) else {
                     continue;
                 };
                 let entry = curve.geometry.solved().and_then(|solved| match solved {
