@@ -26,15 +26,6 @@ use crate::vecmath::{dot, local_system_lanes};
 
 const EPS_PROTOTYPE_AGREEMENT: f64 = 1.0e-10;
 
-fn push_prototype_loss(
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    code: crate::loss::CreoLossCode,
-    message: impl std::fmt::Display,
-) {
-    let message = format!("{message}");
-    losses.push(code.note(message));
-}
-
 pub(in super::super) fn prototype_scalar(
     record: &crate::surface::SurfacePrototypeRecord,
     name: &str,
@@ -718,9 +709,8 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 let refused = refusal.take_records();
                 let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
                     if !refused.is_empty() {
-                        push_prototype_loss(
+                        crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.push(
                             losses,
-                            crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
                             format_args!(
                                 "VisibGeom surface row {} states a spline prototype at offset {} \
                                  that forms no NURBS carrier: {}",
@@ -924,9 +914,8 @@ pub(in super::super) fn transfer_positional_spline_replays(
         let refused = refusal.take_records();
         let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
             if !refused.is_empty() {
-                push_prototype_loss(
+                crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.push(
                     losses,
-                    crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
                     format_args!(
                         "VisibGeom surface row {} states a positional spline replay at offset {} \
                          that forms no NURBS carrier: {}",
@@ -1081,9 +1070,8 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
                 let refused = refusal.take_records();
                 let Some(nurbs) = nurbs.filter(|_| refused.is_empty()) else {
                     if !refused.is_empty() {
-                        push_prototype_loss(
+                        crate::loss::CreoLossCode::LegacySurfaceCarrierUnresolved.push(
                             losses,
-                            crate::loss::CreoLossCode::LegacySurfaceCarrierUnresolved,
                             format_args!(
                                 "{}{} states a legacy spline carrier at offset {} that forms no \
                                  NURBS carrier: {}",

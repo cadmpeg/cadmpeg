@@ -21,8 +21,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, SelectionRule,
     SetSelection, Witness,
 };
-use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
+use cadmpeg_ir::design::walk::{Visit, VisitMut, Walk, WalkMut};
 use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{EdgeId, FaceId, VertexId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -35,11 +36,94 @@ use crate::design_v11::names::is_face_set_of_body;
 use crate::resolved_features::hops::face_lists;
 use crate::sole::{same_ends, sole};
 
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
+type FastSet<T> = HashSet<T, FastBuildHasher>;
+
+pub(super) struct StateLookup<'a> {
+    state: &'a HeldState,
+    identities: &'a [NativeIdentity<FaceId>],
+    records: OnceCell<Records<'a>>,
+}
+
+impl<'a> StateLookup<'a> {
+    pub(super) const fn new(
+        state: &'a HeldState,
+        identities: &'a [NativeIdentity<FaceId>],
+    ) -> Self {
+        Self {
+            state,
+            identities,
+            records: OnceCell::new(),
+        }
+    }
+
+    fn records(&self) -> &Records<'a> {
+        self.records
+            .get_or_init(|| Records::new(self.state, self.identities))
+    }
+}
+
+struct Adjacency<'a> {
+    edges: FastMap<&'a FaceId, Vec<&'a EdgeId>>,
+    beside: FastMap<&'a EdgeId, Vec<&'a FaceId>>,
+    around: OnceCell<FastMap<&'a VertexId, Vec<&'a FaceId>>>,
+}
+
+impl<'a> Adjacency<'a> {
+    fn new(state: &'a HeldState, topology: &TopologyRecords<'a>) -> Self {
+        let mut edges = FastMap::<_, Vec<_>>::default();
+        let mut beside = FastMap::<_, Vec<_>>::default();
+        for coedge in &state.records.coedges {
+            let Some(face) = topology
+                .loops(coedge.owner_loop.as_str())
+                .map(|owner| &owner.face)
+            else {
+                continue;
+            };
+            edges.entry(face).or_default().push(&coedge.edge);
+            beside.entry(&coedge.edge).or_default().push(face);
+        }
+        Self {
+            edges,
+            beside,
+            around: OnceCell::new(),
+        }
+    }
+
+    fn around(
+        &self,
+        state: &'a HeldState,
+        topology: &TopologyRecords<'a>,
+    ) -> &FastMap<&'a VertexId, Vec<&'a FaceId>> {
+        self.around.get_or_init(|| {
+            let mut around = FastMap::<_, Vec<_>>::default();
+            for coedge in &state.records.coedges {
+                let Some(face) = topology
+                    .loops(coedge.owner_loop.as_str())
+                    .map(|owner| &owner.face)
+                else {
+                    continue;
+                };
+                for vertex in topology
+                    .edges(coedge.edge.as_str())
+                    .into_iter()
+                    .flat_map(Edge::vertices)
+                {
+                    let faces = around.entry(vertex).or_default();
+                    if !faces.contains(&face) {
+                        faces.push(face);
+                    }
+                }
+            }
+            around
+        })
+    }
+}
+
 struct Records<'a> {
-    faces: HashMap<Vec<i64>, Vec<&'a FaceId>>,
-    edges: HashMap<&'a FaceId, Vec<&'a EdgeId>>,
-    beside: HashMap<&'a EdgeId, Vec<&'a FaceId>>,
-    around: HashMap<&'a VertexId, HashSet<&'a FaceId>>,
+    state: &'a HeldState,
+    faces: FastMap<&'a [u32], Vec<&'a FaceId>>,
+    adjacency: OnceCell<Adjacency<'a>>,
     topology: TopologyRecords<'a>,
 }
 
@@ -50,46 +134,32 @@ impl<'a> Records<'a> {
             .faces
             .iter()
             .map(|face| &face.id)
-            .collect::<HashSet<_>>();
-        let mut faces = HashMap::<_, Vec<_>>::new();
+            .collect::<FastSet<_>>();
+        let mut faces = FastMap::<&'a [u32], Vec<&'a FaceId>>::default();
         for identity in identities {
             if !held.contains(&identity.target) {
                 continue;
             }
-            let list = identity.values.iter().copied().map(i64::from).collect();
-            let named: &mut Vec<_> = faces.entry(list).or_default();
+            let named = faces.entry(identity.values.as_slice()).or_default();
             if !named.contains(&&identity.target) {
                 named.push(&identity.target);
             }
         }
-        let topology = TopologyRecords::new(&state.records);
-        let mut edges = HashMap::<_, Vec<_>>::new();
-        let mut beside = HashMap::<_, Vec<_>>::new();
-        let mut around = HashMap::<_, HashSet<_>>::new();
-        for coedge in &state.records.coedges {
-            let Some(face) = topology
-                .loops(coedge.owner_loop.as_str())
-                .map(|owner| &owner.face)
-            else {
-                continue;
-            };
-            edges.entry(face).or_default().push(&coedge.edge);
-            beside.entry(&coedge.edge).or_default().push(face);
-            for vertex in topology
-                .edges(coedge.edge.as_str())
-                .into_iter()
-                .flat_map(Edge::vertices)
-            {
-                around.entry(vertex).or_default().insert(face);
-            }
-        }
         Self {
+            state,
             faces,
-            edges,
-            beside,
-            around,
-            topology,
+            adjacency: OnceCell::new(),
+            topology: TopologyRecords::new(&state.records),
         }
+    }
+
+    fn adjacency(&self) -> &Adjacency<'a> {
+        self.adjacency
+            .get_or_init(|| Adjacency::new(self.state, &self.topology))
+    }
+
+    fn around(&self) -> &FastMap<&'a VertexId, Vec<&'a FaceId>> {
+        self.adjacency().around(self.state, &self.topology)
     }
 
     fn entity(&self, lists: &[&[i64]]) -> Option<EntityRef> {
@@ -110,12 +180,33 @@ impl<'a> Records<'a> {
     }
 
     fn faces(&self, list: &[i64]) -> &[&'a FaceId] {
-        self.faces.get(list).map_or(&[], Vec::as_slice)
+        let mut stack = [0u32; 8];
+        if list.len() <= stack.len() {
+            for (slot, &value) in stack.iter_mut().zip(list) {
+                let Ok(value) = u32::try_from(value) else {
+                    return &[];
+                };
+                *slot = value;
+            }
+            return self
+                .faces
+                .get(&stack[..list.len()])
+                .map_or(&[], Vec::as_slice);
+        }
+        let Some(values) = list
+            .iter()
+            .map(|&value| u32::try_from(value).ok())
+            .collect::<Option<Vec<_>>>()
+        else {
+            return &[];
+        };
+        self.faces.get(values.as_slice()).map_or(&[], Vec::as_slice)
     }
 
-    fn between(&self, first: &[&FaceId], second: &[&FaceId]) -> HashSet<&'a EdgeId> {
+    fn between(&self, first: &[&FaceId], second: &[&FaceId]) -> FastSet<&'a EdgeId> {
+        let adjacency = self.adjacency();
         let lies = |edge: &&EdgeId| {
-            self.beside.get(edge).is_some_and(|faces| {
+            adjacency.beside.get(edge).is_some_and(|faces| {
                 let &[one, other] = faces.as_slice() else {
                     return false;
                 };
@@ -124,7 +215,7 @@ impl<'a> Records<'a> {
         };
         first
             .iter()
-            .filter_map(|face| self.edges.get(face))
+            .filter_map(|face| adjacency.edges.get(face))
             .flatten()
             .copied()
             .filter(lies)
@@ -136,8 +227,9 @@ impl<'a> Records<'a> {
     }
 
     fn ends_at(&self, edge: &EdgeId, first: &[&FaceId], second: &[&FaceId]) -> bool {
+        let around = self.around();
         let meets = |vertex: &VertexId, faces: &[&FaceId]| {
-            self.around
+            around
                 .get(vertex)
                 .is_some_and(|around| faces.iter().any(|face| around.contains(face)))
         };
@@ -146,7 +238,7 @@ impl<'a> Records<'a> {
     }
 
     fn corner(&self, edge: &EdgeId) -> Result<Option<Corner>, ResourceLimit> {
-        let Some(&[first, second]) = self.beside.get(edge).map(Vec::as_slice) else {
+        let Some(&[first, second]) = self.adjacency().beside.get(edge).map(Vec::as_slice) else {
             return Ok(None);
         };
         let normal = |id: &FaceId| {
@@ -182,16 +274,17 @@ impl<'a> Records<'a> {
         };
         let end = self.faces(end);
         let edges = self.between(self.faces(first), self.faces(second));
+        let around = self.around();
         let vertices = edges
             .iter()
             .filter_map(|edge| self.ends(edge))
             .flat_map(|ends| [&ends.start, &ends.end])
             .filter(|vertex| {
-                self.around
+                around
                     .get(vertex)
                     .is_some_and(|around| end.iter().any(|face| around.contains(face)))
             })
-            .collect::<HashSet<_>>();
+            .collect::<FastSet<_>>();
         sole(vertices)
     }
 
@@ -234,16 +327,24 @@ pub(super) struct Resolution {
     pub(super) corners: Vec<Corner>,
 }
 
+#[cfg(test)]
 pub(super) fn resolve_operation(
     ctx: &DecodeContext<'_>,
     operation: &FeatureOperation,
     state: &HeldState,
     identities: &[NativeIdentity<FaceId>],
 ) -> Result<Resolution, CodecError> {
+    let lookup = StateLookup::new(state, identities);
+    resolve_operation_in(ctx, operation, &lookup)
+}
+
+pub(super) fn resolve_operation_in(
+    ctx: &DecodeContext<'_>,
+    operation: &FeatureOperation,
+    lookup: &StateLookup<'_>,
+) -> Result<Resolution, CodecError> {
     let mut resolve = Resolve {
-        state,
-        identities,
-        records: OnceCell::new(),
+        lookup,
         wanted: Wanted::NamedEntity,
         stated: false,
         derived: false,
@@ -259,6 +360,16 @@ pub(super) fn resolve_operation(
             return Ok(resolution);
         };
         resolution.corners = corners;
+    }
+    let mut candidate = NeedsResolve(false);
+    operation.walk(ctx, &mut candidate)?;
+    if !candidate.0 {
+        for pick in blend_picks(operation) {
+            resolution
+                .blend_unavailable
+                .extend(resolve.unavailable(pick));
+        }
+        return Ok(resolution);
     }
     let stated = operation;
     let mut operation = operation.clone();
@@ -294,6 +405,31 @@ pub(super) fn resolve_operation(
     Ok(resolution)
 }
 
+struct NeedsResolve(bool);
+
+impl<'a> Visit<'a> for NeedsResolve {
+    fn selection<O: MemberOrder>(&mut self, selection: &'a Selection<O>) -> Result<(), CodecError> {
+        if self.0 || selection.at != Anchor::Input {
+            return Ok(());
+        }
+        let check = |members: &Members<Picked, O>| {
+            members
+                .as_slice()
+                .iter()
+                .any(|pick| pick.context.is_none() && stored_lists(pick).is_some())
+        };
+        self.0 = match &selection.picks {
+            Picks::Named(named) => check(named),
+            Picks::Rule { terms, .. } => terms
+                .iter()
+                .filter(|term| matches!(term.rule, SelectionRule::Explicit))
+                .any(|term| check(&term.seeds)),
+            Picks::Unread => false,
+        };
+        Ok(())
+    }
+}
+
 /// Copies only added witness geometry onto the operation as it was stated.
 fn geometry_only(
     ctx: &DecodeContext<'_>,
@@ -308,9 +444,9 @@ fn geometry_only(
             &mut self,
             selection: &mut Selection<O>,
         ) -> Result<(), CodecError> {
-            each_member(selection, |pick| {
+            each_member_if_changed(selection, |pick| {
                 self.0.push_back(pick.witness.clone());
-                Ok(())
+                Ok(None)
             })
         }
     }
@@ -325,15 +461,17 @@ fn geometry_only(
             &mut self,
             selection: &mut Selection<O>,
         ) -> Result<(), CodecError> {
-            each_member(selection, |pick| {
+            each_member_if_changed(selection, |pick| {
                 let witness = self.witnesses.0.pop_front().ok_or_else(|| {
                     CodecError::malformed("resolved selection differs from the stated selection")
                 })?;
                 if pick.witness.is_none() && witness.is_some() {
-                    pick.witness = witness;
+                    let mut updated = pick.clone();
+                    updated.witness = witness;
                     self.changed = true;
+                    return Ok(Some(updated));
                 }
-                Ok(())
+                Ok(None)
             })
         }
     }
@@ -478,29 +616,41 @@ impl VisitMut for EdgeWitnesses<'_, '_> {
         &mut self,
         selection: &mut Selection<O>,
     ) -> Result<(), CodecError> {
-        each_member(selection, |pick| {
+        each_member_if_changed(selection, |pick| {
             if let (Some([EntityRef::Edge(edge)]), None) = (pick.resolved.as_deref(), &pick.witness)
             {
-                pick.witness = self.0.edge_witness(edge)?;
+                if let Some(witness) = self.0.edge_witness(edge)? {
+                    let mut updated = pick.clone();
+                    updated.witness = Some(witness);
+                    return Ok(Some(updated));
+                }
             }
-            Ok(())
+            Ok(None)
         })
     }
 }
 
 /// Changes, with `change`, each pick of `selection` that names one entity of
-/// the state the feature reads.
-fn each_member<O: MemberOrder>(
+/// the state the feature reads, cloning the slice only when a pick changes.
+fn each_member_if_changed<O: MemberOrder>(
     selection: &mut Selection<O>,
-    mut change: impl FnMut(&mut Picked) -> Result<(), CodecError>,
+    mut change: impl FnMut(&Picked) -> Result<Option<Picked>, CodecError>,
 ) -> Result<(), CodecError> {
     let mut members = |members: &mut Members<Picked, O>| -> Result<(), CodecError> {
-        let mut picks = members.as_slice().to_vec();
-        for pick in picks.iter_mut().filter(|pick| pick.context.is_none()) {
-            change(pick)?;
+        let mut owned: Option<Vec<Picked>> = None;
+        for (index, pick) in members.as_slice().iter().enumerate() {
+            if pick.context.is_some() {
+                continue;
+            }
+            if let Some(updated) = change(pick)? {
+                let picks = owned.get_or_insert_with(|| members.as_slice().to_vec());
+                picks[index] = updated;
+            }
         }
-        if let Ok(changed) = Members::new(picks) {
-            *members = changed;
+        if let Some(picks) = owned {
+            if let Ok(changed) = Members::new(picks) {
+                *members = changed;
+            }
         }
         Ok(())
     };
@@ -525,10 +675,8 @@ enum Wanted {
     Vertex,
 }
 
-struct Resolve<'a> {
-    state: &'a HeldState,
-    identities: &'a [NativeIdentity<FaceId>],
-    records: OnceCell<Records<'a>>,
+struct Resolve<'a, 'l> {
+    lookup: &'l StateLookup<'a>,
     wanted: Wanted,
     /// Whether a pick resolved.
     stated: bool,
@@ -536,18 +684,20 @@ struct Resolve<'a> {
     derived: bool,
 }
 
-impl VisitMut for Resolve<'_> {
+impl VisitMut for Resolve<'_, '_> {
     fn selection<O: MemberOrder>(
         &mut self,
         selection: &mut Selection<O>,
     ) -> Result<(), CodecError> {
-        each_member(selection, |pick| {
-            if let Some(entity) = self.entity(pick) {
-                self.stated = true;
-                self.derived |= matches!(entity, EntityRef::Edge(_) | EntityRef::Vertex(_));
-                pick.resolved = Some(vec![entity]);
-            }
-            Ok(())
+        each_member_if_changed(selection, |pick| {
+            let Some(entity) = self.entity(pick) else {
+                return Ok(None);
+            };
+            self.stated = true;
+            self.derived |= matches!(entity, EntityRef::Edge(_) | EntityRef::Vertex(_));
+            let mut updated = pick.clone();
+            updated.resolved = Some(vec![entity]);
+            Ok(Some(updated))
         })
     }
 }
@@ -560,10 +710,9 @@ fn stored_lists(pick: &Picked) -> Option<Vec<&[i64]>> {
     face_lists(values)
 }
 
-impl<'a> Resolve<'a> {
+impl<'a> Resolve<'a, '_> {
     fn records(&self) -> &Records<'a> {
-        self.records
-            .get_or_init(|| Records::new(self.state, self.identities))
+        self.lookup.records()
     }
 
     /// The one entity of the state that `pick` names, of a kind that the name

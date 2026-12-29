@@ -3,4 +3,4 @@ id = "inventor"
 name = "Inventor"
 scopes = ["inventor"]
 codec = "InventorCodec"
-extensions = ["ipt", "iam"]
+extensions = ["ipt", "iam", "idw", "ipn"]

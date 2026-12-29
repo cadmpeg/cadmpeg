@@ -101,13 +101,15 @@ pub(super) fn read(group: &Group, source: &Source<'_>) -> Option<LimitPoint> {
 fn elsewhere(group: &Group, source: &Source<'_>) -> Option<LimitPoint> {
     let mut limits = source.scope.extrude_limit_vertices().iter();
     let limit = limits.find(|limit| limit.group_record_index == group.record_index)?;
-    let reach = source
-        .read
-        .place_reach((&limit.own, &limit.target), source.component)?;
+    let reach =
+        source
+            .read
+            .place_reach((&limit.own, &limit.target), source.component, source.home())?;
     let LimitReach {
         context,
         placement: Some(placement),
-        own_confirmed: true,
+        own_confirmed: Some(true),
+        ..
     } = reach
     else {
         return None;
@@ -116,10 +118,17 @@ fn elsewhere(group: &Group, source: &Source<'_>) -> Option<LimitPoint> {
     if !agree(placement, picked) {
         return None;
     }
+    let position = picked.apply_point(limit.position.get())?;
+    // A pick without a context is in the frame of the Extrude.
+    let witness = if context.is_some() {
+        limit.position
+    } else {
+        position
+    };
     let pick = Picked {
         context,
         witness: Some(Witness {
-            point: Some(limit.position),
+            point: Some(witness),
             ..Witness::default()
         }),
         ..named(PickTarget::Native { within: None }, limit.record_index)
@@ -127,7 +136,7 @@ fn elsewhere(group: &Group, source: &Source<'_>) -> Option<LimitPoint> {
     Some(LimitPoint {
         is_vertex: true,
         selection: selections::selection(vec![pick]).ok()?,
-        position: picked.apply_point(limit.position.get())?,
+        position,
         height: Some(limit.height.get()),
     })
 }

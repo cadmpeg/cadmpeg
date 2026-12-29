@@ -205,20 +205,6 @@ pub struct DesignCoilPlacement {
     pub explicit_transform: Option<Located<SketchPlacementMatrix>>,
 }
 
-#[derive(Serialize)]
-struct DesignCoilPlacementRef<'a> {
-    selection_record_index: u32,
-    selection_record_byte_offset: u64,
-    selection_class_tag: &'a str,
-    selection: &'a DesignCoilSelection,
-    transform_record_index: u32,
-    transform_record_byte_offset: u64,
-    transform_class_tag: &'a str,
-    transform: &'a SketchPlacementMatrix,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    transform_offset: Option<u64>,
-}
-
 impl Serialize for DesignCoilPlacement {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignCoilPlacementRef {
@@ -245,33 +231,34 @@ impl DesignCoilPlacement {
     }
 }
 
-/// Exact placement construction carried by a compact Coil scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignCoilPlacementWire {
-    /// First ordered placement-construction reference.
-    selection_record_index: u32,
-    /// Byte offset of the support selection frame header.
-    selection_record_byte_offset: u64,
-    /// Dynamic class tag of the support selection frame.
-    selection_class_tag: String,
-    /// Exact selection semantics carried by the first placement reference.
-    selection: DesignCoilSelection,
-    /// Second ordered placement-construction reference: the frame carrier.
-    transform_record_index: u32,
-    /// Byte offset of the frame carrier header.
-    transform_record_byte_offset: u64,
-    /// Dynamic class tag of the frame carrier.
-    transform_class_tag: String,
-    /// Row-major local-to-model rigid transform. Matrix values are in source
-    /// centimetres for the translation column.
-    transform: SketchPlacementMatrix,
-    /// Byte offset of the matrix, or absent for the encoded identity form.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform_offset"
-    )]
-    transform_offset: Option<u64>,
+crate::wire_forms::wire_forms! {
+    /// Exact placement construction carried by a compact Coil scope.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignCoilPlacementWire;
+    #[derive(Serialize)]
+    struct DesignCoilPlacementRef<'a>;
+    {
+        /// First ordered placement-construction reference.
+        selection_record_index: u32,
+        /// Byte offset of the support selection frame header.
+        selection_record_byte_offset: u64,
+        /// Dynamic class tag of the support selection frame.
+        selection_class_tag: String => &'a str,
+        /// Exact selection semantics carried by the first placement reference.
+        selection: DesignCoilSelection => &'a DesignCoilSelection,
+        /// Second ordered placement-construction reference: the frame carrier.
+        transform_record_index: u32,
+        /// Byte offset of the frame carrier header.
+        transform_record_byte_offset: u64,
+        /// Dynamic class tag of the frame carrier.
+        transform_class_tag: String => &'a str,
+        /// Row-major local-to-model rigid transform. Matrix values are in source
+        /// centimetres for the translation column.
+        transform: SketchPlacementMatrix => &'a SketchPlacementMatrix,
+        /// Byte offset of the matrix, or absent for the encoded identity form.
+        #[serde(default, deserialize_with = "deserialize_transform_offset", skip_serializing_if = "Option::is_none")]
+        transform_offset: Option<u64>,
+    }
 }
 
 impl TryFrom<DesignCoilPlacementWire> for DesignCoilPlacement {
@@ -288,24 +275,6 @@ impl TryFrom<DesignCoilPlacementWire> for DesignCoilPlacement {
             transform_class_tag: wire.transform_class_tag.try_into()?,
             explicit_transform,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignCoilPlacement> for DesignCoilPlacementWire {
-    fn from(record: DesignCoilPlacement) -> Self {
-        let transform = *record.transform();
-        Self {
-            selection_record_index: record.selection_record_index,
-            selection_record_byte_offset: record.selection_record_byte_offset,
-            selection_class_tag: record.selection_class_tag.into(),
-            selection: record.selection,
-            transform_record_index: record.transform_record_index,
-            transform_record_byte_offset: record.transform_record_byte_offset,
-            transform_class_tag: record.transform_class_tag.into(),
-            transform,
-            transform_offset: record.explicit_transform.map(|matrix| matrix.offset),
-        }
     }
 }
 
@@ -332,46 +301,6 @@ pub struct DesignCoilScope {
     pub transform: Option<DesignCoilTransform>,
 }
 
-#[derive(Serialize)]
-struct DesignCoilScopeRef<'a> {
-    #[serde(rename = "coil_operation")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    operation: Option<DesignExtrudeOperation>,
-    #[serde(rename = "coil_operation_offset")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    operation_offset: Option<u64>,
-    #[serde(rename = "coil_extent")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extent: Option<DesignCoilExtent>,
-    #[serde(rename = "coil_extent_offset")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    extent_offset: Option<u64>,
-    #[serde(rename = "coil_section")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    section: Option<DesignCoilSection>,
-    #[serde(rename = "coil_section_offset")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    section_offset: Option<u64>,
-    #[serde(rename = "coil_section_placement")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    section_placement: Option<DesignCoilSectionPlacement>,
-    #[serde(rename = "coil_section_placement_offset")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    section_placement_offset: Option<u64>,
-    #[serde(rename = "coil_clockwise")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    clockwise: Option<bool>,
-    #[serde(rename = "coil_clockwise_offset")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    clockwise_offset: Option<u64>,
-    #[serde(rename = "coil_placement")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    placement: Option<&'a DesignCoilPlacement>,
-    #[serde(rename = "coil_transform")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    transform: Option<&'a DesignCoilTransform>,
-}
-
 impl Serialize for DesignCoilScope {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignCoilScopeRef {
@@ -392,105 +321,50 @@ impl Serialize for DesignCoilScope {
     }
 }
 
-/// Coil-specific records carried by a Coil parameter scope.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-struct DesignCoilScopeWire {
-    /// Coil result operation from the fixed scope prologue.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_operation"
-    )]
-    #[serde(rename = "coil_operation")]
-    operation: Option<DesignExtrudeOperation>,
-    /// Byte offset of the Coil operation enum.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_operation_offset"
-    )]
-    #[serde(rename = "coil_operation_offset")]
-    operation_offset: Option<u64>,
-    /// Coil driving-dimension mode.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_extent"
-    )]
-    #[serde(rename = "coil_extent")]
-    extent: Option<DesignCoilExtent>,
-    /// Byte offset of the Coil mode enum, when the form stores one.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_extent_offset"
-    )]
-    #[serde(rename = "coil_extent_offset")]
-    extent_offset: Option<u64>,
-    /// Generated Coil section family.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_section"
-    )]
-    #[serde(rename = "coil_section")]
-    section: Option<DesignCoilSection>,
-    /// Byte offset of the Coil section enum, when the form stores one.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_section_offset"
-    )]
-    #[serde(rename = "coil_section_offset")]
-    section_offset: Option<u64>,
-    /// Radial placement of the generated Coil section.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_section_placement"
-    )]
-    #[serde(rename = "coil_section_placement")]
-    section_placement: Option<DesignCoilSectionPlacement>,
-    /// Byte offset of the Coil section-placement enum, when the form stores one.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_section_placement_offset"
-    )]
-    #[serde(rename = "coil_section_placement_offset")]
-    section_placement_offset: Option<u64>,
-    /// Whether Coil angular travel is clockwise.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_clockwise"
-    )]
-    #[serde(rename = "coil_clockwise")]
-    clockwise: Option<bool>,
-    /// Byte offset of the Coil direction enum, when the form stores one.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_clockwise_offset"
-    )]
-    #[serde(rename = "coil_clockwise_offset")]
-    clockwise_offset: Option<u64>,
-    /// Exact placement construction carried by a compact Coil scope.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_placement"
-    )]
-    #[serde(rename = "coil_placement")]
-    placement: Option<DesignCoilPlacement>,
-    /// Direct rigid placement carried by the long ten-reference Coil form.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_coil_transform"
-    )]
-    #[serde(rename = "coil_transform")]
-    transform: Option<DesignCoilTransform>,
+crate::wire_forms::wire_forms! {
+    /// Coil-specific records carried by a Coil parameter scope.
+    #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+    struct DesignCoilScopeWire;
+    #[derive(Serialize)]
+    struct DesignCoilScopeRef<'a>;
+    {
+        /// Coil result operation from the fixed scope prologue.
+        #[serde(default, deserialize_with = "deserialize_coil_operation", rename = "coil_operation", skip_serializing_if = "Option::is_none")]
+        operation: Option<DesignExtrudeOperation>,
+        /// Byte offset of the Coil operation enum.
+        #[serde(default, deserialize_with = "deserialize_coil_operation_offset", rename = "coil_operation_offset", skip_serializing_if = "Option::is_none")]
+        operation_offset: Option<u64>,
+        /// Coil driving-dimension mode.
+        #[serde(default, deserialize_with = "deserialize_coil_extent", rename = "coil_extent", skip_serializing_if = "Option::is_none")]
+        extent: Option<DesignCoilExtent>,
+        /// Byte offset of the Coil mode enum, when the form stores one.
+        #[serde(default, deserialize_with = "deserialize_coil_extent_offset", rename = "coil_extent_offset", skip_serializing_if = "Option::is_none")]
+        extent_offset: Option<u64>,
+        /// Generated Coil section family.
+        #[serde(default, deserialize_with = "deserialize_coil_section", rename = "coil_section", skip_serializing_if = "Option::is_none")]
+        section: Option<DesignCoilSection>,
+        /// Byte offset of the Coil section enum, when the form stores one.
+        #[serde(default, deserialize_with = "deserialize_coil_section_offset", rename = "coil_section_offset", skip_serializing_if = "Option::is_none")]
+        section_offset: Option<u64>,
+        /// Radial placement of the generated Coil section.
+        #[serde(default, deserialize_with = "deserialize_coil_section_placement", rename = "coil_section_placement", skip_serializing_if = "Option::is_none")]
+        section_placement: Option<DesignCoilSectionPlacement>,
+        /// Byte offset of the Coil section-placement enum, when the form stores one.
+        #[serde(default, deserialize_with = "deserialize_coil_section_placement_offset", rename = "coil_section_placement_offset", skip_serializing_if = "Option::is_none")]
+        section_placement_offset: Option<u64>,
+        /// Whether Coil angular travel is clockwise.
+        #[serde(default, deserialize_with = "deserialize_coil_clockwise", rename = "coil_clockwise", skip_serializing_if = "Option::is_none")]
+        clockwise: Option<bool>,
+        /// Byte offset of the Coil direction enum, when the form stores one.
+        #[serde(default, deserialize_with = "deserialize_coil_clockwise_offset", rename = "coil_clockwise_offset", skip_serializing_if = "Option::is_none")]
+        clockwise_offset: Option<u64>,
+        /// Exact placement construction carried by a compact Coil scope.
+        #[serde(default, deserialize_with = "deserialize_coil_placement", rename = "coil_placement", skip_serializing_if = "Option::is_none")]
+        placement: Option<DesignCoilPlacement> => Option<&'a DesignCoilPlacement>,
+        /// Direct rigid placement carried by the long ten-reference Coil form.
+        #[serde(default, deserialize_with = "deserialize_coil_transform", rename = "coil_transform", skip_serializing_if = "Option::is_none")]
+        transform: Option<DesignCoilTransform> => Option<&'a DesignCoilTransform>,
+    }
 }
 
 impl TryFrom<DesignCoilScopeWire> for DesignCoilScope {
@@ -521,26 +395,6 @@ impl TryFrom<DesignCoilScopeWire> for DesignCoilScope {
             placement: wire.placement,
             transform: wire.transform,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignCoilScope> for DesignCoilScopeWire {
-    fn from(value: DesignCoilScope) -> Self {
-        Self {
-            operation: value.operation.map(|field| field.value),
-            operation_offset: value.operation.map(|field| field.offset),
-            extent: value.extent.map(|field| field.value()),
-            extent_offset: value.extent.and_then(|field| field.offset()),
-            section: value.section.map(|field| field.value()),
-            section_offset: value.section.and_then(|field| field.offset()),
-            section_placement: value.section_placement.map(|field| field.value()),
-            section_placement_offset: value.section_placement.and_then(|field| field.offset()),
-            clockwise: value.clockwise.map(|field| field.value()),
-            clockwise_offset: value.clockwise.and_then(|field| field.offset()),
-            placement: value.placement,
-            transform: value.transform,
-        }
     }
 }
 

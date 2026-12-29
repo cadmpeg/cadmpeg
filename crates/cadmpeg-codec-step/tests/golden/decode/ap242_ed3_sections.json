@@ -203,6 +203,24 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "metadata.anchor-name-not-transferred",
+            "kind": "metadata_not_transferred",
+            "namespace": "step"
+          }
+        },
+        "count": 2,
+        "message": "2 anchor name(s) on PRODUCT entities not transferred to CADIR: root, alias",
+        "provenance": {
+          "format": "step",
+          "offset": 330,
+          "tag": "PRODUCT"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "geometry.document-length-unit-assumed",
             "kind": "decode_diagnostic",
             "namespace": "step"

@@ -561,9 +561,7 @@ pub(super) fn section_relation_radius_scalar_values(
                 return None;
             }
             let radius = relation.bound_radius()?;
-            let dimension = dimensions
-                .rows
-                .get(usize::try_from(relation.dimension_id).ok()?)?;
+            let dimension = dimensions.rows.get(relation.dimension_ordinal()?)?;
             if !matches!(dimension.dimension_type, 1..=5) {
                 return None;
             }
