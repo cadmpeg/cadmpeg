@@ -64,7 +64,7 @@ pub(super) struct ListedMirror {
 struct Record {
     feature: u32,
     plane: Option<PlaneValue>,
-    code: u16,
+    code: u32,
     seed_stamps: Vec<u32>,
 }
 
@@ -182,7 +182,7 @@ fn record(bytes: &[u8]) -> Option<Record> {
     let plane = declaration(bytes, PLANE_CLASS, header)
         .filter(|(start, _)| *start < data)
         .and_then(|(_, end)| only_plane(bytes.get(end..data)?));
-    let code = View::u16_le_at(bytes, data_class.checked_add(2)?)?;
+    let code = View::u32_le_at(bytes, data_class.checked_add(2)?)?;
     let (_, words) = declaration(bytes, WORD_ARRAY_CLASS, data_class)?;
     let count = usize::from(View::u16_le_at(bytes, words)?);
     let seed_stamps = (0..count)
@@ -215,7 +215,7 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
     named.then_some((feature, component))
 }
 
-fn reversal_of(code: u16) -> Option<MirrorReversal> {
+fn reversal_of(code: u32) -> Option<MirrorReversal> {
     match code {
         0 => Some(MirrorReversal::Z),
         1 => Some(MirrorReversal::X),

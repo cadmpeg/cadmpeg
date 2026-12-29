@@ -106,6 +106,7 @@ fn the_feature_record_reads_its_identity_code_and_seed_stamps() {
     let record = record(&bytes).expect("a record");
     assert_eq!(record.feature, 25);
     assert_eq!(record.code, 3);
+    assert_eq!(super::reversal_of(0x0001_0000), None);
     assert_eq!(record.seed_stamps, [578, 104]);
     assert!(record.plane.is_some());
 }
