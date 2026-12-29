@@ -771,6 +771,14 @@ pub(in super::super) fn build_ir(
         &mut transfer_losses,
     );
     let definition = crate::decode::root_definition(ctx, &mut ir)?.id.clone();
+    super::super::appearance::transfer(
+        ctx,
+        scan,
+        &definition,
+        &mut ir,
+        &mut annotations,
+        &mut transfer_losses,
+    )?;
     ir.model.product_definitions.sort_by(|a, b| a.id.cmp(&b.id));
     if ctx.depth() >= DecodeDepth::Design {
         cadmpeg_ir::changes::projection::project_layer(
