@@ -122,6 +122,7 @@ pub(crate) enum F3dLossCode {
     WorkPlaneOffsetParentUnread,
     WorkPlaneOffsetParentInferred,
     WorkPlaneInputRolesUnchecked,
+    WorkPlaneEdgeListAssumed,
     CylinderPlacementUnbound,
     CylinderLocalFrameAssumed,
     CylinderBodiesUnparsed,
@@ -362,9 +363,14 @@ pub(crate) enum F3dLossCode {
     FeatureComponentInsertMembershipAssumed,
     FeatureComponentInsertAmbiguous,
     FeatureComponentInsertFrameFormAssumed,
+    FeatureComponentInsertKeyAssumed,
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
     FeatureDerivedInstanceUnplacedSuppressed,
+    /// The suppression of an occurrence follows its creating item by an
+    /// assumed reading, or the item or its state is not joined to the
+    /// occurrence.
+    FeatureOccurrenceSuppressionAssumed,
     FeatureDerivedInstanceScopePlacementAssumed,
     FeatureDerivedInstanceContextTransformAssumed,
     FeatureDerivedInstancePlacementUnrepresentable,
@@ -546,6 +552,8 @@ pub(crate) enum F3dLossCode {
     DesignSketchDerivationSourceNative,
     DesignSketchDerivationSourceAssumed,
     DesignSketchDerivationHistoryAssumed,
+    DesignSketchDerivationOperandAssumed,
+    DesignSketchDerivationComponentAssumed,
     DesignSketchDerivationModeNative,
     SketchDerivationUndecoded,
     /// Derivation records with different content claim one sketch entity; the
@@ -650,6 +658,7 @@ pub(crate) enum F3dLossCode {
     DimensionUnprojected,
     FeatureExtrudeProfileGroupNative,
     FeatureExtrudeSketchTextSkipped,
+    /// Several region operands of one Extrude are composed as the union of their regions.
     FeatureExtrudeProfileGroupUnionAssumed,
     /// The profile of an Extrude whose Sketch is absent is read from its end
     /// faces, or from an Extrude whose selection stores the same rings.
@@ -1179,6 +1188,7 @@ impl F3dLossCode {
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
             Self::WorkPlaneOffsetParentInferred => "work-plane.offset-parent-inferred",
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
+            Self::WorkPlaneEdgeListAssumed => "work-plane.edge-list-assumed",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
             Self::CylinderBodiesUnparsed => "feature.cylinder-bodies-unparsed",
@@ -1429,6 +1439,7 @@ impl F3dLossCode {
             Self::FeatureComponentInsertFrameFormAssumed => {
                 "feature.component-insert-frame-form-assumed"
             }
+            Self::FeatureComponentInsertKeyAssumed => "feature.component-insert-key-assumed",
             Self::FeatureDerivedInstanceSourcesUnresolved => {
                 "feature.derived-instance-sources-unresolved"
             }
@@ -1438,6 +1449,7 @@ impl F3dLossCode {
             Self::FeatureDerivedInstanceUnplacedSuppressed => {
                 "feature.derived-instance-unplaced-suppressed"
             }
+            Self::FeatureOccurrenceSuppressionAssumed => "feature.occurrence-suppression-assumed",
             Self::FeatureDerivedInstanceScopePlacementAssumed => {
                 "feature.derived-instance-scope-placement-assumed"
             }
@@ -1661,6 +1673,12 @@ impl F3dLossCode {
             Self::DesignSketchDerivationSourceAssumed => "design.sketch-derivation-source-assumed",
             Self::DesignSketchDerivationHistoryAssumed => {
                 "design.sketch-derivation-history-assumed"
+            }
+            Self::DesignSketchDerivationOperandAssumed => {
+                "design.sketch-derivation-operand-assumed"
+            }
+            Self::DesignSketchDerivationComponentAssumed => {
+                "design.sketch-derivation-component-assumed"
             }
             Self::DesignSketchDerivationModeNative => "design.sketch-derivation-mode-native",
             Self::SketchDerivationUndecoded => "sketch.derivation-undecoded",
@@ -2500,6 +2518,7 @@ impl F3dLossCode {
             | Self::WorkPlaneOffsetParentUnread
             | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
+            | Self::WorkPlaneEdgeListAssumed
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::CylinderBodiesUnparsed
@@ -2668,9 +2687,11 @@ impl F3dLossCode {
             | Self::FeatureComponentInsertMembershipAssumed
             | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
+            | Self::FeatureComponentInsertKeyAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
             | Self::FeatureDerivedInstanceUnplacedSuppressed
+            | Self::FeatureOccurrenceSuppressionAssumed
             | Self::FeatureDerivedInstanceScopePlacementAssumed
             | Self::FeatureDerivedInstanceContextTransformAssumed
             | Self::FeatureDerivedInstancePlacementUnrepresentable
@@ -3222,6 +3243,8 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationSourceNative
             | Self::DesignSketchDerivationSourceAssumed
             | Self::DesignSketchDerivationHistoryAssumed
+            | Self::DesignSketchDerivationOperandAssumed
+            | Self::DesignSketchDerivationComponentAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
             | Self::SketchDerivationConflict
@@ -3472,9 +3495,11 @@ impl F3dLossCode {
             | Self::FeatureComponentInsertMembershipAssumed
             | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
+            | Self::FeatureComponentInsertKeyAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
             | Self::FeatureDerivedInstanceUnplacedSuppressed
+            | Self::FeatureOccurrenceSuppressionAssumed
             | Self::FeatureDerivedInstanceScopePlacementAssumed
             | Self::FeatureDerivedInstanceContextTransformAssumed
             | Self::FeatureDerivedInstancePlacementUnrepresentable
@@ -3537,6 +3562,7 @@ impl F3dLossCode {
             | Self::WorkPlaneOffsetParentUnread
             | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
+            | Self::WorkPlaneEdgeListAssumed
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::CylinderBodiesUnparsed
@@ -4103,6 +4129,8 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationSourceNative
             | Self::DesignSketchDerivationSourceAssumed
             | Self::DesignSketchDerivationHistoryAssumed
+            | Self::DesignSketchDerivationOperandAssumed
+            | Self::DesignSketchDerivationComponentAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
             | Self::SketchDerivationConflict
@@ -4315,6 +4343,7 @@ mod tests {
                 "work-plane.offset-parent-unread",
                 "work-plane.offset-parent-inferred",
                 "work-plane.input-roles-unchecked",
+                "work-plane.edge-list-assumed",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",
                 "feature.cylinder-bodies-unparsed",
@@ -4521,9 +4550,11 @@ mod tests {
                 "feature.component-insert-membership-assumed",
                 "feature.component-insert-ambiguous",
                 "feature.component-insert-frame-form-assumed",
+                "feature.component-insert-key-assumed",
                 "feature.derived-instance-sources-unresolved",
                 "feature.derived-instance-carrier-placement-assumed",
                 "feature.derived-instance-unplaced-suppressed",
+                "feature.occurrence-suppression-assumed",
                 "feature.derived-instance-scope-placement-assumed",
                 "feature.derived-instance-context-transform-assumed",
                 "feature.derived-instance-placement-unrepresentable",
@@ -4675,6 +4706,8 @@ mod tests {
                 "design.sketch-derivation-source-native",
                 "design.sketch-derivation-source-assumed",
                 "design.sketch-derivation-history-assumed",
+                "design.sketch-derivation-operand-assumed",
+                "design.sketch-derivation-component-assumed",
                 "design.sketch-derivation-mode-native",
                 "sketch.derivation-undecoded",
                 "sketch.derivation-conflict",

@@ -2014,7 +2014,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         (&design.design_parameter_scopes, &mut revolutions),
     )?;
     losses.extend(bound.losses);
-    let bound_profiles = bound.profiles;
+    let mut bound_profiles = bound.profiles;
     let bound_loft_sections = bound.loft_sections;
     crate::design::revolutions::bind_face_profiles(
         &mut revolutions,
@@ -2483,7 +2483,27 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
         scope.mesh_tessellation = tessellations.remove(&scope.id);
     }
-    crate::history::swept_selections::bind_operand_regions(
+    losses.extend(crate::design::profile_select::separate_operands::read(
+        &design.design_parameter_scopes,
+        &crate::design::profile_select::EntitySelectionPathResolution {
+            profile_curves: &design.design_profile_curve_selections,
+            operands: &Operands::of(&design.design_entity_selection_operands),
+            placements: &design.design_sketch_placements,
+            curve_identities: &design.sketch_curve_identities,
+            sketches: &sketches.planar,
+            sketch_entities: &sketches.entities,
+            spatial_sketches: &sketches.spatial,
+            spatial_sketch_entities: &sketches.spatial_entities,
+        },
+        [
+            geometry.tolerances.linear.get(),
+            geometry.tolerances.angular.get(),
+        ],
+        &selection_work,
+        ctx,
+        &mut bound_profiles,
+    )?);
+    losses.extend(crate::history::swept_selections::bind_operand_regions(
         &mut design.design_parameter_scopes,
         &crate::history::swept_selections::OperandSources {
             groups: &design.design_construction_operand_groups,
@@ -2499,7 +2519,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             linear_tolerance: geometry.tolerances.linear.get(),
             work: &selection_work,
         },
-    );
+    ));
     losses.extend(selection_work.losses());
     crate::history::binding_histories::bind_tail_history_sweep(
         ctx,
@@ -3756,6 +3776,7 @@ fn extend_related_design_records(
             sketch_placements: &design.design_sketch_placements,
             foot_origins: &foot_origins,
             linear_tolerance: geometry.tolerances.linear.get(),
+            naming_spaces: &prereqs.design_component_naming_spaces,
             timelines,
             headers: &operand_headers,
             recipes: &prereqs.construction_recipes,

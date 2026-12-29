@@ -224,7 +224,8 @@ fn sketch_face_fixture() -> (
     };
     use crate::label::PmDcFeatureLabelPayloadWire;
     use crate::label::{PmDcFeatureLabelPayload, PmDcLinkedHeader};
-    use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+    use crate::sketch::read::PlaneFrame;
+    use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch};
     use crate::sketch::PmDcSketchEntity;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::design::ids::{FeatureId, SketchId};
@@ -336,7 +337,7 @@ fn sketch_face_fixture() -> (
         token.clone(),
         100,
     );
-    let axes = SketchAxes::new(
+    let axes = PlaneFrame::new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
@@ -353,8 +354,8 @@ fn sketch_face_fixture() -> (
         name: None,
         frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
             axes.origin,
-            axes.normal,
-            axes.u_axis,
+            axes.normal.into(),
+            axes.u_axis.into(),
         ),
         axes,
         profiles: Vec::new(),

@@ -17,7 +17,7 @@ pub(crate) mod sweep;
 
 pub(crate) fn retained_control_losses(
     nodes: super::node::Nodes<'_>,
-    refused_surface_lofts: &std::collections::HashSet<String>,
+    refused: &std::collections::HashSet<String>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use slots::Family;
 
@@ -25,13 +25,14 @@ pub(crate) fn retained_control_losses(
     let mut lofts = 0_usize;
     let mut surface_lofts = 0_usize;
     for (node, kind) in nodes.native() {
+        if refused.contains(&node.record) {
+            continue;
+        }
         if kind == Family::Sweep.native_name() {
             sweeps += 1;
         } else if kind == Family::SolidLoft.native_name() {
             lofts += 1;
-        } else if kind == Family::SurfaceLoft.native_name()
-            && !refused_surface_lofts.contains(&node.record)
-        {
+        } else if kind == Family::SurfaceLoft.native_name() {
             surface_lofts += 1;
         }
     }

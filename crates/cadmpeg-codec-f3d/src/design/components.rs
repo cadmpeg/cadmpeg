@@ -4,6 +4,7 @@
 pub(crate) mod owners;
 pub(crate) mod paths;
 pub(crate) mod placed;
+pub(crate) mod suppressed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2640,6 +2641,7 @@ mod tests {
     mod legacy_inserts;
     mod owners;
     mod path_poses;
+    mod suppressed_items;
 
     use crate::design::test_support::identity_matrix;
     use crate::loss::F3dLossCode;
@@ -4252,6 +4254,8 @@ mod tests {
                     neutron_role: role.into(),
                     neutron_role_offset: 0,
                     occurrence_key: None,
+                    carrier_moved: false,
+                    key_yields: false,
                     placement: None,
                 },
             );

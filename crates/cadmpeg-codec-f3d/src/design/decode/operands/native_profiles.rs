@@ -3,7 +3,9 @@
 //! that no other loss gives.
 
 use super::face_sources::OperandHeaderIndex;
-use super::sketch_profiles::{composable_sketch_profiles, parse_sketch_profile};
+use super::sketch_profiles::{
+    composable_sketch_profiles, parse_sketch_profile, separate_sketch_profiles,
+};
 use crate::container::ContainerScan;
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
@@ -103,6 +105,15 @@ pub(crate) fn charge_native_profiles<'e>(
             }
         }
         if stated {
+            continue;
+        }
+        // Each operand of a profile over several Sketches states its own picks,
+        // and their losses follow with the regions.
+        if extrusion
+            .scope
+            .extrude_native_profiles()
+            .is_some_and(separate_sketch_profiles)
+        {
             continue;
         }
         let reason = if native.is_none() {
