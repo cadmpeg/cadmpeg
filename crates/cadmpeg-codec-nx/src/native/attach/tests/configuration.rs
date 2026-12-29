@@ -616,9 +616,10 @@ fn absorbed_hole_members_and_writers_credit_the_owning_hole_package() {
     use crate::native::parasolid::group_member::{GroupMemberTarget, GroupNodeFamily};
     use crate::native::parasolid::ParasolidGroupMember;
     use cadmpeg_ir::design::ids::FeatureId;
-    use cadmpeg_ir::design::name::TopoName;
-    use cadmpeg_ir::design::scope::{EntityRef, NameKind};
-    use cadmpeg_ir::topology::FaceId;
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::document::Design;
+    use cadmpeg_ir::ids::FaceId;
 
     let pkg_id = FeatureId::mint("nx:feature-history:feature#0-6").unwrap();
     let other_id = FeatureId::mint("nx:feature-history:feature#0-9").unwrap();
@@ -748,7 +749,7 @@ fn absorbed_hole_members_and_writers_credit_the_owning_hole_package() {
     for (index, xmt) in [(0, 100), (1, 101), (2, 102)] {
         ir.geometry.faces[index].id = FaceId::mint(format!("nx:s0:face#{xmt}")).unwrap();
     }
-    let mut design = cadmpeg_ir::design::Design::default();
+    let mut design = Design::default();
     let mut history = crate::native::operation::History::default();
     history.results.push(pkg_result);
     history.results.push(other_result);
