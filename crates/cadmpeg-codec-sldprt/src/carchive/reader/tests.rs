@@ -363,3 +363,68 @@ fn a_curve_component_in_context_names_no_feature_of_the_part() {
         assert_eq!(reader.curve_feature(10, &curve), None);
     });
 }
+
+/// A reader whose last edge reference held a face, the edges at its ends and the edge `own`.
+fn read_edge(reader: &mut Reader<'_>, ends: [&str; 2], own: &str) -> Option<ContourCurve> {
+    let [from, _] = reader.hop_marks();
+    reader.note_id_rep("moSimpleSurfIdRep_c", 26, 9, vec![0; 4]);
+    for (class, word) in [(ends[0], 40_u8), (ends[1], 41), (own, 42)] {
+        reader.note_id_rep(class, 26, 9, vec![word, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    reader.contour_curve(from)
+}
+
+#[test]
+fn the_edge_of_a_contour_names_its_curve_and_the_curves_at_its_ends() {
+    let [left, right] = ["moSegmLeftTrimEdgeIdRep_c", "moSegmRightTrimEdgeIdRep_c"];
+    let face = "moSimpleSurfIdRep_c";
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let curve = |beside| Some(ContourCurve { curve: 42, beside });
+    let edge = read_edge(&mut reader, [left, right], left);
+    assert_eq!(edge, curve([Some(40), Some(41)]));
+    let edge = read_edge(&mut reader, [face, right], right);
+    assert_eq!(edge, curve([None, Some(41)]));
+    assert_eq!(read_edge(&mut reader, [left, right], face), None);
+}
+
+#[test]
+fn a_profile_takes_the_parts_of_its_chooser_or_else_those_of_its_sketch() {
+    let ctx = service_decode_context();
+    let bytes = [0; 128];
+    let selected = |chooser: bool| {
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        reader.p = bytes.len();
+        for (end, curve) in [(20, 1), (50, 2), (90, 3)] {
+            reader.sketch_chains.push(SketchChain {
+                end,
+                contour: 1,
+                curves: vec![curve],
+            });
+        }
+        for at in [5, 45, 85] {
+            let curves = Vec::new();
+            reader.region_contours.push(WalkedContour { at, curves });
+        }
+        let around = ContourBox {
+            center: [0.0; 3],
+            diagonal: 1.0,
+        };
+        reader.contour_boxes.push((86, around));
+        reader.contour_holders.push((ContourHolder::Region, 46..60));
+        if chooser {
+            let span = 80..100;
+            reader.contour_holders.push((ContourHolder::Chooser, span));
+        }
+        reader.note_selection(30, &V::map([("name", V::from("Sketch1"))]));
+        let [selection] = &reader.selections[..] else {
+            panic!("one selection: {:?}", reader.selections);
+        };
+        let regions = selection.regions.iter();
+        let boxed = regions.map(|region| region.around.is_some()).collect();
+        (selection.chains.clone(), boxed, selection.chosen)
+    };
+    assert_eq!(selected(true), (vec![vec![3]], vec![true], true));
+    // The feature does not take the chain in the region, and one box is not that of two contours.
+    assert_eq!(selected(false), (vec![vec![3]], vec![false, false], false));
+}

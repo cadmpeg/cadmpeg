@@ -397,47 +397,72 @@ fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Ve
     ends
 }
 
+/// The face count, header value, scalars, and remaining words of a counted
+/// recipe side.
+pub(crate) fn read_counted_side_header(
+    words: &[i32],
+    min_faces: u32,
+) -> Option<(i32, Vec<i32>, &[i32])> {
+    let face_count = u32::try_from(*words.first()?)
+        .ok()
+        .filter(|&count| count >= min_faces)?;
+    let scalar_count = usize::try_from(face_count).ok()?.checked_sub(1)?;
+    let &header_value = words.get(1)?;
+    let mut remaining = words.get(2..).and_then(recipe_ordinal_tag)?;
+    if scalar_count > remaining.len() {
+        return None;
+    }
+    let mut scalars = Vec::with_capacity(scalar_count);
+    for _ in 0..scalar_count {
+        let (&scalar, tail) = remaining.split_first()?;
+        scalars.push(scalar);
+        remaining = recipe_ordinal_tag(tail)?;
+    }
+    Some((header_value, scalars, remaining))
+}
+
+/// The side and words after its entries for one payload-prefix end position.
+pub(crate) fn read_counted_side_payload(
+    remaining: &[i32],
+    entry_count_at: usize,
+    header_value: i32,
+    scalars: Vec<i32>,
+    reject_empty_edge_payload: bool,
+) -> Option<(DesignTopologyRecipeSide, &[i32])> {
+    let payload_entry_count = u32::try_from(*remaining.get(entry_count_at)?).ok()?;
+    if reject_empty_edge_payload && entry_count_at != 1 && payload_entry_count == 0 {
+        return None;
+    }
+    let payload_len = usize::try_from(payload_entry_count).ok()?.checked_mul(8)?;
+    let entries_at = entry_count_at.checked_add(1)?;
+    let entries_end = entries_at.checked_add(payload_len)?;
+    let tail = remaining.get(entries_end..)?;
+    let entries = edge_recipe_entries(&remaining[entries_at..entries_end])?;
+    Some((
+        DesignTopologyRecipeSide {
+            header_value,
+            scalars,
+            payload_prefix: remaining[..entry_count_at].to_vec(),
+            entries,
+        },
+        tail,
+    ))
+}
+
 pub(super) fn edge_recipe_counted_side_candidates<'w>(
     budget: &WorkBudget,
     words: &'w [i32],
     grammar: RecipeSideGrammar,
 ) -> Vec<(DesignTopologyRecipeSide, &'w [i32])> {
-    let Some(field_count) = words
-        .first()
-        .and_then(|word| u32::try_from(*word).ok())
-        .and_then(std::num::NonZeroU32::new)
+    let min_faces = if grammar == RecipeSideGrammar::Face {
+        2
+    } else {
+        1
+    };
+    let Some((header_value, scalars, remaining)) = read_counted_side_header(words, min_faces)
     else {
         return Vec::new();
     };
-    if grammar == RecipeSideGrammar::Face && field_count.get() < 2 {
-        return Vec::new();
-    }
-    let Some(scalar_count) = usize::try_from(field_count.get())
-        .ok()
-        .and_then(|count| count.checked_sub(1))
-    else {
-        return Vec::new();
-    };
-    let Some(&header_value) = words.get(1) else {
-        return Vec::new();
-    };
-    let Some(mut remaining) = words.get(2..).and_then(recipe_ordinal_tag) else {
-        return Vec::new();
-    };
-    if scalar_count > remaining.len() {
-        return Vec::new();
-    }
-    let mut scalars = Vec::new();
-    for _ in 0..scalar_count {
-        let Some((&scalar, tail)) = remaining.split_first() else {
-            return Vec::new();
-        };
-        scalars.push(scalar);
-        let Some(tail) = recipe_ordinal_tag(tail) else {
-            return Vec::new();
-        };
-        remaining = tail;
-    }
     let mut candidates = Vec::new();
     let entry_count_positions = match grammar {
         RecipeSideGrammar::Face => face_recipe_payload_prefix_ends(budget, remaining),
@@ -449,30 +474,15 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
             .collect(),
     };
     for entry_count_at in entry_count_positions {
-        let candidate = (|| {
-            let payload_entry_count = u32::try_from(*remaining.get(entry_count_at)?).ok()?;
-            if grammar == RecipeSideGrammar::Face && entry_count_at != 1 && payload_entry_count == 0
-            {
-                return None;
-            }
-            let payload_len = usize::try_from(payload_entry_count).ok()?.checked_mul(8)?;
-            let entries_at = entry_count_at.checked_add(1)?;
-            let entries_end = entries_at.checked_add(payload_len)?;
-            Some((entries_at, entries_end, remaining.get(entries_end..)?))
-        })();
-        let Some((entries_at, entries_end, tail)) = candidate else {
-            continue;
-        };
-        let Some(entries) = edge_recipe_entries(&remaining[entries_at..entries_end]) else {
-            continue;
-        };
-        let side = DesignTopologyRecipeSide {
+        if let Some(candidate) = read_counted_side_payload(
+            remaining,
+            entry_count_at,
             header_value,
-            scalars: scalars.clone(),
-            payload_prefix: remaining[..entry_count_at].to_vec(),
-            entries,
-        };
-        candidates.push((side, tail));
+            scalars.clone(),
+            grammar == RecipeSideGrammar::Face,
+        ) {
+            candidates.push(candidate);
+        }
     }
     candidates
 }

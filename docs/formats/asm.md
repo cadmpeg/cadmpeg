@@ -398,6 +398,12 @@ reference_count * (04 i64 design_reference)
 
 `Timestamp_attrib_def` stores an integer marker `1` followed by one tagged f64. The f64 is the original authoring time in microseconds since the Unix epoch. It is distinct from the ASM header save time and participates in the owning entity's ordinary attribute-ref chain.
 
+Surface (`plane`, `cone`, `sphere`, `torus`, `spline`, `mesh_surface`), curve (`straight`, `ellipse`, `degenerate_curve`, `spline`, `intcurve`), and `point` carrier records expose the same entity attribute-chain head at field 0. Attributes chained from an emitted carrier (for example `surf-twe-attrib` on surfaces and `cur-twe-attrib` on curves) use the same current, legacy, and compact entity-base layouts as topology attributes and target that carrier directly.
+
+`bdycol-kcp` is a top-level body-collection entity rather than an entity-chained attribute. Before save format 700 its fields are `REF attrib`, one `INTEGER` field, `INTEGER count`, and `count` `REF` fields naming `body` records. From save format 700 onward an additional `INTEGER` field precedes that first integer (`REF attrib`, `INTEGER entity_id`, `INTEGER`, `INTEGER count`, `count` `REF` fields). When `attrib` is `-1`, the trailing reference count equals `count`, and every referenced record is an emitted `body`, all stored fields are retained verbatim on the document target without assigning unverified meanings to the integer header fields.
+
+`eye_refinement` is a refinement-parameter record referenced from the first derived field of `ref_vt-eye-attrib` (after the standard current or legacy entity base). Its fields start with `REF attrib`, followed by zero or more `(string_key, scalar_value)` pairs, and end with the string sentinel `end_fields`. Pre-700 text streams omit the `@` string prefix and therefore store each key and the `end_fields` sentinel as `(INTEGER length, identifier)` where `length` may include trailing whitespace. When an emitted `ref_vt-eye-attrib` references an `eye_refinement` whose `attrib` is `-1`, whose pairs contain string keys and finite scalar values, and which ends cleanly with `end_fields`, all stored fields are retained verbatim on the document target.
+
 ---
 
 ## 6. Geometry carriers

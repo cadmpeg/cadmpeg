@@ -36,6 +36,7 @@ pub(crate) struct ProfileSources<'a> {
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) naming_spaces: &'a [DesignComponentNamingSpace],
+    pub(crate) types: &'a [SegmentType],
     pub(crate) components: &'a HashMap<String, Option<u32>>,
 }
 
@@ -115,20 +116,14 @@ impl ProfileSources<'_> {
             |scope: &DesignParameterScope| self.components.get(&scope.id).copied().flatten();
         let shared = match (owner(scope), holder.and_then(owner)) {
             (Some(own), Some(other)) => own == other,
-            _ => self.has_one_component(stream),
+            _ => crate::history::scope_graph::sole_component(
+                self.naming_spaces,
+                self.types,
+                &scope.id,
+            )
+            .is_some(),
         };
         shared.then_some(normal)
-    }
-
-    fn has_one_component(&self, stream: Option<&str>) -> bool {
-        let mut components = self
-            .naming_spaces
-            .iter()
-            .filter(|space| native_stream(&space.id) == stream)
-            .map(|space| space.component_record_index);
-        components
-            .next()
-            .is_some_and(|first| components.all(|component| component == first))
     }
 }
 
@@ -173,15 +168,7 @@ pub(super) fn refuse(
         let Some(group) = sole(input.groups.iter().filter(|group| group.id == id)) else {
             continue;
         };
-        let [member] = group.members() else {
-            continue;
-        };
-        let Some(operand) = sole(input.operands.iter_mut().filter(|operand| {
-            operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index() == Some(group.record_index)
-                && operand.record_index() == member.value
-                && native_stream(&operand.id) == native_stream(&group.id)
-        })) else {
+        let Some(operand) = super::sole_face_operand(group, input.operands) else {
             continue;
         };
         let active = operand.resolved_active_face.as_ref();
