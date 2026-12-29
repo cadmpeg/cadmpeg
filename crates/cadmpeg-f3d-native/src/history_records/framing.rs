@@ -300,6 +300,34 @@ mod tests {
     }
 
     #[test]
+    fn preamble_bytes_inside_a_string_do_not_restart_mid_string() {
+        let width = RefWidth::Eight;
+        let mut bytes = Vec::new();
+        put_header(&mut bytes, width);
+        bytes[39] |= 1;
+        put_plain(&mut bytes, width, "asmheader", &[]);
+        // An unlexable byte precedes a string payload that contains both
+        // PREAMBLE and a valid-looking delta_state record.
+        bytes.push(0xff);
+        let mut payload = PREAMBLE.to_vec();
+        payload.push(0x11);
+        put_state(&mut payload, width, (99, -1, -1, 0), &[(-1, 1)]);
+        put_name(&mut bytes, "string-attrib");
+        put_int(&mut bytes, width, REF, -1);
+        bytes.push(0x07);
+        bytes.push(u8::try_from(payload.len()).unwrap());
+        bytes.extend_from_slice(&payload);
+        bytes.push(0x11);
+
+        let framing = HistoryFraming::scan(&bytes, width, 0);
+        assert!(
+            framing.delta_offsets.is_empty(),
+            "must not restart scanning mid-string at raw PREAMBLE bytes: {:?}",
+            framing.delta_offsets
+        );
+    }
+
+    #[test]
     fn header_cache_preserves_boundary_zero_vs_history_boundary_and_archive_independence() {
         let width = RefWidth::Eight;
         // Stream A: solved prefix embeds a raw `\x11\x0d\x0bdelta_state` with invalid header bytes
