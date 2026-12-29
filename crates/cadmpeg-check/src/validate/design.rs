@@ -183,7 +183,7 @@ pub(super) fn check_design<'a>(
     ops::check_unread(&index.records, &held, findings);
     ops::check_native_keys(&held, findings);
     folds::check(&index, matchers, &held, findings);
-    picked::check(&index, matchers, findings);
+    picked::check(&index, matchers, findings)?;
     sheets::check(&index, findings);
     materials::check(&index, matchers, findings);
     references::report(dangling, findings);

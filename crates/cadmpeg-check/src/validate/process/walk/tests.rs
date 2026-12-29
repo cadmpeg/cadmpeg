@@ -86,5 +86,8 @@ fn walk_reports_serialization_error_instead_of_truncating() {
             Err(serde::ser::Error::custom("boom"))
         }
     }
-    assert!(walk(&FailingRecord).is_err());
+    assert!(matches!(
+        walk(&FailingRecord),
+        Err(cadmpeg_ir::hash::finite_json::CanonicalJsonError::Serialize(_))
+    ));
 }

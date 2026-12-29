@@ -46,7 +46,7 @@ pub(super) fn check<'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
-) {
+) -> Result<(), cadmpeg_core::CodecError> {
     let ir = index.records.ir;
     let reverse = OnceCell::new();
     let mut overrides_by_feature: HashMap<&'a str, Vec<&'a FeatureDefinition>> = HashMap::new();
@@ -88,7 +88,7 @@ pub(super) fn check<'a>(
         for definition in std::iter::once(&feature.definition).chain(overrides.iter().copied()) {
             probe.definition = definition;
             probe.operation(&definition.operation);
-            probe.chain_operation(&definition.operation);
+            probe.chain_operation(&definition.operation)?;
         }
         for finding in probe.findings {
             if seen.insert(finding.clone()) {
@@ -96,6 +96,7 @@ pub(super) fn check<'a>(
             }
         }
     }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

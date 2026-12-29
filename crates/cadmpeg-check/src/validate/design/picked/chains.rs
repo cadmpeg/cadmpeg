@@ -265,38 +265,44 @@ impl<'a> Probe<'_, 'a> {
         found
     }
 
-    fn shapes<O: MemberOrder>(&self, selection: &'a Selection<O>) -> BTreeSet<Shape> {
+    fn shapes<O: MemberOrder>(
+        &self,
+        selection: &'a Selection<O>,
+    ) -> Result<BTreeSet<Shape>, cadmpeg_ir::eval::ResourceLimit> {
         let mut shapes: BTreeSet<Shape> = self
             .chains(selection)
             .into_iter()
             .map(|(_, chain)| chain.shape)
             .collect();
-        shapes.extend(sketch::shape(self.index, selection, self.linear));
-        shapes
+        shapes.extend(sketch::shape(self.index, selection, self.linear)?);
+        Ok(shapes)
     }
 
-    pub(super) fn chain_operation(&mut self, operation: &'a FeatureOperation) {
+    pub(super) fn chain_operation(
+        &mut self,
+        operation: &'a FeatureOperation,
+    ) -> Result<(), cadmpeg_ir::eval::ResourceLimit> {
         match operation {
-            FeatureOperation::Extrude(extrude) => self.wall(&extrude.profile, &extrude.output),
-            FeatureOperation::Revolve(revolve) => self.wall(&revolve.profile, &revolve.output),
+            FeatureOperation::Extrude(extrude) => self.wall(&extrude.profile, &extrude.output)?,
+            FeatureOperation::Revolve(revolve) => self.wall(&revolve.profile, &revolve.output)?,
             FeatureOperation::Sweep(sweep) => {
                 if let SweepSection::Profile(profile) = &sweep.section {
-                    self.wall(profile, &sweep.output);
+                    self.wall(profile, &sweep.output)?;
                 }
-                self.path(&sweep.path, "Sweep.path");
+                self.path(&sweep.path, "Sweep.path")?;
                 self.spine_limits(Some(&sweep.path), &sweep.limits);
                 for guide in &sweep.guides {
-                    self.path(&guide.path, "SweepGuide.path");
+                    self.path(&guide.path, "SweepGuide.path")?;
                 }
             }
             FeatureOperation::Loft(loft) => {
                 for guide in &loft.guides {
-                    self.path(&guide.path, "Guide.path");
+                    self.path(&guide.path, "Guide.path")?;
                 }
                 match &loft.spine {
-                    Some(Spine::Path { path, .. }) => self.path(path, "Spine::Path.path"),
+                    Some(Spine::Path { path, .. }) => self.path(path, "Spine::Path.path")?,
                     Some(Spine::Centerline { path, .. }) => {
-                        self.path(path, "Spine::Centerline.path");
+                        self.path(path, "Spine::Centerline.path")?;
                     }
                     _ => {}
                 }
@@ -308,7 +314,7 @@ impl<'a> Probe<'_, 'a> {
                     ..
                 } = &sheet.kind
                 {
-                    self.contour(profile, vertex_bends);
+                    self.contour(profile, vertex_bends)?;
                 }
             }
             FeatureOperation::Patch(patch) => {
@@ -347,26 +353,36 @@ impl<'a> Probe<'_, 'a> {
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// A path's resolved edges form one connected chain (§6).
-    fn path<O: MemberOrder>(&mut self, path: &'a Selection<O>, field: &str) {
-        let shapes = self.shapes(path);
+    fn path<O: MemberOrder>(
+        &mut self,
+        path: &'a Selection<O>,
+        field: &str,
+    ) -> Result<(), cadmpeg_ir::eval::ResourceLimit> {
+        let shapes = self.shapes(path)?;
         if shapes.contains(&Shape::Branched) || shapes.contains(&Shape::Disconnected) {
             self.error(cadmpeg_ir::rule!(
                 "design.path-picks-not-one-chain",
                 "the edges {field} picks do not form one connected chain"
             ));
         }
+        Ok(())
     }
 
     /// A thin wall's side and corners fit whether its profile's edges form
     /// an open or a closed chain, and a round corner meets only lines (§6).
-    fn wall<O: MemberOrder>(&mut self, profile: &'a Selection<O>, output: &'a SolidOutput) {
+    fn wall<O: MemberOrder>(
+        &mut self,
+        profile: &'a Selection<O>,
+        output: &'a SolidOutput,
+    ) -> Result<(), cadmpeg_ir::eval::ResourceLimit> {
         let Some(BodyForm::Thin(wall)) = &output.body else {
-            return;
+            return Ok(());
         };
-        let shapes = self.shapes(profile);
+        let shapes = self.shapes(profile)?;
         let closed = shapes.contains(&Shape::Closed);
         let open = shapes.contains(&Shape::Open);
         for thickness in std::iter::once(&wall.thickness).chain(&wall.start) {
@@ -398,6 +414,7 @@ impl<'a> Probe<'_, 'a> {
         if let Some(CornerRound::Round(_)) = &wall.corner_round {
             self.round_corners(profile);
         }
+        Ok(())
     }
 
     /// `CornerRound::Round` occurs only with a profile whose picked curves
@@ -685,9 +702,13 @@ impl<'a> Probe<'_, 'a> {
 
     /// A `ContourFlange.profile`'s picks form one open chain, and each
     /// `VertexBend.vertex` picks a vertex of it where two pieces meet (§6.6).
-    fn contour<O: MemberOrder>(&mut self, profile: &'a Selection<O>, bends: &'a [VertexBend]) {
+    fn contour<O: MemberOrder>(
+        &mut self,
+        profile: &'a Selection<O>,
+        bends: &'a [VertexBend],
+    ) -> Result<(), cadmpeg_ir::eval::ResourceLimit> {
         let chains = self.chains(profile);
-        let sketched = sketch::shape(self.index, profile, self.linear);
+        let sketched = sketch::shape(self.index, profile, self.linear)?;
         if chains.iter().any(|(_, chain)| chain.shape != Shape::Open)
             || sketched.is_some_and(|shape| shape != Shape::Open)
         {
@@ -725,6 +746,7 @@ impl<'a> Probe<'_, 'a> {
                 "VertexBend.vertex picks {vertex}, which is no vertex where two pieces of the profile chain meet"
             ));
         }
+        Ok(())
     }
 
     /// A `chain_start` resolves to an end vertex of the chain (§6.4).
