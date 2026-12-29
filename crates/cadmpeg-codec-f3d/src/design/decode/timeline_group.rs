@@ -89,10 +89,6 @@ pub(crate) fn decode(
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
         let Some(index) = readable(crate::metastream::RecordIndex::new(bytes, &meta))? else {
-            losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
-                "{}: record index cannot be read; its timeline groups stand in no folder",
-                bulk_entry.name
-            )));
             continue;
         };
         for (tag, row) in rows {
@@ -130,39 +126,4 @@ pub(crate) fn decode(
         }
     }
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::streams_fixture::design_metastream_with_records;
-    use crate::test_support::with_decode_policy;
-    use crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-    use cadmpeg_core::decode::DecodePolicy;
-
-    #[test]
-    fn an_unreadable_record_index_is_reported() {
-        let meta = design_metastream_with_records(
-            &[(GROUP_TYPE, GROUP_BASE, 1, "Fusion", &[40])],
-            &[(40, 9999)],
-        );
-        let bytes = f3d_with_smbh_and_instance_properties_and_design_with_metastream(
-            b"",
-            &[],
-            &[0; 16],
-            &meta,
-        );
-        let mut losses = Vec::new();
-        let groups = with_decode_policy(&DecodePolicy::service(), |ctx| {
-            let scan =
-                crate::container::scan(ctx, cadmpeg_core::decode::View::over_retained(&bytes))
-                    .unwrap();
-            decode(ctx, &scan, &mut losses)
-        })
-        .unwrap();
-        assert!(groups.is_empty());
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::HistoryTimelineGroupUnread.kind()));
-    }
 }

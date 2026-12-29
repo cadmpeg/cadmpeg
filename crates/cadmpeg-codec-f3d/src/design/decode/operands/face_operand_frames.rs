@@ -371,19 +371,19 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        let first = find_first_recipe(&recipes, "f3d:Design/BulkStream.dat", 99, None)
+        let first = find_first_recipe(&recipes, "f3d:Design/BulkStream.dat", 75, None)
             .expect("recipe at 100")
             .byte_offset;
         assert_eq!(first, 100);
-        // Mutate unsampled index 1 in place (same ptr, len, and 5-point sample at 0, 4, 8, 12, 15).
+        // The recipe leaves the queried range; the slice keeps its address and length.
         recipes[1] = recipe(
             "f3d:Design/BulkStream.dat:recipe#1",
-            150,
+            50,
             ConstructionRecipeKind::Face,
         );
-        let second = find_first_recipe(&recipes, "f3d:Design/BulkStream.dat", 99, None)
-            .expect("recipe at >=100")
+        let second = find_first_recipe(&recipes, "f3d:Design/BulkStream.dat", 75, None)
+            .expect("recipe at 200")
             .byte_offset;
-        assert_eq!(second, 150);
+        assert_eq!(second, 200);
     }
 }
