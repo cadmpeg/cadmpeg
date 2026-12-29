@@ -615,18 +615,19 @@ See [`formats/alibre.md`](formats/alibre.md) and [`formats/alibre-open-items.md`
 
 <!-- /generated: dialects usd -->
 
-Placed meshes, NURBS geometry, intrinsic primitives, and `BrepArray` bodies scaled to millimeters establish L2. L4 and L6 are inapplicable to OpenUSD layers.
+Placed meshes, NURBS geometry, intrinsic primitives, and `PrelimBrep` bodies scaled to millimeters establish L2. L4 and L6 are inapplicable to OpenUSD layers.
 
 ### Read profile
 
 - **Container and composition (Partial):** Parses USDA `1.0`–`1.3`, `#sdf 1.4.32`, USDC `0.0.1`–`0.15.0`, and USDZ packages, composing sublayers, variants, references, payloads, inherits, specializes, `over`, `class`, `active`, and instancing. Unopened external arcs become external prototypes.
-- **Geometry, physics, and materials (Partial):** Transfers scene prims as product definitions/occurrences, `Mesh` prims (with normals, UVs, subsets), `BasisCurves`/`NurbsCurves`, `NurbsPatch` sheets, intrinsic primitives, `BrepArray` B-rep bodies (`UsdSolid`), `UsdPhysics` and PhysX solver/joint/drive records (also projecting design `Joint` features at full decode depth), display colors, and `UsdPreviewSurface`, `MaterialX` (OpenPBR / Standard Surface), and MDL/OmniPBR materials with embedded or external textures.
-- **Known gaps:** USDC splines/array edits, unequal-radius `Capsule_1`, subdivision evaluation (control cage kept), `BrepArray` wire/point shells and two-solid faces (`USD-07`, `USD-08`), open NURBS trim loops and assumed loop winding (`USD-01`), custom primvars/procedural texture networks, and animations (default/first sample kept).
+- **Geometry, physics, and materials (Partial):** Transfers scene prims as product definitions/occurrences, `Mesh` prims (with normals, UVs, subsets), `BasisCurves`/`NurbsCurves`, `NurbsPatch` sheets, intrinsic primitives, `PrelimBrep` and `BrepArray` B-rep bodies (`UsdSolid`) with exact conic and quadric carriers, `UsdPhysics` and PhysX solver/joint/drive records (also projecting design `Joint` features at full decode depth), display colors, and `UsdPreviewSurface`, `MaterialX` (OpenPBR / Standard Surface), and MDL/OmniPBR materials with embedded or external textures.
+- **Design history (Partial):** Reads and writes parameters, sketches, histories, features, persistent names, configurations, annotations, and process records in the prototype `Cadmpeg` schemas ([`formats/usd.md`](formats/usd.md) §19). Stored states of a history have no prim and report `usd/export.design-not-written`.
+- **Known gaps:** USDC splines/array edits, unequal-radius `Capsule_1`, subdivision evaluation (control cage kept), `PrelimBrep` wire/point shells and two-solid faces, open NURBS trim loops and assumed loop winding (`USD-01`), custom primvars/procedural texture networks, and animations (default/first sample kept).
 
 ### Write and round trip
 
-- **Native write (Partial):** Emits USDA (`1.0`–`1.3`), USDC `0.8.0` (LZ4 compressed), or USDZ in meters or caller-selected scene units and up axis (`EncodeInput::scene`). Writes `Xform` occurrences, shared `Prototypes`, `Mesh` prims with `GeomSubset` bindings, `BrepArray` rational NURBS B-reps alongside tessellated/`NurbsPatch` fallbacks, `NurbsCurves`, `Points`, multi-context materials (`UsdPreviewSurface`, `MaterialX`, MDL), and `UsdPhysics`/PhysX rigid-body and joint schemas. Output passes `usdchecker`. An occurrence's bill-of-materials exclusion has no USD form and reports `usd/export.bom-exclusion-not-written`.
-- **Round trip (Partial):** Preserves geometry within `f32` rounding (and B-rep within model tolerance), occurrences, materials, and physics joints; [`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) verifies round-trip dynamics agreement in PhysX and Newton.
+- **Native write (Partial):** Emits USDA (`1.0`–`1.3`), USDC `0.8.0` (LZ4 compressed), or USDZ in meters or caller-selected scene units and up axis (`EncodeInput::scene`). Writes `Xform` occurrences, shared `Prototypes`, `Mesh` prims with `GeomSubset` bindings, `PrelimBrep` rational NURBS B-reps with their exact carriers alongside a tessellated fallback, `NurbsCurves`, `Points`, multi-context materials (`UsdPreviewSurface`, `MaterialX`, MDL), and `UsdPhysics`/PhysX rigid-body and joint schemas. Output passes `usdchecker`. An occurrence's bill-of-materials exclusion has no USD form and reports `usd/export.bom-exclusion-not-written`.
+- **Round trip (Partial):** Preserves geometry within `f32` rounding (and B-rep within model tolerance), occurrences, materials, physics joints, and design records; [`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) verifies round-trip dynamics agreement in PhysX and Newton.
 
 See [`formats/usd.md`](formats/usd.md) and [`formats/usd-open-items.md`](formats/usd-open-items.md).
 
