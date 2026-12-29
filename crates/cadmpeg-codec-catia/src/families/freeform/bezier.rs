@@ -43,12 +43,7 @@ pub(super) fn quintic_poles<const L: usize>(points: [[f64; L]; 6]) -> [[f64; L];
 }
 
 pub(super) fn segment_knots(breaks: &[f64], degree: usize) -> Vec<f64> {
-    let mut knots = Vec::new();
-    for (index, &at) in breaks.iter().enumerate() {
-        let end = index == 0 || index + 1 == breaks.len();
-        knots.extend(std::iter::repeat_n(at, degree + usize::from(end)));
-    }
-    knots
+    crate::nurbs::clamped_uniform_knots(breaks, degree + 1, degree)
 }
 
 #[derive(Clone, Copy)]

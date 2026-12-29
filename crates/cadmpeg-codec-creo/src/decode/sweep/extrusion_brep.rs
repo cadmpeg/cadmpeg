@@ -111,7 +111,6 @@ fn copy_ring_coedges(ids: &[CoedgeId]) -> Result<Vec<CoedgeId>, cadmpeg_core::Co
 
 fn sketch_profiles_cover_generated_extrusion_sides(
     scan: &ContainerScan,
-    definition: &crate::feature::definitions::FeatureDefinition,
     feature_id: u32,
     section: &Section,
 ) -> bool {
@@ -134,9 +133,10 @@ fn sketch_profiles_cover_generated_extrusion_sides(
             let Some(external_id) = entry.source_entity_id() else {
                 continue;
             };
-            let entity = format!(
-                "creo:featdefs:sketch_entity#{}:{external_id}",
-                definition.identity.id()
+            let entity = super::super::sketch_ids::sketch_member_text(
+                &section.id,
+                "sketch_entity",
+                external_id,
             );
             let Some(matched) = profile_entity_set.get(entity.as_str()) else {
                 continue;
@@ -206,7 +206,7 @@ fn extrusion_plan(
     let profiles = if let Some(circle) = circle {
         ProfileEntity::new(ctx, circle, false)?.map(|entity| vec![vec![entity]])
     } else if source_carriers.section(&sketch_id).is_some_and(|section| {
-        sketch_profiles_cover_generated_extrusion_sides(scan, definition, feature_id, section)
+        sketch_profiles_cover_generated_extrusion_sides(scan, feature_id, section)
     }) {
         resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 1)?
     } else {

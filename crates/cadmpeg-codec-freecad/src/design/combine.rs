@@ -82,11 +82,7 @@ pub(super) fn read(
             tools: required!(operand("Tool")),
         }
     } else {
-        let shapes = required!(crate::native::property(properties, "Shapes"));
-        if shapes.links().len() < 2 {
-            return Ok(None);
-        }
-        ReadOperands::Peers(links.selection(shapes))
+        ReadOperands::Peers(required!(read_selection(properties, links, "Shapes", 2..)))
     };
     Ok(Some(ReadCombine {
         op,
@@ -95,18 +91,14 @@ pub(super) fn read(
     }))
 }
 
-pub(super) fn read_compound(
+pub(super) fn read_selection(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
+    name: &str,
+    count: impl std::ops::RangeBounds<usize>,
 ) -> Option<ReadSelection> {
-    let members = crate::native::property(properties, "Links")?;
-    (!members.links().is_empty()).then(|| links.selection(members))
-}
-
-pub(super) fn read_source(
-    properties: &[&PropertyRecord],
-    links: &Links<'_>,
-) -> Option<ReadSelection> {
-    let source = crate::native::property(properties, "Source")?;
-    (source.links().len() == 1).then(|| links.selection(source))
+    let property = crate::native::property(properties, name)?;
+    count
+        .contains(&property.links().len())
+        .then(|| links.selection(property))
 }
