@@ -312,11 +312,17 @@ pub(super) fn decoded_prologue_losses(
     color.into_iter().chain(prefix).collect()
 }
 
-pub(crate) fn extrude_marked_reference_slots(
+/// The seven nullable reference slots of the prologue of `scope`, in the
+/// reference spelling of the scope.
+pub(crate) fn extrude_reference_slots(
     bytes: &[u8],
-    prologue: DesignExtrudePrologue,
+    scope: &DesignParameterScope,
 ) -> Option<[Option<u32>; 7]> {
-    reference_slots(bytes, prologue, false)
+    reference_slots(
+        bytes,
+        scope.extrude_prologue()?,
+        scope.has_typed_references(),
+    )
 }
 
 fn reference_slots(
@@ -377,7 +383,7 @@ fn exact_compact_shifted_extrude_prologue(
         let zeros = operation_offset.checked_add(extrude_fields::ZERO_RUN_3)?..normal_offset;
         unit_normal_at(bytes, normal_offset)?;
         if !zeros_in(bytes, zeros)
-            || extrude_marked_reference_slots(bytes, prologue)?
+            || reference_slots(bytes, prologue, false)?
                 .into_iter()
                 .flatten()
                 .any(|slot| !reference_members.contains(&slot))
@@ -541,7 +547,7 @@ fn exact_class_415_symmetric(
             DesignExtrudePrologue::ReferenceAware { common, .. }
                 if common.side_extent_discriminator_offsets == sides
         )
-        && extrude_marked_reference_slots(bytes, prologue)?.map(|slot| slot.is_some())
+        && reference_slots(bytes, prologue, false)?.map(|slot| slot.is_some())
             == [false, true, true, true, false, true, false])
     .then_some(prologue)
 }
