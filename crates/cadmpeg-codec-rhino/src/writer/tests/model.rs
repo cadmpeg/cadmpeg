@@ -195,10 +195,10 @@ fn multi_face_solid_curve_count_error_does_not_say_planar_sheet() {
     for face in &mut ir.geometry.faces {
         face.name = None;
     }
-    let extra = ir.geometry.curves[0].clone();
-    let mut extra = extra;
-    extra.id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#extra").expect("id");
-    ir.geometry.curves.push(extra);
+    let shared_curve = ir.geometry.edges[0].curve().expect("edge 0 curve").clone();
+    let range = ir.geometry.edges[1].param_range().map(|r| r.get());
+    ir.geometry.edges[1].carrier =
+        EdgeCarrier::new(Some(shared_curve), range).expect("shared curve carrier");
     let error = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
@@ -206,10 +206,12 @@ fn multi_face_solid_curve_count_error_does_not_say_planar_sheet() {
         true,
     )
     .err()
-    .expect("extra curve must fail");
+    .expect("shared edge curve must fail");
     let text = error.to_string();
     assert!(
-        !text.contains("planar sheet") && !text.contains("line curve"),
+        text.contains("one distinct curve per edge")
+            && !text.contains("planar sheet")
+            && !text.contains("line curve"),
         "misleading error text: {text}"
     );
 }
