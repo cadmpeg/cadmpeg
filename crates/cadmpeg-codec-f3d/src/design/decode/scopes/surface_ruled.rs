@@ -129,9 +129,6 @@ pub(super) fn direction(
     else {
         return Ok(None);
     };
-    let Some((guid, version)) = types.get(u64::from(carrier)) else {
-        return Ok(None);
-    };
     let Some((decoded, version, target)) = indexed_single_input_carrier(
         ctx,
         bytes,
