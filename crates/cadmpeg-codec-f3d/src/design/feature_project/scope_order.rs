@@ -210,6 +210,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             datum_envelopes,
             leaders: HashMap::new(),
             items: HashMap::new(),
+            unread_streams: Vec::new(),
         });
     }
 
@@ -303,6 +304,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             .into_iter()
             .map(|(record, position)| ((stream, record), position))
             .collect(),
+        unread_streams: Vec::new(),
     })
 }
 

@@ -82,8 +82,9 @@ fn spatial_dimensions_measure_lines_of_any_finite_size() {
             std::slice::from_ref(&diagonal),
             &sketch,
             &parameter,
+            parameter.evaluated_value().get(),
             &parameter_id,
-            0.0
+            0.0,
         )
         .is_none()
     );
@@ -108,8 +109,9 @@ fn spatial_dimensions_measure_lines_of_any_finite_size() {
             &entities,
             &sketch,
             &parameter,
+            parameter.evaluated_value().get(),
             &parameter_id,
-            0.0
+            0.0,
         )
         .is_none()
     );
@@ -823,7 +825,9 @@ fn repeated_spatial_profile_sides_project_a_repeated_distance() {
             &sketches,
             &sketch,
             &parameter,
+            parameter.evaluated_value().get(),
             &parameter_id,
+            0.0,
         )
         .unwrap(),
         SpatialSketchConstraintDefinition::RepeatedParallelLineDistance {

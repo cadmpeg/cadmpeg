@@ -1690,7 +1690,7 @@ fn store_bodyless_design(
 }
 
 pub(crate) fn attach_design(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     native: &mut F3dNative,
     inputs: &crate::history::owners::AttachInputs<'_>,
@@ -1698,7 +1698,7 @@ pub(crate) fn attach_design(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let producers = crate::design::stored_results::body_producers(native);
-    crate::history::owners::attach(ctx, scan, native, inputs, ir, losses)?;
+    crate::history::owners::attach(scan, native, inputs, ir, losses)?;
     crate::design::configurations::configure(native, &producers);
     Ok(())
 }

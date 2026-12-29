@@ -1577,7 +1577,11 @@ impl FormFacts {
     }
     fn coalesce_resource_observations(&mut self) -> Vec<FormObservationIndex> {
         let mut by_entry = FastMap::<&str, Option<(usize, FormResource)>>::default();
-        let mut record_entry = |decoded: usize, resource: &FormResource| {
+        fn record_entry<'a>(
+            by_entry: &mut FastMap<&'a str, Option<(usize, FormResource)>>,
+            decoded: usize,
+            resource: &'a FormResource,
+        ) {
             by_entry
                 .entry(resource.entry.as_str())
                 .and_modify(|slot| {
@@ -1586,7 +1590,7 @@ impl FormFacts {
                     }
                 })
                 .or_insert_with(|| Some((decoded, resource.clone())));
-        };
+        }
         let mut associations_by_cage = FastMap::<&str, Vec<&FormResource>>::default();
         for association in &self.inputs.resource_associations {
             associations_by_cage
@@ -1603,11 +1607,11 @@ impl FormFacts {
                 continue;
             };
             if let Some(bound) = bound {
-                record_entry(decoded, bound);
+                record_entry(&mut by_entry, decoded, bound);
             }
             if let Some(associated) = associations_by_cage.get(cage.as_str()) {
                 for resource in associated {
-                    record_entry(decoded, resource);
+                    record_entry(&mut by_entry, decoded, resource);
                 }
             }
         }

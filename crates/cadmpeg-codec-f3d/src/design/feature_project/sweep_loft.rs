@@ -309,7 +309,7 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
                     && n.as_raw().cross(normal).norm() <= EPS_PROFILE_NORMAL_PARALLEL
             }
             SpatialSketchGeometry::Nurbs { curve } => {
-                curve.poles().into_iter().all(|pole| on_plane(pole.get()))
+                curve.control_points().into_iter().all(on_plane)
             }
             _ => false,
         });
