@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `SmartPaint` material appearances from `Public Access Data` (`ironcad.md` §3.4).
+//! `SmartPaint` material appearances and display facet meshes from
+//! `Public Access Data` (`ironcad.md` §3.4).
 
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::bytes::find_from;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId};
+use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, TessellationId};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
 use crate::container::{self, Spare};
+use crate::placement::M_TO_MM;
 
 pub(crate) const PUBLIC_ACCESS_DATA: &str = "Public Access Data";
 
@@ -23,8 +27,27 @@ const SMARTPAINT_GUID: [u8; 16] = [
     0x53, 0x8f, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
 ];
 
+/// Display facet mesh GUID `{00028F47-0000-0000-C000-000000000046}`.
+const FACET_MESH_GUID: [u8; 16] = [
+    0x47, 0x8f, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+];
+
 const DATA_RECORD_MARKER: [u8; 4] = [0xfc, 0xff, 0xff, 0xff];
 const SMARTPAINT_RECORD_LEN: usize = 297;
+const LEGACY_SMARTPAINT_RECORD_LEN: usize = 185;
+const FACET_RECORD_HEADER_OFFSET: usize = 24;
+const FACET_TABLE_TAG: u32 = 3;
+const FACET_MESH_COUNT: u32 = 1;
+const FACET_HEADER_PREFIX_LEN: usize = 16;
+const FACET_FACE_HEADER_LEN: usize = 32;
+const FACET_VERTEX_LEN: usize = 24;
+const FACET_EDGE_LEN: usize = 32;
+const FACET_FACE_VERSION: u32 = 1;
+const FACET_FACE_FLAGS: u32 = 0x0900;
+const FACET_INDEX_MASK: u32 = 0x3fff_ffff;
+const FACET_POLY_HEADER_BITS: u32 = 0xc000_0000;
+const FACET_STRIP_TRIANGLE_OP: u32 = 0x11;
+const EAR_EPS: f64 = 1.0e-12;
 
 // Offsets inside a 297-byte SmartPaint record (starting at SMARTPAINT_GUID).
 const DIFFUSE_RGB_OFFSET: usize = 20;
@@ -46,10 +69,21 @@ pub(crate) struct SmartPaint {
     pub(crate) ior: Option<FiniteReal>,
 }
 
-/// Extracts part-result `SmartPaint` appearances from `Public Access Data` and
-/// binds each part's decoded bodies to its `SmartPaint` appearance when the part
-/// count matches `result_bodies`. The display facet caches of the stream stay
-/// charged.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FacetMesh {
+    pub(crate) vertices: Vec<ShadedVertex>,
+    pub(crate) triangles: Vec<[u32; 3]>,
+}
+
+struct PartData {
+    paint: SmartPaint,
+    facet: Option<FacetMesh>,
+}
+
+/// Extracts part-result `SmartPaint` appearances and display facet meshes from
+/// `Public Access Data`, binding each part's decoded bodies under the remaining
+/// optional budget. Feature-level records, edge topology records, display strip
+/// caches, and the scene highlight record stay charged.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
@@ -68,25 +102,27 @@ pub(crate) fn project(
             Ok(decoded) => decoded.payload,
             Err(reason) => return Ok(Err(reason)),
         };
-        let Some(paints) = parse_part_paints(payload.window()) else {
+        let Some(parts) = parse_part_data(payload.window()) else {
             return Ok(Err("its node tree does not read".to_owned()));
         };
-        if paints.len() != result_bodies.len() {
+        if parts.len() != result_bodies.len() {
             return Ok(Err(format!(
                 "it holds {} part appearance(s) for {} part result(s)",
-                paints.len(),
+                parts.len(),
                 result_bodies.len()
             )));
         }
         let mut unique: Vec<SmartPaint> = Vec::new();
-        let mut part_appearance_index: Vec<usize> = Vec::with_capacity(paints.len());
-        for paint in paints {
-            if let Some(existing) = unique.iter().position(|other| other == &paint) {
+        let mut part_appearance_index: Vec<usize> = Vec::with_capacity(parts.len());
+        let mut facets: Vec<Option<FacetMesh>> = Vec::with_capacity(parts.len());
+        for part in parts {
+            if let Some(existing) = unique.iter().position(|other| other == &part.paint) {
                 part_appearance_index.push(existing);
             } else {
                 part_appearance_index.push(unique.len());
-                unique.push(paint);
+                unique.push(part.paint);
             }
+            facets.push(part.facet);
         }
         let entities = u64_from_index(unique.len() + binding_count);
         if let Err(limit) = ctx.admit_optional(0, entities, "admit IronCAD SmartPaint appearances")
@@ -94,8 +130,61 @@ pub(crate) fn project(
             return Ok(Err(container::unheld(&limit, "the appearances")));
         }
         bind(unique, &part_appearance_index, result_bodies, ir);
+        admit_facets(ctx, facets, result_bodies, ir);
         Ok(Ok(()))
     })
+}
+
+fn admit_facets(
+    ctx: &DecodeContext<'_>,
+    facets: Vec<Option<FacetMesh>>,
+    result_bodies: &[Vec<BodyId>],
+    ir: &mut CadIr,
+) {
+    for (part_index, (facet, bodies)) in facets.into_iter().zip(result_bodies).enumerate() {
+        let (Some(facet), [body_id]) = (facet, bodies.as_slice()) else {
+            continue;
+        };
+        if facet.triangles.is_empty() {
+            continue;
+        }
+        let Some(bytes) = facet
+            .vertices
+            .len()
+            .checked_mul(std::mem::size_of::<ShadedVertex>())
+            .and_then(|vbytes| {
+                let tbytes = facet
+                    .triangles
+                    .len()
+                    .checked_mul(std::mem::size_of::<[u32; 3]>())?;
+                vbytes.checked_add(tbytes)
+            })
+        else {
+            break;
+        };
+        if ctx
+            .admit_optional(u64_from_index(bytes), 1, "admit IronCAD display facet mesh")
+            .is_err()
+        {
+            break;
+        }
+        let id = TessellationId::compose(
+            &cadmpeg_ir::identity_namespace!("ironcad", "model", "tessellation"),
+            u64_from_index(part_index),
+        );
+        let mesh = TessellationMesh::ShadedList {
+            vertices: facet.vertices,
+            triangles: facet.triangles,
+        };
+        if let Ok(tessellation) = Tessellation::new(id, mesh, Vec::new()) {
+            ir.model
+                .tessellations
+                .push(tessellation.with_of(Meshed::Body {
+                    body: body_id.clone(),
+                    faces: Vec::new(),
+                }));
+        }
+    }
 }
 
 /// States the appearances `paints` and binds the bodies of each part result to
@@ -148,7 +237,20 @@ fn bind(paints: Vec<SmartPaint>, of_part: &[usize], result_bodies: &[Vec<BodyId>
 
 /// Walks the `u64`-length node tree of `Public Access Data` and returns the
 /// `SmartPaint` material of each part result record in stored order.
+#[cfg(test)]
 pub(crate) fn parse_part_paints(payload: &[u8]) -> Option<Vec<SmartPaint>> {
+    Some(
+        parse_part_data(payload)?
+            .into_iter()
+            .map(|part| part.paint)
+            .collect(),
+    )
+}
+
+/// Walks the `u64`-length node tree of `Public Access Data` and returns the
+/// `SmartPaint` material and optional display facet mesh of each part result
+/// record in stored order.
+fn parse_part_data(payload: &[u8]) -> Option<Vec<PartData>> {
     let root_len = usize::try_from(View::u64_le_at(payload, 0)?).ok()?;
     if root_len < 8 || root_len.checked_add(SMARTPAINT_RECORD_LEN)? != payload.len() {
         return None;
@@ -156,9 +258,9 @@ pub(crate) fn parse_part_paints(payload: &[u8]) -> Option<Vec<SmartPaint>> {
     if payload.get(root_len..root_len + SMARTPAINT_GUID.len()) != Some(SMARTPAINT_GUID.as_slice()) {
         return None;
     }
-    let mut part_paints = Vec::new();
-    let _has_record = walk_node(payload, 8, root_len, 0, false, &mut part_paints)?;
-    Some(part_paints)
+    let mut parts = Vec::new();
+    let _has_record = walk_node(payload, 8, root_len, 0, false, &mut parts)?;
+    Some(parts)
 }
 
 fn walk_node(
@@ -167,7 +269,7 @@ fn walk_node(
     end: usize,
     depth: usize,
     inside_part: bool,
-    part_paints: &mut Vec<SmartPaint>,
+    parts: &mut Vec<PartData>,
 ) -> Option<bool> {
     if depth >= MAX_TREE_DEPTH {
         return None;
@@ -181,14 +283,8 @@ fn walk_node(
             let node_len = usize::try_from(w0).ok()?;
             if w1 == 0 && node_len >= 8 && pos.checked_add(node_len)? <= end {
                 let child_end = pos + node_len;
-                let child_has = walk_node(
-                    payload,
-                    pos + 8,
-                    child_end,
-                    depth + 1,
-                    inside_part,
-                    part_paints,
-                )?;
+                let child_has =
+                    walk_node(payload, pos + 8, child_end, depth + 1, inside_part, parts)?;
                 if child_has {
                     has_record = true;
                     after_nonempty_node = true;
@@ -206,7 +302,9 @@ fn walk_node(
                 return None;
             }
             if after_nonempty_node && !inside_part {
-                part_paints.push(parse_smartpaint(payload, sp)?);
+                let paint = parse_smartpaint(payload, sp)?;
+                let facet = parse_record_facet_mesh(payload, pos, sp);
+                parts.push(PartData { paint, facet });
             }
             has_record = true;
             after_nonempty_node = false;
@@ -222,8 +320,341 @@ fn walk_node(
     Some(has_record)
 }
 
+fn parse_record_facet_mesh(payload: &[u8], start: usize, end: usize) -> Option<FacetMesh> {
+    let record = payload.get(start..end)?;
+    if View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET)? != FACET_TABLE_TAG
+        || View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET + 4)? != FACET_MESH_COUNT
+    {
+        return None;
+    }
+    let face_count =
+        usize::try_from(View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET + 8)?).ok()?;
+    let ids_start = FACET_RECORD_HEADER_OFFSET.checked_add(16)?;
+    let ids_bytes = face_count.checked_mul(4)?;
+    let header_at = ids_start.checked_add(ids_bytes)?;
+    // Verify each stored face identifier fits before the mesh header.
+    record.get(ids_start..header_at)?;
+    let byte_len = usize::try_from(View::u32_le_at(record, header_at)?).ok()?;
+    if View::u32_le_at(record, header_at + 4)? != 0 || View::u32_le_at(record, header_at + 8)? != 0
+    {
+        return None;
+    }
+    let last_face = usize::try_from(View::u32_le_at(record, header_at + 12)?).ok()?;
+    if last_face.checked_add(1)? != face_count {
+        return None;
+    }
+    let guid_at = header_at.checked_add(FACET_HEADER_PREFIX_LEN)?;
+    let body_start = guid_at.checked_add(FACET_MESH_GUID.len())?;
+    if record.get(guid_at..body_start)? != FACET_MESH_GUID.as_slice() {
+        return None;
+    }
+    let mesh_end = header_at.checked_add(byte_len)?;
+    let mesh_bytes = record.get(body_start..mesh_end)?;
+    parse_facet_mesh(mesh_bytes, face_count)
+}
+
+pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetMesh> {
+    let face_count = bounded_len(u64_from_index(face_count), 4, bytes.len())?;
+    let mut pos = 0_usize;
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+
+    for _ in 0..face_count {
+        let ver = View::u32_le_at(bytes, pos)?;
+        if ver == 0 {
+            pos = pos.checked_add(4)?;
+            continue;
+        }
+        if ver != FACET_FACE_VERSION {
+            return None;
+        }
+        let header = bytes.get(pos..pos.checked_add(FACET_FACE_HEADER_LEN)?)?;
+        let flags = View::u32_le_at(header, 4)?;
+        let n_vertices = usize::try_from(View::u32_le_at(header, 12)?).ok()?;
+        let n_polys = usize::try_from(View::u32_le_at(header, 16)?).ok()?;
+        let n_poly_words = usize::try_from(View::u32_le_at(header, 20)?).ok()?;
+        let zero = View::u32_le_at(header, 28)?;
+        if flags != FACET_FACE_FLAGS || zero != 0 {
+            return None;
+        }
+        pos = pos.checked_add(FACET_FACE_HEADER_LEN)?;
+
+        let vertex_bytes = n_vertices.checked_mul(FACET_VERTEX_LEN)?;
+        let vertex_slice = bytes.get(pos..pos.checked_add(vertex_bytes)?)?;
+        let base_vertex = u32::try_from(vertices.len()).ok()?;
+        let mut face_verts = Vec::with_capacity(n_vertices);
+        for chunk in vertex_slice.chunks_exact(FACET_VERTEX_LEN) {
+            let px = f64::from(View::f32_le_at(chunk, 0)?) * M_TO_MM;
+            let py = f64::from(View::f32_le_at(chunk, 4)?) * M_TO_MM;
+            let pz = f64::from(View::f32_le_at(chunk, 8)?) * M_TO_MM;
+            let nx = f64::from(View::f32_le_at(chunk, 12)?);
+            let ny = f64::from(View::f32_le_at(chunk, 16)?);
+            let nz = f64::from(View::f32_le_at(chunk, 20)?);
+            if !(px.is_finite()
+                && py.is_finite()
+                && pz.is_finite()
+                && nx.is_finite()
+                && ny.is_finite()
+                && nz.is_finite())
+            {
+                return None;
+            }
+            face_verts.push(ShadedVertex {
+                position: Point3::new(px, py, pz),
+                normal: Vector3::new(nx, ny, nz),
+            });
+        }
+        pos = pos.checked_add(vertex_bytes)?;
+
+        // Validate the display triangle-strip cache without decoding it.
+        let strip_words = usize::try_from(View::u32_le_at(bytes, pos)?).ok()?;
+        pos = pos.checked_add(4)?;
+        let strip_bytes = strip_words.checked_mul(4)?;
+        let strip_slice = bytes.get(pos..pos.checked_add(strip_bytes)?)?;
+        validate_strip_cache(strip_slice, n_vertices)?;
+        pos = pos.checked_add(strip_bytes)?;
+
+        // Polygon and trailing edge topology block.
+        let poly_block_len = usize::try_from(View::u32_le_at(bytes, pos)?).ok()?;
+        pos = pos.checked_add(4)?;
+        let poly_block = bytes.get(pos..pos.checked_add(poly_block_len)?)?;
+        let poly_words_bytes = n_poly_words.checked_mul(4)?;
+        let offsets_offset = poly_words_bytes.checked_add(n_poly_words)?;
+        let offsets_bytes = n_polys.checked_add(1)?.checked_mul(2)?;
+        let edge_count_offset = offsets_offset.checked_add(offsets_bytes)?;
+        let edge_count = usize::try_from(View::u32_le_at(poly_block, edge_count_offset)?).ok()?;
+        let edge_end = edge_count_offset
+            .checked_add(4)?
+            .checked_add(edge_count.checked_mul(FACET_EDGE_LEN)?)?;
+        if edge_end != poly_block.len() {
+            return None;
+        }
+
+        let poly_words = poly_block.get(..poly_words_bytes)?;
+        let mut cursor = 0_usize;
+        while cursor < n_poly_words {
+            let header = View::u32_le_at(poly_words, cursor.checked_mul(4)?)?;
+            if (header & FACET_POLY_HEADER_BITS) != FACET_POLY_HEADER_BITS {
+                return None;
+            }
+            let arity = usize::try_from(header & FACET_INDEX_MASK).ok()?;
+            let next = cursor.checked_add(1)?.checked_add(arity)?;
+            if next > n_poly_words {
+                return None;
+            }
+            let mut polygon = Vec::with_capacity(arity);
+            for slot in (cursor + 1)..next {
+                let raw = View::u32_le_at(poly_words, slot.checked_mul(4)?)?;
+                let index = usize::try_from(raw & FACET_INDEX_MASK).ok()?;
+                if index >= n_vertices {
+                    return None;
+                }
+                polygon.push(index);
+            }
+            for [a, b, c] in ear_clip_polygon(&face_verts, &polygon) {
+                let i0 = base_vertex.checked_add(u32::try_from(a).ok()?)?;
+                let i1 = base_vertex.checked_add(u32::try_from(b).ok()?)?;
+                let i2 = base_vertex.checked_add(u32::try_from(c).ok()?)?;
+                triangles.push([i0, i1, i2]);
+            }
+            cursor = next;
+        }
+        vertices.extend(face_verts);
+        pos = pos.checked_add(poly_block_len)?;
+    }
+
+    (pos == bytes.len()).then_some(FacetMesh {
+        vertices,
+        triangles,
+    })
+}
+
+fn validate_strip_cache(bytes: &[u8], n_vertices: usize) -> Option<()> {
+    let mut pos = 0_usize;
+    while pos < bytes.len() {
+        let op = View::u32_le_at(bytes, pos)?;
+        pos = pos.checked_add(4)?;
+        if op == 0 {
+            continue;
+        }
+        if op != FACET_STRIP_TRIANGLE_OP {
+            return None;
+        }
+        let count = usize::try_from(View::u32_le_at(bytes, pos)?).ok()?;
+        pos = pos.checked_add(4)?;
+        let idx_bytes = count.checked_mul(4)?;
+        let slice = bytes.get(pos..pos.checked_add(idx_bytes)?)?;
+        for chunk in slice.chunks_exact(4) {
+            let idx = usize::try_from(View::u32_le_at(chunk, 0)?).ok()?;
+            if idx >= n_vertices {
+                return None;
+            }
+        }
+        pos = pos.checked_add(idx_bytes)?;
+    }
+    Some(())
+}
+
+/// Triangulates a simple polygon (convex or concave) by ear clipping projected
+/// onto the dominant axis of its average vertex normal, preserving winding.
+fn ear_clip_polygon(verts: &[ShadedVertex], polygon: &[usize]) -> Vec<[usize; 3]> {
+    if polygon.len() < 3 {
+        return Vec::new();
+    }
+    if polygon.len() == 3 {
+        return vec![[polygon[0], polygon[1], polygon[2]]];
+    }
+    let (mut nx, mut ny, mut nz) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for &idx in polygon {
+        let n = verts[idx].normal;
+        nx += n.x;
+        ny += n.y;
+        nz += n.z;
+    }
+    let (ax, ay, az) = (nx.abs(), ny.abs(), nz.abs());
+    let (axis, sign) = if ax >= ay && ax >= az {
+        (0_u8, if nx >= 0.0 { 1.0_f64 } else { -1.0_f64 })
+    } else if ay >= az {
+        (1_u8, if ny >= 0.0 { 1.0_f64 } else { -1.0_f64 })
+    } else {
+        (2_u8, if nz >= 0.0 { 1.0_f64 } else { -1.0_f64 })
+    };
+    let project = |idx: usize| -> [f64; 2] {
+        let p = verts[idx].position;
+        match axis {
+            0 => [p.y, p.z],
+            1 => [p.z, p.x],
+            _ => [p.x, p.y],
+        }
+    };
+    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let in_tri = |p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        cross(a, b, p) * sign >= -EAR_EPS
+            && cross(b, c, p) * sign >= -EAR_EPS
+            && cross(c, a, p) * sign >= -EAR_EPS
+    };
+    let mut rem = polygon.to_vec();
+    let mut tris = Vec::with_capacity(polygon.len() - 2);
+    let Some(max_steps) = polygon.len().checked_mul(polygon.len()) else {
+        for idx in 1..rem.len() - 1 {
+            tris.push([rem[0], rem[idx], rem[idx + 1]]);
+        }
+        return tris;
+    };
+    let mut steps = 0_usize;
+    while rem.len() > 3 && steps < max_steps {
+        steps += 1;
+        let len = rem.len();
+        let mut clipped = false;
+        for k in 0..len {
+            let prev = (k + len - 1) % len;
+            let next = (k + 1) % len;
+            let (ia, ib, ic) = (rem[prev], rem[k], rem[next]);
+            let (a, b, c) = (project(ia), project(ib), project(ic));
+            if cross(a, b, c) * sign <= EAR_EPS {
+                continue;
+            }
+            let contains = (0..len)
+                .filter(|&m| m != prev && m != k && m != next)
+                .any(|m| in_tri(project(rem[m]), a, b, c));
+            if contains {
+                continue;
+            }
+            tris.push([ia, ib, ic]);
+            rem.remove(k);
+            clipped = true;
+            break;
+        }
+        if !clipped {
+            // Fall back to fan on degenerate near-collinear polygons.
+            for idx in 1..rem.len() - 1 {
+                tris.push([rem[0], rem[idx], rem[idx + 1]]);
+            }
+            return tris;
+        }
+    }
+    if rem.len() == 3 {
+        tris.push([rem[0], rem[1], rem[2]]);
+    }
+    tris
+}
+
+/// Parses a legacy 185-byte `SmartPaint` record stored at a part's
+/// `Shape Contents` item `kind = 7` span in `Shape Data` (`ironcad.md` §3.4).
+pub(crate) fn parse_legacy_smartpaint(
+    shape_data: &[u8],
+    span: std::ops::Range<usize>,
+) -> Option<SmartPaint> {
+    let record = shape_data.get(span)?;
+    if record.len() != LEGACY_SMARTPAINT_RECORD_LEN
+        || record.get(..SMARTPAINT_GUID.len()) != Some(SMARTPAINT_GUID.as_slice())
+    {
+        return None;
+    }
+    parse_smartpaint_fields(record, 0)
+}
+
+/// Projects deduplicated `SmartPaint` appearances extracted from legacy
+/// `Shape Data` item `kind = 7` records onto each part's decoded bodies under
+/// the remaining optional budget.
+pub(crate) fn project_legacy(
+    ctx: &DecodeContext<'_>,
+    paints: &[Option<SmartPaint>],
+    result_bodies: &[Vec<BodyId>],
+    ir: &mut CadIr,
+) {
+    if paints.len() != result_bodies.len() {
+        return;
+    }
+    let mut unique: Vec<SmartPaint> = Vec::new();
+    let mut binding_pairs: Vec<(Vec<BodyId>, usize)> = Vec::new();
+    let mut binding_count = 0_usize;
+    for (paint, bodies) in paints.iter().zip(result_bodies) {
+        let Some(paint) = paint else {
+            continue;
+        };
+        if bodies.is_empty() {
+            continue;
+        }
+        let app_idx = if let Some(existing) = unique.iter().position(|other| other == paint) {
+            existing
+        } else {
+            let idx = unique.len();
+            unique.push(paint.clone());
+            idx
+        };
+        binding_count = match binding_count.checked_add(bodies.len()) {
+            Some(total) => total,
+            None => return,
+        };
+        binding_pairs.push((bodies.clone(), app_idx));
+    }
+    if unique.is_empty() || binding_count == 0 {
+        return;
+    }
+    let entities = u64_from_index(unique.len() + binding_count);
+    if ctx
+        .admit_optional(0, entities, "admit IronCAD legacy SmartPaint appearances")
+        .is_err()
+    {
+        return;
+    }
+    let bodies_per_part: Vec<Vec<BodyId>> = binding_pairs
+        .iter()
+        .map(|(bodies, _)| bodies.clone())
+        .collect();
+    let indices: Vec<usize> = binding_pairs.iter().map(|(_, idx)| *idx).collect();
+    bind(unique, &indices, &bodies_per_part, ir);
+}
+
 fn parse_smartpaint(payload: &[u8], at: usize) -> Option<SmartPaint> {
-    payload.get(at..at + SMARTPAINT_RECORD_LEN)?;
+    let record = payload.get(at..at.checked_add(SMARTPAINT_RECORD_LEN)?)?;
+    parse_smartpaint_fields(record, 0)
+}
+
+fn parse_smartpaint_fields(payload: &[u8], at: usize) -> Option<SmartPaint> {
     let r = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET)?;
     let g = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET + 8)?;
     let b = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET + 16)?;
@@ -247,9 +678,10 @@ fn parse_smartpaint(payload: &[u8], at: usize) -> Option<SmartPaint> {
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_part_paints, DATA_RECORD_MARKER, DIFFUSE_INTENSITY_OFFSET, DIFFUSE_RGB_OFFSET,
-        IOR_OFFSET, SHININESS_OFFSET, SMARTPAINT_GUID, SMARTPAINT_RECORD_LEN,
-        SPECULAR_INTENSITY_OFFSET, TRANSPARENCY_OFFSET,
+        parse_facet_mesh, parse_part_paints, DATA_RECORD_MARKER, DIFFUSE_INTENSITY_OFFSET,
+        DIFFUSE_RGB_OFFSET, FACET_EDGE_LEN, FACET_FACE_FLAGS, FACET_FACE_VERSION,
+        FACET_STRIP_TRIANGLE_OP, IOR_OFFSET, SHININESS_OFFSET, SMARTPAINT_GUID,
+        SMARTPAINT_RECORD_LEN, SPECULAR_INTENSITY_OFFSET, TRANSPARENCY_OFFSET,
     };
     use crate::test_support::node;
 
@@ -278,6 +710,60 @@ mod tests {
         out
     }
 
+    fn facet_face(
+        verts: &[([f32; 3], [f32; 3])],
+        strips: &[u32],
+        polys: &[&[u32]],
+        edge_count: u32,
+    ) -> Vec<u8> {
+        let mut poly_words = Vec::new();
+        let mut offsets = vec![0_u16];
+        for poly in polys {
+            poly_words.push(0xc000_0000 | u32::try_from(poly.len()).unwrap());
+            poly_words.extend(poly.iter().map(|&idx| 0xc000_0000 | idx));
+            offsets.push(u16::try_from(poly_words.len()).unwrap());
+        }
+        let first_arity = u32::try_from(polys[0].len()).unwrap();
+        let mut out = Vec::new();
+        for word in [
+            FACET_FACE_VERSION,
+            FACET_FACE_FLAGS,
+            0x4000_0003,
+            u32::try_from(verts.len()).unwrap(),
+            u32::try_from(polys.len()).unwrap(),
+            u32::try_from(poly_words.len()).unwrap(),
+            first_arity,
+            0,
+        ] {
+            out.extend_from_slice(&word.to_le_bytes());
+        }
+        for &(p, n) in verts {
+            for c in p.into_iter().chain(n) {
+                out.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        out.extend_from_slice(&u32::try_from(strips.len()).unwrap().to_le_bytes());
+        for &w in strips {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        let mut poly_block = Vec::new();
+        for w in &poly_words {
+            poly_block.extend_from_slice(&w.to_le_bytes());
+        }
+        poly_block.resize(poly_block.len() + poly_words.len(), 0);
+        for off in offsets {
+            poly_block.extend_from_slice(&off.to_le_bytes());
+        }
+        poly_block.extend_from_slice(&edge_count.to_le_bytes());
+        poly_block.resize(
+            poly_block.len() + usize::try_from(edge_count).unwrap() * FACET_EDGE_LEN,
+            0,
+        );
+        out.extend_from_slice(&u32::try_from(poly_block.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(&poly_block);
+        out
+    }
+
     #[test]
     fn part_result_smartpaint_colors_extract_in_order_skipping_feature_records() {
         let part0 = [
@@ -298,5 +784,151 @@ mod tests {
         assert!((paints[1].color.b.get() - 0.8).abs() < 1e-12);
         assert_eq!(paints[0].shininess.unwrap().get(), 150.0);
         assert_eq!(paints[0].ior.unwrap().get(), 1.5);
+    }
+
+    #[test]
+    fn facet_mesh_decodes_quad_concave_polygon_and_empty_slot_with_outward_winding() {
+        // An L-shaped concave polygon on z = 0 with +Z normal.
+        let l_verts = [
+            ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+            ([0.02, 0.0, 0.0], [0.0, 0.0, 1.0]),
+            ([0.02, 0.01, 0.0], [0.0, 0.0, 1.0]),
+            ([0.01, 0.01, 0.0], [0.0, 0.0, 1.0]),
+            ([0.01, 0.02, 0.0], [0.0, 0.0, 1.0]),
+            ([0.0, 0.02, 0.0], [0.0, 0.0, 1.0]),
+        ];
+        let mut bytes = facet_face(
+            &l_verts,
+            &[FACET_STRIP_TRIANGLE_OP, 4, 0, 1, 3, 2, 0],
+            &[&[0, 1, 2, 3, 4, 5]],
+            1,
+        );
+        // Empty face slot (u32 0).
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+
+        let mesh = parse_facet_mesh(&bytes, 2).expect("valid facet mesh");
+        assert_eq!(mesh.vertices.len(), 6);
+        assert_eq!(mesh.triangles.len(), 4);
+        assert!((mesh.vertices[1].position.x - 20.0).abs() < 1e-5);
+        for [i0, i1, i2] in &mesh.triangles {
+            let (a, b, c) = (
+                mesh.vertices[usize::try_from(*i0).unwrap()].position,
+                mesh.vertices[usize::try_from(*i1).unwrap()].position,
+                mesh.vertices[usize::try_from(*i2).unwrap()].position,
+            );
+            let e1 = b.vector_from(a);
+            let e2 = c.vector_from(a);
+            assert!(e1.cross(e2).z > 0.0, "expected +Z outward winding");
+        }
+    }
+
+    #[test]
+    fn facet_mesh_rejects_bad_version_oob_index_unknown_strip_and_trailing_bytes() {
+        let quad = [
+            ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+            ([0.01, 0.0, 0.0], [0.0, 0.0, 1.0]),
+            ([0.01, 0.01, 0.0], [0.0, 0.0, 1.0]),
+            ([0.0, 0.01, 0.0], [0.0, 0.0, 1.0]),
+        ];
+        let valid = facet_face(&quad, &[], &[&[0, 1, 2, 3]], 1);
+        assert!(parse_facet_mesh(&valid, 1).is_some());
+
+        let mut bad_ver = valid.clone();
+        bad_ver[0] = 2;
+        assert!(parse_facet_mesh(&bad_ver, 1).is_none());
+
+        let mut trailing = valid.clone();
+        trailing.push(0);
+        assert!(parse_facet_mesh(&trailing, 1).is_none());
+
+        let oob_poly = facet_face(&quad, &[], &[&[0, 1, 2, 9]], 1);
+        assert!(parse_facet_mesh(&oob_poly, 1).is_none());
+
+        let bad_strip = facet_face(&quad, &[0x99, 3, 0, 1, 2], &[&[0, 1, 2, 3]], 1);
+        assert!(parse_facet_mesh(&bad_strip, 1).is_none());
+
+        let truncated = &valid[..valid.len() - 4];
+        assert!(parse_facet_mesh(truncated, 1).is_none());
+    }
+
+    #[test]
+    fn part_data_extracts_facet_mesh_via_face_id_table_and_rejects_mismatched_count() {
+        use super::{parse_part_data, FACET_MESH_COUNT, FACET_MESH_GUID, FACET_TABLE_TAG};
+
+        let quad = [
+            ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+            ([0.01, 0.0, 0.0], [0.0, 0.0, 1.0]),
+            ([0.01, 0.01, 0.0], [0.0, 0.0, 1.0]),
+            ([0.0, 0.01, 0.0], [0.0, 0.0, 1.0]),
+        ];
+        let body = facet_face(&quad, &[], &[&[0, 1, 2, 3]], 1);
+        let byte_len = u32::try_from(16 + FACET_MESH_GUID.len() + body.len()).unwrap();
+        let make_record = |last_face: u32| {
+            let mut rec = DATA_RECORD_MARKER.to_vec();
+            for word in [
+                16_u32,
+                7,
+                10,
+                0,
+                0,
+                FACET_TABLE_TAG,
+                FACET_MESH_COUNT,
+                1,
+                1,
+                1,
+            ] {
+                rec.extend_from_slice(&word.to_le_bytes());
+            }
+            for word in [byte_len, 0, 0, last_face] {
+                rec.extend_from_slice(&word.to_le_bytes());
+            }
+            rec.extend_from_slice(&FACET_MESH_GUID);
+            rec.extend_from_slice(&body);
+            rec.extend_from_slice(&smartpaint([0.5, 0.4, 0.3], 0.0, 50.0, 1.4));
+            rec
+        };
+
+        let wrap = |rec: Vec<u8>| {
+            let part = [
+                node(&[node(&[node(&[])]), data_record([0.1, 0.2, 0.3])]),
+                rec,
+            ]
+            .concat();
+            let root = node(&[part]);
+            [root, smartpaint([1.0, 0.0, 0.0], 0.0, 10.0, 1.0)].concat()
+        };
+
+        let ok = parse_part_data(&wrap(make_record(0))).unwrap();
+        assert_eq!(ok.len(), 1);
+        let facet = ok[0].facet.as_ref().expect("expected facet mesh");
+        assert_eq!(facet.vertices.len(), 4);
+        assert_eq!(facet.triangles.len(), 2);
+
+        let bad = parse_part_data(&wrap(make_record(1))).unwrap();
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].facet.is_none());
+    }
+
+    #[test]
+    fn legacy_smartpaint_decodes_exact_185_byte_record_and_rejects_wrong_length_or_guid() {
+        use super::{parse_legacy_smartpaint, LEGACY_SMARTPAINT_RECORD_LEN};
+
+        let mut valid = smartpaint([0.25, 0.5, 0.75], 0.1, 120.0, 1.45);
+        valid.truncate(LEGACY_SMARTPAINT_RECORD_LEN);
+        let parsed = parse_legacy_smartpaint(&valid, 0..valid.len()).expect("valid legacy paint");
+        assert!((parsed.color.r.get() - 0.25).abs() < 1e-12);
+        assert!((parsed.color.g.get() - 0.5).abs() < 1e-12);
+        assert!((parsed.color.b.get() - 0.75).abs() < 1e-12);
+        assert!((parsed.color.a.get() - 0.9).abs() < 1e-12);
+        assert_eq!(parsed.shininess.unwrap().get(), 120.0);
+        assert_eq!(parsed.ior.unwrap().get(), 1.45);
+
+        let mut wrong_guid = valid.clone();
+        wrong_guid[0] ^= 0xff;
+        assert!(parse_legacy_smartpaint(&wrong_guid, 0..wrong_guid.len()).is_none());
+
+        assert!(parse_legacy_smartpaint(&valid, 0..valid.len() - 1).is_none());
+        let extended = [valid.as_slice(), &[0]].concat();
+        assert!(parse_legacy_smartpaint(&extended, 0..extended.len()).is_none());
     }
 }

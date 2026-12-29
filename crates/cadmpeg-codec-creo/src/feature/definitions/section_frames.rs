@@ -249,12 +249,15 @@ fn transform_array(bytes: &[u8], labelled: bool, cache: &scalar::ScalarCache) ->
         if matches!(view.unread().first(), Some(0xf1..=0xf3)) {
             view.skip(1)?;
         }
-        let header = psb::array_header(&mut view, psb::complete_compact)?;
-        if header.count == 0 {
+        let count = psb::array_header(&mut view, psb::complete_compact)
+            .ok()?
+            .count
+            .get();
+        if count == 0 {
             return Some(TransformArray::Absent);
         }
         psb::expect(&mut view, &[0xe3])?;
-        for index in 0..header.count {
+        for index in 0..count {
             let named = view.unread().starts_with(b"\xe0\x01type\0");
             if named {
                 psb::expect(&mut view, b"\xe0\x01type\0")?;
@@ -266,7 +269,7 @@ fn transform_array(bytes: &[u8], labelled: bool, cache: &scalar::ScalarCache) ->
             if kind == COPY_ROW && opened {
                 return Some(TransformArray::CopyOrUnread);
             }
-            if opened && index.checked_add(1)? == header.count {
+            if opened && index.checked_add(1)? == count {
                 return Some(TransformArray::WithoutCopy);
             }
             for label in [b"\xe0\x01key\0".as_slice(), b"\xe0\x01idx\0"] {
@@ -290,7 +293,7 @@ fn transform_array(bytes: &[u8], labelled: bool, cache: &scalar::ScalarCache) ->
             if kind == COPY_ROW {
                 return Some(TransformArray::CopyOrUnread);
             }
-            if index.checked_add(1)? == header.count {
+            if index.checked_add(1)? == count {
                 return Some(TransformArray::WithoutCopy);
             }
             if index == 0 {
