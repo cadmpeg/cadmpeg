@@ -25,6 +25,7 @@ use crate::decode::sketch_transfer::profiles::{
     SectionEntityIncidenceFamily,
 };
 use crate::decode::source_carriers::CarrierRecord;
+use crate::feature::segment_rows::SegmentRows;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::CurveId;
@@ -362,7 +363,6 @@ pub(super) fn transfer_section_entities(
             Some(family),
         )
     };
-    use crate::feature::segment_rows::SegmentRows;
     let rows = definition.segments.iter().map(|table| &table.rows);
     for segment in rows.clone().flat_map(SegmentRows::circles) {
         let geometry = copied_or_native_geometry(circle_geometries, segment.offset, "circle")?;
