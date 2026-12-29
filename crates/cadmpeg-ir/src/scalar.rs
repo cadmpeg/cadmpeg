@@ -138,8 +138,11 @@ impl<'de> Deserialize<'de> for FiniteBinary32 {
     where
         D: serde::Deserializer<'de>,
     {
-        Self::new(f32::deserialize(deserializer)? + 0.0)
-            .ok_or_else(|| serde::de::Error::custom("FiniteBinary32 must be finite"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            |v: f32| Self::new(v + 0.0),
+            "FiniteBinary32 must be finite",
+        )
     }
 }
 
@@ -220,8 +223,11 @@ impl<'de> Deserialize<'de> for UnitBinary32 {
     where
         D: serde::Deserializer<'de>,
     {
-        Self::new(f32::deserialize(deserializer)? + 0.0)
-            .ok_or_else(|| serde::de::Error::custom("UnitBinary32 must be in [0, 1]"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            |v: f32| Self::new(v + 0.0),
+            "UnitBinary32 must be in [0, 1]",
+        )
     }
 }
 

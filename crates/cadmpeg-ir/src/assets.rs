@@ -110,12 +110,12 @@ pub struct Asset {
 
 entity_schema!(Asset, Asset);
 
-fn deserialize_uri<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<NonBlankString, D::Error> {
-    NonBlankString::new(String::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom("asset uri must not be empty"))
-}
+cadmpeg_core::validated_field!(
+    deserialize_uri,
+    String => NonBlankString,
+    NonBlankString::new,
+    "asset uri must not be empty"
+);
 
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

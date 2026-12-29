@@ -215,12 +215,12 @@ pub fn discriminated_attributes(tags: &[PersistentSubentityTag]) -> HashSet<&str
         .collect()
 }
 
-fn deserialize_persistent_tag_token<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<cadmpeg_core::text::NonBlankString, D::Error> {
-    cadmpeg_core::text::NonBlankString::new(String::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom("token must not be empty"))
-}
+cadmpeg_core::validated_field!(
+    deserialize_persistent_tag_token,
+    String => cadmpeg_core::text::NonBlankString,
+    cadmpeg_core::text::NonBlankString::new,
+    "token must not be empty"
+);
 
 const TAG_FAMILY: &str = "persistent-subentity-tag#";
 const PAST_TAG_FAMILY: &str = "past-subentity-tag#";

@@ -245,8 +245,11 @@ impl PmiMagnitude {
 
 impl<'de> Deserialize<'de> for PmiMagnitude {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(crate::units::deserialize_named(deserializer, "magnitude")?)
-            .ok_or_else(|| serde::de::Error::custom("magnitude must be nonnegative"))
+        Self::new(cadmpeg_core::absent_key::named_field(
+            deserializer,
+            "magnitude",
+        )?)
+        .ok_or_else(|| serde::de::Error::custom("magnitude must be nonnegative"))
     }
 }
 

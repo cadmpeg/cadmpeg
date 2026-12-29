@@ -92,12 +92,12 @@ pub(super) fn admit_curve_offset_interval(
         .ok_or(ProceduralGeometryError::Payload(INVALID_CURVE_OFFSET))
 }
 
-pub(super) fn deserialize_curve_offset_interval<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<crate::scalar::IncreasingParameterInterval, D::Error> {
-    crate::scalar::IncreasingParameterInterval::new(<[f64; 2]>::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom(INVALID_CURVE_OFFSET))
-}
+cadmpeg_core::validated_field!(
+    pub(super) deserialize_curve_offset_interval,
+    [f64; 2] => crate::scalar::IncreasingParameterInterval,
+    crate::scalar::IncreasingParameterInterval::new,
+    INVALID_CURVE_OFFSET
+);
 
 impl CurveOffsetRange {
     /// Admit a constant-distance range over a strictly increasing source

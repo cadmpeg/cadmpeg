@@ -34,13 +34,12 @@ fn serialize_records<S: Serializer>(
     serializer.collect_seq(records.iter())
 }
 
-fn deserialize_records<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<NonEmpty<String>, D::Error> {
-    NonEmpty::from_admitted_vec(Vec::<String>::deserialize(deserializer)?).ok_or_else(|| {
-        serde::de::Error::custom("records must contain at least one intersected record")
-    })
-}
+cadmpeg_core::validated_field!(
+    deserialize_records,
+    Vec<String> => NonEmpty<String>,
+    NonEmpty::from_admitted_vec,
+    "records must contain at least one intersected record"
+);
 
 /// Decode canonical UUID frames across the contiguous storage of ID-bounded
 /// OM records. A value retains every physical record intersected by its frame.

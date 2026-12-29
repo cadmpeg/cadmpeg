@@ -32,17 +32,21 @@ const BOTTOM_ROW_4: [f64; 4] = [0.0, 0.0, 0.0, 1.0];
 
 impl<'de> Deserialize<'de> for Transform2 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let rows = <[[f64; 3]; 2]>::deserialize(deserializer)?;
-        Self::affine(rows)
-            .ok_or_else(|| serde::de::Error::custom("transform2 coefficients must be finite"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            Self::affine,
+            "transform2 coefficients must be finite",
+        )
     }
 }
 
 impl<'de> Deserialize<'de> for Transform {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let rows = <[[f64; 4]; 3]>::deserialize(deserializer)?;
-        Self::affine(rows)
-            .ok_or_else(|| serde::de::Error::custom("transform coefficients must be finite"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            Self::affine,
+            "transform coefficients must be finite",
+        )
     }
 }
 

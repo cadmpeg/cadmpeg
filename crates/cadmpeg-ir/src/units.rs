@@ -119,20 +119,11 @@ pub fn binding_allowance(linear: crate::scalar::PositiveLength, tolerances: &[Op
 macro_rules! named_field {
     ($name:ident, $value:ty, $field:literal) => {
         fn $name<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<$value, D::Error> {
-            $crate::units::deserialize_named(deserializer, $field)
+            cadmpeg_core::absent_key::named_field(deserializer, $field)
         }
     };
 }
 pub(crate) use named_field;
-
-pub(crate) fn deserialize_named<'de, D, T>(deserializer: D, field: &str) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer)
-        .map_err(|error| serde::de::Error::custom(format_args!("{field}: {error}")))
-}
 
 crate::units::named_field!(deserialize_linear, PositiveLength, "linear");
 

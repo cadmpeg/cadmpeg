@@ -591,8 +591,7 @@ crate::wire_forms::wire_forms! {
 fn deserialize_combine_operation_kind<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BooleanKind, D::Error> {
-    BooleanKind::deserialize(deserializer)
-        .map_err(|error| serde::de::Error::custom(format!("operation: {error}")))
+    cadmpeg_core::absent_key::named_field(deserializer, "operation")
 }
 
 impl TryFrom<DesignCombineOperationWire> for DesignCombineOperation {
