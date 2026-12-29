@@ -218,6 +218,9 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
                     StepLossCode::ImplementationLevelUnverified,
                     "implementation_level",
                 ),
+                crate::parse::ParseDiagnosticKind::ReferenceUnresolved => {
+                    (StepLossCode::ParseNoncanonicalSyntax, "reference")
+                }
             };
             let message = diagnostic.message.clone();
             let loss = code.note(message).with_provenance(
@@ -518,7 +521,8 @@ fn decode_exchange_mode(
             session.ctx,
         )?;
         session.charge_pending_ir_entities("step_validation_decode")?;
-        let mut counts = pmi::counts::decode(exchange, &product.value, &session.ir, session.ctx)?;
+        let mut counts =
+            pmi::counts::decode(exchange, &product.value, &mut session.ir, session.ctx)?;
         let mut validation = validation::decode(
             validation::ValidationSources {
                 input,
@@ -1955,7 +1959,12 @@ fn named_parameter<'a>(record: &'a RawRecord, name: &str, index: usize) -> Optio
     record.partial(name)?.parameters.get(index)
 }
 
-const SURFACE_CURVE_NAMES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
+pub(super) const SURFACE_CURVE_NAMES: [&str; 4] = [
+    "SURFACE_CURVE",
+    "SEAM_CURVE",
+    "INTERSECTION_CURVE",
+    "BOUNDED_SURFACE_CURVE",
+];
 
 fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
     names

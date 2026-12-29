@@ -97,24 +97,38 @@ scope_operands! {
 /// The positions of a list of operands by stream, scope and record index. They
 /// stay valid while the list keeps its order and its operands keep their names.
 #[derive(Clone)]
-pub(crate) struct OperandPlaces(FastMap<String, FastMap<(u32, u32), Vec<usize>>>);
+pub(crate) struct OperandPlaces {
+    by_record: FastMap<String, FastMap<(u32, u32), Vec<usize>>>,
+    by_scope: FastMap<String, FastMap<u32, Vec<usize>>>,
+}
 
 impl OperandPlaces {
     pub(crate) fn of<T: ScopeOperand>(operands: &[T]) -> Self {
-        let mut places = FastMap::<String, FastMap<_, Vec<_>>>::default();
+        let mut by_record = FastMap::<String, FastMap<_, Vec<_>>>::default();
+        let mut by_scope = FastMap::<String, FastMap<_, Vec<_>>>::default();
         for (position, operand) in operands.iter().enumerate() {
             let stream = native_stream(operand.id()).unwrap_or_default();
-            if !places.contains_key(stream) {
-                places.insert(stream.to_owned(), FastMap::default());
+            if !by_record.contains_key(stream) {
+                by_record.insert(stream.to_owned(), FastMap::default());
+                by_scope.insert(stream.to_owned(), FastMap::default());
             }
-            if let Some(records) = places.get_mut(stream) {
+            if let Some(records) = by_record.get_mut(stream) {
                 records
                     .entry((operand.scope_record_index(), operand.record_index()))
                     .or_default()
                     .push(position);
             }
+            if let Some(scopes) = by_scope.get_mut(stream) {
+                scopes
+                    .entry(operand.scope_record_index())
+                    .or_default()
+                    .push(position);
+            }
         }
-        Self(places)
+        Self {
+            by_record,
+            by_scope,
+        }
     }
 
     pub(crate) fn list<'a, T>(&'a self, operands: &'a [T]) -> Operands<'a, T> {
@@ -161,12 +175,27 @@ impl<'a, T: ScopeOperand> Operands<'a, T> {
         record_index: u32,
     ) -> impl Iterator<Item = usize> + '_ {
         self.places
-            .0
+            .by_record
             .get(native_stream(id).unwrap_or_default())
             .and_then(|records| records.get(&(scope_record_index, record_index)))
             .into_iter()
             .flatten()
             .copied()
+    }
+
+    /// The operands of the scope of `group`, in list order.
+    pub(crate) fn in_scope(
+        &self,
+        group: &DesignConstructionOperandGroup,
+    ) -> impl Iterator<Item = &'a T> + '_ {
+        let operands = self.operands;
+        self.places
+            .by_scope
+            .get(native_stream(&group.id).unwrap_or_default())
+            .and_then(|scopes| scopes.get(&group.scope_record_index))
+            .into_iter()
+            .flatten()
+            .filter_map(move |position| operands.get(*position))
     }
 
     /// The operands of the scope of `group` at a record index, in list order,

@@ -190,23 +190,24 @@ fn transfer_member(
                 notes.push(SldprtLossCode::CamStockValueUnsupported.note(format!(
                     "CAM stock offsets in metres {offsets:?} exceed the model's length range"
                 )));
-                return Ok(());
+                None
+            } else {
+                Some(Choice {
+                    value: Some(StockRule::Relative(BoxOffsets::new(
+                        [
+                            dimensions[1].clone(),
+                            dimensions[3].clone(),
+                            dimensions[5].clone(),
+                        ],
+                        [
+                            dimensions[0].clone(),
+                            dimensions[2].clone(),
+                            dimensions[4].clone(),
+                        ],
+                    ))),
+                    ..Choice::new()
+                })
             }
-            Some(Choice {
-                value: Some(StockRule::Relative(BoxOffsets::new(
-                    [
-                        dimensions[1].clone(),
-                        dimensions[3].clone(),
-                        dimensions[5].clone(),
-                    ],
-                    [
-                        dimensions[0].clone(),
-                        dimensions[2].clone(),
-                        dimensions[4].clone(),
-                    ],
-                ))),
-                ..Choice::new()
-            })
         }
         None => {
             notes.push(SldprtLossCode::CamStockRecordUnread.note(
@@ -474,5 +475,34 @@ mod tests {
             })
             .expect("selection loss");
         assert!(selection.message.contains("MWBaseMachine"));
+    }
+
+    #[test]
+    fn setup_with_out_of_range_stock_keeps_setup_and_machine() {
+        use crate::layout::cam_workpiece_offset as layout;
+        let mut offset = [0_u8; layout::OFFSETS + 48];
+        for (slot, value) in offset[layout::OFFSETS..]
+            .chunks_exact_mut(8)
+            .zip([1.0e306_f64; 6])
+        {
+            slot.copy_from_slice(&value.to_le_bytes());
+        }
+        let mut bytes = declaration_with("MWSetup", 5, &[0; 8]);
+        bytes.extend(declaration_with("MWMachine", 5, &[0; 8]));
+        bytes.extend(declaration_with("MWWorkpieceOffset", 1, &offset));
+        let (ir, notes) = transfer_bytes(&bytes);
+        assert_eq!(ir.process.machines.len(), 1);
+        assert_eq!(ir.process.setups.len(), 1);
+        assert!(ir.process.setups[0].stock.is_none());
+        assert_eq!(
+            ir.process.setups[0].machine,
+            Some(ir.process.machines[0].id.clone())
+        );
+        assert!(notes.iter().any(|note| {
+            note.code
+                == super::SldprtLossCode::CamStockValueUnsupported
+                    .note("")
+                    .code
+        }));
     }
 }

@@ -27146,14 +27146,14 @@ name = "metadata_guid_a"
 offset = 241
 type = "bytes[76]"
 source = "spec"
-anchor = "two LP-UTF16 metadata GUIDs"
+anchor = "is followed by two LP-UTF16 GUIDs and"
 
 [[record.field]]
 name = "metadata_guid_b"
 offset = 317
 type = "bytes[76]"
 source = "spec"
-anchor = "two LP-UTF16 metadata GUIDs"
+anchor = "is followed by two LP-UTF16 GUIDs and"
 
 [[record.field]]
 name = "placement_marker"
@@ -45185,7 +45185,7 @@ section = "1.4"
 anchor = "The three-property identity form also carries control word"
 size = 2
 parsed_by = "crates/cadmpeg-codec-f3d/src/xref.rs"
-note = "Offsets are relative to the byte after the complete three-property attribute block. The identity selector is 1."
+note = "Offsets are relative to the byte after the complete attribute block, empty or with properties. The identity selector is 1."
 
 [[record.field]]
 name = "control"
@@ -50573,8 +50573,9 @@ note = "Shared identity-locator tail."
 name = "captured_position_v4_path_wrapper"
 kind = "byte"
 section = "Captured component positions"
-anchor = "A version-4 identity locator also uses a 37-byte wrapper"
+anchor = "A version-4 identity locator also uses a wrapper of type"
 size = 37
+note = "The size is that of a wrapper with one path record. Each further path record adds an eleven-byte reference."
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_operand_paths.rs"
 
 [[record.gap]]

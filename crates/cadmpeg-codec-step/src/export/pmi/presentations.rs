@@ -232,6 +232,9 @@ impl<'a> Writer<'_, 'a> {
                 hidden.push((annotation.id.as_str(), item));
             }
             self.records.insert(annotation.id.as_str(), item);
+            if let Some(shape) = shape {
+                self.emitted_counts.entry(shape.0).or_default().annotations += 1;
+            }
             let definitions = self.definitions(annotation, presentation, shape);
             space.links.push((item, definitions));
             if shape.is_none() {
