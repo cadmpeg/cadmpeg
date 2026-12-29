@@ -248,6 +248,7 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
             .expect("component"),
     );
     let mut losses = Vec::new();
+    let mut annotations = AnnotationBuilder::new();
     let carrier_state =
         crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     crate::decode::with_service_context(|ctx| {
@@ -255,7 +256,7 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
             ctx,
             &scan,
             &mut ir,
-            &mut AnnotationBuilder::new(),
+            &mut annotations,
             super::super::NativeBrepInputs {
                 carriers: &carrier_state,
                 derived_intersections: &BTreeSet::new(),
@@ -266,17 +267,32 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
         )
     })
     .expect("transfer");
+    let annotations = annotations.build();
+    let tag_of = |key: &str| {
+        annotations
+            .provenance
+            .iter()
+            .find(|(k, _)| k.to_string() == key)
+            .and_then(|(_, note)| note.tag.as_deref())
+    };
+    let curve_key = format!("creo:visibgeom:curve#{curve_id}");
+    assert_eq!(
+        tag_of(&curve_key),
+        Some("paired_cylinder_intersection"),
+        "expected paired_cylinder_intersection on {curve_key}; losses={losses:?}"
+    );
+    let pcurve_key = format!("creo:visibgeom:pcurve#{curve_id}:{first_face}");
     let pcurve = ir
         .geometry
         .pcurves
         .iter()
-        .find(|pcurve| {
-            pcurve
-                .id
-                .as_str()
-                .starts_with(&format!("creo:visibgeom:pcurve#{curve_id}:"))
-        })
+        .find(|pcurve| pcurve.id.as_str() == pcurve_key)
         .expect("emitted pcurve on cylinder intersection fallback");
+    assert_eq!(
+        tag_of(&pcurve_key),
+        Some("sampled_chart_pcurve"),
+        "expected sampled_chart_pcurve on {pcurve_key}; losses={losses:?}"
+    );
     let expected_z = target_start_z * 25.4;
     let start_v = match &pcurve.geometry {
         PcurveGeometry::Nurbs { nurbs } => nurbs.control_points()[0].get().v,
