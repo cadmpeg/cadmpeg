@@ -127,9 +127,9 @@ fn walk_to_the_end(config: &[u8], resolved: &[u8], version: Option<u32>) -> crat
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
-        .expect("walk")
-        .expect("the class map reconciles");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, version, &[])
+        .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     walk
 }
@@ -663,9 +663,9 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])
-        .expect("walk")
-        .expect("the class map reconciles");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, Some(14000), &[])
+        .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     let classes = walk
         .trace

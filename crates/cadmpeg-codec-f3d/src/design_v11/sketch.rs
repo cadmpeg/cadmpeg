@@ -54,6 +54,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use self::points::Points;
+use self::poles::Poles;
 use super::parameters::OwnerPlace;
 use super::timeline;
 use crate::design::constraints::scalar_close;
@@ -66,7 +67,9 @@ use cadmpeg_f3d_native::records::sketch_geometry::{SketchDerivation, SketchPoint
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
 mod points;
+mod poles;
 mod relations;
+pub(super) mod source_picks;
 mod spatial;
 mod text;
 
@@ -618,6 +621,11 @@ impl Incidence {
                         .as_ref()
                         .map(|resolved| resolved.member_record_index)
                 })
+                .or_else(|| {
+                    derivation
+                        .datum_source
+                        .map(|named| named.member_record_index)
+                })
                 .unwrap_or(derivation.source_reference);
             let results = derivation.results.iter().flatten().copied();
             let shared = results.clone().count() > 1;
@@ -850,6 +858,7 @@ fn restate(
         scope.linear,
         losses,
     )?;
+    let poles = Poles::new(&held.constraints, &points);
     for entity in &held.entities {
         if points.is_origin(entity.id()) {
             continue;
@@ -887,7 +896,11 @@ fn restate(
             }
         };
         out.entities.push(SketchEntity {
-            roles: points.roles(entity.id()),
+            roles: points
+                .roles(entity.id())
+                .into_iter()
+                .chain(poles.roles(entity.id()))
+                .collect(),
             construction: if entity.construction {
                 Some(true)
             } else {
@@ -910,7 +923,7 @@ fn restate(
     out.entities.extend(points.minted(&record.id));
     points.hold_origin(out.entities.get(before..).unwrap_or_default(), &stated);
     for (constraint, (name, stated)) in held.constraints.iter().zip(&stated) {
-        if layouts.consumed(&constraint.id) {
+        if layouts.consumed(&constraint.id) || poles.consumed(&constraint.id) {
             continue;
         }
         let (mut statement, unbound) = relation(
@@ -1045,7 +1058,7 @@ fn record_unresolved_derivation<'d, S: cadmpeg_ir::design::ops::sketch::SketchSp
     }
 }
 
-pub(crate) fn restate_derivation_sources(
+pub(super) fn restate_derivation_sources(
     design: &cadmpeg_ir::document::Design,
     losses: &mut Vec<LossNote>,
 ) {

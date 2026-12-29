@@ -7,6 +7,8 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod combination;
+mod external_vertex;
 mod open_join;
 mod open_side;
 mod sheet_cut;
@@ -233,6 +235,15 @@ impl<'a, 'b> FeatureSlots<'a, 'b> {
         }
     }
 
+    fn named(&self, after: usize, what: &str) -> Result<(Object<'b>, &'a str), String> {
+        named(
+            self.cluster,
+            self.types,
+            slot(self.object, self.end, after)?,
+            what,
+        )
+    }
+
     fn read_scalar(&self, id: u32, what: &str, kind: ScalarSlot) -> Result<f64, String> {
         scalar_value(self.cluster, self.types, id, what, kind)
     }
@@ -340,23 +351,51 @@ pub(crate) fn simple_limit(
     })
 }
 
+/// Whether the first and the second direction of an extrusion end at a key
+/// point.
+pub(crate) fn ends_at_key_points(operation: &FeatureOperation) -> (bool, bool) {
+    let FeatureOperation::Extrude(extrude) = operation else {
+        return (false, false);
+    };
+    let at_point = |limit: &Limit<Length>| matches!(limit, Limit::ToPoint(_));
+    match &extrude.span {
+        Some(Span::Between { start, end }) => (at_point(end), at_point(start)),
+        Some(Span::Symmetric {
+            limit: Some(limit), ..
+        }) => (at_point(limit), false),
+        _ => (false, false),
+    }
+}
+
+/// Charges an external vertex of the key-point extent in slot `after`, and
+/// keeps its link texts under option names that start with `prefix` (§6.2).
+pub(crate) fn charge_external_vertex(
+    slots: &FeatureSlots<'_, '_>,
+    after: usize,
+    prefix: &str,
+    operation: &mut FeatureOperation,
+    losses: &mut Vec<LossNote>,
+) {
+    if let (Some(link), FeatureOperation::Extrude(extrude)) =
+        (external_vertex::read(slots, after), operation)
+    {
+        losses.push(link.loss(slots.object.id));
+        extrude.native_options.extend(link.options(prefix));
+    }
+}
+
 /// The charges of an extrusion that ends at a key point (§6.2).
 pub(crate) fn charge_key_point(
     operation: &FeatureOperation,
     object: u32,
     losses: &mut Vec<LossNote>,
 ) {
-    let FeatureOperation::Extrude(extrude) = operation else {
-        return;
-    };
-    let at_point = |limit: &Limit<Length>| matches!(limit, Limit::ToPoint(_));
-    let (key_point, both) = match &extrude.span {
-        Some(Span::Between { start, end }) => (at_point(start) || at_point(end), false),
-        Some(Span::Symmetric {
-            limit: Some(limit), ..
-        }) => (at_point(limit), true),
-        _ => (false, false),
-    };
+    let (first, second) = ends_at_key_points(operation);
+    let key_point = first || second;
+    let both = matches!(
+        operation,
+        FeatureOperation::Extrude(extrude) if matches!(extrude.span, Some(Span::Symmetric { .. }))
+    );
     if key_point && both {
         losses.push(SolidEdgeLossCode::FeatureKeyPointSidesAssumed.note(format!(
             "feature object {object:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other"
@@ -392,6 +431,11 @@ pub(crate) fn key_point_limit(
         return Err(format!("the limiting vertex object is of class {class}"));
     }
     let point = crate::proxy::key_point(proxy.bytes)
+        .or_else(|| {
+            (class == external_vertex::CLASS)
+                .then(|| external_vertex::point(proxy.bytes))
+                .flatten()
+        })
         .and_then(|p| FinitePoint3::new(Point3::new(p.x, p.y, p.z)))
         .ok_or("the limiting vertex has no finite point of the vertex class")?;
     let pick = Picked {
@@ -1034,7 +1078,7 @@ fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
         .map(|entry| entry.object)
 }
 
-fn create_body(operation: &mut FeatureOperation) {
+pub(crate) fn create_body(operation: &mut FeatureOperation) {
     let Some(output) = operation.solid_output_mut() else {
         return;
     };
@@ -1229,7 +1273,16 @@ pub(crate) fn project(
                     )));
                 }
                 charge_key_point(&operation, object_id, losses);
-                if profiles.len() > 1 {
+                if ends_at_key_points(&operation).0 {
+                    let shift = extrude_profile_shift(profiles.len())
+                        .and_then(|shift| end.checked_add(shift))
+                        .ok_or_else(|| "the parameter offset overflows".to_owned())?;
+                    let slots = FeatureSlots::new(cluster, types, object, shift);
+                    charge_external_vertex(&slots, DEPTH_AFTER_NAME, "", &mut operation, losses);
+                }
+                if profiles.len() > 1
+                    && !combination::settled(ir, cluster, types, function, &profiles)
+                {
                     losses.push(
                         SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(format!(
                             "feature object {object_id:#x}: consecutive profiles are assumed to \

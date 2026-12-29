@@ -65,19 +65,19 @@ fn direction(value: Travel, holder: &FeatureId, stated: &Stated<'_>) -> Option<E
         return None;
     };
     let travel = UnitVector3::normalized_nonzero(vector.into())?;
-    match stated.profile_frame(holder) {
-        Some(frame) => {
-            ExtrudeDirection::reversal_against_normal(travel, frame.z_axis).map(|reversed| {
-                ExtrudeDirection::ProfileNormal {
-                    reversed: Some(Dimension::Literal(reversed)),
-                }
-            })
-        }
-        None => Some(ExtrudeDirection::Along {
-            direction: Box::new(selections::unread_construction(Some(travel))),
-            lengths_along_normal: None,
-        }),
-    }
+    let along = || ExtrudeDirection::Along {
+        direction: Box::new(selections::unread_construction(Some(travel))),
+        lengths_along_normal: None,
+    };
+    Some(match stated.profile_frame(holder) {
+        Some(frame) => ExtrudeDirection::reversal_against_normal(travel, frame.z_axis).map_or_else(
+            along,
+            |reversed| ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(reversed)),
+            },
+        ),
+        None => along(),
+    })
 }
 
 pub(super) fn extrude(
@@ -93,7 +93,8 @@ pub(super) fn extrude(
         .then_some(ExtrudeOrigin::ProfilePlane);
     let output = output(value.effect, value.solid);
     Projected {
-        partial: direction.is_none()
+        partial: super::super::super::coverage::extrude_incomplete(value)
+            || direction.is_none()
             || span.is_none()
             || origin.is_none()
             || output.body.is_none()
@@ -120,14 +121,19 @@ pub(super) fn revolve(
             direction: UnitVector3::normalized_nonzero(axis.direction.into())?,
         })))
     });
-    let span = value.angle.and_then(|angle| {
-        Some(Span::one_side(Limit::Amount(Dimension::Literal(
-            Angle::new(angle.get())?,
-        ))))
+    let span = value.angle.and_then(|angle| match angle {
+        operation::RevolveAngle::OneSided(angle) => Some(Span::one_side(Limit::Amount(
+            Dimension::Literal(Angle::new(angle.get())?),
+        ))),
+        operation::RevolveAngle::Symmetric(angle) => Some(Span::symmetric(
+            Dimension::Literal(Angle::new(angle.get())?),
+            SymmetricMeasure::Total,
+        )),
     });
     let output = output(value.effect, value.solid);
     Projected {
-        partial: axis.is_none()
+        partial: super::super::super::coverage::revolve_incomplete(value)
+            || axis.is_none()
             || span.is_none()
             || output.body.is_none()
             || output.boolean.is_none(),

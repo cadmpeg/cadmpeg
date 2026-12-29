@@ -320,12 +320,11 @@ fn consolidated_face_count(
     sources: &[Vec<crate::wire::records::SourceExtent>],
     records: &[crate::wire::records::ConsolidatedRecord],
 ) -> usize {
-    use crate::families::b5::graph::AXIS_SYSTEM_CARRIERS;
     use crate::families::consolidated::allocation::AllocationJournal;
     use crate::families::freeform::owned_patch::sheet_group::shown_wires::{
-        is_axis_system_group, leading_count,
+        axis_system_carrier_start, is_axis_system_group,
     };
-    use crate::wire::bytes::allocation_reference;
+    use crate::wire::bytes::{allocation_reference, leading_count};
     use crate::wire::records::{ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag};
     use cadmpeg_core::decode::WorkBudget;
     // resource-cap: MAX_AXIS_MEMBER_READS_PER_RECORD = 4
@@ -376,22 +375,12 @@ fn consolidated_face_count(
     let mut axis_faces = HashSet::new();
     let mut checked_sheets = HashSet::new();
     for (group, record) in records.iter().enumerate() {
-        if record.family() != Family::B || record.class() != 0x5b || record.flag() != Flag::Flag13 {
+        if record.family() != Family::B || !record.is_body_group() {
             continue;
         }
-        let Some(start) = group.checked_sub(AXIS_SYSTEM_CARRIERS.len()) else {
+        let Some(carrier_start) = axis_system_carrier_start(records, group) else {
             continue;
         };
-        if !records[start..group]
-            .iter()
-            .all(|carrier| carrier.family() == Family::B)
-            || !records[start..group]
-                .iter()
-                .map(crate::wire::records::ConsolidatedRecord::class)
-                .eq(AXIS_SYSTEM_CARRIERS)
-        {
-            continue;
-        }
         let Some(mut group_members) = members(group) else {
             continue;
         };
@@ -409,7 +398,7 @@ fn consolidated_face_count(
             let Some(faces) = members(member) else {
                 continue;
             };
-            let is_axes = is_axis_system_group(records, group, &faces, |face| {
+            let is_axes = is_axis_system_group(records, carrier_start, &faces, |face| {
                 members(face).and_then(|refs| refs.first().copied())
             });
             if is_axes {
@@ -625,6 +614,7 @@ pub(crate) fn try_decode_freeform_surfaces(
         let mut scoped_carrier_refusals = ScopedCarrierRefusals::default();
         let mut fallback_surfaces = if b5_graph.is_none() {
             match freeform_surface_carriers_scoped(
+                ctx,
                 &scan.data,
                 &sources,
                 &consolidated_records,
@@ -903,6 +893,7 @@ pub(crate) fn try_decode_freeform_surfaces(
                 Some(surfaces) => surfaces,
                 None => {
                     match freeform_surface_carriers_scoped(
+                        ctx,
                         &scan.data,
                         &sources,
                         &consolidated_records,
@@ -1774,14 +1765,19 @@ fn extend_scoped_a5_refusals(
 }
 
 fn freeform_surface_carriers_scoped(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     sources: &[Vec<crate::wire::records::SourceExtent>],
     records: &[crate::wire::records::ConsolidatedRecord],
     scoped: &mut ScopedCarrierRefusals,
 ) -> Result<Vec<FreeformSurfaceCarrier>, cadmpeg_core::CodecError> {
     let mut a8_refusal = crate::nurbs::LaneRefusals::new();
-    let resolved =
-        crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, &mut a8_refusal)?;
+    let resolved = crate::families::a5a8::records::a8_surfaces_in_sources(
+        ctx,
+        data,
+        sources,
+        &mut a8_refusal,
+    )?;
     scoped.unscoped.extend(a8_refusal.take_notes());
     let extents = sources
         .iter()
@@ -1793,8 +1789,10 @@ fn freeform_surface_carriers_scoped(
     }) {
         let mut local = crate::nurbs::LaneRefusals::new();
         let decoded = crate::families::a5a8::records::a5_surfaces_from_records(
+            ctx,
             data,
             std::slice::from_ref(record),
+            crate::families::a5a8::records::A5SurfaceScope::Standard,
             &mut local,
         )?;
         let notes = local.take_notes();
@@ -2586,7 +2584,17 @@ fn attach_closed_two_edge_face(
     ));
     admission.charge()?;
     ir.geometry.bodies.push(Body::new(body_id, BodyKind::Sheet));
-    refusal.push_two_edge_binding_inferred(owner_pos, desired_forward.is_some());
+    let sense_evidence = if desired_forward.is_some() {
+        "the class-61 singleton occurrence bit"
+    } else {
+        "the recovered loop winding"
+    };
+    refusal.push_note(
+        CatiaLossCode::TopologyTwoEdgeBindingInferred,
+        format!(
+            "For the two-edge face at owner offset {owner_pos}, inferred pcurve binding from endpoint proximity and face sense from {sense_evidence}."
+        ),
+    );
     if fitted_surface {
         refusal.push_sheet_surface_fitted(1, 0, 0, 0);
     }
@@ -2634,12 +2642,22 @@ pub(in crate::families) fn append_shared_freeform_pools(
         sources,
         predecoded_a5,
     } = source;
-    let mut surfaces =
-        crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, refusal)?;
+    let mut surfaces = crate::families::a5a8::records::a8_surfaces_in_sources(
+        admission.context(),
+        data,
+        sources,
+        refusal,
+    )?;
     if let Some(a5) = predecoded_a5 {
         surfaces.extend(a5.iter().cloned());
     } else {
-        let a5 = crate::families::a5a8::records::a5_surfaces_from_records(data, records, refusal)?;
+        let a5 = crate::families::a5a8::records::a5_surfaces_from_records(
+            admission.context(),
+            data,
+            records,
+            crate::families::a5a8::records::A5SurfaceScope::Standard,
+            refusal,
+        )?;
         surfaces.extend(a5);
     }
     let mut carrier_ids = Vec::new();
@@ -2673,10 +2691,18 @@ pub(in crate::families) fn append_shared_freeform_pools(
     let offsets = crate::families::b2::records::b2_offset_supports_from_records(data, records);
     let bindings = crate::families::b2::records::offset_support_carriers(&offsets, &surfaces);
     let mut unbound = Vec::new();
+    let mut ambiguous = Vec::new();
     for (offset, carrier) in offsets.iter().zip(bindings) {
-        let Some(carrier) = carrier else {
-            unbound.push(offset.pos);
-            continue;
+        let carrier = match carrier {
+            crate::families::b2::records::OffsetSupportBinding::Bound(carrier) => carrier,
+            crate::families::b2::records::OffsetSupportBinding::Missing => {
+                unbound.push(offset.pos);
+                continue;
+            }
+            crate::families::b2::records::OffsetSupportBinding::Ambiguous => {
+                ambiguous.push(offset.pos);
+                continue;
+            }
         };
         let surface_index = ir.geometry.surfaces.len();
         let surface_id = crate::resource::compose_index_id(
@@ -2727,6 +2753,7 @@ pub(in crate::families) fn append_shared_freeform_pools(
         );
     }
     refusal.push_offset_supports_unbound(&unbound);
+    refusal.push_offset_supports_ambiguous(&ambiguous);
 
     append_consolidated_line_profiles(
         ir,
@@ -5303,8 +5330,10 @@ mod tests {
             .expect("consolidated records");
 
         let mut scoped = ScopedCarrierRefusals::default();
-        let _carriers = freeform_surface_carriers_scoped(&data, &sources, &records, &mut scoped)
-            .expect("scoped carriers");
+        let _carriers = crate::test_support::with_service_context(|ctx| {
+            freeform_surface_carriers_scoped(ctx, &data, &sources, &records, &mut scoped)
+        })
+        .expect("scoped carriers");
         assert!(scoped.by_a5_offset.contains_key(&selected_a5_phys));
         assert!(scoped.by_a5_offset.contains_key(&excluded_a5_phys));
 

@@ -266,3 +266,37 @@ fn a_blend_states_a_law_only_between_the_stored_radii() {
         assert_eq!(stated, expected, "{radii:?}");
     }
 }
+
+#[test]
+fn reversed_stored_radii_are_aligned_with_the_proven_chain_ends() {
+    let geometry = blend(&[3.0, 1.0], &[3.0, 1.0], 10.0);
+    let reversed =
+        [1.0, 3.0].map(|radius| Dimension::Literal(NonNegativeLength::new(radius).unwrap()));
+    let mut features = vec![with_radii(fillet(&ENDS, &line()), reversed)];
+    let right = geometry
+        .faces
+        .iter()
+        .find(|face| face.id.as_str().ends_with("#right"))
+        .unwrap();
+    let makers = HashMap::from([(&right.id, 0)]);
+    let _ = super::apply(&mut features, &[], &makers, &geometry).unwrap();
+    let FeatureOperation::Fillet(fillet) = &features[0].definition.operation else {
+        panic!("expected a fillet")
+    };
+    let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
+        panic!("expected one set")
+    };
+    let Some(FilletSize::Variable(stations)) = &section.size else {
+        panic!("expected stations")
+    };
+    assert_eq!(stations.law, Some(Interpolation::Linear));
+    let values = stations
+        .points
+        .iter()
+        .map(|station| match &station.value {
+            Some(Dimension::Literal(r)) => r.get(),
+            _ => panic!("expected literal radius"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(values, vec![3.0, 1.0]);
+}

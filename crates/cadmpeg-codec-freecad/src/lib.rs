@@ -61,7 +61,6 @@ use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
-use cadmpeg_ir::process::toolpath::ToolpathContent;
 use cadmpeg_ir::report::{
     check::{Check, Finding, RuleName},
     Severity as FindingSeverity,
@@ -966,10 +965,13 @@ impl CodecBackend for FcstdCodec {
             product::copies::transfer(
                 ctx,
                 &mut product_layer,
-                &graph.objects,
-                &graph.properties,
-                &scan.data,
-                &entry_records,
+                product::copies::CopySources {
+                    objects: &graph.objects,
+                    properties: &graph.properties,
+                    entries: &scan.data,
+                    shapes: &entry_records,
+                },
+                design::is_design_object,
                 &mut transfer_losses,
             )?;
             let deferred = std::mem::take(&mut product_layer.deferred);
@@ -1047,13 +1049,7 @@ impl CodecBackend for FcstdCodec {
             if keeps_native {
                 namespace.set_arena(ctx, "drawings", &drawings)?;
             }
-            drawing::content::enrich(
-                ctx,
-                &mut ir.model,
-                &graph.properties,
-                &scan.data,
-                &mut scan.losses,
-            )?;
+            drawing::content::enrich(ctx, &mut ir.model, &graph.properties, &mut scan.losses)?;
             if keeps_native {
                 namespace.set_arena(ctx, "annotations", &annotations)?;
                 application::install(
@@ -1127,6 +1123,8 @@ impl CodecBackend for FcstdCodec {
                         extensions: &graph.extensions,
                         products: product_nodes,
                         topology: &topology_occurrences,
+                        dropped: &graph.dropped,
+                        consumed_path_arrays: &product_layer.consumed_path_arrays,
                     },
                     &graph.properties,
                     &shape_payloads,
@@ -1321,6 +1319,7 @@ impl CodecBackend for FcstdCodec {
                                 graph: &graph,
                                 read: &read,
                                 features: &read_features,
+                                entries: &scan.data,
                             },
                             &design::v11::Assembly {
                                 nodes: &product_layer,
@@ -1500,13 +1499,7 @@ impl CodecBackend for FcstdCodec {
                     stubs
                         .iter()
                         .flat_map(|stub| &stub.links)
-                        .map(cadmpeg_ir::ids::Identity::as_str)
-                        .chain(ir.process.toolpaths.iter().filter_map(|toolpath| {
-                            match &toolpath.content {
-                                ToolpathContent::Native(record) => Some(record.as_str()),
-                                ToolpathContent::Motions { .. } => None,
-                            }
-                        })),
+                        .map(cadmpeg_ir::ids::Identity::as_str),
                 );
                 let property_ids = graph
                     .properties

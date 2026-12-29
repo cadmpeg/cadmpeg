@@ -305,6 +305,7 @@ fn a_feature_whose_operation_names_a_lost_record_states_its_operation_unresolved
     let unread = FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("cadir:unread"),
         marker: None,
+        geometry: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };

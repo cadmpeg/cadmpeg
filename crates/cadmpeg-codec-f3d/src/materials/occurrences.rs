@@ -182,6 +182,11 @@ impl OccurrenceAppearances {
         *held = origin.max(*held);
     }
 
+    #[cfg(test)]
+    pub(super) fn yields(&self, body: &BodyId) -> bool {
+        self.own.get(body) == Some(&OwnAppearance::Undecoded)
+    }
+
     /// Let the own appearance of each body that `undecoded` admits yield to that
     /// of an occurrence.
     pub(super) fn yield_undecoded(&mut self, undecoded: impl Fn(&BodyId) -> bool) {
@@ -462,6 +467,7 @@ pub(crate) fn bind(
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     carriers: &HashMap<&str, (&str, u32)>,
     appearances: &OccurrenceAppearances,
+    placeholders: &BTreeSet<AppearanceId>,
     limit: usize,
 ) -> Unstated {
     if appearances.set.is_empty() {
@@ -485,6 +491,16 @@ pub(crate) fn bind(
         .iter()
         .map(|selection| selection.appearance().map(|shown| shown.id.clone()))
         .collect::<Vec<Option<AppearanceId>>>();
+    let decoded_bodies = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| !placeholders.contains(&binding.appearance))
+        .filter_map(|binding| match &binding.target.entity {
+            AppearanceTarget::Body(body) => Some(body),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
     let records_with = |wanted: fn(&Selection<'_>) -> bool| {
         (0..selected.len())
             .filter(|record| wanted(&selected[*record]))
@@ -608,6 +624,7 @@ pub(crate) fn bind(
         let Some(appearance) = &assets[nearest] else {
             continue;
         };
+        let has_look = !placeholders.contains(appearance);
         for body in *bodies {
             match appearances.own.get(body) {
                 Some(OwnAppearance::Set) => continue,
@@ -617,12 +634,15 @@ pub(crate) fn bind(
                 }
                 Some(OwnAppearance::Unclear | OwnAppearance::Undecoded) | None => {}
             }
+            if !has_look && decoded_bodies.contains(body) {
+                continue;
+            }
             if bound == limit {
                 partial.insert(nearest);
                 continue;
             }
             bound += 1;
-            match appearances.own.get(body) {
+            match appearances.own.get(body).filter(|_| has_look) {
                 Some(OwnAppearance::Undecoded) => {
                     undecoded.insert(body);
                 }
@@ -658,7 +678,11 @@ pub(crate) fn bind(
     for record in (0..appearances.set.len())
         .filter(|record| !repeats.contains(record) && !several.contains(record))
         .filter(|record| {
-            assets[*record].is_none() || !populated.contains(record) || partial.contains(record)
+            assets[*record]
+                .as_ref()
+                .is_none_or(|appearance| placeholders.contains(appearance))
+                || !populated.contains(record)
+                || partial.contains(record)
         })
     {
         native.push(&appearances.set[record].name());
@@ -686,6 +710,15 @@ pub(crate) fn bind(
         .iter()
         .map(|appearance| (appearance.id.clone(), appearance.base_color))
         .collect::<HashMap<_, _>>();
+    let colored = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| body.color.is_some())
+        .map(|body| body.id.clone())
+        .collect::<HashSet<_>>();
+    let mut hidden = BTreeSet::new();
+    let mut stated_records = BTreeSet::new();
     let mut whole_bodies = HashSet::new();
     let mut bindings = Vec::new();
     for (body, shown) in by_body {
@@ -697,10 +730,19 @@ pub(crate) fn bind(
         if uniform {
             whole_bodies.insert(body.clone());
         }
+        if uniform {
+            stated_records.extend(shown.iter().map(|(_, record, _)| *record));
+        }
         let stated = if uniform { 1 } else { shown.len() };
         for (path, record, appearance) in shown.into_iter().take(stated) {
             let set = &appearances.set[record];
             let path = if uniform { Vec::new() } else { path };
+            // On an instance, the binding would hide the colour of the body.
+            if !path.is_empty() && placeholders.contains(&appearance) && colored.contains(body) {
+                hidden.insert(record);
+                continue;
+            }
+            stated_records.insert(record);
             let id = cadmpeg_f3d_native::ids::occurrence_appearance_binding_id(
                 &set.stream,
                 set.entity,
@@ -720,6 +762,10 @@ pub(crate) fn bind(
                 )
             });
         }
+    }
+
+    for records in [&mut paths, &mut versions] {
+        records.retain(|record| !hidden.contains(record) || stated_records.contains(record));
     }
 
     let mut replaced = HashMap::<BodyId, AppearanceBinding>::new();

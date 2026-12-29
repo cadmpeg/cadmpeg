@@ -253,8 +253,33 @@ impl DirectoryEntry {
             cadmpeg_ir::stream_name!("iges"),
             self.source_offset,
         )
-        .with_tag(format!("directory_entry:D{}", self.sequence))
+        .with_tag(format!("{ENTRY_TAG}{}", self.sequence))
     }
+}
+
+const ENTRY_TAG: &str = "directory_entry:D";
+
+fn tag(loss: &LossNote) -> Option<&str> {
+    loss.provenance.as_ref()?.tag.as_deref()
+}
+
+fn printed_sequence(text: &str) -> Option<u32> {
+    let sequence = text.parse::<u32>().ok()?;
+    (sequence.to_string() == text).then_some(sequence)
+}
+
+/// The Directory entry whose [`DirectoryEntry::loss_provenance`] `loss` has.
+pub(crate) fn entry_of(loss: &LossNote) -> Option<u32> {
+    printed_sequence(tag(loss)?.strip_prefix(ENTRY_TAG)?)
+}
+
+/// The Directory entry that `loss` names, as an entry or as the place of one of
+/// its fields, `D<sequence>:<place>`.
+pub(crate) fn entry_named_by(loss: &LossNote) -> Option<u32> {
+    entry_of(loss).or_else(|| {
+        let (entry, _) = tag(loss)?.split_once(':')?;
+        printed_sequence(entry.strip_prefix('D')?)
+    })
 }
 
 pub(crate) fn metadata_losses(entries: &[DirectoryEntry]) -> Vec<LossNote> {
@@ -423,6 +448,14 @@ impl<T> SeqIndex<T> {
             }
         }
         self.overflow.get(&sequence)
+    }
+
+    pub(crate) fn contains_key(&self, sequence: u32) -> bool {
+        self.get(sequence).is_some()
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.dense.iter().flatten().chain(self.overflow.values())
     }
 }
 
@@ -669,30 +702,23 @@ pub(crate) fn negated_sequence(value: i64) -> Option<u32> {
 /// The Directory Entry that a pointer field states.
 pub(crate) fn stated_target<'a>(
     value: i64,
-    entries: &BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &SeqIndex<&'a DirectoryEntry>,
 ) -> Option<&'a DirectoryEntry> {
-    entries.get(&stated_sequence(value)?).copied()
+    entries.get(stated_sequence(value)?).copied()
 }
 
 /// The Directory Entry whose sequence a field states as its negative.
 pub(crate) fn negated_target<'a>(
     value: i64,
-    entries: &BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &SeqIndex<&'a DirectoryEntry>,
 ) -> Option<&'a DirectoryEntry> {
-    entries.get(&negated_sequence(value)?).copied()
+    entries.get(negated_sequence(value)?).copied()
 }
 
 /// Whether a field states the negative of a text font definition's sequence.
-pub(crate) fn negated_text_font(value: i64, entries: &BTreeMap<u32, &DirectoryEntry>) -> bool {
+pub(crate) fn negated_text_font(value: i64, entries: &SeqIndex<&DirectoryEntry>) -> bool {
     negated_target(value, entries)
         .is_some_and(|target| target.entity_type == 310 && target.form == 0)
-}
-
-pub(crate) fn by_sequence(entries: &[DirectoryEntry]) -> BTreeMap<u32, &DirectoryEntry> {
-    entries
-        .iter()
-        .map(|entry| (entry.sequence, entry))
-        .collect()
 }
 
 pub(crate) fn summary_notes(entries: &[DirectoryEntry]) -> Vec<String> {

@@ -9,7 +9,7 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-#[cfg(feature = "iges")]
+#[cfg(any(feature = "iges", feature = "rhino"))]
 use crate::binary_support::read_json;
 #[cfg(feature = "rhino")]
 use crate::binary_support::success_json;
@@ -272,12 +272,36 @@ fn rhino_cli_rejects_truncated_and_malformed_archives_with_context() {
 
     let malformed = minimal_rhino_archive(dir.path(), "malformed.3dm", "50");
     let mut bytes = fs::read(&malformed).unwrap();
-    bytes.truncate(bytes.len() - 20);
+    // The end-of-file chunk is 20 bytes and the empty object table before it 24.
+    bytes.truncate(bytes.len() - 44);
     fs::write(&malformed, bytes).unwrap();
     assert_refused(
         &["dump", malformed.to_str().unwrap()],
         &["decoding", "missing end-of-file chunk"],
     );
+}
+
+#[cfg(feature = "rhino")]
+#[test]
+fn rhino_archive_without_its_end_chunk_decodes_with_a_loss() {
+    let dir = tempdir().unwrap();
+    let input = minimal_rhino_archive(dir.path(), "no-end.3dm", "50");
+    let mut bytes = fs::read(&input).unwrap();
+    bytes.truncate(bytes.len() - 20);
+    fs::write(&input, bytes).unwrap();
+    let report = dir.path().join("report.json");
+    success_json(cadmpeg().args([
+        "dump",
+        input.to_str().unwrap(),
+        "--report",
+        report.to_str().unwrap(),
+    ]));
+    let report: serde_json::Value = read_json(&report);
+    assert!(report["decode_report"]["losses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|loss| loss["code"]["value"]["code"] == "container.scan-diagnostic"));
 }
 
 #[test]
@@ -334,4 +358,96 @@ fn f3d_inspect_states_each_dialect_once_and_names_the_dump_command() {
     assert_eq!(dialects[1], "dialect: acis:asm-binaryfile-4 (2 instances)");
     assert!(text.contains("run `cadmpeg dump` to resolve"), "{text}");
     assert!(!text.contains("run `decode`"), "{text}");
+}
+
+#[test]
+fn inspect_checks_report_path_before_reading_input() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing.bin");
+    let report = dir.path().join("report.json");
+    std::fs::write(&report, b"keep").unwrap();
+
+    let output = cadmpeg()
+        .args([
+            "inspect",
+            missing.to_str().unwrap(),
+            "--report",
+            report.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("pass --force to overwrite"),
+        "expected report path refusal before opening input, got: {stderr}"
+    );
+    assert_eq!(std::fs::read(&report).unwrap(), b"keep");
+}
+
+#[test]
+fn inspect_writes_failed_report_for_operational_errors() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing.bin");
+    let report = dir.path().join("out.json");
+
+    let output = cadmpeg()
+        .args([
+            "inspect",
+            missing.to_str().unwrap(),
+            "--report",
+            report.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        report.exists(),
+        "expected failed report file at {}",
+        report.display()
+    );
+    let bytes = std::fs::read(&report).unwrap();
+    let value: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    assert_eq!(value["command"], "inspect");
+    assert_eq!(value["status"], "failed");
+    assert!(
+        value["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("missing.bin")),
+        "{value}"
+    );
+    assert_eq!(output.stdout, bytes);
+}
+
+#[test]
+fn inspect_refusal_without_selection_keeps_null_summary() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("compound.bin");
+    let mut bytes = vec![0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+    bytes.extend(std::iter::repeat_n(0_u8, 64));
+    std::fs::write(&input, &bytes).unwrap();
+    let report = dir.path().join("refusal.json");
+
+    let output = cadmpeg()
+        .args([
+            "inspect",
+            input.to_str().unwrap(),
+            "--max-input-bytes",
+            "16",
+            "--report",
+            report.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let report_bytes = std::fs::read(&report).unwrap();
+    assert_eq!(output.stdout, report_bytes);
+    let value: serde_json::Value =
+        cadmpeg_core::serde_erase::json::from_slice(&report_bytes).unwrap();
+    assert_eq!(value["command"], "inspect");
+    assert_eq!(value["refusal"]["code"], "resource_limit");
+    assert!(value.get("selection").is_none(), "{value}");
+    assert!(value["summary"].is_null(), "{value}");
 }

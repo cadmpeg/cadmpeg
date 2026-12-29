@@ -122,3 +122,35 @@ fn sign_branch_cap_skips_the_component_and_names_the_bound() {
             && loss.message.contains("MAX_SIGNED_BRANCHES")
     }));
 }
+
+#[test]
+fn sign_branch_cap_of_two_distinct_same_size_components_reports_both() {
+    let equations = [
+        SectionEquationFixture::point_value(1, SectionAxis::U, 0.0),
+        SectionEquationFixture::point_value(101, SectionAxis::U, 0.0),
+    ];
+    let distances = (1..=13)
+        .chain(101..=113)
+        .map(|point| (point, point + 1, SectionAxis::U, 1.0))
+        .collect::<Vec<_>>();
+    let stored = BTreeMap::from([((1, SectionAxis::U), 0.0), ((101, SectionAxis::U), 0.0)]);
+    let mut losses = Vec::new();
+    let solved = crate::decode::with_service_context(|ctx| {
+        super::solve_unsigned_dimension_coordinates(
+            ctx,
+            &equations,
+            &stored,
+            &distances,
+            &mut losses,
+        )
+    })
+    .expect("two capped components");
+    assert!(solved.is_empty());
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::CreoLossCode::SectionSignBranchesCapped.kind())
+            .count(),
+        2
+    );
+}

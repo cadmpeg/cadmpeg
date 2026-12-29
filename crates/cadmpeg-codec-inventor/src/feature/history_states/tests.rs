@@ -680,3 +680,129 @@ fn each_reader_that_a_work_limit_cut_charges_one_loss() {
         ]
     );
 }
+
+#[test]
+fn schema_44_split_naming_tags_bind_their_sources() {
+    for family in [
+        "INV_NMX_SPLIT_VERTEX_TAG",
+        "INV_NMX_SPLIT_EDGE_TAG",
+        "INV_NMX_SPLIT_FACE_TAG",
+    ] {
+        assert_eq!(
+            naming_tag(&custom(family, &[1, 44, 1, 60, -1])),
+            Some((44, vec![60])),
+            "{family}"
+        );
+    }
+}
+
+#[test]
+fn given_up_history_body_emits_one_loss_without_split_base_attribution() {
+    use super::super::history_bodies::{Built, Open, Unbuilt};
+    use crate::loss::InventorLossCode;
+    let body = cadmpeg_ir::ids::Identity::new("inventor:history-body:nest#h0000").expect("id");
+    let projection_with = |bodies| Projection {
+        schema_assumed: 0,
+        records: Vec::new(),
+        unread: None,
+        cut: Vec::new(),
+        bodies,
+        step_effects: BTreeMap::new(),
+    };
+
+    let mut not_closed = Built::default();
+    not_closed.outcome.open[Open::Kind.slot()] = 1;
+    not_closed.unbuilt.push((
+        body.clone(),
+        Unbuilt::NotClosed(Open::Kind),
+        "inventor:pmdc:feature#segment-6".to_owned(),
+    ));
+    let notes = losses(&projection_with(not_closed));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(
+        notes[0].code,
+        InventorLossCode::FeatureHistoryBodyNotClosed.kind()
+    );
+    assert_eq!(notes[0].entity.as_deref(), Some(body.as_str()));
+    assert!(!notes[0].message.contains("Split and Base"), "{notes:?}");
+
+    let mut unbuilt_undecoded = Built::default();
+    unbuilt_undecoded.outcome.undecoded = 1;
+    unbuilt_undecoded.unbuilt.push((
+        body.clone(),
+        Unbuilt::Undecoded,
+        "inventor:pmdc:feature#segment-6".to_owned(),
+    ));
+    let notes = losses(&projection_with(unbuilt_undecoded));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(
+        notes[0].code,
+        InventorLossCode::FeatureHistoryBodyUndecoded.kind()
+    );
+    assert_eq!(notes[0].entity.as_deref(), Some(body.as_str()));
+
+    let mut absent_ok_none = Built::default();
+    absent_ok_none.outcome.undecoded = 1;
+    let notes = losses(&projection_with(absent_ok_none));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(
+        notes[0].code,
+        InventorLossCode::FeatureHistoryBodyUndecoded.kind()
+    );
+    assert_eq!(notes[0].count, Some(1));
+    assert!(!notes[0].message.contains("Split and Base"), "{notes:?}");
+
+    let mut both = Built::default();
+    both.outcome.undecoded = 2;
+    both.unbuilt.push((
+        body.clone(),
+        Unbuilt::Undecoded,
+        "inventor:pmdc:feature#segment-6".to_owned(),
+    ));
+    let notes = losses(&projection_with(both));
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes
+        .iter()
+        .all(|note| note.code == InventorLossCode::FeatureHistoryBodyUndecoded.kind()));
+    assert_eq!(notes[0].count, Some(1));
+    assert_eq!(notes[1].entity.as_deref(), Some(body.as_str()));
+}
+
+#[test]
+fn frame_carrier_reads_acis_and_asm_history_chains() {
+    use cadmpeg_asm::kernel_header::KernelFamily;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let asm_stream =
+        crate::test_support::history_carrier::introducing_carrier_bytes(RefWidth::Four, 38, 17, 9);
+    let mut acis_stream = asm_stream.clone();
+    assert!(acis_stream.starts_with(b"ASM BinaryFile4"));
+    acis_stream[..b"ACIS BinaryFile".len()].copy_from_slice(b"ACIS BinaryFile");
+    acis_stream[15..19].copy_from_slice(&21_800_u32.to_le_bytes());
+
+    for (family, stream) in [
+        (KernelFamily::Asm, asm_stream),
+        (KernelFamily::Acis, acis_stream),
+    ] {
+        let payload = crate::test_support::history_carrier::framed_carrier(&stream);
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&payload, &arena, &policy).expect("carrier fits policy");
+        let carrier =
+            crate::kernel::parse_carrier(view, &cadmpeg_ir::identity_key!("seg"), 1, 0, 18)
+                .expect("carrier parses");
+        assert_eq!(carrier.family, family);
+        let Framing::Framed(framed) = frame_carrier(&ctx, &carrier).expect("frame carrier") else {
+            panic!("expected {family:?} carrier history chain to frame");
+        };
+        let Prepared::Ready(chain) =
+            prepare(&ctx, &framed, carrier.bytes.window(), RefWidth::Four, None).expect("prepare")
+        else {
+            panic!("expected {family:?} carrier history chain to prepare");
+        };
+        let Reading::Read(index) = index_chain(&chain, 38, MAX_STATE_SCAN_WORK) else {
+            panic!("expected {family:?} carrier history chain to index");
+        };
+        assert_eq!(index.first.get(&17), Some(&1));
+    }
+}

@@ -14,6 +14,28 @@ pub(crate) struct CountedOwnerBounds {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CountedOwnerTail(NativeBytes);
 
+pub(in crate::families) fn read_owner_numeric_bounds(
+    bytes: &[u8],
+    header_len: usize,
+) -> Option<CountedOwnerBounds> {
+    let mut view = View::over_retained(bytes);
+    view.seek(header_len)?;
+    let lower = [view.f64_le()?, view.f64_le()?];
+    let upper = [view.f64_le()?, view.f64_le()?];
+    if view.u8()? != 1 {
+        return None;
+    }
+    let mut bounds = [[0.0; 2]; 3];
+    for bound in &mut bounds {
+        *bound = [view.f32_le()?, view.f32_le()?];
+    }
+    Some(CountedOwnerBounds {
+        lower,
+        upper,
+        bounds,
+    })
+}
+
 impl CountedOwnerTail {
     pub(crate) fn new(bytes: Vec<u8>) -> Option<Self> {
         (!bytes.is_empty()).then_some(Self(bytes.into()))
@@ -39,29 +61,19 @@ impl CountedOwnerTail {
         {
             return None;
         }
-        let mut view = View::over_retained(bytes);
-        view.seek(header_len)?;
-        let lower = [view.f64_le()?, view.f64_le()?];
-        let upper = [view.f64_le()?, view.f64_le()?];
-        if view.u8()? != 1 {
-            return None;
-        }
-        let mut bounds = [[0.0; 2]; 3];
-        for bound in &mut bounds {
-            *bound = [view.f32_le()?, view.f32_le()?];
-        }
-        if (0..2).any(|i| !lower[i].is_finite() || !upper[i].is_finite() || lower[i] >= upper[i])
-            || bounds
-                .iter()
-                .any(|[a, b]| !a.is_finite() || !b.is_finite() || a >= b)
+        let parsed = read_owner_numeric_bounds(bytes, header_len)?;
+        if (0..2).any(|i| {
+            !parsed.lower[i].is_finite()
+                || !parsed.upper[i].is_finite()
+                || parsed.lower[i] >= parsed.upper[i]
+        }) || parsed
+            .bounds
+            .iter()
+            .any(|[a, b]| !a.is_finite() || !b.is_finite() || a >= b)
         {
             return None;
         }
-        Some(CountedOwnerBounds {
-            lower,
-            upper,
-            bounds,
-        })
+        Some(parsed)
     }
 }
 

@@ -4,10 +4,7 @@
 
 use std::ops::Range;
 
-use crate::chunks::{
-    checksum_note, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, Chunk,
-    FramingError,
-};
+use crate::chunks::{checksum_note, chunk_at, ArchiveVersion, BoundedReader, Chunk, FramingError};
 use crate::layout::class_uuid_chunk_body as class_uuid_body;
 use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::wire::{uuid, Uuid, ANONYMOUS};
@@ -15,7 +12,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 const OPENNURBS_CLASS: u32 = 0x0002_7ffa;
 pub(crate) const CLASS_USERDATA: u32 = 0x0002_7ffd;
-const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
+pub(crate) const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
 const CLASS_UUID: u32 = 0x0002_fffb;
 const CLASS_DATA: u32 = 0x0002_fffc;
 pub(crate) const CLASS_END: u32 = 0x8002_7fff;
@@ -246,7 +243,7 @@ pub(crate) fn next_class_wrapper(
     let start = reader.position();
     let wrapper = chunk_at(data, start, reader.end(), archive, false)?;
     let class = parse_class_wrapper(data, start..wrapper.next_offset(), archive, warnings)?;
-    reader.skip(wrapper.next_offset() - start)?;
+    reader.advance_past(&wrapper)?;
     Ok(class)
 }
 
@@ -279,7 +276,7 @@ fn scan_class_wrapper(
     )?;
     require_long(&uuid_chunk, CLASS_UUID)?;
     let class_uuid_bytes = class_uuid_wire(bytes, &uuid_chunk)?;
-    if let Some(note) = checksum_note(bytes, &uuid_chunk)? {
+    if let Some(note) = checksum_note(bytes, &uuid_chunk, &[])? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{note}"),
@@ -354,7 +351,7 @@ pub(crate) fn parse_userdata(
         let transform_range = transform_start..reader.position();
         let payload = chunk_at(bytes, reader.position(), wrapper.body().end, archive, false)?;
         require_long(&payload, ANONYMOUS)?;
-        if let Some(note) = direct_checksum_note(bytes, wrapper, &[payload.range()])? {
+        if let Some(note) = checksum_note(bytes, wrapper, &[payload.range()])? {
             warnings.push_coded(
                 crate::loss::RhinoLossCode::IntegrityFailure,
                 format_args!("{note}"),
@@ -381,7 +378,7 @@ pub(crate) fn parse_userdata(
     }
     let header = chunk_at(bytes, reader.position(), wrapper.body().end, archive, false)?;
     require_long(&header, CLASS_USERDATA_HEADER)?;
-    if let Some(note) = checksum_note(bytes, &header)? {
+    if let Some(note) = checksum_note(bytes, &header, &[])? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{note}"),
@@ -422,9 +419,9 @@ pub(crate) fn parse_userdata(
         false,
     )?;
     require_long(&payload, ANONYMOUS)?;
-    reader.skip(payload.next_offset() - reader.position())?;
+    reader.advance_past(&payload)?;
     reader.skip_remaining()?;
-    if let Some(note) = direct_checksum_note(bytes, wrapper, &[header.range(), payload.range()])? {
+    if let Some(note) = checksum_note(bytes, wrapper, &[header.range(), payload.range()])? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{note}"),

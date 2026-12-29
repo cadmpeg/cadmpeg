@@ -247,12 +247,11 @@ fn trimmed_curve_replica_keeps_parent_parameterization_for_both_selectors() {
         Ok(Point3::new(12.0, 0.0, 0.0))
     );
 
-    let text = written_step(result.ir(), StepSchema::Ap214).0;
+    let (text, _, round_trip) =
+        crate::test_support::exchange::written_and_decoded(result.ir(), StepSchema::Ap214);
     assert!(text.contains("CURVE_REPLICA"));
     assert!(text.contains("TRIMMED_CURVE"));
-    let round_trip = decode_source(text);
     assert!(round_trip
-        .ir()
         .geometry
         .procedural_curves
         .iter()
@@ -412,12 +411,11 @@ fn surface_replica_dependencies_resolve_before_trimmed_surfaces() {
         Ok(Point3::new(4.0, 4.0, 0.0))
     );
 
-    let text = written_step(decoded.ir(), StepSchema::Ap214).0;
+    let (text, _, round_trip) =
+        crate::test_support::exchange::written_and_decoded(decoded.ir(), StepSchema::Ap214);
     assert!(text.contains("SURFACE_REPLICA"));
     assert!(text.contains("RECTANGULAR_TRIMMED_SURFACE"));
-    let round_trip = decode_source(text);
     assert!(round_trip
-        .ir()
         .geometry
         .procedural_surfaces
         .iter()
@@ -1086,5 +1084,19 @@ fn two_dimensional_replicas_do_not_create_three_dimensional_fallbacks() {
             "{:#?}",
             check.findings
         );
+    }
+}
+
+#[test]
+fn an_operator_axis_close_to_the_third_axis_gives_a_perpendicular_basis() {
+    let unit = |x: f64| {
+        cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, 1.0, 1.0))
+            .expect("a direction")
+    };
+    let axes = super::super::base_axis_3d(Some(unit(1.0 + 1.0e-12)), None, Some(unit(1.0)))
+        .expect("the directions differ")
+        .map(|unit| *unit.as_raw());
+    for (one, other) in [(0, 1), (0, 2), (1, 2)] {
+        assert!(axes[one].dot(axes[other]).abs() < 1.0e-12);
     }
 }

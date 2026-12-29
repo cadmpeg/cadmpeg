@@ -30,35 +30,17 @@ cadmpeg_core::named_optional_field!(
 
 /// The version of the Position class in the type table of the segment. It
 /// selects the layout of the record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u32", into = "u32")]
+#[wire(
+    repr = u32,
+    start = 4,
+    error = "a captured Position has class version 4, 5, or 6"
+)]
 pub enum DesignPositionVersion {
     V4,
     V5,
     V6,
-}
-
-impl TryFrom<u32> for DesignPositionVersion {
-    type Error = &'static str;
-
-    fn try_from(version: u32) -> Result<Self, Self::Error> {
-        match version {
-            4 => Ok(Self::V4),
-            5 => Ok(Self::V5),
-            6 => Ok(Self::V6),
-            _ => Err("a captured Position has class version 4, 5, or 6"),
-        }
-    }
-}
-
-impl From<DesignPositionVersion> for u32 {
-    fn from(version: DesignPositionVersion) -> Self {
-        match version {
-            DesignPositionVersion::V4 => 4,
-            DesignPositionVersion::V5 => 5,
-            DesignPositionVersion::V6 => 6,
-        }
-    }
 }
 
 pub fn suffix_zero_counts(operation_base: Option<u32>) -> &'static [usize] {

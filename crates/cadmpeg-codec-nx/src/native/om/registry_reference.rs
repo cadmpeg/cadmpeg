@@ -24,8 +24,8 @@ impl RegistryReferenceDeclaration {
         if self.name.len() > 254
             || !self.name.starts_with("UGS::")
             || !self.name.bytes().all(|byte| (0x20..0x7f).contains(&byte))
-            || self.source_offset < class.section_offset
-            || end.is_none_or(|end| end > class.source_offset)
+            || self.source_offset < class.definition.section_offset
+            || end.is_none_or(|end| end > class.definition.source_offset)
         {
             return Err(
                 "ClassDefinition registry_reference_declaration is not a preceding raw declaration"
@@ -47,15 +47,20 @@ pub(super) fn join_references(
             + classes[start..]
                 .iter()
                 .take_while(|class| {
-                    class.source_entry == first.source_entry
-                        && class.section_offset == first.section_offset
+                    class.definition.source_entry == first.definition.source_entry
+                        && class.definition.section_offset == first.definition.section_offset
                 })
                 .count();
-        let Some(span) = first.source_offset.checked_sub(first.section_offset) else {
+        let Some(span) = first
+            .definition
+            .source_offset
+            .checked_sub(first.definition.section_offset)
+        else {
             start = end;
             continue;
         };
-        let Some(bytes) = container.bounded_entry_bytes(first.section_offset, span) else {
+        let Some(bytes) = container.bounded_entry_bytes(first.definition.section_offset, span)
+        else {
             start = end;
             continue;
         };
@@ -71,6 +76,7 @@ pub(super) fn join_references(
                     continue;
                 };
                 let source_offset = class
+                    .definition
                     .section_offset
                     .checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))
                     .ok_or_else(|| {

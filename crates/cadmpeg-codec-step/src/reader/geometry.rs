@@ -3,6 +3,7 @@
 
 use crate::ids::{key_word, kind};
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::{
@@ -53,7 +54,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
-use super::placement2::placement2_references;
+use super::placement2::{direction2_of, pair2, resolve_placement2};
 use super::topology::pcurve_has_angular_parameterization;
 use super::{opaque_record_id, StageOutcome};
 
@@ -253,17 +254,30 @@ pub(super) fn infer_edge_parameter_ranges(
         let (start, end) = (start.position().get(), end.position().get());
         let start_offset = conic_irreducible_offset(solved, start, tolerance);
         let end_offset = conic_irreducible_offset(solved, end, tolerance);
+        let ends_with_tol = [
+            (start, tolerance + start_offset.unwrap_or(0.0)),
+            (end, tolerance + end_offset.unwrap_or(0.0)),
+        ];
         let Some(range) = directed_curve_range(
             ctx,
             &model_index,
             curve,
-            [
-                (start, tolerance + start_offset.unwrap_or(0.0)),
-                (end, tolerance + end_offset.unwrap_or(0.0)),
-            ],
+            ends_with_tol,
             ends.start == ends.end,
         )?
         else {
+            if model_curve_period(&model_index, curve).is_none() {
+                if let Some(parameters) =
+                    vertex_parameters(ctx, &model_index, curve, ends_with_tol)?
+                {
+                    if parameters[1] <= parameters[0] {
+                        losses.push(StepLossCode::DecodeWarning.note(format!(
+                            "edge {}: vertex parameters [{}, {}] do not increase along non-periodic curve {curve}; parameter range omitted",
+                            edge.id, parameters[0], parameters[1]
+                        )));
+                    }
+                }
+            }
             continue;
         };
         let worst = start_offset
@@ -423,7 +437,6 @@ const UNITLESS_CURVES: [&str; 7] = [
     "BEZIER_CURVE",
 ];
 const DERIVED_CURVES: [&str; 3] = ["CURVE_REPLICA", "TRIMMED_CURVE", "OFFSET_CURVE_3D"];
-const SURFACE_CURVES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
 
 #[derive(Default)]
 struct CurveParameterScales {
@@ -446,7 +459,7 @@ impl CurveParameterScales {
             &ANGLE_CURVES,
             &UNITLESS_CURVES,
             &DERIVED_CURVES,
-            &SURFACE_CURVES,
+            &SURFACE_CURVE_NAMES,
         ]
         .concat();
         for (start, _) in exchange.entities_any(&curves) {
@@ -544,7 +557,7 @@ fn curve_parameter_step(
                 .and_then(|parent| curve_carrier_record(parent, exchange))
         })
         .or_else(|| {
-            is_any(&SURFACE_CURVES)
+            is_any(&SURFACE_CURVE_NAMES)
                 .then(|| surface_curve_basis(record))
                 .flatten()
         });
@@ -571,8 +584,16 @@ pub(super) fn decode(
         losses.push(loss);
     }
     let angle_scale = match plane_angle_scale(exchange, ctx)? {
-        Some(scale) => scale,
-        None => {
+        AngleUnitScale::Resolved(scale) => scale,
+        AngleUnitScale::Absent => {
+            if !exchange.records().is_empty() {
+                losses.push(StepLossCode::DocumentAngleUnitAssumed.note(
+                    "no document plane-angle unit is assigned; angles are assumed to be radians",
+                ));
+            }
+            PositiveReal::ONE
+        }
+        AngleUnitScale::Unresolved => {
             if !exchange.records().is_empty() {
                 losses.push(StepLossCode::DocumentAngleUnitUnresolved.note(
                     "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
@@ -669,8 +690,8 @@ pub(super) fn decode(
                 {
                     point_entries.push((id, position));
                     typed.insert(id);
-                } else if let Some(position) = named_coordinates2(record, "CARTESIAN_POINT", 1) {
-                    point2_entries.push((id, position));
+                } else if let Some([x, y]) = pair2(record, "CARTESIAN_POINT") {
+                    point2_entries.push((id, Point2::new(x, y)));
                     typed.insert(id);
                 } else {
                     exchange.lost().give_up_for(
@@ -687,8 +708,7 @@ pub(super) fn decode(
                 {
                     direction_entries.push((id, direction));
                     typed.insert(id);
-                } else if let Some(direction) = direction2(named_parameter(record, "DIRECTION", 1))
-                {
+                } else if let Some(direction) = direction2_of(record) {
                     direction2_entries.push((id, direction));
                     typed.insert(id);
                 } else {
@@ -849,30 +869,6 @@ pub(super) fn decode(
             continue;
         };
         {
-            let mut inferred_reference = false;
-            let placement = named_parameter(record, placement_type, 1)
-                .and_then(Value::reference)
-                .and_then(|point| points.get(&point).copied())
-                .map(|origin| {
-                    let axis =
-                        optional_direction(named_parameter(record, placement_type, 2), &directions)
-                            .unwrap_or(UnitVector3::Z_AXIS);
-                    let reference = match optional_direction(
-                        named_parameter(record, placement_type, 3),
-                        &directions,
-                    ) {
-                        Some(reference) => {
-                            if let Some(reference) = orthogonal_reference(axis, reference) {
-                                reference
-                            } else {
-                                inferred_reference = true;
-                                first_projected_axis(axis).unwrap_or(UnitVector3::X_AXIS)
-                            }
-                        }
-                        None => first_projected_axis(axis).unwrap_or(UnitVector3::X_AXIS),
-                    };
-                    (origin, axis, reference)
-                });
             let lost_direction = [2, 3]
                 .into_iter()
                 .filter_map(|index| {
@@ -883,6 +879,40 @@ pub(super) fn decode(
                 exchange.lost().drop_with(id, direction);
                 continue;
             }
+            let (Ok(axis_opt), Ok(ref_opt)) = (
+                optional_direction(named_parameter(record, placement_type, 2), &directions),
+                optional_direction(named_parameter(record, placement_type, 3), &directions),
+            ) else {
+                exchange.lost().give_up_for(
+                    id,
+                    Cause::Unreadable,
+                    &StepLossCode::DecodeWarning.note(format!(
+                        "{placement_type} #{id} has an invalid axis or reference direction"
+                    )),
+                );
+                continue;
+            };
+            let mut inferred_reference = false;
+            let placement = named_parameter(record, placement_type, 1)
+                .and_then(Value::reference)
+                .and_then(|point| points.get(&point).copied())
+                .map(|origin| {
+                    let axis = axis_opt.unwrap_or(UnitVector3::Z_AXIS);
+                    let reference = match ref_opt {
+                        Some(reference) => {
+                            if let Some(reference) =
+                                axis.perpendicular_direction(*reference.as_raw())
+                            {
+                                reference
+                            } else {
+                                inferred_reference = true;
+                                first_projected_axis(axis).unwrap_or(UnitVector3::X_AXIS)
+                            }
+                        }
+                        None => first_projected_axis(axis).unwrap_or(UnitVector3::X_AXIS),
+                    };
+                    (origin, axis, reference)
+                });
             if inferred_reference {
                 losses.push(StepLossCode::PlacementReferenceInferred.note(format!(
                         "AXIS2_PLACEMENT_3D #{id} has a reference direction parallel to its axis; inferred an orthogonal reference"
@@ -965,14 +995,12 @@ pub(super) fn decode(
         if record.partial("AXIS2_PLACEMENT_2D").is_none() {
             continue;
         }
-        let placement = placement2_references(record).and_then(|(location, direction)| {
-            let origin = *points2.get(&location)?;
-            let x_axis = match direction {
-                Some(direction) => *directions2.get(&direction)?,
-                None => HypotDirection2::X_AXIS,
-            };
-            Some((origin, x_axis, x_axis.quarter_turn()))
-        });
+        let placement = resolve_placement2(
+            record,
+            |location| points2.get(&location).copied(),
+            |direction| directions2.get(&direction).copied(),
+        )
+        .map(|(origin, x_axis)| (origin, x_axis, x_axis.quarter_turn()));
         if let Some(placement) = placement {
             placements2.insert(id, placement);
             typed.insert(id);
@@ -2687,11 +2715,16 @@ fn decode_tessellated_curve_sets(
                     .dash(key_word!("strip"))
                     .dash(strip_index)
             };
-            let mut points = Vec::new();
-            for index in indices {
-                let point = vertices[index];
-                points.push(placement.apply_point(point.get()).unwrap_or(point));
-            }
+            let Some(points) = indices
+                .into_iter()
+                .map(|index| placement.apply_point(vertices[index].get()))
+                .collect::<Option<Vec<_>>>()
+            else {
+                losses.push(StepLossCode::DecodeWarning.note(format!(
+                    "TESSELLATED_CURVE_SET #{id} strip {strip_index} placed vertex contains a non-finite coordinate; strip omitted"
+                )));
+                continue;
+            };
             let Ok(points) = points.try_into() else {
                 continue;
             };
@@ -3308,45 +3341,30 @@ pub(super) fn associate_topology_carriers(
         else {
             continue;
         };
-        let Some(index) = index.curves.get(&curve_step) else {
-            continue;
-        };
-        if owned.curves.contains(index) {
-            continue;
-        }
-        if ir.geometry.curves[index.0].source_object.is_none() {
-            ir.geometry.curves[index.0].source_object =
-                Some(super::step_source_association(edge_id));
+        if let Some(curve_index) = index.curves.get(&curve_step) {
+            if !owned.curves.contains(curve_index) {
+                attach_geometry_source(ir, FreeCarrier::Curve(curve_index.0), edge_id, None);
+            }
         }
     }
     for (face_id, face) in exchange.entities_any(&["ADVANCED_FACE", "FACE_SURFACE"]) {
         let Some(surface_step) = face_surface_reference(face) else {
             continue;
         };
-        let Some(index) = index.surfaces.get(&surface_step) else {
-            continue;
-        };
-        if owned.surfaces.contains(index) {
-            continue;
-        }
-        if ir.geometry.surfaces[index.0].source_object.is_none() {
-            ir.geometry.surfaces[index.0].source_object =
-                Some(super::step_source_association(face_id));
+        if let Some(surface_index) = index.surfaces.get(&surface_step) {
+            if !owned.surfaces.contains(surface_index) {
+                attach_geometry_source(ir, FreeCarrier::Surface(surface_index.0), face_id, None);
+            }
         }
     }
     for (vertex_id, vertex) in exchange.entities("VERTEX_POINT") {
         let Some(point_step) = vertex_point_reference(vertex) else {
             continue;
         };
-        let Some(index) = index.points.get(&point_step).map(|point| &point.index) else {
-            continue;
-        };
-        if owned.points.contains(index) {
-            continue;
-        }
-        if ir.geometry.points[index.0].source_object.is_none() {
-            ir.geometry.points[index.0].source_object =
-                Some(super::step_source_association(vertex_id));
+        if let Some(point_index) = index.points.get(&point_step).map(|point| &point.index) {
+            if !owned.points.contains(point_index) {
+                attach_geometry_source(ir, FreeCarrier::Point(point_index.0), vertex_id, None);
+            }
         }
     }
 }
@@ -3367,10 +3385,7 @@ pub(super) fn associate_replica_bases(exchange: &Exchange, ir: &mut CadIr, index
         let Some(parent_index) = index.curves.get(&parent_id).copied() else {
             continue;
         };
-        if ir.geometry.curves[parent_index.0].source_object.is_none() {
-            ir.geometry.curves[parent_index.0].source_object =
-                Some(super::step_source_association(replica_id));
-        }
+        attach_geometry_source(ir, FreeCarrier::Curve(parent_index.0), replica_id, None);
     }
     for (replica_id, record) in exchange.entities("SURFACE_REPLICA") {
         let Some(parent_id) =
@@ -3381,10 +3396,7 @@ pub(super) fn associate_replica_bases(exchange: &Exchange, ir: &mut CadIr, index
         let Some(parent_index) = index.surfaces.get(&parent_id).copied() else {
             continue;
         };
-        if ir.geometry.surfaces[parent_index.0].source_object.is_none() {
-            ir.geometry.surfaces[parent_index.0].source_object =
-                Some(super::step_source_association(replica_id));
-        }
+        attach_geometry_source(ir, FreeCarrier::Surface(parent_index.0), replica_id, None);
     }
 }
 
@@ -3459,22 +3471,23 @@ pub(super) fn associate_surface_curve_supports(
             .and_then(|basis| index.curves.get(&basis))
             .copied()
         {
-            if ir.geometry.curves[curve_index.0].source_object.is_none() {
-                ir.geometry.curves[curve_index.0].source_object =
-                    Some(super::step_source_association(surface_curve_id));
-            }
+            attach_geometry_source(
+                ir,
+                FreeCarrier::Curve(curve_index.0),
+                surface_curve_id,
+                None,
+            );
         }
         for surface_id in surface_curve_supports(record, exchange, index) {
             let Some(surface_index) = index.surfaces.get(&surface_id).copied() else {
                 continue;
             };
-            if ir.geometry.surfaces[surface_index.0]
-                .source_object
-                .is_none()
-            {
-                ir.geometry.surfaces[surface_index.0].source_object =
-                    Some(super::step_source_association(surface_curve_id));
-            }
+            attach_geometry_source(
+                ir,
+                FreeCarrier::Surface(surface_index.0),
+                surface_curve_id,
+                None,
+            );
         }
     }
     Ok(())
@@ -3572,12 +3585,10 @@ fn decoded_surface_curve(id: u64, exchange: &Exchange, index: &CarrierIndex) -> 
 }
 
 fn is_surface_curve_record(record: &RawRecord) -> bool {
-    record.partials.iter().any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-        )
-    })
+    record
+        .partials
+        .iter()
+        .any(|partial| SURFACE_CURVE_NAMES.contains(&partial.name.as_str()))
 }
 
 fn surface_curve_supports<'a>(
@@ -3913,10 +3924,16 @@ fn is_representation_context_record(record: &RawRecord) -> bool {
     })
 }
 
+enum AngleUnitScale {
+    Resolved(PositiveReal),
+    Absent,
+    Unresolved,
+}
+
 fn plane_angle_scale(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<PositiveReal>, CodecError> {
+) -> Result<AngleUnitScale, CodecError> {
     let presentation_only = presentation_only_contexts(exchange);
     let mut context_scales = Vec::new();
     let mut has_context_unit = false;
@@ -3933,18 +3950,19 @@ fn plane_angle_scale(
         let mut scales = Vec::new();
         for id in unit_ids {
             let Some(scale) = unit_scale_radians(id, exchange, &mut BTreeSet::new(), ctx)? else {
-                return Ok(None);
+                return Ok(AngleUnitScale::Unresolved);
             };
             scales.push(scale);
         }
         let Some(scale) = unique_scale(&scales) else {
-            return Ok(None);
+            return Ok(AngleUnitScale::Unresolved);
         };
         context_scales.push(scale);
     }
 
     if has_context_unit {
-        return Ok(unique_scale(&context_scales));
+        return Ok(unique_scale(&context_scales)
+            .map_or(AngleUnitScale::Unresolved, AngleUnitScale::Resolved));
     }
 
     let mut scales = Vec::new();
@@ -3954,11 +3972,14 @@ fn plane_angle_scale(
         .filter(|(_, record)| record.partial("PLANE_ANGLE_UNIT").is_some())
     {
         let Some(scale) = unit_scale_radians(id, exchange, &mut BTreeSet::new(), ctx)? else {
-            return Ok(None);
+            return Ok(AngleUnitScale::Unresolved);
         };
         scales.push(scale);
     }
-    Ok(unique_scale(&scales))
+    if scales.is_empty() {
+        return Ok(AngleUnitScale::Absent);
+    }
+    Ok(unique_scale(&scales).map_or(AngleUnitScale::Unresolved, AngleUnitScale::Resolved))
 }
 
 const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
@@ -4241,6 +4262,13 @@ fn trim_parameter(
     select_trim_parameter(parameter, cartesian, context)
 }
 
+/// Whether `master_representation` prefers a Cartesian point select over a
+/// parameter value. Only `.CARTESIAN.` does; `.PARAMETER.`, `.UNSPECIFIED.`,
+/// and an absent value prefer a parameter select.
+pub(super) fn prefers_cartesian_trim(master: Option<&str>) -> bool {
+    master == Some("CARTESIAN")
+}
+
 pub(super) fn trim_selectors(value: &Value) -> (Option<&Value>, Option<&Value>) {
     match value {
         Value::List(values) => (
@@ -4372,19 +4400,8 @@ fn select_trim_parameter(
     Ok(other)
 }
 
-fn orthogonal_reference(axis: UnitVector3, reference: UnitVector3) -> Option<UnitVector3> {
-    let axis = axis.as_raw();
-    let reference = reference.as_raw();
-    let projection = axis.dot(*reference);
-    normalize(Vector3::new(
-        reference.x - projection * axis.x,
-        reference.y - projection * axis.y,
-        reference.z - projection * axis.z,
-    ))
-}
-
 fn first_projected_axis(axis: UnitVector3) -> Option<UnitVector3> {
-    project_axis(default_reference_axis(axis), axis)
+    axis.perpendicular_direction(*default_reference_axis(axis).as_raw())
 }
 
 fn curve_parameter_at_point(
@@ -4562,14 +4579,7 @@ fn boundary_pcurve_steps(
         .filter_map(composite_curve_segment_parameters)
         .filter_map(|parameters| parameters.get(2).and_then(Value::reference))
         .filter_map(|curve| exchange.records().get(curve))
-        .filter(|curve| {
-            curve.partials.iter().any(|partial| {
-                matches!(
-                    partial.name.as_str(),
-                    "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-                )
-            })
-        })
+        .filter(|curve| is_surface_curve_record(curve))
         .flat_map(|record| listed_pcurves(record, |partial| partial.parameters.get(1)))
         .filter(move |pcurve| {
             exchange
@@ -4683,14 +4693,6 @@ fn coordinates_cause(value: Option<&Value>) -> Cause {
     }
 }
 
-fn named_coordinates2(record: &RawRecord, name: &str, index: usize) -> Option<Point2> {
-    let values = named_parameter(record, name, index)?.list()?;
-    if values.len() != 2 {
-        return None;
-    }
-    Some(Point2::new(values[0].number()?, values[1].number()?))
-}
-
 fn fixed_numbers<const N: usize>(value: Option<&Value>) -> Option<[f64; N]> {
     let values = value?.list()?;
     if values.len() != N {
@@ -4701,10 +4703,6 @@ fn fixed_numbers<const N: usize>(value: Option<&Value>) -> Option<[f64; N]> {
         *number = value.number()?;
     }
     Some(numbers)
-}
-
-fn direction2(value: Option<&Value>) -> Option<HypotDirection2> {
-    HypotDirection2::normalized_with_length(fixed_numbers(value)?).map(|(direction, _)| direction)
 }
 
 fn vector3(value: Option<&Value>, scale: f64) -> Option<Vector3> {
@@ -5216,7 +5214,7 @@ fn pcurve_trim(
         None => Ok(None),
     };
     let master = named_parameter(record, "TRIMMED_CURVE", 5).and_then(Value::enumeration);
-    let cartesian = master == Some("CARTESIAN");
+    let cartesian = prefers_cartesian_trim(master);
     let preferred = if cartesian { at_point()? } else { parameter };
     let absent = !matches!(master, Some("PARAMETER" | "CARTESIAN" | "UNSPECIFIED"));
     let assumed = absent.then_some(StepLossCode::TrimSelectorAssumed);
@@ -5890,12 +5888,7 @@ fn references(value: &Value) -> Option<Vec<u64>> {
 
 pub(super) fn curve_carrier_record(id: u64, exchange: &Exchange) -> Option<u64> {
     let record = exchange.records().get(id)?;
-    if record.partials.iter().any(|partial| {
-        matches!(
-            partial.name.as_str(),
-            "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-        )
-    }) {
+    if is_surface_curve_record(record) {
         surface_curve_basis(record)
     } else {
         Some(id)
@@ -5918,24 +5911,6 @@ pub(super) fn normalize(vector: Vector3) -> Option<UnitVector3> {
     UnitVector3::normalized_by_reciprocal(scaled)
 }
 
-fn project_axis(vector: UnitVector3, normal: UnitVector3) -> Option<UnitVector3> {
-    let vector = *vector.recharted_by_reciprocal().as_raw();
-    let normal = *normal.recharted_by_reciprocal().as_raw();
-    normalize(vector - normal.scale(vector.dot(normal)))
-}
-
-fn second_project_axis(
-    z_axis: UnitVector3,
-    x_axis: UnitVector3,
-    vector: UnitVector3,
-) -> Option<UnitVector3> {
-    let vector = *vector.recharted_by_reciprocal().as_raw();
-    let z_axis = *z_axis.recharted_by_reciprocal().as_raw();
-    let x_axis = *x_axis.recharted_by_reciprocal().as_raw();
-    let projected = (vector - z_axis.scale(vector.dot(z_axis))) - x_axis.scale(vector.dot(x_axis));
-    normalize(projected)
-}
-
 fn base_axis_3d(
     axis1: Option<UnitVector3>,
     axis2: Option<UnitVector3>,
@@ -5945,8 +5920,14 @@ fn base_axis_3d(
         .unwrap_or(UnitVector3::Z_AXIS)
         .recharted_by_reciprocal();
     let default_x = default_reference_axis(z_axis);
-    let x_axis = project_axis(axis1.unwrap_or(default_x), z_axis)?;
-    let y_axis = second_project_axis(z_axis, x_axis, axis2.unwrap_or(UnitVector3::Y_AXIS))?;
+    let x_axis = z_axis.perpendicular_direction(*axis1.unwrap_or(default_x).as_raw())?;
+    let across = OrthonormalFrame3::from_units(z_axis, x_axis)?.binormal();
+    let stated = axis2.unwrap_or(UnitVector3::Y_AXIS);
+    let y_axis = match stated.as_raw().dot(*across.as_raw()).partial_cmp(&0.0)? {
+        Ordering::Greater => across,
+        Ordering::Less => across.negated(),
+        Ordering::Equal => return None,
+    };
     Some([x_axis, y_axis, z_axis])
 }
 
@@ -6101,11 +6082,11 @@ fn direct_references(record: &RawRecord) -> Vec<u64> {
 fn optional_direction(
     value: Option<&Value>,
     directions: &BTreeMap<u64, UnitVector3>,
-) -> Option<UnitVector3> {
-    match value? {
-        Value::Omitted => None,
-        Value::Reference(id) => directions.get(id).copied(),
-        _ => None,
+) -> Result<Option<UnitVector3>, ()> {
+    match value {
+        None | Some(Value::Omitted) => Ok(None),
+        Some(Value::Reference(id)) => directions.get(id).copied().map(Some).ok_or(()),
+        Some(_) => Err(()),
     }
 }
 

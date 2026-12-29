@@ -148,6 +148,8 @@ cadmpeg_ir::loss_codes! {
     WriterBodyOmitted => "writer.body-omitted",
     WriterOpenShellUnjoined => "writer.open-shell-unjoined",
     WriterSolidUnjoined => "writer.solid-unjoined",
+    WriterSolidOpen => "writer.solid-open",
+    WriterCoedgeCurveOmitted => "writer.coedge-curve-omitted",
     WriterShellSplit => "writer.shell-split",
     WriterWireBodyUnjoined => "writer.wire-body-unjoined",
     WriterFaceLoopsUnchained => "writer.face-loops-unchained",
@@ -173,6 +175,11 @@ cadmpeg_ir::loss_codes! {
     /// name, or a Type 406 Form 15 cannot encode it.
     WriterFaceNameNotRepresented => "writer.face-name-not-represented",
     CsgSolidUnsynthesized => "csg.solid-unsynthesized",
+    WriterAnnotationOmitted => "writer.annotation-omitted",
+    WriterAnnotationFieldNotRepresented => "writer.annotation-field-not-represented",
+    WriterDimensionOmitted => "writer.dimension-omitted",
+    WriterAnnotationTextNotRepresented => "writer.annotation-text-not-represented",
+    WriterPmiMeaningNotRepresented => "writer.pmi-meaning-not-represented",
     }
 }
 
@@ -283,12 +290,19 @@ impl IgesLossCode {
             | Self::WriterSplineClaimAssumed
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
+            | Self::WriterSolidOpen
+            | Self::WriterCoedgeCurveOmitted
             | Self::WriterShellSplit
             | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
             | Self::ProjectionInvalid
             | Self::FaceNameAmbiguous
             | Self::WriterFaceNameNotRepresented => Severity::Warning,
+            Self::WriterAnnotationOmitted => Severity::Warning,
+            Self::WriterAnnotationFieldNotRepresented => Severity::Warning,
+            Self::WriterDimensionOmitted => Severity::Warning,
+            Self::WriterAnnotationTextNotRepresented => Severity::Warning,
+            Self::WriterPmiMeaningNotRepresented => Severity::Warning,
             Self::WriterFaceOmitted | Self::WriterBodyOmitted | Self::WriterOccurrenceOmitted => {
                 Severity::Error
             }
@@ -297,11 +311,18 @@ impl IgesLossCode {
 
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
+            Self::WriterAnnotationOmitted
+            | Self::WriterAnnotationFieldNotRepresented
+            | Self::WriterDimensionOmitted
+            | Self::WriterAnnotationTextNotRepresented
+            | Self::WriterPmiMeaningNotRepresented => LossTaxonomy::MetadataNotTransferred,
             Self::WriterSupportEdgeNotRepresented
             | Self::WriterFaceOmitted
             | Self::WriterBodyOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
+            | Self::WriterSolidOpen
+            | Self::WriterCoedgeCurveOmitted
             | Self::WriterShellSplit
             | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
@@ -560,6 +581,8 @@ mod tests {
                 "writer.body-omitted",
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
+                "writer.solid-open",
+                "writer.coedge-curve-omitted",
                 "writer.shell-split",
                 "writer.wire-body-unjoined",
                 "writer.face-loops-unchained",
@@ -578,6 +601,11 @@ mod tests {
                 "presentation.face-name-ambiguous",
                 "writer.face-name-not-represented",
                 "csg.solid-unsynthesized",
+                "writer.annotation-omitted",
+                "writer.annotation-field-not-represented",
+                "writer.dimension-omitted",
+                "writer.annotation-text-not-represented",
+                "writer.pmi-meaning-not-represented",
             ]
         );
     }

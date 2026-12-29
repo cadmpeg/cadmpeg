@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::SectionGeometry;
 use cadmpeg_core::decode::index_from_u32;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 use super::super::feature_history::dimensions::{
@@ -20,12 +19,12 @@ use super::equations_coordinate::{
     section_equation_function_six_distance_values, section_equation_radius_dimensions,
 };
 use super::equations_scalar::{
-    section_equation_radial_constraints, section_equation_scalar_equality_components,
-    section_relation_radius_scalar_values,
+    active_rows, next_connected_component, section_equation_radial_constraints,
+    section_equation_scalar_equality_components, section_relation_radius_scalar_values,
 };
 use super::geometry::{
     resolved_section_segment_geometry_with_missing_line, saved_section_arc_carrier,
-    saved_section_circle_values, SectionArcCarrier,
+    saved_section_circle_values, section_axis_aligned_reference_line, SectionArcCarrier,
 };
 use super::skamp::{
     section_line_entity_fixed_coordinate_with_unique_rows, unique_decoded_section_segment,
@@ -114,10 +113,7 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             append_radius_candidate(&mut candidates, variable.1, value);
         }
     }
-    for constraint in section_equation_radius_dimensions(definition)
-        .into_iter()
-        .filter(|constraint| constraint.active != Some(false))
-    {
+    for constraint in active_rows(section_equation_radius_dimensions(definition), |c| c.active) {
         append_radius_candidate(&mut candidates, constraint.radius, constraint.value.get());
     }
     let incidences = relation_incidences(definition);
@@ -301,23 +297,13 @@ pub(in crate::decode) fn section_radii_with_coordinates(
         remaining.insert(*radius_id);
     }
     let mut radii = BTreeMap::new();
-    while let Some(seed) = remaining.first().copied() {
-        let mut component = BTreeSet::new();
-        component.insert(seed);
-        let mut pending = std::collections::VecDeque::new();
-        pending.push_back(seed);
-        while let Some(radius_id) = pending.pop_front() {
-            for neighbor in adjacency.get(&radius_id).into_iter().flatten() {
-                if component.insert(*neighbor) {
-                    pending.push_back(*neighbor);
-                }
-            }
-        }
+    while let Some(component) = next_connected_component(&mut remaining, |radius_id| {
+        adjacency.get(radius_id).into_iter().flatten().copied()
+    }) {
         if component
             .iter()
             .any(|radius_id| invalid_scalar_radius_ids.contains(radius_id))
         {
-            remaining.retain(|radius_id| !component.contains(radius_id));
             continue;
         }
         let values = || {
@@ -330,7 +316,6 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             let scale = values().fold(value, f64::max);
             if !values().all(|candidate| (candidate - value).abs() <= EPS_RADIUS_AGREEMENT * scale)
             {
-                remaining.retain(|radius_id| !component.contains(radius_id));
                 continue;
             }
             for radius_id in &component {
@@ -355,65 +340,47 @@ pub(super) fn section_relation_length_dimension<'a>(
     matches!(dimension.dimension_type, 1..=5).then_some(dimension)
 }
 
-fn section_type5_radius_arc<'a>(
-    definition: &'a crate::feature::definitions::FeatureDefinition,
-    relation: &crate::feature::definitions::FeatureRelation,
-) -> Option<&'a crate::feature::definitions::FeatureSegment> {
-    (relation.relation_type == 5 && relation.sign == 1).then_some(())?;
-    section_relation_length_dimension(definition, relation)?;
-    let vectors = relation.operand_vectors?;
-    let [Some(first_point), Some(0), Some(second_point), Some(0)] = vectors[0] else {
-        return None;
-    };
-    let [Some(center), Some(10), Some(0), Some(1)] = vectors[1] else {
-        return None;
-    };
-    if vectors[2] != [Some(16), Some(15), Some(0), Some(0)] {
-        return None;
-    }
-    unique_section_radius_arc(
-        definition,
-        relation.dimension_id?,
-        first_point,
-        second_point,
-        center,
-    )
-}
-
-fn section_type6_radius_arc<'a>(
-    definition: &'a crate::feature::definitions::FeatureDefinition,
-    relation: &crate::feature::definitions::FeatureRelation,
-) -> Option<&'a crate::feature::definitions::FeatureSegment> {
-    (relation.relation_type == 6 && relation.sign == 1).then_some(())?;
-    section_relation_length_dimension(definition, relation)?;
-    let vectors = relation.operand_vectors?;
-    let [Some(first_point), Some(second_point), Some(0), Some(1)] = vectors[0] else {
-        return None;
-    };
-    let [Some(center), Some(0), Some(0), Some(0)] = vectors[1] else {
-        return None;
-    };
-    if !vectors[2].iter().all(Option::is_some) {
-        return None;
-    }
-    unique_section_radius_arc(
-        definition,
-        relation.dimension_id?,
-        first_point,
-        second_point,
-        center,
-    )
-}
-
 pub(in crate::decode) fn section_radius_relation_arc<'a>(
     definition: &'a crate::feature::definitions::FeatureDefinition,
     relation: &crate::feature::definitions::FeatureRelation,
 ) -> Option<&'a crate::feature::definitions::FeatureSegment> {
-    match relation.relation_type {
-        5 => section_type5_radius_arc(definition, relation),
-        6 => section_type6_radius_arc(definition, relation),
-        _ => None,
-    }
+    (relation.sign == 1).then_some(())?;
+    section_relation_length_dimension(definition, relation)?;
+    let vectors = relation.operand_vectors?;
+    let (first_point, second_point, center) = match relation.relation_type {
+        5 => {
+            let [Some(first_point), Some(0), Some(second_point), Some(0)] = vectors[0] else {
+                return None;
+            };
+            let [Some(center), Some(10), Some(0), Some(1)] = vectors[1] else {
+                return None;
+            };
+            if vectors[2] != [Some(16), Some(15), Some(0), Some(0)] {
+                return None;
+            }
+            (first_point, second_point, center)
+        }
+        6 => {
+            let [Some(first_point), Some(second_point), Some(0), Some(1)] = vectors[0] else {
+                return None;
+            };
+            let [Some(center), Some(0), Some(0), Some(0)] = vectors[1] else {
+                return None;
+            };
+            if !vectors[2].iter().all(Option::is_some) {
+                return None;
+            }
+            (first_point, second_point, center)
+        }
+        _ => return None,
+    };
+    unique_section_radius_arc(
+        definition,
+        relation.dimension_id?,
+        first_point,
+        second_point,
+        center,
+    )
 }
 
 fn unique_section_radius_arc(
@@ -476,10 +443,10 @@ pub(super) fn section_arc_carrier(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
 ) -> Option<SectionArcCarrier> {
-    matches!(
+    (matches!(
         segment.kind,
         crate::feature::definitions::FeatureSegmentKind::Arc(_)
-    )
+    ) && segment.arc_orientation == Some(0))
     .then_some(())?;
     let center = *points.get(&segment.center_id?)?;
     let radius = *radii.get(&segment.radius_ref?)?;
@@ -526,13 +493,7 @@ fn section_fixed_coordinate_line_carrier(
     };
     let scale = first.abs().max(second.abs()).max(1.0);
     ((first - second).abs() <= EPS_RADIUS_AGREEMENT * scale)
-        .then(|| {
-            if fixed_coordinate == SectionAxis::U {
-                SectionGeometry::reference_line(Point2::new(first, 0.0), Point2::new(0.0, 1.0)).ok()
-            } else {
-                SectionGeometry::reference_line(Point2::new(0.0, first), Point2::new(1.0, 0.0)).ok()
-            }
-        })
+        .then(|| section_axis_aligned_reference_line(fixed_coordinate, first))
         .flatten()
 }
 
@@ -580,12 +541,7 @@ pub(in crate::decode) fn section_axis_reference_line_geometry(
         values()
             .all(|candidate| (candidate - value).abs() <= EPS_RADIUS_AGREEMENT * scale)
             .then_some(())?;
-        let (origin, direction) = if fixed_coordinate == SectionAxis::U {
-            (Point2::new(value, 0.0), Point2::new(0.0, 1.0))
-        } else {
-            (Point2::new(0.0, value), Point2::new(1.0, 0.0))
-        };
-        SectionGeometry::reference_line(origin, direction).ok()
+        section_axis_aligned_reference_line(fixed_coordinate, value)
     })()
 }
 
@@ -797,6 +753,19 @@ mod tests {
         let points = std::collections::BTreeMap::from([(3, [f64::NAN, 0.0])]);
         let radii = std::collections::BTreeMap::from([(4, 2.0)]);
         assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_none());
+    }
+
+    #[test]
+    fn section_arc_carrier_keeps_only_a_stored_zero_orientation() {
+        let points = std::collections::BTreeMap::from([(3, [0.0, 0.0])]);
+        let radii = std::collections::BTreeMap::from([(4, 2.0)]);
+        assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_some());
+        let mut turned = arc_carrier_segment();
+        turned.arc_orientation = Some(1);
+        assert!(section_arc_carrier(&radii, &points, &turned).is_none());
+        let mut missing = arc_carrier_segment();
+        missing.arc_orientation = None;
+        assert!(section_arc_carrier(&radii, &points, &missing).is_none());
     }
 
     fn first_trim_segment_id(

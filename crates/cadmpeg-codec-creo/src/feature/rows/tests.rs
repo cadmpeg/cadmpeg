@@ -29,6 +29,98 @@ fn loop_history_roster(
 }
 
 #[test]
+fn a_row_ends_at_the_row_head_of_an_unlisted_feature() {
+    let after_first = |next: &[u8]| {
+        let mut payload = vec![7, 0x90, 0x01, 0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xaa, 0xe3];
+        payload.extend_from_slice(next);
+        payload
+    };
+    let listed = BTreeSet::from([7, 9]);
+
+    // Sketch feature 8 is not listed. Cut 9 is.
+    let payload = after_first(&[
+        8, 0x88, 0x01, 0x00, 0xe6, 0xe3, 0xf6, 0x83, 0xb5, 0xe1, 0xbb, 0xe3, 9, 0x90, 0x01, 0xe3,
+        0xf6, 0x83, 0x94, 0xe1, 0xcc,
+    ]);
+    let decoded = rows(&payload, &listed, 0);
+    let ids: Vec<_> = decoded.iter().map(|row| row.feature_id).collect();
+    assert_eq!(ids, [7, 9]);
+    assert_eq!(*decoded[0].body, payload[1..10]);
+    assert_eq!(*decoded[1].body, payload[23..]);
+    let unlisted = super::unlisted_rows(&payload, &listed, 0);
+    let [sketch] = unlisted.as_slice() else {
+        panic!("one unlisted row: {unlisted:?}");
+    };
+    assert_eq!((sketch.feature_id, sketch.offset), (8, 10));
+    assert_eq!(*sketch.body, payload[11..22]);
+
+    // Feature 17000 has an identifier of three bytes.
+    let payload = after_first(&[
+        0xc0, 0x42, 0x68, 0x90, 0x01, 0xe3, 0xf6, 0x83, 0x94, 0xe1, 0xcc,
+    ]);
+    assert_eq!(*rows(&payload, &listed, 0)[0].body, payload[1..10]);
+    let unlisted = super::unlisted_rows(&payload, &listed, 0);
+    assert_eq!(unlisted.len(), 1);
+    assert_eq!(unlisted[0].feature_id, 17_000);
+    assert_eq!(*unlisted[0].body, payload[13..]);
+
+    // Fifteen attribute bytes are the most that a head can have.
+    let long_head = |attributes: usize| {
+        let mut next = vec![8, 0x90, 0x01];
+        next.resize(1 + attributes, 0x00);
+        next.extend_from_slice(&[0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xcc]);
+        after_first(&next)
+    };
+    let unlisted = super::unlisted_rows(&long_head(15), &listed, 0);
+    assert_eq!(unlisted.len(), 1);
+    assert_eq!(
+        unlisted[0].root_schema_class,
+        Some(crate::feature::schema::SchemaClass::Protrusion)
+    );
+    assert!(super::unlisted_rows(&long_head(16), &listed, 0).is_empty());
+
+    for no_head in [
+        // Feature 0, a class that no row uses, another close before the schema
+        // marker, one attribute byte, and no end of the class.
+        &[0, 0x90, 0x01, 0xe3, 0xf6, 0x83, 0x94, 0xe1, 0xcc][..],
+        &[8, 0x90, 0x01, 0xe3, 0xf6, 0x83, 0x8e, 0xe1, 0xcc],
+        &[
+            8, 0x90, 0x01, 0xe3, 0x05, 0xe3, 0xf6, 0x83, 0x94, 0xe1, 0xcc,
+        ],
+        &[8, 0x01, 0xe3, 0xf6, 0x83, 0x94, 0xe1, 0xcc],
+        &[8, 0x90, 0x01, 0xe3, 0xf6, 0x83, 0x94, 0xcc],
+    ] {
+        let payload = after_first(no_head);
+        let decoded = rows(&payload, &listed, 0);
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(*decoded[0].body, payload[1..], "{no_head:02x?}");
+    }
+}
+
+#[test]
+fn the_class_of_a_listed_row_can_end_after_the_attribute_window() {
+    let head = [
+        0xe3, 7, 0x90, 0x01, 0x80, 0x80, 0x98, 0x00, 0xeb, 0x10, 0x00, 0x00, 0x00, 0x00, 0xe3,
+        0xf6, 0x83, 0x95, 0xe1, 0x01,
+    ];
+    let listed = BTreeSet::from([7]);
+    let decoded = rows(&head, &listed, 0);
+    let [row] = decoded.as_slice() else {
+        panic!("one row: {decoded:?}");
+    };
+    assert_eq!(row.feature_id, 7);
+    assert_eq!(
+        row.root_schema_class,
+        Some(crate::feature::schema::SchemaClass::Protrusion)
+    );
+
+    // Another compound close stands before the schema marker.
+    let mut closed = head;
+    closed[7] = 0xe3;
+    assert!(rows(&closed, &listed, 0).is_empty());
+}
+
+#[test]
 fn rows_retain_distinct_root_schema_classes_for_one_feature_id() {
     let payload = [
         7, 0xeb, 0x04, 0, 0, 0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xaa, 0xe3, 7, 0x90, 0x01, 0xe3, 0xf6,
@@ -317,6 +409,46 @@ fn section_owner_rows_retain_unlisted_datum_prototypes_and_refuse_truncated_head
     assert!(truncated.is_empty());
 }
 
+fn datum_ids_of(body: &[u8]) -> Vec<Option<Vec<u32>>> {
+    let row = FeatureRow {
+        feature_id: 40,
+        root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
+        stream_offset: 0,
+        body: body.to_vec().try_into().expect("row body"),
+        body_offset: 1,
+        offset: 0,
+    };
+    geometry_tables(&[row])
+        .iter()
+        .map(|table| table.kind.datum_ids().map(<[u32]>::to_vec))
+        .collect()
+}
+
+#[test]
+fn a_named_datum_table_holds_later_entries_without_names() {
+    let head = b"dtm_id_tab\0\xf8\x03\xf7\x4f\xfb\xe2\xe0\x01dtm_id\0\x29\xe0\x01dim_id\0\xf6";
+    let table = |rest: &[u8]| [&head[..], rest].concat();
+    assert_eq!(
+        datum_ids_of(&table(
+            b"\xf1\xf7\x4f\xe2\x2a\x05\xe0\x01dtm_id\0\xc0\x46\x30\xe3"
+        )),
+        [Some(vec![41, 42, 0x4630])]
+    );
+    // Another class in the second entry, and a table that ends too early.
+    for rest in [
+        &b"\xf1\xf7\x4e\xe2\x2a\x05\xf1\xf7\x4f\xe2\x2b\x05"[..],
+        b"\xf1\xf7\x4f\xe2\x2a\x05\xe3",
+    ] {
+        assert_eq!(datum_ids_of(&table(rest)), [None]);
+    }
+}
+
+#[test]
+fn a_positional_datum_table_reads_packed_datum_identifiers() {
+    let body = b"dtm_id_tab\0\xf8\x01\xf7\x4f\xfb\xe2\xe0\x01dtm_id\0\x29\xe3\xf8\x02\xf7\x4f\xfb\xe2\xf7\x50\xc0\x46\x30\xf6\xf1\xf7\x4f\xe2\x33\x05";
+    assert_eq!(datum_ids_of(body), [Some(vec![41]), Some(vec![0x4630, 51])]);
+}
+
 #[test]
 fn row_spans_stops_retained_row_at_dropped_duplicate_row() {
     let mut payload = Vec::new();
@@ -342,6 +474,30 @@ fn row_spans_stops_retained_row_at_dropped_duplicate_row() {
             (first, second, 10),
             (second, duplicate, 20),
             (third, payload.len(), 30),
+        ]
+    );
+}
+
+#[test]
+fn listed_row_with_a_packed_identifier_starts_and_ends_rows() {
+    let row = |id: &[u8]| {
+        let mut bytes = id.to_vec();
+        bytes.extend_from_slice(&[0xeb, 0x04, 0, 0, 0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xaa, 0xe3]);
+        bytes
+    };
+    let mut payload = row(&[10]);
+    let packed = payload.len();
+    payload.extend_from_slice(&row(&[0xc0, 0x46, 0x2f]));
+    let last = payload.len();
+    payload.extend_from_slice(&row(&[20]));
+
+    let spans = super::row_spans(&payload, &BTreeSet::from([10, 20, 0x462f]));
+    assert_eq!(
+        spans,
+        vec![
+            (0, packed, 10),
+            (packed, last, 0x462f),
+            (last, payload.len(), 20),
         ]
     );
 }

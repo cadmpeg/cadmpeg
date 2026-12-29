@@ -7,10 +7,11 @@
 //! human-readable message text, so a reworded message is not a contract change
 //! and a new drop path without a code does not compile.
 //!
-//! [`CatiaLossCode::note`] is the single practical construction path for a
-//! decode-time [`LossNote`] in this crate: it fixes the loss category and
-//! severity from the code so the two cannot drift apart across sites. The
-//! caller supplies the loss message.
+//! [`CatiaLossCode::note`] is the construction path for a decode-time
+//! [`LossNote`] in this crate: it fixes the loss category and severity from
+//! the code so the two cannot drift apart across sites. The caller supplies
+//! the loss message. [`CatiaLossCode::note_count`] is that path when one note
+//! stands for several source instances; the count is data, not only text.
 //! Local codes appear on
 //! [`LossNote::code`] under the `catia` namespace.
 //!
@@ -33,6 +34,22 @@ pub(crate) enum CatiaLossCode {
     SourceDialectUnverified,
     HeaderControlsOmitted,
     PreviewAssetOmitted,
+    /// A `CATPreview` stream has non-zero bytes whose JPEG could not be read.
+    MetadataPreviewUnreadable,
+    /// The outer directory lists more than one stream descriptor for the same name.
+    SourceOuterStreamAmbiguous,
+    /// Conflicting `CATPropertySets` summary records leave no governing summary.
+    SourceSummaryAmbiguous,
+    /// Multiple `CATStorageProperty` identity blocks disagree on the document name.
+    SourceDocumentNameAmbiguous,
+    /// A `MainDataStream` scene tree after `A3 FF` stopped at an unreadable node or limit.
+    SourceSceneTreeUnread,
+    /// A solid body has multiple single-shell regions and a shell lacks display triangles.
+    TopologyShellSideUnresolved,
+    /// The producer search stopped at its tag-read allowance.
+    DesignProducersBounded,
+    /// The nested-store scan skipped a candidate stream at its read allowance.
+    SourceNestedStoreBounded,
     SourceNonPartDocumentKind,
     SourceRouteFellThrough,
     SourceAnnotationCollision,
@@ -75,6 +92,8 @@ pub(crate) enum CatiaLossCode {
     GeometrySampledMapProfileAssumed,
     /// A face uses the class-`3d` copy of a base surface.
     GeometrySurfaceCopyAssumed,
+    /// A counted class-`2e`/`37`/`38`/`3b` surface wrapper fell back to its first reference without matching a documented grammar.
+    GeometrySurfaceWrapperAssumed,
     GeometryOffsetResultClassDisagrees,
     GeometrySurfaceCopyUnresolved,
     TopologyFaceRosterUnresolved,
@@ -109,6 +128,7 @@ pub(crate) enum CatiaLossCode {
     TopologyFbbRowsWithheld,
     TopologyGraphNotBuilt,
     TopologySheetComponentsInferred,
+    TopologySheetFillUnread,
     TopologyStandardSearchBounded,
     TopologyPlanarBoundaryBounded,
     TopologyE5GraphUnclosed,
@@ -230,6 +250,8 @@ pub(crate) enum CatiaLossCode {
     DesignDatumUnplaced,
     DesignSurfaceSideAssumed,
     DesignSurfaceReadingAssumed,
+    /// A supported blend limit or fill boundary has absent or unknown continuity, read as point contact.
+    DesignContinuityAssumed,
     AttributesMaterialUntransferred,
     AttributesPmiToleranceUntransferred,
     AttributesPmiSecondaryToleranceUntransferred,
@@ -457,6 +479,14 @@ impl CatiaLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::PreviewAssetOmitted => "metadata.preview-asset-omitted",
+            Self::MetadataPreviewUnreadable => "metadata.preview-unreadable",
+            Self::SourceOuterStreamAmbiguous => "source.outer-stream-ambiguous",
+            Self::SourceSummaryAmbiguous => "source.summary-ambiguous",
+            Self::SourceDocumentNameAmbiguous => "source.document-name-ambiguous",
+            Self::SourceSceneTreeUnread => "source.scene-tree-unread",
+            Self::TopologyShellSideUnresolved => "topology.shell-side-unresolved",
+            Self::DesignProducersBounded => "design.producers-bounded",
+            Self::SourceNestedStoreBounded => "source.nested-store-bounded",
             Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
             Self::AssemblyPlacementsNotTransferred => "assembly.placements-not-transferred",
             Self::AssemblyInstancesNotTransferred => "assembly.instances-not-transferred",
@@ -535,6 +565,7 @@ impl CatiaLossCode {
             Self::GeometryRollingBallWideFormAssumed => "geometry.rolling-ball-wide-form-assumed",
             Self::GeometrySampledMapProfileAssumed => "geometry.sampled-map-profile-assumed",
             Self::GeometrySurfaceCopyAssumed => "geometry.surface-copy-assumed",
+            Self::GeometrySurfaceWrapperAssumed => "geometry.surface-wrapper-assumed",
             Self::GeometryOffsetResultClassDisagrees => "geometry.offset-result-class-disagrees",
             Self::GeometrySurfaceCopyUnresolved => "geometry.surface-copy-unresolved",
             Self::TopologyFaceRosterUnresolved => "topology.face-roster-unresolved",
@@ -576,6 +607,7 @@ impl CatiaLossCode {
             Self::TopologyFbbRowsWithheld => "topology.fbb-rows-withheld",
             Self::TopologyGraphNotBuilt => "topology.graph-not-built",
             Self::TopologySheetComponentsInferred => "topology.sheet-components-inferred",
+            Self::TopologySheetFillUnread => "topology.sheet-fill-unread",
             Self::TopologyE5GraphUnclosed => "topology.e5-graph-unclosed",
             Self::TopologyE5StageTie => "topology.e5-stage-tie",
             Self::TopologyE5FaceUnread => "topology.e5-face-unread",
@@ -690,6 +722,7 @@ impl CatiaLossCode {
             Self::DesignDatumUnplaced => "design.datum-unplaced",
             Self::DesignSurfaceSideAssumed => "design.surface-side-assumed",
             Self::DesignSurfaceReadingAssumed => "design.surface-reading-assumed",
+            Self::DesignContinuityAssumed => "design.continuity-assumed",
             Self::AttributesMaterialUntransferred => "attributes.material-untransferred",
             Self::AttributesPmiToleranceUntransferred => "attributes.pmi-tolerance-untransferred",
             Self::AttributesPmiSecondaryToleranceUntransferred => {
@@ -774,11 +807,19 @@ impl CatiaLossCode {
             Self::HeaderControlsOmitted
             | Self::DrawingContentNotTransferred
             | Self::DrawingRecordsUnread => LossTaxonomy::MetadataNotTransferred,
-            Self::PreviewAssetOmitted => LossTaxonomy::AssetNotTransferred,
+            Self::PreviewAssetOmitted | Self::MetadataPreviewUnreadable => {
+                LossTaxonomy::AssetNotTransferred
+            }
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
             | Self::SourceObjectGraphScanBounded
+            | Self::SourceOuterStreamAmbiguous
+            | Self::SourceSummaryAmbiguous
+            | Self::SourceDocumentNameAmbiguous
+            | Self::SourceSceneTreeUnread
+            | Self::DesignProducersBounded
+            | Self::SourceNestedStoreBounded
             | Self::SourceNonPartDocumentKind
             | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
@@ -807,6 +848,7 @@ impl CatiaLossCode {
             | Self::DesignDatumDefinitionAssumed
             | Self::DesignSurfaceSideAssumed
             | Self::DesignSurfaceReadingAssumed
+            | Self::DesignContinuityAssumed
             | Self::HistoryLegacyInlineQuantityUnread
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingTailFlagInferred
@@ -856,6 +898,7 @@ impl CatiaLossCode {
             | Self::GeometryRollingBallWideFormAssumed
             | Self::GeometrySampledMapProfileAssumed
             | Self::GeometrySurfaceCopyAssumed
+            | Self::GeometrySurfaceWrapperAssumed
             | Self::GeometryOffsetResultClassDisagrees
             | Self::GeometryFaceLoopOffSurface
             | Self::GeometryPlanarCircleVertexRefined
@@ -908,6 +951,7 @@ impl CatiaLossCode {
             | Self::TopologyOwnedPatchSubset
             | Self::TopologyBodySelectionUnresolved
             | Self::TopologySheetPatchSearchBounded
+            | Self::TopologySheetFillUnread
             | Self::TopologyB5FacesWithheld
             | Self::TopologyB5PopulationBounded
             | Self::TopologyB5GraphAmbiguous
@@ -918,6 +962,7 @@ impl CatiaLossCode {
             | Self::TopologyZeroEntityNotTransferred
             | Self::TopologyZeroEntityFaceUnresolved
             | Self::TopologyStandardPointsUnlinked
+            | Self::TopologyShellSideUnresolved
             | Self::TopologyFaceBoundaryUnstated
             | Self::TopologyStoredBoundaryOpen => LossTaxonomy::TopologyNotTransferred,
             Self::TopologyZeroEntityGaugeSubstituted
@@ -1022,6 +1067,14 @@ impl CatiaLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
+
+    /// A loss that reports `count` source instances, with the category and
+    /// severity of this code.
+    #[must_use]
+    pub(crate) fn note_count(self, count: usize, message: impl Into<String>) -> LossNote {
+        self.note(message)
+            .with_count(cadmpeg_core::decode::u64_from_index(count))
+    }
 }
 
 #[cfg(test)]
@@ -1037,6 +1090,14 @@ mod tests {
                 "source.dialect-unverified",
                 "metadata.header-controls-omitted",
                 "metadata.preview-asset-omitted",
+                "metadata.preview-unreadable",
+                "source.outer-stream-ambiguous",
+                "source.summary-ambiguous",
+                "source.document-name-ambiguous",
+                "source.scene-tree-unread",
+                "topology.shell-side-unresolved",
+                "design.producers-bounded",
+                "source.nested-store-bounded",
                 "source.non-part-document-kind",
                 "source.route-fell-through",
                 "source.annotation-identity-collision",
@@ -1074,6 +1135,7 @@ mod tests {
                 "geometry.rolling-ball-wide-form-assumed",
                 "geometry.sampled-map-profile-assumed",
                 "geometry.surface-copy-assumed",
+                "geometry.surface-wrapper-assumed",
                 "geometry.offset-result-class-disagrees",
                 "geometry.surface-copy-unresolved",
                 "topology.face-roster-unresolved",
@@ -1103,6 +1165,7 @@ mod tests {
                 "topology.fbb-rows-withheld",
                 "topology.graph-not-built",
                 "topology.sheet-components-inferred",
+                "topology.sheet-fill-unread",
                 "topology.standard-search-bounded",
                 "topology.planar-boundary-bounded",
                 "topology.e5-graph-unclosed",
@@ -1213,6 +1276,7 @@ mod tests {
                 "design.datum-unplaced",
                 "design.surface-side-assumed",
                 "design.surface-reading-assumed",
+                "design.continuity-assumed",
                 "attributes.material-untransferred",
                 "attributes.pmi-tolerance-untransferred",
                 "attributes.pmi-secondary-tolerance-untransferred",
@@ -1302,6 +1366,7 @@ mod tests {
             CatiaLossCode::DesignDatumDefinitionAssumed,
             CatiaLossCode::DesignSurfaceSideAssumed,
             CatiaLossCode::DesignSurfaceReadingAssumed,
+            CatiaLossCode::DesignContinuityAssumed,
         ] {
             assert_eq!(
                 code.kind().taxonomy(),

@@ -1320,3 +1320,16 @@ fn a_dimension_with_no_resolved_view_reads_x_y_in_the_listing_frame() {
         }
     }
 }
+
+#[test]
+fn draw_view_part_python_recovers_exact_dimension_measurement() {
+    let result = decode_edited_techdraw(|source| {
+        let updated = source.replace(
+            r#"<Object type="TechDraw::DrawViewPart" name="Front""#,
+            r#"<Object type="TechDraw::DrawViewPartPython" name="Front""#,
+        );
+        assert_ne!(updated, source);
+        updated
+    });
+    assert_eq!(value_and_anchors(result.ir(), "Length").0, Some(30.0));
+}

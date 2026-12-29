@@ -59,8 +59,8 @@ enum Effect<'a> {
 /// whose overrides resolve over it (§5.1).
 #[derive(Clone, Copy)]
 pub(super) struct Reading<'a> {
-    configuration: Option<&'a str>,
-    arrangement: Option<&'a Arrangement>,
+    pub(super) configuration: Option<&'a str>,
+    pub(super) arrangement: Option<&'a Arrangement>,
 }
 
 impl<'a> Reading<'a> {
@@ -73,7 +73,7 @@ impl<'a> Reading<'a> {
 
     /// Whether a feature is suppressed; `None` where that is a dimension
     /// that is not literal (§10, Bounded values), or is not known.
-    fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
+    pub(super) fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
         match index
             .records
             .feature_overrides(&feature.id, self.configuration, self.arrangement)?
@@ -176,7 +176,7 @@ fn whole_results(delete: &DeleteBodies) -> Vec<&str> {
         .collect()
 }
 
-fn readings<'a>(index: &DesignIndex<'a>, member: MemberKey<'a>) -> Vec<Reading<'a>> {
+pub(super) fn readings<'a>(index: &DesignIndex<'a>, member: MemberKey<'a>) -> Vec<Reading<'a>> {
     let records = &index.records;
     let scope = records.scope_of(member);
     let configurations: Vec<Option<&'a str>> = std::iter::once(None)

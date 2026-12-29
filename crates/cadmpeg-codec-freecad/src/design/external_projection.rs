@@ -28,17 +28,10 @@ use crate::native::PropertyRecord;
 use crate::product::ParentMap;
 use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
-/// Minimum projected segment length in millimetres treated as a line rather
-/// than a degenerate point.
-const MIN_LINE_LENGTH: f64 = 1.0e-7;
-
-/// Maximum deviation from 1.0 of `|circle_axis · sketch_normal|` for an
-/// exact circular projection.
-const PARALLEL_NORMAL_TOLERANCE: f64 = 1.0e-6;
-
-/// Relative scale tolerance when checking that a shape transform preserves
-/// circle radii.
-const UNIT_SCALE_TOLERANCE: f64 = 1.0e-6;
+use crate::native::{
+    CONFUSION_MM as MIN_LINE_LENGTH, DIRECTION_TOLERANCE as PARALLEL_NORMAL_TOLERANCE,
+    DIRECTION_TOLERANCE as UNIT_SCALE_TOLERANCE,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SubElement {
@@ -48,27 +41,11 @@ enum SubElement {
 
 impl SubElement {
     fn parse(name: &str) -> Option<Self> {
-        let indexed = match name.rsplit_once('.') {
-            Some((path, indexed)) => path
-                .rsplit('.')
-                .next()
-                .is_some_and(|segment| segment.starts_with(';'))
-                .then_some(indexed)?,
-            None => name,
-        };
-        let number = |digits: &str| {
-            (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| digits.parse::<usize>().ok())
-                .flatten()
-                .filter(|index| *index > 0)
-        };
-        if let Some(digits) = indexed.strip_prefix("Edge") {
-            return number(digits).map(Self::Edge);
+        match super::indexed_subelement(name)? {
+            ("Edge", index) if index > 0 => Some(Self::Edge(index)),
+            ("Vertex", index) if index > 0 => Some(Self::Vertex(index)),
+            _ => None,
         }
-        if let Some(digits) = indexed.strip_prefix("Vertex") {
-            return number(digits).map(Self::Vertex);
-        }
-        None
     }
 }
 
@@ -131,25 +108,7 @@ impl<'a> ExternalShapes<'a> {
                 _ => {}
             }
         }
-        let keys = payloads
-            .iter()
-            .map(|payload| {
-                (
-                    crate::native::id_key(&payload.id),
-                    payload.property.as_str(),
-                )
-            })
-            .collect::<HashMap<_, _>>();
-        for body in &ir.geometry.bodies {
-            let property =
-                crate::native::payload_of(body.id.as_str(), |key| keys.contains_key(key))
-                    .and_then(|key| keys.get(key));
-            let Some(property) = property else {
-                continue;
-            };
-            let placement = body.transform.unwrap_or_else(Transform::identity);
-            insert_consistent(&mut index.placements, *property, placement);
-        }
+        index.placements = super::body_placements_by_property(&ir.geometry.bodies, payloads);
         index
     }
 
@@ -183,9 +142,8 @@ impl<'a> ExternalShapes<'a> {
     }
 
     fn vertex_position(&self, vertex_id: &str, placement: Transform) -> Option<Point3> {
-        let vertex = self.records.vertices(vertex_id)?;
-        let point = self.records.points(vertex.point.as_str())?;
-        Some(placement.apply_point(point.position().get())?.get())
+        let point = super::stored_shape::vertex_position(&self.records, vertex_id)?;
+        Some(placement.apply_point(point)?.get())
     }
 
     fn project_vertex(

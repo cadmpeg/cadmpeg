@@ -30,7 +30,7 @@ use crate::feature::{
 };
 use crate::label::PmDcFeatureLabel;
 use crate::record_identity::records_by_id;
-use crate::sketch::read::SketchAxes;
+use crate::sketch::read::PlaneFrame;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Members {
@@ -42,19 +42,12 @@ pub(crate) struct Members {
 
 pub(crate) fn members(
     flange: &Flange,
-    features: &[PmDcFeature],
-    labels: &[PmDcFeatureLabel],
+    features: &HashMap<(&str, u32), Option<&PmDcFeature>>,
+    labels: &HashMap<(&str, u32), Option<&PmDcFeatureLabel>>,
     is_sketch: impl Fn(u32) -> bool,
 ) -> Option<Members> {
     let token = flange.identity.segment_token.as_str();
-    let label_of = |record| {
-        let mut found = labels.iter().filter(|label| {
-            label.identity.segment_token.as_str() == token
-                && label.header.owner.record_ordinal() == Some(record)
-        });
-        let first = found.next()?;
-        found.next().is_none().then_some(first)
-    };
+    let label_of = |record| *labels.get(&(token, record))?;
     let [sketch, plate, bend, corner] = label_of(flange.identity.record_ordinal)?
         .participants
         .references()
@@ -84,14 +77,7 @@ pub(crate) fn members(
         ]
         .into_iter()
         .all(|(record, class)| {
-            features
-                .iter()
-                .filter(|feature| {
-                    feature.identity.segment_token.as_str() == token
-                        && feature.identity.record_ordinal == record
-                })
-                .count()
-                == 1
+            matches!(features.get(&(token, record)), Some(Some(_)))
                 && label_of(record).is_some_and(|label| label.class_id() == class)
         })
     {
@@ -109,9 +95,11 @@ pub(in crate::feature) fn profiles<'a>(
     inventory: &'a FeatureInventory,
     sketches: &HashSet<(&str, u32)>,
 ) -> HashMap<(&'a str, u32), u32> {
+    let features = crate::record_identity::record_index(&inventory.features);
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     unique_index(inventory.sheet_metal_flanges.iter().filter_map(|flange| {
         let token = flange.identity.segment_token.as_str();
-        let member = members(flange, &inventory.features, &inventory.labels, |ordinal| {
+        let member = members(flange, &features, &labels, |ordinal| {
             sketches.contains(&(token, ordinal))
         })?;
         Some(((token, member.plate), member.sketch))
@@ -205,9 +193,11 @@ fn historical_attachment(
     let mut body = None::<&historical::StoredSelector>;
     let mut edges = Vec::new();
     for collection in collections {
-        let selected = historical::selection_sources(collection, |reference| {
-            resolve_property(token, reference.index(), index)
-        })?;
+        let selected = historical::sources(
+            collection,
+            |reference| resolve_property(token, reference.index(), index),
+            historical::EmptyItems::Reject,
+        )?;
         for (item, source) in selected {
             let selected =
                 EdgeKey::new(item, source).filter(|selected| selectors.insert(*selected))?;
@@ -338,7 +328,9 @@ pub(in crate::feature) fn project_plate(
         side: values.side,
         attachment,
     };
-    index.note_operation(&source.id(), operation);
+    let id = source.id();
+    index.plate_operands.borrow_mut().insert(id.clone(), values);
+    index.note_operation(&id, operation);
     Ok(result)
 }
 
@@ -465,19 +457,49 @@ fn plate_attachment<'a>(
     .then_some(attachment)
 }
 
+pub(in crate::feature) type PlatesByShared<'a> =
+    HashMap<(&'a str, u32, u32, u32), Vec<&'a PmDcFeature>>;
+
+pub(in crate::feature) fn plates_by_shared_key(inventory: &FeatureInventory) -> PlatesByShared<'_> {
+    let mut by_key = PlatesByShared::new();
+    for plate in &inventory.features {
+        if operands::PlateForm::of(plate).is_none() {
+            continue;
+        }
+        let p = plate.properties.references();
+        let key = (
+            plate.identity.segment_token.as_str(),
+            p[7].index(),
+            p[3].index(),
+            p[4].index(),
+        );
+        by_key.entry(key).or_default().push(plate);
+    }
+    by_key
+}
+
 fn unattached_plate(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-    inventory: &FeatureInventory,
+    plates_by_key: &PlatesByShared<'_>,
     walls: impl Fn(&PmDcFeature) -> Option<FeatureId>,
 ) -> Option<UnattachedPlate> {
     let token = source.identity.segment_token.as_str();
-    let mut pairs = inventory.features.iter().filter_map(|plate| {
-        let attachment = operands::unattached_bend(plate, source, |reference| {
-            resolve_property(token, reference.index(), index)
-        })?;
-        Some((plate, attachment))
-    });
+    let b = source.properties.references();
+    if b.len() < 4 {
+        return None;
+    }
+    let key = (token, b[0].index(), b[2].index(), b[3].index());
+    let mut pairs = plates_by_key
+        .get(&key)?
+        .iter()
+        .copied()
+        .filter_map(|plate| {
+            let attachment = operands::unattached_bend(plate, source, |reference| {
+                resolve_property(token, reference.index(), index)
+            })?;
+            Some((plate, attachment))
+        });
     let (Some((plate, attachment)), None) = (pairs.next(), pairs.next()) else {
         return None;
     };
@@ -491,6 +513,7 @@ pub(in crate::feature) fn project_bend_with_unread_line(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
+    plates_by_key: &PlatesByShared<'_>,
     inventory: &FeatureInventory,
     walls: impl Fn(&PmDcFeature) -> Option<FeatureId>,
 ) -> Option<Result<FeatureResult, CodecError>> {
@@ -515,7 +538,7 @@ pub(in crate::feature) fn project_bend_with_unread_line(
         Operation::BendWithUnreadLine {
             native: source.id(),
             inside_radius,
-            plate: unattached_plate(source, index, inventory, walls),
+            plate: unattached_plate(source, index, plates_by_key, walls),
             controls: operands::bend_controls(
                 source,
                 style(&inventory.sheet_metal_styles, token),
@@ -529,7 +552,7 @@ pub(in crate::feature) fn project_bend_with_unread_line(
 
 fn plate_values(
     source: &PmDcFeature,
-    axes: &SketchAxes,
+    axes: &PlaneFrame,
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
 ) -> Result<operands::PlateOperands, PlateRefusal> {
@@ -546,10 +569,8 @@ fn plate_values(
                 .as_ref()?
                 .unit()
         },
-        cadmpeg_ir::scalar::UnitVector3::normalized(*axes.normal.as_raw())
-            .refuse(PlateRefusal::Profile)?,
-        cadmpeg_ir::scalar::UnitVector3::normalized(*axes.u_axis.as_raw())
-            .refuse(PlateRefusal::Profile)?,
+        axes.normal,
+        axes.u_axis,
     )
 }
 
@@ -847,25 +868,30 @@ pub(in crate::feature) fn reject_incomplete_pairs(
 
 fn bend_pairs(inventory: &FeatureInventory) -> HashMap<(&str, u32), Option<u32>> {
     let labels = crate::label::labels_by_owner(&inventory.labels);
+    let properties = crate::record_identity::record_index(&inventory.properties);
+    let plates_by_key = plates_by_shared_key(inventory);
     let is_of = |token, ordinal, class| matches!(labels.get(&(token, ordinal)), Some(Some(label)) if label.class_id() == class);
     unique_index(inventory.features.iter().filter_map(|bend| {
         let token = bend.identity.segment_token.as_str();
         if !is_of(token, bend.identity.record_ordinal, super::BEND_CLASS) {
             return None;
         }
-        let mut plates = inventory.features.iter().filter(|plate| {
-            plate.identity.segment_token.as_str() == token
-                && is_of(
-                    token,
-                    plate.identity.record_ordinal,
-                    crate::feature::PLATE_CLASS_ID,
-                )
-                && operands::bend(plate, bend, |reference| {
-                    inventory.properties.iter().find(|property| {
-                        property.identity.segment_token.as_str() == token
-                            && Some(property.identity.record_ordinal) == reference.record_ordinal()
-                    })
-                })
+        let b = bend.properties.references();
+        if b.len() < 4 {
+            return None;
+        }
+        let key = (token, b[0].index(), b[2].index(), b[3].index());
+        let mut plates = plates_by_key.get(&key)?.iter().copied().filter(|plate| {
+            is_of(
+                token,
+                plate.identity.record_ordinal,
+                crate::feature::PLATE_CLASS_ID,
+            ) && operands::bend(plate, bend, |reference| {
+                properties
+                    .get(&(token, reference.record_ordinal()?))
+                    .copied()
+                    .flatten()
+            })
         });
         let plate = plates.next()?;
         plates.next().is_none().then_some((
@@ -928,8 +954,19 @@ pub(in crate::feature) fn project_bends(
         let Some(sketch) = index.sketches_by_id.get(sketch.as_str()) else {
             continue;
         };
-        let Ok(values) = plate_values(plate_source, &sketch.axes, index, inventory) else {
-            continue;
+        let values = match index
+            .plate_operands
+            .borrow()
+            .get(&plate_source.id())
+            .cloned()
+        {
+            Some(cached) => cached,
+            None => {
+                let Ok(values) = plate_values(plate_source, &sketch.axes, index, inventory) else {
+                    continue;
+                };
+                values
+            }
         };
         let Some(operation) = bend_record(
             &projected[plate_position].node.id,

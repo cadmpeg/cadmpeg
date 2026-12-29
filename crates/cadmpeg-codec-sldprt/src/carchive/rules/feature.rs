@@ -2000,7 +2000,8 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     reader.expect_bytes(&[0, 0], "")?;
     let count_ = reader.u16()?;
     let inputs = if class == "moBaseBody_c" {
-        let mut inputs = reader.object_list_storage(u32::from(count_))?;
+        let mut inputs =
+            reader.list_storage(u32::from(count_), 2, "read SLDPRT archive object list")?;
         for input in &mut inputs {
             *input = V::from(reader.ptr(None)?);
         }
@@ -2025,7 +2026,7 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         reader.expect_bytes(&[0, 0], "")?;
     }
     let mask = if shifted { 0 } else { reader.u32()? };
-    let mut big_m = reader.u32_list_storage(mask)?;
+    let mut big_m = reader.list_storage(mask, 4, "read SLDPRT archive u32 list")?;
     for value in &mut big_m {
         *value = V::from(reader.u32()?);
     }
@@ -3122,6 +3123,7 @@ pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
     }
     r.expect_zeros(10, "")?;
     let sk = r.ptr(Some(&["sgSketch"]))?;
+    r.note_shared_sketch(n.get("name"), &sk);
     if cls == "moSketchBlockDef_c" {
         sketch::planeframe(r, false)?;
         if r.zeros(r.p + 20, 8) && objat(r, r.p + 28) && !r.zeros(r.p, 16) {
@@ -3267,6 +3269,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     r.ptr(Some(&["moDimTolerance_c"]))?;
     let ParameterTrailer {
         object_id: oid,
+        measure,
         operands: cnt,
         role,
         placement,
@@ -3322,6 +3325,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         ("value", val),
         ("oid", V::from(oid)),
         ("role", V::from(role)),
+        ("measure", V::from(measure)),
         ("placement", placement),
         ("ops", V::List(ops)),
     ]))
@@ -3329,6 +3333,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
 
 pub(crate) struct ParameterTrailer {
     object_id: u32,
+    measure: u32,
     pub(crate) operands: u16,
     role: u32,
     placement: V,
@@ -3343,14 +3348,16 @@ pub(crate) fn parameter_trailer(r: &mut Reader<'_>) -> Res<ParameterTrailer> {
     // Before 10000 the trailer holds two fewer zero bytes before its measure word and two more
     // after the role, so the count and role stand two bytes earlier; the placement flag keeps
     // its place.
-    let (count_at, role_at, placement_at) = if before_named_string(r) {
+    let (measure_at, count_at, role_at, placement_at) = if before_named_string(r) {
         (
+            trailer_before_10000::MEASURE,
             trailer_before_10000::OPERAND_COUNT,
             trailer_before_10000::WORD,
             trailer_before_10000::PLACEMENT,
         )
     } else {
         (
+            trailer::MEASURE + x,
             trailer::OPERAND_COUNT + x,
             trailer::WORD + x,
             trailer::PLACEMENT + x,
@@ -3360,6 +3367,7 @@ pub(crate) fn parameter_trailer(r: &mut Reader<'_>) -> Res<ParameterTrailer> {
     let placed = r.pu16(at + placement_at)? == 1 && operands != 0;
     Ok(ParameterTrailer {
         object_id: r.pu32(at)?,
+        measure: r.pu32(at + measure_at)?,
         operands,
         role: r.pu32(at + role_at)?,
         placement: if placed {

@@ -31,7 +31,9 @@ use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
 use crate::records::{classify, makes_curve};
+use crate::resolved_features::lofts::LoftOperands;
 use crate::resolved_features::lofts::MIN_SECTIONS;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 
@@ -170,10 +172,7 @@ impl Reader<'_> {
 
     fn swept(&mut self, joins: bool) -> SolidOutput {
         let class = self.record.input_class.as_deref().unwrap_or_default();
-        let sheet = class.contains("RefSurface")
-            || super::boundary_surface(self.record)
-            || matches_alnum_ascii(&self.record.kind, b"surfacesweep")
-            || matches_alnum_ascii(&self.record.kind, b"surfaceloft");
+        let sheet = super::is_sheet_record(self.record);
         let op = if class.contains("Cut") {
             Some(BooleanOp::Cut)
         } else {
@@ -183,7 +182,11 @@ impl Reader<'_> {
     }
 
     fn lofted(&mut self) -> SolidOutput {
-        match self.context.read.loft_merge(self.record) {
+        match self
+            .context
+            .read
+            .named(self.record, ExactProfiles::loft_merge)
+        {
             Some(0) => SolidOutput {
                 body: self.form(false),
                 boolean: Some(Boolean::NewBody),
@@ -544,7 +547,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         && !joined
         && reader.body
         && !class.contains("Cut")
-        && !class.contains("RefSurface")
+        && !super::is_sheet_record(reader.record)
     {
         let feature = reader.feature.id.clone();
         reader.out.sweep_merges.push(feature);
@@ -676,14 +679,23 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
         );
         reader.out.lofts.sections.push((feature.clone(), clause));
     }
+    note_order(reader, &sections);
+    let guides = stored_guides(reader, stored);
+    Some((sections, guides))
+}
+
+/// Note the assumed order of the sections of a loft, where it has more than two.
+fn note_order(reader: &mut Reader<'_>, sections: &[Section]) {
     if sections.len() > usize::from(MIN_SECTIONS) {
-        reader
-            .out
-            .lofts
-            .order
-            .push((feature.clone(), sections.len()));
+        let feature = reader.feature.id.clone();
+        reader.out.lofts.order.push((feature, sections.len()));
     }
-    let guides = match &stored.guides {
+}
+
+/// The guides that the lanes of the loft store.
+fn stored_guides(reader: &mut Reader<'_>, stored: &LoftOperands) -> Vec<Guide> {
+    let feature = reader.feature.id.clone();
+    match &stored.guides {
         Ok(records) => {
             let mut named_profile = false;
             let mut contours = reader
@@ -724,12 +736,54 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
                 .push((feature, (*reason).to_owned()));
             Vec::new()
         }
+    }
+}
+
+/// The sections that the object of the loft lists, where the lanes of the loft
+/// do not name each one.
+fn walked_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
+    let read = reader.context.read;
+    let stored = read.objects.lofts.get(&reader.record.id);
+    if let Some(Ok(records)) = stored.map(|stored| &stored.sections) {
+        let named = |record: &Result<String, String>| matches!(record, Ok(record) if reader.sketch_of(record).is_some());
+        if records.iter().all(named) {
+            return None;
+        }
+    }
+    let items = read
+        .listed(reader.record, ExactProfiles::reference_lists)
+        .first()?
+        .items
+        .as_deref()?;
+    let sections = items.iter().map(|item| reader.members(item.as_ref()?));
+    let sections = sections.collect::<Option<Vec<_>>>()?;
+    if sections.len() < usize::from(MIN_SECTIONS) {
+        return None;
+    }
+    let sections = sections.into_iter().map(|picks| {
+        let picks = named(picks.into_iter().map(Some))?;
+        Some(section(reader.selection(picks)))
+    });
+    let sections = sections.collect::<Option<Vec<_>>>()?;
+    note_order(reader, &sections);
+    let guides = if let Some(stored) = stored {
+        if stored.guide_short_form {
+            let feature = reader.feature.id.clone();
+            reader.out.lofts.short_forms.push(feature);
+        }
+        stored_guides(reader, stored)
+    } else {
+        let reason = "the lanes of the loft state no guides".to_owned();
+        let feature = reader.feature.id.clone();
+        reader.out.lofts.guides.push((feature, reason));
+        Vec::new()
     };
     Some((sections, guides))
 }
 
 pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
-    let (sections, guides) = stored_loft(&mut reader).unwrap_or_else(|| {
+    let read = walked_loft(&mut reader).or_else(|| stored_loft(&mut reader));
+    let (sections, guides) = read.unwrap_or_else(|| {
         let unread = section(reader.unread_picks("the sections of a loft"));
         (vec![unread.clone(), unread], Vec::new())
     });

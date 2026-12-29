@@ -673,6 +673,14 @@ pub(crate) fn read(
             named(&mates.flips_assumed)
         )));
     }
+    if !mates.classes_assumed.is_empty() {
+        native.push_loss(SldprtLossCode::AssemblyMateReadingAssumed.note(format!(
+            "{} mate class reference(s) above the first class tag are assigned to the only \
+             later declared class without checking the archive class map: {}.",
+            mates.classes_assumed.len(),
+            named(&mates.classes_assumed)
+        )));
+    }
     if !mates.unread.is_empty() {
         native.push_loss(SldprtLossCode::AssemblyMateUnread.note(format!(
             "{} fact(s) of the mate lists are not read: {}.",
@@ -1151,7 +1159,13 @@ fn native_project(
         tally: &mut tally,
     };
     walk.holder_stem = walk.model_name(root_model);
-    let Some(root_definition) = walk.root_definition(root_model)? else {
+    let Some((root_definition, _)) = walk.admit_definition(
+        NativeDefinition::tree_model(root_model, walk.model_name(root_model))
+            .map(NativeDefinition::into_root),
+        Some(root_model),
+        "project SolidWorks assembly model",
+    )?
+    else {
         return NativeAssembly::structure_given_up(
             ctx,
             trees,
@@ -1400,70 +1414,39 @@ impl<'a> Walk<'_, 'a> {
         })
     }
 
-    fn virtual_definition(
+    fn admit_definition(
         &mut self,
-        model: &'a str,
-        site: &str,
-    ) -> Result<Option<ProductDefinitionId>, CodecError> {
-        let Some(definition) = NativeDefinition::tree_model(model, self.model_name(model))
-            .map(|definition| definition.with_bodies_from(site.to_string()))
-        else {
+        definition: Option<NativeDefinition>,
+        cache_model: Option<&'a str>,
+        reason: &'static str,
+    ) -> Result<Option<(ProductDefinitionId, bool)>, CodecError> {
+        let Some(definition) = definition else {
             return Ok(None);
         };
         let id = definition.id().clone();
-        if self.definitions.insert(model) {
-            self.ctx
-                .charge_entities(1, "project SolidWorks virtual component")?;
+        let inserted = cache_model.is_none_or(|model| self.definitions.insert(model));
+        if inserted {
+            self.ctx.charge_entities(1, reason)?;
             self.native.push_definition(definition);
         }
-        Ok(Some(id))
+        Ok(Some((id, inserted)))
     }
 
-    fn root_definition(
+    fn subassembly_definition(
         &mut self,
         model: &'a str,
     ) -> Result<Option<ProductDefinitionId>, CodecError> {
-        let Some(definition) = NativeDefinition::tree_model(model, self.model_name(model))
-            .map(NativeDefinition::into_root)
+        let Some((id, inserted)) = self.admit_definition(
+            NativeDefinition::tree_model(model, self.model_name(model)),
+            Some(model),
+            "project SolidWorks assembly model",
+        )?
         else {
             return Ok(None);
         };
-        let id = definition.id().clone();
-        self.definitions.insert(model);
-        self.ctx
-            .charge_entities(1, "project SolidWorks assembly model")?;
-        self.native.push_definition(definition);
-        Ok(Some(id))
-    }
-
-    fn definition(&mut self, model: &'a str) -> Result<Option<ProductDefinitionId>, CodecError> {
-        let Some(definition) = NativeDefinition::tree_model(model, self.model_name(model)) else {
-            return Ok(None);
-        };
-        let id = definition.id().clone();
-        if self.definitions.insert(model) {
-            self.ctx
-                .charge_entities(1, "project SolidWorks assembly model")?;
+        if inserted {
             self.subassemblies.push((model, id.clone()));
-            self.native.push_definition(definition);
         }
-        Ok(Some(id))
-    }
-
-    fn solved_definition(
-        &mut self,
-        model: &str,
-        occurrence: &IdentityKey,
-    ) -> Result<Option<ProductDefinitionId>, CodecError> {
-        let Some(definition) =
-            NativeDefinition::solved_model(model, occurrence, self.model_name(model))
-        else {
-            return Ok(None);
-        };
-        let id = definition.id().clone();
-        self.ctx
-            .charge_entities(1, "project SolidWorks solved assembly model")?;
-        self.native.push_definition(definition);
         Ok(Some(id))
     }
 
@@ -1494,7 +1477,7 @@ impl<'a> Walk<'_, 'a> {
         {
             return Ok(());
         }
-        let Some(definition) = self.definition(child)? else {
+        let Some(definition) = self.subassembly_definition(child)? else {
             return Ok(());
         };
         self.expanded.insert(child);
@@ -1644,16 +1627,20 @@ impl<'a> Walk<'_, 'a> {
             let below = solved.map(|solved| &solved.below);
             let expands = self.is_assembly_model(child_model);
             let own = match below {
-                Some(below) if expands && !below.is_empty() => {
-                    self.solved_definition(child, &instance.0)?
-                }
+                Some(below) if expands && !below.is_empty() => self
+                    .admit_definition(
+                        NativeDefinition::solved_model(child, &instance.0, self.model_name(child)),
+                        None,
+                        "project SolidWorks solved assembly model",
+                    )?
+                    .map(|(id, _)| id),
                 _ => None,
             };
             let own_key = own.as_ref().map(|_| instance.0.clone());
             let prototype = if let Some(definition) = own {
                 NativePrototype::Local(definition)
             } else if expands {
-                let Some(definition) = self.definition(child)? else {
+                let Some(definition) = self.subassembly_definition(child)? else {
                     let mut below = Vec::new();
                     self.orphan(child, path, &mut below)?;
                     self.given_up.push(GivenUpInstance {
@@ -1668,7 +1655,14 @@ impl<'a> Walk<'_, 'a> {
                 NativePrototype::Local(definition)
             } else if reference.attribute("swIsVirtualComponent") == Some("YES") {
                 let definition = match self.virtual_site(child, reference) {
-                    Some(site) => self.virtual_definition(child, &site)?,
+                    Some(site) => self
+                        .admit_definition(
+                            NativeDefinition::tree_model(child, self.model_name(child))
+                                .map(|definition| definition.with_bodies_from(site)),
+                            Some(child),
+                            "project SolidWorks virtual component",
+                        )?
+                        .map(|(id, _)| id),
                     None => None,
                 };
                 match definition {

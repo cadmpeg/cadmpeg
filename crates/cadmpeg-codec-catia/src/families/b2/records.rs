@@ -12,7 +12,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -155,20 +155,27 @@ impl B2ParameterPointPayload {
 }
 
 /// Stored scalar layout of a consolidated class-`0x27` plane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error_fmt = "unknown plane selector {value:#04x}")]
 pub(crate) enum B2PlaneCarrierLayout {
     /// Point and bounds; U is implicit +X.
+    #[wire(code = 0xec)]
     ImplicitX,
     /// Point, stored U-X component, and bounds; U-Y is zero.
+    #[wire(code = 0xe4)]
     DirectionX,
     /// Point, both stored XY components of U, and bounds.
+    #[wire(code = 0xc4)]
     DirectionXY,
     /// Point and bounds; U is implicit +Y.
+    #[wire(code = 0xdc)]
     ImplicitY,
     /// Point, stored U-Y component, and bounds; U-X is zero.
+    #[wire(code = 0xd4)]
     DirectionY,
     /// Origin XYZ and bounds; U is implicit +Y.
+    #[wire(code = 0xd8)]
     SpatialImplicitY,
 }
 
@@ -190,35 +197,6 @@ impl B2PlaneCarrierLayout {
                 Self::DirectionY => x == 0.0,
                 Self::DirectionXY => true,
             }
-    }
-}
-
-impl From<B2PlaneCarrierLayout> for u8 {
-    fn from(value: B2PlaneCarrierLayout) -> Self {
-        match value {
-            B2PlaneCarrierLayout::ImplicitX => 0xec,
-            B2PlaneCarrierLayout::DirectionX => 0xe4,
-            B2PlaneCarrierLayout::DirectionXY => 0xc4,
-            B2PlaneCarrierLayout::ImplicitY => 0xdc,
-            B2PlaneCarrierLayout::DirectionY => 0xd4,
-            B2PlaneCarrierLayout::SpatialImplicitY => 0xd8,
-        }
-    }
-}
-
-impl TryFrom<u8> for B2PlaneCarrierLayout {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0xec => Ok(Self::ImplicitX),
-            0xe4 => Ok(Self::DirectionX),
-            0xc4 => Ok(Self::DirectionXY),
-            0xdc => Ok(Self::ImplicitY),
-            0xd4 => Ok(Self::DirectionY),
-            0xd8 => Ok(Self::SpatialImplicitY),
-            other => Err(format!("unknown plane selector {other:#04x}")),
-        }
     }
 }
 
@@ -751,9 +729,12 @@ pub(crate) fn b2_reference_lists_from_records(
     lists
 }
 
-pub(in crate::families) fn b2_counted_owner_payload(
+pub(in crate::families) fn counted_owner_payload_and_tail(
     payload: &[u8],
-) -> Option<Vec<(u32, AllocationReferenceEncoding)>> {
+) -> Option<(
+    Vec<(u32, AllocationReferenceEncoding)>,
+    super::counted_owner_tail::CountedOwnerTail,
+)> {
     let count = payload.first().and_then(|lead| lead.checked_sub(0x80))?;
     if count == 0 {
         return None;
@@ -764,12 +745,14 @@ pub(in crate::families) fn b2_counted_owner_payload(
         let reference = allocation_reference(payload, &mut at)?;
         refs.push((reference.value, reference.encoding));
     }
-    let tail = payload.get(at..)?;
-    if tail.is_empty() {
-        return None;
-    }
-    super::counted_owner_tail::CountedOwnerTail::new(tail.to_vec())?;
-    Some(refs)
+    let tail = super::counted_owner_tail::CountedOwnerTail::new(payload.get(at..)?.to_vec())?;
+    Some((refs, tail))
+}
+
+pub(in crate::families) fn b2_counted_owner_payload(
+    payload: &[u8],
+) -> Option<Vec<(u32, AllocationReferenceEncoding)>> {
+    counted_owner_payload_and_tail(payload).map(|(refs, _)| refs)
 }
 
 pub(crate) fn b2_counted_owners_from_records(
@@ -781,35 +764,13 @@ pub(crate) fn b2_counted_owners_from_records(
         if b2_owner_packet_from_frame(data, frame, source_index).is_some() {
             continue;
         }
-        let Some(count) = data
-            .get(frame.payload)
-            .and_then(|lead| lead.checked_sub(0x80))
+        let Some((refs, tail)) = data
+            .get(frame.payload..frame.end)
+            .and_then(counted_owner_payload_and_tail)
         else {
             continue;
         };
-        if count == 0 {
-            continue;
-        }
-        let mut at = frame.payload + 1;
-        let mut references = Vec::new();
-        let mut reference_encodings = Vec::new();
-        let mut valid = true;
-        for _ in 0..count {
-            let Some(reference) = allocation_reference(data, &mut at) else {
-                valid = false;
-                break;
-            };
-            references.push(reference.value);
-            reference_encodings.push(reference.encoding);
-        }
-        if !valid || at >= frame.end {
-            continue;
-        }
-        let Some(tail) =
-            super::counted_owner_tail::CountedOwnerTail::new(data[at..frame.end].to_vec())
-        else {
-            continue;
-        };
+        let (references, reference_encodings) = refs.into_iter().unzip();
         owners.push(B2CountedOwner {
             pos: frame.pos,
             source_index,
@@ -1035,7 +996,16 @@ pub(crate) fn b2_owner_charts_from_records(
                 return None;
             }
             let owner = owners.get(&(owner_record.source_index(), owner_record.byte_offset()))?;
-            let bridge = owner_chart_bridge(data, references, carrier_kind)?;
+            let mut frames = family_frames_from_records(
+                std::slice::from_ref(references),
+                ConsolidatedFamily::B,
+                0x37,
+            );
+            let bridge_frame = frames.next()?;
+            if frames.next().is_some() {
+                return None;
+            }
+            let bridge = parse_owner_chart_bridge(data, bridge_frame, carrier_kind, true)?;
             let points = [
                 parameter_points.get(&side_05.byte_offset())?,
                 parameter_points.get(&side_09.byte_offset())?,
@@ -1063,17 +1033,30 @@ pub(crate) fn b2_owner_charts_from_records(
     charts
 }
 
-fn owner_chart_bridge(
+pub(in crate::families) fn read_count5_owner_chart_tail(
     data: &[u8],
-    record: &ConsolidatedRecord,
-    carrier: B2OwnerChartCarrier,
-) -> Option<B2OwnerChartBridge> {
-    let mut frames =
-        family_frames_from_records(std::slice::from_ref(record), ConsolidatedFamily::B, 0x37);
-    let frame = frames.next()?;
-    if frames.next().is_some() {
+    at: &mut usize,
+) -> Option<(PositiveLength, [u8; 2], [u8; 2])> {
+    let mut view = View::over_retained(data.get(*at..)?);
+    if view.u8()? != 0x05 {
         return None;
     }
+    let radius = PositiveLength::new(FiniteReal::new(view.f64_le()?)?.get())?;
+    let middle = [view.u8()?, view.u8()?];
+    if view.take(8)? != [0; 8] {
+        return None;
+    }
+    let terminal = [view.u8()?, view.u8()?];
+    *at = at.checked_add(21)?;
+    Some((radius, middle, terminal))
+}
+
+fn parse_owner_chart_bridge(
+    data: &[u8],
+    frame: ConsolidatedFrame,
+    carrier: B2OwnerChartCarrier,
+    require_unit_carrier_ref: bool,
+) -> Option<B2OwnerChartBridge> {
     if frame.header_token != 5 {
         return None;
     }
@@ -1092,7 +1075,7 @@ fn owner_chart_bridge(
         });
     }
     let carrier_reference = references[0]?;
-    if carrier_reference.value != 1
+    if (require_unit_carrier_ref && carrier_reference.value != 1)
         || (count == 8
             && carrier_reference.encoding != AllocationReferenceEncoding::BackwardDistance)
     {
@@ -1109,19 +1092,14 @@ fn owner_chart_bridge(
     }
     at += 1;
     if count == 5 {
-        let unit_token = *data.get(at)?;
-        let construction_radius = PositiveLength::new(f64_le(data, at + 1)?.get())?;
+        let (construction_radius, middle_bytes, terminal_bytes) =
+            read_count5_owner_chart_tail(data, &mut at)?;
         let middle_controls = [
-            CatiaOwnerChartMiddleControl::from_byte(*data.get(at + 9)?)?,
-            CatiaOwnerChartMiddleControl::from_byte(*data.get(at + 10)?)?,
+            CatiaOwnerChartMiddleControl::from_byte(middle_bytes[0])?,
+            CatiaOwnerChartMiddleControl::from_byte(middle_bytes[1])?,
         ];
-        let zeros = data.get(at + 11..at + 19)?;
-        let terminal_control = CatiaOwnerChartTerminalControl::from_byte(*data.get(at + 19)?)?;
-        if unit_token != 0x05
-            || zeros != [0; 8]
-            || data.get(at + 20) != Some(&0x05)
-            || at + 21 != frame.end
-        {
+        let terminal_control = CatiaOwnerChartTerminalControl::from_byte(terminal_bytes[0])?;
+        if terminal_bytes[1] != 0x05 || at != frame.end {
             return None;
         }
         let [Some(carrier_surface), Some(support_surface_0), Some(support_surface_1), Some(support_pcurve_0), Some(support_pcurve_1), ..] =
@@ -1169,23 +1147,30 @@ pub(crate) fn b2_rolling_ball_constructions_from_records(
     let mut constructions = Vec::new();
     for (index, record) in records.iter().enumerate() {
         let candidate = (|| {
-            if record.family() != ConsolidatedFamily::B
-                || record.class() != 0x37
-                || record.header_token() != 5
-            {
+            let mut frames = family_frames_from_records(
+                std::slice::from_ref(record),
+                ConsolidatedFamily::B,
+                0x37,
+            );
+            let frame = frames.next()?;
+            let B2OwnerChartBridge::SupportedSurface {
+                pos,
+                carrier_surface,
+                support_surfaces,
+                support_pcurves,
+                middle_controls,
+                terminal_control,
+                construction_radius,
+            } = parse_owner_chart_bridge(data, frame, B2OwnerChartCarrier::A32, false)?
+            else {
                 return None;
-            }
-            let payload = record.payload()?;
-            if payload.len() != 28 || data.get(payload.start) != Some(&0x85) {
-                return None;
-            }
-            let mut at = payload.start + 1;
+            };
             let references = [
-                allocation_reference(data, &mut at)?,
-                allocation_reference(data, &mut at)?,
-                allocation_reference(data, &mut at)?,
-                allocation_reference(data, &mut at)?,
-                allocation_reference(data, &mut at)?,
+                carrier_surface,
+                support_surfaces[0],
+                support_surfaces[1],
+                support_pcurves[0],
+                support_pcurves[1],
             ];
             if references.iter().any(|reference| {
                 reference.encoding != AllocationReferenceEncoding::BackwardDistance
@@ -1193,19 +1178,6 @@ pub(crate) fn b2_rolling_ball_constructions_from_records(
             }) {
                 return None;
             }
-            if data.get(at..at + 2) != Some(&[0x11, 0x05][..])
-                || data.get(at + 12..at + 20) != Some(&[0; 8][..])
-                || data.get(at + 20..at + 22) != Some(&[0x01, 0x05][..])
-                || at + 22 != payload.end
-            {
-                return None;
-            }
-            let construction_radius = PositiveLength::new(f64_le(data, at + 2)?.get())?;
-            let middle_controls = [
-                CatiaOwnerChartMiddleControl::from_byte(*data.get(at + 10)?)?,
-                CatiaOwnerChartMiddleControl::from_byte(*data.get(at + 11)?)?,
-            ];
-            let terminal_control = CatiaOwnerChartTerminalControl::from_byte(*data.get(at + 20)?)?;
             let target = |slot: usize, family: ConsolidatedFamily, class: u8| {
                 let distance = usize::try_from(references[slot].value).ok()?;
                 let target_index = index.checked_sub(distance)?;
@@ -1217,7 +1189,7 @@ pub(crate) fn b2_rolling_ball_constructions_from_records(
                 .then_some(target.byte_offset())
             };
             Some(B2RollingBallConstruction {
-                pos: record.byte_offset(),
+                pos,
                 source_index: record.source_index(),
                 carrier_pos: target(0, ConsolidatedFamily::A, 0x32)?,
                 support_surface_positions: [
@@ -1382,21 +1354,8 @@ fn b2_owner_numeric_tail(data: &[u8]) -> Option<CatiaOwnerNumericTail> {
     if header[0] != 0x84 || !matches!(header[1], 0x41 | 0xc1) || header[4] != 0x0d {
         return None;
     }
-
-    let values = read_f64_array::<4>(data, 5)?.map(FiniteReal::get);
-    let lower = [values[0], values[1]];
-    let upper = [values[2], values[3]];
-    if data.get(37) != Some(&0x01) {
-        return None;
-    }
-    let mut view = View::over_retained(data);
-    view.seek(38)?;
-    let mut bounds = [[0.0; 2]; 3];
-    for bound in &mut bounds {
-        bound[0] = view.f32_le()?;
-        bound[1] = view.f32_le()?;
-    }
-    CatiaOwnerNumericTail::new(header, lower, upper, bounds)
+    let parsed = super::counted_owner_tail::read_owner_numeric_bounds(data, 5)?;
+    CatiaOwnerNumericTail::new(header, parsed.lower, parsed.upper, parsed.bounds)
 }
 
 pub(crate) fn b2_class5b5c_records_from_records(
@@ -2244,25 +2203,12 @@ pub(in crate::families) fn b2_cone_geometry(cone: &ConeChart) -> SurfaceGeometry
 
 #[must_use]
 pub(in crate::families) fn b2_sphere_geometry(sphere: &SphereChart) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::new(
-            sphere.center,
-            sphere.frame.into(),
-            NonZeroLength::from(sphere.radius),
-        ),
-    ))
+    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere.surface()))
 }
 
 #[must_use]
 pub(in crate::families) fn b2_torus_geometry(torus: &TorusChart) -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-        cadmpeg_ir::geometry::analytic::TorusSurface::new(
-            torus.center,
-            torus.frame.into(),
-            torus.major_radius,
-            NonZeroLength::from(torus.minor_radius),
-        ),
-    ))
+    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus.surface()))
 }
 
 /// Decode standalone `b2 03 28` analytic cylinder supports.
@@ -2426,10 +2372,17 @@ pub(in crate::families) fn b2_offset_supports_from_records(
     offsets
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::families) enum OffsetSupportBinding {
+    Bound(usize),
+    Missing,
+    Ambiguous,
+}
+
 pub(in crate::families) fn offset_support_carriers(
     offsets: &[B2OffsetSupport],
     carriers: &[FreeformSurface],
-) -> Vec<Option<usize>> {
+) -> Vec<OffsetSupportBinding> {
     const RELATIVE_PARAMETER_TOLERANCE: f64 = 1e-3;
     let mut bindings = Vec::new();
     for offset in offsets {
@@ -2468,45 +2421,32 @@ pub(in crate::families) fn offset_support_carriers(
                 ambiguous = true;
             }
         }
-        bindings.push(if ambiguous { None } else { selected });
+        bindings.push(if ambiguous {
+            OffsetSupportBinding::Ambiguous
+        } else {
+            selected.map_or(OffsetSupportBinding::Missing, OffsetSupportBinding::Bound)
+        });
     }
     bindings
 }
 
 /// Selected class of a fixed-nine owner identity target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error_fmt = "target_class {value:#x} is not 0x5d or 0x5e")]
 pub(crate) enum CatiaOwnerIdentityClass {
     /// Class-`0x5d` vertex record.
+    #[wire(code = 0x5d)]
     Vertex,
     /// Class-`0x5e` edge record.
+    #[wire(code = 0x5e)]
     Edge,
 }
 
-impl From<CatiaOwnerIdentityClass> for u8 {
-    fn from(value: CatiaOwnerIdentityClass) -> Self {
-        match value {
-            CatiaOwnerIdentityClass::Vertex => 0x5d,
-            CatiaOwnerIdentityClass::Edge => 0x5e,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaOwnerIdentityClass {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x5d => Ok(Self::Vertex),
-            0x5e => Ok(Self::Edge),
-            other => Err(format!("target_class {other:#x} is not 0x5d or 0x5e")),
-        }
-    }
-}
-
 /// Payload-layout discriminator of a consolidated arc-length circle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0x32, error_fmt = "layout {value:#x} is not 0x32..=0x34")]
 pub(crate) enum CatiaCircleLayout {
     /// Identity packed in six bits (`0x32`).
     PackedSix,
@@ -2516,58 +2456,17 @@ pub(crate) enum CatiaCircleLayout {
     Word,
 }
 
-impl From<CatiaCircleLayout> for u8 {
-    fn from(value: CatiaCircleLayout) -> Self {
-        match value {
-            CatiaCircleLayout::PackedSix => 0x32,
-            CatiaCircleLayout::Byte => 0x33,
-            CatiaCircleLayout::Word => 0x34,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaCircleLayout {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x32 => Ok(Self::PackedSix),
-            0x33 => Ok(Self::Byte),
-            0x34 => Ok(Self::Word),
-            other => Err(format!("layout {other:#x} is not 0x32..=0x34")),
-        }
-    }
-}
-
 /// Reference-token dialect of a consolidated surface of revolution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error_fmt = "reference_token {value:#x} is not 0x08 or 0x0a")]
 pub(crate) enum CatiaRevolutionReferenceToken {
     /// Reference lead `0x08` followed by a two-byte value.
+    #[wire(code = 0x08)]
     Lead08,
     /// Reference lead `0x0a` followed by a two-byte value.
+    #[wire(code = 0x0a)]
     Lead0a,
-}
-
-impl From<CatiaRevolutionReferenceToken> for u8 {
-    fn from(value: CatiaRevolutionReferenceToken) -> Self {
-        match value {
-            CatiaRevolutionReferenceToken::Lead08 => 0x08,
-            CatiaRevolutionReferenceToken::Lead0a => 0x0a,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaRevolutionReferenceToken {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x08 => Ok(Self::Lead08),
-            0x0a => Ok(Self::Lead0a),
-            other => Err(format!("reference_token {other:#x} is not 0x08 or 0x0a")),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2617,34 +2516,14 @@ impl CatiaOwnerChartTerminalControl {
 }
 
 /// Record class of a consolidated B-family class-`0x5b` or class-`0x5c` frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0x5b, error_fmt = "class {value:#x} is not 0x5b or 0x5c")]
 pub(crate) enum CatiaClass5b5c {
     /// Class `0x5b`.
     Class5b,
     /// Class `0x5c`.
     Class5c,
-}
-
-impl From<CatiaClass5b5c> for u8 {
-    fn from(value: CatiaClass5b5c) -> Self {
-        match value {
-            CatiaClass5b5c::Class5b => 0x5b,
-            CatiaClass5b5c::Class5c => 0x5c,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaClass5b5c {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x5b => Ok(Self::Class5b),
-            0x5c => Ok(Self::Class5c),
-            other => Err(format!("class {other:#x} is not 0x5b or 0x5c")),
-        }
-    }
 }
 
 pub(crate) struct PackedRoster<'a> {

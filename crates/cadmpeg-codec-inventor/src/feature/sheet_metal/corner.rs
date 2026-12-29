@@ -272,13 +272,14 @@ pub(in crate::feature) fn project(
 ) -> Result<usize, CodecError> {
     let mut added = 0;
     let sketches: HashSet<_> = index.sketches.keys().copied().collect();
+    let features = crate::record_identity::record_index(&inventory.features);
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let owners: BTreeMap<_, _> =
         unique_index(inventory.sheet_metal_flanges.iter().filter_map(|flange| {
             let token = flange.identity.segment_token.as_str();
-            let members =
-                projection::members(flange, &inventory.features, &inventory.labels, |ordinal| {
-                    sketches.contains(&(token, ordinal))
-                })?;
+            let members = projection::members(flange, &features, &labels, |ordinal| {
+                sketches.contains(&(token, ordinal))
+            })?;
             Some(((token, members.corner), (flange, members)))
         }))
         .into_iter()
@@ -287,12 +288,7 @@ pub(in crate::feature) fn project(
         let Some((flange, members)) = owner else {
             continue;
         };
-        let source = |record| {
-            inventory.features.iter().find(|source| {
-                source.identity.segment_token.as_str() == token
-                    && source.identity.record_ordinal == record
-            })
-        };
+        let source = |record| features.get(&(token, record)).copied().flatten();
         let Some(((source, plate), bend_record)) = source(corner)
             .zip(source(members.plate))
             .zip(source(members.bend))

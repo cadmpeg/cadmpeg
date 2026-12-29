@@ -1018,3 +1018,34 @@ fn complex_external_mapping_occurrence_override_decodes_cleanly() {
         Some(GREY)
     );
 }
+
+#[test]
+fn enclosing_subassembly_override_suppresses_free_curve_shuo_base() {
+    let source = nested_assembly(
+        "\
+#400=POLYLINE('free curve',(#10,#11));
+#401=SHAPE_REPRESENTATION('free curve rep',(#400),#4);
+#300=COLOUR_RGB('base grey',0.5,0.5,0.5);
+#305=CURVE_STYLE('',#300,$,$);
+#310=SPECIFIED_HIGHER_USAGE_OCCURRENCE('shuo-1','Sub1 Part1','',#102,#105,$,#221,#231);
+#311=PRODUCT_DEFINITION_SHAPE('','',#310);
+#312=(REPRESENTATION_RELATIONSHIP('','',#32,#106) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#204) SHAPE_REPRESENTATION_RELATIONSHIP());
+#313=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#312,#311);
+#316=PRESENTATION_STYLE_BY_CONTEXT((#305),#313);
+#317=STYLED_ITEM('',(#316),#400);
+#320=COLOUR_RGB('override red',1.,0.,0.);
+#325=CURVE_STYLE('',#320,$,$);
+#326=PRESENTATION_STYLE_BY_CONTEXT((#325),#225);
+#327=OVER_RIDING_STYLED_ITEM('',(#326),#400,#317);",
+    );
+    let decoded = decode_source(source);
+    let ir = decoded.ir();
+    assert_valid(ir);
+    assert_eq!(
+        ir.model.appearance_bindings.len(),
+        1,
+        "enclosing subassembly override [221] must suppress base SHUO [221, 231]: {:#?}",
+        ir.model.appearance_bindings
+    );
+    assert_eq!(binding_rgb(ir, &ir.model.appearance_bindings[0]), Some(RED));
+}

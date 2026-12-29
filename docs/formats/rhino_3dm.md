@@ -25,7 +25,8 @@ The archive version is the decimal value in the header. Version `5` and version
 field is syntactically valid.
 
 V1 uses a flat-chunk grammar and may omit the end marker. V2 and later use the
-table sequence below and require an end-of-file chunk.
+table sequence below and write an end-of-file chunk. The object table does not
+depend on that chunk: an archive cut after its object table keeps its objects.
 
 ## 2. Header
 
@@ -4382,6 +4383,12 @@ rather than `Exactness::Derived`), and the decode report emits
 `topology.brep-fallback` with message
 `Brep 3.3 region topology was not representable; incidence-derived shells used`.
 The native region records remain retained.
+
+CADIR decision: before committing a staged Brep (modern or V1), the decoder
+validates the Brep draft against `DRAFT_CORE`, including edge/vertex and
+pcurve/surface geometric consistency. A failing candidate drops its invalid
+topology and falls back to its independently valid curves, surfaces, and cached
+tessellations with `topology.brep-fallback`.
 
 Face side:
 

@@ -665,26 +665,11 @@ fn decode_second_coordinate_lane(
     if matches!(head, 0x2c | 0x4c..=0x4d | 0x50 | 0x54) {
         return ieee7(data, offset, 0x3f);
     }
-    if matches!(head, 0x5c | 0x5e..=0xa3) {
-        return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
-    }
-    if matches!(head, 0xa4..=0xa6) {
+    if head == 0xa4 {
         return ieee7_dict(data, offset, 0xbf2b + u16::from(head));
     }
-    if matches!(head, 0xa7..=0xb2) {
-        return ieee7_dict(data, offset, 0xbf2c + u16::from(head));
-    }
-    if matches!(head, 0xb3..=0xcf) {
-        return ieee7_dict(data, offset, 0xbf2d + u16::from(head));
-    }
-    if matches!(head, 0xd0..=0xdc) {
-        return ieee7_dict(data, offset, 0xbf2e + u16::from(head));
-    }
-    if head == 0xdd {
-        return ieee7_dict(data, offset, 0xbf2f + u16::from(head));
-    }
-    if matches!(head, 0xde..=0xdf) {
-        return ieee7_dict(data, offset, 0xbf32 + u16::from(head));
+    if matches!(head, 0x5c | 0x5e..=0xa3 | 0xa5..=0xdf) {
+        return ieee7_dict(data, offset, dict_head(head)?);
     }
     decode_in_surface_row_lane(data, offset, cache)
 }
@@ -764,7 +749,7 @@ pub(crate) fn decode_named_surface_radius(
         return ieee8(data, offset, 0x3f);
     }
     if matches!(head, 0x5b..=0xa3) {
-        return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
+        return ieee7_dict(data, offset, positive_dict_head(head)?);
     }
     if head == 0xb7 {
         return decode_positive_dict(data, offset);
@@ -794,7 +779,7 @@ pub(crate) fn decode_named_positive_dict_scalar(
 ) -> Option<(f64, usize)> {
     let head = *data.get(offset)?;
     if matches!(head, 0x5b..=0xa3) {
-        return ieee7_dict(data, offset, 0x3f75 + u16::from(head));
+        return ieee7_dict(data, offset, positive_dict_head(head)?);
     }
     if matches!(head, 0x71 | 0x74 | 0x76 | 0x81 | 0x90 | 0x91 | 0xb7) {
         return decode_positive_dict(data, offset);
@@ -1277,21 +1262,16 @@ pub(crate) enum PlaneSupportFrameLayout {
 const EPS_PLANE_LAYOUT_NONZERO: f64 = 1.0e-6;
 const EPS_PLANE_LAYOUT_RELATIVE: f64 = 1.0e-9;
 
-fn valid_equal_scale_orthogonal_directions(first: [f64; 3], second: [f64; 3]) -> bool {
-    let first_magnitude = first.iter().map(|value| value * value).sum::<f64>().sqrt();
-    let second_magnitude = second.iter().map(|value| value * value).sum::<f64>().sqrt();
+pub(crate) fn valid_equal_scale_orthogonal_directions(first: [f64; 3], second: [f64; 3]) -> bool {
+    let first_magnitude = crate::vecmath::dot(first, first).sqrt();
+    let second_magnitude = crate::vecmath::dot(second, second).sqrt();
     let scale = first_magnitude.max(second_magnitude).max(1.0);
     first_magnitude.is_finite()
         && second_magnitude.is_finite()
         && first_magnitude > EPS_PLANE_LAYOUT_NONZERO
         && second_magnitude > EPS_PLANE_LAYOUT_NONZERO
         && (first_magnitude - second_magnitude).abs() <= EPS_PLANE_LAYOUT_RELATIVE * scale
-        && first
-            .into_iter()
-            .zip(second)
-            .map(|(first, second)| first * second)
-            .sum::<f64>()
-            .abs()
+        && crate::vecmath::dot(first, second).abs()
             <= EPS_PLANE_LAYOUT_RELATIVE * first_magnitude * second_magnitude
 }
 
@@ -1427,10 +1407,16 @@ fn decode_support_frame_productions(
     }
     let primary = decode_local_system_slot_prefix(body, cache, LocalSystemVariant::PlaneSupport)
         .map(|prefix| {
-            let layout = if matches!(body.first(), Some(0x0e | 0x0f | 0x10 | 0x18)) {
+            let layout = plane_support_layout(&prefix.values, prefix.saw_zero_slot_prefix);
+            let layout = if matches!(body.first(), Some(0x0e | 0x0f | 0x10 | 0x18))
+                && layout != PlaneSupportFrameLayout::MatrixColumns
+            {
+                // Compact support prefixes use the same numeric shape as a
+                // direct frame. Their field grammar, not the values alone,
+                // identifies the two in-plane support directions.
                 PlaneSupportFrameLayout::SupportTriples
             } else {
-                plane_support_layout(&prefix.values, prefix.saw_zero_slot_prefix)
+                layout
             };
             (prefix.values, prefix.cursor, layout)
         });
@@ -1837,6 +1823,53 @@ fn decode_positional_torus_local_system_slots(
     })
 }
 
+/// Result of [`decode_shared_local_system_token`].
+pub(crate) enum SharedLocalSystemToken {
+    Matched(&'static [f64], usize),
+    /// A truncated `[0x18, 0xe5]` with fewer than three remaining slots must
+    /// refuse the whole `local_sys` prefix instead of falling through.
+    Refuse,
+    NoMatch,
+}
+
+/// Shared special-token dispatch for sequential 12-slot `local_sys` prefixes:
+/// trailing `0x18 -> 0`, `[0x18, 0xe5] -> [0, 1, 0]`, `0x18` before
+/// `0x10 | 0xe4 | 0xe6` (or `0xe7` in named bodies) or a valid coordinate
+/// opener -> `0`, and `0x10 -> 0`.
+pub(crate) fn decode_shared_local_system_token(
+    body: &[u8],
+    cursor: usize,
+    allow_inherited_lookahead: bool,
+    allow_trailing_zero: bool,
+    remaining_slots: usize,
+    next_is_valid_coordinate: impl FnOnce() -> bool,
+) -> SharedLocalSystemToken {
+    let Some(&head) = body.get(cursor) else {
+        return SharedLocalSystemToken::NoMatch;
+    };
+    if allow_trailing_zero && head == 0x18 && cursor + 1 == body.len() {
+        return SharedLocalSystemToken::Matched(&[0.0], cursor + 1);
+    }
+    if body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5]) {
+        return if remaining_slots >= 3 {
+            SharedLocalSystemToken::Matched(&[0.0, 1.0, 0.0], cursor + 2)
+        } else {
+            SharedLocalSystemToken::Refuse
+        };
+    }
+    if head == 0x18
+        && (body.get(cursor + 1).is_some_and(|byte| {
+            matches!(byte, 0x10 | 0xe4 | 0xe6) || (allow_inherited_lookahead && *byte == 0xe7)
+        }) || next_is_valid_coordinate())
+    {
+        return SharedLocalSystemToken::Matched(&[0.0], cursor + 1);
+    }
+    if head == 0x10 {
+        return SharedLocalSystemToken::Matched(&[0.0], cursor + 1);
+    }
+    SharedLocalSystemToken::NoMatch
+}
+
 fn decode_local_system_slot_prefix(
     body: &[u8],
     cache: &ScalarCache,
@@ -1872,74 +1905,65 @@ fn decode_local_system_slot_prefix(
     let mut cursor = 0;
     let mut saw_zero_slot_prefix = false;
     while cursor < body.len() && count < values.len() {
-        if body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5]) {
-            if matches!(variant, LocalSystemVariant::Feature) && count == 4 {
-                values
-                    .get_mut(count..count + 5)?
-                    .copy_from_slice(&[0.0, 0.0, 1.0, 0.0, 0.0]);
-                count += 5;
-            } else {
-                values
-                    .get_mut(count..count + 3)?
-                    .copy_from_slice(&[0.0, 1.0, 0.0]);
-                count += 3;
-            }
+        if matches!(variant, LocalSystemVariant::Feature)
+            && count == 4
+            && body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5])
+        {
+            values
+                .get_mut(count..count + 5)?
+                .copy_from_slice(&[0.0, 0.0, 1.0, 0.0, 0.0]);
+            count += 5;
             cursor += 2;
             continue;
         }
-        if body.get(cursor) == Some(&0x18)
-            && body
-                .get(cursor + 1)
-                .is_some_and(|byte| matches!(byte, 0x10 | 0xe4 | 0xe6))
-        {
-            saw_zero_slot_prefix = true;
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
-        }
-        if matches!(variant, LocalSystemVariant::PlaneSupport)
-            && body.get(cursor) == Some(&0x18)
-            && count < 11
-            && (decode_plane_support_coordinate(body, cursor + 1, count + 1, cache).is_some()
-                || surface_row_tiny_literal(body, cursor + 1).is_some())
-        {
-            saw_zero_slot_prefix = true;
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
-        }
-        if matches!(variant, LocalSystemVariant::PositionalCylinder)
-            && body.get(cursor) == Some(&0x18)
-            && count < 11
-            && decode_positional_cylinder_support_coordinate(body, cursor + 1, count + 1, cache)
-                .is_some()
-        {
-            saw_zero_slot_prefix = true;
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
-        }
-        if body.get(cursor) == Some(&0x10) {
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
-        }
-        if !matches!(variant, LocalSystemVariant::Explicit)
-            && body.get(cursor) == Some(&0x18)
-            && cursor + 1 == body.len()
-        {
-            saw_zero_slot_prefix = true;
-            values[count] = 0.0;
-            count += 1;
-            cursor += 1;
-            continue;
+        match decode_shared_local_system_token(
+            body,
+            cursor,
+            false,
+            !matches!(variant, LocalSystemVariant::Explicit),
+            values.len() - count,
+            || {
+                count < 11
+                    && match variant {
+                        LocalSystemVariant::PlaneSupport => {
+                            decode_plane_support_coordinate(body, cursor + 1, count + 1, cache)
+                                .is_some()
+                                || surface_row_tiny_literal(body, cursor + 1).is_some()
+                        }
+                        LocalSystemVariant::PositionalCylinder => {
+                            decode_positional_cylinder_support_coordinate(
+                                body,
+                                cursor + 1,
+                                count + 1,
+                                cache,
+                            )
+                            .is_some()
+                        }
+                        _ => false,
+                    }
+            },
+        ) {
+            SharedLocalSystemToken::Matched(token_values, next) => {
+                if body[cursor] == 0x18 && token_values.len() == 1 {
+                    saw_zero_slot_prefix = true;
+                }
+                values
+                    .get_mut(count..count + token_values.len())?
+                    .copy_from_slice(token_values);
+                count += token_values.len();
+                cursor = next;
+                continue;
+            }
+            SharedLocalSystemToken::Refuse => return None,
+            SharedLocalSystemToken::NoMatch => {}
         }
         let row = decode_in_row_lane(body, cursor, cache);
         let (value, next) = match (variant, count) {
+            (LocalSystemVariant::PlaneSupport, 9..=11)
+                if matches!(body.get(cursor), Some(0x00..=0x02)) =>
+            {
+                plane_constant_replacement(body, cursor)?
+            }
             (LocalSystemVariant::PlaneSupport, 0..=8) => {
                 decode_plane_support_coordinate(body, cursor, count, cache)
                     .or_else(|| surface_row_tiny_literal(body, cursor))?
@@ -2080,23 +2104,34 @@ pub(crate) fn rotation_plane_axes(values: &[f64; 12]) -> Option<([f64; 3], [f64;
     ))
 }
 
+fn plane_rotation_direction(
+    body: &[u8],
+    offset: usize,
+    slot: usize,
+    cache: &ScalarCache,
+) -> Option<(f64, usize)> {
+    match *body.get(offset)? {
+        0x41 | 0x45 | 0x71 | 0xb9 => decode_plane_support_coordinate(body, offset, slot, cache),
+        0xa4 => ieee7_dict(body, offset, 0xbfc0),
+        head => {
+            let dict = dict_head(head)?;
+            ieee7_dict(body, offset, dict)
+        }
+    }
+}
+
 fn rotation_plane_prefix(body: &[u8], cache: &ScalarCache) -> Option<([f64; 9], usize)> {
-    let explicit_direction = |offset| matches!(body.get(offset), Some(0x41 | 0x45 | 0x71 | 0xb9));
-    explicit_direction(0).then_some(())?;
-    let (a, cursor) = decode_plane_support_coordinate(body, 0, 0, cache)?;
+    let (a, cursor) = plane_rotation_direction(body, 0, 0, cache)?;
     (body.get(cursor) == Some(&0x18)).then_some(())?;
-    explicit_direction(cursor + 1).then_some(())?;
-    let (b, cursor) = decode_plane_support_coordinate(body, cursor + 1, 2, cache)?;
+    let (b, cursor) = plane_rotation_direction(body, cursor + 1, 2, cache)?;
     let middle = match body.get(cursor..cursor + 3)? {
         [0x18, 0x0f, 0x18] => 1.0,
         [0x18, 0x10, 0x18] => -1.0,
         _ => return None,
     };
-    explicit_direction(cursor + 3).then_some(())?;
-    let (c, cursor) = decode_plane_support_coordinate(body, cursor + 3, 6, cache)?;
+    let (c, cursor) = plane_rotation_direction(body, cursor + 3, 6, cache)?;
     (body.get(cursor) == Some(&0x18)).then_some(())?;
-    explicit_direction(cursor + 1).then_some(())?;
-    let (d, cursor) = decode_plane_support_coordinate(body, cursor + 1, 8, cache)?;
+    let (d, cursor) = plane_rotation_direction(body, cursor + 1, 8, cache)?;
     [a, b, c, d]
         .into_iter()
         .all(|value| value != 0.0)
@@ -2628,6 +2663,7 @@ pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(
         0x14 => 3.0 * std::f64::consts::FRAC_PI_2,
         0x15 => -std::f64::consts::PI,
         0x16 => -std::f64::consts::FRAC_PI_2,
+        0x17 => -std::f64::consts::TAU,
         0x18 => 0.0,
         _ => return None,
     };
@@ -2779,12 +2815,28 @@ pub(crate) fn decode_stateful_scalar_run(
         let value = f64::from_be_bytes(image);
         return value.is_finite().then_some((value, 1, cursor + 4));
     }
-    if matches!(kind, StatefulScalarKind::Plane) && token == 0xec {
+    if matches!(kind, StatefulScalarKind::Plane | StatefulScalarKind::Pcurve) && token == 0xec {
         let mut image = [0; 8];
         image[..7].copy_from_slice(body.get(cursor + 1..cursor + 8)?);
         // endian-exception: reconstructed-scalar
         let value = f64::from_be_bytes(image);
         return value.is_finite().then_some((value, 1, cursor + 8));
+    }
+    if matches!(kind, StatefulScalarKind::Pcurve) && token == 0xa4 {
+        let (value, end) = ieee7_dict(body, cursor, 0xbfc0)?;
+        return value.is_finite().then_some((value, 1, end));
+    }
+    if matches!(kind, StatefulScalarKind::Pcurve) {
+        if let Some(angle) = sweep::angle(token) {
+            return Some((angle, 1, cursor + 1));
+        }
+        if token == 0x00 {
+            if let Some(base) = body.get(cursor + 1).copied().and_then(sweep::angle) {
+                let low = *body.get(cursor + 2)?;
+                let value = f64::from_bits((base.to_bits() & !0xff) | u64::from(low));
+                return value.is_finite().then_some((value, 1, cursor + 3));
+            }
+        }
     }
     if matches!(
         kind,

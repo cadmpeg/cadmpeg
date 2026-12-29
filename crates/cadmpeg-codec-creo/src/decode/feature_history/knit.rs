@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Filled, knit, draft, thicken, and result-topology feature recipes.
 
-use super::super::sketch_ids::model_sketch_id;
+use super::super::sketch_ids::model_sketch_id_with_counts;
 use super::super::uniqueness::unique_feature_profile_definition;
 use super::axes::model_feature_order;
 use super::dependencies::{
@@ -34,7 +34,9 @@ pub(in super::super) fn fill_operation(
         &scan.features.section_transforms,
         feature_id,
     ) {
-        Some(definition) => model_sketch_id(scan, definition),
+        Some(definition) => {
+            model_sketch_id_with_counts(source_carriers.definition_counts(scan), definition)
+        }
         None => None,
     };
     Operation::Fill(

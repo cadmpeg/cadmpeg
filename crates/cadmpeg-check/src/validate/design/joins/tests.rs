@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An `Apply` with `Join` needs a body to join in its stored input state.
 
-use crate::validate::design::fixture::{assert_finding, design_findings, set_base};
+use crate::validate::design::fixture::{assert_finding, set_base};
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::Extrude;
@@ -31,11 +31,14 @@ const JOIN: Boolean = Boolean::Apply {
 };
 
 fn join_findings(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
-        .into_iter()
-        .filter(|finding| finding.rule.as_str() == "design.join-input-holds-no-target-body")
-        .map(|finding| finding.message)
-        .collect()
+    crate::validate::design::fixture::design_rule_findings(
+        ir,
+        "design.join-input-holds-no-target-body",
+        None,
+    )
+    .into_iter()
+    .map(|finding| finding.message)
+    .collect()
 }
 
 #[test]

@@ -95,6 +95,7 @@ fn split_spherical_cap() -> DecodedFace<'static> {
         },
         inner: vec![],
         failed_sites: BTreeMap::new(),
+        alternate_lines_bounded: std::cell::Cell::new(false),
     }
 }
 
@@ -155,4 +156,84 @@ fn a_retry_needs_a_new_site_of_an_own_vertex() {
     assert_eq!(face.failed_sites.len(), 3);
     let patch = face.retry(&vertices).expect("witnessed split");
     assert_eq!(patch.sides.len(), 4);
+}
+
+#[test]
+fn sphere_circle_trim_rejects_offset_v0_and_out_of_range_u_bounds() {
+    use crate::test_support::test_b2::append_b2_frame;
+    use crate::wire::bytes::AllocationReferenceEncoding;
+    use crate::wire::records::consolidated_records;
+
+    let trim_for = |u_bounds: [f64; 2], v0: f64| {
+        let mut payload = vec![5];
+        for value in [
+            u_bounds[0],
+            u_bounds[1],
+            v0,
+            v0 + 2.0 * std::f64::consts::TAU,
+        ] {
+            payload.extend(value.to_le_bytes());
+        }
+        for selector in [[1.0_f64, 0.0, 0.0], [0.0, -1.0, 0.0]] {
+            payload.extend([0x41, 0x11, 0x82]);
+            for value in selector {
+                payload.extend(value.to_le_bytes());
+            }
+            payload.extend([0x41, 0x05, 0x81]);
+            for value in [0.6_f64, 1.0, 0.0] {
+                payload.extend(value.to_le_bytes());
+            }
+            payload.extend([0x41, 0x1d]);
+            for value in [2.0_f64, 0.75, -0.5, 0.25, 0.0] {
+                payload.extend(value.to_le_bytes());
+            }
+        }
+        let mut bytes = Vec::new();
+        append_b2_frame(&mut bytes, 0x5d, &[1]);
+        append_b2_frame(&mut bytes, 0x5d, &[1]);
+        append_b2_frame(&mut bytes, 0x5e, &[5, 9, 5, 1, 1, 1]);
+        append_b2_frame(&mut bytes, 0x1d, &payload);
+        let records = consolidated_records(&bytes);
+        let source = Source {
+            referenced_tensors: std::cell::RefCell::default(),
+            bytes: &bytes,
+            records: &records,
+            tensors: &BTreeMap::new(),
+            physical: Some,
+            rolling: RollingSupports::default(),
+            resolve: |index: usize, reference: AllocationReference| {
+                let value = usize::try_from(reference.value).ok()?;
+                match reference.encoding {
+                    AllocationReferenceEncoding::OwnedChild => {
+                        index.checked_add(1)?.checked_add(value)
+                    }
+                    AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
+                    _ => None,
+                }
+            },
+        };
+        let mut carrier = split_spherical_cap().carrier;
+        if let Carrier::Sphere(ref mut sphere) = carrier {
+            sphere.chart_origin =
+                cadmpeg_ir::scalar::FiniteReal::new(-std::f64::consts::TAU).expect("origin");
+        }
+        let refs = [5_u8, 9_u8];
+        let mut at = 0;
+        let mut refusal = LaneRefusals::new();
+        source
+            .trim(4, &refs, &mut at, &carrier, &mut refusal, None)
+            .map(|trim| trim.sphere_circle.is_some())
+    };
+
+    assert_eq!(trim_for([0.4, 1.2], -std::f64::consts::TAU), Some(true));
+    assert_eq!(
+        trim_for([0.4, 1.2], -std::f64::consts::TAU + 0.1),
+        None,
+        "offset v0 must be rejected by Source::trim"
+    );
+    assert_eq!(
+        trim_for([0.4, 2.5], -std::f64::consts::TAU),
+        None,
+        "out-of-range u bounds must be rejected by Source::trim"
+    );
 }

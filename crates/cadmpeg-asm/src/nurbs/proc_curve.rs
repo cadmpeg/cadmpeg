@@ -73,6 +73,36 @@ pub struct EmbeddedTwoSidedOffset {
     pub offsets: [f64; 2],
 }
 
+/// Operand curves and base point of a cacheless `sumsur` support surface whose
+/// chart matches its native pcurve.
+#[derive(Clone)]
+pub struct EmbeddedSumSupport {
+    /// First operand curve in document units.
+    pub first: CurveGeometry,
+    /// Second operand curve in document units.
+    pub second: CurveGeometry,
+    /// Base point subtracted from the sum of the two curves.
+    pub basepoint: Vector3,
+    /// Optional revision-gated metadata when serialized with a revision header.
+    pub revision_form: Option<cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm>,
+}
+
+/// Supports, spine, and radius offsets of a cacheless `rbblnsur` rolling-ball
+/// blend support surface. Native pcurves use `(u = cross-section, v = spine)`
+/// while the neutral `Blend` chart uses `(u = spine, v = cross-section)`, so
+/// pcurves on this slot are transposed via [`SupportChart::Swapped`].
+#[derive(Clone)]
+pub struct EmbeddedBlendSupport {
+    /// Ordered blend support surfaces.
+    pub supports: [Option<SurfaceGeometry>; 2],
+    /// Rolling-ball spine curve.
+    pub spine: NurbsCurve,
+    /// Signed radius offsets in millimetres.
+    pub radius_offsets: [f64; 2],
+    /// Cross-section shape.
+    pub cross_section: cadmpeg_ir::geometry::blends::BlendCrossSection,
+}
+
 /// Native support presence and its optional standalone geometry cache.
 #[derive(Clone)]
 pub enum SupportSlot {
@@ -86,13 +116,21 @@ pub enum SupportSlot {
     /// length of a line profile or the angle of a circle profile, and its `v`
     /// is the path angle, as its pcurves store them.
     Helix(Box<HelixSurfaceConstruction>),
+    /// A cacheless sum surface whose `(u, v)` parameterization matches its
+    /// native pcurve directly.
+    Sum(Box<EmbeddedSumSupport>),
+    /// A cacheless rolling-ball blend surface whose native `(u, v)` pcurve
+    /// coordinates are transposed into neutral `(spine, cross-section)` order.
+    Blend(Box<EmbeddedBlendSupport>),
 }
 
 impl SupportSlot {
     pub(crate) fn into_surface(self) -> Option<SurfaceGeometry> {
         match self {
             Self::Surface(surface) => Some(surface),
-            Self::Absent | Self::DeclaredOnly | Self::Helix(_) => None,
+            Self::Absent | Self::DeclaredOnly | Self::Helix(_) | Self::Sum(_) | Self::Blend(_) => {
+                None
+            }
         }
     }
 }
@@ -741,7 +779,10 @@ fn selected_support_pcurve<'a>(
     slot: usize,
 ) -> Option<&'a PcurveNurbs> {
     match surfaces.get(slot)? {
-        SupportSlot::Surface(_) | SupportSlot::Helix(_) => pcurves.get(slot)?.as_ref(),
+        SupportSlot::Surface(_)
+        | SupportSlot::Helix(_)
+        | SupportSlot::Sum(_)
+        | SupportSlot::Blend(_) => pcurves.get(slot)?.as_ref(),
         SupportSlot::Absent | SupportSlot::DeclaredOnly => None,
     }
 }
@@ -763,7 +804,11 @@ fn selected_pcurve(decoded: &DecodedProceduralCurve, slot: usize) -> Option<&Pcu
         ProceduralCurveConstruction::Intersection(context, _) => {
             match context.surfaces.get(slot)? {
                 SupportSlot::Absent => return None,
-                SupportSlot::DeclaredOnly | SupportSlot::Surface(_) | SupportSlot::Helix(_) => {}
+                SupportSlot::DeclaredOnly
+                | SupportSlot::Surface(_)
+                | SupportSlot::Helix(_)
+                | SupportSlot::Sum(_)
+                | SupportSlot::Blend(_) => {}
             }
             context.pcurves.get(slot)?.as_ref()
         }
@@ -2785,6 +2830,31 @@ fn cacheless_support(decoded: DecodedProceduralSurface) -> SupportSlot {
         {
             SupportSlot::Helix(construction)
         }
+        DecodedProceduralSurfaceDefinition::Sum {
+            first,
+            second,
+            basepoint,
+            revision_form,
+        } => SupportSlot::Sum(Box::new(EmbeddedSumSupport {
+            first,
+            second,
+            basepoint,
+            revision_form,
+        })),
+        DecodedProceduralSurfaceDefinition::Blend {
+            supports,
+            spine: Some(spine),
+            radius_offsets,
+            cross_section,
+            native: None,
+        } if supports.iter().all(Option::is_some) => {
+            SupportSlot::Blend(Box::new(EmbeddedBlendSupport {
+                supports: *supports,
+                spine,
+                radius_offsets,
+                cross_section,
+            }))
+        }
         _ => SupportSlot::DeclaredOnly,
     }
 }
@@ -2817,7 +2887,12 @@ fn resolve_support(
                     slot.or(declared)?
                 }
             };
-            (surface, cache_chart(scope, Some(table)))
+            let chart = if matches!(surface, SupportSlot::Blend(_)) {
+                Some(SupportChart::Swapped)
+            } else {
+                cache_chart(scope, Some(table))
+            };
+            (surface, chart)
         }
     };
     Some(Ok(EmbeddedSurfaceWithBounds {
