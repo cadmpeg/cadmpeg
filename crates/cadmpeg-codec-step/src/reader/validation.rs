@@ -72,7 +72,8 @@ pub(super) fn decode(
         });
     }
     if !exchange.has_entity("PROPERTY_DEFINITION_REPRESENTATION") {
-        let (claims, losses) = materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        let (claims, losses) =
+            materials::decode(exchange, geometry, definitions_by_shape, ir, ctx)?;
         return Ok(StageOutcome {
             value: (),
             claims: claims.into(),
@@ -287,7 +288,7 @@ pub(super) fn decode(
         !matches!(&attribute.target.entity, AttributeTarget::Point(point) if removed_points.contains(point.as_str()))
     });
     let (material_claims, mut material_losses) =
-        materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        materials::decode(exchange, geometry, definitions_by_shape, ir, ctx)?;
     typed.extend(material_claims);
     losses.append(&mut material_losses);
     quality_reports::check_exchange(exchange, &mut losses);

@@ -336,3 +336,335 @@ fn a_material_without_a_name_or_density_is_reported() {
     assert!(back.ir().model.physical_materials.is_empty());
     assert!(back.ir().model.mass_properties.is_empty());
 }
+
+#[test]
+fn ap242_round_trips_mass_centroid_inertia_with_frame_and_thermal_expansion() {
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::physics::material_data::{
+        MaterialAxes, MaterialBasis, MaterialConditions, MaterialData, MaterialProperty,
+        MaterialSource, MaterialValue, TemperatureApplicability,
+    };
+    use cadmpeg_ir::physics::PrincipalInertia;
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
+    use cadmpeg_ir::transform::Transform;
+
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let mut steel = material(
+        "steel",
+        "Steel",
+        Some(7800.0 / CUBIC_MILLIMETRES_PER_CUBIC_METRE),
+    );
+    let mut data = MaterialData::default();
+    data.sources.push(MaterialSource::new("lab-ref".to_owned()));
+    let mut cte = MaterialProperty::new(
+        MaterialValue::ThermalExpansion {
+            axes: MaterialAxes::Principal,
+            expansion: [
+                FiniteReal::new(10.0e-6).unwrap(),
+                FiniteReal::new(20.0e-6).unwrap(),
+                FiniteReal::new(30.0e-6).unwrap(),
+            ],
+        },
+        MaterialConditions {
+            temperature_range: Some([PositiveReal::new(293.15), PositiveReal::new(353.15)]),
+            ..MaterialConditions::default()
+        },
+    );
+    cte.source = Some("lab-ref".to_owned());
+    cte.basis = Some(MaterialBasis::Nominal);
+    data.properties.push(cte);
+    steel.data = Some(Box::new(data));
+
+    let mut part = mass_of(&ir, "part", &steel);
+    part.mass = PositiveReal::new(0.156);
+    part.center_of_mass = FinitePoint3::new(Point3::new(50.0, 10.0, 5.0));
+    let mut inertia = PrincipalInertia::new([
+        NonNegativeReal::new(6.5).unwrap(),
+        NonNegativeReal::new(131.3).unwrap(),
+        NonNegativeReal::new(135.2).unwrap(),
+    ]);
+    inertia.axes = Transform::affine([
+        [0.0, -1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    part.inertia = Some(inertia);
+    ir.model.physical_materials.push(steel);
+    ir.model.mass_properties.push(part);
+
+    for schema in [
+        StepSchema::Ap242Edition1,
+        StepSchema::Ap242Edition2,
+        StepSchema::Ap242Edition3,
+    ] {
+        let (bytes, report) = written_step(&ir, schema);
+        assert_eq!(
+            charged(&report, StepLossCode::MaterialPropertyNotWritten),
+            0,
+            "{schema:?}: {:?}",
+            report.losses
+        );
+        let back = decode_source(bytes);
+        let [mass] = back.ir().model.mass_properties.as_slice() else {
+            panic!("{schema:?}: {:?}", back.ir().model.mass_properties);
+        };
+        assert!(
+            (mass.mass.unwrap().get() - 0.156).abs() < 1e-12,
+            "{schema:?}"
+        );
+        let cg = mass.center_of_mass.unwrap().get();
+        assert_eq!([cg.x, cg.y, cg.z], [50.0, 10.0, 5.0], "{schema:?}");
+        let inertia = mass.inertia.as_ref().expect("inertia");
+        assert!((inertia.moments[0].get() - 6.5).abs() < 1e-12, "{schema:?}");
+        assert!(
+            (inertia.moments[1].get() - 131.3).abs() < 1e-12,
+            "{schema:?}"
+        );
+        assert!(
+            (inertia.moments[2].get() - 135.2).abs() < 1e-12,
+            "{schema:?}"
+        );
+        assert!(inertia.axes.is_some(), "{schema:?}");
+
+        let [mat] = back.ir().model.physical_materials.as_slice() else {
+            panic!("{schema:?}: {:?}", back.ir().model.physical_materials);
+        };
+        let prop = &mat.data.as_deref().expect("data").properties[0];
+        assert_eq!(prop.source.as_deref(), Some("lab-ref"), "{schema:?}");
+        assert_eq!(prop.basis, Some(MaterialBasis::Nominal), "{schema:?}");
+        assert_eq!(
+            prop.conditions.temperature_applicability(343.15),
+            TemperatureApplicability::InRange,
+            "{schema:?}"
+        );
+        assert_eq!(
+            prop.conditions.temperature_applicability(373.15),
+            TemperatureApplicability::OutOfRange,
+            "{schema:?}"
+        );
+    }
+
+    // Narrow upper temperature limit on A to 60 C (333.15 K): 70 C (343.15 K) is now
+    // outside the declared interval while density remains 7800 kg/m3.
+    ir.model.physical_materials[0]
+        .data
+        .as_deref_mut()
+        .expect("data")
+        .properties[0]
+        .conditions
+        .temperature_range
+        .get_or_insert([None, None])[1] = PositiveReal::new(333.15);
+    let (narrow_bytes, narrow_report) = written_step(&ir, StepSchema::Ap242Edition3);
+    assert_eq!(
+        charged(&narrow_report, StepLossCode::MaterialPropertyNotWritten),
+        0
+    );
+    let narrow_back = decode_source(narrow_bytes);
+    let narrow_mass = &narrow_back.ir().model.mass_properties[0];
+    assert!(
+        (narrow_mass.density.unwrap().get() * CUBIC_MILLIMETRES_PER_CUBIC_METRE - 7800.0).abs()
+            < 1e-6
+    );
+    let narrow_prop = &narrow_back.ir().model.physical_materials[0]
+        .data
+        .as_deref()
+        .expect("data")
+        .properties[0];
+    assert_eq!(
+        narrow_prop.conditions.temperature_applicability(343.15),
+        TemperatureApplicability::OutOfRange
+    );
+}
+
+#[test]
+fn non_ap242_profiles_name_lost_mass_frame_and_condition_for_strict_refusal() {
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::physics::material_data::{
+        MaterialAxes, MaterialConditions, MaterialData, MaterialProperty, MaterialValue,
+    };
+    use cadmpeg_ir::physics::PrincipalInertia;
+    use cadmpeg_ir::report::strictness::Strictness;
+    use cadmpeg_ir::report::Severity;
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
+
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let mut steel = material(
+        "steel",
+        "Steel",
+        Some(7800.0 / CUBIC_MILLIMETRES_PER_CUBIC_METRE),
+    );
+    let mut data = MaterialData::default();
+    data.properties.push(MaterialProperty::new(
+        MaterialValue::ThermalExpansion {
+            axes: MaterialAxes::Principal,
+            expansion: [
+                FiniteReal::new(10.0e-6).unwrap(),
+                FiniteReal::new(20.0e-6).unwrap(),
+                FiniteReal::new(30.0e-6).unwrap(),
+            ],
+        },
+        MaterialConditions {
+            temperature_range: Some([PositiveReal::new(293.15), PositiveReal::new(353.15)]),
+            ..MaterialConditions::default()
+        },
+    ));
+    steel.data = Some(Box::new(data));
+    let mut part = mass_of(&ir, "part", &steel);
+    part.mass = PositiveReal::new(0.156);
+    part.center_of_mass = FinitePoint3::new(Point3::new(50.0, 10.0, 5.0));
+    part.inertia = Some(PrincipalInertia::new([
+        NonNegativeReal::new(6.5).unwrap(),
+        NonNegativeReal::new(131.3).unwrap(),
+        NonNegativeReal::new(135.2).unwrap(),
+    ]));
+    ir.model.physical_materials.push(steel);
+    ir.model.mass_properties.push(part);
+
+    let strict = Strictness {
+        pinned: true,
+        floor: Some(Severity::Warning),
+        ..Strictness::default()
+    };
+    for schema in [
+        StepSchema::Ap203Edition1,
+        StepSchema::Ap203Edition2,
+        StepSchema::Ap214,
+    ] {
+        let (_, report) = written_step(&ir, schema);
+        let refused = strict.first_refused(&report.losses, false);
+        assert!(refused.is_some(), "{schema:?} must refuse strict write");
+        let combined: String = report
+            .losses
+            .iter()
+            .filter(|l| l.code == StepLossCode::MaterialPropertyNotWritten.kind())
+            .map(|l| l.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for word in ["unit", "frame", "condition"] {
+            assert!(
+                combined.contains(word),
+                "{schema:?} losses should name '{word}': {combined}"
+            );
+        }
+    }
+}
+
+#[test]
+fn equal_label_materials_keep_separate_owners_across_swap() {
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
+
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let def_a = ir.model.product_definitions[0].id.clone();
+    let def_b = ProductDefinitionId::mint("test:model:product_definition#B").unwrap();
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::new(def_b.clone(), Storage::Embedded));
+
+    let mat_a = material(
+        "mat-a",
+        "Steel",
+        Some(7800.0 / CUBIC_MILLIMETRES_PER_CUBIC_METRE),
+    );
+    let mat_b = material(
+        "mat-b",
+        "Steel",
+        Some(3900.0 / CUBIC_MILLIMETRES_PER_CUBIC_METRE),
+    );
+
+    let mass_a = MassProperties {
+        id: MassPropertiesId::mint("test:model:mass-properties#A").unwrap(),
+        target: InstanceTarget::new(PhysicsTarget::Definition {
+            definition: def_a.clone(),
+        }),
+        mass: PositiveReal::new(0.156),
+        density: mat_a.density,
+        center_of_mass: None,
+        inertia: None,
+        material: Some(mat_a.id.clone()),
+    };
+    let mass_b = MassProperties {
+        id: MassPropertiesId::mint("test:model:mass-properties#B").unwrap(),
+        target: InstanceTarget::new(PhysicsTarget::Definition {
+            definition: def_b.clone(),
+        }),
+        mass: PositiveReal::new(0.078),
+        density: mat_b.density,
+        center_of_mass: None,
+        inertia: None,
+        material: Some(mat_b.id.clone()),
+    };
+    ir.model.physical_materials = vec![mat_a, mat_b];
+    ir.model.mass_properties = vec![mass_a, mass_b];
+
+    let (bytes, _) = written_step(&ir, StepSchema::Ap242Edition2);
+    let back = decode_source(bytes);
+    assert_eq!(back.ir().model.physical_materials.len(), 2);
+    assert_ne!(
+        back.ir().model.physical_materials[0].id,
+        back.ir().model.physical_materials[1].id
+    );
+    assert_eq!(
+        back.ir().model.physical_materials[0].name.as_deref(),
+        Some("Steel")
+    );
+    assert_eq!(
+        back.ir().model.physical_materials[1].name.as_deref(),
+        Some("Steel")
+    );
+    let sum: f64 = back
+        .ir()
+        .model
+        .mass_properties
+        .iter()
+        .map(|m| m.mass.unwrap().get())
+        .sum();
+    assert!((sum - 0.234).abs() < 1e-12);
+    let mut densities: Vec<f64> = back
+        .ir()
+        .model
+        .mass_properties
+        .iter()
+        .map(|m| m.density.unwrap().get() * CUBIC_MILLIMETRES_PER_CUBIC_METRE)
+        .collect();
+    densities.sort_by(f64::total_cmp);
+    assert!((densities[0] - 3900.0).abs() < 1e-6);
+    assert!((densities[1] - 7800.0).abs() < 1e-6);
+
+    // Swap density owners while leaving each originally supplied mass with its owner.
+    let density_a = ir.model.physical_materials[0].density;
+    let density_b = ir.model.physical_materials[1].density;
+    ir.model.physical_materials[0].density = density_b;
+    ir.model.physical_materials[1].density = density_a;
+    ir.model.mass_properties[0].density = density_b;
+    ir.model.mass_properties[1].density = density_a;
+    let (swapped_bytes, _) = written_step(&ir, StepSchema::Ap242Edition2);
+    let swapped = decode_source(swapped_bytes);
+    let swapped_sum: f64 = swapped
+        .ir()
+        .model
+        .mass_properties
+        .iter()
+        .map(|m| m.mass.unwrap().get())
+        .sum();
+    assert!((swapped_sum - 0.234).abs() < 1e-12);
+    let mut pairs: Vec<(f64, f64)> = swapped
+        .ir()
+        .model
+        .mass_properties
+        .iter()
+        .map(|m| {
+            (
+                m.mass.unwrap().get(),
+                m.density.unwrap().get() * CUBIC_MILLIMETRES_PER_CUBIC_METRE,
+            )
+        })
+        .collect();
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Owner B kept its original supplied mass 0.078 kg while receiving 7800 kg/m3.
+    assert!((pairs[0].0 - 0.078).abs() < 1e-12);
+    assert!((pairs[0].1 - 7800.0).abs() < 1e-6);
+    // Owner A kept its original supplied mass 0.156 kg while receiving 3900 kg/m3.
+    assert!((pairs[1].0 - 0.156).abs() < 1e-12);
+    assert!((pairs[1].1 - 3900.0).abs() < 1e-6);
+}

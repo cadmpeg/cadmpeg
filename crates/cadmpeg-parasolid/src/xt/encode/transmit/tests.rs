@@ -553,7 +553,7 @@ fn a_face_tolerance_states_its_metre_value() {
     assert_eq!(
         tolerances
             .iter()
-            .filter(|value| **value == crate::xt::driver::MISSING_TOLERANCE)
+            .filter(|value| **value == crate::records::fields::NULL_REAL)
             .count(),
         5
     );

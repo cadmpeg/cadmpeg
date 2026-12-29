@@ -39,18 +39,17 @@ impl MeshOperationRecords<'_> {
         ctx: &DecodeContext<'_>,
         index: u32,
     ) -> Result<Result<MeshTessellateScope, MeshOperationFraming>, CodecError> {
-        let record = match self.record(
+        self.decode_record(
             index,
-            "tessellate scope record",
-            SCOPE_TYPE_GUID,
-            SCOPE_BASE_TYPE_GUID,
-            "Fusion",
-            Some(SCOPE_TYPE_VERSION),
-        ) {
-            Ok(record) => record,
-            Err(error) => return Ok(Err(error)),
-        };
-        read_scope(ctx, record.window())
+            &super::RecordSpec {
+                label: "tessellate scope record",
+                type_guid: SCOPE_TYPE_GUID,
+                base_type_guid: SCOPE_BASE_TYPE_GUID,
+                module: "Fusion",
+                version: Some(SCOPE_TYPE_VERSION),
+            },
+            |record| read_scope(ctx, record.window()),
+        )
     }
 
     pub(crate) fn tessellate_operand(

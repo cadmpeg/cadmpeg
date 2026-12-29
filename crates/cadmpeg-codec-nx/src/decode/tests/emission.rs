@@ -666,7 +666,7 @@ fn decode_omits_surface_curve_missing_tolerance_sentinel() {
     put_f64(
         &mut stream,
         surface_curve + 25,
-        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
+        cadmpeg_parasolid::records::fields::NULL_REAL,
     );
     let result = decode_prt(prt_with_partition(&stream));
 

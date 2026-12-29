@@ -20,7 +20,7 @@ const GROUP_BASE: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 const LABEL_CODE_UNITS: std::ops::RangeInclusive<usize> = 0..=256;
 
 fn trailing_flags(row: &SegmentTypeData) -> Option<usize> {
-    let registered = row.has_base(GROUP_BASE) && row.module == DESIGN_MODULE_FUSION;
+    let registered = super::meta::has_module_and_base(row, DESIGN_MODULE_FUSION, GROUP_BASE);
     match (registered, row.version) {
         (true, 1) => Some(1),
         (true, 2) => Some(2),

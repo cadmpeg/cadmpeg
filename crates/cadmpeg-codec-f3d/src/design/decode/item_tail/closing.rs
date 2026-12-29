@@ -7,7 +7,6 @@ use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::records::feature::scope_layout::OptionalTailReference;
 use cadmpeg_f3d_native::records::identity::Located;
 
-use super::LOCAL_REFERENCE_LEN;
 use crate::design::decode::scopes::parameter_scope::tail_label;
 use crate::layout::named_parameter_scope_tail as tail;
 
@@ -65,15 +64,20 @@ impl ClosingForm {
             })
     }
 
-    /// The length up to the timestamp reference and with it, when no
-    /// reference states its type inline.
-    pub(super) fn length(self) -> usize {
-        self.slot.width() + tail::SECOND_REFERENCE
+    /// The length up to the timestamp reference and with it, when each
+    /// reference has length `ref_len` bytes.
+    pub(super) fn length(self, ref_len: usize) -> usize {
+        let middle = match self.slot {
+            OptionalTailReference::Present => ref_len,
+            OptionalTailReference::Null => 1,
+            OptionalTailReference::Absent => 0,
+        };
+        middle + tail::SECOND_REFERENCE
             - tail::PREVIOUS_HISTORY_STATE_ID
             - if self.second_epoch { 0 } else { EPOCH }
             + usize::from(self.marked)
             + 2
-            + 2 * LOCAL_REFERENCE_LEN
+            + 2 * ref_len
     }
 
     pub(in crate::design::decode) fn read(
