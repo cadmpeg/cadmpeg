@@ -212,7 +212,7 @@
             "trim_vertices": [],
             "variables": [
               {
-                "guess": 0.0,
+                "guess": 1.0,
                 "guess_body": "0f",
                 "homogeneity": 0,
                 "key": 7,
@@ -225,7 +225,7 @@
                 "variable_type": 1
               },
               {
-                "guess": 0.0,
+                "guess": 1.0,
                 "guess_body": "0f",
                 "homogeneity": 0,
                 "key": 7,

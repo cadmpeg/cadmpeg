@@ -145,7 +145,9 @@ pub(super) fn read_chamfer(
             && required!(bool_selector(ctx, properties, "FlipDirection", false)?);
         // A restore exchanges the two sides of a file older than version 1.
         let legacy_flip = kind == "PartDesign::Chamfer"
-            && program_version.is_some_and(|version| version.starts_with('0'))
+            && program_version
+                .and_then(crate::native::freecad_program_version)
+                .is_some_and(|version| version < (1, 0))
             && scalar_named(ctx, properties, "ChamferType")?
                 .is_some_and(|value| value.get() == 1.0 || value.get() == 2.0);
         return Ok(Some(ReadChamfer {

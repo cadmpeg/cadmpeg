@@ -142,7 +142,9 @@ pub fn legacy_run(data: &[u8]) {
     else {
         return;
     };
-    let streams = RunStreams::of(data);
+    let Ok(streams) = RunStreams::of_charged(&ctx, data) else {
+        return;
+    };
     let runs = streams.runs();
     for run in &runs {
         let _probe = run.at_file_offsets();

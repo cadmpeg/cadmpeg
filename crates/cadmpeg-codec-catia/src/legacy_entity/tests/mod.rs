@@ -407,11 +407,25 @@ fn a_repeated_fragmented_stream_is_held_once() {
         container::parse_outer_stream_directory_with_range(&file).expect("the outer directory");
     let one = directory.descriptors[0].clone();
     directory.descriptors = vec![one; 500];
-    let held = container::FragmentedStream::holding(&file, &directory, &[16]);
+    let held = container::FragmentedStream::holding(None, &file, &directory, &[16])
+        .expect("uncharged fragmented stream scan");
     let bytes = held
         .iter()
         .map(|stream| stream.bytes().len())
         .sum::<usize>();
     assert!(!held.is_empty());
     assert!(bytes <= file.len());
+
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_retained_bytes = 1;
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&file, &arena, &policy).expect("ctx");
+    let err = container::FragmentedStream::holding(Some(&ctx), &file, &directory, &[16])
+        .err()
+        .expect("retained limit exceeded");
+    assert!(
+        matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)),
+        "expected ResourceLimit, got {err:?}"
+    );
 }
