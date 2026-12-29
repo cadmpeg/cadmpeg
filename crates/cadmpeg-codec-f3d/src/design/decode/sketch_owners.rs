@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{DecodeContext, ParseError, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -13,115 +13,37 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::design::sketches::Sketches;
-use crate::layout::sketch_ordinal_collection_prefix as prefix;
-use crate::layout::sketch_owner_collection_legacy_list_prefix as legacy;
 use crate::layout::sketch_owner_reference as owner_ref;
 use crate::layout::sketch_owner_typed_reference as typed_owner_ref;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::native::F3dNative;
 
-use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
-use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use super::sketch::{
+    ordinal_collection_members, SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID,
+    SKETCH_ORDINAL_COLLECTION_GUID,
+};
 
-const COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
-
-#[derive(Debug)]
-enum OwnerError {
-    Framing,
-    Codec(CodecError),
-}
-
-impl From<ParseError> for OwnerError {
-    fn from(_: ParseError) -> Self {
-        Self::Framing
-    }
-}
-
-impl From<CodecError> for OwnerError {
-    fn from(error: CodecError) -> Self {
-        Self::Codec(error)
-    }
-}
-
-fn invalid(_: View<'_>) -> OwnerError {
-    OwnerError::Framing
-}
-
-fn reference(view: &mut View<'_>) -> Result<u64, OwnerError> {
+fn reference(view: &mut View<'_>) -> Option<u64> {
     let mut end = 0;
-    let parsed = take_reference(view.unread(), &mut end).ok_or_else(|| invalid(*view))?;
-    let (target, _) = parsed.local().ok_or_else(|| invalid(*view))?;
-    view.req_take(end)?;
-    Ok(target)
+    let parsed = take_reference(view.unread(), &mut end)?;
+    let (target, _) = parsed.local()?;
+    view.req_take(end).ok()?;
+    Some(target)
 }
 
-struct Collection {
-    members: Vec<u64>,
-    owner: Option<u64>,
-}
-
-fn parse_collection(
-    ctx: &DecodeContext<'_>,
-    mut view: View<'_>,
-    version: u32,
-) -> Result<Collection, OwnerError> {
-    let whole = view;
-    view.req_take(prefix::ZERO_RUN)?;
-    if view
-        .req_take(prefix::LEN - prefix::ZERO_RUN)?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
-        return Err(invalid(view));
-    }
-    let properties = PropertyBlock::read(view.unread(), 0).ok_or_else(|| invalid(view))?;
-    if properties.unsigned("crv_tag_id_idx").is_none() {
-        return Err(invalid(view));
-    }
-    view.req_take(properties.end())?;
-    if version == 3 {
-        view.req_take(legacy::LEN)?;
-    }
-    let declared = view.req_u32_le()?;
-    let count = view
-        .counted(u64::from(declared), owner_ref::LEN)
-        .ok_or_else(|| invalid(view))?;
-    let mut members = ctx.alloc_filled_bounded(count, 0, "F3D sketch collection members")?;
-    let mut run_is_typed = None;
-    for member in &mut members {
-        let mut end = 0;
-        let parsed = take_reference(view.unread(), &mut end).ok_or_else(|| invalid(view))?;
-        let Some((target, inline_type)) = parsed.local() else {
-            return Err(invalid(view));
-        };
-        let typed = match inline_type {
-            None => false,
-            Some(guid) => {
-                if version != 3 || !guid.eq_ignore_ascii_case(SKETCH_CONTAINER_TYPE_GUID) {
-                    return Err(invalid(view));
-                }
-                true
-            }
-        };
-        if target == 0 || *run_is_typed.get_or_insert(typed) != typed {
-            return Err(invalid(view));
-        }
-        view.req_take(end)?;
-        *member = target;
-    }
-    let owner = [typed_owner_ref::LEN, owner_ref::LEN]
+fn collection_owner(whole: View<'_>, members_end: usize) -> Option<u64> {
+    [typed_owner_ref::LEN, owner_ref::LEN]
         .into_iter()
         .find_map(|length| {
             let start = whole.end().checked_sub(length)?;
-            if start < view.position() {
+            if start < members_end {
                 return None;
             }
             let mut tail = whole.child(start, whole.end())?;
-            let target = reference(&mut tail).ok()?;
+            let target = reference(&mut tail)?;
             (tail.remaining() == 0).then_some(target)
-        });
-    Ok(Collection { members, owner })
+        })
 }
 
 pub(crate) struct Components<'a> {
@@ -131,7 +53,6 @@ pub(crate) struct Components<'a> {
 }
 
 pub(crate) fn read(
-    ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     native: &F3dNative,
     sketches: &Sketches,
@@ -158,7 +79,7 @@ pub(crate) fn read(
             scan,
             &entry.name,
             &meta,
-            COLLECTION_GUID,
+            SKETCH_ORDINAL_COLLECTION_GUID,
             "sketch owner collection",
         )?;
         let mut entities = BTreeMap::new();
@@ -174,29 +95,28 @@ pub(crate) fn read(
                 || frame.design_type.module != "Geometry"
                 || !frame
                     .design_type
-                    .has_base("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
+                    .has_base(SKETCH_CONTAINER_MEMBER_BASE_TYPE_GUID)
             {
                 continue;
             }
             let frame_view = view
                 .child(frame.start, frame.end)
                 .ok_or_else(|| CodecError::malformed("invalid sketch collection extent"))?;
-            let collection = match parse_collection(ctx, frame_view, frame.design_type.version) {
-                Ok(collection) => collection,
-                Err(OwnerError::Framing) => {
-                    losses.push(F3dLossCode::SketchOwnerUnresolved.note(
-                        "A sketch collection frame does not decode; its sketches remain at the design root.",
-                    ));
-                    continue;
-                }
-                Err(OwnerError::Codec(error)) => return Err(error),
+            let Some(collection) =
+                ordinal_collection_members(frame_view.unread(), frame.design_type.version)
+            else {
+                losses.push(F3dLossCode::SketchOwnerUnresolved.note(
+                    "A sketch collection frame does not decode; its sketches remain at the design root.",
+                ));
+                continue;
             };
-            let Some(owner) = collection.owner else {
+            let members_end = frame_view.position() + collection.end;
+            let Some(owner) = collection_owner(frame_view, members_end) else {
                 collection_owners.insert(
                     frame.entity_id,
                     Some(design_root(components.streams.get(&stream))),
                 );
-                root_members.extend(collection.members);
+                root_members.extend(collection.targets());
                 continue;
             };
             let definition = components
@@ -205,7 +125,7 @@ pub(crate) fn read(
                 .and_then(|stream| stream.roots.get(&owner))
                 .map(|owner| crate::record_ids::neutral_component_id(&owner.context_uuid));
             collection_owners.insert(frame.entity_id, definition.clone());
-            for member in collection.members {
+            for member in collection.targets() {
                 cadmpeg_core::decode::insert_unique_with(&mut entities, member, || {
                     definition.clone()
                 });

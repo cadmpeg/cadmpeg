@@ -100,6 +100,7 @@ pub(super) struct Places<'a> {
     placements: cadmpeg_ir::products::Placements<'a>,
     by_parent: KeyedOccurrences<'a>,
     by_definition: KeyedChildren<&'a ProductDefinitionId, usize>,
+    settled: KeyedChildren<&'a ProductDefinitionId, usize>,
 }
 
 pub(super) struct NamedPlace<'a> {
@@ -137,15 +138,18 @@ impl<'a> Places<'a> {
     ) -> Self {
         let parents = crate::tree::parent_ids(definitions, occurrences);
         let placements = cadmpeg_ir::products::Placements::new(definitions, occurrences);
+        let owned = || {
+            occurrences
+                .iter()
+                .enumerate()
+                .filter_map(|(at, child)| Some((&placements.owner(&child.id)?.id, at, child)))
+        };
+        let (by_definition, settled) = (keys.index(owned()), keys.settled_index(owned()));
         Self {
             occurrences,
             by_parent: keys.children(occurrences, &parents),
-            by_definition: keys.index(
-                occurrences
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(at, child)| Some((&placements.owner(&child.id)?.id, at, child))),
-            ),
+            by_definition,
+            settled,
             parents,
             placements,
         }
@@ -258,7 +262,9 @@ impl<'a> Places<'a> {
             Err(_) => return None,
             Ok(None) => {}
         }
-        let Some(Named::Child(last)) = self.by_definition.anywhere(keys.last()?.as_str()) else {
+        let key = keys.last()?.as_str();
+        let named = self.settled.anywhere(key);
+        let Some(Named::Child(last)) = named.or_else(|| self.by_definition.anywhere(key)) else {
             return None;
         };
         self.reached(&self.occurrences[last].id, owner)

@@ -68,6 +68,12 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
         retained_control_losses(nodes(&["LoftSurface"], "other"), &refused).len(),
         1
     );
+    let refused_all = std::collections::HashSet::from(["refused".to_owned()]);
+    assert!(retained_control_losses(
+        nodes(&["Sweep", "Loft", "LoftSurface"], "refused"),
+        &refused_all
+    )
+    .is_empty());
     assert!(retained_control_losses(Nodes::EMPTY, &std::collections::HashSet::new()).is_empty());
     assert!(retained_control_losses(
         nodes(&["Revolve"], "any"),
