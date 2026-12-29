@@ -1415,3 +1415,207 @@ fn unsafe_external_paths_stay_unresolved_and_rejected() {
         );
     }
 }
+
+#[test]
+fn axis_placement_damaged_ref_direction_rejected_without_silent_rotation() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+
+    let codec = StepCodec::default();
+    let base_xml = sample_domain_model_assembly("", "metre");
+    let target_ref = "<RefDirection>0.0,1.0,0.0</RefDirection>";
+    assert!(
+        base_xml.contains(target_ref),
+        "fixture must contain target RefDirection"
+    );
+
+    let transform_point = |t: cadmpeg_ir::transform::Transform, p: [f64; 3]| -> [f64; 3] {
+        let r = t.affine_rows();
+        [
+            r[0][0] * p[0] + r[0][1] * p[1] + r[0][2] * p[2] + r[0][3],
+            r[1][0] * p[0] + r[1][1] * p[1] + r[1][2] * p[2] + r[1][3],
+            r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2] + r[2][3],
+        ]
+    };
+    let assert_pt = |got: [f64; 3], want: [f64; 3], label: &str| {
+        for i in 0..3 {
+            assert!(
+                (got[i] - want[i]).abs() < 1e-6,
+                "{label}: got {got:?}, want {want:?}"
+            );
+        }
+    };
+    let occ_rows = |ir: &cadmpeg_ir::CadIr, name: &str| {
+        ir.model
+            .occurrences
+            .iter()
+            .find(|o| o.name.as_deref() == Some(name))
+            .expect("occurrence")
+            .transform
+            .map(cadmpeg_ir::transform::Transform::affine_rows)
+    };
+    let reopen = |ir: &cadmpeg_ir::CadIr| {
+        let writer = StepCodec {
+            options: crate::options::StepWriteOptions {
+                xml: crate::options::StepXmlWriteOptions {
+                    schema_version: Some(crate::options::Ap242XmlSchemaVersion::DomainModelEd5),
+                    root_member_name: Some("assembly.stpx".to_owned()),
+                    standalone_xml: true,
+                    ..crate::options::StepXmlWriteOptions::default()
+                },
+                ..crate::options::StepWriteOptions::default()
+            },
+        };
+        let plan = writer
+            .plan(
+                EncodeInput::new(ir, None)
+                    .with_target(TargetRequest::Explicit("step:ap242-domain-model-xml")),
+            )
+            .expect("plan write");
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).expect("write standalone XML");
+        codec
+            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("reopen standalone XML")
+    };
+
+    // Valid control: (1, 0, 0) mm -> (10000, 20001, 30000) mm before and after round-trip.
+    let valid = codec
+        .decode(
+            &mut Cursor::new(base_xml.as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("decode valid placement pair");
+    assert!(!valid
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == StepLossCode::NauoPlacementUnresolved.kind()));
+    let bolt1_ref = occ_rows(valid.ir(), "bolt.1").expect("bolt.1 transform");
+    let nut1_ref = occ_rows(valid.ir(), "nut.1").expect("nut.1 transform");
+    let valid_t = valid
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("bolt.2"))
+        .and_then(|o| o.transform)
+        .expect("bolt.2 valid transform");
+    assert_pt(
+        transform_point(valid_t, [1.0, 0.0, 0.0]),
+        [10_000.0, 20_001.0, 30_000.0],
+        "valid decode",
+    );
+    let valid_rt = reopen(valid.ir());
+    let valid_rt_t = valid_rt
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("bolt.2"))
+        .and_then(|o| o.transform)
+        .expect("bolt.2 valid round-trip transform");
+    assert_pt(
+        transform_point(valid_rt_t, [1.0, 0.0, 0.0]),
+        [10_000.0, 20_001.0, 30_000.0],
+        "valid round-trip",
+    );
+    assert_eq!(occ_rows(valid_rt.ir(), "bolt.1"), Some(bolt1_ref));
+    assert_eq!(occ_rows(valid_rt.ir(), "nut.1"), Some(nut1_ref));
+
+    // Deliberately omitted RefDirection: distinct from damaged input; uses orthogonal basis.
+    let omitted_xml = base_xml.replacen(target_ref, "", 1);
+    let omitted = codec
+        .decode(
+            &mut Cursor::new(omitted_xml.as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("decode omitted RefDirection");
+    assert!(!omitted
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == StepLossCode::NauoPlacementUnresolved.kind()));
+    let omitted_t = omitted
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("bolt.2"))
+        .and_then(|o| o.transform)
+        .expect("bolt.2 omitted transform");
+    assert_pt(
+        transform_point(omitted_t, [1.0, 0.0, 0.0]),
+        [10_001.0, 20_000.0, 30_000.0],
+        "omitted decode",
+    );
+    assert_eq!(occ_rows(omitted.ir(), "bolt.1"), Some(bolt1_ref));
+    assert_eq!(occ_rows(omitted.ir(), "nut.1"), Some(nut1_ref));
+    let omitted_rt = reopen(omitted.ir());
+    let omitted_rt_t = omitted_rt
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|o| o.name.as_deref() == Some("bolt.2"))
+        .and_then(|o| o.transform)
+        .expect("bolt.2 omitted round-trip transform");
+    assert_pt(
+        transform_point(omitted_rt_t, [1.0, 0.0, 0.0]),
+        [10_001.0, 20_000.0, 30_000.0],
+        "omitted round-trip",
+    );
+
+    // Damaged RefDirection cases must reject the placement without rotating bolt.2
+    // and must leave sibling occurrences unchanged.
+    for (case, bad_el, expected_substr) in [
+        (
+            "zero_vector",
+            "<RefDirection>0.0,0.0,0.0</RefDirection>",
+            "zero",
+        ),
+        (
+            "parallel_to_axis",
+            "<RefDirection>0.0,0.0,1.0</RefDirection>",
+            "parallel",
+        ),
+        (
+            "malformed_text",
+            "<RefDirection>not-a-vector</RefDirection>",
+            "malformed",
+        ),
+        ("empty_element", "<RefDirection/>", "empty"),
+    ] {
+        let damaged_xml = base_xml.replacen(target_ref, bad_el, 1);
+        let decoded = codec
+            .decode(
+                &mut Cursor::new(damaged_xml.as_bytes()),
+                &DecodeOptions::default(),
+            )
+            .expect("decode damaged RefDirection");
+        assert!(
+            occ_rows(decoded.ir(), "bolt.2").is_none(),
+            "{case}: damaged RefDirection must reject bolt.2 placement"
+        );
+        assert_eq!(
+            occ_rows(decoded.ir(), "bolt.1"),
+            Some(bolt1_ref),
+            "{case}: sibling bolt.1 must be unchanged"
+        );
+        assert_eq!(
+            occ_rows(decoded.ir(), "nut.1"),
+            Some(nut1_ref),
+            "{case}: sibling nut.1 must be unchanged"
+        );
+        assert!(
+            decoded.report().losses.iter().any(|l| {
+                l.code == StepLossCode::NauoPlacementUnresolved.kind()
+                    && l.message.contains("nauo-bolt-pair")
+                    && l.message.contains("ap-target")
+                    && l.message.contains("RefDirection")
+                    && l.message.contains(expected_substr)
+            }),
+            "{case}: expected NauoPlacementUnresolved naming occurrence, placement, and RefDirection: {:?}",
+            decoded.report().losses
+        );
+    }
+}
