@@ -5586,7 +5586,6 @@ pub(crate) fn parameter_records_for_rows_cached(
     let mut records = Vec::new();
     let mut spline_replays = SplineReplayPrototypes::default();
     let mut fillet_point_count: Option<usize> = None;
-    let mut unresolved_contours: Option<(u64, String)> = None;
     for (index, (row, body_start, row_index)) in headers.iter().enumerate() {
         let next_row = headers
             .get(index + 1)
@@ -5795,24 +5794,14 @@ pub(crate) fn parameter_records_for_rows_cached(
                         } => {
                             let kept_count = kept.len();
                             contour_records.extend(kept);
-                            match &mut unresolved_contours {
-                                Some((count, _)) => {
-                                    *count = count.checked_add(1).ok_or_else(|| {
-                                        CodecError::malformed(
-                                            "unresolved contour chain count overflow",
-                                        )
-                                    })?;
-                                }
-                                None => {
-                                    unresolved_contours = Some((
-                                        1,
-                                        format!(
-                                            "Surface {} at byte {} contour chain stopped at byte {stopped_at} (kept {kept_count}): {reason}; unread contours remain native",
-                                            row.id, row.offset
-                                        ),
-                                    ));
-                                }
-                            }
+                            losses.push(
+                                crate::loss::CreoLossCode::SurfaceContourChainUnresolved.note(
+                                    format!(
+                                        "Surface {} at byte {} contour chain stopped at byte {stopped_at} (kept {kept_count}): {reason}",
+                                        row.id, row.offset
+                                    ),
+                                ),
+                            );
                         }
                     }
                 }
@@ -5965,14 +5954,6 @@ pub(crate) fn parameter_records_for_rows_cached(
         }
         records.push(record);
     }
-    if let Some((count, message)) = unresolved_contours {
-        losses.push(
-            crate::loss::CreoLossCode::SurfaceContourChainUnresolved
-                .note(message)
-                .with_count(count),
-        );
-        collapse_surface_contour_chain_losses(losses)?;
-    }
     if let Some(contour_records) = contours {
         contour_records
             .as_mut_slice()
@@ -5981,40 +5962,40 @@ pub(crate) fn parameter_records_for_rows_cached(
     Ok(records)
 }
 
-/// Collapses all [`CreoLossCode::SurfaceContourChainUnresolved`] notes into
-/// one counted note per file while keeping the first stopped-chain detail.
+/// Folds all [`CreoLossCode::SurfaceContourChainUnresolved`] notes into one
+/// counted note while keeping the first stopped chain's message.
 pub(crate) fn collapse_surface_contour_chain_losses(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let kind = crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind();
     let mut first_index = None;
     let mut total = 0_u64;
-    let mut idx = 0;
-    while idx < losses.len() {
-        if losses[idx].code == kind {
-            total = total
-                .checked_add(losses[idx].count.unwrap_or(1))
-                .ok_or_else(|| CodecError::malformed("unresolved contour chain count overflow"))?;
-            if first_index.is_none() {
-                first_index = Some(idx);
-                idx += 1;
-            } else {
-                losses.remove(idx);
-            }
-        } else {
-            idx += 1;
+    let mut overflow = false;
+    let mut index = 0_usize;
+    losses.retain(|note| {
+        let current = index;
+        index += 1;
+        if note.code != kind {
+            return true;
         }
+        match total.checked_add(note.count.unwrap_or(1)) {
+            Some(next) => total = next,
+            None => overflow = true,
+        }
+        if first_index.is_none() {
+            first_index = Some(current);
+            true
+        } else {
+            false
+        }
+    });
+    if overflow {
+        return Err(CodecError::malformed(
+            "unresolved contour chain count overflow",
+        ));
     }
     if let Some(first_index) = first_index {
-        let note = &mut losses[first_index];
-        note.count = Some(total);
-        if total > 1 {
-            if let Some((head, _)) = note.message.split_once(" (first of ") {
-                note.message.truncate(head.len());
-            }
-            note.message
-                .push_str(&format!(" (first of {total} unresolved contour chains)"));
-        }
+        losses[first_index].count = Some(total);
     }
     Ok(())
 }

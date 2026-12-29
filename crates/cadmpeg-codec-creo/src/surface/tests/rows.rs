@@ -258,23 +258,21 @@ fn multiple_unresolved_contour_chains_collapse_to_one_counted_loss() {
     });
     assert_eq!(contours.len(), 1);
     assert_eq!(contours[0].curve_header_id, 7);
-    let contour_losses: Vec<_> = losses
-        .iter()
-        .filter(|loss| loss.code == crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind())
-        .collect();
+    let kind = crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind();
+    assert_eq!(
+        losses.iter().filter(|loss| loss.code == kind).count(),
+        2,
+        "each stopped chain pushes one plain note before per-file folding"
+    );
+    crate::surface::collapse_surface_contour_chain_losses(&mut losses)
+        .expect("contour chain loss collapse should not overflow");
+    let contour_losses: Vec<_> = losses.iter().filter(|loss| loss.code == kind).collect();
     assert_eq!(
         contour_losses.len(),
         1,
-        "expected one counted loss per decode pass, got {contour_losses:?}"
+        "expected one counted loss per file, got {contour_losses:?}"
     );
     assert_eq!(contour_losses[0].count, Some(2));
-    assert!(
-        contour_losses[0]
-            .message
-            .contains("(first of 2 unresolved contour chains)"),
-        "unexpected message: {}",
-        contour_losses[0].message
-    );
     losses.push(
         crate::loss::CreoLossCode::SurfaceContourChainUnresolved
             .note("second section")
@@ -283,14 +281,8 @@ fn multiple_unresolved_contour_chains_collapse_to_one_counted_loss() {
     crate::surface::collapse_surface_contour_chain_losses(&mut losses)
         .expect("contour chain loss collapse should not overflow");
     assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, kind);
     assert_eq!(losses[0].count, Some(5));
-    assert!(
-        losses[0]
-            .message
-            .ends_with("(first of 5 unresolved contour chains)"),
-        "unexpected collapsed message: {}",
-        losses[0].message
-    );
 }
 
 #[test]
