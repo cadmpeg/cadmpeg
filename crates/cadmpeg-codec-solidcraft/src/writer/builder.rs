@@ -1928,6 +1928,8 @@ fn component_cut(
             .filter(|(component, _)| refusals.contains_key(component))
             .map(|(component, product)| (*component, *product))
             .collect();
+        // The imports of all components fail where the import of one does.
+        let imports = component_imports(ir, &held, lowered, write)?;
         let held_bodies = held.values().map(|product| product.bodies.len()).sum();
         let mut trial = built_on(lowered, held_bodies, 0, held.len());
         trial.lineage.omits_bodies = true;
@@ -1944,7 +1946,7 @@ fn component_cut(
             Err(error) => return Err(error),
         };
         match export_stored(ir, &trial, write, assembly, &mut done) {
-            Ok(()) => break Some((trial, held, done)),
+            Ok(()) => break Some((trial, imports, done)),
             Err(error @ CodecError::NotImplemented(_)) => {
                 // A later refusal can go where this component is frozen.
                 let at = write.failed_at.get();
@@ -1954,10 +1956,6 @@ fn component_cut(
             Err(error) => return Err(error),
         }
     };
-    let cut = cut.and_then(|(trial, held, done)| {
-        let imports = component_imports(ir, &held, lowered, write).ok()?;
-        Some((trial, imports, done))
-    });
     let Some((mut trial, imports, done)) = cut else {
         write.omitted = omitted;
         return Ok(None);
