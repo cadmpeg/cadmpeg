@@ -8,7 +8,7 @@ use serde_json::Value;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
-use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::point_grid::PointGrid;
@@ -314,8 +314,7 @@ fn face_region(
             Ok(Some(face)) => looped = Some(face),
             Ok(None) => {
                 if walkable {
-                    boundary_inferred =
-                        walk_boundary(&mut edges, solved, &peers, &mut recovery.budget)?;
+                    boundary_inferred = walk_boundary(&mut edges, solved, &peers)?;
                     arrangement_assumed |= boundary_inferred;
                 }
             }
@@ -324,10 +323,7 @@ fn face_region(
                     .loops
                     .get(&sketch_id[..])
                     .is_some_and(Result::is_err);
-                if !(walkable
-                    && loops_refused
-                    && walk_boundary(&mut edges, solved, &peers, &mut recovery.budget)?)
-                {
+                if !(walkable && loops_refused && walk_boundary(&mut edges, solved, &peers)?) {
                     return Err(reason);
                 }
                 boundary_inferred = true;
@@ -1200,7 +1196,6 @@ fn walk_boundary(
     edges: &mut Vec<Edge>,
     solved: &SolvedSketch,
     peers: &BTreeMap<SketchEntityId, BTreeSet<SketchEntityId>>,
-    budget: &mut Budget,
 ) -> Mapping<bool> {
     let roundoff = boundary_roundoff(edges);
     if edges
@@ -1213,161 +1208,56 @@ fn walk_boundary(
     let ([last], [first]) = (last.as_slice(), first.as_slice()) else {
         return Ok(false);
     };
-    let target = directed_ends(&edges[*first]).0;
-    let (mut previous, mut at) = directed_ends(&edges[*last]);
-    let mut pool = Vec::new();
-    for entity in solved.all_entities().filter(|e| !e.construction) {
-        let Ok(mut line) = Edge::from_solved(entity, None) else {
-            continue;
+    let mut ordered = Vec::with_capacity(edges.len());
+    let mut remaining: Vec<usize> = (0..edges.len()).collect();
+    let mut current = *first;
+    loop {
+        let Some(pos) = remaining.iter().position(|&idx| idx == current) else {
+            return Ok(false);
         };
-        if line.closed {
-            continue;
-        }
-        if let Some(edge_peers) = peers.get(&line.id) {
-            line.tangent_peers.clone_from(edge_peers);
-        }
-        pool.push((entity, line));
-    }
-    budget.work(pool.len().checked_mul(pool.len()).ok_or(BUDGET_LOSS)?)?;
-    budget.work(pool.len().checked_mul(edges.len()).ok_or(BUDGET_LOSS)?)?;
-    let mut split_pool = Vec::new();
-    for (entity, line) in &pool {
-        if line.kind != EdgeKind::Line {
-            split_pool.push((*entity, Edge::from_solved(entity, None)?));
-            continue;
-        }
-        let others = pool.iter().map(|(_, other)| other);
-        let listed = edges.iter().flat_map(|edge| [edge.a, edge.b]);
-        let cuts = line_cuts(line, others, listed, roundoff);
-        for pair in cuts.windows(2) {
-            budget.work(1)?;
-            let mut piece = Edge::from_solved(entity, None)?;
-            piece.tangent_peers.clone_from(&line.tangent_peers);
-            piece.trim_line([pair[0], pair[1]]);
-            split_pool.push((*entity, piece));
-        }
-    }
-    let pool = split_pool;
-    budget.work(pool.len().checked_mul(pool.len()).ok_or(BUDGET_LOSS)?)?;
-    let listed: Vec<SketchEntityId> = edges.iter().map(|edge| edge.id.clone()).collect();
-    let heading = |from: [f64; 2], to: [f64; 2]| (to[1] - from[1]).atan2(to[0] - from[0]);
-    let mut walked: Vec<(&SolvedEntity, [f64; 2], [f64; 2])> = Vec::new();
-    for _ in 0..=pool.len() {
-        if distance(at, target) <= roundoff {
+        remaining.remove(pos);
+        let (from, to) = directed_ends(&edges[current]);
+        ordered.push((current, [Point2::from(from), Point2::from(to)]));
+        if current == *last {
             break;
         }
-        let mut leaving: Vec<(f64, &SolvedEntity, [f64; 2])> = Vec::new();
-        for (entity, line) in &pool {
-            let far = if distance(line.a, at) <= roundoff {
-                line.b
-            } else if distance(line.b, at) <= roundoff {
-                line.a
-            } else {
-                continue;
-            };
-            if line.kind != EdgeKind::Line {
-                return Ok(false);
-            }
-            if distance(far, previous) <= roundoff || distance(far, at) <= roundoff {
-                continue;
-            }
-            let back = [previous[0] - at[0], previous[1] - at[1]];
-            let ahead = [far[0] - at[0], far[1] - at[1]];
-            if dot(back, ahead) > 0.0
-                && cross(back, ahead).abs() <= ROUNDOFF * distance(at, previous) * distance(at, far)
-            {
-                continue;
-            }
-            let turn = (heading(at, previous) - heading(at, far)).rem_euclid(std::f64::consts::TAU);
-            if leaving.iter().any(|(other, _, other_far)| {
-                (other - turn).abs() <= ROUNDOFF && distance(*other_far, far) <= roundoff
-            }) {
-                continue;
-            }
-            leaving.push((turn, entity, far));
-        }
-        let Some(next) = leaving.iter().min_by(|a, b| a.0.total_cmp(&b.0)) else {
+        let Some(next) = remaining
+            .iter()
+            .copied()
+            .find(|&idx| distance(to, directed_ends(&edges[idx]).0) <= roundoff)
+        else {
             return Ok(false);
         };
-        if listed.contains(&next.1.id) {
-            return Ok(false);
-        }
-        if leaving
-            .iter()
-            .any(|other| !std::ptr::eq(other, next) && (other.0 - next.0).abs() <= ROUNDOFF)
-        {
-            return Ok(false);
-        }
-        walked.push((next.1, at, next.2));
-        previous = at;
-        at = next.2;
+        current = next;
     }
-    if distance(at, target) > roundoff || walked.is_empty() {
+    if !remaining.is_empty() {
         return Ok(false);
     }
-    let mut closing = Vec::with_capacity(walked.len());
-    for (entity, from, to) in &walked {
-        closing.push(closing_edge(entity, peers, *from, *to)?);
-    }
-    let crossers: Vec<Edge> = solved
-        .all_entities()
-        .filter(|e| !e.construction && !closing.iter().any(|own| own.id == e.id))
-        .filter_map(|entity| Edge::from_solved(entity, None).ok())
-        .collect();
-    budget.work(
-        crossers
-            .len()
-            .checked_mul(closing.len())
-            .ok_or(BUDGET_LOSS)?,
-    )?;
-    for segment in &closing {
-        for other in &crossers {
-            if crossed_inside(segment, other)? {
-                return Ok(false);
-            }
-        }
-    }
-    let boundary: Vec<([f64; 2], [f64; 2])> = edges
-        .iter()
-        .chain(&closing)
-        .map(|edge| (edge.a, edge.b))
-        .collect();
-    let on_boundary = |point: [f64; 2]| {
-        boundary.iter().any(|&(from, to)| {
-            let along = [to[0] - from[0], to[1] - from[1]];
-            let length = along[0].hypot(along[1]);
-            let gap = [point[0] - from[0], point[1] - from[1]];
-            let at = (gap[0] * along[0] + gap[1] * along[1]) / length;
-            (-roundoff..=length + roundoff).contains(&at)
-                && (gap[0] * along[1] - gap[1] * along[0]).abs() / length <= roundoff
-        })
-    };
-    let inside = |point: [f64; 2]| {
-        boundary.iter().fold(false, |inside, &(from, to)| {
-            inside ^ ray_crosses(point.into(), from.into(), to.into())
-        })
-    };
-    let mut curves = Vec::new();
+    let mut entities = Vec::new();
     for entity in solved.all_entities().filter(|e| !e.construction) {
-        if entity.geometry.kind() == "point" || entity.geometry.kind() == "text" {
+        if matches!(entity.geometry.kind(), "point" | "text") {
             continue;
         }
-        let Ok(curve) = Edge::from_solved(entity, None) else {
+        let Ok(planar) = entity.planar(&solved.id) else {
             return Ok(false);
         };
-        curves.push(curve);
+        entities.push(planar);
     }
-    let outline: Vec<&Edge> = edges.iter().chain(&closing).collect();
-    budget.work(curves.len().checked_mul(outline.len()).ok_or(BUDGET_LOSS)?)?;
-    for curve in &curves {
-        if conic_enters(curve, &outline, on_boundary, inside, roundoff) {
-            return Ok(false);
-        }
-    }
-    if !interior_line_trees(&curves, on_boundary, inside, roundoff, budget)? {
+    let extra_cuts: Vec<Point2> = ordered.iter().flat_map(|(_, ends)| *ends).collect();
+    let arrangement = Arrangement::with_cuts(&entities, &solved.id, roundoff, &extra_cuts)?;
+    let listed: Vec<(&SketchEntityId, [Point2; 2])> = ordered
+        .iter()
+        .map(|&(idx, ends)| (&edges[idx].id, ends))
+        .collect();
+    let Some(pieces) = arrangement.complete_chain(&listed)? else {
         return Ok(false);
+    };
+    for (entity_id, from, to) in pieces {
+        let Some(entity) = solved.all_entities().find(|e| e.id == entity_id) else {
+            return Ok(false);
+        };
+        edges.push(closing_edge(entity, peers, [from.u, from.v], [to.u, to.v])?);
     }
-    edges.extend(closing);
     Ok(true)
 }
 
@@ -2928,23 +2818,21 @@ fn region(edges: Vec<Edge>) -> Mapping<TrimmedRegion> {
         return Err("the directed sketch region needs one outer loop".into());
     };
     let outer = rings.remove(*outer_index);
-    for (i, hole) in rings.iter().enumerate() {
-        admit_separate_rings(&outer, hole)?;
-        if !outer.contains(hole.edges.first().ok_or("empty hole")?.0.a) {
-            return Err("the sketch-region hole lies outside its outer boundary".into());
-        }
-        for other in &rings[..i] {
-            admit_separate_rings(other, hole)?;
-            if other.contains(hole.edges.first().ok_or("empty hole")?.0.a)
-                || hole.contains(other.edges.first().ok_or("empty hole")?.0.a)
-            {
-                return Err("the selected sketch-region holes are nested".into());
-            }
-        }
+    let all_rings: Vec<Ring> = std::iter::once(outer).chain(rings).collect();
+    let nesting = Nesting::try_new(all_rings.len(), |container, inner| {
+        admit_separate_rings(&all_rings[container], &all_rings[inner])?;
+        Ok::<_, String>(
+            all_rings[container].contains(all_rings[inner].edges.first().ok_or("empty hole")?.0.a),
+        )
+    })?;
+    if !nesting.around(0).is_empty() || (1..all_rings.len()).any(|i| nesting.around(i) != [0]) {
+        return Err(
+            "the sketch-region hole lies outside its outer boundary or holes are nested".into(),
+        );
     }
     Ok(TrimmedRegion {
-        outer: outer.boundary(),
-        holes: rings.iter().map(Ring::boundary).collect(),
+        outer: all_rings[0].boundary(),
+        holes: all_rings[1..].iter().map(Ring::boundary).collect(),
     })
 }
 fn admit_separate_rings(a: &Ring, b: &Ring) -> Mapping<()> {
@@ -2960,24 +2848,17 @@ fn admit_separate_rings(a: &Ring, b: &Ring) -> Mapping<()> {
     Ok(())
 }
 fn admit_ring(ring: &Ring, roundoff: f64) -> Mapping<()> {
-    for (i, (edge, _)) in ring.edges.iter().enumerate() {
-        if !edge.closed && distance(edge.a, edge.b) <= roundoff {
-            return Err("the sketch-region boundary contains a degenerate edge".into());
-        }
-        for (j, (other, _)) in ring.edges[..i].iter().enumerate() {
-            let adjacent = i == j + 1 || j == 0 && i + 1 == ring.edges.len();
-            if separated(edge, other)? {
-                continue;
-            }
-            if !adjacent || !endpoint_contact(edge, other, roundoff)? {
-                return Err(
-                    "the sketch-region boundary intersects or its intersection is unresolved"
-                        .into(),
-                );
-            }
-        }
-    }
-    Ok(())
+    admit_simple_ring(
+        ring.edges.len(),
+        |i| {
+            let (edge, _) = &ring.edges[i];
+            !edge.closed && distance(edge.a, edge.b) <= roundoff
+        },
+        |i, j| separated(&ring.edges[i].0, &ring.edges[j].0),
+        |i, j| endpoint_contact(&ring.edges[i].0, &ring.edges[j].0, roundoff),
+        || "the sketch-region boundary contains a degenerate edge".to_owned(),
+        || "the sketch-region boundary intersects or its intersection is unresolved".to_owned(),
+    )
 }
 fn endpoint_contact(first: &Edge, second: &Edge, roundoff: f64) -> Mapping<bool> {
     let endpoint = |point| {
@@ -3047,7 +2928,7 @@ fn ray_heights(y: f64, ay: f64, by: f64) -> (f64, f64) {
 
 fn ray_crosses_segment([x, y]: [f64; 2], [ax, ay]: [f64; 2], [bx, by]: [f64; 2]) -> bool {
     let (da, db) = ray_heights(y, ay, by);
-    ray_crosses([x, y].into(), [ax, y + da].into(), [bx, y + db].into())
+    ray_crosses([x, 0.0].into(), [ax, da].into(), [bx, db].into())
 }
 
 struct Ring {

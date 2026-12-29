@@ -325,6 +325,18 @@ fn resolve_limit<Q>(
     Ok(())
 }
 
+fn resolve_span<Q>(
+    span: &mut Option<cadmpeg_ir::design::ops::shared::Span<Q>>,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::ops::shared::Span;
+    if let Some(Span::Between { start, end }) = span {
+        resolve_limit(start, names)?;
+        resolve_limit(end, names)?;
+    }
+    Ok(())
+}
+
 fn resolve_feature_picks(
     feature: &mut cadmpeg_ir::design::feature::Feature,
     names: &NameIndex,
@@ -333,7 +345,7 @@ fn resolve_feature_picks(
     use cadmpeg_ir::design::ops::body::{PatternSeeds, SplitMode, SplitTool};
     use cadmpeg_ir::design::ops::datum::DatumElement;
     use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
-    use cadmpeg_ir::design::ops::shared::{PatternLayout, Span};
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
     use cadmpeg_ir::design::ops::sheet_metal::{BendSet, SheetMetalKind};
     use cadmpeg_ir::design::ops::swept::SweepOrientation;
     use cadmpeg_ir::design::options::{NativeOption, Targets};
@@ -354,10 +366,7 @@ fn resolve_feature_picks(
                 Some(ExtrudeOrigin::Point(point)) => resolve_inputs(&mut point.inputs, names)?,
                 _ => {}
             }
-            if let Some(Span::Between { start, end }) = &mut extrude.span {
-                resolve_limit(start, names)?;
-                resolve_limit(end, names)?;
-            }
+            resolve_span(&mut extrude.span, names)?;
             if let Some(boolean) = &mut extrude.output.boolean {
                 resolve_boolean(boolean, names)?;
             }
@@ -367,6 +376,7 @@ fn resolve_feature_picks(
             if let Some(axis) = &mut revolve.axis {
                 resolve_inputs(&mut axis.inputs, names)?;
             }
+            resolve_span(&mut revolve.span, names)?;
             if let Some(boolean) = &mut revolve.output.boolean {
                 resolve_boolean(boolean, names)?;
             }
@@ -927,5 +937,65 @@ mod tests {
         let (state, _) = records(&response, &scope, &mut report, &mut assumed).unwrap();
         assert_eq!(state.records.faces.len(), 2);
         assert_eq!(state.records.edges.len(), 1);
+    }
+
+    #[test]
+    fn resolve_feature_picks_resolves_revolve_span_limits() {
+        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+        use cadmpeg_ir::design::ids::FeatureId;
+        use cadmpeg_ir::design::ops::shared::{Limit, Span};
+        use cadmpeg_ir::design::ops::swept::Revolve;
+        use cadmpeg_ir::design::options::SolidOutput;
+        use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
+        use cadmpeg_ir::ids::FaceId;
+
+        let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
+        let face_id = FaceId::mint("onshape:model:face#stop").unwrap();
+        let face_ref = EntityRef::Face(face_id.clone());
+        let native = NonBlankString::new("stop").unwrap();
+        let names = NameIndex::from_names(&BTreeMap::from([(
+            face_ref.clone(),
+            NameEntry {
+                native: Some(NativeName::text(codec.clone(), native.clone())),
+                ..NameEntry::new()
+            },
+        )]));
+        let mut target_pick = Picked::new(PickTarget::Native { within: None });
+        target_pick.native = Some(NativeName::text(codec, native));
+        let mut feature = Feature::new(
+            FeatureId::mint("onshape:model:feature#rev").unwrap(),
+            FeatureDefinition::new(FeatureOperation::Revolve(Box::new(Revolve {
+                span: Some(Span::between(
+                    Limit::AtOrigin,
+                    Limit::ToGeometry {
+                        target: Selection::named(Anchor::Input, vec![target_pick]).unwrap(),
+                        offset: None,
+                        extend: None,
+                        far: None,
+                    },
+                )),
+                ..Revolve::new(
+                    Selection::new(Anchor::Input, cadmpeg_ir::design::selection::Picks::Unread),
+                    SolidOutput::new(),
+                )
+            }))),
+        );
+        resolve_feature_picks(&mut feature, &names).unwrap();
+        let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("expected revolve");
+        };
+        let Some(Span::Between { end, .. }) = &revolve.span else {
+            panic!("expected span");
+        };
+        let Limit::ToGeometry { target, .. } = end.as_ref() else {
+            panic!("expected to_geometry");
+        };
+        let cadmpeg_ir::design::selection::Picks::Named(members) = &target.picks else {
+            panic!("expected named picks");
+        };
+        assert_eq!(
+            members.as_slice()[0].resolved.as_deref(),
+            Some(&[face_ref][..])
+        );
     }
 }

@@ -793,12 +793,7 @@ fn walk_case(sketch: &[(&str, Value)]) -> (Mapping<bool>, Vec<Edge>) {
         .find(|entity| entity.id.as_str() == id("entity", &format!("{NATIVE}/T")))
         .unwrap();
     let mut edges = vec![Edge::from_solved(source, None).unwrap()];
-    let result = walk_boundary(
-        &mut edges,
-        &solved,
-        &BTreeMap::new(),
-        &mut Recovery::default().budget,
-    );
+    let result = walk_boundary(&mut edges, &solved, &BTreeMap::new());
     (result, edges)
 }
 
