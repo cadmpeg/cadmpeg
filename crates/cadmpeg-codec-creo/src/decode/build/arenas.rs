@@ -1136,7 +1136,12 @@ fn push_unread_placement_instruction_losses(
 ) {
     let unread: Vec<String> = records
         .iter()
-        .filter(|record| record.offset_value.is_unread())
+        .filter(|record| {
+            matches!(
+                record.offset_value,
+                crate::feature::definitions::PlacementInstructionOffset::Unread
+            )
+        })
         .map(|record| record.id.clone())
         .collect();
     losses.extend(

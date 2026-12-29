@@ -818,39 +818,13 @@ pub(super) struct CreoFeatureSectionTransformRecord<'a> {
     source_section: &'a str,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-pub(super) enum CreoPlacementInstructionOffset {
-    Zero,
-    Value(f64),
-    Unread,
-}
-
-impl From<crate::feature::definitions::PlacementInstructionOffset>
-    for CreoPlacementInstructionOffset
-{
-    fn from(offset: crate::feature::definitions::PlacementInstructionOffset) -> Self {
-        match offset {
-            crate::feature::definitions::PlacementInstructionOffset::Zero => Self::Zero,
-            crate::feature::definitions::PlacementInstructionOffset::Value(v) => Self::Value(v),
-            crate::feature::definitions::PlacementInstructionOffset::Unread => Self::Unread,
-        }
-    }
-}
-
-impl CreoPlacementInstructionOffset {
-    pub(super) fn is_unread(self) -> bool {
-        matches!(self, Self::Unread)
-    }
-}
-
 #[derive(Serialize)]
 pub(super) struct CreoFeaturePlacementInstructionRecord<'a> {
     pub(super) id: String,
     definition_id: u32,
     owner_feature_id: Option<u32>,
     instruction_type: u32,
-    pub(super) offset_value: CreoPlacementInstructionOffset,
+    pub(super) offset_value: crate::feature::definitions::PlacementInstructionOffset,
     dimension_id: Option<u32>,
     reference_id: Option<u32>,
     geometry1_id: Option<u32>,
@@ -1654,7 +1628,7 @@ pub(super) fn feature_placement_instruction_records<'a>(
                 definition_id: definition.identity.id(),
                 owner_feature_id: definition.identity.owner_feature_id(),
                 instruction_type: instruction.kind,
-                offset_value: instruction.offset_value.into(),
+                offset_value: instruction.offset_value,
                 dimension_id: instruction.dimension_id,
                 reference_id: instruction.reference_id,
                 geometry1_id: instruction.geometry1_id,
@@ -1679,7 +1653,7 @@ pub(super) fn placement_instruction_test_record(
         definition_id: 42,
         owner_feature_id: Some(42),
         instruction_type: 20_127,
-        offset_value: offset_value.into(),
+        offset_value,
         dimension_id: None,
         reference_id: None,
         geometry1_id: None,

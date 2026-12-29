@@ -6896,18 +6896,23 @@ unresolved. A unique complete candidate in one namespace remains eligible.
 positional row begins `f1 f7 <declared-class> e3`, followed by instruction
 type, scalar offset, nullable dimension, nullable reference, nullable first and
 second geometry operands, and two membership selectors. The scalar offset
-column uses the unit-token table: `18` is `0.0`, `0f` is `1.0`, and `10` is
-`-1.0` (not the row lane where `0f` is `0.0`); other forms use the variable
+column uses the unit-token table: `18` is `0.0`, `0d` is `0.25`, `0e` is `0.5`,
+`0f` is `1.0`, and `10` is `-1.0` (not the row lane where `0d` is `-1.0` and
+`0f` is `0.0`). Repeat tokens `e4`, `e5`, and `e6` have no preceding offset
+scalar in this single-column field and are unread. Other forms use the variable
 scalar lane. `f6` is null in an identifier lane. Each `place_instruction_ptrs`
 sub-array opens `f8 <count> f7 <declared-class> fb e3`: a count of `1` holds
-only the prototype row, while a count of `2` or more holds instantiated rows
-within that block (up to `count - 1` `f1 f7 <declared-class> e3` rows; later
-elements in arrays of count `3` or more may omit the `f1 f7 <declared-class>`
-prefix). Instruction type 20127 with exact zero offset, null dimension and
-reference, the `gsec3d` reference datum as its first geometry operand, null
-second geometry operand, and zero membership selectors places the section at
-zero offset from the standard datum parallel to the generated cap. Repeated
-identical rows are identical regeneration states of one placement.
+only the prototype row, while a count of `2` or more declares `count - 1`
+instantiated rows within that block (ended by the next `fb e3` header of the
+same class, a later `fb e2` table of the same class, `f2 f7 <declared-class>`,
+or the end of the definition record). Row 1 begins `f1 f7 <declared-class> e3`;
+continuation rows `2..count-1` omit `f1 f7 <declared-class>` and begin with bare
+`e3`, inheriting the block's class. Instruction type 20127 with exact zero
+offset, null dimension and reference, the `gsec3d` reference datum as its first
+geometry operand, null second geometry operand, and zero membership selectors
+places the section at zero offset from the standard datum parallel to the
+generated cap. Repeated identical rows are identical regeneration states of one
+placement.
 
 In `gsec3d` placement, the reference-derived section frame follows the
 orientation rule in §8.2. The section-to-model transform is a proper

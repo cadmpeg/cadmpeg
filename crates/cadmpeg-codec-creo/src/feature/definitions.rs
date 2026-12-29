@@ -54,7 +54,8 @@ pub(crate) struct FeatureParameterFrame {
     pub(crate) offset: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub(crate) enum PlacementInstructionOffset {
     Zero,
     Value(f64),
@@ -1910,13 +1911,18 @@ fn placement_instruction_offset(
     cursor: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<(PlacementInstructionOffset, usize)> {
-    // `place_instruction_ptrs` uses the lattice/unit token table for scalar
-    // offsets: 0x18 is zero, 0x0f is +1.0, and 0x10 is -1.0 (not the row lane
-    // where 0x0f is zero).
+    // `place_instruction_ptrs` uses the unit-token table (§3.3/§3.4/§9.1):
+    // 0x18 = 0.0, 0x0d = 0.25, 0x0e = 0.5, 0x0f = 1.0, 0x10 = -1.0.
+    // Repeat tokens 0xe4..=0xe6 have no preceding offset scalar in this
+    // single-column field, so they are marked unread rather than falling
+    // through to row-lane constants in `scalar::decode`.
     match payload.get(cursor)? {
         0x18 => Some((PlacementInstructionOffset::Zero, cursor + 1)),
+        0x0d => Some((PlacementInstructionOffset::Value(0.25), cursor + 1)),
+        0x0e => Some((PlacementInstructionOffset::Value(0.5), cursor + 1)),
         0x0f => Some((PlacementInstructionOffset::Value(1.0), cursor + 1)),
         0x10 => Some((PlacementInstructionOffset::Value(-1.0), cursor + 1)),
+        0xe4..=0xe6 => Some((PlacementInstructionOffset::Unread, cursor + 1)),
         _ => {
             let (value, next) = decode_variable_scalar(payload, cursor, payload.len(), cache);
             match value {
@@ -1937,21 +1943,13 @@ fn placement_instruction_offset(
     }
 }
 
-fn parse_placement_instruction_row(
+fn parse_placement_instruction_fields(
     payload: &[u8],
     marker: usize,
-    table_class: u32,
+    mut cursor: usize,
     definition_offset: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<(FeaturePlacementInstruction, Option<usize>)> {
-    if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
-        return None;
-    }
-    let (class, after_class) = psb::reference_id(payload, marker + 2).ok()?;
-    if class != table_class || payload.get(after_class) != Some(&psb::token::COMPOUND_CLOSE) {
-        return None;
-    }
-    let mut cursor = after_class + 1;
     let kind = next_solver_int(payload, &mut cursor)?;
     let Some((offset_value, after_offset)) = placement_instruction_offset(payload, cursor, cache)
     else {
@@ -1993,33 +1991,142 @@ fn parse_placement_instruction_row(
     ))
 }
 
+fn parse_placement_instruction_row(
+    payload: &[u8],
+    marker: usize,
+    table_class: u32,
+    definition_offset: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<(FeaturePlacementInstruction, Option<usize>)> {
+    if payload.get(marker..marker + 2) != Some(&[0xf1, psb::token::ENTITY_REF]) {
+        return None;
+    }
+    let (class, after_class) = psb::reference_id(payload, marker + 2).ok()?;
+    if class != table_class || payload.get(after_class) != Some(&psb::token::COMPOUND_CLOSE) {
+        return None;
+    }
+    parse_placement_instruction_fields(payload, marker, after_class + 1, definition_offset, cache)
+}
+
+fn is_uv_close_before_e3(
+    payload: &[u8],
+    e3_pos: usize,
+    min_start: usize,
+    cache: &scalar::ScalarCache,
+) -> bool {
+    if e3_pos >= min_start + 2
+        && matches!(
+            payload.get(e3_pos - 2..e3_pos),
+            Some([0x18, 0xe4] | [0x18, 0xe5])
+        )
+    {
+        return true;
+    }
+    let window_start = match e3_pos.checked_sub(16) {
+        Some(start) => start.max(min_start),
+        None => min_start,
+    };
+    for first_start in window_start..e3_pos {
+        if matches!(
+            payload.get(first_start),
+            Some(0x18 | 0x29..=0x2f | 0x42..=0x48 | 0x51..=0xa3)
+        ) {
+            let (first, first_end) = decode_variable_scalar(payload, first_start, e3_pos, cache);
+            if matches!(first, ScalarLane::Value(_))
+                && first_end > first_start
+                && first_end < e3_pos
+            {
+                let (second, second_end) =
+                    decode_variable_scalar(payload, first_end, e3_pos, cache);
+                if matches!(second, ScalarLane::Value(_)) && second_end == e3_pos {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn array_close_marker_f2(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+    table_class: u32,
+) -> Option<usize> {
+    let mut pos = start;
+    while pos + 2 < end {
+        if payload[pos] == 0xf2 && payload[pos + 1] == psb::token::ENTITY_REF {
+            if let Ok((class, _)) = psb::reference_id(payload, pos + 2) {
+                if class == table_class {
+                    return Some(pos);
+                }
+            }
+        }
+        pos += 1;
+    }
+    None
+}
+
+fn next_continuation_row_marker(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+    table_class: u32,
+    cache: &scalar::ScalarCache,
+) -> Option<usize> {
+    if payload.get(start) == Some(&psb::token::COMPOUND_CLOSE) {
+        return Some(start);
+    }
+    let limit = array_close_marker_f2(payload, start, end, table_class).unwrap_or(end);
+    let mut pos = start;
+    while pos < limit {
+        if payload[pos] == psb::token::COMPOUND_CLOSE
+            && is_uv_close_before_e3(payload, pos, start, cache)
+        {
+            return Some(pos);
+        }
+        pos += 1;
+    }
+    None
+}
+
+/// Collect `f8 <count> f7 <table_class> fb e3` sub-array headers starting at
+/// `start`, stopping before any later `f8 <count> f7 <table_class> fb e2` flat
+/// table so an `fb e3` block never scans into an `fb e2` table.
 fn placement_instruction_array_headers(
     payload: &[u8],
     start: usize,
     table_class: u32,
-) -> Vec<(usize, usize, usize)> {
+) -> (Vec<(usize, usize, usize)>, usize) {
     let mut headers = Vec::new();
+    let mut end_limit = payload.len();
     let mut offset = start;
     while offset < payload.len() {
         if payload[offset] == psb::token::ARRAY_OPEN {
             if let Some((count, Some((class, _)), after_ref)) =
                 array_count_and_entity_ref(payload, offset)
             {
-                if class == table_class
-                    && payload.get(after_ref..after_ref + 2)
-                        == Some(&[psb::token::ARRAY_CLOSE, psb::token::COMPOUND_CLOSE])
-                {
-                    if let Ok(count) = usize::try_from(count) {
-                        headers.push((offset, after_ref + 2, count));
+                if class == table_class {
+                    match payload.get(after_ref..after_ref + 2) {
+                        Some(&[psb::token::ARRAY_CLOSE, psb::token::COMPOUND_CLOSE]) => {
+                            if let Ok(count) = usize::try_from(count) {
+                                headers.push((offset, after_ref + 2, count));
+                            }
+                            offset = after_ref + 2;
+                            continue;
+                        }
+                        Some(&[psb::token::ARRAY_CLOSE, 0xe2]) => {
+                            end_limit = offset;
+                            break;
+                        }
+                        _ => {}
                     }
-                    offset = after_ref + 2;
-                    continue;
                 }
             }
         }
         offset += 1;
     }
-    headers
+    (headers, end_limit)
 }
 
 fn placement_instruction_rows(
@@ -2048,8 +2155,8 @@ fn placement_instruction_rows(
     // `f1 f7 <class> e3` rows immediately after the header.
     if payload.get(after_ref..after_ref + 2) == Some(&[psb::token::ARRAY_CLOSE, 0xe2]) {
         let mut cursor = after_ref + 2;
-        let mut emitted = 0usize;
-        while emitted < table_count && cursor < payload.len() {
+        let mut remaining = table_count;
+        while remaining > 0 && cursor < payload.len() {
             let Some((row, next_cursor)) = parse_placement_instruction_row(
                 payload,
                 cursor,
@@ -2060,34 +2167,35 @@ fn placement_instruction_rows(
                 break;
             };
             instructions.push(row);
-            emitted += 1;
+            remaining -= 1;
             let Some(next) = next_cursor else {
                 break;
             };
             cursor = next;
         }
-        missing_rows = table_count.checked_sub(emitted).unwrap_or(0);
         return PlacementInstructionScan {
             instructions,
-            missing_rows,
+            missing_rows: remaining,
         };
     }
 
     // Real definitions open each `place_instruction_ptrs` sub-array with
-    // `f8 <count> f7 <class> fb e3`. Blocks of count 1 hold only a prototype
-    // row; blocks of count >= 2 hold at least one `f1 f7 <class> e3` row.
-    let headers = placement_instruction_array_headers(payload, array_offset, table_class);
+    // `f8 <count> f7 <class> fb e3`. Count 1 holds only a prototype row;
+    // count >= 2 declares `count - 1` rows: row 1 begins `f1 f7 <class> e3`,
+    // and rows `2..count-1` omit `f1 f7 <class>` and begin with bare `e3`.
+    let (headers, end_limit) =
+        placement_instruction_array_headers(payload, array_offset, table_class);
     for (index, &(_, body_start, block_count)) in headers.iter().enumerate() {
         if block_count <= 1 {
             continue;
         }
+        let mut remaining = block_count - 1;
         let block_end = headers
             .get(index + 1)
-            .map_or(payload.len(), |&(next_start, _, _)| next_start);
-        let block_max = block_count - 1;
-        let mut block_emitted = 0usize;
+            .map_or(end_limit, |&(next_start, _, _)| next_start.min(end_limit));
+        let mut first_end: Option<usize> = None;
         let mut marker = body_start;
-        while marker < block_end && block_emitted < block_max {
+        while marker < block_end {
             if let Some((row, next_cursor)) = parse_placement_instruction_row(
                 payload,
                 marker,
@@ -2096,16 +2204,38 @@ fn placement_instruction_rows(
                 &cache,
             ) {
                 instructions.push(row);
-                block_emitted += 1;
-                marker = next_cursor.unwrap_or(marker + 1);
-            } else {
-                marker += 1;
+                remaining -= 1;
+                first_end = next_cursor;
+                break;
+            }
+            marker += 1;
+        }
+        if let Some(mut cursor) = first_end {
+            while remaining > 0 && cursor < block_end {
+                let Some(e3_pos) =
+                    next_continuation_row_marker(payload, cursor, block_end, table_class, &cache)
+                else {
+                    break;
+                };
+                let Some((row, next_cursor)) = parse_placement_instruction_fields(
+                    payload,
+                    e3_pos,
+                    e3_pos + 1,
+                    definition_offset,
+                    &cache,
+                ) else {
+                    break;
+                };
+                instructions.push(row);
+                remaining -= 1;
+                let Some(next) = next_cursor else {
+                    break;
+                };
+                cursor = next;
             }
         }
-        if block_emitted == 0 {
-            if let Some(next_missing) = missing_rows.checked_add(1) {
-                missing_rows = next_missing;
-            }
+        if let Some(next_missing) = missing_rows.checked_add(remaining) {
+            missing_rows = next_missing;
         }
     }
     PlacementInstructionScan {

@@ -303,3 +303,99 @@ fn placement_instruction_decodes_unit_offset_tokens_and_bounds_e3_blocks() {
     assert_eq!(scan.instructions[1].member1, 0);
     assert_eq!(scan.instructions[1].member2, 0);
 }
+
+#[test]
+fn placement_instruction_decodes_bare_e3_continuation_rows_in_count4_block() {
+    // Count 4 declares 3 rows: row 1 with `f1 f7 22 e3`, rows 2 and 3 omitting
+    // `f1 f7 22` and beginning with bare `e3`.
+    let mut payload = b"place_instruction_ptrs\0\xf0\xf8\x04\xf7\x22\xfb\xe3".to_vec();
+    payload.extend_from_slice(&[0x00, 0x00]); // prototype gap
+                                              // Row 1: offset 0x18 (Zero)
+    payload.extend_from_slice(&[
+        0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xfe, 0x18, 0xf6, 0xf6, 0x02, 0x05, 0x00, 0x00,
+    ]);
+    // Row 2: bare e3, offset 0x0f (+1.0)
+    payload.extend_from_slice(&[0xe3, 0x81, 0xfe, 0x0f, 0xf6, 0xf6, 0x02, 0x06, 0x00, 0x00]);
+    // Row 3: bare e3, offset 0x10 (-1.0)
+    payload.extend_from_slice(&[0xe3, 0x81, 0xff, 0x10, 0xf6, 0xf6, 0x04, 0x07, 0x00, 0x00]);
+    let scan = super::placement_instruction_rows(&payload, 0);
+    assert_eq!(scan.missing_rows, 0);
+    assert_eq!(scan.instructions.len(), 3);
+    assert_eq!(
+        scan.instructions[0].offset_value,
+        super::PlacementInstructionOffset::Zero
+    );
+    assert_eq!(
+        scan.instructions[1].offset_value,
+        super::PlacementInstructionOffset::Value(1.0)
+    );
+    assert_eq!(scan.instructions[1].geometry2_id, Some(6));
+    assert_eq!(
+        scan.instructions[2].offset_value,
+        super::PlacementInstructionOffset::Value(-1.0)
+    );
+    assert_eq!(scan.instructions[2].geometry2_id, Some(7));
+}
+
+#[test]
+fn placement_instruction_damaged_middle_continuation_row_counts_missing() {
+    // Count 4 declares 3 rows; row 2 is truncated after its offset so rows 2
+    // and 3 are counted in missing_rows (declared - decoded == 3 - 1 == 2).
+    let mut payload = b"place_instruction_ptrs\0\xf0\xf8\x04\xf7\x22\xfb\xe3".to_vec();
+    payload.extend_from_slice(&[0x00, 0x00]);
+    payload.extend_from_slice(&[
+        0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xfe, 0x18, 0xf6, 0xf6, 0x02, 0x05, 0x00, 0x00,
+    ]);
+    // Damaged row 2 (missing trailing fields).
+    payload.extend_from_slice(&[0xe3, 0x81, 0xfe, 0x0f]);
+    // Row 3 after damaged row 2.
+    payload.extend_from_slice(&[0xe3, 0x81, 0xff, 0x10, 0xf6, 0xf6, 0x04, 0x07, 0x00, 0x00]);
+    let scan = super::placement_instruction_rows(&payload, 0);
+    assert_eq!(scan.instructions.len(), 1);
+    assert_eq!(scan.missing_rows, 2);
+}
+
+#[test]
+fn placement_instruction_e3_block_stops_at_later_fb_e2_table() {
+    // An `fb e3` block declaring 2 rows (count 3) contains only 1 row, followed
+    // by a later `fb e2` table of the same class; the `fb e3` scan must stop
+    // before the `fb e2` table and report 1 missing row instead of absorbing it.
+    let mut payload = b"place_instruction_ptrs\0\xf0\xf8\x03\xf7\x22\xfb\xe3".to_vec();
+    payload.extend_from_slice(&[0x00, 0x00]);
+    payload.extend_from_slice(&[
+        0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xfe, 0x18, 0xf6, 0xf6, 0x02, 0x05, 0x00, 0x00,
+    ]);
+    // Later `fb e2` table of the same class 0x22.
+    payload.extend_from_slice(&[0xf8, 0x01, 0xf7, 0x22, 0xfb, 0xe2]);
+    payload.extend_from_slice(&[
+        0xf1, 0xf7, 0x22, 0xe3, 0x81, 0xff, 0x18, 0xf6, 0xf6, 0x09, 0x0a, 0x00, 0x00,
+    ]);
+    let scan = super::placement_instruction_rows(&payload, 0);
+    assert_eq!(scan.instructions.len(), 1);
+    assert_eq!(scan.missing_rows, 1);
+    assert_eq!(scan.instructions[0].geometry2_id, Some(5));
+}
+
+#[test]
+fn placement_instruction_unit_table_handles_quarter_half_and_repeat_tokens() {
+    let mut payload = b"place_instruction_ptrs\0\xf8\x05\xf7\x42\xfb\xe2".to_vec();
+    for tok in [0x0d, 0x0e, 0xe4, 0xe5, 0xe6] {
+        payload.extend_from_slice(&[
+            0xf1, 0xf7, 0x42, 0xe3, 0x81, 0xfe, tok, 0xf6, 0xf6, 0x02, 0x05, 0x00, 0x00,
+        ]);
+    }
+    let scan = super::placement_instruction_rows(&payload, 0);
+    assert_eq!(scan.missing_rows, 0);
+    assert_eq!(scan.instructions.len(), 5);
+    assert_eq!(
+        scan.instructions[0].offset_value,
+        super::PlacementInstructionOffset::Value(0.25)
+    );
+    assert_eq!(
+        scan.instructions[1].offset_value,
+        super::PlacementInstructionOffset::Value(0.5)
+    );
+    for row in &scan.instructions[2..5] {
+        assert_eq!(row.offset_value, super::PlacementInstructionOffset::Unread);
+    }
+}
