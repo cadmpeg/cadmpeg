@@ -5415,6 +5415,12 @@ reciprocal unique join have no owner. They remain section definitions and
 retain their complete bounded body. Replay order does not define feature
 identity.
 
+A sketch feature and the feature that uses the sketch can each store the
+section. Both copies have the same entities, so the entity join cannot tell them
+apart. Their sketch planes differ, and each plane is in the `dtm_id_tab` of its
+own feature. A feature whose table lists the plane of exactly one unlabeled
+instance therefore takes no other instance through the entity join.
+
 A section definition, labelled or replayed, that the joins above leave without
 an owner and whose placement record states a sketch-plane identifier is owned
 by the feature whose `dtm_id_tab` datum table lists that identifier. When no
@@ -5452,6 +5458,9 @@ In `DEPDB_DATA`, `gsec2d_ptr 00 e0 0a name 00 S2D<digits> 00` begins a
 labelled section definition. Its labelled table records define the positional
 table classes used by following unlabeled `S2D` definitions. The next labelled
 `gsec2d_ptr`, unlabeled `S2D`, or feature-definition record ends its body.
+A labelled feature-definition record without a `gsec2d_ptr`, such as a placement
+template, declares no table classes. Unlabeled `S2D` definitions after it use
+the classes of the last labelled section before it.
 
 The same labelled section-definition form may occur inside a complete bounded
 `AllFeatur` feature row. The containing row identifies the saved-section
@@ -7429,7 +7438,11 @@ positional bodies in the first bucket. The `f4 04 f7 <table_class> e2` close
 ends that bucket. Bodies between these closes are entries of the first bucket.
 The named vertex entry stores its incident entity identifiers in `ent_ids` and
 its vertex identifier in `vertex_id`. Vertex identifier zero is an incidence
-identity.
+identity. A positional entry without an array count ends at a zero attribute
+byte, and the byte after it is a structural byte of `e0` or above. Two zero
+bytes after two or more entity identifiers are therefore vertex identifier zero
+and the attribute byte. A body with any other byte after the attribute byte is
+not a complete entry.
 
 `vert_tab` chains bind a solved trim-vertex identifier to its incident `segtab` external identifiers. This vertex namespace is the namespace used by `ent_tab.start_vtx` and `ent_tab.end_vtx`. A trim vertex with exactly two incident carriers can be solved as their intersection evaluated from `var_arr` or the joined saved-section geometry; its identifier differs from a `segtab` point identifier. A neutral sketch line uses its `ent_tab` start and end intersections, not the untrimmed carrier endpoints.
 Both intersections must lie on an independently solved line carrier. A neutral
