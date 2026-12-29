@@ -386,6 +386,40 @@ impl Topology {
     }
 }
 
+pub(super) struct ReachWalk {
+    pub(super) visited: Vec<u64>,
+    pub(super) reached: Vec<u32>,
+}
+
+pub(super) fn walk_reach<E>(
+    count: usize,
+    base: u32,
+    seeds: impl IntoIterator<Item = u32>,
+    mut visit: impl FnMut(u32, &mut dyn FnMut(u32)) -> Result<(), E>,
+) -> Result<ReachWalk, E> {
+    let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, count.div_ceil(64)).collect();
+    let mut stack = Vec::new();
+    let mark_and_push = |slot: u32, visited: &mut [u64], stack: &mut Vec<u32>| {
+        let local = cadmpeg_core::decode::index_from_u32(slot - base);
+        let word = local >> 6;
+        let mask = 1_u64 << (local & 63);
+        if (visited[word] & mask) == 0 {
+            visited[word] |= mask;
+            stack.push(slot);
+        }
+    };
+    for seed in seeds {
+        mark_and_push(seed, &mut visited, &mut stack);
+    }
+    let mut reached = Vec::new();
+    while let Some(slot) = stack.pop() {
+        reached.push(slot);
+        let mut push = |next: u32| mark_and_push(next, &mut visited, &mut stack);
+        visit(slot, &mut push)?;
+    }
+    Ok(ReachWalk { visited, reached })
+}
+
 struct Walked {
     visited: Vec<u64>,
     /// Each slot of `visited`, once.
@@ -685,33 +719,23 @@ impl<'t> ReachGraph<'t> {
             });
         }
         let mut hashed = 0_usize;
-        let mut visited: Vec<u64> =
-            std::iter::repeat_n(0_u64, indexed.len().div_ceil(64)).collect();
-        let mut stack: Vec<u32> = Vec::new();
+        let mut seeds = Vec::new();
         for body in bodies {
             hashed += 1;
             if let Some(&slot) = slots.get(body.as_str()) {
-                stack.push(slot);
+                seeds.push(slot);
             }
         }
-        let mut reached = Vec::new();
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).map_err(malformed)?;
-        while let Some(slot) = stack.pop() {
+        let walked = walk_reach(indexed.len(), 0, seeds, |slot, push| {
             let idx = usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
-            let word = idx >> 6;
-            let mask = 1_u64 << (idx & 63);
-            if (visited[word] & mask) != 0 {
-                continue;
-            }
-            visited[word] |= mask;
-            reached.push(slot);
             let mut edge = head[idx];
             while edge != u32::MAX {
                 let e_idx =
                     usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
-                stack.push(child_slots[e_idx]);
+                push(child_slots[e_idx]);
                 edge = next[e_idx];
             }
             let Indexed { record, parent } = indexed[idx];
@@ -722,16 +746,16 @@ impl<'t> ReachGraph<'t> {
                     }
                     if let Some(&named_slot) = slots.get(text) {
                         if replaced.is_empty() || !replaced.contains(&(slot, named_slot)) {
-                            stack.push(named_slot);
+                            push(named_slot);
                         }
                     }
                     Ok(())
                 })
-                .map_err(malformed)?;
-        }
+                .map_err(malformed)
+        })?;
         Ok(Walked {
-            visited,
-            reached,
+            visited: walked.visited,
+            reached: walked.reached,
             hashed,
         })
     }
@@ -915,8 +939,9 @@ fn select_records(topology: &Topology, record_slots: &[u32], visited: &[u64]) ->
 
 /// Which arena of [`Topology`] a [`GlobalRowHandle`] addresses, in canonical
 /// [`topology_arenas!`] order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, cadmpeg_derive::WireCode)]
 #[repr(u8)]
+#[wire(repr = usize, method = index)]
 pub enum TopologyArena {
     /// `Topology::bodies`
     Bodies = 0,
@@ -972,28 +997,6 @@ impl TopologyArena {
         Self::ProceduralSurfaces,
         Self::ProceduralCurves,
     ];
-
-    /// Dense zero-based arena ordinal (`0..TopologyArena::COUNT`).
-    #[must_use]
-    pub const fn index(self) -> usize {
-        match self {
-            Self::Bodies => 0,
-            Self::Regions => 1,
-            Self::Shells => 2,
-            Self::Faces => 3,
-            Self::Loops => 4,
-            Self::Coedges => 5,
-            Self::Edges => 6,
-            Self::Vertices => 7,
-            Self::Points => 8,
-            Self::Surfaces => 9,
-            Self::Curves => 10,
-            Self::Subds => 11,
-            Self::Pcurves => 12,
-            Self::ProceduralSurfaces => 13,
-            Self::ProceduralCurves => 14,
-        }
-    }
 
     /// Number of records held by `topology` in this arena.
     #[must_use]

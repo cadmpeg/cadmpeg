@@ -94,6 +94,7 @@ const COVERAGE: ArenaDispositions = {
         solver_settings: Omitted,
         declared_measures: Omitted,
         point_clouds: Omitted,
+        saved_views: Omitted,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
         process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }

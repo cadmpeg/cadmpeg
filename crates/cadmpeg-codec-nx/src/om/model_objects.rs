@@ -1493,93 +1493,119 @@ pub(crate) fn parse_section_sketch_refs(table: &ModelObjectTable<'_>, index: usi
     }
 
     // `UGS::SECTION_section` -> chain rule object -> source sketch curves.
-    if let Some(pos) = find_section_header(bytes) {
-        let mut at = pos + SECTION_HEADER_LEN;
-        let mut ok = true;
-        for _ in 0..4 {
-            if read_om_scalar(bytes, &mut at).is_none() {
-                ok = false;
-                break;
-            }
-        }
-        if ok && bytes.get(at..at + 2) == Some(&[0x01, 0x01]) {
-            at += 2;
-            if let Some(count) = read_compact_u15(bytes, &mut at)
-                .map(usize::from)
-                .filter(|&c| (2..=64).contains(&c))
-            {
-                for _ in 0..(count - 1) {
-                    let Some(chain_idx) =
-                        read_model_ref(bytes, &mut at, index).and_then(ModelRef::index)
-                    else {
-                        break;
-                    };
-                    parse_section_chain_curves(table, chain_idx, &mut out);
-                }
+    for row in section_chain_rows(table, index) {
+        match row.source {
+            ChainSource::Curve(curve) => out.extend(curve),
+            ChainSource::Between { next, previous } => {
+                out.extend([next, previous].into_iter().flatten());
             }
         }
     }
     out
 }
 
-fn parse_section_chain_curves(table: &ModelObjectTable<'_>, chain_idx: usize, out: &mut Vec<u32>) {
-    let Some((bytes, _)) = table.object(chain_idx) else {
-        return;
-    };
-    let Some(pos) = find_section_header(bytes) else {
-        return;
-    };
-    let mut at = pos + SECTION_HEADER_LEN;
-    if bytes.get(at) != Some(&0x01) {
-        return;
+/// A row of a section chain, which puts one curve into a profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChainRow {
+    /// The object id of the curve in the profile.
+    pub(crate) curve: Option<u32>,
+    pub(crate) source: ChainSource,
+}
+
+/// The sketch curves that a chain row names, by object id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChainSource {
+    /// The sketch curve that the curve in the profile is.
+    Curve(Option<u32>),
+    /// The next and the previous sketch curve of the loop, which trim the curve
+    /// in the profile.
+    Between {
+        next: Option<u32>,
+        previous: Option<u32>,
+    },
+}
+
+/// The rows of the chains of a `UGS::SECTION_section` object.
+pub(crate) fn section_chain_rows(table: &ModelObjectTable<'_>, index: usize) -> Vec<ChainRow> {
+    let mut rows = Vec::new();
+    for chain in section_chains(table, index).unwrap_or_default() {
+        read_chain_rows(table, chain, &mut rows);
     }
+    rows
+}
+
+/// The indexes of the chain objects of a `UGS::SECTION_section` object.
+fn section_chains(table: &ModelObjectTable<'_>, index: usize) -> Option<Vec<usize>> {
+    let (bytes, _) = table.object(index)?;
+    let mut at = find_section_header(bytes)? + SECTION_HEADER_LEN;
+    for _ in 0..4 {
+        read_om_scalar(bytes, &mut at)?;
+    }
+    if bytes.get(at..at + 2) != Some(&[0x01, 0x01]) {
+        return None;
+    }
+    at += 2;
+    let len = read_list_len(bytes, &mut at).filter(|len| *len < 64)?;
+    Some(
+        (0..len)
+            .map_while(|_| read_model_ref(bytes, &mut at, index).and_then(ModelRef::index))
+            .collect(),
+    )
+}
+
+/// The five references of a chain row and the `03 00` after them.
+fn read_chain_refs(bytes: &[u8], at: &mut usize, chain: usize) -> Option<[Option<usize>; 5]> {
+    let mut refs = [None; 5];
+    for slot in &mut refs {
+        *slot = read_model_ref(bytes, at, chain)?.index();
+    }
+    (bytes.get(*at..*at + 2)? == [0x03, 0x00]).then_some(())?;
+    *at += 2;
+    Some(refs)
+}
+
+/// The parameter interval `<start:om_scalar> <end:om_scalar> 00` of a chain row.
+fn read_chain_interval(bytes: &[u8], at: &mut usize) -> Option<()> {
+    read_om_scalar(bytes, at)?;
+    read_om_scalar(bytes, at)?;
+    (*bytes.get(*at)? == 0x00).then_some(())?;
+    *at += 1;
+    Some(())
+}
+
+/// Adds the rows of the object `chain` to `rows`, up to the first that does not
+/// read.
+fn read_chain_rows(
+    table: &ModelObjectTable<'_>,
+    chain: usize,
+    rows: &mut Vec<ChainRow>,
+) -> Option<()> {
+    let (bytes, _) = table.object(chain)?;
+    let mut at = find_section_header(bytes)? + SECTION_HEADER_LEN;
+    (*bytes.get(at)? == 0x01).then_some(())?;
     at += 1;
-    let Some(count) = read_compact_u15(bytes, &mut at)
-        .map(usize::from)
-        .filter(|&c| (2..=512).contains(&c))
-    else {
-        return;
-    };
-    for _ in 0..(count - 1) {
-        let mut refs = [None; 5];
-        for slot in &mut refs {
-            let Some(mref) = read_model_ref(bytes, &mut at, chain_idx) else {
-                return;
-            };
-            *slot = mref.index();
-        }
-        if bytes.get(at..at + 2) != Some(&[0x03, 0x00]) {
-            return;
-        }
-        at += 2;
-        if refs[2].is_none() && refs[3].is_none() {
-            // Optional parameter-interval pair (`<start:om_scalar> <end:om_scalar> 00`)
-            // when a closed/trimmed curve (e.g. an arc) carries bounds.
+    let len = read_list_len(bytes, &mut at).filter(|len| *len < 512)?;
+    for _ in 0..len {
+        let refs = read_chain_refs(bytes, &mut at, chain)?;
+        let [_, source, next, previous, curve] =
+            refs.map(|index| index.and_then(|index| table.object_id(index)));
+        let source = if refs[2].is_none() && refs[3].is_none() {
+            // The interval is optional here, and the references of the next row
+            // can read as one.
             let mut probe = at;
-            if read_om_scalar(bytes, &mut probe).is_some()
-                && read_om_scalar(bytes, &mut probe).is_some()
-                && bytes.get(probe) == Some(&0x00)
+            if read_chain_refs(bytes, &mut { at }, chain).is_none()
+                && read_chain_interval(bytes, &mut probe).is_some()
             {
-                at = probe + 1;
+                at = probe;
             }
-            if let Some(oid) = refs[1].and_then(|i| table.object_id(i)) {
-                out.push(oid);
-            }
+            ChainSource::Curve(source)
         } else {
-            if read_om_scalar(bytes, &mut at).is_none()
-                || read_om_scalar(bytes, &mut at).is_none()
-                || bytes.get(at) != Some(&0x00)
-            {
-                return;
-            }
-            at += 1;
-            for idx in [refs[2], refs[3]].into_iter().flatten() {
-                if let Some(oid) = table.object_id(idx) {
-                    out.push(oid);
-                }
-            }
-        }
+            read_chain_interval(bytes, &mut at)?;
+            ChainSource::Between { next, previous }
+        };
+        rows.push(ChainRow { curve, source });
     }
+    Some(())
 }
 
 /// Resolves a unique match across candidate `ModelObjectTable`s for `oid`.

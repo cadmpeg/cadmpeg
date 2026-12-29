@@ -363,35 +363,26 @@ impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
         bodies: impl IntoIterator<Item = &'b BodyId>,
         include_names: bool,
     ) -> ExtentSlots<'g> {
-        let mut visited: Vec<u64> =
-            std::iter::repeat_n(0_u64, self.geom_len.div_ceil(64)).collect();
-        let mut reached_slots = Vec::new();
-        let mut pending: Vec<u32> = Vec::new();
-        let mark_and_push = |slot: u32, visited: &mut [u64], pending: &mut Vec<u32>, first: u32| {
-            let local = index_from_u32(slot - first);
-            let word = local >> 6;
-            let mask = 1_u64 << (local & 63);
-            if (visited[word] & mask) == 0 {
-                visited[word] |= mask;
-                pending.push(slot);
-            }
-        };
-        for body in bodies {
-            if let Some(slot) = self.geom_slot(body.as_str()) {
-                mark_and_push(slot, &mut visited, &mut pending, self.geom_first);
-            }
-        }
-        while let Some(slot) = pending.pop() {
-            reached_slots.push(slot);
-            for &child in self.derived_children_slots(slot) {
-                mark_and_push(child, &mut visited, &mut pending, self.geom_first);
-            }
-            for &target in self.graph.targets(slot) {
-                if let Some(target_slot) = self.geom_slot_for_id(target) {
-                    mark_and_push(target_slot, &mut visited, &mut pending, self.geom_first);
+        let seeds = bodies
+            .into_iter()
+            .filter_map(|body| self.geom_slot(body.as_str()));
+        let Ok(walked) = super::entities::walk_reach::<std::convert::Infallible>(
+            self.geom_len,
+            self.geom_first,
+            seeds,
+            |slot, push| {
+                for &child in self.derived_children_slots(slot) {
+                    push(child);
                 }
-            }
-        }
+                for &target in self.graph.targets(slot) {
+                    if let Some(target_slot) = self.geom_slot_for_id(target) {
+                        push(target_slot);
+                    }
+                }
+                Ok(())
+            },
+        );
+        let reached_slots = walked.reached;
         let mut names = BTreeMap::new();
         if !include_names {
             return ExtentSlots {

@@ -594,7 +594,7 @@ fn history_boards(archive: &[u8]) -> Vec<(Header, Vec<Board>)> {
         .expect("the history stream")
         .read_to_end(&mut stream)
         .expect("the history stream reads");
-    delta_state_offsets(&stream)
+    delta_state_offsets(&stream, RefWidth::Eight)
         .into_iter()
         .map(|offset| {
             let mut boards = Vec::<Board>::new();
@@ -872,6 +872,88 @@ fn a_history_true_write_decodes_each_stored_state_and_a_base_feature_rewrite_cha
     )
     .join("\n");
     assert!(omitted.contains(first.id.as_str()), "{omitted}");
+}
+
+#[test]
+fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
+    use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimits};
+    use cadmpeg_core::CodecError;
+    use std::collections::BTreeMap;
+    let (ir, _) = with_a_second_extrude(Boolean::NewBody);
+    let (_, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
+    let scope = decoded.root_scope().expect("root scope");
+    let features = crate::writer::generate::design::scope_features(&decoded, scope);
+    let sketches =
+        crate::writer::generate::design::sketch_plan(&decoded, &features, None, &BTreeMap::new());
+    let mut parameters = crate::writer::generate::design::parameters::plan(
+        &decoded,
+        &scope.definition,
+        &BTreeMap::new(),
+    );
+    let decision = crate::writer::generate::design::item::plan(
+        &decoded,
+        scope,
+        crate::writer::generate::design::item::Run {
+            features: &features,
+            ends: false,
+        },
+        &sketches,
+        &mut parameters,
+        None,
+        1,
+    );
+    let items = decision.items();
+    assert!(!items.is_empty(), "{decision:?}");
+    let mut losses = Vec::new();
+    let zero = ResourceLimits {
+        max_state_chain_depth: 0,
+        ..ResourceLimits::desktop()
+    };
+    let refused = crate::writer::generate::design::restated(
+        &decoded,
+        scope,
+        items,
+        &sketches,
+        &zero,
+        &mut losses,
+    );
+    let Err(CodecError::ResourceLimit(limit)) = &refused else {
+        panic!("a restated evaluation chain past the ceiling refuses the write: {refused:?}");
+    };
+    assert_eq!(limit.scope, LimitScope::Session);
+    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
+    assert_eq!((limit.limit, limit.additional), (0, 1));
+    let Err(CodecError::ResourceLimit(plan_limit)) = crate::writer::generate::design::plan(
+        &decoded,
+        MissingStateForm::HistoryTrue,
+        &zero,
+        &crate::writer::generate::design::Fallback::default(),
+    ) else {
+        panic!("design::plan must propagate a ResourceLimit from restated");
+    };
+    assert_eq!(plan_limit.scope, LimitScope::Session);
+    assert_eq!(plan_limit.dimension, ResourceDimension::RecursionDepth);
+    assert_eq!((plan_limit.limit, plan_limit.additional), (0, 1));
+    let one = ResourceLimits {
+        max_state_chain_depth: 1,
+        ..ResourceLimits::desktop()
+    };
+    assert!(crate::writer::generate::design::restated(
+        &decoded,
+        scope,
+        items,
+        &sketches,
+        &one,
+        &mut losses,
+    )
+    .is_ok());
+    assert!(crate::writer::generate::design::plan(
+        &decoded,
+        MissingStateForm::HistoryTrue,
+        &one,
+        &crate::writer::generate::design::Fallback::default(),
+    )
+    .is_ok());
 }
 
 #[test]
