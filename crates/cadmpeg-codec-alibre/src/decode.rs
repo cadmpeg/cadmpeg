@@ -36,13 +36,6 @@ use crate::parameter_stream::is_carried;
 use crate::presentation::Settings;
 use crate::properties::StepDocumentProperties;
 
-/// Millimetres per ASM model-space length unit: the shared binary reader
-/// reads every length in centimetres, and an Alibre header states that unit
-/// as its scale (`alibre.md` §2.1).
-use cadmpeg_asm::units::LEN_TO_MM as HEADER_SCALE_TO_MM;
-
-const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
-
 pub(crate) fn decode_part<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -315,12 +308,11 @@ fn from_kernel(
     let header = &kernel.header.metadata;
     losses.extend(classification.kernel_loss());
     let mut ir = new_ir_with_attributes(classification, Some(kernel), doc_meta.attributes)?;
-    if let Some(scale) = header.scale {
-        if (scale - HEADER_SCALE_TO_MM).abs() > HEADER_SCALE_TOLERANCE {
-            losses.push(AlibreLossCode::HeaderScaleUnverified.note(format!(
-                "the SAB_DATA header scale is {scale}, not the {HEADER_SCALE_TO_MM} millimetres per unit the decoder reads every length in; lengths may be off by the ratio"
-            )));
-        }
+    if let Some(scale) = header.unverified_scale() {
+        losses.push(AlibreLossCode::HeaderScaleUnverified.note(format!(
+            "the SAB_DATA header scale is {scale}, not the {} millimetres per unit the decoder reads every length in; lengths may be off by the ratio",
+            cadmpeg_asm::units::LEN_TO_MM
+        )));
     }
     header.state_tolerances(&mut ir.tolerances);
     for field in header.unreadable_product_fields() {

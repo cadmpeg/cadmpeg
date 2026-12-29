@@ -40,6 +40,7 @@ pub(crate) enum SatLossCode {
     TopologyWireOwnerUnprojected,
     SourceRecordNameUnresolved,
     SourceRecordExtensionsUnprojected,
+    HeaderScaleUnverified,
     HeaderToleranceUnresolved,
     HeaderMetadataNoncanonical,
     HeaderLengthUnitUnresolved,
@@ -75,6 +76,7 @@ impl SatLossCode {
             Self::TopologyWireOwnerUnprojected => "topology.wire-owner-unprojected",
             Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
+            Self::HeaderScaleUnverified => "header.scale-unverified",
             Self::HeaderToleranceUnresolved => "header.tolerance-unresolved",
             Self::HeaderMetadataNoncanonical => "header.metadata-noncanonical",
             Self::HeaderLengthUnitUnresolved => "header.length-unit-unresolved",
@@ -107,6 +109,7 @@ impl SatLossCode {
             | Self::TopologyWireOwnerUnprojected
             | Self::SourceRecordNameUnresolved
             | Self::SourceRecordExtensionsUnprojected
+            | Self::HeaderScaleUnverified
             | Self::HeaderToleranceUnresolved
             | Self::HeaderMetadataNoncanonical
             | Self::HeaderLengthUnitUnresolved
@@ -123,6 +126,7 @@ impl SatLossCode {
             Self::GeometryFramedWithoutCarriers
             | Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryProceduralSurfaceFieldsUnprojected
+            | Self::HeaderScaleUnverified
             | Self::HeaderToleranceUnresolved
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryPcurveUndecoded
@@ -256,6 +260,7 @@ mod tests {
                 "topology.wire-owner-unprojected",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
+                "header.scale-unverified",
                 "header.tolerance-unresolved",
                 "header.metadata-noncanonical",
                 "header.length-unit-unresolved",

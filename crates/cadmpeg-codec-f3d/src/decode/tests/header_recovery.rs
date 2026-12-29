@@ -188,6 +188,19 @@ fn invalid_binary_kernel_tolerances_keep_independent_geometry() {
                 .is_ok());
         }
     }
+    let mut scaled = original;
+    scaled[header_end - 26..header_end - 18].copy_from_slice(&1.0_f64.to_le_bytes());
+    let unverified = decode(&scaled);
+    assert!(unverified
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::F3dLossCode::KernelHeaderScaleUnverified.kind()));
+    assert!(!expected
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::F3dLossCode::KernelHeaderScaleUnverified.kind()));
 }
 
 #[test]

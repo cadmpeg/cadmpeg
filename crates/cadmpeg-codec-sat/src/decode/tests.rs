@@ -1272,3 +1272,31 @@ fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
         .expect("unread tail loss must be reported");
     assert!(loss.message.contains("truncated"), "{}", loss.message);
 }
+
+#[test]
+fn binary_header_scale_other_than_centimetres_emits_scale_unverified() {
+    let original = binary_sphere_stream(BinaryFixtureKind::Acis);
+    let needle = [0x06u8]
+        .into_iter()
+        .chain(10.0_f64.to_le_bytes())
+        .collect::<Vec<_>>();
+    let offset = original
+        .windows(needle.len())
+        .position(|window| window == needle.as_slice())
+        .expect("header scale double");
+    let mut patched = original.clone();
+    patched[offset + 1..offset + 9].copy_from_slice(&1.0_f64.to_le_bytes());
+
+    let unverified = decode_bytes(&patched);
+    assert!(unverified
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SatLossCode::HeaderScaleUnverified.kind()));
+    let verified = decode_bytes(&original);
+    assert!(!verified
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SatLossCode::HeaderScaleUnverified.kind()));
+}

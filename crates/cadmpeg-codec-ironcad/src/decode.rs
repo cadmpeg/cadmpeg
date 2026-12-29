@@ -436,6 +436,15 @@ fn transfer(
         pending: _,
         features,
     } = bodies;
+    for scale in acis_headers
+        .iter()
+        .filter_map(KernelHeader::unverified_scale)
+    {
+        losses.push(IronCadLossCode::HeaderScaleUnverified.note(format!(
+            "ACIS header scale is {scale}, not the {} millimetres per unit the decoder reads every length in; lengths may be off by the ratio",
+            cadmpeg_asm::units::LEN_TO_MM
+        )));
+    }
     for (name, value) in acis_headers
         .iter()
         .flat_map(KernelHeader::refused_tolerances)

@@ -189,6 +189,14 @@ impl KernelHeader {
             .filter_map(|(name, value)| Some((name, value?)))
     }
 
+    /// Returns the declared header scale when it is not within `1e-9` of
+    /// [`crate::units::LEN_TO_MM`].
+    #[must_use]
+    pub fn unverified_scale(&self) -> Option<f64> {
+        let scale = self.scale?;
+        (!((scale - crate::units::LEN_TO_MM).abs() <= 1e-9)).then_some(scale)
+    }
+
     /// States the two tolerances of the header in `tolerances`. One that the
     /// header does not state, or that is refused, keeps its default.
     pub fn state_tolerances(&self, tolerances: &mut Tolerances) {
@@ -429,5 +437,32 @@ mod tests {
             );
             assert_eq!(header.refused_tolerances().collect::<Vec<_>>(), refused);
         }
+    }
+
+    #[test]
+    fn unverified_scale_accepts_centimetres_and_flags_other_or_non_finite_values() {
+        let header = |scale| super::KernelHeader {
+            save_format_version: None,
+            entity_count: None,
+            flags: None,
+            product_family: None,
+            product_version: None,
+            save_date: None,
+            scale,
+            linear: None,
+            angular: None,
+        };
+        assert_eq!(header(None).unverified_scale(), None);
+        assert_eq!(header(Some(10.0)).unverified_scale(), None);
+        assert_eq!(header(Some(10.0 + 5e-10)).unverified_scale(), None);
+        assert_eq!(header(Some(1.0)).unverified_scale(), Some(1.0));
+        assert_eq!(header(Some(25.4)).unverified_scale(), Some(25.4));
+        assert_eq!(
+            header(Some(f64::INFINITY)).unverified_scale(),
+            Some(f64::INFINITY)
+        );
+        assert!(header(Some(f64::NAN))
+            .unverified_scale()
+            .is_some_and(f64::is_nan));
     }
 }

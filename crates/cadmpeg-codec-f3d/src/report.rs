@@ -209,7 +209,7 @@ pub(crate) fn header_losses(
         else {
             continue;
         };
-        kernel_tolerance_losses(&brep.name, header, losses)?;
+        kernel_header_losses(&brep.name, header, losses)?;
         for field in header.unreadable_product_fields() {
             let message = format!(
                 "BREP {} header {field} is unreadable; independent records retained",
@@ -223,7 +223,7 @@ pub(crate) fn header_losses(
         else {
             continue;
         };
-        kernel_tolerance_losses(name, &stream.header.as_kernel_header(), losses)?;
+        kernel_header_losses(name, &stream.header.as_kernel_header(), losses)?;
         for diagnostic in stream.header.diagnostics.iter().chain(&stream.framing) {
             let message = format!(
                 "text BREP {name} byte {}: {}; independent records retained",
@@ -245,11 +245,24 @@ pub(crate) fn header_losses(
     Ok(())
 }
 
-fn kernel_tolerance_losses(
+fn kernel_header_losses(
     name: &str,
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    if let Some(scale) = header.unverified_scale() {
+        let message = format!(
+            "BREP {name} header scale is {scale}, not the {} millimetres per unit the decoder reads every length in; lengths may be off by the ratio",
+            cadmpeg_asm::units::LEN_TO_MM
+        );
+        let stream = cadmpeg_ir::StreamName::try_from(name.to_owned())
+            .map_err(cadmpeg_core::CodecError::malformed)?;
+        losses.push(
+            crate::loss::F3dLossCode::KernelHeaderScaleUnverified
+                .note(message)
+                .with_provenance(cadmpeg_ir::SourceProvenance::in_stream("f3d", stream, 0)),
+        );
+    }
     for (field, _) in header.refused_tolerances() {
         let message = format!(
             "BREP {name} header {field} tolerance cannot supply a positive finite document tolerance; value left uninterpreted"
