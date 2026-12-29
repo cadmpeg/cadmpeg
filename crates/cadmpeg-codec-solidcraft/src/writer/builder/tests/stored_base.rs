@@ -719,12 +719,7 @@ fn face_offset_plate() -> Value {
 }
 
 fn body_named<'a>(report: &'a Value, name: &str) -> &'a Value {
-    report["bodies"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|body| body["name"] == name)
-        .unwrap_or_else(|| panic!("missing {name} in {report}"))
+    cadmpeg_test_support::wire::row(&report["bodies"], "name", name)
 }
 
 fn expect_boss(report: &Value, z0: f64, z1: f64, base_height: f64) {

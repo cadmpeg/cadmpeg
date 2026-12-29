@@ -45,7 +45,6 @@ use crate::analytic::charts::{ConeChart, CylinderPayload, SphereChart, TorusChar
 use crate::analytic::{
     azimuth_sense, periodic_angular_range_is_valid, sphere_circle_chart_u,
     sphere_circle_expression_agrees, sphere_circle_stations, sphere_circle_uses_affine_station,
-    SPHERE_CIRCLE_TOLERANCE,
 };
 use crate::checked::ExactUnitVector3;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
@@ -1065,7 +1064,7 @@ fn parse_from_records_with_class21(
     }
 
     for frame in frames {
-        let Some(surface) = crate::families::a5a8::records::a8_surface(bytes, frame, refusal)?
+        let Some(surface) = crate::families::a5a8::records::a8_surface(ctx, bytes, frame, refusal)?
         else {
             continue;
         };
@@ -4769,15 +4768,6 @@ fn parse_sphere_great_circle_pcurve(
     let v_bounds = [v0, v1];
     let chart_scale = PositiveReal::new(chart_scale.get())?;
     let (u0, u1, v0, v1) = (u0.get(), u1.get(), v0.get(), v1.get());
-    let surface_u_bounds = azimuth_range
-        .endpoints()
-        .map(|angle| chart_scale.get() * angle);
-    let u_scale = surface_u_bounds
-        .into_iter()
-        .chain([u0, u1])
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    let u_tolerance = EPS_B5_GRAPH_EXACT_GEOMETRY * u_scale;
     let reflected_state = if reflected {
         Some(sphere_circle_stations(
             [u0, u1],
@@ -4788,19 +4778,24 @@ fn parse_sphere_great_circle_pcurve(
         None
     };
     (sphere_circle_expression_agrees(affine, circle, sphere_chart_scale.get(), v1 - v0)
-        && u0 >= surface_u_bounds[0] - u_tolerance
-        && u1 <= surface_u_bounds[1] + u_tolerance
-        && (v0 - chart_origin.get()).abs() <= SPHERE_CIRCLE_TOLERANCE)
-        .then_some(B5SphereGreatCirclePcurve {
-            u_bounds,
-            v_bounds,
-            chart_shift,
-            direction: FiniteReal::new(direction)?,
-            chart_scale,
-            slope,
-            phase,
-            reflected: reflected_state,
-        })
+        && crate::analytic::sphere_circle_within_chart(
+            [u0, u1],
+            v0,
+            chart_scale.get(),
+            azimuth_range.endpoints(),
+            chart_origin.get(),
+            EPS_B5_GRAPH_EXACT_GEOMETRY,
+        ))
+    .then_some(B5SphereGreatCirclePcurve {
+        u_bounds,
+        v_bounds,
+        chart_shift,
+        direction: FiniteReal::new(direction)?,
+        chart_scale,
+        slope,
+        phase,
+        reflected: reflected_state,
+    })
 }
 
 fn sphere_great_circle_point(

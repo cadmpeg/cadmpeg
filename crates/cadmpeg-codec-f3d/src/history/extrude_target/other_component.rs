@@ -24,9 +24,10 @@ use crate::history::face_recipe::own_name::{faces_with_full_name, named_faces};
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
+use crate::history::topology_rows;
 use cadmpeg_f3d_native::history_records::states::unique_history_state;
 use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
+    AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
 };
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -629,12 +630,8 @@ fn outward_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<(Point3,
         .face_samples
         .iter()
         .find(|sample| sample.face == slot)?;
-    let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
-        return None;
-    };
-    let sense = if sample.reversed { -1.0 } else { 1.0 };
-    let normal = Vector3::from(*plane.frame().axis()).scale(sense);
-    Some((plane.origin().get(), normal))
+    let (origin, normal) = topology_rows::outward_plane(sample)?;
+    Some((origin, *normal.as_raw()))
 }
 
 fn moved((point, normal): (Point3, Vector3), placement: Transform) -> Option<(Point3, Vector3)> {
