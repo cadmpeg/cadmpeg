@@ -1145,7 +1145,7 @@ fn farthest_support_distance(
 ) -> Result<Option<f64>, CodecError> {
     let mut farthest = 0.0_f64;
     for surface in supports {
-        let Some(d) = point_surface_distance(ctx, point, surface, EPS_MARCH_RESIDUAL_MAX)? else {
+        let Some(d) = point_surface_distance(ctx, point, surface)? else {
             return Ok(None);
         };
         farthest = farthest.max(d);
@@ -1189,7 +1189,7 @@ fn verify_candidate(
                     return Ok(false);
                 };
                 for &surf in surfaces {
-                    let Some(d) = point_surface_distance(ctx, mid, surf, support_tol)? else {
+                    let Some(d) = point_surface_distance(ctx, mid, surf)? else {
                         return Ok(false);
                     };
                     if d > support_tol {
@@ -1202,35 +1202,10 @@ fn verify_candidate(
     Ok(true)
 }
 
-fn axis_restart_samples(knots: &[f64], degree: u32) -> Vec<f64> {
-    let Ok(d) = usize::try_from(degree) else {
-        return Vec::new();
-    };
-    let Some(last) = knots.len().checked_sub(1 + d) else {
-        return Vec::new();
-    };
-    let (Some(&lo), Some(&hi)) = (knots.get(d), knots.get(last)) else {
-        return Vec::new();
-    };
-    if !lo.is_finite() || !hi.is_finite() || lo >= hi || d > last {
-        return Vec::new();
-    }
-    let spans = knots[d..=last]
-        .windows(2)
-        .filter(|pair| pair[1] > pair[0])
-        .count();
-    let count = (spans.min(16) * 2 + 1).max(5);
-    let denom = f64::from(u32::try_from(count - 1).unwrap_or(1));
-    (0..count)
-        .map(|i| lo + (hi - lo) * (f64::from(u32::try_from(i).unwrap_or(0)) / denom))
-        .collect()
-}
-
 fn point_surface_distance(
     ctx: &DecodeContext<'_>,
     point: Point3,
     surface: &SurfaceGeometry,
-    tol: f64,
 ) -> Result<Option<f64>, CodecError> {
     let Some(solved) = surface.solved() else {
         return Ok(None);
@@ -1240,59 +1215,7 @@ fn point_surface_distance(
     };
     let foot =
         cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, None)?;
-    let mut best = foot.map(|(_, foot)| foot.get().distance(point));
-    if best.is_some_and(|d| d <= tol) {
-        return Ok(best);
-    }
-    let u_samples = axis_restart_samples(nurbs.u_knots().as_slice(), nurbs.u_degree());
-    let v_samples = axis_restart_samples(nurbs.v_knots().as_slice(), nurbs.v_degree());
-    if u_samples.is_empty() || v_samples.is_empty() {
-        return Ok(best);
-    }
-    let mut seeds: [(f64, cadmpeg_ir::math::Point2); 3] = [
-        (f64::INFINITY, cadmpeg_ir::math::Point2::new(0.0, 0.0)),
-        (f64::INFINITY, cadmpeg_ir::math::Point2::new(0.0, 0.0)),
-        (f64::INFINITY, cadmpeg_ir::math::Point2::new(0.0, 0.0)),
-    ];
-    for &u in &u_samples {
-        for &v in &v_samples {
-            let sample = cadmpeg_ir::eval::decode::surface_point(ctx, solved, u, v);
-            let Some(sample) = settled(sample)? else {
-                continue;
-            };
-            let d = sample.get().distance(point);
-            if best.is_none_or(|cur| d < cur) {
-                best = Some(d);
-            }
-            if d < seeds[2].0 {
-                seeds[2] = (d, cadmpeg_ir::math::Point2::new(u, v));
-                seeds.sort_by(|a, b| a.0.total_cmp(&b.0));
-            }
-        }
-    }
-    if best.is_some_and(|d| d <= tol) {
-        return Ok(best);
-    }
-    for (seed_dist, seed) in seeds {
-        if !seed_dist.is_finite() {
-            break;
-        }
-        if let Some((_, foot)) = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-            ctx,
-            nurbs,
-            point,
-            Some(seed),
-        )? {
-            let d = foot.get().distance(point);
-            if best.is_none_or(|cur| d < cur) {
-                best = Some(d);
-            }
-            if d <= tol {
-                break;
-            }
-        }
-    }
-    Ok(best)
+    Ok(foot.map(|(_, foot)| foot.get().distance(point)))
 }
 
 #[cfg(test)]
@@ -1820,7 +1743,7 @@ mod tests {
             )
             .unwrap()
             .get();
-            let dist = point_surface_distance(ctx, point, &surface, 1.0e-3)
+            let dist = point_surface_distance(ctx, point, &surface)
                 .unwrap()
                 .expect("distance to folded surface");
             (point, dist)
