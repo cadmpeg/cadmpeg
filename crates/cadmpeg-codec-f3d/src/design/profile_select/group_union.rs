@@ -64,18 +64,21 @@ pub(super) fn further_loop_regions_compose_first(
     further: &[SketchProfileRegion],
     first: &SketchProfileRegion,
 ) -> bool {
-    let signed_loops = |region: &SketchProfileRegion| match region {
-        SketchProfileRegion::Loops { loops } => Some(
+    fn signed_loops(region: &SketchProfileRegion) -> Option<Vec<(u32, bool)>> {
+        let SketchProfileRegion::Loops { loops } = region else {
+            return None;
+        };
+        Some(
             std::iter::once((loops.outer(), false))
-                .chain(loops.holes().iter().map(|hole| (*hole, true))),
-        ),
-        _ => None,
-    };
+                .chain(loops.holes().iter().map(|hole| (*hole, true)))
+                .collect(),
+        )
+    }
     let distinct: HashSet<_> = further.iter().collect();
     if distinct.is_empty() || distinct.contains(&first) {
         return false;
     }
-    let Some(expected) = signed_loops(first) else {
+    let Some(mut expected) = signed_loops(first) else {
         return false;
     };
     let mut all = Vec::new();
@@ -83,9 +86,12 @@ pub(super) fn further_loop_regions_compose_first(
         let Some(loops) = signed_loops(region) else {
             return false;
         };
-        all.extend(loops.map(|(loop_id, is_hole)| (loop_id, is_hole, (loop_id, is_hole))));
+        all.extend(
+            loops
+                .into_iter()
+                .map(|(loop_id, is_hole)| (loop_id, is_hole, (loop_id, is_hole))),
+        );
     }
-    let mut expected: Vec<_> = expected.collect();
     let mut remaining: Vec<_> = without_shared(all.into_iter()).collect();
     expected.sort_unstable();
     remaining.sort_unstable();

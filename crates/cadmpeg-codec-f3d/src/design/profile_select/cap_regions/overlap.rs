@@ -224,6 +224,7 @@ pub(super) fn interiors_are_disjoint(
                 &ring_refs,
                 Some(&ring_boxes),
                 Some(overlap),
+                None,
                 &mut heights,
                 &mut crossings,
                 |point| {

@@ -1350,7 +1350,10 @@ fn a_region_borders_another_whichever_way_their_shared_edge_is_stored() {
         .iter()
         .flat_map(|region| sampled(region, (0.5, 0.5)))
         .collect();
-    let shares = |samples: &[Sampled<'_>], other| super::share_a_piece(samples, &[0], &[other]);
+    let work = ProfileGeometryWork::new();
+    let shares = |samples: &[Sampled<'_>], other| {
+        super::share_a_piece(samples, &[0], &[other], &entities, &work, TOLERANCE)
+    };
     assert!(shares(&samples, 1));
     assert!(!shares(&samples, 2) && !shares(&samples, 3));
     samples[0].nested = vec![3];

@@ -3,7 +3,7 @@
 
 use super::super::ResolvedProfileSelection;
 use super::{
-    changed_planes_with_gaps, covered_regions, distance, face_cap, oriented_loops, outlines_agree,
+    changed_planes_with_gaps, covered_regions, face_cap, oriented_loops, outlines_agree,
     parallel_plane, regions_where, sample_regions, sides_of_middle, Agreement, Cap, CapPlane,
     HistoricalTopologyIndex, MaterialChange, NetOutline, ParallelPlane, PlaneFrame, PlaneSides,
     Step, PARALLEL_CAP, SIDE_OFFSET,

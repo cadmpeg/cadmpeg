@@ -9,7 +9,6 @@ use super::{
     EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;

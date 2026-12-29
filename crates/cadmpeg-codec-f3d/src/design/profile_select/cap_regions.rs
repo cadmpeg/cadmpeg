@@ -2528,20 +2528,28 @@ pub(super) fn deepest_point<'a>(
     if best.is_none_or(|(_, room)| room <= SAMPLE_SEARCH_CLEARANCE_FACTOR * tolerance) {
         let mut heights = Vec::new();
         let mut crossings = Vec::new();
-        visit_scanline_midpoints(&rings, None, None, &mut heights, &mut crossings, |point| {
-            if outer_box.contains(point)
-                && encloses(rings[0].iter().copied(), point)
-                && !rings[1..]
-                    .iter()
-                    .zip(&ring_boxes[1..])
-                    .any(|(ring, hole_box)| {
-                        hole_box.contains(point) && encloses(ring.iter().copied(), point)
-                    })
-            {
-                consider_interior(&mut best, &mut ring_nearest, point);
-            }
-            true
-        });
+        visit_scanline_midpoints(
+            &rings,
+            None,
+            None,
+            Some(MAX_SCANLINES),
+            &mut heights,
+            &mut crossings,
+            |point| {
+                if outer_box.contains(point)
+                    && encloses(rings[0].iter().copied(), point)
+                    && !rings[1..]
+                        .iter()
+                        .zip(&ring_boxes[1..])
+                        .any(|(ring, hole_box)| {
+                            hole_box.contains(point) && encloses(ring.iter().copied(), point)
+                        })
+                {
+                    consider_interior(&mut best, &mut ring_nearest, point);
+                }
+                true
+            },
+        );
     }
     best
 }
@@ -2556,6 +2564,7 @@ pub(super) fn visit_scanline_midpoints(
     rings: &[&[Point2]],
     ring_boxes: Option<&[Aabb2]>,
     clip: Option<Aabb2>,
+    max_rows: Option<usize>,
     heights: &mut Vec<f64>,
     crossings: &mut Vec<f64>,
     mut visit: impl FnMut(Point2) -> bool,
@@ -2569,7 +2578,7 @@ pub(super) fn visit_scanline_midpoints(
     if heights.len() < 2 {
         return;
     }
-    let step = (heights.len() - 1).div_ceil(MAX_SCANLINES).max(1);
+    let step = max_rows.map_or(1, |limit| (heights.len() - 1).div_ceil(limit).max(1));
     for pair in heights.windows(2).step_by(step) {
         let row = 0.5 * (pair[0] + pair[1]);
         if clip.is_some_and(|box_| row < box_.min_v || row > box_.max_v) {

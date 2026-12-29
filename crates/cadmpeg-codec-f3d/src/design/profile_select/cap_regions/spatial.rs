@@ -97,7 +97,7 @@ fn profile_cap(
     frame: &PlaneFrame,
     profile: &crate::design::sketches::SpatialSketchProfile,
     by_id: &cadmpeg_f3d_native::history_records::fast_map::FastMap<
-        &cadmpeg_ir::design::ids::SketchEntityId,
+        &cadmpeg_ir::design::ids::SpatialSketchEntityId,
         Option<&SpatialSketchEntity>,
     >,
     tolerance: f64,

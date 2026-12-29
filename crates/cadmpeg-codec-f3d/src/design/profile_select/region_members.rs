@@ -707,7 +707,7 @@ pub(super) fn resolve_stale(
         regions
             .iter()
             .enumerate()
-            .filter_map(|(target, region)| fits(index, region).then_some(target))
+            .filter_map(move |(target, region)| fits(index, region).then_some(target))
     })
     .is_none()
     {
