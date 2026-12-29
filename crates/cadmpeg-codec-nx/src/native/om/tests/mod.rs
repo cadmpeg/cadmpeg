@@ -303,6 +303,40 @@ fn offset_store_class_identities_span_ordered_registries() {
 }
 
 #[test]
+fn offset_store_class_identities_on_legacy_registry_report_loss() {
+    let mut store =
+        offset_only_indexed_om_section_with_control(&[0, 1, 0, 0, 0, 10, 0, 0, 0, 5, 0, 0]);
+    store.extend_from_slice(&size_framed_om_section());
+    let result = decode_prt(crate::test_support::test_prt::ug_part_prt(store));
+    let classes = crate::test_support::nx_arena::<super::DataBlockControlClassReference>(
+        result.ir(),
+        "data_block_control_class_references",
+    );
+    assert_eq!(classes.len(), 1);
+    assert_eq!(classes[0].class_ordinal, 1);
+    assert_eq!(
+        classes[0].class.as_ref().map(|class| class.name.as_str()),
+        Some("UGS::FEATURE_RECORD")
+    );
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::NxLossCode::OffsetStoreControlUntyped.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        losses.len(),
+        1,
+        "legacy class list must charge one OffsetStoreControlUntyped loss: {losses:?}"
+    );
+    assert!(
+        losses[0].message.starts_with("1 "),
+        "loss must state count: {}",
+        losses[0].message
+    );
+}
+
+#[test]
 fn om_numeric_expression_retains_formula_without_literal_value() {
     let text = b"(Number [mm]) p9: p2 * 2 + p7_radius; ";
     let bytes = global_variable_expressions(&[text]);
