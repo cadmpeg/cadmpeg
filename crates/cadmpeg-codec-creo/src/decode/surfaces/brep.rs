@@ -236,7 +236,7 @@ pub(in super::super) struct BrepTransferDiagnostics {
     pub(in super::super) boundary_curve_unsolved_vertex_count: usize,
     pub(in super::super) vertex_solve: TopologicalVertexSolveDiagnostics,
     pub(in super::super) face_rejection_diagnostics: Vec<FaceAdmissionDiagnostic>,
-    legacy_nonvisible_face_reference_count: usize,
+    pub(in super::super) legacy_nonvisible_face_reference_count: usize,
     pub(in super::super) body_count_mismatch: bool,
     pub(in super::super) legacy_body_ownership_ambiguous: bool,
     pub(in super::super) empty_component_count: usize,

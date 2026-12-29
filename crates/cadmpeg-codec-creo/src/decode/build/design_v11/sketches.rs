@@ -236,6 +236,7 @@ struct Dropped {
     single_point: Vec<String>,
     unplaced: Vec<String>,
     unread: Vec<String>,
+    unjoined: Vec<String>,
 }
 
 impl Dropped {
@@ -255,6 +256,11 @@ impl Dropped {
                 CreoLossCode::SectionRelationValueUnread,
                 self.unread,
                 "Section relations name a parameter that states no quantity; they state the value that the relation stores, or no value",
+            ),
+            (
+                CreoLossCode::SectionEndpointUnjoined,
+                self.unjoined,
+                "Curve endpoints disagree with their stored endpoint records and were left unjoined",
             ),
         ] {
             losses.extend(code.notes_naming(text, &ids));
@@ -300,7 +306,7 @@ pub(super) fn project(
             sketch.source_settings = options::source_settings(record)?;
         }
         ir.design.sketches.push(sketch);
-        let mut points = Points::new(section, at)?;
+        let mut points = Points::new(section, at, &mut dropped.unjoined)?;
         let first = ir.design.sketch_entities.len();
         for curve in &section.curves {
             ctx.charge_entities(1, "project Creo v11 sketch entity")?;
@@ -462,7 +468,7 @@ struct Points {
 }
 
 impl Points {
-    fn new(section: &Section, at: Anchor) -> Result<Self, CodecError> {
+    fn new(section: &Section, at: Anchor, unjoined: &mut Vec<String>) -> Result<Self, CodecError> {
         let mut points = Self {
             at,
             sketch: section.id.clone(),
@@ -517,6 +523,7 @@ impl Points {
                     Some((point, stored)) => {
                         if let (Some(stored), Some(position)) = (stored, position) {
                             if !agree(*stored, position) {
+                                unjoined.push(format!("{}:{} ({record})", entity.id, end.name()));
                                 continue;
                             }
                         }
