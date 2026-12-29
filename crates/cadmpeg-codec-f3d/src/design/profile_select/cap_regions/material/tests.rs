@@ -697,8 +697,8 @@ fn a_revised_carrier_hides_the_change_under_an_unread_face() {
     assert_eq!(shown(1, 2), None);
 }
 
-/// The same faces, with those of block `slot` in a body of their own.
-fn with_own_body(mut topology: AsmHistoricalTopology, slot: i64) -> AsmHistoricalTopology {
+/// The same faces, with those of the blocks `slots` in a body of their own.
+fn with_own_body(mut topology: AsmHistoricalTopology, slots: &[i64]) -> AsmHistoricalTopology {
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
         member_refs,
@@ -707,7 +707,7 @@ fn with_own_body(mut topology: AsmHistoricalTopology, slot: i64) -> AsmHistorica
         .faces
         .iter()
         .copied()
-        .partition::<Vec<_>, _>(|face| face / 1000 == slot);
+        .partition::<Vec<_>, _>(|face| slots.contains(&(face / 1000)));
     let shells = vec![relation(SHELL, others), relation(SHELL + 3, own)];
     topology.shell_faces = shells.into();
     topology.bodies.push(BODY + 3);
@@ -729,7 +729,7 @@ fn two_changed_bodies_with_an_unread_face_show_no_region() {
         TravelSides::One(TravelEnd::ThroughAll),
     );
     let [before, after] = full_and_open([[-1.0, 2.0]; 2]);
-    let before = with_own_body(before, 12);
+    let before = with_own_body(before, &[12]);
     let revised = |record_ref| {
         vec![AsmEntityVersion {
             entity_ref: 11_000,
@@ -753,7 +753,7 @@ fn a_join_that_copies_another_target_body_shows_no_region() {
             block(13, [2.0, 3.0], 0.0, 3.0),
         ];
         let states = [&[target, other][..], &joined]
-            .map(|blocks| (with_own_body(body(blocks), other.slot), Vec::new()));
+            .map(|blocks| (with_own_body(body(blocks), &[other.slot]), Vec::new()));
         let through = travel(operation, TravelSides::One(TravelEnd::ThroughAll));
         picked_between(states, &through).map(|regions| regions.len())
     };

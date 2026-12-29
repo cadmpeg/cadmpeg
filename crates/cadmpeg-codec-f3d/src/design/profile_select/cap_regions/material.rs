@@ -721,6 +721,9 @@ struct Held {
     /// Whether no edge read from samples can reach the point.
     is_sure: bool,
     is_slanted: bool,
+    /// Whether it is a half of a cylinder across the normal, whose material
+    /// side is not known.
+    is_half: bool,
 }
 
 /// Whether a face that meets the line within `heights` alone cannot meet it
@@ -948,6 +951,7 @@ impl Change {
                     up: face.up,
                     is_sure,
                     is_slanted: face.cover.is_slanted(),
+                    is_half: matches!(face.cover, Cover::Half(_)),
                 });
             }
         }
@@ -966,6 +970,12 @@ impl Change {
                 high - height > tolerance && height >= low - tolerance
             }
         })
+    }
+
+    /// Whether either state has a face on a cylinder across the normal.
+    fn has_half(&self) -> bool {
+        let mut faces = self.before.faces().chain(self.after.faces());
+        faces.any(|face| matches!(face.cover, Cover::Half(_)))
     }
 
     /// Whether the heights of `reach` hold material that a Cut takes, or air
@@ -992,7 +1002,9 @@ impl Change {
     /// `spans` that it changes over a point under an unread face or a cylinder
     /// across the normal: between them, or, for a step with level ends,
     /// elsewhere in its reach. A slanted face at an end of the change can be
-    /// the wall of a step with a draft.
+    /// the wall of a step with a draft. A face of the result between these and
+    /// the changed heights bounds what is left: the changed heights hold no
+    /// material after a Cut, and no air after a Join.
     fn leaves_beside(
         &self,
         point: Point2,
@@ -1028,7 +1040,12 @@ impl Change {
             .any(|span| {
                 read.iter().any(|face| {
                     let is_inside = !is_clear([face.height; 2], span, tolerance);
-                    is_inside || self.bounds_left(face, span, tolerance)
+                    let is_end_of = |span: &Span| {
+                        span.iter()
+                            .any(|end| (face.height - end).abs() <= tolerance)
+                    };
+                    let divides = face.is_half && is_end_of(&span) && spans.iter().any(is_end_of);
+                    is_inside || divides || self.bounds_left(face, span, tolerance)
                 }) || unread
                     .iter()
                     .any(|heights| !is_clear(*heights, span, tolerance))
@@ -1110,7 +1127,8 @@ impl Change {
         (reach, has_level_ends): (Span, bool),
         tolerance: f64,
     ) -> Option<bool> {
-        if self.held.is_none() {
+        let has_held = self.held.is_some();
+        if !has_held && !self.has_half() {
             return Some(false);
         }
         let left_beside = |point: Point2, spans: &[Span]| {
@@ -1135,6 +1153,7 @@ impl Change {
                     Err(OtherDirection) => true,
                     Ok(None) => false,
                     Ok(Some(Over::Changed(spans))) => left_beside(point, &spans),
+                    Ok(Some(_)) if !has_held => false,
                     Ok(Some(over)) => {
                         self.leaves(&over, reach, tolerance)
                             || !self.fits_picked(&over, reach, tolerance)
@@ -1544,7 +1563,7 @@ fn picked(
             return None;
         }
     }
-    let asks_edges = change.held.is_some() || !idle.is_empty();
+    let asks_edges = change.held.is_some() || change.has_half() || !idle.is_empty();
     if asks_edges && change.changes_beside(&regions, tolerance)? {
         return None;
     }
