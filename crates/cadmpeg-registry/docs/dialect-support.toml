@@ -3002,3 +3002,81 @@ reason = """
 KOMPAS-3D OLE2 CFBF container matched. Detection returns Confidence::No and the
 decoder refuses the input with WrongFormat.
 """
+
+
+# --------------------------------------------------------------------------
+# c3d
+# --------------------------------------------------------------------------
+
+[format.c3d]
+level = 0
+scored = ["c3d:binary", "c3d:ascii", "c3d:zip"]
+
+[[support]]
+dialect = "c3d:binary"
+read = "detected"
+write = "none"
+reason = "Content detection separating C3D Labs binary streams from biomechanics `.c3d`, OLE2/CFB, STEP, Parasolid, ACIS, OCCT, and ZIP containers, header/version/endianness/flag parsing, bounded `C3DS` section and RFC 1950 zlib stream inventory under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses for opaque B-rep, curves, meshes, assemblies, and attributes."
+
+[[support]]
+dialect = "c3d:ascii"
+read = "detected"
+write = "none"
+reason = "Content detection for structured C3D Labs ASCII streams, header/version/build parsing, bounded ASCII section and kernel class marker inventory under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses for opaque B-rep, curves, meshes, assemblies, and attributes."
+
+[[support]]
+dialect = "c3d:zip"
+read = "detected"
+write = "none"
+reason = "Content detection for ZIP-wrapped C3D Labs containers verifying an inner `.c3d` kernel stream while rejecting generic and foreign CAD ZIPs, bounded archive and stream inspection under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses."
+
+[[support]]
+dialect = "c3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`c3d:unknown` marks an input carrying a C3D header prefix (`C3D\\0`, `C3DB`,
+`c3d:`, `#C3D-`, or a ZIP wrapping one) whose encoding mode, reserved flag
+bits, or header framing is unsupported; detection returns `Confidence::No`
+and decode refuses with `UnsupportedDialect`.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# topsolid
+# --------------------------------------------------------------------------
+
+[format.topsolid]
+level = 0
+scored = ["topsolid:v7-part", "topsolid:v7-asm", "topsolid:v6"]
+
+[[support]]
+dialect = "topsolid:v7-part"
+read = "detected"
+write = "none"
+reason = "Content detection, strict ZIP/stream disambiguation, archive/stream inventory, XML/header/PDM metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for feature trees, B-rep/Parasolid body lowering, and PDM properties."
+
+[[support]]
+dialect = "topsolid:v7-asm"
+read = "detected"
+write = "none"
+reason = "Content detection, strict ZIP/stream disambiguation, archive/stream inventory, XML/header/PDM metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for assembly constraints, feature trees, B-rep/Parasolid body lowering, and PDM properties."
+
+[[support]]
+dialect = "topsolid:v6"
+read = "detected"
+write = "none"
+reason = "Content detection, strict OLE2 CFBF and legacy binary stream disambiguation, CFB stream and OLE2 SummaryInformation metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for opaque feature trees and B-rep/Parasolid bodies."
+
+[[support]]
+dialect = "topsolid:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`topsolid:unknown` means no TopSolid 7 ZIP/binary stream or legacy TopSolid 6
+OLE2 CFB/binary stream container matched. Detection returns Confidence::No on
+whole inputs and the decoder refuses the input with WrongFormat.
+"""

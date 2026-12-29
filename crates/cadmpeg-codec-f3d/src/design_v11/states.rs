@@ -41,14 +41,17 @@
 //! stores no state id
 //! and creates, moves, or re-owns occurrences changes no history: its
 //! evaluation holds the state that each history has at it, and a loss
-//! names it. The evaluations before it hold the poses that the operation
-//! tables state (`state_poses`); where the tables do not state the change of
-//! the item, they take the current membership and the current pose of each
-//! occurrence that no table states, and a loss names them, unless the item
-//! only creates the occurrences that it places. A body removal that stores no
-//! state id, and at which the stored states of the histories of its bodies
-//! meet, has an evaluation: the state that each history holds at it, without
-//! the bodies that it removes. Another item that stores no state id
+//! names it. The same holds, without a claim on poses, for an item whose tail
+//! stores neither state id and flags no current result, and marks the item
+//! neither suppressed nor rolled back. The evaluations before an item that
+//! moves occurrences hold the poses that the operation tables state
+//! (`state_poses`); where the tables do not state the change of the item, they
+//! take the current membership and the current pose of each occurrence that no
+//! table states, and a loss names them, unless the item only creates the
+//! occurrences that it places. A body removal that stores no state id, and at
+//! which the stored states of the histories of its bodies meet, has an
+//! evaluation: the state that each history holds at it, without the bodies
+//! that it removes. Another item that stores no state id
 //! holds members and poses that the walk does not read: it has no
 //! evaluation, and a loss names it. An item that makes several components
 //! takes the state of each in the history of that component (`owned`).
@@ -390,6 +393,19 @@ pub(crate) struct Tail<'a> {
     pub(crate) flags: Option<DesignScopeTailFlags>,
     pub(crate) history: Option<&'a str>,
     pub(crate) linked: &'a [u32],
+}
+
+impl Tail<'_> {
+    /// Whether the item is active and was never computed: its tail stores no
+    /// state id, flags no current result, and marks it neither suppressed nor
+    /// rolled back.
+    fn uncomputed(&self) -> bool {
+        self.state.is_none()
+            && self.previous.is_none()
+            && self
+                .flags
+                .is_some_and(|flags| flags.no_result && !flags.rolled_back && !flags.suppressed())
+    }
 }
 
 pub(crate) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
@@ -1481,6 +1497,8 @@ pub(super) enum Role {
     Outside,
     Context,
     Delete,
+    /// A geometry item that was never computed ([`Tail::uncomputed`]).
+    Uncomputed,
 }
 
 impl Role {
@@ -1495,7 +1513,10 @@ impl Role {
 
     fn moves(self, kind: &Kind) -> bool {
         self == Role::Assembly
-            || matches!(self, Role::Move | Role::Removal | Role::Outside) && *kind == Kind::NoState
+            || matches!(
+                self,
+                Role::Move | Role::Removal | Role::Outside | Role::Uncomputed
+            ) && *kind == Kind::NoState
             || matches!(kind, Kind::Owned { .. })
     }
 }
@@ -2998,6 +3019,7 @@ impl PoseGap {
                     matches!(entry.moves, Moves::Yes | Moves::Holds)
                         && !entry.stateless
                         && !entry.creates
+                        && entry.role != Role::Uncomputed
                 })
                 .map(item)
                 .collect(),
@@ -4580,6 +4602,23 @@ impl<'r> Reader<'r, '_> {
         }
     }
 
+    /// Whether `feature` makes T-spline bodies. The tail of a computed one can
+    /// equal that of an item that was never computed.
+    fn is_form(&self, feature: &FeatureId, configuration: Option<&ConfigurationId>) -> bool {
+        self.ir
+            .feature_definition_in(feature, configuration)
+            .is_ok_and(|definition| {
+                matches!(
+                    definition.operation,
+                    FeatureOperation::Form(_)
+                        | FeatureOperation::Unresolved {
+                            family: OperationFamily::Form,
+                            ..
+                        }
+                )
+            })
+    }
+
     fn entry(
         &self,
         member: &'r Member,
@@ -4596,7 +4635,16 @@ impl<'r> Reader<'r, '_> {
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
         let context = role == Role::Context;
-        let role = role.settled(tail.map(|tail| tail.state.is_some()));
+        let role = match role.settled(tail.map(|tail| tail.state.is_some())) {
+            Role::Geometry
+                if !histories.is_empty()
+                    && tail.is_some_and(|tail| tail.uncomputed())
+                    && !self.is_form(feature, configuration) =>
+            {
+                Role::Uncomputed
+            }
+            role => role,
+        };
         let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
             .filter(|tail| role == Role::Delete && tail.state.is_none())

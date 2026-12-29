@@ -2,15 +2,17 @@
 
 ## Text transmit token grammar
 
-**Question.** Which text tokens state the transmit flag of a declared variable
-field, the declaration of a node type absent from the base schema, a null
-interval, Hvec, or box value, and the Deltas and `MESH FILE` node sequences?
+**Question.** Which text tokens state the declaration of a node type absent
+from the base schema, a null interval, Hvec, or box value, and the Deltas and
+`MESH FILE` node sequences?
 
-**Known.** `parasolid.md` §3.2 gives the token of every other binary value.
-The decoder reads the transmit flag as a decimal, the name and description of
-a new node type as strings, and a null token in place of an interval, Hvec, or
-box as a value of null reals. It reads the header of a text stream whose
-description names a Deltas or `MESH FILE` sequence and no node after it.
+**Known.** `parasolid.md` §3.2 gives the token of every other binary value,
+including the logical `T`/`F` transmit flag of a declared variable field and
+the trailing decimal integer words of a nonzero `user_fields` header count.
+The decoder reads the name and description of a new node type as strings and a
+null token in place of an interval, Hvec, or box as a value of null reals. It
+reads the header of a text stream whose description names a Deltas or
+`MESH FILE` sequence and no node after it.
 
 **Need.** One model transmitted in text form and in binary form: a model with
 a node type that an embedded schema declares, a null interval, Hvec, and box
@@ -171,25 +173,27 @@ branch point and the singularity with the chord.
 
 **Question.** Which field lists does a direct schema token
 `SCH_<modeller>_<schema>` state when its schema number has no established
-field lists, such as pre-11004 schemas (`1012`, `3000`, `4035`, `4039`, `5041`,
-`5054`, `5059`), `12102`, `14000`, `16004`,
+field lists, such as pre-11004 schema `5041`, `12102`, `14000`, `16004`,
 `16100`, `18007`, `19008`, or `31001`? Which field lists do the node
 type 176 of schema 26105 and the mesh and polyline types of schema 30000
 state?
 
 **Known.** `parasolid.md` §2, §2.1, §2.2, and §2.3 give the base-11004,
 base-13006, schema-30100, schema-26105, schema-30000, and pre-11004
-(`7007`, `9003`, `9008`, `10004`) field lists. Schema
+(`1012`, `3000`, `4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`,
+`10004`) field lists. Schema
 32001 declares the same edits over base 13006 as schema 30100 for each type
 that both declare. A direct stream whose schema number is below 13006 and at
 least 11004 frames to its terminator under the base-11004 lists, and one whose
 schema number is from 30100 to 32001 frames to its terminator under the
-schema-30100 lists. Pre-11004 direct schemas other than `7007`, `9003`,
-`9008`, and `10004`, together with direct schemas `18007`
-(including bare-binary streams) and `19008`, have no established field lists;
-text and bare-binary readers stop before their node sequences and charge
-`kernel.schema-base-unestablished`, `source.text-stream-stopped`, or
-`source.bare-stream-unframed`. A direct stream whose schema number is 14000,
+schema-30100 lists. Pre-11004 direct schemas other than `1012`, `3000`,
+`4035`, `4039`, `5054`, `5059`, `7007`, `9003`, `9008`, and `10004`, together
+with direct schemas `18007` (including bare-binary streams) and `19008`, have
+no established field lists; text and bare-binary readers stop before their node
+sequences and charge `kernel.schema-base-unestablished`,
+`source.text-stream-stopped`, or `source.bare-stream-unframed`. In schema
+`5059`, `BODY` `state` and `body_type` are 4-byte integers in neutral binary
+form. A direct stream whose schema number is 14000,
 16004, or 16100 frames to its terminator under the base-13006 lists with the
 schema-30100 LIST list; under the base-11004 or the plain base-13006 lists a
 schema-14000 stream stops at the node after its first LIST node. The reader

@@ -123,7 +123,7 @@ fn frame(origin: V3, z: V3, x: Option<V3>) -> Option<FrameValue> {
     let vector = |[x, y, z]: V3| Vector3::new(x, y, z);
     let z = unit(vector(z))?;
     let x = match x.map(vector).filter(|x| unit(*x).is_some()) {
-        Some(x) => unit(z.perpendicular_part(x))?,
+        Some(x) => z.perpendicular_direction(x)?,
         None => ReferenceRule::SOLIDCRAFT_AXIS.direction(z),
     };
     FrameValue::from_axes(make::point3(origin)?, z, x)
@@ -772,5 +772,30 @@ impl Assembly<'_, '_> {
             )));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame;
+
+    #[test]
+    fn a_joint_frame_is_perpendicular_for_the_near_parallel_pair() {
+        let s = 1.0 / 3.0_f64.sqrt();
+        let z = [s, s, s];
+        let mut failures = Vec::new();
+        for (name, tilt) in [("cited", 1.0e-12), ("above the floor", 1.3e-12)] {
+            let x = [s + tilt, s, s];
+            match frame([0.0; 3], z, Some(x)) {
+                None => failures.push(format!("{name}: refused")),
+                Some(built) => {
+                    let dot = built.z_axis.as_raw().dot(*built.x_axis.as_raw()).abs();
+                    if dot > 1.0e-15 {
+                        failures.push(format!("{name}: |dot| = {dot}"));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
     }
 }

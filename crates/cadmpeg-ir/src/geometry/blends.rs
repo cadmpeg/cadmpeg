@@ -802,6 +802,20 @@ pub enum VertexBlendBoundaryGeometry<R = f64, V = Vector3, P = Point3> {
         /// revision-gated layout.
         curve_endpoints: [Option<R>; 2],
     },
+    /// Exact 3D boundary curve paired with its unit-offset normal curve.
+    Exact {
+        /// Boundary curve.
+        curve: CurveId,
+        /// Optional native curve parameter endpoints stored by the
+        /// revision-gated layout.
+        curve_endpoints: [Option<R>; 2],
+        /// Offset curve displaced along the adjacent surface normal
+        /// (`curve + normal`).
+        offset_curve: CurveId,
+        /// Optional native offset-curve parameter endpoints stored by the
+        /// revision-gated layout.
+        offset_curve_endpoints: [Option<R>; 2],
+    },
 }
 
 /// Complete native vertex-blend surface construction.
