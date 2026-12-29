@@ -599,10 +599,10 @@ enum Purpose<'a> {
 }
 
 fn header_token_table(
-    records: &[impl AsRef<Record>],
+    records: &[Record],
     header: Option<&crate::kernel_header::KernelHeader>,
 ) -> nurbs::toks::SubtypeTable {
-    nurbs::toks::SubtypeTable::from_record_iter(records.iter().map(AsRef::as_ref))
+    nurbs::toks::SubtypeTable::from_records(records)
         .with_save_format_version(header.and_then(|header| header.save_format_version))
 }
 
@@ -773,7 +773,11 @@ fn decode_with_options(
     let built_table;
     let (table, shared) = match options.subtypes {
         SubtypeSource::Auto => {
-            built_table = header_token_table(records, options.header);
+            built_table =
+                nurbs::toks::SubtypeTable::from_record_iter(records.iter().map(AsRef::as_ref))
+                    .with_save_format_version(
+                        options.header.and_then(|header| header.save_format_version),
+                    );
             (&built_table, None)
         }
         SubtypeSource::Table(table) => (table, None),
