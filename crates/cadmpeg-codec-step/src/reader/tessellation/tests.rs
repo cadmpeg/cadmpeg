@@ -966,7 +966,8 @@ fn overflowing_repositioned_mesh_keeps_the_rest_of_the_file_and_reports_a_loss()
          #182=DIRECTION('',(1.,0.,0.));\n\
          #183=AXIS2_PLACEMENT_3D('far',#180,#181,#182);\n\
          #184=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#183) REPRESENTATION_ITEM('moved') TESSELLATED_GEOMETRIC_SET((#171)) TESSELLATED_ITEM());\n\
-         #185=TESSELLATED_SHAPE_REPRESENTATION('unowned',(#184),#2);",
+         #185=TESSELLATED_SHAPE_REPRESENTATION('unowned',(#184),#2);\n\
+         #186=TESSELLATED_ANNOTATION_OCCURRENCE('moved',(),#184);",
     );
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(decoded
