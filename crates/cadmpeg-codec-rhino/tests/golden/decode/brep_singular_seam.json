@@ -710,7 +710,7 @@
             "namespace": "rhino"
           }
         },
-        "message": "60b5dbc5-e660-11d3-bfe4-0010830122f0: Brep region wrapper checksum mismatch",
+        "message": "60b5dbc5-e660-11d3-bfe4-0010830122f0: Brep region wrapper CRC mismatch at offset 2204",
         "severity": "error"
       },
       {

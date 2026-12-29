@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The outline of a set of touching trimmed regions.
 
+use crate::design::geometry::profile_notes::ProfileNotes;
+use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
-use crate::design::sketches::SketchEntityUse;
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::scalar::DirectedParameterRange;
+use std::collections::HashSet;
+use std::f64::consts::TAU;
 
 pub(super) fn outline_uses(
     regions: &[SketchProfileRegion],
@@ -46,19 +54,46 @@ pub(super) fn without_shared<K: std::hash::Hash + Eq + Clone, T>(
 pub(super) fn boundaries_agree(
     regions: &[SketchProfileRegion],
     others: &[SketchProfileRegion],
+    entities: &[SketchEntity],
 ) -> bool {
-    match (outline(regions), outline(others)) {
+    match (outline(regions, entities), outline(others, entities)) {
         (Some(outline), Some(other)) => outline == other,
         _ => false,
     }
 }
 
-fn outline(regions: &[SketchProfileRegion]) -> Option<Vec<SketchProfileBoundaryUse>> {
+fn outline(
+    regions: &[SketchProfileRegion],
+    entities: &[SketchEntity],
+) -> Option<Vec<SketchProfileBoundaryUse>> {
+    let periodic_ids: HashSet<&SketchEntityId> = entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Circle { .. })
+            )
+        })
+        .map(SketchEntity::id)
+        .collect();
     let bounds = |use_: &SketchProfileBoundaryUse| {
         let [start, end] = use_.parameter_range.endpoints();
         (start.min(end), start.max(end), end < start)
     };
-    let mut uses = outline_uses(regions)?;
+    let mut uses: Vec<SketchProfileBoundaryUse> = outline_uses(regions)?
+        .into_iter()
+        .map(|use_| {
+            let mut use_ = use_.clone();
+            if periodic_ids.contains(&use_.entity) {
+                let [start, end] = use_.parameter_range.endpoints();
+                let shift = -(start.min(end) / TAU).floor() * TAU;
+                if let Ok(range) = DirectedParameterRange::new([start + shift, end + shift]) {
+                    use_.parameter_range = range;
+                }
+            }
+            use_
+        })
+        .collect();
     uses.sort_by(|a, b| {
         let ((low_a, _, descends_a), (low_b, _, descends_b)) = (bounds(a), bounds(b));
         a.entity
@@ -69,7 +104,7 @@ fn outline(regions: &[SketchProfileRegion]) -> Option<Vec<SketchProfileBoundaryU
     });
     let mut joined: Vec<SketchProfileBoundaryUse> = Vec::new();
     for use_ in uses {
-        let (next_low, next_high, descends) = bounds(use_);
+        let (next_low, next_high, descends) = bounds(&use_);
         if next_low == next_high {
             return None;
         }
@@ -91,9 +126,78 @@ fn outline(regions: &[SketchProfileRegion]) -> Option<Vec<SketchProfileBoundaryU
                 continue;
             }
         }
-        joined.push(use_.clone());
+        joined.push(use_);
     }
-    Some(joined)
+    let eps = 4.0 * TAU * f64::EPSILON;
+    let mut merged = Vec::with_capacity(joined.len());
+    for group in joined.chunk_by(|a, b| {
+        a.entity == b.entity && a.reversed == b.reversed && bounds(a).2 == bounds(b).2
+    }) {
+        let periodic = periodic_ids.contains(&group[0].entity);
+        let (first_low, first_high, descends) = bounds(&group[0]);
+        let (last_low, last_high, _) = bounds(&group[group.len() - 1]);
+        let wrapped = periodic && group.len() >= 2 && ((last_high - first_low) - TAU).abs() <= eps;
+        if wrapped {
+            let mut joined_use = group[group.len() - 1].clone();
+            let range = if descends {
+                [first_high + TAU, last_low]
+            } else {
+                [last_low, first_high + TAU]
+            };
+            joined_use.parameter_range = DirectedParameterRange::new(range).ok()?;
+            merged.extend_from_slice(&group[1..group.len() - 1]);
+            merged.push(joined_use);
+        } else {
+            merged.extend_from_slice(group);
+        }
+        if periodic && (wrapped || group.len() == 1) {
+            let last = merged.last_mut()?;
+            let (low, high, descends) = bounds(last);
+            if ((high - low) - TAU).abs() <= eps {
+                let range = if descends { [TAU, 0.0] } else { [0.0, TAU] };
+                last.parameter_range = DirectedParameterRange::new(range).ok()?;
+            }
+        }
+    }
+    Some(merged)
+}
+
+/// Match `rings` in the arrangement of the named curves alone and verify they
+/// form the complete stored boundary. Returns `(regions, identity_unique)`.
+pub(super) fn initial_boundary_regions(
+    sketch: &Sketch,
+    sketch_entities: &[SketchEntity],
+    named: &[SketchEntityId],
+    stored: &[DesignProfileCurveLoop],
+    rings: &[Vec<SketchEntityUse>],
+    tolerance: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<(Vec<SketchProfileRegion>, bool)>, CodecError> {
+    let entities = sketch_entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch.id && named.contains(entity.id()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let work = ProfileGeometryWork::new();
+    let Some(initial) = arrangement_regions_matching_member_rings(
+        sketch,
+        &entities,
+        rings,
+        &HashSet::new(),
+        tolerance,
+        &work,
+        ctx,
+    )?
+    else {
+        return Ok(None);
+    };
+    if initial.assumptions != ProfileNotes::NONE
+        || work.assumed() != ProfileNotes::NONE
+        || !rings_are_boundaries(stored, rings, &initial.regions)
+    {
+        return Ok(None);
+    }
+    Ok(Some((initial.regions, initial.identity_unique)))
 }
 
 pub(super) fn rings_are_boundaries(

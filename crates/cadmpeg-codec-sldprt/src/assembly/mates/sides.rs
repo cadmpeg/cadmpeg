@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::declaration::{declaration_at, declarations};
 use crate::layout::mate_side_mark as side_mark;
+use crate::sole::sole;
 use crate::word::{is_class_token, CLASS_TAG_BIT};
 
 use super::{is_instance_text, name_tail, operand_head};
@@ -162,10 +163,7 @@ impl SideReader {
         if first_wrapper == Some(u32::from(index)) {
             return Some(first.clone());
         }
-        match &self.wrappers[1..] {
-            [only] => Some(only.clone()),
-            _ => None,
-        }
+        sole(&self.wrappers[1..]).cloned()
     }
 
     fn tag_ending_at(&self, bytes: &[u8], end: usize) -> Option<Tag> {

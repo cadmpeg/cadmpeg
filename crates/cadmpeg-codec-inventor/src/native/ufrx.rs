@@ -18,6 +18,10 @@ use serde::{de::Error as _, ser::SerializeStruct, Deserialize, Serialize};
 use std::collections::HashSet;
 use std::num::NonZeroU64;
 
+/// The highest entry count of an occurrence table that the reader accepts.
+// resource-cap: MAX_OCCURRENCES = 2
+pub(crate) const MAX_OCCURRENCES: usize = 1_000_000;
+
 fn is_blank(value: &str) -> bool {
     value.chars().all(char::is_whitespace)
 }
@@ -156,6 +160,8 @@ pub(crate) struct UfrxParsedPrefix {
     pub(crate) external_references: Vec<ExternalReferenceRecord>,
     pub(crate) embedded_references: Vec<EmbeddedReferenceRecord>,
     pub(crate) occurrences: Vec<UfrxOccurrenceRecord>,
+    /// Entries of the occurrence table from the record on that ended its read.
+    pub(crate) unread_occurrence_count: Option<std::num::NonZeroU64>,
     pub(crate) tail_len: u64,
     pub(crate) tail_sha256: Sha256Digest,
 }
@@ -490,6 +496,8 @@ enum UfrxRecordWire {
         reference_count: u64,
         embedded_reference_count: u64,
         occurrence_count: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unread_occurrence_count: Option<std::num::NonZeroU64>,
         tail_len: u64,
         tail_sha256: Sha256Digest,
     },
@@ -543,6 +551,17 @@ impl UfrxRecordWire {
         count_ok(rc, external_references.len(), "reference_count")?;
         count_ok(ec, embedded_references.len(), "embedded_reference_count")?;
         count_ok(oc, occurrences.len(), "occurrence_count")?;
+        if let Self::ParsedPrefix {
+            unread_occurrence_count: Some(unread),
+            ..
+        } = &self
+        {
+            let entries = oc.checked_add(unread.get());
+            let limit = cadmpeg_core::decode::u64_from_index(MAX_OCCURRENCES);
+            if entries.is_none_or(|entries| entries > limit) {
+                return Err("UFRx unread_occurrence_count exceeds the table limit".into());
+            }
+        }
         Ok(match self {
             Self::Absent { id } => UfrxRecord::Absent { id },
             Self::ParsedPrefix {
@@ -555,6 +574,7 @@ impl UfrxRecordWire {
                 representation,
                 legacy_active_design_view,
                 levels_of_detail,
+                unread_occurrence_count,
                 tail_len,
                 tail_sha256,
                 ..
@@ -572,6 +592,7 @@ impl UfrxRecordWire {
                 external_references,
                 embedded_references,
                 occurrences,
+                unread_occurrence_count,
                 tail_len,
                 tail_sha256,
             })),
@@ -1070,6 +1091,7 @@ impl Serialize for UfrxRecord {
                     occurrence_count: cadmpeg_core::decode::u64_from_index(
                         payload.occurrences.len(),
                     ),
+                    unread_occurrence_count: payload.unread_occurrence_count,
                     tail_len: payload.tail_len,
                     tail_sha256: payload.tail_sha256.clone(),
                 }
@@ -1136,6 +1158,14 @@ impl UfrxRecord {
         match self {
             Self::ParsedPrefix(payload) => &payload.occurrences,
             _ => &[],
+        }
+    }
+    pub(crate) fn unread_occurrence_count(&self) -> u64 {
+        match self {
+            Self::ParsedPrefix(payload) => payload
+                .unread_occurrence_count
+                .map_or(0, std::num::NonZeroU64::get),
+            _ => 0,
         }
     }
     pub(crate) fn install(
@@ -1345,6 +1375,7 @@ mod tests {
             external_references: vec![],
             embedded_references: vec![],
             occurrences: vec![],
+            unread_occurrence_count: None,
             tail_len: 0,
             tail_sha256: Sha256Digest::try_from("0".repeat(64)).expect("64 hexadecimal digits"),
         }));
@@ -1368,6 +1399,20 @@ mod tests {
             .expect_err("invalid test fixture")
             .to_string()
             .contains("model_state_count"));
+        wire[0]["model_state_count"] = cadmpeg_core::json!(1);
+        for (unread, reads) in [(1_000_000, true), (1_000_001, false), (u64::MAX, false)] {
+            wire[0]["unread_occurrence_count"] = cadmpeg_core::json!(unread);
+            namespace
+                .set_arena(&crate::native::test_ctx(), "ufrx", &wire)
+                .expect("valid test fixture");
+            match UfrxRecord::read(&crate::native::test_ctx(), &namespace) {
+                Ok(record) => assert!(reads && record.unread_occurrence_count() == unread),
+                Err(error) => assert!(
+                    !reads && error.to_string().contains("exceeds the table limit"),
+                    "{unread}: {error}"
+                ),
+            }
+        }
         let absent = UfrxRecord::Absent {
             id: "inventor:ufrx:state#root".into(),
         };

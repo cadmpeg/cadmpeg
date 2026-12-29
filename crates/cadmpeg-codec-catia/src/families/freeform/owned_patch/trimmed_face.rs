@@ -22,8 +22,7 @@ use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use crate::analytic::charts::CylinderChart;
 use crate::boundary_roles;
 use crate::families::a5a8::records::{
-    a39_guide_and_limits, a5_extended_rolling_curve, a5_owned_rolling_curves,
-    a5_rolling_curve_on_construction_radius,
+    a39_guide_and_limits, a5_owned_rolling_curve, a5_owned_rolling_curves, A5RollingCurveMode,
 };
 use crate::families::b2::records::{
     b2_circles_from_records, b2_cones_from_records, b2_spheres_from_records, b2_torus_charts,
@@ -389,8 +388,12 @@ where
                         .next()
                         .and_then(&mut build)
                         .or_else(|| {
-                            a5_rolling_curve_on_construction_radius(self.bytes, carrier, radius)
-                                .and_then(&mut build)
+                            a5_owned_rolling_curve(
+                                self.bytes,
+                                carrier,
+                                A5RollingCurveMode::ConstructionRadius(radius),
+                            )
+                            .and_then(&mut build)
                         });
                 }
                 let (reference, class, radius) = analytic_bridge(bytes)?;
@@ -778,7 +781,7 @@ where
         if zero != [0; 8] {
             return None;
         }
-        let jet = a5_extended_rolling_curve(self.bytes, record)?;
+        let jet = a5_owned_rolling_curve(self.bytes, record, A5RollingCurveMode::Extended)?;
         (jet.extended_v_end == Some(jet.chart_v_end)).then_some(())?;
         if jet.tail_flag_inferred {
             refusal.push_rolling_tail_flag_inferred(jet.pos);
@@ -819,7 +822,7 @@ where
         if zero != [0; 8] {
             return None;
         }
-        let jet = a5_extended_rolling_curve(self.bytes, record)?;
+        let jet = a5_owned_rolling_curve(self.bytes, record, A5RollingCurveMode::Extended)?;
         (jet.extended_v_end == Some(jet.chart_v_end)).then_some(())?;
         if jet.tail_flag_inferred {
             refusal.push_rolling_tail_flag_inferred(jet.pos);
@@ -963,7 +966,7 @@ where
         ) {
             return None;
         }
-        let jet = a5_extended_rolling_curve(self.bytes, record)?;
+        let jet = a5_owned_rolling_curve(self.bytes, record, A5RollingCurveMode::Extended)?;
         if jet.tail_flag_inferred {
             refusal.push_rolling_tail_flag_inferred(jet.pos);
         }
@@ -1288,6 +1291,16 @@ where
                     payload(self.bytes, &records[0])?,
                     sphere.construction_radius.get(),
                 )?;
+                if !crate::analytic::sphere_circle_within_chart(
+                    circle.range,
+                    circle.v0,
+                    sphere.construction_radius.get(),
+                    sphere.azimuth_range.endpoints(),
+                    sphere.chart_origin.get(),
+                    crate::analytic::SPHERE_CIRCLE_TOLERANCE,
+                ) {
+                    return None;
+                }
                 sphere_circle = Some(circle);
                 (circle.pcurve()?, circle.range, circle.native_range())
             }
