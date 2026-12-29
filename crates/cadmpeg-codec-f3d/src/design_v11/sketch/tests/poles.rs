@@ -237,7 +237,7 @@ fn a_spline_group_that_is_no_control_polygon_stays_native() {
         group.points.push((POLES[1], &[2]));
     });
     case("a pole at the sketch origin", 1, &|group| {
-        group.origin = Some(1)
+        group.origin = Some(1);
     });
     case("two groups of one spline", 2, &|group| {
         group.groups.push(group.groups[0].clone());
