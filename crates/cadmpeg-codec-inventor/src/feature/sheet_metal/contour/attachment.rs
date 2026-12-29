@@ -48,7 +48,7 @@ pub(super) fn read(
         return Ok(resolved);
     };
     let properties = crate::record_identity::record_index(&inventory.properties);
-    let mut signatures = HashMap::<(String, u32), Vec<(i64, Option<EdgeGeometry>)>>::new();
+    let mut signatures = HashMap::<(String, u32), Vec<EdgeSignature>>::new();
     let mut ambiguous = HashSet::new();
     let walked = open.walk_selected_states(
         ctx,
@@ -108,17 +108,10 @@ pub(super) fn read(
                 let Some(signature) = signature else {
                     continue;
                 };
-                if signatures.get(&key).is_some_and(|previous| {
-                    previous.len() != signature.len()
-                        || !previous.iter().zip(&signature).all(|((lr, lg), (rr, rg))| {
-                            lr == rr
-                                && match (lg, rg) {
-                                    (Some(a), Some(b)) => a.same_as(b),
-                                    (None, None) => true,
-                                    _ => false,
-                                }
-                        })
-                }) {
+                if signatures
+                    .get(&key)
+                    .is_some_and(|previous| !same_signature(previous, &signature))
+                {
                     resolved.remove(&key);
                     ambiguous.insert(key);
                     continue;
@@ -142,6 +135,23 @@ pub(super) fn read(
 
 pub(super) fn selected_owner(edge: &historical::SelectedEdge) -> Option<i64> {
     (edge.owners == 1).then_some(edge.owner)
+}
+
+/// The revision of one attachment edge and its sampled geometry.
+type EdgeSignature = (i64, Option<EdgeGeometry>);
+
+fn same_signature(previous: &[EdgeSignature], current: &[EdgeSignature]) -> bool {
+    previous.len() == current.len()
+        && previous.iter().zip(current).all(
+            |((previous_revision, previous_geometry), (revision, geometry))| {
+                previous_revision == revision
+                    && match (previous_geometry, geometry) {
+                        (Some(previous), Some(current)) => previous.same_as(current),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            },
+        )
 }
 
 fn candidate(first_output: Option<u32>, ordinal: u32) -> bool {
@@ -169,21 +179,13 @@ mod tests {
             interior: FinitePoint3::new(Point3::new(end_x * 0.5, 0.0, 0.0)).expect("mid"),
             tangent: UnitVector3::X_AXIS,
         };
-        let same = |a: &[(i64, Option<EdgeGeometry>)], b: &[(i64, Option<EdgeGeometry>)]| {
-            a.len() == b.len()
-                && a.iter().zip(b).all(|((lr, lg), (rr, rg))| {
-                    lr == rr
-                        && match (lg, rg) {
-                            (Some(x), Some(y)) => x.same_as(y),
-                            (None, None) => true,
-                            _ => false,
-                        }
-                })
-        };
-        assert!(same(
+        assert!(same_signature(
             &[(7, Some(geom(10.0)))],
             &[(7, Some(geom(10.0 + 1.0e-12)))],
         ));
-        assert!(!same(&[(7, Some(geom(10.0)))], &[(8, Some(geom(10.0)))]));
+        assert!(!same_signature(
+            &[(7, Some(geom(10.0)))],
+            &[(8, Some(geom(10.0)))]
+        ));
     }
 }
