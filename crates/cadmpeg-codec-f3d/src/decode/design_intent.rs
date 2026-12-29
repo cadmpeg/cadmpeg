@@ -2209,6 +2209,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             recipes: &prereqs.construction_recipes,
             sketch_points: &[],
             types: &prereqs.design_types,
+            decals: &[],
+            bodies: &[],
         },
     )?;
     let profile_faces = crate::history::extrude_target::other_component::profile::bind(
@@ -3679,6 +3681,8 @@ fn extend_related_design_records(
             recipes: &prereqs.construction_recipes,
             sketch_points,
             types: &prereqs.design_types,
+            decals: &design.design_decal_images,
+            bodies: &design.design_body_recipe_operands,
         },
     )?;
     let foot_origins =
@@ -3687,6 +3691,7 @@ fn extend_related_design_records(
             &design.design_parameter_scopes,
             &design.design_placement_constructions,
         );
+    let model = crate::design::decode::body::design_model_selection(scan)?;
     let post_swept = crate::history::binding_histories::bind_post_related_history_sweep(
         ctx,
         crate::history::binding_histories::PostRelatedHistoryInputs {
@@ -3709,6 +3714,7 @@ fn extend_related_design_records(
             design_types: &prereqs.design_types,
             histories: asm_histories,
             scope_histories: &scope_histories,
+            model_blobs: &model.blob_names,
         },
     )?;
     let shell_wall_selections = post_swept.shell_wall_selections;

@@ -194,6 +194,7 @@ fn operation(item: &Item, csg: &CsgData) -> FeatureOperation {
     typed_operation(item, csg).unwrap_or_else(|| FeatureOperation::Native {
         kind: native_kind(item.entity),
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })

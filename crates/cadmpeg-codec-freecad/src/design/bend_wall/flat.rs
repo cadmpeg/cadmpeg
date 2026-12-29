@@ -10,9 +10,9 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{
-    edge_numbers, holds, section, PlateEdge, ReadWall, StoredShapes, EPS_PERPENDICULAR,
-    EPS_VERTEX_MM, NO_PLATE_EDGE, NO_SHAPE,
+    edge_numbers, holds, section, PlateEdge, ReadWall, StoredShapes, NO_PLATE_EDGE, NO_SHAPE,
 };
+use crate::native::{COINCIDENT_MM as EPS_VERTEX_MM, PERPENDICULAR_TOLERANCE as EPS_PERPENDICULAR};
 
 const NO_FLAT_MATCH: &str = "it is stored in its unfolded state, and its stored shape is not the flat length that its properties give";
 
