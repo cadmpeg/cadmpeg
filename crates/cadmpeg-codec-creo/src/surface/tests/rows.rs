@@ -148,6 +148,144 @@ fn overfull_surface_array_reports_overfull_reading() {
 }
 
 #[test]
+fn a_header_inside_a_prototype_parameter_gap_does_not_remove_a_real_row() {
+    let payload = b"srf_array\0\xf8\x01srf_prim_ptr(torus)\0\xe3\
+        \xe0\x02radius1\0\x0e\xe3\x07\x26\x04\x01\x00\x00\
+        \xe0\x02radius2\0\x0e\xe3\x07\x26\x05\x01\x00\x00";
+
+    let ids_and_features: Vec<_> = rows(payload)
+        .iter()
+        .map(|row| (row.id, row.feature_id))
+        .collect();
+    assert_eq!(ids_and_features, [(7, 5)]);
+}
+
+#[test]
+fn contour_records_report_a_loss_for_a_truncated_contour_chain() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&[0x18, 0xe3, 0x18, 0xe3]);
+    // Canonical 2-byte curve header id (0x80, 0x01), trv = 0x01, truncated envelope.
+    payload.extend_from_slice(&[0x80, 0x01, 0x01, 0x18]);
+    let parsed_rows = rows(&payload);
+    assert_eq!(parsed_rows.len(), 1);
+    let mut losses = Vec::new();
+    let mut contours = Vec::new();
+    super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::parameter_records_for_rows_cached(
+            ctx,
+            &crate::scalar::ScalarCache::from_section(&payload),
+            &payload,
+            &parsed_rows,
+            &[],
+            Some(&mut contours),
+            &mut losses,
+        )
+    });
+    assert!(contours.is_empty());
+    assert!(
+        losses.iter().any(
+            |loss| loss.code == crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind()
+        ),
+        "truncated contour chain must push SurfaceContourChainUnresolved"
+    );
+}
+
+#[test]
+fn contour_records_use_frame_bounded_row_end_when_parameter_pass_spans_past_frame() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&[0x18, 0xe3, 0x18, 0xe3]);
+    // Complete contour chain inside the first frame: curve id 1, trv = 0x01, 4 zero scalars, 0xe1.
+    payload.extend_from_slice(&[0x80, 0x01, 0x01, 0x18, 0x18, 0x18, 0x18, 0xe1]);
+    // Second frame causes headers' next_row to point past the first frame's end.
+    payload.extend_from_slice(b"srf_array\0\xf8\x01");
+    payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0, 0, 0x18, 0xe3]);
+
+    let parsed_rows = rows(&payload);
+    assert_eq!(parsed_rows.len(), 2);
+    let mut losses = Vec::new();
+    let mut contours = Vec::new();
+    super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::parameter_records_for_rows_cached(
+            ctx,
+            &crate::scalar::ScalarCache::from_section(&payload),
+            &payload,
+            &parsed_rows,
+            &[],
+            Some(&mut contours),
+            &mut losses,
+        )
+    });
+    assert_eq!(contours.len(), 1);
+    assert_eq!(contours[0].surface_id, 7);
+    assert_eq!(contours[0].curve_header_id, 1);
+    assert_eq!(contours[0].trv, 0x01);
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind()));
+}
+
+#[test]
+fn shared_local_system_token_refuses_truncated_zero_unit_y_pair() {
+    let result =
+        crate::scalar::decode_shared_local_system_token(&[0x18, 0xe5], 0, false, true, 2, || false);
+    assert!(matches!(
+        result,
+        crate::scalar::SharedLocalSystemToken::Refuse
+    ));
+}
+
+#[test]
+fn contour_chain_keeps_prior_contours_and_reports_truncation() {
+    // First contour: curve_header_id 0x80 0x07 (7), trv 0x01, 4 scalar slots (0x18 each), close e3.
+    // Second contour: truncated (0xff invalid header).
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0x18, 0xe3, 0x18, 0xe3]);
+    payload.extend_from_slice(&[0x80, 0x07, 0x01, 0x18, 0x18, 0x18, 0x18, 0xe3, 0xff]);
+    let parsed_rows = rows(&payload);
+    assert_eq!(parsed_rows.len(), 1);
+    let mut losses = Vec::new();
+    let mut contours = Vec::new();
+    super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::parameter_records_for_rows_cached(
+            ctx,
+            &crate::scalar::ScalarCache::from_section(&payload),
+            &payload,
+            &parsed_rows,
+            &[],
+            Some(&mut contours),
+            &mut losses,
+        )
+    });
+    assert_eq!(contours.len(), 1);
+    assert_eq!(contours[0].curve_header_id, 7);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind()));
+}
+
+#[test]
+fn tabulated_cylinder_curve_replay_reports_a_loss_when_damaged() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 0, 0x18, 0xe3]);
+    // Curve id 5 followed by the 12-byte tabulated replay SIGNATURE, then truncated bytes.
+    payload.extend_from_slice(&[
+        0x05, 0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7,
+    ]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x00");
+
+    let result = crate::test_support::decode_section("ND:0:VisibGeom:0", payload);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::CreoLossCode::TabulatedCylinderReplayUnresolved.kind()
+        }),
+        "damaged tabulated cylinder replay must record TabulatedCylinderReplayUnresolved: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
 fn tabulated_cylinder_frame_rejects_nonfinite_coordinates() {
     let prefixes = [0x18; 6];
     for index in 0..6 {

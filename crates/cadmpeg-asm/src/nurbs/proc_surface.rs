@@ -593,6 +593,17 @@ pub enum EmbeddedVertexBlendBoundaryGeometry {
         /// Optional endpoint bounds of the boundary curve.
         curve_endpoints: [Option<f64>; 2],
     },
+    /// An exact 3D boundary curve paired with its unit-offset normal curve.
+    Exact {
+        /// The embedded boundary curve.
+        curve: CurveGeometry,
+        /// Optional endpoint bounds of the boundary curve.
+        curve_endpoints: [Option<f64>; 2],
+        /// The embedded offset curve (`curve + normal`).
+        offset_curve: CurveGeometry,
+        /// Optional endpoint bounds of the offset curve.
+        offset_curve_endpoints: [Option<f64>; 2],
+    },
 }
 
 /// One boundary of an embedded vertex blend.

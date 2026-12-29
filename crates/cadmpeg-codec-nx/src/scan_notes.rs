@@ -115,17 +115,16 @@ pub(super) fn summarize(
 pub(super) fn offset_store_control_counts(container: &Container) -> (usize, usize) {
     let mut total = 0;
     let mut classified = 0;
-    for (_, section) in container.indexed_om_sections() {
-        let Some((control, _, records)) = section.as_offset_only() else {
+    for ((_, section), form) in container
+        .indexed_om_sections()
+        .into_iter()
+        .zip(container.offset_store_control_forms())
+    {
+        if section.as_offset_only().is_none() {
             continue;
-        };
+        }
         total += 1;
-        if crate::om::offset_store_control_form(
-            control.bytes,
-            records.first().map(|record| record.bytes),
-        )
-        .is_some()
-        {
+        if form.is_some() {
             classified += 1;
         }
     }

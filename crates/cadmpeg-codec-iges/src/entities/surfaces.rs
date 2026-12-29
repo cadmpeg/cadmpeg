@@ -13,7 +13,6 @@ use super::directrix_file_interval;
 use super::geometry::{
     declared_unit_vector, source_object, unit_vector, DeclaredInterval, ProjectionOutcome,
 };
-use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use cadmpeg_ir::unknown::part::Cause;
 
 use super::spline_extension::extended_surface;
@@ -26,10 +25,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
-use cadmpeg_ir::geometry::nurbs::bezier::{
-    boundaries_within_resolution, homogeneous_spans, positive_controls, split,
-    HomogeneousBezierSpan,
-};
+use cadmpeg_ir::geometry::nurbs::bezier::{boundaries_within_resolution, positive_spans};
 use cadmpeg_ir::geometry::nurbs::{
     KnotVector, NurbsCurve, NurbsError, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis,
     SurfaceParameterAxis, WeightedPole3,
@@ -503,479 +499,12 @@ fn curve_geometry<'a>(ir: &'a CadIr, curve_id: &CurveId) -> Option<&'a CurveGeom
         .map(|curve| &curve.geometry)
 }
 
-/// The Bézier spans of `curve`, or `None` where a weight is not positive.
-fn homogeneous_bezier_spans(curve: &NurbsCurve) -> Option<Vec<HomogeneousBezierSpan>> {
-    let weights = curve.pole_rows().weights();
-    let controls = positive_controls(&curve.control_points(), weights.as_deref())?;
-    let degree = usize::try_from(curve.degree()).ok()?;
-    homogeneous_spans(degree, curve.knots(), &controls)
-}
-
-fn bernstein_binomial(n: usize, k: usize) -> Option<f64> {
-    if k > n {
-        return None;
-    }
-    let k = k.min(n - k);
-    let value = (1..=k).try_fold(1.0, |value, factor| {
-        let numerator = cadmpeg_core::convert::f64_from_index(n - k + factor)?;
-        let denominator = cadmpeg_core::convert::f64_from_index(factor)?;
-        let value = value * numerator / denominator;
-        value.is_finite().then_some(value)
-    })?;
-    Some(value)
-}
-
-fn bernstein_binomial_row(n: usize) -> Vec<Option<f64>> {
-    let mut row = Vec::new();
-    row.extend((0..=n).map(|k| bernstein_binomial(n, k)));
-    row
-}
-
-/// The Bézier spans of a rail inside its knot domain, counted from its knots.
-fn rail_span_count(curve: &NurbsCurve, degree: usize) -> usize {
-    let knots = curve.knots();
-    knots
-        .get(degree)
-        .zip(knots.get(curve.pole_count()))
-        .map_or(1, |(start, end)| bezier_span_count(knots, [*start, *end]))
-}
-
-/// One pole of the product of two Bézier polygons, with each polygon's
-/// [`bernstein_binomial_row`] and the row of the product degree.
-fn homogeneous_product_control(
-    (vector_controls, vector_binomials): (&[[f64; 4]], &[Option<f64>]),
-    (scalar_controls, scalar_binomials): (&[[f64; 4]], &[Option<f64>]),
-    product_binomials: &[Option<f64>],
-    index: usize,
-) -> Option<[f64; 4]> {
-    // For homogeneous rails C1=A/a and C2=B/b, the ruled blend is
-    // ((1-v)A*b + v*B*a)/(a*b). Multiplying Bernstein polynomials gives the
-    // exact u-direction poles without fitting the Euclidean curve.
-    let vector_degree = vector_controls.len().checked_sub(1)?;
-    let scalar_degree = scalar_controls.len().checked_sub(1)?;
-    let degree = vector_degree.checked_add(scalar_degree)?;
-    if vector_binomials.len() != vector_controls.len()
-        || scalar_binomials.len() != scalar_controls.len()
-        || product_binomials.len() != degree + 1
-    {
-        return None;
-    }
-    let denominator = (*product_binomials.get(index)?)?;
-    let upper = index.min(vector_degree);
-    let mut control = [0.0; 4];
-    for (vector_index, vector_control) in vector_controls.iter().enumerate() {
-        if vector_index > upper {
-            break;
-        }
-        let Some(scalar_index) = index.checked_sub(vector_index) else {
-            continue;
-        };
-        let Some(scalar_control) = scalar_controls.get(scalar_index) else {
-            continue;
-        };
-        let coefficient =
-            vector_binomials[vector_index]? * scalar_binomials[scalar_index]? / denominator;
-        let scalar = scalar_control[3];
-        for axis in 0..4 {
-            control[axis] += coefficient * vector_control[axis] * scalar;
-        }
-    }
-    control
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some(control)
-}
-
-fn span_fraction(value: f64, domain: [f64; 2]) -> Option<f64> {
-    if !value.is_finite() || !domain.into_iter().all(f64::is_finite) || domain[0] >= domain[1] {
-        return None;
-    }
-    let width = domain[1] - domain[0];
-    let offset = value - domain[0];
-    let fraction = if width.is_finite() && offset.is_finite() {
-        offset / width
-    } else {
-        (0.5 * value - 0.5 * domain[0]) / (0.5 * domain[1] - 0.5 * domain[0])
-    };
-    fraction.is_finite().then_some(fraction)
-}
-
-fn split_homogeneous_bezier_span(
-    span: &HomogeneousBezierSpan,
-    cut: f64,
-) -> Option<(HomogeneousBezierSpan, HomogeneousBezierSpan)> {
-    if !cut.is_finite() || cut <= span.domain[0] || cut >= span.domain[1] {
-        return None;
-    }
-    let parameter = span_fraction(cut, span.domain)?;
-    if !parameter.is_finite() || parameter <= 0.0 || parameter >= 1.0 {
-        return None;
-    }
-    let [left, right] = split(&span.controls, parameter);
-    Some((
-        HomogeneousBezierSpan {
-            controls: left,
-            ..HomogeneousBezierSpan::new([span.domain[0], cut])
-        },
-        HomogeneousBezierSpan {
-            controls: right,
-            ..HomogeneousBezierSpan::new([cut, span.domain[1]])
-        },
-    ))
-}
-
-fn homogeneous_span_domain(spans: &[HomogeneousBezierSpan]) -> Option<[f64; 2]> {
-    Some([spans.first()?.domain[0], spans.last()?.domain[1]])
-        .filter(|domain| domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1])
-}
-
-fn normalized_span_boundaries(
-    spans: &[HomogeneousBezierSpan],
-    domain: [f64; 2],
-) -> Option<Vec<f64>> {
-    let mut boundaries = Vec::new();
-    for span in spans {
-        for value in span.domain {
-            let normalized = span_fraction(value, domain)?;
-            if !normalized.is_finite() || !(0.0..=1.0).contains(&normalized) {
-                return None;
-            }
-            boundaries.push(normalized);
-        }
-    }
-    boundaries.sort_by(f64::total_cmp);
-    boundaries.dedup();
-    (boundaries.first() == Some(&0.0) && boundaries.last() == Some(&1.0)).then_some(boundaries)
-}
-
-fn partition_homogeneous_spans(
-    spans: &[HomogeneousBezierSpan],
-    domain: [f64; 2],
-    boundaries: &[f64],
-) -> Option<Vec<HomogeneousBezierSpan>> {
-    let mut partitioned = Vec::new();
-    for span in spans {
-        let start = span_fraction(span.domain[0], domain)?;
-        let end = span_fraction(span.domain[1], domain)?;
-        if !start.is_finite() || !end.is_finite() || start >= end {
-            return None;
-        }
-        let interior = boundaries.get(
-            boundaries.partition_point(|boundary| *boundary <= start)
-                ..boundaries.partition_point(|boundary| *boundary < end),
-        )?;
-        if interior.iter().any(|boundary| {
-            cadmpeg_ir::scalar::interpolate(domain[0], domain[1], *boundary).is_none()
-        }) {
-            return None;
-        }
-        let controls = span.controls.clone();
-        let mut current = HomogeneousBezierSpan {
-            controls,
-            ..HomogeneousBezierSpan::new(span.domain)
-        };
-        for boundary in interior.iter().copied() {
-            let cut = cadmpeg_ir::scalar::interpolate(domain[0], domain[1], boundary)
-                .map(cadmpeg_ir::scalar::FiniteReal::get)?;
-            let (left, right) = split_homogeneous_bezier_span(&current, cut)?;
-
-            partitioned.push(left);
-            current = right;
-        }
-
-        partitioned.push(current);
-    }
-    Some(partitioned)
-}
-
-fn aligned_homogeneous_spans(
-    first: &NurbsCurve,
-    second: &NurbsCurve,
-) -> Option<Vec<(HomogeneousBezierSpan, HomogeneousBezierSpan)>> {
-    let first_spans = homogeneous_bezier_spans(first)?;
-    let second_spans = homogeneous_bezier_spans(second)?;
-    let first_domain = homogeneous_span_domain(&first_spans)?;
-    let second_domain = homogeneous_span_domain(&second_spans)?;
-    let mut boundaries = normalized_span_boundaries(&first_spans, first_domain)?;
-    boundaries.extend(normalized_span_boundaries(&second_spans, second_domain)?);
-    boundaries.sort_by(f64::total_cmp);
-    boundaries.dedup();
-    let first_spans = partition_homogeneous_spans(&first_spans, first_domain, &boundaries)?;
-    let second_spans = partition_homogeneous_spans(&second_spans, second_domain, &boundaries)?;
-    (first_spans.len() == second_spans.len())
-        .then(|| first_spans.into_iter().zip(second_spans).collect())
-}
-
-fn projectively_shared_weights(
-    first: &NurbsCurve,
-    second: &NurbsCurve,
-) -> Result<Option<Vec<NonZeroReal>>, CodecError> {
-    let count = first.pole_count();
-    if count == 0 || count != second.pole_count() {
-        return Ok(None);
-    }
-    let weight_at = |curve: &NurbsCurve, index| curve.pole_rows().weight_at(index).unwrap_or(1.0);
-    let scale = weight_at(second, 0) / weight_at(first, 0);
-    if !scale.is_finite()
-        || scale <= 0.0
-        || (0..count).any(|index| {
-            let first_weight = weight_at(first, index);
-            let second_weight = weight_at(second, index);
-            first_weight <= 0.0 || second_weight <= 0.0 || first_weight * scale != second_weight
-        })
-    {
-        return Ok(None);
-    }
-    let mut weights = Vec::new();
-    for index in 0..count {
-        let weight = NonZeroReal::new(weight_at(first, index))
-            .ok_or_else(|| CodecError::malformed("ruled rail weight is zero"))?;
-        weights.push(weight);
-    }
-    Ok(Some(weights))
-}
-
-fn same_basis_ruled_surface(
-    first: &NurbsCurve,
-    second: &NurbsCurve,
-    weights: &[NonZeroReal],
-) -> Result<NurbsSurface, CodecError> {
-    let mut pole_rows = Vec::new();
-    for index in 0..first.pole_count() {
-        let first_point = first
-            .pole_rows()
-            .point_at(index)
-            .ok_or_else(|| CodecError::malformed("ruled first rail pole is missing"))?;
-        let second_point = second
-            .pole_rows()
-            .point_at(index)
-            .ok_or_else(|| CodecError::malformed("ruled second rail pole is missing"))?;
-        let row = vec![first_point, second_point];
-        pole_rows.push(row);
-    }
-    let weight_rows = if weights.iter().all(|weight| weight.get() == 1.0) {
-        None
-    } else {
-        let mut rows = Vec::new();
-        for weight in weights {
-            let row = vec![*weight, *weight];
-            rows.push(row);
-        }
-        Some(rows)
-    };
-    let poles =
-        pair_admitted_surface_poles(pole_rows, weight_rows).map_err(CodecError::malformed)?;
-    let u_knots = first.knots().to_vec();
-    let v_knots = vec![0.0, 0.0, 1.0, 1.0];
-    NurbsSurface::new(
-        NurbsSurfaceAxis::new(
-            first.degree(),
-            u_knots,
-            first.periodic() && second.periodic(),
-        ),
-        NurbsSurfaceAxis::new(1, v_knots, false),
-        poles,
-        false,
-    )
-    .map_err(CodecError::malformed)
-}
-
-fn admit_surface_pole_count(pole_count: usize) -> Result<(), CodecError> {
-    if pole_count > MAX_SURFACE_POLES {
-        return Err(CodecError::NotImplemented(format!(
-            "IGES ruled carrier has {pole_count} poles; the projection limit is {MAX_SURFACE_POLES}"
-        )));
-    }
-    Ok(())
-}
-
 /// Whether a revolution grid from this generatrix and angular basis exceeds
 /// [`MAX_SURFACE_POLES`], including when the product overflows `usize`.
 fn revolution_pole_count_exceeds_limit(generatrix_count: usize, angular_controls: usize) -> bool {
     generatrix_count
         .checked_mul(angular_controls)
         .is_none_or(|count| count > MAX_SURFACE_POLES)
-}
-
-fn ruled_surface_carrier(
-    first: &NurbsCurve,
-    second: &NurbsCurve,
-) -> Result<Option<NurbsSurface>, cadmpeg_core::CodecError> {
-    if first.degree() == second.degree()
-        && first.knots() == second.knots()
-        && first.pole_count() == second.pole_count()
-    {
-        if let Some(weights) = projectively_shared_weights(first, second)? {
-            let Some(pole_count) = first.pole_count().checked_mul(2) else {
-                return Ok(None);
-            };
-            admit_surface_pole_count(pole_count)?;
-            return same_basis_ruled_surface(first, second, &weights).map(Some);
-        }
-    }
-    let lanes = ruled_surface_span_lanes(first, second)?;
-    let Some((degree, u_knots, control_points, weights)) = lanes else {
-        return Ok(None);
-    };
-    let mut pole_rows = Vec::new();
-    for points in control_points.chunks(2) {
-        let row = points.to_vec();
-        pole_rows.push(row);
-    }
-    let weight_rows = if let Some(weights) = weights {
-        let mut rows = Vec::new();
-        for weights in weights.chunks(2) {
-            let mut row = Vec::new();
-            row.extend(weights.iter().copied().map(NonZeroReal::from));
-            rows.push(row);
-        }
-        Some(rows)
-    } else {
-        None
-    };
-    let v_knots = vec![0.0, 0.0, 1.0, 1.0];
-    let poles =
-        pair_admitted_surface_poles(pole_rows, weight_rows).map_err(CodecError::malformed)?;
-    Ok(Some(
-        NurbsSurface::new(
-            NurbsSurfaceAxis::new(degree, u_knots, first.periodic() && second.periodic()),
-            NurbsSurfaceAxis::new(1, v_knots, false),
-            poles,
-            false,
-        )
-        .map_err(cadmpeg_core::CodecError::malformed)?,
-    ))
-}
-
-fn ruled_carrier_or_loss(
-    carrier: Result<Option<NurbsSurface>, CodecError>,
-) -> Result<Result<NurbsSurface, String>, CodecError> {
-    Ok(match carrier {
-        Ok(Some(surface)) => Ok(surface),
-        Ok(None) => Err("ruled rails do not have a finite exact NURBS carrier".to_owned()),
-        Err(error) => Err(format!(
-            "ruled rails state no NURBS carrier: {}",
-            super::non_resource_error(error)?
-        )),
-    })
-}
-
-type RuledSpanLanes = (u32, Vec<f64>, Vec<FinitePoint3>, Option<Vec<PositiveReal>>);
-
-fn ruled_surface_span_lanes(
-    first: &NurbsCurve,
-    second: &NurbsCurve,
-) -> Result<Option<RuledSpanLanes>, CodecError> {
-    let (Ok(first_degree), Ok(second_degree)) = (
-        usize::try_from(first.degree()),
-        usize::try_from(second.degree()),
-    ) else {
-        return Ok(None);
-    };
-    let Some(degree) = first_degree.checked_add(second_degree) else {
-        return Ok(None);
-    };
-    if degree == 0 {
-        return Ok(None);
-    }
-    let aligned_spans =
-        rail_span_count(first, first_degree) + rail_span_count(second, second_degree) - 1;
-    if bezier_blends(aligned_spans, degree).is_none_or(|blends| blends > MAX_BEZIER_BLENDS) {
-        return Err(CodecError::NotImplemented(format!(
-            "IGES ruled carrier of degree {degree} aligns up to {aligned_spans} Bézier spans, which exceeds MAX_BEZIER_BLENDS"
-        )));
-    }
-    let Some(spans) = aligned_homogeneous_spans(first, second) else {
-        return Ok(None);
-    };
-    let first_binomials = bernstein_binomial_row(first_degree);
-    let second_binomials = bernstein_binomial_row(second_degree);
-    let product_binomials = bernstein_binomial_row(degree);
-    let Some(u_count) = spans
-        .len()
-        .checked_mul(degree)
-        .and_then(|count| count.checked_add(1))
-    else {
-        return Ok(None);
-    };
-    let Some(pole_count) = u_count.checked_mul(2) else {
-        return Ok(None);
-    };
-    admit_surface_pole_count(pole_count)?;
-    let mut homogeneous = Vec::new();
-    let (Some(first_control_count), Some(second_control_count)) =
-        (first_degree.checked_add(1), second_degree.checked_add(1))
-    else {
-        return Ok(None);
-    };
-    let mut u_knots = Vec::new();
-    for (span_index, (first_span, second_span)) in spans.iter().enumerate() {
-        if first_span.controls.len() != first_control_count
-            || second_span.controls.len() != second_control_count
-        {
-            return Ok(None);
-        }
-        if span_index == 0 {
-            u_knots.extend(std::iter::repeat_with(|| first_span.domain[0]).take(degree + 1));
-        } else {
-            u_knots.extend(std::iter::repeat_with(|| first_span.domain[0]).take(degree));
-        }
-        let start = usize::from(span_index > 0);
-        for index in 0..=degree {
-            let Some(first_times_second) = homogeneous_product_control(
-                (&first_span.controls, &first_binomials),
-                (&second_span.controls, &second_binomials),
-                &product_binomials,
-                index,
-            ) else {
-                return Ok(None);
-            };
-            let Some(second_times_first) = homogeneous_product_control(
-                (&second_span.controls, &second_binomials),
-                (&first_span.controls, &first_binomials),
-                &product_binomials,
-                index,
-            ) else {
-                return Ok(None);
-            };
-            if index >= start {
-                homogeneous.extend([first_times_second, second_times_first]);
-            }
-        }
-        if span_index + 1 == spans.len() {
-            u_knots.extend(std::iter::repeat_with(|| first_span.domain[1]).take(degree + 1));
-        }
-    }
-    if homogeneous.len() != pole_count || u_knots.len() != u_count + degree + 1 {
-        return Ok(None);
-    }
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    for control in homogeneous {
-        let weight = control[3];
-        let Some(weight) = PositiveReal::new(weight) else {
-            return Ok(None);
-        };
-        let point = Point3::new(
-            control[0] / weight.get(),
-            control[1] / weight.get(),
-            control[2] / weight.get(),
-        );
-        let Some(point) = FinitePoint3::new(point) else {
-            return Ok(None);
-        };
-        control_points.push(point);
-        weights.push(weight);
-    }
-    let weights = if weights.iter().all(|weight| weight.get() == 1.0) {
-        None
-    } else {
-        Some(weights)
-    };
-    let Ok(degree) = u32::try_from(degree) else {
-        return Ok(None);
-    };
-    Ok(Some((degree, u_knots, control_points, weights)))
 }
 
 fn homogeneous_curve_boundary_matches(
@@ -992,8 +521,8 @@ fn homogeneous_curve_boundary_matches(
     {
         return None;
     }
-    let first_spans = homogeneous_bezier_spans(first)?;
-    let second_spans = homogeneous_bezier_spans(second)?;
+    let first_spans = positive_spans(first)?;
+    let second_spans = positive_spans(second)?;
     if first.degree() != second.degree()
         || first.knots() != second.knots()
         || first_spans.len() != second_spans.len()
@@ -2112,15 +1641,14 @@ pub(super) fn project(
             );
             continue;
         }
-        let carrier = ruled_surface_carrier(&first, &second);
-        let surface = match ruled_carrier_or_loss(carrier)? {
+        let surface = match NurbsSurface::ruled(&first, &second, [0.0, 1.0]) {
             Ok(surface) => surface,
-            Err(message) => {
+            Err(error) => {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
                     Cause::Undecoded,
-                    format_args!("{message}"),
+                    format_args!("ruled rails state no NURBS carrier: {error}"),
                 );
                 continue;
             }
@@ -3041,7 +2569,6 @@ pub(super) fn project(
                     Some(
                         SolvedSurfaceGeometry::Plane(_)
                             | SolvedSurfaceGeometry::Cylinder(_)
-                            | SolvedSurfaceGeometry::Cone(_)
                             | SolvedSurfaceGeometry::Sphere(_)
                             | SolvedSurfaceGeometry::Torus(_)
                     )

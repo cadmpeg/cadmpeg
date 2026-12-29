@@ -54,23 +54,76 @@ pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut
         }
     }
     let moved = index.records.moved_occurrences();
-    for evaluation in &ir.design.evaluations {
-        let Evaluated::State(position) = &evaluation.of else {
-            continue;
+    let mut by_eval: Vec<Vec<Finding>> = vec![Vec::new(); ir.design.evaluations.len()];
+    states.visit_membership(|eval_idx, evaluation, members, poses, instances| {
+        let Evaluated::State(position) = &ir.design.evaluations[eval_idx].of else {
+            return;
         };
-        if evaluation.content.is_none() {
-            continue;
+        let mut queried: Vec<&str> = Vec::new();
+        for &occurrence in members.keys() {
+            if let Some(creating) = creators.get(occurrence) {
+                for &feature in creating {
+                    let key = MemberKey::Feature(feature);
+                    if index.in_ordered(key)
+                        && index.scope_of(key).map(ProductDefinitionId::as_str)
+                            == Some(evaluation.scope.as_str())
+                    {
+                        queried.push(feature);
+                    }
+                }
+            }
         }
-        let Some(features) = index.state_features(StateAt::Position(position)) else {
-            continue;
+        for path in poses {
+            if let Some(occurrence) = first_occurrence(path) {
+                if let Some(creating) = creators.get(occurrence) {
+                    for &feature in creating {
+                        let key = MemberKey::Feature(feature);
+                        if index.in_ordered(key)
+                            && index.scope_of(key).map(ProductDefinitionId::as_str)
+                                == Some(evaluation.scope.as_str())
+                        {
+                            queried.push(feature);
+                        }
+                    }
+                }
+            }
+        }
+        let needs_check = !queried.is_empty()
+            || poses
+                .iter()
+                .chain(instances.iter())
+                .filter_map(|p| first_occurrence(p))
+                .any(|o| moved.contains(o));
+        if !needs_check {
+            return;
+        }
+        let Some(present) =
+            index.state_contains_batch(StateAt::Position(position), queried.iter().copied())
+        else {
+            return;
+        };
+        let mut present_map: std::collections::HashMap<&str, bool> =
+            std::collections::HashMap::with_capacity(queried.len());
+        for (feature, holds) in queried.into_iter().zip(present) {
+            present_map.insert(feature, holds);
+        }
+        let exists_here = |scope: &str, occurrence: &str| {
+            creators.get(occurrence).is_none_or(|creating| {
+                creating.iter().any(|&feature| {
+                    let key = MemberKey::Feature(feature);
+                    present_map.get(feature).copied().unwrap_or(false)
+                        || !index.in_ordered(key)
+                        || index.scope_of(key).map(ProductDefinitionId::as_str) != Some(scope)
+                })
+            })
         };
         let at = evaluation.id.as_str();
         let scope = evaluation.scope.as_str();
-        let members = states.members(at);
+        let out = &mut by_eval[eval_idx];
         for &occurrence in members.keys() {
-            if !exists(scope, &features, occurrence) {
+            if !exists_here(scope, occurrence) {
                 super::error(
-                    findings,
+                    out,
                     at,
                     cadmpeg_ir::rule!(
                         "design.member-entry-occurrence-not-exist-state",
@@ -79,12 +132,11 @@ pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut
                 );
             }
         }
-        let poses = states.pose_paths(at);
-        for path in &poses {
-            check_pose(path, |o| exists(scope, &features, o), at, findings);
+        for &path in poses {
+            check_pose(path, |o| exists_here(scope, o), at, out);
         }
         let paths: BTreeSet<&OccurrencePath> =
-            poses.into_iter().chain(states.instance_paths(at)).collect();
+            poses.iter().copied().chain(instances.iter().copied()).collect();
         for occurrence in paths.into_iter().filter_map(first_occurrence) {
             if !moved.contains(occurrence) {
                 continue;
@@ -95,7 +147,7 @@ pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut
                 .or_else(|| index.records.occurrence_owner(occurrence));
             if let Some(owner) = owner.filter(|&owner| owner != scope) {
                 super::error(
-                    findings,
+                    out,
                     at,
                     cadmpeg_ir::rule!(
                         "design.state-path-step-not-occurrence-membership",
@@ -104,7 +156,8 @@ pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut
                 );
             }
         }
-    }
+    });
+    findings.extend(by_eval.into_iter().flatten());
 }
 
 fn check_pose(

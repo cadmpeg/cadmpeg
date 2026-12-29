@@ -253,8 +253,33 @@ impl DirectoryEntry {
             cadmpeg_ir::stream_name!("iges"),
             self.source_offset,
         )
-        .with_tag(format!("directory_entry:D{}", self.sequence))
+        .with_tag(format!("{ENTRY_TAG}{}", self.sequence))
     }
+}
+
+const ENTRY_TAG: &str = "directory_entry:D";
+
+fn tag(loss: &LossNote) -> Option<&str> {
+    loss.provenance.as_ref()?.tag.as_deref()
+}
+
+fn printed_sequence(text: &str) -> Option<u32> {
+    let sequence = text.parse::<u32>().ok()?;
+    (sequence.to_string() == text).then_some(sequence)
+}
+
+/// The Directory entry whose [`DirectoryEntry::loss_provenance`] `loss` has.
+pub(crate) fn entry_of(loss: &LossNote) -> Option<u32> {
+    printed_sequence(tag(loss)?.strip_prefix(ENTRY_TAG)?)
+}
+
+/// The Directory entry that `loss` names, as an entry or as the place of one of
+/// its fields, `D<sequence>:<place>`.
+pub(crate) fn entry_named_by(loss: &LossNote) -> Option<u32> {
+    entry_of(loss).or_else(|| {
+        let (entry, _) = tag(loss)?.split_once(':')?;
+        printed_sequence(entry.strip_prefix('D')?)
+    })
 }
 
 pub(crate) fn metadata_losses(entries: &[DirectoryEntry]) -> Vec<LossNote> {

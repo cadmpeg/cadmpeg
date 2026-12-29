@@ -31,6 +31,8 @@ pub(crate) enum CreoLossCode {
     LoopArrayOverfull => ("container.loop-array-overfull", Warning, RecordNotTyped),
     /// A `dim_array` table could not be read completely, so its rows are withheld.
     DimensionTableUnread => ("feature.dimension-table-unread", Warning, FeatureHistoryRetained),
+    SurfaceContourChainUnresolved => ("geometry.surface-contour-chain-unresolved", Warning, GeometryNotTransferred),
+    TabulatedCylinderReplayUnresolved => ("geometry.tabulated-cylinder-replay-unresolved", Warning, GeometryNotTransferred),
     ConstructionPlaneUnread => ("geometry.construction-plane-unread", Warning, RecordNotTyped),
     ConstructionPlaneEnvelopeAssumed => ("geometry.construction-plane-envelope-assumed", Warning, DecodeDiagnostic),
     ReferenceConicPrefixUnresolved => ("reference.conic-prefix-unresolved", Warning, RecordNotTyped),
@@ -292,6 +294,8 @@ mod tests {
                 "container.surface-array-overfull",
                 "container.loop-array-overfull",
                 "feature.dimension-table-unread",
+                "geometry.surface-contour-chain-unresolved",
+                "geometry.tabulated-cylinder-replay-unresolved",
                 "geometry.construction-plane-unread",
                 "geometry.construction-plane-envelope-assumed",
                 "reference.conic-prefix-unresolved",

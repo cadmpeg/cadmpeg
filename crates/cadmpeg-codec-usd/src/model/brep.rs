@@ -69,27 +69,17 @@ fn vector(values: [f64; 3]) -> Vector3 {
     Vector3::new(values[0], values[1], values[2])
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn unit(values: [f64; 3]) -> Option<[f64; 3]> {
-    let unit = UnitVector3::normalized_nonzero(FiniteVector3::new(vector(values))?)?;
-    let Vector3 { x, y, z } = *unit.as_raw();
-    Some([x, y, z])
+fn unit(values: [f64; 3]) -> Option<UnitVector3> {
+    UnitVector3::normalized_nonzero(FiniteVector3::new(vector(values))?)
 }
 
 fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), Refusal> {
     let axis = unit(frame.axis).ok_or("a frame axis is zero or not finite")?;
-    let along = dot(frame.ref_direction, axis);
-    let reference = unit([
-        frame.ref_direction[0] - along * axis[0],
-        frame.ref_direction[1] - along * axis[1],
-        frame.ref_direction[2] - along * axis[2],
-    ])
-    .ok_or("a frame reference direction is parallel to its axis")?;
+    let reference = axis
+        .perpendicular_direction(vector(frame.ref_direction))
+        .ok_or("a frame reference direction is parallel to its axis")?;
     let [x, y, z] = frame.position.map(|value| value * scale);
-    Ok((Point3::new(x, y, z), vector(axis), vector(reference)))
+    Ok((Point3::new(x, y, z), *axis.as_raw(), *reference.as_raw()))
 }
 
 fn unit_factor(brep: &Brep, scale: f64, unit: brep_scale::ParamUnit) -> f64 {
@@ -124,7 +114,7 @@ fn curve_geometry(
                 CurveKind::Line => {
                     let axis = unit(record.frame.axis).ok_or("a line direction is zero")?;
                     let [x, y, z] = record.frame.position.map(|value| value * scale);
-                    (Point3::new(x, y, z), vector(axis), vector(axis))
+                    (Point3::new(x, y, z), *axis.as_raw(), *axis.as_raw())
                 }
                 _ => orthonormal(&record.frame, scale)?,
             };
@@ -203,7 +193,7 @@ fn surface_shape(
                         .and_then(&profile)
                         .ok_or("an extrusion has no profile curve")?;
                     let axis = unit(record.frame.axis).ok_or("an extrusion direction is zero")?;
-                    return LinearSweepSurfaceConstruction::try_new(directrix, vector(axis))
+                    return LinearSweepSurfaceConstruction::try_new(directrix, *axis.as_raw())
                         .map(|construction| {
                             SurfaceShape::Constructed(Box::new(
                                 ProceduralSurfaceDefinition::LinearSweep(construction),
@@ -216,10 +206,8 @@ fn surface_shape(
                         .profile
                         .and_then(&profile)
                         .ok_or("a revolution has no profile curve")?;
-                    let axis = unit(record.frame.axis).ok_or("a revolution axis is zero")?;
+                    let direction = unit(record.frame.axis).ok_or("a revolution axis is zero")?;
                     let origin = finite_point(record.frame.position, scale)?;
-                    let direction = cadmpeg_ir::scalar::UnitVector3::new(vector(axis))
-                        .ok_or("a revolution axis is not a unit vector")?;
                     return Ok(SurfaceShape::Constructed(Box::new(
                         ProceduralSurfaceDefinition::AxisRevolution(
                             AxisRevolutionSurfaceConstruction::from_parts(

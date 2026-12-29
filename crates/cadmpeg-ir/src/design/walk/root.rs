@@ -132,7 +132,7 @@ walk_fields! {
         MaterialRemoval,
         Stored { bodies: _, tessellations, origin, native_options, source_settings },
         Unresolved { family: _, native_options, source_settings },
-        Native { kind: _, marker: _, native_options, source_settings },
+        Native { kind: _, marker: _, geometry: _, native_options, source_settings },
     }
     struct Link {
         document,

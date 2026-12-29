@@ -230,7 +230,7 @@ impl PlanarPairBudget {
 pub(super) fn admit_planar_pairs(budget: &cadmpeg_core::decode::WorkBudget, points: usize) -> bool {
     points
         .checked_mul(points)
-        .is_some_and(|pairs| pairs <= budget.remaining() && budget.charge_by(pairs))
+        .is_some_and(|pairs| budget.charge_if_affordable(pairs))
 }
 
 pub(super) fn planar_segments_contain_point(point: [f64; 2], segment: [[f64; 2]; 2]) -> bool {
