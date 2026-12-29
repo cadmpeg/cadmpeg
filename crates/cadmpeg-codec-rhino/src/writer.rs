@@ -2247,16 +2247,16 @@ fn brep_bbox(model: &WritableModel<'_>) -> product::BBox {
     let vertices = model.vertices.iter().map(|vertex| vertex.point);
     let curves = model.edges.iter().filter_map(|edge| match edge.curve {
         WritableEdgeCurve::Nurbs(nurbs) => Some(nurbs.control_points()),
-        _ => None,
+        WritableEdgeCurve::Line(_) => None,
     });
     let surfaces = model.surfaces.iter().filter_map(|surface| match surface {
         WritableFaceSurface::Nurbs { surface: nurbs, .. } => Some(nurbs.poles()),
-        _ => None,
+        WritableFaceSurface::Plane { .. } => None,
     });
     product::BBox::from_points(
         vertices
-            .chain(curves.flatten().map(|point| point.get()))
-            .chain(surfaces.flatten().map(|point| point.get())),
+            .chain(curves.flatten().map(cadmpeg_ir::scalar::FinitePoint3::get))
+            .chain(surfaces.flatten().map(cadmpeg_ir::scalar::FinitePoint3::get)),
     )
 }
 
