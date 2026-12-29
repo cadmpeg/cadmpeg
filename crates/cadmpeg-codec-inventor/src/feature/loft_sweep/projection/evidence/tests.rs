@@ -1554,3 +1554,63 @@ fn a_joined_loft_needs_one_solid_before_it_with_the_foreign_faces() {
     assert!(proof(model()).is_ok());
     assert!(matches!(proof(two_bodies()), Err(Unproved::NotJoined)));
 }
+
+#[test]
+fn joined_current_loft_allows_split_planar_cap() {
+    use cadmpeg_ir::geometry::{
+        nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis},
+        ProceduralSurface, SurfaceGeometry,
+    };
+    let mut model = model();
+    for (i, attribute) in model.model.attributes.iter_mut().enumerate() {
+        attribute.values.truncate(11);
+        let (family, values) = match i {
+            0 => ("INV_NMX_GEN_TAG", vec![0, 19, 260]),
+            1 => ("INV_NMX_GEN_TAG", vec![0, 19, 260]),
+            _ => (
+                "INV_NMX_ORDERED_GEN_TAG",
+                vec![2, 8, 19, 258, 0, 0, 3, 23, 258, 4, 1],
+            ),
+        };
+        attribute.values[5] = Some(AttributeValue::String(family.into()));
+        attribute.values.extend(
+            values
+                .into_iter()
+                .map(|value| Some(AttributeValue::Integer(value))),
+        );
+    }
+    let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let poles = NurbsPoleGrid::from_lanes(
+        vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0)],
+        ],
+        None,
+    )
+    .expect("grid");
+    let nurbs = NurbsSurface::new(axis(), axis(), poles, false).expect("surface");
+    let id = mint::<cadmpeg_ir::ids::ProceduralSurfaceId>("test:model:procedural-surface#loft");
+    let payload = json::from_value(loft_payload()).expect("payload");
+    model
+        .geometry
+        .procedural_surfaces
+        .push(ProceduralSurface::new(
+            id.clone(),
+            ProceduralSurfaceDefinition::Loft(payload),
+            None,
+        ));
+    model.geometry.surfaces[2].geometry = SurfaceGeometry::Procedural {
+        construction: id,
+        cache: Some(SolvedSurfaceGeometry::Nurbs(nurbs)),
+    };
+    assert!(loft_in(
+        (&model).into(),
+        17,
+        [19, 23],
+        |section, name| [(0, 8), (1, 3)].contains(&(section, name)),
+        no_points,
+        |_, _| false,
+        true
+    )
+    .is_some());
+}

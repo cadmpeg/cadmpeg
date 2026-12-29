@@ -1204,7 +1204,9 @@ pub(super) fn selected_hole_operations(
 
 #[derive(Default)]
 pub(super) struct HolePackageProjection {
-    pub(super) internal_operations: BTreeSet<String>,
+    /// Maps each absorbed internal `SIMPLE HOLE` operation label to its owning
+    /// `HOLE PACKAGE` operation label.
+    pub(super) internal_operations: BTreeMap<String, String>,
     pub(super) outputs: BTreeMap<String, Vec<BodyId>>,
     pub(super) diameters: BTreeMap<String, Length>,
     pub(super) chamfers: BTreeMap<String, ChamferSize>,
@@ -1291,7 +1293,7 @@ pub(super) fn hole_package_projection(
             .members
             .iter()
             .map(|member| &member.operation_label)
-            .any(|operation| projection.internal_operations.contains(operation))
+            .any(|operation| projection.internal_operations.contains_key(operation))
         {
             continue;
         }
@@ -1370,15 +1372,10 @@ pub(super) fn hole_package_projection(
             continue;
         }
         for member in group.members.iter() {
-            if projection
-                .internal_operations
-                .contains(&member.operation_label)
-            {
-                continue;
-            }
             projection
                 .internal_operations
-                .insert(member.operation_label.clone());
+                .entry(member.operation_label.clone())
+                .or_insert_with(|| use_.operation_label.clone());
         }
         insert_hole_output_body(&mut projection.outputs, &use_.operation_label, body);
         projection

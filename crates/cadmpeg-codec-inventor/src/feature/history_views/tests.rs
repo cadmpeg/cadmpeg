@@ -360,3 +360,16 @@ fn a_state_that_omits_a_definition_resolves_its_subtype_ref() {
         );
     }
 }
+
+#[test]
+fn keep_evicts_only_the_oldest_entry() {
+    let mut cache = Vec::new();
+    for ordinal in 0..4_u32 {
+        keep(&mut cache, 4, ordinal, &Rc::new(StateModel::Unavailable));
+    }
+    let first = Rc::clone(&cache[0].1);
+    keep(&mut cache, 4, 0, &first);
+    keep(&mut cache, 4, 4, &Rc::new(StateModel::Unavailable));
+    let keys: Vec<_> = cache.iter().map(|(key, _)| *key).collect();
+    assert_eq!(keys, [2, 3, 0, 4]);
+}
