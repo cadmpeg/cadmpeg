@@ -306,11 +306,12 @@ pub(crate) struct ConversionDestinations {
 impl clap::Args for ConversionDestinations {
     fn augment_args(command: clap::Command) -> clap::Command {
         artifact_store::OutputDestinations::augment_args(command).arg(
-            clap::Arg::new("binary_stdout")
-                .long("binary-stdout")
-                .hide(true)
-                .help("Stream a binary output format to standard output anyway")
-                .action(clap::ArgAction::SetTrue),
+            artifact_store::bool_flag(
+                "binary_stdout",
+                "binary-stdout",
+                "Stream a binary output format to standard output anyway",
+            )
+            .hide(true),
         )
     }
 
@@ -433,6 +434,44 @@ pub(crate) struct OpenedConversion {
     pub(crate) spool: Option<PayloadSpool>,
     destination: ResolvedDestination,
     assets: loader::companions::Directory,
+}
+
+impl OpenedConversion {
+    pub(crate) fn emit_cadir(
+        self,
+        limits: ResourceLimits,
+    ) -> Result<(LoadedDocument, ExportEmission), ApplicationError> {
+        let input = self.document.encode_input().with_limits(limits);
+        let plan_error = |error| {
+            ApplicationError::from(error)
+                .at_stage(RefusalStage::Plan)
+                .with_load(&self.document)
+        };
+        let emitted = if matches!(self.destination, ResolvedDestination::Stdout) {
+            let plan = cadmpeg_ir::codec::write::CadirEncoder
+                .plan_stream(input.with_bounds_clean(self.document.bounds_clean))
+                .map_err(plan_error)?;
+            emit_cadir_stdout(plan, &self.document.origin)
+        } else {
+            let mut input = input.with_borrowed_annotations();
+            if let Some(spool) = &self.spool {
+                input = input.with_spool(spool, self.document.rendering.as_ref());
+            }
+            let plan = cadmpeg_registry::build_encoder(Format::Cadir)
+                .plan(input)
+                .map_err(plan_error)?;
+            emit_export_plan(
+                plan,
+                Format::Cadir,
+                &self.destination,
+                &self.document.origin,
+                self.spool,
+            )
+        };
+        let emission = emitted
+            .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?;
+        Ok((self.document, emission))
+    }
 }
 
 pub(crate) fn open_conversion(
@@ -660,11 +699,9 @@ impl PlannedConversion {
         let ResolvedDestination::File(path) = &self.prepared.destination else {
             return None;
         };
-        let decoded = matches!(
-            self.prepared.document.origin,
-            LoadOrigin::Decoded { .. } | LoadOrigin::Restored { .. } | LoadOrigin::Read { .. }
-        );
-        if self.prepared.selection.format == Format::Cadir && decoded {
+        if self.prepared.selection.format == Format::Cadir
+            && self.prepared.document.origin.fidelity().is_some()
+        {
             cadmpeg_ir::decode_sidecar_path(path)
         } else {
             None
@@ -731,10 +768,7 @@ pub(crate) fn emit_cadir_stdout(
     plan: cadmpeg_ir::codec::write::CadirStreamPlan<'_>,
     origin: &LoadOrigin,
 ) -> AnyResult<ExportEmission> {
-    let needs_sidecar = matches!(
-        origin,
-        LoadOrigin::Decoded { .. } | LoadOrigin::Restored { .. } | LoadOrigin::Read { .. }
-    );
+    let needs_sidecar = origin.fidelity().is_some();
     let stdout = io::stdout().lock();
     let mut writer = BufWriter::with_capacity(STDOUT_BUFFER_BYTES, stdout);
     let report = plan.write_to(&mut writer)?;
@@ -756,11 +790,7 @@ pub(crate) fn emit_export_plan(
     origin: &LoadOrigin,
     spool: Option<PayloadSpool>,
 ) -> AnyResult<ExportEmission> {
-    let needs_sidecar = format == Format::Cadir
-        && matches!(
-            origin,
-            LoadOrigin::Decoded { .. } | LoadOrigin::Restored { .. } | LoadOrigin::Read { .. }
-        );
+    let needs_sidecar = format == Format::Cadir && origin.fidelity().is_some();
     match destination {
         ResolvedDestination::File(path) => {
             let annotations_unchanged = plan.annotations_unchanged();

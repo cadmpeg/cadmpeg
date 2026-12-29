@@ -345,6 +345,7 @@ impl WriteArgs {
             report: self.destinations.report,
             forced_input,
             dry_run: self.dry_run,
+            verbose: false,
         };
         (self.format, conversion)
     }
@@ -720,13 +721,13 @@ enum Command {
 
 impl Command {
     /// Whether the terminal lists every entry, and the input that `-` spools.
-    fn startup_handles(&mut self) -> (bool, Option<&mut inspect::FileArg>) {
+    fn file_handle(&mut self) -> Option<&mut inspect::FileArg> {
         match self {
-            Self::Convert { file, listing, .. }
-            | Self::Edit { file, listing, .. }
-            | Self::Dump { file, listing, .. }
-            | Self::Check { file, listing, .. }
-            | Self::Measure { file, listing, .. } => (listing.verbose, Some(file)),
+            Self::Convert { file, .. }
+            | Self::Edit { file, .. }
+            | Self::Dump { file, .. }
+            | Self::Check { file, .. }
+            | Self::Measure { file, .. } => Some(file),
             Self::Inspect(args) => (false, args.file_mut()),
             #[cfg(feature = "sldprt")]
             Self::Scrub(_) => (false, None),
@@ -782,8 +783,7 @@ fn main() -> ExitCode {
     #[cfg(unix)]
     sigpipe::reset();
     let mut command = Cli::parse().command;
-    let (verbose, file) = command.startup_handles();
-    reporting::listing::set_verbose(verbose);
+    let file = command.file_handle();
     let _standard_input = match file.map(inspect::FileArg::spool_standard_input) {
         Some(Ok(spooled)) => spooled,
         Some(Err(error)) => {
@@ -809,7 +809,7 @@ fn main() -> ExitCode {
         )
         .map(|()| ExitCode::SUCCESS),
         Command::Dump {
-            listing: _,
+            listing,
             file,
             _reject_json: _,
             destinations,
@@ -827,6 +827,7 @@ fn main() -> ExitCode {
             destinations.report.as_ref(),
             input_args.input_format,
             &decode,
+            listing.verbose,
         )
         .map(|()| ExitCode::SUCCESS),
         Command::Query { view } => query::run(&inputs, &view).map(|()| ExitCode::SUCCESS),
@@ -834,7 +835,7 @@ fn main() -> ExitCode {
             .map(|()| ExitCode::SUCCESS)
             .map_err(application::refusal::ApplicationError::from),
         Command::Check {
-            listing: _,
+            listing,
             fragment,
             file,
             json,
@@ -844,7 +845,7 @@ fn main() -> ExitCode {
         } => {
             let report = report.0;
             if fragment {
-                repro::check_fragment(file.path(), json, report.as_ref())
+                repro::check_fragment(file.path(), json, report.as_ref(), listing.verbose)
             } else {
                 commands::check_cmd(
                     &inputs,
@@ -853,6 +854,7 @@ fn main() -> ExitCode {
                     &decode,
                     json,
                     report.as_ref(),
+                    listing.verbose,
                 )
             }
             .map(|()| ExitCode::SUCCESS)
@@ -897,7 +899,7 @@ fn main() -> ExitCode {
             )
         }
         Command::Convert {
-            listing: _,
+            listing,
             file,
             _reject_json: _,
             write,
@@ -905,11 +907,12 @@ fn main() -> ExitCode {
             input_args,
             decode,
         } => {
-            let (format, conversion) = write.conversion(
+            let (format, mut conversion) = write.conversion(
                 full_decode,
                 decode.policy.no_salvage,
                 input_args.input_format,
             );
+            conversion.verbose = listing.verbose;
             commands::convert(
                 &inputs,
                 file.path(),
@@ -921,7 +924,7 @@ fn main() -> ExitCode {
             .map(|()| ExitCode::SUCCESS)
         }
         Command::Edit {
-            listing: _,
+            listing,
             file,
             _reject_json: _,
             write,
@@ -931,8 +934,9 @@ fn main() -> ExitCode {
             input_args,
             decode,
         } => {
-            let (format, conversion) =
+            let (format, mut conversion) =
                 write.conversion(false, decode.no_salvage, input_args.input_format);
+            conversion.verbose = listing.verbose;
             let request = match config.as_deref() {
                 Some(config) => edit::EditRequest::Configuration {
                     config,
@@ -954,7 +958,7 @@ fn main() -> ExitCode {
             .map(|()| ExitCode::SUCCESS)
         }
         Command::Measure {
-            listing: _,
+            listing,
             file,
             selection,
             history,
@@ -997,6 +1001,7 @@ fn main() -> ExitCode {
                     profile: decode.limits.profile.work_profile(),
                     reject_empty,
                     history: &history,
+                    verbose: listing.verbose,
                 },
             )
         }

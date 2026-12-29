@@ -186,17 +186,21 @@ impl CadIr {
                 .or_else(|| stored.get(fallback.as_ref()?))
                 .copied()
                 .cloned();
-            let incoming_status = status_only
-                .get(&exact)
-                .map(|status| (exact.clone(), *status))
-                .or_else(|| {
-                    let end = fallback.as_ref()?;
-                    status_only.get(end).map(|status| (end.clone(), *status))
-                })
-                .map(|(matched, status)| {
-                    consumed_status.push(matched);
-                    status
-                });
+            let incoming_status = if incoming.is_none() {
+                status_only
+                    .get(&exact)
+                    .map(|status| (exact.clone(), *status))
+                    .or_else(|| {
+                        let end = fallback.as_ref()?;
+                        status_only.get(end).map(|status| (end.clone(), *status))
+                    })
+                    .map(|(matched, status)| {
+                        consumed_status.push(matched);
+                        status
+                    })
+            } else {
+                None
+            };
             let incoming = match incoming {
                 Some(id) => {
                     let state = states.resolve(&id, &ADMITTED_CHAINS)?;

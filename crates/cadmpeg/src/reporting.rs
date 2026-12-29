@@ -64,26 +64,24 @@ pub(super) fn render_scope(scope: ContentScope) -> String {
     render_classes(&scope.classes().collect())
 }
 
-pub(super) fn render_omissions(omitted: &Omissions) -> String {
-    if omitted.is_empty() {
-        return "none".to_owned();
+fn join_or<T: std::fmt::Display>(items: impl IntoIterator<Item = T>, empty: &str) -> String {
+    let joined = items
+        .into_iter()
+        .map(|item| item.to_string())
+        .collect::<Vec<_>>();
+    if joined.is_empty() {
+        empty.to_owned()
+    } else {
+        joined.join(", ")
     }
-    omitted
-        .iter()
-        .map(Omitted::name)
-        .collect::<Vec<_>>()
-        .join(", ")
+}
+
+pub(super) fn render_omissions(omitted: &Omissions) -> String {
+    join_or(omitted.iter().map(Omitted::name), "none")
 }
 
 fn render_classes(classes: &BTreeSet<ArenaClass>) -> String {
-    if classes.is_empty() {
-        return "no class".to_owned();
-    }
-    classes
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
+    join_or(classes.iter(), "no class")
 }
 
 pub(super) enum FidelitySummary {
@@ -352,14 +350,38 @@ impl CommandReportBody<'_> {
     }
 }
 
-pub(crate) fn write_command_report(
-    input: &Path,
-    output: Option<&ReportDestination>,
-    command: &'static str,
-    body: CommandReportBody<'_>,
-    replay: Option<&CheckReplay>,
-) -> Result<()> {
-    write_payload_report(input, output, command, &body.payload(), replay)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReportCommand {
+    Inspect,
+    Dump,
+    Check,
+    Convert,
+    Edit,
+    Diff,
+    Measure,
+    Query,
+    Formats,
+    Dialects,
+    Repro,
+}
+
+impl ReportCommand {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Inspect => "inspect",
+            Self::Dump => "dump",
+            Self::Check => "check",
+            Self::Convert => "convert",
+            Self::Edit => "edit",
+            Self::Diff => "diff",
+            Self::Measure => "measure",
+            Self::Query => "query",
+            Self::Formats => "formats",
+            Self::Dialects => "dialects",
+            Self::Repro => "repro",
+        }
+    }
 }
 
 fn generator() -> String {
@@ -439,7 +461,7 @@ fn write_export_notes(
             report.format()
         )?;
     }
-    if !listing::verbose() {
+    if !full.verbose() {
         return listing::write_summary(
             writer,
             &format!("{} export losses", report.format()),
@@ -543,7 +565,7 @@ pub(crate) struct CheckReplay {
 #[derive(Serialize)]
 struct CommandReport<'a, P: ReportBody> {
     ir_version: cadmpeg_ir::document::IrVersion,
-    command: &'static str,
+    command: ReportCommand,
     generator: String,
     #[serde(flatten)]
     payload: &'a Payload<'a, P>,
@@ -556,7 +578,7 @@ struct CommandReport<'a, P: ReportBody> {
 }
 
 impl<'a, P: ReportBody> CommandReport<'a, P> {
-    fn new(command: &'static str, payload: &'a Payload<'a, P>) -> Self {
+    fn new(command: ReportCommand, payload: &'a Payload<'a, P>) -> Self {
         Self {
             ir_version: cadmpeg_ir::document::IrVersion,
             command,
@@ -570,14 +592,14 @@ impl<'a, P: ReportBody> CommandReport<'a, P> {
 }
 
 pub(crate) fn command_report_json<P: ReportBody>(
-    command: &'static str,
+    command: ReportCommand,
     payload: P,
 ) -> Result<String> {
     payload_report_json(command, &Payload::Ok(payload))
 }
 
 pub(crate) fn payload_report_json<P: ReportBody>(
-    command: &'static str,
+    command: ReportCommand,
     payload: &Payload<'_, P>,
 ) -> Result<String> {
     Ok(cadmpeg_ir::hash::finite_json::to_canonical_json_string(
@@ -585,19 +607,10 @@ pub(crate) fn payload_report_json<P: ReportBody>(
     )?)
 }
 
-pub(crate) fn write_json_report<P: ReportBody>(
-    input: &Path,
-    output: Option<&ReportDestination>,
-    command: &'static str,
-    payload: &P,
-) -> Result<()> {
-    write_payload_report(input, output, command, &Payload::Ok(payload), None)
-}
-
 pub(crate) fn write_payload_report<P: ReportBody>(
     input: &Path,
     output: Option<&ReportDestination>,
-    command: &'static str,
+    command: ReportCommand,
     payload: &Payload<'_, P>,
     replay: Option<&CheckReplay>,
 ) -> Result<()> {
@@ -605,7 +618,7 @@ pub(crate) fn write_payload_report<P: ReportBody>(
         return Ok(());
     };
     let mut report = CommandReport::new(command, payload);
-    if command == "check"
+    if command == ReportCommand::Check
         && !crate::standard_input::is_spooled(input)
         && match payload {
             Payload::Ok(_) => true,
@@ -685,7 +698,7 @@ pub(crate) fn print_decode_report(
     for line in listing::collapse_repeats(dialects) {
         writeln!(writer, "{line}")?;
     }
-    if !listing::verbose() {
+    if !full.verbose() {
         listing::write_summary(
             &mut writer,
             "losses",
@@ -765,7 +778,7 @@ pub(crate) fn print_check_report(
         report.error_count(),
         report.warning_count()
     )?;
-    if listing::verbose() {
+    if full.verbose() {
         for (kind, count) in &report.entity_counts {
             if *count > 0 {
                 writeln!(writer, "  {kind}: {count}")?;
@@ -800,11 +813,13 @@ pub(crate) fn report_failure<T>(
     result: CommandResult<T>,
     input: &Path,
     output: Option<&ReportDestination>,
-    command: &'static str,
+    command: ReportCommand,
     json: bool,
+    verbose: bool,
     dry_run: bool,
     replay: Option<&CheckReplay>,
 ) -> CommandResult<T> {
+    let full = FullReport::of(output, verbose);
     result.inspect_err(|error| {
         let Some(refusal) = error.refusal() else {
             if let ApplicationError::Operational(operational) = error {
@@ -826,29 +841,31 @@ pub(crate) fn report_failure<T>(
             return;
         };
         let reports = refusal.evidence().reports;
-        if command == "convert" || command == "edit" {
-            let mut stderr = io::stderr();
-            let diagnostics = (|| -> io::Result<()> {
-                if let Some(report) = reports.decode {
-                    print_decode_report(&mut stderr, report, FullReport::of(output))?;
-                    writeln!(stderr)?;
+        match command {
+            ReportCommand::Convert | ReportCommand::Edit => {
+                let mut stderr = io::stderr();
+                let diagnostics = (|| -> io::Result<()> {
+                    if let Some(report) = reports.decode {
+                        print_decode_report(&mut stderr, report, full)?;
+                        writeln!(stderr)?;
+                    }
+                    if let Some(report) = reports.check {
+                        print_check_report(&mut stderr, report, full)?;
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = diagnostics {
+                    eprintln!("warning: could not write command diagnostics: {error}");
                 }
+            }
+            ReportCommand::Check if !json => {
                 if let Some(report) = reports.check {
-                    print_check_report(&mut stderr, report, FullReport::of(output))?;
-                }
-                Ok(())
-            })();
-            if let Err(error) = diagnostics {
-                eprintln!("warning: could not write command diagnostics: {error}");
-            }
-        } else if command == "check" && !json {
-            if let Some(report) = reports.check {
-                if let Err(error) =
-                    print_check_report(&mut io::stdout(), report, FullReport::of(output))
-                {
-                    eprintln!("warning: could not write check diagnostics: {error}");
+                    if let Err(error) = print_check_report(&mut io::stdout(), report, full) {
+                        eprintln!("warning: could not write check diagnostics: {error}");
+                    }
                 }
             }
+            _ => {}
         }
         write_refusal(
             input,
@@ -948,20 +965,21 @@ impl std::error::Error for ReportDestinationRefused {}
 pub(crate) fn write_refusal<P: crate::reporting::ReportBody>(
     input: &Path,
     output: Option<&ReportDestination>,
-    command: &'static str,
+    command: ReportCommand,
     payload: &Payload<'_, P>,
     json: bool,
     replay: Option<&CheckReplay>,
 ) {
+    let name = command.name();
     if let Err(error) =
         crate::reporting::write_payload_report(input, output, command, payload, replay)
     {
-        eprintln!("warning: could not write {command} refusal report: {error:#}; preserving the original refusal");
+        eprintln!("warning: could not write {name} refusal report: {error:#}; preserving the original refusal");
     }
     if json {
         match crate::reporting::payload_report_json(command, payload) {
             Ok(report) => println!("{report}"),
-            Err(error) => eprintln!("warning: could not serialize {command} refusal report: {error:#}; preserving the original refusal"),
+            Err(error) => eprintln!("warning: could not serialize {name} refusal report: {error:#}; preserving the original refusal"),
         }
     }
 }
@@ -1106,7 +1124,7 @@ mod tests {
     }
 
     #[test]
-    fn listing_verbose_flag_does_not_leak_across_calls() {
+    fn listing_verbose_flag_is_scoped_to_each_call() {
         use cadmpeg_ir::report::decode::DecodeReport;
         use cadmpeg_ir::report::loss::LossNote;
         use cadmpeg_ir::report::Severity;
@@ -1119,13 +1137,35 @@ mod tests {
             .with_severity(Severity::Warning)],
             cadmpeg_core::decode::DecodeDepth::Design,
         );
-        super::listing::set_verbose(true);
-        let mut out = Vec::new();
-        super::print_decode_report(&mut out, &report, super::FullReport::default()).unwrap();
-        let text = String::from_utf8(out).unwrap();
-        assert!(
-            text.contains("--verbose lists them"),
-            "expected summary line unaffected by prior global set_verbose(true), got:\n{text}"
-        );
+        let handles: Vec<_> = [true, false]
+            .into_iter()
+            .map(|verbose| {
+                let report = report.clone();
+                std::thread::spawn(move || {
+                    let mut out = Vec::new();
+                    super::print_decode_report(
+                        &mut out,
+                        &report,
+                        super::FullReport::of(None, verbose),
+                    )
+                    .unwrap();
+                    (verbose, String::from_utf8(out).unwrap())
+                })
+            })
+            .collect();
+        for handle in handles {
+            let (verbose, text) = handle.join().unwrap();
+            if verbose {
+                assert!(
+                    text.contains("synthetic loss message"),
+                    "expected verbose listing, got:\n{text}"
+                );
+            } else {
+                assert!(
+                    text.contains("--verbose lists them"),
+                    "expected summary line, got:\n{text}"
+                );
+            }
+        }
     }
 }
