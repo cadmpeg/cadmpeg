@@ -380,6 +380,7 @@ fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent
         )
     });
     let scope_histories = HashMap::new();
+    let header_index = crate::design::decode::operands::face_sources::indexed_operand_headers(&[]);
     SourceComponent::of(
         (
             LimitPlaces {
@@ -393,7 +394,7 @@ fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent
             &SourceResolutionInputs {
                 scopes: &[],
                 timelines: &[],
-                headers: &[],
+                headers: &header_index,
                 recipes: &[],
                 histories: &histories,
                 scope_histories: &scope_histories,
