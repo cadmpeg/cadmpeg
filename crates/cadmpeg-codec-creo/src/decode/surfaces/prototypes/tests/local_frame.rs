@@ -226,3 +226,33 @@ fn named_torus_prototype_decodes_0x52_slot_zero_and_18_e5_0f_tail() {
     assert_eq!(frame, None);
     assert!(losses.is_empty());
 }
+
+#[test]
+fn grouped_lattice_plane_prototype_uses_column_major_frame() {
+    // Column-major 90-degree Z rotation with 0x19 (+~0):
+    // col 0 = [~0, 1, 0], col 1 = [-1, ~0, 0], col 2 = [0, 0, 1], origin = [-3.0, 2.0, 0.0].
+    let mut body = vec![0xf9, 4, 3];
+    body.extend_from_slice(&[0x19, 0x91, 0xa6, 0x26, 0x33, 0x14, 0x5c, 0x07]); // ~0
+    body.extend_from_slice(&[0x10, 0x18, 0x0f]); // -1, 0, 1
+    body.extend_from_slice(&[0x19, 0x91, 0xa6, 0x26, 0x33, 0x14, 0x5c, 0x07]); // ~0
+    body.extend_from_slice(&[0x18, 0xe5, 0x0f]); // 0, 0, 1
+    body.extend_from_slice(&[0x4a, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00]); // -3.0
+    body.extend_from_slice(&[0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]); // +2.0
+    body.push(0x18); // 0.0
+    let mut plane = record([0.0; 12]);
+    plane.family = SurfacePrototypeFamily::Plane;
+    plane.parameters[0].value = SurfaceNamedValue::Opaque(Vec::new());
+    plane.parameters[0].body = body;
+    let mut losses = Vec::new();
+    let (origin, axis, reference) = crate::decode::with_service_context(|ctx| {
+        super::super::prototype_analytic_local_frame(ctx, &plane, 7, &mut losses)
+    })
+    .expect("bounded grouped plane frame")
+    .expect("decoded grouped plane frame");
+    assert!(losses.is_empty());
+    assert_eq!(origin, [-3.0, 2.0, 0.0]);
+    assert_eq!(axis, [0.0, 0.0, 1.0]);
+    assert!((reference[0] - 6.123_233_995_736_766e-17).abs() < 1e-30);
+    assert_eq!(reference[1], 1.0);
+    assert_eq!(reference[2], 0.0);
+}

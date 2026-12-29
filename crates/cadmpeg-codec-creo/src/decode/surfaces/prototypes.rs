@@ -201,6 +201,22 @@ fn prototype_analytic_local_frame(
             }
         }
     }
+    if matches!(
+        record.family,
+        crate::surface::SurfacePrototypeFamily::Plane
+            | crate::surface::SurfacePrototypeFamily::Cylinder
+            | crate::surface::SurfacePrototypeFamily::Torus(_)
+    ) {
+        if let Some((values, end)) = crate::scalar::decode_grouped_frame_local_system_prefix(body) {
+            if end == body.len() || body.get(end..) == Some(&[0xe1]) {
+                if let Some((reference, axis)) = crate::scalar::rotation_plane_axes(values.as_raw())
+                {
+                    let slots = values.get();
+                    return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+                }
+            }
+        }
+    }
     if !crate::scalar::axis_unit_matrix_body(body, &cache) {
         return Ok(generic);
     }

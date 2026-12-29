@@ -2568,21 +2568,38 @@ pub(crate) enum StatefulScalarKind {
     RevolutionEndpoint,
 }
 
-fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+fn old_constant_bits(tag: u8) -> Option<u64> {
+    match tag {
+        0x03 => Some(0.125_f64.to_bits()),
+        0x0c => Some(0.1_f64.to_bits()),
+        0x0d => Some(0.25_f64.to_bits()),
+        0x0e => Some(0.5_f64.to_bits()),
+        0x0f => Some(1.0_f64.to_bits()),
+        0x10 => Some((-1.0_f64).to_bits()),
+        0x11 => Some(std::f64::consts::PI.to_bits()),
+        0x12 => Some(std::f64::consts::FRAC_PI_2.to_bits()),
+        0x13 => Some(std::f64::consts::TAU.to_bits()),
+        _ => None,
+    }
+}
+
+/// Decode a `0x00 <constant_tag> <low_byte>` literal overriding the final IEEE-754 byte.
+pub(crate) fn decode_old_constant_override(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(body);
     view.seek(cursor)?;
-    let old_constant = |tag| match tag {
-        0x03 => Some(0.125_f64),
-        0x0c => Some(0.1_f64),
-        0x0d => Some(0.25_f64),
-        0x0e => Some(0.5),
-        0x0f => Some(1.0),
-        0x10 => Some(-1.0),
-        0x11 => Some(std::f64::consts::PI),
-        0x12 => Some(std::f64::consts::FRAC_PI_2),
-        0x13 => Some(std::f64::consts::TAU),
-        _ => None,
-    };
+    (view.u8()? == 0x00).then_some(())?;
+    let mut raw = old_constant_bits(view.u8()?)?.to_be_bytes();
+    raw[7] = view.u8()?;
+    let value = be_f64(raw);
+    value.is_finite().then_some((value, view.read_len()))
+}
+
+fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+    if body.get(cursor) == Some(&0x00) {
+        return decode_old_constant_override(body, cursor);
+    }
+    let mut view = View::over_retained(body);
+    view.seek(cursor)?;
     let expanded_constant = |tag| match tag {
         0x03 => Some(0.125),
         0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
@@ -2601,12 +2618,6 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
         _ => None,
     };
     let value = match view.u8()? {
-        0x00 => {
-            let base = old_constant(view.u8()?)?;
-            let mut raw = base.to_be_bytes();
-            raw[7] = view.u8()?;
-            be_f64(raw)
-        }
         head @ 0x01..=0x02 => {
             let base = expanded_constant(view.u8()?)?;
             let mut raw = base.to_be_bytes();
@@ -2625,7 +2636,7 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
             0,
             0,
         ]),
-        tag @ (0x11 | 0x13) => old_constant(tag)?,
+        tag @ (0x11 | 0x13) => f64::from_bits(old_constant_bits(tag)?),
         _ => return None,
     };
     Some((value, view.read_len()))
@@ -3235,6 +3246,47 @@ pub(crate) fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 
         _ => return None,
     }
     Some(())
+}
+
+/// Decode `N` consecutive named-prototype scalar slots using the §9.1
+/// `frame_scalar` lattice and `0xe4..=0xe6` repeat runs, requiring at least
+/// one grouped-lattice token (`0x19..=0x4a`).
+pub(crate) fn decode_grouped_frame_scalars_prefix<const N: usize>(
+    body: &[u8],
+) -> Option<(FiniteVector<N>, usize)> {
+    let mut view = View::over_retained(body);
+    let mut slots = [0.0_f64; N];
+    let mut filled = 0usize;
+    let mut saw_grouped_lattice = false;
+    while filled < N {
+        let head = view.u8()?;
+        match head {
+            0xe4..=0xe6 => {
+                repeat_scalar_slots(&mut slots, &mut filled, head)?;
+            }
+            _ => {
+                saw_grouped_lattice |= matches!(head, 0x19..=0x4a);
+                slots[filled] = frame_scalar(head, &mut view)?;
+                filled += 1;
+            }
+        }
+    }
+    saw_grouped_lattice.then_some(())?;
+    Some((FiniteVector::new(slots)?, view.read_len()))
+}
+
+/// Decode a twelve-slot named prototype `local_sys` body encoded with the
+/// §9.1 `frame_scalar` lattice and `0xe4..=0xe6` repeat runs, requiring a
+/// strictly right-handed orthonormal upper 3x3 matrix.
+pub(crate) fn decode_grouped_frame_local_system_prefix(
+    body: &[u8],
+) -> Option<(FiniteVector<12>, usize)> {
+    let (values, end) = decode_grouped_frame_scalars_prefix::<12>(body)?;
+    let frame = crate::vecmath::local_system_transform(values.get())?;
+    (frame.rigid_deviation() <= EPS_SUPPORT_FRAME_AGREEMENT
+        && frame.rigid_mirrored(EPS_SUPPORT_FRAME_AGREEMENT) == Some(false))
+    .then_some(())?;
+    Some((values, end))
 }
 
 #[cfg(test)]
