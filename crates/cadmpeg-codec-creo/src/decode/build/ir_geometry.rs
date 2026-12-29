@@ -74,6 +74,9 @@ fn append_borrowed_curve_ids<'a>(
     }
 }
 
+// resource-cap: MAX_TOPOLOGY_CARRIER_ROUNDS = 4
+const MAX_TOPOLOGY_CARRIER_ROUNDS: usize = 8;
+
 pub(super) fn transfer_and_record_scanned_geometry(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -277,8 +280,6 @@ pub(super) fn transfer_and_record_scanned_geometry(
         source_carriers,
     )?;
     append_borrowed_curve_ids(&mut derived_intersection_curves, &nurbs_boundary_curves.ids);
-    // resource-cap: MAX_TOPOLOGY_CARRIER_ROUNDS = 4
-    const MAX_TOPOLOGY_CARRIER_ROUNDS: usize = 8;
     let mut topology_bound_plane_count = 0;
     let mut topology_bound_cylinder_count = 0;
     for _ in 0..MAX_TOPOLOGY_CARRIER_ROUNDS {

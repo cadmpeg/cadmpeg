@@ -206,17 +206,6 @@ pub(super) fn definition_scoped_id(
     format!("{prefix}#{key}")
 }
 
-pub(super) fn feature_definition_record_id(
-    scan: &ContainerScan,
-    definition: &crate::feature::definitions::FeatureDefinition,
-) -> String {
-    definition_scoped_id(
-        &definition_id_counts(scan),
-        definition,
-        "creo:featdefs:feature_definition",
-    )
-}
-
 pub(super) fn feature_sketch_record_id(
     counts: &BTreeMap<u32, usize>,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -224,6 +213,7 @@ pub(super) fn feature_sketch_record_id(
     definition_scoped_id(counts, definition, "creo:featdefs:sketch")
 }
 
+#[cfg(test)]
 pub(super) fn feature_sketch_record_id_in_scan(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -243,6 +233,7 @@ pub(super) fn model_sketch_id_with_counts(
     .ok()
 }
 
+#[cfg(test)]
 pub(super) fn model_sketch_id(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,

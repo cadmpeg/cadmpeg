@@ -247,7 +247,7 @@ pub(super) fn shell(
 ) -> Projected {
     let selection = selections::faces(removed, holder, stated);
     Projected {
-        partial: super::super::super::coverage::shell_incomplete(removed, thickness, &side),
+        partial: super::super::super::coverage::shell_incomplete(removed, thickness, side.as_ref()),
         operation: FeatureOperation::Shell(Box::new(
             cadmpeg_ir::design::ops::dressup::ShellFeature {
                 thickness: (thickness.is_some() || side.is_some()).then(|| Thickness::OneSide {

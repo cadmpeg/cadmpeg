@@ -298,7 +298,7 @@ pub(in crate::decode::build) fn edge_dressup_incomplete(
 pub(in crate::decode::build) fn shell_incomplete(
     removed: &Faces,
     thickness: Option<cadmpeg_ir::scalar::PositiveLength>,
-    side: &Option<cadmpeg_ir::design::options::WallSide>,
+    side: Option<&cadmpeg_ir::design::options::WallSide>,
 ) -> bool {
     *removed == Faces::Unread || removed.is_native() || thickness.is_none() || side.is_none()
 }
@@ -587,7 +587,7 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
             side,
             ..
         } => {
-            if shell_incomplete(removed, *thickness, side) {
+            if shell_incomplete(removed, *thickness, side.as_ref()) {
                 tally.count(key::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT);
             }
         }

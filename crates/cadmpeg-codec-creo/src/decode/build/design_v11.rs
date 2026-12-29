@@ -220,7 +220,7 @@ pub(super) fn project(
             matches!(
                 operation,
                 Operation::Shell { removed, thickness, side, .. }
-                    if super::coverage::shell_incomplete(removed, *thickness, side)
+                    if super::coverage::shell_incomplete(removed, *thickness, side.as_ref())
             )
         },
     );
