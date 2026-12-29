@@ -181,22 +181,31 @@ impl CadIr {
         for (index, current) in record.current.iter().enumerate() {
             let exact = Evaluated::State(current.at.clone());
             let fallback = Self::unstated_end(&containers, &current.at).map(Evaluated::State);
-            let incoming = stored
-                .get(&exact)
-                .or_else(|| stored.get(fallback.as_ref()?))
-                .copied()
-                .cloned();
-            let incoming_status = status_only
-                .get(&exact)
-                .map(|status| (exact.clone(), *status))
-                .or_else(|| {
-                    let end = fallback.as_ref()?;
-                    status_only.get(end).map(|status| (end.clone(), *status))
-                })
-                .map(|(matched, status)| {
-                    consumed_status.push(matched);
-                    status
-                });
+            let (incoming, incoming_status) = match stored.get(&exact).copied() {
+                Some(id) => (Some(id.clone()), None),
+                None => match status_only.get(&exact).copied() {
+                    Some(status) => {
+                        consumed_status.push(exact.clone());
+                        (None, Some(status))
+                    }
+                    None => match fallback
+                        .as_ref()
+                        .and_then(|end| stored.get(end).copied().map(|id| (id, end)))
+                    {
+                        Some((id, _)) => (Some(id.clone()), None),
+                        None => match fallback
+                            .as_ref()
+                            .and_then(|end| status_only.get(end).copied().map(|s| (end, s)))
+                        {
+                            Some((end, status)) => {
+                                consumed_status.push(end.clone());
+                                (None, Some(status))
+                            }
+                            None => (None, None),
+                        },
+                    },
+                },
+            };
             let incoming = match incoming {
                 Some(id) => {
                     let state = states.resolve(&id, &ADMITTED_CHAINS)?;

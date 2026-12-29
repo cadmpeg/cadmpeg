@@ -288,6 +288,19 @@ impl<'a> Places<'a> {
         Some(named)
     }
 
+    /// The placement in `owner` of the component that contains `occurrence`.
+    pub(super) fn holder_placement(
+        &self,
+        occurrence: &OccurrenceId,
+        owner: &'a ProductDefinitionId,
+    ) -> Option<Transform> {
+        if self.owner(occurrence) == Some(owner) {
+            return Some(Transform::identity());
+        }
+        self.reached(self.parents.get(occurrence)?, owner)?
+            .placement
+    }
+
     pub(super) fn present_placements(
         &self,
         keys: &[DesignOccurrenceKey],

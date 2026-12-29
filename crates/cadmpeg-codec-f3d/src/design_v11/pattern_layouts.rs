@@ -1073,7 +1073,7 @@ fn plane_placement(group: &DesignConstructionOperandGroup) -> Option<Transform> 
     }
 }
 
-fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
+pub(super) fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue> {
     let Some(placement) = placement.filter(|placement| *placement != Transform::identity()) else {
         return Some(plane);
     };
