@@ -468,6 +468,7 @@ mod tests {
                 "section.dimension-value-unresolved",
                 "section.diameter-value-unresolved",
                 "section.dimension-binding-contradiction",
+                "section.constraint-dropped",
                 "configuration.driver-unresolved",
                 "curve-expression.prohibited",
                 "curve-expression.solve-unresolved",

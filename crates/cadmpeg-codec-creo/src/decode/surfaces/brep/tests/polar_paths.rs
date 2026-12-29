@@ -109,103 +109,144 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
         })
         .expect("admit surface");
     }
-    let angles = [
-        std::f64::consts::FRAC_PI_4 * 3.0,
-        std::f64::consts::PI,
-        std::f64::consts::FRAC_PI_4 * 5.0,
-    ];
-    let samples = angles
-        .iter()
-        .map(|&theta| {
-            let x = theta.cos();
-            let y = theta.sin();
-            let z = x;
-            let phi = z.atan2(y);
-            [[theta, z], [phi, x]]
-        })
-        .collect::<Vec<_>>();
+    // Four quarter-arcs closing the z = x crossing ellipse:
+    //   curve 20: [3*PI/4, PI, 5*PI/4] crosses the seam x = -1 (theta = PI), so
+    //     cylinder_intersection::projected_pcurve returns None (meets_half_turn) and
+    //     transfer_native_brep falls back to sampled_chart_pcurve (in inches).
+    //   curves 21..=23 close the loop v2 -> v3 -> v4 -> v1 on both cylinders.
     let end_point = |theta: f64| {
         let x = theta.cos();
         [x, theta.sin(), x]
     };
-    scan.curves
-        .two_chart_pcurves
-        .push(crate::curve::TwoChartPcurveSamples {
-            curve_id,
-            faces: [first_face, second_face],
-            samples,
+    let face_0_uv = |theta: f64| [theta, end_point(theta)[2]];
+    let face_1_uv = |theta: f64| {
+        let p = end_point(theta);
+        [p[2].atan2(p[1]), p[0]]
+    };
+    let quarter_arcs: [(u32, [f64; 3], u32, u32); 4] = [
+        (
+            20,
+            [
+                std::f64::consts::FRAC_PI_4 * 3.0,
+                std::f64::consts::PI,
+                std::f64::consts::FRAC_PI_4 * 5.0,
+            ],
+            1,
+            2,
+        ),
+        (
+            21,
+            [
+                std::f64::consts::FRAC_PI_4 * 5.0,
+                std::f64::consts::FRAC_PI_2 * 3.0,
+                std::f64::consts::FRAC_PI_4 * 7.0,
+            ],
+            2,
+            3,
+        ),
+        (
+            22,
+            [
+                std::f64::consts::FRAC_PI_4 * 7.0,
+                std::f64::consts::TAU,
+                std::f64::consts::TAU + std::f64::consts::FRAC_PI_4,
+            ],
+            3,
+            4,
+        ),
+        (
+            23,
+            [
+                std::f64::consts::TAU + std::f64::consts::FRAC_PI_4,
+                std::f64::consts::TAU + std::f64::consts::FRAC_PI_2,
+                std::f64::consts::TAU + std::f64::consts::FRAC_PI_4 * 3.0,
+            ],
+            4,
+            1,
+        ),
+    ];
+    let target_start_z = end_point(quarter_arcs[0].1[0])[2];
+    let mut vertex_half_edges: [Vec<crate::topology::HalfEdgeId>; 4] = Default::default();
+    let mut loop_zero = Vec::new();
+    let mut loop_one = Vec::new();
+    let mut curve_ids = Vec::new();
+    for (id, arc_angles, start_v, end_v) in quarter_arcs {
+        curve_ids.push(id);
+        let samples = arc_angles
+            .into_iter()
+            .map(|theta| [face_0_uv(theta), face_1_uv(theta)])
+            .collect::<Vec<_>>();
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: id,
+                faces: [first_face, second_face],
+                samples,
+                offset: 0,
+            });
+        scan.curves
+            .topology_rows
+            .push(crate::curve::CurveTopologyRow {
+                directions: [0x01, 0x01],
+                faces: [NonZeroU32::new(first_face), NonZeroU32::new(second_face)],
+                ..crate::test_support::curve_topology_row(id, 0, [first_face, second_face])
+            });
+        scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+            curve_id: id,
+            faces: [NonZeroU32::new(first_face), NonZeroU32::new(second_face)],
+            face_0_endpoints: [face_0_uv(arc_angles[0]), face_0_uv(arc_angles[2])],
+            face_1_endpoints: [face_1_uv(arc_angles[0]), face_1_uv(arc_angles[2])],
             offset: 0,
         });
-    scan.curves
-        .topology_rows
-        .push(crate::curve::CurveTopologyRow {
-            directions: [0x01, 0x01],
-            faces: [NonZeroU32::new(first_face), NonZeroU32::new(second_face)],
-            ..crate::test_support::curve_topology_row(curve_id, 0, [first_face, second_face])
-        });
-    let side = |side| crate::topology::HalfEdgeId { curve_id, side };
-    for (id, face) in [
-        (crate::topology::Side::Zero, first_face),
-        (crate::topology::Side::One, second_face),
-    ] {
-        scan.topology.half_edges.push(crate::topology::HalfEdge {
-            id: side(id),
-            face_id: NonZeroU32::new(face),
-            next: None,
-        });
-        scan.topology
-            .half_edge_vertex_incidence
-            .push(crate::topology::HalfEdgeVertexIncidence {
-                half_edge: side(id),
-                start_vertex_id: NonZeroU32::new(if id == crate::topology::Side::Zero {
-                    1
-                } else {
-                    2
-                })
-                .expect("vertex"),
-                end_vertex_id: NonZeroU32::new(if id == crate::topology::Side::Zero {
-                    2
-                } else {
-                    1
-                }),
+        let he_zero = crate::topology::HalfEdgeId {
+            curve_id: id,
+            side: crate::topology::Side::Zero,
+        };
+        let he_one = crate::topology::HalfEdgeId {
+            curve_id: id,
+            side: crate::topology::Side::One,
+        };
+        loop_zero.push(he_zero);
+        loop_one.push(he_one);
+        vertex_half_edges[(start_v - 1) as usize].push(he_zero);
+        vertex_half_edges[(end_v - 1) as usize].push(he_one);
+        for (half_edge, face, from, to) in [
+            (he_zero, first_face, start_v, end_v),
+            (he_one, second_face, end_v, start_v),
+        ] {
+            scan.topology.half_edges.push(crate::topology::HalfEdge {
+                id: half_edge,
+                face_id: NonZeroU32::new(face),
+                next: None,
             });
-        scan.topology.loops.push(crate::test_support::closed_loop(
-            NonZeroU32::new(face),
-            vec![side(id)],
-        ));
+            scan.topology.half_edge_vertex_incidence.push(
+                crate::topology::HalfEdgeVertexIncidence {
+                    half_edge,
+                    start_vertex_id: NonZeroU32::new(from).expect("vertex"),
+                    end_vertex_id: NonZeroU32::new(to),
+                },
+            );
+        }
     }
-    scan.topology.vertices.extend([
-        crate::topology::TopologicalVertex::new_for_test(
-            1,
-            vec![side(crate::topology::Side::Zero)],
-        )
-        .expect("v1"),
-        crate::topology::TopologicalVertex::new_for_test(2, vec![side(crate::topology::Side::One)])
-            .expect("v2"),
-    ]);
+    loop_one.reverse();
+    scan.topology.loops.push(crate::test_support::closed_loop(
+        NonZeroU32::new(first_face),
+        loop_zero,
+    ));
+    scan.topology.loops.push(crate::test_support::closed_loop(
+        NonZeroU32::new(second_face),
+        loop_one,
+    ));
+    for (idx, half_edges) in vertex_half_edges.into_iter().enumerate() {
+        let vid = u32::try_from(idx + 1).expect("small vertex id");
+        scan.topology.vertices.push(
+            crate::topology::TopologicalVertex::new_for_test(vid, half_edges).expect("vertex"),
+        );
+    }
     scan.topology.face_components.push(
-        crate::topology::FaceComponent::new_for_test(vec![first_face, second_face], vec![curve_id])
+        crate::topology::FaceComponent::new_for_test(vec![first_face, second_face], curve_ids)
             .expect("component"),
     );
-    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
-        curve_id,
-        faces: [NonZeroU32::new(first_face), NonZeroU32::new(second_face)],
-        face_0_endpoints: [
-            [angles[0], end_point(angles[0])[2]],
-            [angles[2], end_point(angles[2])[2]],
-        ],
-        face_1_endpoints: [
-            [
-                end_point(angles[0])[2].atan2(end_point(angles[0])[1]),
-                end_point(angles[0])[0],
-            ],
-            [
-                end_point(angles[2])[2].atan2(end_point(angles[2])[1]),
-                end_point(angles[2])[0],
-            ],
-        ],
-        offset: 0,
-    });
     let mut losses = Vec::new();
     let carrier_state =
         crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
@@ -236,7 +277,7 @@ fn inch_cylinder_intersection_fallback_scales_sampled_chart_pcurve() {
                 .starts_with(&format!("creo:visibgeom:pcurve#{curve_id}:"))
         })
         .expect("emitted pcurve on cylinder intersection fallback");
-    let expected_z = end_point(angles[0])[2] * 25.4;
+    let expected_z = target_start_z * 25.4;
     let start_v = match &pcurve.geometry {
         PcurveGeometry::Nurbs { nurbs } => nurbs.control_points()[0].get().v,
         PcurveGeometry::Line(line) => line.origin().get().v,

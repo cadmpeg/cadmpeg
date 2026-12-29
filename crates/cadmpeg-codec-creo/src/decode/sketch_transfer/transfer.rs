@@ -332,58 +332,62 @@ pub(in super::super) fn transfer_sketches(
             coverage.record_resolved_geometry(count);
             coverage.record_family_resolution(family, count);
         };
-        if let Some(table) = &definition.segments {
-            let rows = &table.rows;
-            record_resolved(
-                SketchSegmentFamily::Circle,
-                rows.circles()
-                    .filter(|s| {
-                        circle_geometries.contains_key(&s.offset) || saved_resolved(s.external_id)
-                    })
-                    .count(),
-            );
-            record_resolved(
-                SketchSegmentFamily::Point,
-                rows.points()
-                    .filter(|s| {
-                        point_geometries.contains_key(&s.offset) || saved_resolved(s.external_id)
-                    })
-                    .count(),
-            );
-            record_resolved(
-                SketchSegmentFamily::CenteredLine,
-                rows.centered_lines()
-                    .filter(|s| {
-                        centered_line_geometries.contains_key(&s.offset)
-                            || saved_resolved(s.external_id)
-                    })
-                    .count(),
-            );
-            record_resolved(
-                SketchSegmentFamily::ReferenceLine,
-                rows.reference_lines()
-                    .filter(|s| reference_line_geometries.contains_key(&s.offset))
-                    .count(),
-            );
-            record_resolved(
-                SketchSegmentFamily::BoundedCurve,
-                rows.bounded_curves()
-                    .filter(|s| saved_resolved(s.external_id))
-                    .count(),
-            );
-            record_resolved(
-                SketchSegmentFamily::Conic,
-                rows.conics()
-                    .filter(|s| saved_resolved(s.external_id))
-                    .count(),
-            );
-            record_resolved(
-                SketchSegmentFamily::Opaque,
-                rows.opaque()
-                    .filter(|s| saved_resolved(s.external_id))
-                    .count(),
-            );
-        }
+        let rows = definition.segments.iter().map(|table| &table.rows);
+        record_resolved(
+            SketchSegmentFamily::Circle,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::circles)
+                .filter(|s| {
+                    circle_geometries.contains_key(&s.offset) || saved_resolved(s.external_id)
+                })
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::Point,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::points)
+                .filter(|s| {
+                    point_geometries.contains_key(&s.offset) || saved_resolved(s.external_id)
+                })
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::CenteredLine,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::centered_lines)
+                .filter(|s| {
+                    centered_line_geometries.contains_key(&s.offset)
+                        || saved_resolved(s.external_id)
+                })
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::ReferenceLine,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::reference_lines)
+                .filter(|s| reference_line_geometries.contains_key(&s.offset))
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::BoundedCurve,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::bounded_curves)
+                .filter(|s| saved_resolved(s.external_id))
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::Conic,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::conics)
+                .filter(|s| saved_resolved(s.external_id))
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::Opaque,
+            rows.flat_map(crate::feature::segment_rows::SegmentRows::opaque)
+                .filter(|s| saved_resolved(s.external_id))
+                .count(),
+        );
         let unresolved = coverage
             .decoded_rows()
             .checked_sub(coverage.resolved_geometry())

@@ -440,18 +440,23 @@ pub(in crate::decode) fn section_skamp_selected_point_id_with_ordinary_segment(
     ordinary_segment: Option<&crate::feature::definitions::FeatureSegment>,
 ) -> Option<u32> {
     if let Some(row) = unique_segment_row(definition, item.entity_id) {
-        return match (row, item.sense) {
-            (SegmentRow::CenteredLine(_), 2) => Some(0),
-            (SegmentRow::CenteredLine(_), 3) => Some(1),
-            (SegmentRow::CenteredLine(segment), 4) => Some(segment.center_id),
-            (SegmentRow::ReferenceLine(segment), 2) => segment.point_ids[0],
-            (SegmentRow::ReferenceLine(segment), 3) => segment.point_ids[1],
-            (SegmentRow::BoundedCurve(segment), 2) => Some(segment.point_ids[0]),
-            (SegmentRow::BoundedCurve(segment), 3) => Some(segment.point_ids[1]),
-            (SegmentRow::Point(point), 0 | 4) => Some(point.point_id),
-            (SegmentRow::Circle(circle), 4) => Some(circle.center_id),
-            _ => None,
-        };
+        match row {
+            SegmentRow::Ordinary(_) => {}
+            _ => {
+                return match (row, item.sense) {
+                    (SegmentRow::CenteredLine(_), 2) => Some(0),
+                    (SegmentRow::CenteredLine(_), 3) => Some(1),
+                    (SegmentRow::CenteredLine(segment), 4) => Some(segment.center_id),
+                    (SegmentRow::ReferenceLine(segment), 2) => segment.point_ids[0],
+                    (SegmentRow::ReferenceLine(segment), 3) => segment.point_ids[1],
+                    (SegmentRow::BoundedCurve(segment), 2) => Some(segment.point_ids[0]),
+                    (SegmentRow::BoundedCurve(segment), 3) => Some(segment.point_ids[1]),
+                    (SegmentRow::Point(point), 0 | 4) => Some(point.point_id),
+                    (SegmentRow::Circle(circle), 4) => Some(circle.center_id),
+                    _ => None,
+                };
+            }
+        }
     }
     let segment = ordinary_segment?;
     if matches!(

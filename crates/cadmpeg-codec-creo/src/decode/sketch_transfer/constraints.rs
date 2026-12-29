@@ -1842,11 +1842,15 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                         format_args!("relation:offset:{}", relation.offset),
                     )?
                 };
-                (
-                    SectionRelation::new(id, constraint_definition, active)?,
-                    relation.offset,
-                    relation_index,
-                )
+                let Some(relation_record) = SectionRelation::new(id, constraint_definition, active)
+                else {
+                    losses.push(CreoLossCode::SectionConstraintDropped.note(format!(
+                        "Sketch {sketch} dropped dimension relation {} at offset {} because it has no stated operands",
+                        relation.relation_id, relation.offset
+                    )));
+                    return None;
+                };
+                (relation_record, relation.offset, relation_index)
             })
         })();
         if let Some(error) = coordinate_refusal {
