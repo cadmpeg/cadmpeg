@@ -1416,4 +1416,22 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(kept, [entity_id("helper-line")]);
     }
+
+    #[test]
+    fn a_feature_name_matching_a_helper_id_does_not_keep_the_helper() {
+        let mut design = design_of(vec![point("helper-a", Vec::new())], Vec::new());
+        let mut feature = bare_feature(
+            mint::<FeatureId>("synthetic:test:feature#named"),
+            FeatureOperation::Sketch(sketch()),
+        );
+        feature.name = Some(entity_id("helper-a").as_str().to_owned());
+        design.features.push(feature);
+        let helpers = Helpers {
+            records: vec![entity_id("helper-a")],
+            ..Helpers::default()
+        };
+        let left = leave_out(&mut design, &helpers);
+        assert_eq!(left.records, vec![entity_id("helper-a")]);
+        assert!(design.sketch_entities.is_empty());
+    }
 }

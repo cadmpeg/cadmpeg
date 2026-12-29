@@ -314,4 +314,83 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn spatial_point_receives_endpoint_role_from_line() {
+        use cadmpeg_ir::design::ids::{FeatureId, SpatialSketchEntityId, SpatialSketchId};
+        use cadmpeg_ir::design::selection::Anchor;
+        use cadmpeg_test_support::ids::mint;
+
+        let owner = mint::<FeatureId>("synthetic:test:feature#s3d");
+        let sketch_id = mint::<SpatialSketchId>("synthetic:test:spatial-sketch#one");
+        let pt_id = mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#p0");
+        let ln_id = mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#l0");
+        let mut read = crate::design_read::DesignRead::default();
+        read.spatial_sketch_entities.push(
+            super::record::SpatialSketchEntity::new(
+                pt_id.clone(),
+                sketch_id.clone(),
+                super::record::SpatialSketchGeometry::try_from(super::Geometry::Point {
+                    position: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                })
+                .unwrap(),
+            )
+            .with_native_ref(Some("pt-ref".to_owned())),
+        );
+        read.spatial_sketch_entities.push(
+            super::record::SpatialSketchEntity::new(
+                ln_id.clone(),
+                sketch_id.clone(),
+                super::record::SpatialSketchGeometry::try_from(super::Geometry::Line {
+                    start: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    end: FinitePoint3::new(Point3::new(10.0, 0.0, 0.0)).unwrap(),
+                })
+                .unwrap(),
+            )
+            .with_endpoint_refs(vec!["pt-ref".to_owned(), "other-ref".to_owned()]),
+        );
+        let spatial_sketch = super::record::SpatialSketch {
+            id: sketch_id.clone(),
+            name: None,
+            configuration: None,
+            native_ref: None,
+        };
+        let records = super::Records::of(&read);
+        let entries = crate::design_v11::parameters::Entries::default();
+        let scope = mint::<cadmpeg_ir::ids::ProductDefinitionId>("synthetic:test:pd#root");
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let context = super::Context {
+            ctx: &ctx,
+            records: &records,
+            entries: &entries,
+            scope: &scope,
+            supports: &std::collections::HashMap::new(),
+            outside_profile: &std::collections::HashSet::new(),
+            surfaces: &[],
+            linear: 1e-6,
+        };
+        let mut out = super::Sketches::default();
+        super::restate(
+            &owner,
+            &spatial_sketch,
+            &context,
+            &Anchor::Current,
+            &mut out,
+        );
+        let pt = out.spatial[0]
+            .entities
+            .iter()
+            .find(|entity| entity.id == pt_id)
+            .unwrap();
+        assert!(
+            !pt.roles.is_empty(),
+            "expected endpoint role on spatial point"
+        );
+    }
 }

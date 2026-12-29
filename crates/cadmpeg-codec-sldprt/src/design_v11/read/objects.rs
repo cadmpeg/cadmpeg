@@ -300,3 +300,76 @@ fn makers(
     };
     ids.iter().map(maker).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Objects;
+    use crate::resolved_features::axes::RevolutionInputs;
+    use cadmpeg_ir::scalar::Length;
+
+    fn empty_objects<'a>(
+        exact_profiles: &'a crate::resolved_features::profiles::ExactProfiles,
+        patterns: &'a crate::resolved_features::walked_patterns::WalkedPatterns,
+    ) -> Objects<'a> {
+        Objects {
+            hole_bodies: Default::default(),
+            hole_makers: Default::default(),
+            hole_targets: Default::default(),
+            body_moves: Default::default(),
+            combines: Default::default(),
+            drafts: Default::default(),
+            face_moves: Default::default(),
+            hole_positions: Default::default(),
+            hole_profiles: Default::default(),
+            plane_frames: Default::default(),
+            helix_fits: Default::default(),
+            patterns: Default::default(),
+            end_specs: Default::default(),
+            operations: Default::default(),
+            lane_operations: Default::default(),
+            assumed_operations: Default::default(),
+            form_11_cuts: Default::default(),
+            held: Default::default(),
+            unread: Default::default(),
+            profiles: Default::default(),
+            revolutions: RevolutionInputs {
+                sources: Default::default(),
+                inputs: Default::default(),
+            },
+            witnessed: crate::design_v11::Witnessed {
+                patterns,
+                exact_profiles,
+            },
+            split_lines: Default::default(),
+            sweeps: Default::default(),
+            lofts: Default::default(),
+            sweep_paths: Default::default(),
+            joined_sweeps: Default::default(),
+        }
+    }
+
+    #[test]
+    fn restate_copies_body_moves_face_moves_and_drafts_from_active_configuration() {
+        let exact = crate::resolved_features::profiles::ExactProfiles::default();
+        let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+        let mut base = empty_objects(&exact, &patterns);
+        let mut active = empty_objects(&exact, &patterns);
+        let one_mm = [
+            Length::new(1.0).unwrap(),
+            Length::new(0.0).unwrap(),
+            Length::new(0.0).unwrap(),
+        ];
+        active.body_moves.insert("move-1".to_owned(), one_mm);
+        active
+            .face_moves
+            .insert("face-1".to_owned(), cadmpeg_ir::scalar::UnitVector3::Z_AXIS);
+        active.drafts.insert(
+            "draft-1".to_owned(),
+            crate::resolved_features::drafts::DraftOperands::default(),
+        );
+        base.restate(&active);
+        assert_eq!(base.body_moves.get("move-1"), Some(&one_mm));
+        assert!(base.face_moves.contains_key("face-1"));
+        assert!(base.drafts.contains_key("draft-1"));
+    }
+}

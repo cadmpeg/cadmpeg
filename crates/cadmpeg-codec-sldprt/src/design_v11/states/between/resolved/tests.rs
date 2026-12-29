@@ -1471,3 +1471,142 @@ fn the_current_state_stands_for_a_state_after_a_break_corner_that_is_not_stored(
     assert_eq!(operation, None);
     assert!(missing.unwrap().contains("no state after"));
 }
+
+#[test]
+fn single_end_face_disambiguates_multiple_edges_between_two_faces() {
+    let mut state = cube(&FACES);
+    let mut names = BTreeMap::new();
+    for (index, face) in state.records.faces.iter().enumerate() {
+        names.insert(
+            EntityRef::Face(face.id.clone()),
+            NameEntry {
+                native: Some(native(list(u32::try_from(index + 1).unwrap()))),
+                ..NameEntry::new()
+            },
+        );
+    }
+    let bottom = state
+        .records
+        .faces
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#bottom"))
+        .unwrap()
+        .id
+        .clone();
+    let top = state
+        .records
+        .faces
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#top"))
+        .unwrap()
+        .id
+        .clone();
+    let right = state
+        .records
+        .faces
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#right"))
+        .unwrap()
+        .id
+        .clone();
+    let left = state
+        .records
+        .faces
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#left"))
+        .unwrap()
+        .id
+        .clone();
+    let front = state
+        .records
+        .faces
+        .iter()
+        .find(|f| f.id.as_str().ends_with("#front"))
+        .unwrap()
+        .id
+        .clone();
+    let _ = (bottom, left);
+    let list_of = |target: &FaceId| -> Vec<i64> {
+        let NativeNameValue::Integers(v) = &names[&EntityRef::Face(target.clone())]
+            .native
+            .as_ref()
+            .unwrap()
+            .value
+        else {
+            panic!("ints");
+        };
+        v.clone()
+    };
+    let top_list = list_of(&top);
+    let front_list = list_of(&front);
+    let right_list = list_of(&right);
+    // Duplicate an edge between top and front with a different end vertex not on right.
+    let shared_edge = state
+        .records
+        .coedges
+        .iter()
+        .filter_map(|c| {
+            let l = state.records.loops.iter().find(|l| l.id == c.owner_loop)?;
+            (l.face == top).then_some(&c.edge)
+        })
+        .find(|e| {
+            state.records.coedges.iter().any(|c| {
+                &c.edge == *e
+                    && state
+                        .records
+                        .loops
+                        .iter()
+                        .any(|l| l.id == c.owner_loop && l.face == front)
+            })
+        })
+        .cloned()
+        .unwrap();
+    let dup_edge_id = mint::<cadmpeg_ir::ids::EdgeId>("synthetic:test:edge#dup");
+    let mut dup_edge = state
+        .records
+        .edges
+        .iter()
+        .find(|e| e.id == shared_edge)
+        .unwrap()
+        .clone();
+    dup_edge.id = dup_edge_id.clone();
+    let ends = dup_edge.ends.as_mut().unwrap();
+    ends.start = ends.end.clone();
+    state.records.edges.push(dup_edge);
+    let top_loop = state
+        .records
+        .loops
+        .iter()
+        .find(|l| l.face == top)
+        .unwrap()
+        .id
+        .clone();
+    let front_loop = state
+        .records
+        .loops
+        .iter()
+        .find(|l| l.face == front)
+        .unwrap()
+        .id
+        .clone();
+    for (suffix, owner_loop) in [("top", top_loop), ("front", front_loop)] {
+        state
+            .records
+            .coedges
+            .push(cadmpeg_ir::topology::Coedge::new(
+                mint(&format!("synthetic:test:coedge#dup-{suffix}")),
+                owner_loop,
+                dup_edge_id.clone(),
+                cadmpeg_ir::topology::Sense::Forward,
+            ));
+    }
+    state.names = names;
+    let ids = identities(&state);
+    let records = super::Records::new(&state, &ids);
+    let resolved = records.entity(&[
+        top_list.as_slice(),
+        front_list.as_slice(),
+        right_list.as_slice(),
+    ]);
+    assert_eq!(resolved, Some(EntityRef::Edge(shared_edge)));
+}

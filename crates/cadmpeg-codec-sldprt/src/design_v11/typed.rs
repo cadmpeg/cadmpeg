@@ -1122,4 +1122,84 @@ mod tests {
         .expect("one pick");
         assert!(super::extrude_profiles_differ(&differs, &ir.design.features).is_none());
     }
+
+    #[test]
+    fn dropping_one_of_three_ambiguous_candidates_keeps_the_ambiguity_loss() {
+        let mut gone = std::collections::HashSet::new();
+        gone.insert("p1");
+        let notes = super::SketchNotes {
+            native_entities: Vec::new(),
+            unbound: Vec::new(),
+            unplaced: Vec::new(),
+            native_relations: Vec::new(),
+            single_point: Vec::new(),
+            not_applied: Vec::new(),
+            unnamed_references: Vec::new(),
+            unstated_dimensions: Vec::new(),
+            ambiguous: vec![super::AmbiguousText {
+                names: vec![
+                    "C".to_owned(),
+                    "p1".to_owned(),
+                    "p2".to_owned(),
+                    "p3".to_owned(),
+                ],
+                text: "the center of C (p1, p2, p3)".to_owned(),
+            }],
+            rest: Vec::new(),
+        };
+        let finished = notes.finish(&gone);
+        assert!(
+            finished
+                .iter()
+                .any(|note| note.code == SldprtLossCode::DesignSketchLocusAmbiguous.kind()),
+            "expected ambiguity note when p2 and p3 remain"
+        );
+    }
+
+    #[test]
+    fn spatial_unread_spline_native_entity_reports_spline_not_line() {
+        let sketch = cadmpeg_test_support::ids::mint::<cadmpeg_ir::design::ids::SpatialSketchId>(
+            "synthetic:test:spatial-sketch#one",
+        );
+        let owner = cadmpeg_test_support::ids::mint::<cadmpeg_ir::design::ids::FeatureId>(
+            "synthetic:test:feature#s3d",
+        );
+        let entity = cadmpeg_test_support::ids::mint::<
+            cadmpeg_ir::design::ids::SpatialSketchEntityId,
+        >("synthetic:test:spatial-entity#spl");
+        let mut sketches = super::Sketches::default();
+        sketches
+            .spatial
+            .push(super::super::sketch::spatial::Restated {
+                sketch: cadmpeg_ir::design::ops::sketch::SpatialSketch::new(
+                    sketch,
+                    owner,
+                    cadmpeg_ir::design::ops::sketch::SketchSolve::new(
+                        cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+                    ),
+                ),
+                configuration: None,
+                entities: Vec::new(),
+                constraints: Vec::new(),
+                native_entities: vec![entity],
+                native_relations: Vec::new(),
+                unbound: Vec::new(),
+                helper_points: std::collections::HashMap::new(),
+            });
+        let notes = super::sketch_notes(&sketches).notes();
+        let note = notes
+            .iter()
+            .find(|note| note.code == SldprtLossCode::DesignSketchEntityNative.kind())
+            .expect("native entity note");
+        assert!(
+            note.message.contains("spline"),
+            "expected spline in {:?}",
+            note.message
+        );
+        assert!(
+            !note.message.contains("line:"),
+            "unexpected line label in {:?}",
+            note.message
+        );
+    }
 }

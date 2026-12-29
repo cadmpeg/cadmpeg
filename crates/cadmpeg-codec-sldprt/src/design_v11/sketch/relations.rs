@@ -269,3 +269,96 @@ pub(super) fn operand_options(operands: &[SketchNativeOperand]) -> NativeOptions
         operands.iter().map(StoredOperand::from),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design_read::DesignRead;
+    use crate::design_v11::parameters::{Decoded, Entries, Readings};
+    use crate::design_v11::sketch::records::Records;
+    use crate::design_v11::tree::Timeline;
+    use crate::records::FeatureHistory;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_test_support::ids::mint;
+
+    #[test]
+    fn length_dimension_does_not_bind_existing_angle_parameter() {
+        let mut feature = crate::test_support::records::history_feature(
+            "feat-1",
+            "Sketch1",
+            "Sketch",
+            Some("moProfileFeature_c"),
+        );
+        feature
+            .parameters
+            .insert(cadmpeg_core::nonblank_literal!("D1"), "15deg".to_owned());
+        let histories = vec![FeatureHistory {
+            id: "hist-1".to_owned(),
+            part_name: None,
+            properties: std::collections::BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![feature],
+        }];
+        let mut timeline = Timeline::default();
+        let owner = mint::<FeatureId>("synthetic:test:feature#sk1");
+        timeline
+            .features
+            .push(cadmpeg_ir::design::feature::Feature::new(
+                owner.clone(),
+                cadmpeg_ir::design::feature::FeatureDefinition::new(
+                    cadmpeg_ir::design::feature::FeatureOperation::Sketch(mint(
+                        "synthetic:test:sketch#sk1",
+                    )),
+                ),
+            ));
+        timeline
+            .features_by_record
+            .insert("feat-1".to_owned(), owner.clone());
+        let mut entries = Entries::new(&histories, &histories, &timeline).unwrap();
+        let decoded = Decoded::new(
+            &[],
+            &[],
+            &crate::resolved_features::ConfigurationMaps::new(),
+        );
+        let readings = Readings::new(decoded, None, None, HashMap::new());
+        entries.hold(&readings);
+        let param_id = entries
+            .owned(&owner, "D1")
+            .expect("D1 entry exists")
+            .clone();
+        assert_eq!(
+            entries.held(&param_id).map(|(k, _)| k),
+            Some(&cadmpeg_ir::design::units::ValueKind::Quantity(
+                Quantity::ANGLE
+            ))
+        );
+        let read = DesignRead::default();
+        let records = Records::of(&read);
+        let scope = mint::<cadmpeg_ir::ids::ProductDefinitionId>("synthetic:test:pd#root");
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let context = Context {
+            ctx: &ctx,
+            records: &records,
+            entries: &entries,
+            scope: &scope,
+            supports: &HashMap::new(),
+            outside_profile: &HashSet::new(),
+            surfaces: &[],
+            linear: 1e-6,
+        };
+        let bound = binding(
+            &context,
+            &owner,
+            (&param_id, Quantity::LENGTH),
+            Some(true),
+            &Minted::default(),
+        );
+        assert!(
+            bound.is_none(),
+            "expected None for mismatched Angle vs Length, got {bound:?}"
+        );
+    }
+}

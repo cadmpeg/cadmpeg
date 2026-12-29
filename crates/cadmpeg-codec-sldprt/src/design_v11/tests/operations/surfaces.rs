@@ -388,6 +388,25 @@ fn a_thicken_states_the_side_and_the_merge_of_its_words() {
     }
 }
 
+#[test]
+fn first_solid_boss_after_surface_extrusion_creates_new_body() {
+    use cadmpeg_ir::design::options::Boolean;
+
+    surface_after(
+        "moExtruRefSurface_c",
+        "moExtrusion_c",
+        Vec::new(),
+        None,
+        (&[], 0),
+        |operation, _, _| {
+            let Operation::Extrude(extrude) = operation else {
+                panic!("expected an extrude, got {operation:?}")
+            };
+            assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
+        },
+    );
+}
+
 /// Without a body before it a thicken makes one, and the design marks its own field as inferred. A
 /// knit before it can close into a solid, which the thicken then joins.
 #[test]

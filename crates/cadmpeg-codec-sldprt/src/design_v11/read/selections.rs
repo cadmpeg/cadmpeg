@@ -1340,4 +1340,51 @@ mod tests {
         let looped = [3, 2, 4, 4].map(path);
         assert_eq!(meeting_faces(&hops, &looped, &path(4)), None);
     }
+
+    #[test]
+    fn walked_face_candidate_skips_document_node_sharing_source_id() {
+        let mut node = crate::test_support::records::history_feature(
+            "node-5",
+            "Origin",
+            "OriginProfileFeature",
+            Some("moOriginProfileFeature_c"),
+        );
+        node.properties
+            .insert(cadmpeg_core::nonblank_literal!("id"), "5".to_owned());
+        let mut feature = crate::test_support::records::history_feature(
+            "feat-5",
+            "Boss-Extrude1",
+            "Extrusion",
+            Some("moExtrusion_c"),
+        );
+        feature
+            .properties
+            .insert(cadmpeg_core::nonblank_literal!("id"), "5".to_owned());
+        let histories = vec![crate::records::FeatureHistory {
+            id: "parent".to_owned(),
+            part_name: None,
+            properties: std::collections::BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![node, feature],
+        }];
+        let fr = crate::carchive::reader::WalkedFaceReference {
+            marker: 0,
+            start: 0,
+            end: 0,
+            hops: vec![crate::carchive::reader::WalkedFaceHop {
+                class: "moFromSktEntSurfIdRep_c".into(),
+                fid: 5,
+                ts: 1_500_000_000,
+                own: vec![3, 0, 0, 0],
+                wraps: None,
+            }],
+        };
+        let Some(HoleStartCandidate::Face { owner, .. }) =
+            unique_walked_face_candidate(&histories, &[&fr])
+        else {
+            panic!("expected face candidate");
+        };
+        assert_eq!(owner.as_deref(), Some("feat-5"));
+    }
 }

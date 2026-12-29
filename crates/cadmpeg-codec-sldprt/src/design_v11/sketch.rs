@@ -2099,4 +2099,78 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn non_clamped_spline_gets_endpoint_points() {
+        let sketch = mint::<SketchId>("synthetic:test:sketch#nonclamped");
+        let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.0],
+            vec![[0.0, 0.0], [1.0, 2.0], [3.0, 2.0], [4.0, 0.0]],
+            None,
+            false,
+        )
+        .unwrap();
+        let spline = SketchEntity::new(
+            SketchEntityId::mint("synthetic:test:entity#spline".to_owned()).unwrap(),
+            sketch,
+            SketchGeometryDefinition::Nurbs(nurbs).try_into().unwrap(),
+        )
+        .with_endpoint_refs(vec!["start".to_owned(), "end".to_owned()]);
+        let points = endpoint_points(&[&spline]);
+        assert_eq!(points.len(), 2);
+    }
+
+    #[test]
+    fn dimension_circle_is_not_witnessed_by_cylinder_away_from_sketch_plane() {
+        use cadmpeg_ir::geometry::analytic::CylinderSurface;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+        use cadmpeg_ir::ids::SurfaceId;
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::scalar::PositiveLength;
+
+        let sketch_id = mint::<SketchId>("synthetic:test:sketch#cyl");
+        let mut sketch = crate::design_read::sketches::Sketch {
+            id: sketch_id.clone(),
+            name: None,
+            configuration: None,
+            native_ref: None,
+            plane_ref: None,
+            loops: Vec::new(),
+            placement: crate::design_read::sketches::SketchPlacement::try_resolved(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        };
+        let _ = &mut sketch;
+        let circle = SketchEntity::new(
+            SketchEntityId::mint("synthetic:test:entity#dimc".to_owned()).unwrap(),
+            sketch_id,
+            SketchGeometryDefinition::Circle {
+                center: Point2::new(0.0, 0.0),
+                radius: PositiveLength::new(5.0).unwrap(),
+            }
+            .try_into()
+            .unwrap(),
+        )
+        .with_geometry_ref(Some("sldprt:relation-instance#1".to_owned()));
+        let cylinder = CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 50.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+        )
+        .unwrap();
+        let surface = Surface::new(
+            mint::<SurfaceId>("synthetic:test:surface#far"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
+        );
+        let result = super::reading(0, &[&circle], &[None], &sketch, &[surface]);
+        assert!(
+            matches!(result, Some(super::Reading::NoCurveOfRadius)),
+            "expected NoCurveOfRadius, got {result:?}"
+        );
+    }
 }
