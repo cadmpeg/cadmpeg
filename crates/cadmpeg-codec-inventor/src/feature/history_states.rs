@@ -113,7 +113,10 @@ pub(crate) fn naming_tag(record: &Record) -> Option<(i64, Vec<u32>)> {
         return None;
     }
     let naming = NamingAttribute::of_record(record)?;
-    if naming.custom && !SCHEMA_44_FAMILIES.contains(&naming.family) {
+    if naming.custom
+        && !SCHEMA_44_FAMILIES.contains(&naming.family)
+        && !super::edge_selection::SPLIT_NAME_FAMILIES.contains(&naming.family)
+    {
         return None;
     }
     Some((naming.schema, naming.sources()?))
