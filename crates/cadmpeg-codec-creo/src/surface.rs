@@ -6181,9 +6181,9 @@ fn positional_torus_frames<'a>(
     })
 }
 
-pub(super) fn orthonormal_local_system_frame(
-    slots: [f64; 12],
-) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+pub(super) type OrthonormalLocalFrame = ([f64; 3], [f64; 3], [f64; 3]);
+
+pub(super) fn orthonormal_local_system_frame(slots: [f64; 12]) -> Option<OrthonormalLocalFrame> {
     let columns = [0, 1, 2].map(|column| [slots[column], slots[column + 3], slots[column + 6]]);
     let length = Vector3::from(columns[0]).norm();
     (length.is_finite() && length > EPS_SURFACE_NONZERO).then_some(())?;
@@ -6199,7 +6199,7 @@ pub(super) fn decode_orthonormal_frame_with_radii<const N: usize>(
     local_start: usize,
     cache: &scalar::ScalarCache,
     allow_cylinder_rotation: bool,
-) -> Option<(([f64; 3], [f64; 3], [f64; 3]), [f64; N], usize)> {
+) -> Option<(OrthonormalLocalFrame, [f64; N], usize)> {
     let local = body.get(local_start..)?;
     let (slots, frame_end) = scalar::decode_positional_torus_local_system_prefix(local, cache)
         .or_else(|| {

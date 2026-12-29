@@ -1598,20 +1598,19 @@ fn surface_prototype_records(
     records
 }
 
+type SectionSurfaceParameters = (
+    Vec<Vec<SurfaceParameterRecord>>,
+    Vec<SurfaceParameterRecord>,
+    Vec<SurfaceContourRecord>,
+);
+
 fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
     section_rows: &[Vec<SurfaceRow>],
     section_prototypes: &[Vec<SurfacePrototypeRecord>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<
-    (
-        Vec<Vec<SurfaceParameterRecord>>,
-        Vec<SurfaceParameterRecord>,
-        Vec<SurfaceContourRecord>,
-    ),
-    CodecError,
-> {
+) -> Result<SectionSurfaceParameters, CodecError> {
     let mut per_section = Vec::new();
     let mut all_records = Vec::new();
     let mut all_contours = Vec::new();
@@ -3068,7 +3067,7 @@ pub(crate) fn scan_bytes<'a>(
         &mut local_work_cap_losses,
     )?;
     let mut tabulated_cylinder_curve_replays = Vec::new();
-    for section in model_geometry_sections.iter() {
+    for section in &model_geometry_sections {
         let base = section.section.offset();
         tabulated_cylinder_curve_replays.extend(
             surface::tabulated_cylinder_curve_replays(section.region, &mut local_work_cap_losses)
