@@ -293,7 +293,7 @@ fn read<'a>(source: &Source<'a>, context: &Context<'_, 'a>) -> Result<FeatureOpe
             Some("loft") => Some(loft(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
             Some("offsetSurface") => Some(surface::offset(source, context)),
-            Some("extendSurface") => Some(surface::extend(source, context)),
+            Some("extendSurface") => Some(surface::extend(source)),
             Some("fill" | "boundarySurface" | "ruledSurface") => {
                 return Err(surface::native(source));
             }
@@ -315,7 +315,7 @@ fn read<'a>(source: &Source<'a>, context: &Context<'_, 'a>) -> Result<FeatureOpe
     }
     match &source.read {
         Read::Plane(plane) => {
-            offset_plane(*plane, source, context).map_err(|refusal| unresolved(source, refusal))
+            offset_plane(*plane, source).map_err(|refusal| unresolved(source, refusal))
         }
         Read::Variable => Err(Fallback {
             operation: native(source, source.unread()),
@@ -1039,7 +1039,6 @@ fn offset_plane(
         axis_assumed,
     }: OffsetPlane,
     source: &Source<'_>,
-    context: &Context<'_, '_>,
 ) -> Reading<FeatureOperation> {
     let resolved = support.offset(distance.get()).plane()?;
     let parameter = source.owned_parameter("OffsetDistance");

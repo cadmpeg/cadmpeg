@@ -804,7 +804,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
     let (standard, thread) = match source_standard {
         None => (None, None),
         Some((standard_key, table)) => {
-            let dimensions = standard(source, table, context, &mut native_options, &mut defaulted)?;
+            let dimensions = standard(source, table, &mut native_options, &mut defaulted)?;
             source.usage.account(&[standard_key]);
             dimensions
         }
@@ -857,7 +857,6 @@ fn option(options: &mut NativeOptions, key: &str, value: NativeOption) -> Mappin
 fn standard(
     source: &Source<'_>,
     table: &Value,
-    context: &Context<'_, '_>,
     options: &mut NativeOptions,
     defaulted: &mut bool,
 ) -> Reading<(Option<StandardSize>, Option<ThreadSpec>)> {

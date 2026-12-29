@@ -60,7 +60,7 @@ pub(super) fn offset(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     })))
 }
 
-pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+pub(super) fn extend(source: &Source<'_>) -> Reading<FeatureOperation> {
     if source.required_flag("oppositeDirection")? || source.required_flag("maintainCurvature")? {
         return Err(
             "extension reversal or curvature continuation has no admitted sheet extension form"
