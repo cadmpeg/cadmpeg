@@ -1706,8 +1706,8 @@ mod tests {
     fn a_pcurve_fit_with_a_large_residual_is_rejected() {
         use super::{recover_cacheless_intcurve, EdgeUseContext};
         use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::FinitePoint2;
         use cadmpeg_ir::topology::Sense;
-        use cadmpeg_ir::units::FinitePoint2;
 
         let plane = floor(0.0);
         let pcurve = PcurveNurbs::new(
