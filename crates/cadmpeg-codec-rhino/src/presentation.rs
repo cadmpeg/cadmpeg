@@ -975,26 +975,6 @@ struct ObjectPresentationRecord {
     links: Vec<String>,
 }
 
-fn matches_default_record(
-    record: &cadmpeg_ir::NativeRecord,
-    default: impl Serialize,
-    ignored: &[&str],
-) -> bool {
-    let Ok(mut actual) = record.fields() else {
-        return false;
-    };
-    let Ok(serde_json::Value::Object(mut expected)) =
-        cadmpeg_core::serde_erase::json::to_value(&default)
-    else {
-        return false;
-    };
-    for key in ignored {
-        actual.remove(*key);
-        expected.remove(*key);
-    }
-    actual == expected
-}
-
 /// Checks every serialized field of a `layers` native record against the
 /// default layer written by `writer::default_layer_payload`, rejecting any
 /// non-default value or unexpected field.
