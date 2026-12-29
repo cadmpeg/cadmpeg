@@ -335,6 +335,13 @@ fn earliest_count_form(
     best
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum RecordDecode {
+    Invalid,
+    Short,
+    Complete(Vec<[u32; 3]>),
+}
+
 fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEmit {
     let width = if node.points.len() <= 255 { 1 } else { 2 };
     let events = collect_records(file, node.end, hi);
@@ -351,9 +358,9 @@ fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEm
                 rend = term;
             }
             match decode_record(file, start, rend, width, node) {
-                None => break,
-                Some(None) => continue,
-                Some(Some(triangles)) => {
+                RecordDecode::Invalid => break,
+                RecordDecode::Short => {}
+                RecordDecode::Complete(triangles) => {
                     if oriented(&triangles) {
                         decoded = Some((next, triangles));
                         break;
@@ -502,60 +509,76 @@ fn decode_record(
     rend: usize,
     width: usize,
     node: &CompactNode,
-) -> Option<Option<Vec<[u32; 3]>>> {
-    let (flag_at, color_record) = if file.get(start) == Some(&0x51) {
-        (start, false)
+) -> RecordDecode {
+    let Some((flag_at, color_record)) = (if file.get(start) == Some(&0x51) {
+        Some((start, false))
     } else {
-        (start.checked_add(record_header::FLAG)?, true)
+        start.checked_add(record_header::FLAG).map(|at| (at, true))
+    }) else {
+        return RecordDecode::Invalid;
     };
-    let flag = *file.get(flag_at)?;
-    let (kind_at, trailer) = if flag == 0x51 {
-        let tag_at = flag_at.checked_add(5)?;
-        if file.get(tag_at..tag_at.checked_add(4)?)? == FACE_TAG {
-            (flag_at.checked_add(49)?, 8usize)
-        } else if file.get(flag_at.checked_add(47)?..flag_at.checked_add(49)?)? == [0x00, 0x03] {
-            (flag_at.checked_add(47)?, 8usize)
+    let Some(&flag) = file.get(flag_at) else {
+        return RecordDecode::Invalid;
+    };
+    let header = (|| -> Option<(usize, usize)> {
+        if flag == 0x51 {
+            let tag_at = flag_at.checked_add(5)?;
+            if file.get(tag_at..tag_at.checked_add(4)?)? == FACE_TAG {
+                Some((flag_at.checked_add(49)?, 8usize))
+            } else if file.get(flag_at.checked_add(47)?..flag_at.checked_add(49)?)? == [0x00, 0x03]
+            {
+                Some((flag_at.checked_add(47)?, 8usize))
+            } else {
+                None
+            }
+        } else if flag == 0x50 && color_record {
+            let extra = match View::u16_le_at(file, start.checked_add(13)?)? {
+                NO_EXTRA => 0,
+                extra if extra <= 256 => usize::from(extra),
+                _ => return None,
+            };
+            Some((start.checked_add(55)?.checked_add(extra)?, 2usize))
         } else {
-            return None;
+            None
         }
-    } else if flag == 0x50 {
-        if !color_record {
-            return None;
-        }
-        let extra = match View::u16_le_at(file, start.checked_add(13)?)? {
-            NO_EXTRA => 0,
-            extra if extra <= 256 => usize::from(extra),
-            _ => return None,
-        };
-        (start.checked_add(55)?.checked_add(extra)?, 2usize)
-    } else {
-        return None;
+    })();
+    let Some((kind_at, trailer)) = header else {
+        return RecordDecode::Invalid;
     };
     let kind = if flag == 0x51 {
         [0x00, 0x03]
     } else {
         [0x00, 0x00]
     };
-    if file.get(kind_at..kind_at.checked_add(2)?)? != kind {
-        return None;
-    }
-    let n_tris = usize::from(*file.get(kind_at.checked_add(2)?)?);
-    let n_strips = usize::from(*file.get(kind_at.checked_add(3)?)?);
-    let n_fans = usize::from(*file.get(kind_at.checked_add(4)?)?);
+    let Some(mut pos) = kind_at
+        .checked_add(2)
+        .filter(|&end| file.get(kind_at..end) == Some(&kind[..]))
+        .and_then(|_| kind_at.checked_add(5)?.checked_add(trailer))
+    else {
+        return RecordDecode::Invalid;
+    };
+    let Some(counts) = (|| -> Option<[usize; 3]> {
+        Some([
+            usize::from(*file.get(kind_at.checked_add(2)?)?),
+            usize::from(*file.get(kind_at.checked_add(3)?)?),
+            usize::from(*file.get(kind_at.checked_add(4)?)?),
+        ])
+    })() else {
+        return RecordDecode::Invalid;
+    };
+    let [n_tris, n_strips, n_fans] = counts;
     if n_tris > MAX_PRIMITIVES || n_strips > MAX_PRIMITIVES || n_fans > MAX_PRIMITIVES {
-        return None;
+        return RecordDecode::Invalid;
     }
-    let mut pos = kind_at.checked_add(5)?.checked_add(trailer)?;
     let mut triangles = Vec::new();
     for _ in 0..n_tris {
-        let Some(a) = read_ref(file, &mut pos, width, rend, node) else {
-            return Some(None);
-        };
-        let Some(b) = read_ref(file, &mut pos, width, rend, node) else {
-            return Some(None);
-        };
-        let Some(c) = read_ref(file, &mut pos, width, rend, node) else {
-            return Some(None);
+        let [a, b, c] = match (
+            read_ref(file, &mut pos, width, rend, node),
+            read_ref(file, &mut pos, width, rend, node),
+            read_ref(file, &mut pos, width, rend, node),
+        ) {
+            (Ok(a), Ok(b), Ok(c)) => [a, b, c],
+            (Err(status), _, _) | (_, Err(status), _) | (_, _, Err(status)) => return status,
         };
         if a != b && b != c && a != c {
             triangles.push([a, b, c]);
@@ -564,23 +587,28 @@ fn decode_record(
     for (count, fan) in [(n_strips, false), (n_fans, true)] {
         let mut lengths = Vec::new();
         for _ in 0..count {
-            let Some(length) = read_width(file, &mut pos, width, rend)
-                .and_then(|value| usize::try_from(value).ok())
-            else {
-                return Some(None);
+            let Some(value) = read_width(file, &mut pos, width, rend) else {
+                return if pos.checked_add(width).is_some_and(|end| end <= file.len()) {
+                    RecordDecode::Short
+                } else {
+                    RecordDecode::Invalid
+                };
+            };
+            let Ok(length) = usize::try_from(value) else {
+                return RecordDecode::Invalid;
             };
             lengths.push(length);
         }
         for length in lengths {
             if !(3..=MAX_PRIMITIVES).contains(&length) {
-                return None;
+                return RecordDecode::Invalid;
             }
             let mut refs = Vec::new();
             for _ in 0..length {
-                let Some(index) = read_ref(file, &mut pos, width, rend, node) else {
-                    return Some(None);
-                };
-                refs.push(index);
+                match read_ref(file, &mut pos, width, rend, node) {
+                    Ok(index) => refs.push(index),
+                    Err(status) => return status,
+                }
             }
             for (step, corners) in refs.windows(3).enumerate() {
                 let [a, b, c] = match (fan, step % 2) {
@@ -594,8 +622,12 @@ fn decode_record(
             }
         }
     }
-    let closed = pos == rend || pos.checked_add(1)? == rend;
-    Some(closed.then_some(triangles))
+    let closed = pos == rend || pos.checked_add(1) == Some(rend);
+    if closed {
+        RecordDecode::Complete(triangles)
+    } else {
+        RecordDecode::Invalid
+    }
 }
 
 fn read_ref(
@@ -604,9 +636,19 @@ fn read_ref(
     width: usize,
     rend: usize,
     node: &CompactNode,
-) -> Option<u32> {
-    let slot = usize::try_from(read_width(file, pos, width, rend)?).ok()?;
-    u32::try_from(*node.row_of.get(slot)?).ok()
+) -> Result<u32, RecordDecode> {
+    let Some(raw) = read_width(file, pos, width, rend) else {
+        return Err(
+            if pos.checked_add(width).is_some_and(|end| end <= file.len()) {
+                RecordDecode::Short
+            } else {
+                RecordDecode::Invalid
+            },
+        );
+    };
+    let slot = usize::try_from(raw).map_err(|_| RecordDecode::Invalid)?;
+    let row = *node.row_of.get(slot).ok_or(RecordDecode::Invalid)?;
+    u32::try_from(row).map_err(|_| RecordDecode::Invalid)
 }
 
 fn read_width(file: &[u8], pos: &mut usize, width: usize, rend: usize) -> Option<u32> {
@@ -1067,6 +1109,50 @@ mod tests {
         assert!(no_unread_face(&report), "{:?}", report.losses);
         assert_eq!(ir.model.tessellations.len(), 1);
         assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
+    }
+
+    #[test]
+    fn decode_record_reports_invalid_for_out_of_range_slot_and_unclosed_trailing_bytes() {
+        let node = super::CompactNode {
+            at: 0,
+            points: vec![[0.0; 3]; 3],
+            row_of: vec![0, 1, 2],
+            end: 0,
+            sag: 0.0,
+            assumed: false,
+        };
+        let bad_slot = face_51([0, 1, 9]);
+        assert_eq!(
+            super::decode_record(&bad_slot, 0, bad_slot.len(), 1, &node),
+            super::RecordDecode::Invalid
+        );
+        let mut trailing = face_51([0, 1, 2]);
+        trailing.extend_from_slice(&[0xaa, 0xbb]);
+        assert_eq!(
+            super::decode_record(&trailing, 0, trailing.len(), 1, &node),
+            super::RecordDecode::Invalid
+        );
+    }
+
+    #[test]
+    fn decode_record_reports_short_only_when_record_runs_past_rend() {
+        let node = super::CompactNode {
+            at: 0,
+            points: vec![[0.0; 3]; 3],
+            row_of: vec![0, 1, 2],
+            end: 0,
+            sag: 0.0,
+            assumed: false,
+        };
+        let record = face_51([0, 1, 2]);
+        assert_eq!(
+            super::decode_record(&record, 0, record.len() - 2, 1, &node),
+            super::RecordDecode::Short
+        );
+        assert_eq!(
+            super::decode_record(&record, 0, record.len(), 1, &node),
+            super::RecordDecode::Complete(vec![[0, 1, 2]])
+        );
     }
 
     #[test]

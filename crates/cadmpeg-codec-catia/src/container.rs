@@ -1251,16 +1251,17 @@ const KIND_BY_CLASS: [(&str, V5DocumentKind); 8] = [
     ("CATSmaCont", V5DocumentKind::CatShape),
 ];
 
-const DATA_KIND_ORDER: [usize; 8] = [0, 4, 5, 1, 2, 3, 6, 7];
+const DATA_KIND_ORDER: [(&[usize], V5DocumentKind, Option<&[u8]>); 4] = [
+    (&[0, 4, 5], V5DocumentKind::CatPart, None),
+    (&[1, 2], V5DocumentKind::CatProduct, Some(b"CATProduct\0")),
+    (&[6, 7], V5DocumentKind::CatShape, Some(b"CATShape\0")),
+    (&[3], V5DocumentKind::CatDrawing, Some(b"CATDrawing\0")),
+];
 
-fn kind_of(
-    order: impl IntoIterator<Item = usize>,
-    present: impl Fn(&str) -> bool,
-) -> Option<V5DocumentKind> {
-    order.into_iter().find_map(|index| {
-        let (class, kind) = KIND_BY_CLASS[index];
-        present(class).then_some(kind)
-    })
+fn kind_of(present: impl Fn(&str) -> bool) -> Option<V5DocumentKind> {
+    KIND_BY_CLASS
+        .iter()
+        .find_map(|(class, kind)| present(class).then_some(*kind))
 }
 
 fn catalogs_part_stream(directory: &InnerDir) -> bool {
@@ -1290,9 +1291,7 @@ fn classify_v5_with_outer<S: AsRef<str>>(
 ) -> V5DocumentKind {
     const UTF16_SURFACIC_REPS: &[u8] = b"S\0u\0r\0f\0a\0c\0i\0c\0R\0e\0p\0s\0";
 
-    if let Some(kind) = kind_of(0..KIND_BY_CLASS.len(), |class| {
-        declared_classes.iter().any(|c| c.as_ref() == class)
-    }) {
+    if let Some(kind) = kind_of(|class| declared_classes.iter().any(|c| c.as_ref() == class)) {
         return kind;
     }
 
@@ -1307,21 +1306,16 @@ fn classify_v5_with_outer<S: AsRef<str>>(
         }
         if let Some(data_stream) = stream_bytes_from_outer(data, dir, "Data") {
             let ds = data_stream.as_ref();
-            if let Some(kind) = kind_of(DATA_KIND_ORDER, |class| {
-                find(ds, class.as_bytes()).is_some()
-            }) {
-                return kind;
-            }
-            if find(ds, b"ASMPRODUCT").is_some()
-                || contains_unprefixed_marker(ds, b"CATProduct\0", b'.')
-            {
-                return V5DocumentKind::CatProduct;
-            }
-            if contains_unprefixed_marker(ds, b"CATShape\0", b'.') {
-                return V5DocumentKind::CatShape;
-            }
-            if contains_unprefixed_marker(ds, b"CATDrawing\0", b'.') {
-                return V5DocumentKind::CatDrawing;
+            for &(indices, kind, marker) in &DATA_KIND_ORDER {
+                let class_hit = indices
+                    .iter()
+                    .any(|&index| find(ds, KIND_BY_CLASS[index].0.as_bytes()).is_some());
+                let product_hit =
+                    kind == V5DocumentKind::CatProduct && find(ds, b"ASMPRODUCT").is_some();
+                let marker_hit = marker.is_some_and(|m| contains_unprefixed_marker(ds, m, b'.'));
+                if class_hit || product_hit || marker_hit {
+                    return kind;
+                }
             }
         }
         return V5DocumentKind::UnknownV5;

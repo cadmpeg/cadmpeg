@@ -994,6 +994,32 @@ fn data_stream_fallback_prefers_geometry_marker_over_catprodcont() {
 }
 
 #[test]
+fn data_stream_fallback_preserves_origin_main_precedence() {
+    for (data_payload, expected) in [
+        (
+            b"CATDrwCont\0CATShapeCont\0".as_slice(),
+            crate::container::V5DocumentKind::CatShape,
+        ),
+        (
+            b"ASMPRODUCT\0CATShapeCont\0".as_slice(),
+            crate::container::V5DocumentKind::CatProduct,
+        ),
+        (
+            b"CATShape\0CATDrwCont\0".as_slice(),
+            crate::container::V5DocumentKind::CatShape,
+        ),
+    ] {
+        let file = outer_package_catpart(&[("Data", data_payload)]);
+        assert_eq!(
+            crate::container::classify_v5_document(&file),
+            expected,
+            "{}",
+            String::from_utf8_lossy(data_payload)
+        );
+    }
+}
+
+#[test]
 fn scan_parses_outer_directory_with_absolute_extents() {
     let bytes = outer_directory_catpart();
     let directory_offset =
