@@ -12,7 +12,7 @@ use crate::checked::Extents;
 use crate::layout::outer_alias_row as alias_row;
 use crate::wire::source_frame::blocks;
 use crate::wire::tokens::CatiaFieldToken;
-use crate::wire::tokens::{catalog_entry, entity_identity};
+use crate::wire::tokens::{catalog_entry, compact_atom, entity_identity};
 use crate::{catalog, entity_table, value_block};
 
 pub(crate) mod fields;
@@ -673,33 +673,90 @@ pub(crate) fn canonical_surface_tags<'a>(
     .collect()
 }
 
+pub(crate) fn framed_inventory_extents<T: crate::checked::ByteExtent>(
+    graphs: impl Iterator<Item = (T, T)>,
+    blocks: impl Iterator<Item = (T, T)>,
+    catalogs: impl Iterator<Item = (T, T)>,
+) -> [Extents<T>; 3] {
+    [
+        Extents::new(graphs),
+        Extents::new(blocks),
+        Extents::new(catalogs),
+    ]
+}
+
+pub(crate) struct InventoryScan {
+    pub(crate) catalogs: Vec<catalog::Catalog>,
+    pub(crate) entity_runs: HashMap<usize, Vec<entity_table::EntityRecord>>,
+    pub(crate) value_blocks: Vec<value_block::ValueBlock>,
+    pub(crate) graphs: Vec<ObjectGraph>,
+    pub(crate) bounded_catalogs: usize,
+    pub(crate) bounded_graphs: usize,
+    pub(crate) assumed_heads: usize,
+    pub(crate) unread_entity_tables: usize,
+}
+
+impl InventoryScan {
+    pub(crate) fn read(
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        bytes: &[u8],
+    ) -> Result<Self, cadmpeg_core::CodecError> {
+        let catalog::CatalogScan {
+            mut catalogs,
+            bounded_candidates,
+        } = catalog::parse(bytes);
+        let entity_table::EntityRuns {
+            runs,
+            unread: unread_entity_tables,
+        } = entity_table::parse_runs(ctx, bytes)?;
+        let entity_runs = runs
+            .into_iter()
+            .filter_map(|run| {
+                let end = run.last()?.pos.checked_add(run.last()?.total_len())?;
+                (bytes.get(end) == Some(&0xde)).then_some((end + 1, run))
+            })
+            .collect::<HashMap<_, _>>();
+        let roots = entity_runs
+            .iter()
+            .map(|(root, run)| (*root, run.len()))
+            .collect::<HashMap<_, _>>();
+        let mut value_blocks = value_block::parse(bytes);
+        let Scan {
+            mut graphs,
+            bounded_candidates: bounded_graphs,
+            assumed_heads,
+        } = scan_with_inventory(bytes, &roots, &catalogs, &value_blocks);
+        filter_nested_inventory(&mut graphs, &mut value_blocks, &mut catalogs);
+        Ok(Self {
+            catalogs,
+            entity_runs,
+            value_blocks,
+            graphs,
+            bounded_catalogs: bounded_candidates,
+            bounded_graphs,
+            assumed_heads,
+            unread_entity_tables,
+        })
+    }
+
+    pub(crate) fn framed_extents(&self) -> [Extents<usize>; 3] {
+        framed_inventory_extents(
+            self.graphs.iter().map(|graph| (graph.pos, graph.total_len)),
+            self.value_blocks
+                .iter()
+                .map(|block| (block.pos, block.total_len())),
+            self.catalogs
+                .iter()
+                .map(|catalog| (catalog.pos, catalog.total_len)),
+        )
+    }
+}
+
 pub(crate) fn surface_alias_tag_map(
     data: &[u8],
     segments: &[crate::container::FinjplSegment],
+    framed: &[Extents<usize>; 3],
 ) -> HashMap<u32, Option<u32>> {
-    let paired_object_graph_roots = entity_table::paired_object_graph_roots(data);
-    let mut object_graphs = scan(data, &paired_object_graph_roots).graphs;
-    let mut value_blocks = value_block::parse(data);
-    let mut catalogs = catalog::parse(data).catalogs;
-    filter_nested_inventory(&mut object_graphs, &mut value_blocks, &mut catalogs);
-    let framed = [
-        Extents::new(
-            object_graphs
-                .iter()
-                .map(|graph| (graph.pos, graph.total_len)),
-        ),
-        Extents::new(
-            value_blocks
-                .iter()
-                .map(|block| (block.pos, block.total_len())),
-        ),
-        Extents::new(
-            catalogs
-                .iter()
-                .map(|catalog| (catalog.pos, catalog.total_len)),
-        ),
-    ];
-
     let mut rows = surface_aliases(data, segments);
     rows.retain(|row| {
         !framed
@@ -1302,16 +1359,11 @@ fn head_prefix_end(bytes: &[u8], at: usize) -> Option<usize> {
 
 fn atom(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     let byte = *bytes.get(at)?;
-    match byte {
-        0x80..=0xd0 => Some((u32::from(byte - 0x80), 1)),
-        0x51..=0x7f => Some((u32::from(byte), 1)),
-        0xd1..=0xe4 if at + 2 < bytes.len() => Some((
-            u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1]) + 1,
-            2,
-        )),
-        0xd1..=0xe4 => None,
-        _ => Some((u32::from(byte), 1)),
+    if (0x80..=0xe4).contains(&byte) {
+        let (value, end) = compact_atom(bytes, at)?;
+        return (byte <= 0xd0 || end < bytes.len()).then_some((value, end - at));
     }
+    Some((u32::from(byte), 1))
 }
 
 /// An atom, or the value of its `80 <u32le>` form when the framing terminator

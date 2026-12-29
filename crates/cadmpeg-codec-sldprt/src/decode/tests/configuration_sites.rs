@@ -1051,6 +1051,55 @@ fn local_bodies_entries_accept_extended_names_and_reject_malformed_framing() {
     assert_eq!(local_bodies_entries(&bad_span), None);
 }
 
+/// `docs/formats/sldprt.md` §3.3: an entry can count the bodies of its feature, each with a state
+/// flag.
+#[test]
+fn an_entry_can_list_several_bodies() {
+    use super::super::{local_bodies_entries, LocalBodyEntry};
+    let name = |name: &str| {
+        let units = name.encode_utf16().flat_map(u16::to_le_bytes);
+        let head = [0xff, 0xfe, 0xff, u8::try_from(name.len()).unwrap()];
+        head.into_iter().chain(units).collect::<Vec<_>>()
+    };
+    let chain = [0xaa; 12];
+    let body = |payload: &mut Vec<u8>, flag: u32| {
+        payload.extend(flag.to_le_bytes());
+        payload.push(0);
+        payload.extend(17u32.to_le_bytes());
+        payload.push(0);
+        let at = payload.len();
+        payload.extend(12u32.to_le_bytes());
+        payload.extend(chain);
+        at
+    };
+    let mut payload = 3u32.to_le_bytes().to_vec();
+    payload.extend(name("One"));
+    payload.extend([0, 0, 0, 0, 2, 0, 0, 0]);
+    let first = body(&mut payload, 1);
+    let second = body(&mut payload, 0);
+    payload.extend(name("Two"));
+    payload.extend([0, 0, 0, 0, 1, 0, 0, 0]);
+    let third = body(&mut payload, 0);
+    payload.extend(name("Three"));
+    let fourth = body(&mut payload, 1);
+    let entry = |feature: &str, flag| LocalBodyEntry {
+        feature: Some(feature.to_owned()),
+        flag,
+    };
+    let entries = std::collections::BTreeMap::from([
+        (first, entry("One", 1)),
+        (second, entry("One", 0)),
+        (third, entry("Two", 0)),
+        (fourth, entry("Three", 1)),
+    ]);
+    assert_eq!(local_bodies_entries(&payload), Some(entries));
+    let count = first - 14;
+    payload[count] = 3;
+    assert_eq!(local_bodies_entries(&payload), None);
+    payload[count] = 0;
+    assert_eq!(local_bodies_entries(&payload), None);
+}
+
 fn empty_model_block(section: &str) -> Vec<u8> {
     let mut payload = parasolid_with_body("partition body", "SCH_SW_33103_11000", &[]);
     payload.extend(parasolid_with_body(

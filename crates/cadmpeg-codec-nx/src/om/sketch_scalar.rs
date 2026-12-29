@@ -82,12 +82,23 @@ impl TryFrom<MixedWire> for SketchMixedScalars {
 
 pub(crate) mod pair_wire {
     use super::SketchScaledAtom;
-    use serde::{Deserialize, Deserializer};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    #[derive(Deserialize)]
+    #[derive(Serialize, Deserialize)]
     struct Wire {
         values: [f64; 2],
         raw_values: [cadmpeg_ir::native::bytes::NativeBytes<[u8; 7]>; 2],
+    }
+
+    pub(crate) fn serialize<S: Serializer>(
+        values: &[SketchScaledAtom; 2],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        Wire {
+            values: values.map(SketchScaledAtom::value),
+            raw_values: values.map(SketchScaledAtom::raw).map(Into::into),
+        }
+        .serialize(serializer)
     }
 
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(

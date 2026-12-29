@@ -430,13 +430,15 @@ pub(super) fn validate_feature_timelines(
                     );
                 }
             }
-            Err(error) if error.is_fatal() => return Err(error),
-            Err(_) => push_constant_finding(
-                findings,
-                Check::NativeLinks,
-                "Fusion Design scope history-state dependency is cyclic",
-                Some(scope.id.clone()),
-            ),
+            Err(error) => return Err(error),
+            Ok(crate::history::scope_graph::ScopeHistoryPredecessor::Cyclic) => {
+                push_constant_finding(
+                    findings,
+                    Check::NativeLinks,
+                    "Fusion Design scope history-state dependency is cyclic",
+                    Some(scope.id.clone()),
+                );
+            }
             Ok(
                 crate::history::scope_graph::ScopeHistoryPredecessor::None
                 | crate::history::scope_graph::ScopeHistoryPredecessor::Ambiguous,
