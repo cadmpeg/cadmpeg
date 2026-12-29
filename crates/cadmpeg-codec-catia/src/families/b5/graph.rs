@@ -1398,8 +1398,11 @@ fn parse_from_records_with_class21(
             edge_parameter_incidences.insert(object_id, edge.parameter_incidences);
         }
     }
-    let implicit_pcurves =
+    let (implicit_pcurves, ambiguous_implicit_pcurves) =
         implicit_pcurve_bindings(records, by_id, &pcurves, &opaque_pcurves, &surfaces);
+    if ambiguous_implicit_pcurves > 0 {
+        refusal.push_b5_implicit_pcurves_ambiguous(ambiguous_implicit_pcurves);
+    }
     for pcurve in pcurves.values_mut() {
         pcurve.lifted_endpoints = if let (Some(surface), Some(first), Some(last)) = (
             surfaces.get(&pcurve.surface),
@@ -2070,7 +2073,7 @@ fn implicit_pcurve_bindings(
     pcurves: &BTreeMap<u32, B5Pcurve>,
     opaque_pcurves: &BTreeMap<u32, B5OpaquePcurve>,
     surfaces: &BTreeMap<u32, B5Surface>,
-) -> BTreeMap<u32, u32> {
+) -> (BTreeMap<u32, u32>, usize) {
     let mut bindings = BTreeMap::new();
     let mut ambiguous = HashSet::new();
     for record in records.iter().filter(|record| record.class == 0x62) {
@@ -2121,7 +2124,7 @@ fn implicit_pcurve_bindings(
         }
     }
     bindings.retain(|pcurve, _| !ambiguous.contains(pcurve));
-    bindings
+    (bindings, ambiguous.len())
 }
 
 pub(super) fn evaluate_pcurve(
