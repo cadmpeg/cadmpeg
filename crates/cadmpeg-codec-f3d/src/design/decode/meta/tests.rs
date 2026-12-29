@@ -19,6 +19,7 @@ use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::with_scan;
 
 use super::decode_component_naming_spaces;
+use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
 
 #[test]
 fn stream_type_indexes_refuse_limits_and_match_escaped_scope() {
@@ -1042,5 +1043,61 @@ fn only_one_row_with_one_record_registers_the_settings_record() {
     assert_eq!(
         super::registered_asset_settings(&lower),
         super::AssetSettingsRegistration::Record(4)
+    );
+}
+
+#[test]
+fn origin_role_cache_reflects_unsampled_changes_at_the_same_address() {
+    let make = |guid: &str| {
+        let mut rows = (0..16_u64)
+            .map(|i| {
+                SegmentType::try_new(
+                    format!("f3d:Design/MetaStream.dat:design-type#{i}"),
+                    SegmentTypeData {
+                        byte_offset: i,
+                        entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                            vec![cadmpeg_f3d_native::records::identity::Located {
+                                value: 100 + i,
+                                offset: 0,
+                            }],
+                        ),
+                        ..crate::design::test_support::design_type(
+                            "11111111-1111-1111-1111-111111111111",
+                            None,
+                            1,
+                            "Fusion",
+                            Vec::new(),
+                        )
+                    },
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        rows[1] = SegmentType::try_new(
+            "f3d:Design/MetaStream.dat:design-type#1".to_owned(),
+            SegmentTypeData {
+                byte_offset: 1,
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(vec![
+                    cadmpeg_f3d_native::records::identity::Located {
+                        value: 101,
+                        offset: 0,
+                    },
+                ]),
+                ..crate::design::test_support::design_type(guid, None, 1, "Fusion", Vec::new())
+            },
+        )
+        .unwrap();
+        rows
+    };
+    let mut rows = make("11111111-1111-1111-1111-111111111111");
+    let first = super::classify_origin_entity(&rows, "f3d:Design/BulkStream.dat", 101);
+    assert_eq!(first, super::OriginClassification::NotOrigin);
+    // Replace index 1 in place (same ptr, len, and 5-point sample at 0, 4, 8, 12, 15).
+    let updated = make(super::ORIGIN_AXIS_TYPE_GUID);
+    rows[1] = updated[1].clone();
+    let second = super::classify_origin_entity(&rows, "f3d:Design/BulkStream.dat", 101);
+    assert_eq!(
+        second,
+        super::OriginClassification::Origin(super::OriginEntity::Axis(0))
     );
 }

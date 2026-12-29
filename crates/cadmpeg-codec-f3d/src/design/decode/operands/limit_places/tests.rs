@@ -210,5 +210,24 @@ fn the_letter_case_of_a_key_makes_no_other_occurrence() {
     assert!(!places.apart());
 }
 
+#[test]
+fn malformed_wrapper_and_path_records_are_rejected() {
+    let mut bad_zero = locator(3, None, &KEYS);
+    let wrapper_at = bad_zero
+        .windows(7)
+        .position(|w| w == b"3\x00\x00\x00258")
+        .unwrap();
+    bad_zero[wrapper_at + 11] = 1;
+    assert_eq!(reader(&bad_zero).place(SCOPE, 100), None);
+
+    let mut bad_root = locator(3, None, &[]);
+    let path_at = bad_root
+        .windows(7)
+        .position(|w| w == b"3\x00\x00\x00259")
+        .unwrap();
+    bad_root[path_at + 29] = b'1';
+    assert_eq!(reader(&bad_root).place(SCOPE, 100), None);
+}
+
 mod combine_tools;
 mod profile_group;

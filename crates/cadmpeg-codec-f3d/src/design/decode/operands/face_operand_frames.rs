@@ -362,3 +362,45 @@ pub(crate) fn construction_operand_group_is_retained(
 ) -> bool {
     !scope.is_some_and(crate::design::is_localized_edge_treatment) || has_selection_identity
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+
+    #[test]
+    fn recipe_index_cache_reflects_unsampled_changes_at_the_same_address() {
+        let recipe =
+            |id: &str, byte_offset: u64, kind: ConstructionRecipeKind| ConstructionRecipe {
+                id: id.to_owned(),
+                byte_offset,
+                kind,
+                design: None,
+                recipe_index: 0,
+                record_index: None,
+            };
+        let mut recipes = (0..16_u64)
+            .map(|i| {
+                recipe(
+                    &format!("f3d:Design/BulkStream.dat:recipe#{i}"),
+                    i * 100,
+                    ConstructionRecipeKind::Face,
+                )
+            })
+            .collect::<Vec<_>>();
+        let first = find_first_recipe(&recipes, "f3d:Design/BulkStream.dat", 100, None)
+            .expect("recipe at 100")
+            .byte_offset;
+        assert_eq!(first, 100);
+        // Mutate unsampled index 1 in place (same ptr, len, and 5-point sample at 0, 4, 8, 12, 15).
+        recipes[1] = recipe(
+            "f3d:Design/BulkStream.dat:recipe#1",
+            150,
+            ConstructionRecipeKind::Face,
+        );
+        let second = find_first_recipe(&recipes, "f3d:Design/BulkStream.dat", 100, None)
+            .expect("recipe at >=100")
+            .byte_offset;
+        assert_eq!(second, 150);
+    }
+}

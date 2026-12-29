@@ -48,3 +48,17 @@ fn a_pin_names_its_occurrence_in_each_form() {
         }
     }
 }
+
+#[test]
+fn a_pin_accepts_a_typed_wrapper_reference_and_checks_type_versions() {
+    let mut records = records(active(&[INNER]), Extension::Null, 3);
+    let wrapper = &mut records[2].3;
+    let at = wrapper.len() - 11;
+    let mut typed = vec![wrapper[at]];
+    typed.extend_from_slice(&wrapper[at + 1..at + 9]);
+    typed.extend_from_slice(&36_u32.to_le_bytes());
+    typed.extend_from_slice(TYPED_OCCURRENCE_PATH_TYPE_GUID.as_bytes());
+    typed.extend_from_slice(&[0, 0]);
+    wrapper.splice(at.., typed);
+    assert_eq!(read(&records).unwrap(), [INNER]);
+}
