@@ -19,7 +19,7 @@ use crate::ids::{self, ObjectKey};
 use crate::loss::DwgLossCode;
 use crate::model::{
     AppIdEntry, BlockHeaderEntry, DictionaryEntry, DwgDatabase, LayerEntry, LayoutEntry,
-    ObjectPayload, ObjectRecord, UcsEntry, ViewEntry, VportEntry, XRecordData,
+    ObjectPayload, ObjectRecord, UcsEntry, ViewEntry, VportEntry, VxEntry, XRecordData,
 };
 use crate::record::{CommonData, CommonEntityData, CommonObjectData};
 
@@ -543,6 +543,7 @@ fn maps_blocks_nested_inserts_minsert_cycles_xrefs_dynblocks_and_attribs_validly
                 plot_paper_units: Some(1),
                 block_header_handle: Some(0x11),
                 active_viewport_handle: Some(0xA1),
+                viewport_handles: vec![0xA1, 0xA2],
             })),
         ),
     )
@@ -1431,13 +1432,53 @@ fn binds_eed_and_dictvar_to_dimension_and_text_pmi_after_notes_emit() {
     ctx.finish_session().unwrap();
 }
 
-fn map_single_sheet_viewports(
+struct SheetVpFixture {
     version: DwgVersion,
-    viewports: Vec<(u64, ViewportData)>,
-) -> Vec<u64> {
+    active_viewport_handle: Option<u64>,
+    layout_viewport_handles: Vec<u64>,
+    vx_entries: Vec<(u64, &'static str, u64)>,
+    viewports: Vec<(u64, ViewportData, Vec<EedChunk>)>,
+}
+
+fn build_mview_eed_chunk(app_handle: u64, view_size: f64, view_center: [f64; 2]) -> EedChunk {
+    let mut bytes = Vec::new();
+    // Pre-AC1021 code-0 string: (len: u8, codepage: u16 BE, ASCII bytes).
+    bytes.extend_from_slice(&[0x00, 5, 0, 30, b'M', b'V', b'I', b'E', b'W', 0x02, 0, 0x46]);
+    bytes.extend_from_slice(&16_i16.to_le_bytes());
+    for pt in [[0.0_f64; 3], [0.0, 0.0, 1.0]] {
+        bytes.push(0x0A);
+        for c in pt {
+            bytes.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for val in [
+        0.0_f64,
+        view_size,
+        view_center[0],
+        view_center[1],
+        50.0,
+        0.0,
+        0.0,
+    ] {
+        bytes.push(0x28);
+        bytes.extend_from_slice(&val.to_le_bytes());
+    }
+    bytes.push(0x46);
+    bytes.extend_from_slice(&0_i16.to_le_bytes());
+    EedChunk {
+        app_handle: RawHandle {
+            code: 0x05,
+            size: 1,
+            value: app_handle,
+        },
+        bytes,
+    }
+}
+
+fn map_single_sheet_viewports(fixture: SheetVpFixture) -> Vec<u64> {
     let arena = DecodeArena::new();
     let (ctx, token) = test_ctx(&arena);
-    let mut db = DwgDatabase::new(version, 30);
+    let mut db = DwgDatabase::new(fixture.version, 30);
     db.header.parsed = true;
     db.header.block_record_mspace = Some(0x10);
     db.header.block_record_pspace = Some(0x11);
@@ -1462,6 +1503,19 @@ fn map_single_sheet_viewports(
     .unwrap();
     db.push_object(
         &ctx,
+        object_record(
+            0x91,
+            0x42,
+            "APPID",
+            ObjectPayload::AppId(Box::new(AppIdEntry {
+                key: Some(ObjectKey::Handle(0x91)),
+                name: "ACAD".to_owned(),
+            })),
+        ),
+    )
+    .unwrap();
+    db.push_object(
+        &ctx,
         make_block_header(0x10, "*Model_Space", [0.0; 3], false, false, true, None),
     )
     .unwrap();
@@ -1470,7 +1524,6 @@ fn map_single_sheet_viewports(
         make_block_header(0x11, "*Paper_Space", [0.0; 3], false, false, true, None),
     )
     .unwrap();
-    let active_vp = viewports.first().map(|(h, _)| *h);
     db.push_object(
         &ctx,
         object_record(
@@ -1486,24 +1539,43 @@ fn map_single_sheet_viewports(
                 paper_height: Some(215.9),
                 plot_paper_units: Some(1),
                 block_header_handle: Some(0x11),
-                active_viewport_handle: active_vp,
+                active_viewport_handle: fixture.active_viewport_handle,
+                viewport_handles: fixture.layout_viewport_handles,
             })),
         ),
     )
     .unwrap();
-    let expected_handles: Vec<u64> = viewports.iter().map(|(h, _)| *h).collect();
-    for (h, vp) in viewports {
+    for (vx_h, vx_name, vp_h) in fixture.vx_entries {
         db.push_object(
             &ctx,
-            entity_record(
-                h,
-                0x11,
-                0x20,
-                "VIEWPORT",
-                ObjectPayload::Slice(Box::new(vp)),
+            object_record(
+                vx_h,
+                0x46,
+                "VX_TABLE_RECORD",
+                ObjectPayload::Vx(Box::new(VxEntry {
+                    key: Some(ObjectKey::Handle(vx_h)),
+                    name: vx_name.to_owned(),
+                    flags: 0,
+                    is_on: true,
+                    viewport_handle: (vp_h != 0).then_some(vp_h),
+                })),
             ),
         )
         .unwrap();
+    }
+    let expected_handles: Vec<u64> = fixture.viewports.iter().map(|(h, _, _)| *h).collect();
+    for (h, vp, eed) in fixture.viewports {
+        let mut rec = entity_record(
+            h,
+            0x11,
+            0x20,
+            "VIEWPORT",
+            ObjectPayload::Slice(Box::new(vp)),
+        );
+        if let CommonData::Entity(ref mut ent) = rec.common {
+            ent.eed = eed;
+        }
+        db.push_object(&ctx, rec).unwrap();
     }
     let mut losses = Vec::new();
     db.finalize_references(&ctx, &mut losses).unwrap();
@@ -1581,93 +1653,289 @@ fn model_viewport() -> ViewportData {
         center: [100.0, 80.0, 0.0],
         width: 200.0,
         height: 100.0,
-        view_target: [0.0; 3],
-        view_dir: [0.0, 0.0, 1.0],
-        view_twist: 0.0,
         view_size: 250.0,
-        lens_length: 50.0,
-        front_z: 0.0,
-        back_z: 0.0,
         view_center: [12.0, 34.0],
-        status_flag: 0x8020,
-        style_sheet: String::new(),
-        render_mode: 0,
-        frozen_layers: Vec::new(),
-        clip_boundary: None,
-        named_ucs: None,
-        base_ucs: None,
+        ..frame_viewport()
+    }
+}
+
+fn run_vp_case(
+    version: DwgVersion,
+    active: Option<u64>,
+    lvp: &[u64],
+    vx: &[(u64, &'static str, u64)],
+    vps: Vec<(u64, ViewportData, Vec<EedChunk>)>,
+) -> Vec<u64> {
+    map_single_sheet_viewports(SheetVpFixture {
+        version,
+        active_viewport_handle: active,
+        layout_viewport_handles: lvp.to_vec(),
+        vx_entries: vx.to_vec(),
+        viewports: vps,
+    })
+}
+
+#[test]
+fn frame_named_by_layout_is_skipped_even_when_not_first() {
+    let vps = vec![
+        (0xA1, model_viewport(), vec![]),
+        (0xA2, frame_viewport(), vec![]),
+        (0xA3, model_viewport(), vec![]),
+    ];
+    let emitted = run_vp_case(
+        DwgVersion::Ac1032,
+        Some(0xA1),
+        &[0xA2, 0xA1, 0xA3],
+        &[],
+        vps,
+    );
+    assert_eq!(emitted, vec![0xA1, 0xA3]);
+}
+
+#[test]
+fn frame_with_frozen_layers_is_skipped() {
+    let frozen = ViewportData {
+        frozen_layers: vec![0x20],
+        ..frame_viewport()
+    };
+    let vps = vec![(0xA1, frozen, vec![]), (0xA2, model_viewport(), vec![])];
+    assert_eq!(
+        run_vp_case(
+            DwgVersion::Ac1024,
+            Some(0xA1),
+            &[0xA1, 0xA2],
+            &[],
+            vps.clone()
+        ),
+        vec![0xA2]
+    );
+    assert_eq!(
+        run_vp_case(DwgVersion::Ac1024, Some(0xA1), &[], &[], vps),
+        vec![0xA2]
+    );
+}
+
+#[test]
+fn frame_with_unset_camera_is_skipped_only_when_named() {
+    let unset = ViewportData {
+        view_size: 0.0,
+        view_center: [0.0, 0.0],
+        ..frame_viewport()
+    };
+    let vps = vec![
+        (0xA1, unset.clone(), vec![]),
+        (0xA2, model_viewport(), vec![]),
+    ];
+    assert_eq!(
+        run_vp_case(DwgVersion::Ac1032, None, &[0xA1, 0xA2], &[], vps),
+        vec![0xA2]
+    );
+    assert_eq!(
+        run_vp_case(
+            DwgVersion::Ac1032,
+            None,
+            &[],
+            &[],
+            vec![(0xA1, unset, vec![])]
+        ),
+        vec![0xA1]
+    );
+}
+
+#[test]
+fn sheet_without_frame_keeps_all_views() {
+    let views = vec![
+        (0xA1, model_viewport(), vec![]),
+        (0xA2, model_viewport(), vec![]),
+    ];
+    assert_eq!(
+        run_vp_case(DwgVersion::Ac1027, None, &[], &[], views),
+        vec![0xA1, 0xA2]
+    );
+    let f = vec![(0xA1, frame_viewport(), vec![])];
+    assert_eq!(
+        run_vp_case(
+            DwgVersion::Ac1015,
+            Some(0xA1),
+            &[],
+            &[(0xB1, "", 0xA1)],
+            f.clone()
+        ),
+        vec![0xA1]
+    );
+    assert_eq!(
+        run_vp_case(DwgVersion::Ac1032, Some(0xA1), &[0xFF], &[], f),
+        vec![0xA1]
+    );
+}
+
+#[test]
+fn old_release_handles_frame_via_vx_and_mview_eed_and_keeps_without_frame() {
+    let legacy = ViewportData {
+        view_center: [0.0, 0.0],
+        ..frame_viewport()
+    };
+    let vx = [(0xB0, "", 0), (0xB1, "1", 0xA2), (0xB2, "", 0xA1)];
+    let vps = vec![
+        (0xA1, model_viewport(), vec![]),
+        (0xA2, legacy.clone(), vec![]),
+    ];
+    assert_eq!(
+        run_vp_case(DwgVersion::Ac1014, Some(0xA2), &[], &vx, vps),
+        vec![0xA1]
+    );
+    assert_eq!(
+        run_vp_case(
+            DwgVersion::Ac1014,
+            None,
+            &[],
+            &[],
+            vec![(0xA1, legacy.clone(), vec![])]
+        ),
+        vec![0xA1]
+    );
+    let frame_eed = vec![build_mview_eed_chunk(0x91, 215.9, [139.7, 107.95])];
+    let view_eed = vec![build_mview_eed_chunk(0x91, 250.0, [12.0, 34.0])];
+    let mview_vps = vec![
+        (0xA1, legacy, frame_eed),
+        (0xA2, model_viewport(), view_eed.clone()),
+    ];
+    assert_eq!(
+        run_vp_case(DwgVersion::Ac1014, Some(0xA1), &[], &[], mview_vps),
+        vec![0xA2]
+    );
+    assert_eq!(
+        run_vp_case(
+            DwgVersion::Ac1014,
+            None,
+            &[],
+            &[],
+            vec![(0xA2, model_viewport(), view_eed)]
+        ),
+        vec![0xA2]
+    );
+}
+
+#[test]
+fn camera_fallback_handles_origin_active_frame_and_keeps_ambiguous_cases() {
+    let origin = ViewportData {
+        center: [0.0; 3],
+        view_center: [128.5, 97.5],
+        ..frame_viewport()
+    };
+    assert_eq!(
+        run_vp_case(
+            DwgVersion::Ac1015,
+            Some(0xA1),
+            &[],
+            &[],
+            vec![(0xA1, origin.clone(), vec![])]
+        ),
+        Vec::<u64>::new()
+    );
+    assert_eq!(
+        run_vp_case(
+            DwgVersion::Ac1015,
+            None,
+            &[],
+            &[],
+            vec![(0xA1, origin, vec![])]
+        ),
+        vec![0xA1]
+    );
+    let pair = vec![
+        (0xA1, frame_viewport(), vec![]),
+        (0xA2, frame_viewport(), vec![]),
+    ];
+    assert_eq!(
+        run_vp_case(DwgVersion::Ac1015, None, &[], &[], pair),
+        vec![0xA1, 0xA2]
+    );
+    let cases = [
+        ViewportData {
+            view_center: [0.0, 0.0],
+            ..frame_viewport()
+        },
+        ViewportData {
+            clip_boundary: Some(0x99),
+            ..frame_viewport()
+        },
+        ViewportData {
+            view_twist: 0.25,
+            ..frame_viewport()
+        },
+        ViewportData {
+            status_flag: 0x8021,
+            ..frame_viewport()
+        },
+    ];
+    for vp in cases {
+        assert_eq!(
+            run_vp_case(DwgVersion::Ac1032, None, &[], &[], vec![(0xA2, vp, vec![])]),
+            vec![0xA2]
+        );
     }
 }
 
 #[test]
-fn sheet_with_frame_and_one_view_emits_only_model_view() {
-    let emitted = map_single_sheet_viewports(
-        DwgVersion::Ac1032,
-        vec![(0xA1, frame_viewport()), (0xA2, model_viewport())],
-    );
-    assert_eq!(emitted, vec![0xA2]);
-}
+fn parse_vx_consumes_exact_record_and_links_viewport() {
+    use crate::bits::BitWriter;
+    use crate::record::frame_object_record;
 
-#[test]
-fn sheet_without_frame_and_one_view_keeps_first_view() {
-    let emitted = map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, model_viewport())]);
-    assert_eq!(emitted, vec![0xA2]);
-}
+    let mut body = BitWriter::new(DwgVersion::Ac1015);
+    body.write_h(0x00, 0x2B5);
+    body.write_bs(0); // no EED
+    body.write_bl(0); // num_reactors
+    body.write_tv("1");
+    body.write_b(true); // is_xref_ref
+    body.write_bs(0); // is_xref_resolved
+    body.write_b(false); // is_xref_dep
+    body.write_b(true); // is_on
+    let body_bits = body.bit_len();
+    let body_bytes = body.finish();
 
-#[test]
-fn first_viewport_frame_check_guards_ambiguous_cases() {
-    // 1:1 view height with offset view_center must be kept.
-    let mut offset_1to1 = frame_viewport();
-    offset_1to1.view_center = [10.0, 20.0];
-    assert_eq!(
-        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, offset_1to1)]),
-        vec![0xA2]
-    );
+    let mut w = BitWriter::new(DwgVersion::Ac1015);
+    w.write_bs(0x47);
+    let header_bits = w.bit_len();
+    let bitsize = u32::try_from(header_bits + 32 + body_bits).unwrap();
+    w.write_rl(bitsize);
+    for i in 0..body_bits {
+        w.write_b(((body_bytes[i >> 3] >> (7 - (i & 7))) & 1) != 0);
+    }
+    w.write_h(0x04, 0x0B); // owner (VX_CONTROL)
+    w.write_h(0x03, 0); // xdic
+    w.write_h(0x05, 0); // xref_handle
+    w.write_h(0x04, 0x26A); // viewport_handle
+    w.write_h(0x05, 0); // prev_vx_handle
+    w.write_align_byte();
+    let raw = w.finish();
 
-    // Zero view_size is ambiguous rather than a confirmed 1:1 frame.
-    let mut zero_view_size = frame_viewport();
-    zero_view_size.view_size = 0.0;
-    zero_view_size.view_center = [0.0, 0.0];
-    assert_eq!(
-        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, zero_view_size)]),
-        vec![0xA2]
-    );
+    let mut framed = BitWriter::new(DwgVersion::Ac1015);
+    framed.write_ms(u32::try_from(raw.len()).unwrap());
+    framed.write_bytes(&raw);
+    let buf = framed.finish();
 
-    // Pre-AC1015 viewports omit camera fields, so even origin-centered ones stay.
-    let mut legacy = frame_viewport();
-    legacy.center = [0.0, 0.0, 0.0];
-    legacy.view_center = [0.0, 0.0];
-    assert_eq!(
-        map_single_sheet_viewports(DwgVersion::Ac1014, vec![(0xA2, legacy)]),
-        vec![0xA2]
-    );
-
-    // Frozen layer overrides, clip boundary, twist, or perspective disqualify a frame.
-    let mut with_clip = frame_viewport();
-    with_clip.clip_boundary = Some(0x91);
-    assert_eq!(
-        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, with_clip)]),
-        vec![0xA2]
-    );
-
-    let mut with_frozen = frame_viewport();
-    with_frozen.frozen_layers = vec![0x20];
-    assert_eq!(
-        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, with_frozen)]),
-        vec![0xA2]
-    );
-
-    let mut with_twist = frame_viewport();
-    with_twist.view_twist = 0.25;
-    assert_eq!(
-        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, with_twist)]),
-        vec![0xA2]
-    );
-
-    let mut with_perspective = frame_viewport();
-    with_perspective.status_flag |= 0x01;
-    assert_eq!(
-        map_single_sheet_viewports(DwgVersion::Ac1032, vec![(0xA2, with_perspective)]),
-        vec![0xA2]
-    );
+    let arena = DecodeArena::new();
+    let (ctx, _) = test_ctx(&arena);
+    let mut rec = frame_object_record(
+        &ctx,
+        &buf,
+        0,
+        DwgVersion::Ac1015,
+        30,
+        &[],
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let payload = super::layouts::parse_vx(&mut rec).unwrap();
+    let cons = rec.finish();
+    assert_eq!((cons.data, cons.strings), (0, 0));
+    assert!(cons.handles < 8);
+    let ObjectPayload::Vx(vx) = payload else {
+        panic!("expected Vx payload");
+    };
+    assert_eq!(vx.name, "1");
+    assert!(vx.is_on);
+    assert_eq!(vx.viewport_handle, Some(0x26A));
+    ctx.finish_session().unwrap();
 }
