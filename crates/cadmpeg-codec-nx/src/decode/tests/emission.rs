@@ -1108,6 +1108,30 @@ fn decode_reports_untransferred_repeated_component_uses() {
         .any(|loss| loss.code == NxLossCode::AssemblyOccurrencesUnresolved.kind()));
 }
 
+#[test]
+fn damaged_fast_load_structure_reports_an_unreadable_roster() {
+    let envelope = vec![0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 1];
+    let files = [
+        prt_with_named_payloads(&[
+            ("/Root/FastLoad/Structure", envelope.clone()),
+            ("/Root/FastLoad/Structure", envelope.clone()),
+        ]),
+        prt_with_named_payloads(&[("/Root/FastLoad/Structure", envelope)]),
+    ];
+    for file in files {
+        let result = decode_prt(file);
+        assert!(result.ir().model.occurrences.is_empty());
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
+                    && loss.message.contains("component roster")
+            }),
+            "{:?}",
+            result.report().losses
+        );
+    }
+}
+
 mod document_metadata;
 
 mod intersection_charts;

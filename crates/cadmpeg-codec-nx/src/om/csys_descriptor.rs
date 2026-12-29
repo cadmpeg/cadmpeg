@@ -42,25 +42,23 @@ pub(crate) struct CsysDescriptor {
 
 impl CsysDescriptor {
     fn identity_bounds(bytes: &[u8]) -> Option<(usize, usize)> {
-        let mut candidate = None;
         let mut at = 0;
-        while at < bytes.len() {
-            if !is_identity_byte(bytes[at]) {
-                at += 1;
-                continue;
-            }
-            let start = at;
-            while at < bytes.len() && is_identity_byte(bytes[at]) {
-                at += 1;
-            }
-            if (30..=32).contains(&(at - start)) {
-                if candidate.is_some() {
+        super::unique_candidate(
+            std::iter::from_fn(|| {
+                while at < bytes.len() && !is_identity_byte(bytes[at]) {
+                    at += 1;
+                }
+                if at >= bytes.len() {
                     return None;
                 }
-                candidate = Some((start, at));
-            }
-        }
-        candidate
+                let start = at;
+                while at < bytes.len() && is_identity_byte(bytes[at]) {
+                    at += 1;
+                }
+                Some((start, at))
+            })
+            .filter(|(start, end)| (30..=32).contains(&(end - start))),
+        )
     }
 
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {

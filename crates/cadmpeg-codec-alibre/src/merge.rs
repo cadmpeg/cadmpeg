@@ -60,6 +60,43 @@ impl Keyed<'_> {
     }
 }
 
+fn rescope_text(keyed: Keyed<'_>, text: &str) -> String {
+    const PREFIX: &str = "alibre:";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(PREFIX) {
+        let boundary = rest[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !(ch.is_ascii_alphanumeric() || ch == '_'));
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if !boundary {
+            out.push_str(PREFIX);
+            rest = &rest[PREFIX.len()..];
+            continue;
+        }
+        let end = rest
+            .find(|ch: char| {
+                ch.is_whitespace() || matches!(ch, ',' | ';' | ')' | ']' | '}' | '>' | '\'' | '"')
+            })
+            .unwrap_or(rest.len());
+        let token = rest[..end].trim_end_matches(['.', ':']);
+        if is_valid_identity(token) {
+            if let Some(moved) = keyed.rescope(token) {
+                out.push_str(&moved);
+                out.push_str(&rest[token.len()..end]);
+                rest = &rest[end..];
+                continue;
+            }
+        }
+        out.push_str(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(crate) fn scoped(key: &str, text: &str) -> Option<String> {
     is_valid_identity(text)
         .then(|| Keyed { key, root: None }.rescope(text))
@@ -140,11 +177,18 @@ pub(crate) fn merge_component(
             "merge Alibre component native record",
         )?;
     }
-    let body = child
+    let mut body = child
         .rescoped(ctx, &|id| keyed.rescope(id), &|name| {
             Some(keyed.stream(name))
         })?
         .append_to(parent, fidelity, Some(&definition))?;
+    for loss in &mut body.losses {
+        if !cadmpeg_ir::unknown::part::gives_up(&loss.code)
+            && cadmpeg_ir::unknown::part::needs(loss).is_none()
+        {
+            loss.message = rescope_text(keyed, &loss.message);
+        }
+    }
     Ok(Merged {
         definition,
         geometry_transferred: body.transfer.geometry_transferred(),
@@ -194,5 +238,66 @@ mod tests {
     fn only_alibre_identities_move() {
         assert_eq!(keyed("m0").rescope("alibrex:brep#0"), None);
         assert_eq!(keyed("m0").rescope("acis:save-format"), None);
+    }
+
+    #[test]
+    fn merge_component_rescopes_ids_in_loss_messages() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_ir::codec::{DecodeBody, Decoded};
+        use cadmpeg_ir::hash::digest::Sha256Digest;
+        use cadmpeg_ir::ids::ProductDefinitionId;
+        use cadmpeg_ir::products::ProductDefinition;
+        use cadmpeg_ir::report::decode::DecodeTransfer;
+        use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity};
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let token = cadmpeg_ir::codec::Codec::native_token(&crate::AlibreCodec);
+        let mut child_ir = CadIr::empty();
+        let root_id = ProductDefinitionId::mint(ROOT).unwrap();
+        child_ir
+            .model
+            .product_definitions
+            .push(ProductDefinition::root(
+                root_id,
+                ExternalDocument::default(),
+            ));
+        let mut body = DecodeBody::new(DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ));
+        body.losses.push(
+            crate::loss::AlibreLossCode::GeometrySupportChartUnresolved.note(
+                "Curve alibre:brep:edge#7 support side 0 retains native pcurve; face alibre:brep:face#3, nested alibre:m0@brep:edge#9.",
+            ),
+        );
+        let child = Decoded {
+            ir: child_ir,
+            body,
+            source_fidelity: SourceFidelity::new(Sha256Digest::digest(b"child")),
+        };
+        let mut parent = CadIr::empty();
+        let mut fidelity = SourceFidelity::new(Sha256Digest::digest(b"parent"));
+        let merged = super::merge_component(
+            &ctx,
+            token,
+            &mut parent,
+            &mut fidelity,
+            child,
+            "m1",
+            ExternalDocument::default(),
+        )
+        .unwrap();
+        let message = &merged.losses[0].message;
+        assert!(
+            message.contains("alibre:m1@brep:edge#7")
+                && message.contains("alibre:m1@brep:face#3")
+                && message.contains("alibre:m1/m0@brep:edge#9")
+                && !message.contains("alibre:brep:edge#7")
+                && !message.contains("alibre:brep:face#3")
+                && !message.contains("alibre:m0@brep:edge#9"),
+            "loss message kept old ids: {message}"
+        );
     }
 }

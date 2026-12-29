@@ -1428,14 +1428,14 @@ fn attach_feature_operations(
                 continue;
             };
             let (prefix, prefix_len) = stream_prefix(matched.stream, true)?;
-            let mut bodies = ir.geometry.bodies.iter().filter(|b| {
+            let bodies = ir.geometry.bodies.iter().filter(|b| {
                 let id = b.id.as_str().as_bytes();
                 id.strip_prefix(&prefix[..prefix_len])
                     .and_then(|s| std::str::from_utf8(s).ok())
                     .and_then(|s| s.parse::<u32>().ok())
                     == Some(matched.body_xmt)
             });
-            if let Some(body) = bodies.next().filter(|_| bodies.next().is_none()) {
+            if let Some(body) = crate::om::unique_candidate(bodies) {
                 let owned = body.id.clone();
                 body_id_candidates.insert(write.id.as_str(), owned);
             }
@@ -2939,10 +2939,11 @@ fn operation_record<'a>(
     operation_label: &str,
     records: &'a [crate::native::features::operation_record::FeatureOperationRecord],
 ) -> Option<&'a crate::native::features::operation_record::FeatureOperationRecord> {
-    let mut matching = records
-        .iter()
-        .filter(|record| record.operation_label == operation_label);
-    matching.next().filter(|_| matching.next().is_none())
+    crate::om::unique_candidate(
+        records
+            .iter()
+            .filter(|record| record.operation_label == operation_label),
+    )
 }
 
 fn linked_face_tables(
@@ -3510,18 +3511,14 @@ fn operation_body_group_partition_outputs_by_write<'a>(
         };
         let (prefix, prefix_len) = stream_prefix(partition, true)?;
 
-        let mut matches = bodies.iter().filter(|body| {
+        let Some(body) = crate::om::unique_candidate(bodies.iter().filter(|body| {
             body.id
                 .as_str()
                 .as_bytes()
                 .starts_with(&prefix[..prefix_len])
-        });
-        let Some(body) = matches.next() else {
+        })) else {
             continue;
         };
-        if matches.next().is_some() {
-            continue;
-        }
 
         unique_bodies.insert(identity, body.id.clone());
     }
