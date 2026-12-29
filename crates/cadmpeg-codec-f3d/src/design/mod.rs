@@ -28,6 +28,7 @@ pub(crate) mod position;
 pub(crate) mod primitive;
 pub(crate) mod profile_select;
 pub(crate) mod profiles;
+pub(crate) mod registrations;
 mod relation_kinds;
 pub(crate) mod revolutions;
 pub(crate) mod scope_members;

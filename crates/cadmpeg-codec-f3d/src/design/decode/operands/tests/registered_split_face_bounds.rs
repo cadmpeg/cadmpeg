@@ -147,7 +147,9 @@ fn decode_with_scanned_header(
                 scan,
                 &[scope],
                 &groups,
-                &[scanned_header],
+                &crate::design::decode::operands::face_sources::indexed_operand_headers(
+                    std::slice::from_ref(&scanned_header),
+                ),
                 std::slice::from_ref(&fixture.recipe),
                 &[],
             )

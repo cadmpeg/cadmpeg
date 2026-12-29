@@ -189,38 +189,26 @@ pub(in crate::inspect) struct ScalarWindow<'a> {
 
 impl ScalarWindow<'_> {
     pub(super) fn read(self, endian: Endian) -> ScalarValue {
-        let bytes = self.bytes;
-        let mut raw = [0u8; ScalarType::MAX_WIDTH];
-        raw[..bytes.len()].copy_from_slice(bytes);
-        if endian == Endian::Be {
-            raw[..bytes.len()].reverse();
-        }
-        match self.ty {
-            ScalarType::U8 => ScalarValue::U8(raw[0]),
-            // endian-exception: reconstructed-scalar
-            ScalarType::I8 => ScalarValue::I8(i8::from_le_bytes([raw[0]])),
-            // endian-exception: reconstructed-scalar
-            ScalarType::U16 => ScalarValue::U16(u16::from_le_bytes([raw[0], raw[1]])),
-            // endian-exception: reconstructed-scalar
-            ScalarType::I16 => ScalarValue::I16(i16::from_le_bytes([raw[0], raw[1]])),
-            ScalarType::U32 => {
-                // endian-exception: reconstructed-scalar
-                ScalarValue::U32(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
-            }
-            ScalarType::I32 => {
-                // endian-exception: reconstructed-scalar
-                ScalarValue::I32(i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
-            }
-            // endian-exception: reconstructed-scalar
-            ScalarType::U64 => ScalarValue::U64(u64::from_le_bytes(raw)),
-            // endian-exception: reconstructed-scalar
-            ScalarType::I64 => ScalarValue::I64(i64::from_le_bytes(raw)),
-            ScalarType::F32 => {
-                // endian-exception: reconstructed-scalar
-                ScalarValue::F32(f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
-            }
-            // endian-exception: reconstructed-scalar
-            ScalarType::F64 => ScalarValue::F64(f64::from_le_bytes(raw)),
+        let mut view = cadmpeg_core::decode::View::over_retained(self.bytes);
+        match (self.ty, endian) {
+            (ScalarType::U8, _) => ScalarValue::U8(view.u8().unwrap_or(0)),
+            (ScalarType::I8, _) => ScalarValue::I8(view.u8().unwrap_or(0).cast_signed()),
+            (ScalarType::U16, Endian::Le) => ScalarValue::U16(view.u16_le().unwrap_or(0)),
+            (ScalarType::U16, Endian::Be) => ScalarValue::U16(view.u16_be().unwrap_or(0)),
+            (ScalarType::I16, Endian::Le) => ScalarValue::I16(view.i16_le().unwrap_or(0)),
+            (ScalarType::I16, Endian::Be) => ScalarValue::I16(view.i16_be().unwrap_or(0)),
+            (ScalarType::U32, Endian::Le) => ScalarValue::U32(view.u32_le().unwrap_or(0)),
+            (ScalarType::U32, Endian::Be) => ScalarValue::U32(view.u32_be().unwrap_or(0)),
+            (ScalarType::I32, Endian::Le) => ScalarValue::I32(view.i32_le().unwrap_or(0)),
+            (ScalarType::I32, Endian::Be) => ScalarValue::I32(view.i32_be().unwrap_or(0)),
+            (ScalarType::U64, Endian::Le) => ScalarValue::U64(view.u64_le().unwrap_or(0)),
+            (ScalarType::U64, Endian::Be) => ScalarValue::U64(view.u64_be().unwrap_or(0)),
+            (ScalarType::I64, Endian::Le) => ScalarValue::I64(view.i64_le().unwrap_or(0)),
+            (ScalarType::I64, Endian::Be) => ScalarValue::I64(view.i64_be().unwrap_or(0)),
+            (ScalarType::F32, Endian::Le) => ScalarValue::F32(view.f32_le().unwrap_or(0.0)),
+            (ScalarType::F32, Endian::Be) => ScalarValue::F32(view.f32_be().unwrap_or(0.0)),
+            (ScalarType::F64, Endian::Le) => ScalarValue::F64(view.f64_le().unwrap_or(0.0)),
+            (ScalarType::F64, Endian::Be) => ScalarValue::F64(view.f64_be().unwrap_or(0.0)),
         }
     }
 }

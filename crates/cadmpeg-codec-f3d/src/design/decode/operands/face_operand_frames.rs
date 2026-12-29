@@ -6,9 +6,7 @@ use super::face_recipe_program_kind;
 use super::recipe_structure::{face_recipe_next_boundary_in, face_recipe_nodes};
 use super::sketch_profiles::parse_sketch_profile_region_selection_frame;
 use super::tail_marker::{nested_record, NestedRecord, NESTED_AFTER_MARKER};
-use crate::design::decode::dimension_frames::{
-    contiguous_i32_program, decode_recipe_references, recipe_record_prefix,
-};
+use crate::design::decode::dimension_frames::recipe_envelope;
 use crate::design::decode::sampled_fingerprint;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::metastream::IndexedRecordOffsets;
@@ -279,30 +277,20 @@ pub(crate) fn parse_face_operand(
             return None;
         }
     }
-    let (recipe_prefix_at, recipe_prefix_bytes) = recipe_record_prefix(
+    let envelope = recipe_envelope(
         bytes,
         nested.at,
         usize::try_from(recipe.byte_offset).ok()?,
         family_name_len,
+        usize::try_from(next_byte_offset).ok()?,
+        MAX_FACE_RECIPE_PROGRAM_BYTES,
     )?;
-    let recipe_references =
-        decode_recipe_references(recipe_prefix_bytes, u64::try_from(recipe_prefix_at).ok()?);
-    let recipe_program_at = usize::try_from(recipe.byte_offset)
-        .ok()?
-        .checked_add(family_name_len)?;
-    let recipe_program_end = usize::try_from(next_byte_offset).ok()?;
-    if recipe_program_end.checked_sub(recipe_program_at)? > MAX_FACE_RECIPE_PROGRAM_BYTES {
-        return None;
-    }
-    let recipe_program = contiguous_i32_program(bytes, recipe_program_at, recipe_program_end)?;
-    let recipe_prefix_bytes = recipe_prefix_bytes.to_vec();
-    let program_kind = face_recipe_program_kind(&recipe_program)?;
-    let recipe_program_offset = u64::try_from(recipe_program_at).ok()?;
+    let program_kind = face_recipe_program_kind(&envelope.program)?;
     let mut exhausted = 0;
     let recipe_nodes = match face_recipe_nodes(
         ctx,
-        &recipe_program,
-        recipe_program_at,
+        &envelope.program,
+        envelope.program_at,
         program_kind,
         &mut exhausted,
     ) {
@@ -332,12 +320,12 @@ pub(crate) fn parse_face_operand(
             recipe_record_index: nested.record_index,
             recipe_record_byte_offset: recipe_start,
             recipe_id,
-            recipe_prefix_offset: u64::try_from(recipe_prefix_at).ok()?,
-            recipe_prefix_bytes,
-            recipe_references,
+            recipe_prefix_offset: envelope.prefix_offset,
+            recipe_prefix_bytes: envelope.prefix_bytes,
+            recipe_references: envelope.references,
             recipe_kind: recipe.kind,
-            recipe_program_offset,
-            recipe_program,
+            recipe_program_offset: u64::try_from(envelope.program_at).ok()?,
+            recipe_program: envelope.program,
             recipe_nodes,
             candidate_faces: Vec::new(),
             unreferenced_candidate_faces: Vec::new(),

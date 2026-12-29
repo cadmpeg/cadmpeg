@@ -41,6 +41,7 @@ pub(super) struct Unread<'a> {
     unresolved: Labels<'a>,
     incomplete: Labels<'a>,
     sketch_entities: usize,
+    sketches: usize,
 }
 
 impl<'a> Unread<'a> {
@@ -56,6 +57,7 @@ impl<'a> Unread<'a> {
             _ => {}
         }
         if let Definition::Sketch(sketch) = &operation.definition {
+            self.sketches += 1;
             self.sketch_entities += sketch
                 .entities
                 .iter()
@@ -134,6 +136,12 @@ impl<'a> Unread<'a> {
             losses.push(NxLossCode::SketchNativeSemantics.note(format!(
                 "{} NX sketch entit(ies) state their native class and no solved curve.",
                 self.sketch_entities
+            )));
+        }
+        if self.sketches != 0 {
+            losses.push(NxLossCode::SketchConstraintsUnread.note(format!(
+                "The decoder reads no constraint and no dimension of the {} NX sketch(es).",
+                self.sketches
             )));
         }
     }

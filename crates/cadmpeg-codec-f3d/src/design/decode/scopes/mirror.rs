@@ -9,6 +9,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::meta::stream_types_by_entity;
 use crate::design::decode::operands::entity_selections::selection_plane_frame;
 use crate::design::decode::operands::face_operand_frames::parse_face_operand;
+use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use crate::design::decode::scopes::shared_frames::{located_flag, marked_record_reference};
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 
@@ -131,18 +132,10 @@ pub(crate) fn bind_mirror_constructions(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
     groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
-    (headers, types): (&[DesignRecordHeader], &[SegmentType]),
+    (headers_by_record, types): (&OperandHeaderIndex, &[SegmentType]),
     owners: &[DesignParameterOwner],
     recipes: &[ConstructionRecipe],
 ) -> Result<(), CodecError> {
-    let mut headers_by_record = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        headers_by_record.insert(key, header);
-    }
     let mut types_by_stream = HashMap::new();
     for index in 0..scopes.len() {
         if design_feature_family(&scopes[index].kind()) != Some(DesignFeatureFamily::Mirror) {
