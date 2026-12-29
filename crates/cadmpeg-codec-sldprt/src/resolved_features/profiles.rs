@@ -6081,23 +6081,17 @@ mod detached_legacy_sketch_tests {
                 None,
             )
         };
-        let point = |id: &str, index: Option<u32>, offset: u64, u: f64| match index {
-            Some(index) => crate::test_support::sketch_records::lane_marker(
-                id,
-                "feature",
-                index,
-                offset,
-                SketchInputKind::Point,
-                Some([u, 0.0]),
-            ),
-            None => crate::test_support::sketch_records::unstated_marker(
+        let point = |id: &str, index: Option<u32>, offset: u64, u: f64| {
+            let mut marker = crate::test_support::sketch_records::unstated_marker(
                 id,
                 "feature",
                 0,
                 offset,
                 SketchInputKind::Point,
                 Some([u, 0.0]),
-            ),
+            );
+            marker.object_index = index;
+            marker
         };
         let c = [
             curve("c0", 0),
