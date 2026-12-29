@@ -13,6 +13,10 @@ pub(super) fn assumed_fields(
     kind: u16,
 ) -> Option<&'static [BorrowedField<'static>]> {
     match lists {
+        AssumedFieldLists::V1012 => pre11004::fields_1012(kind),
+        AssumedFieldLists::V3000 => pre11004::fields_3000(kind),
+        AssumedFieldLists::V4039 => pre11004::fields_4039(kind),
+        AssumedFieldLists::V5059 => pre11004::fields_5059(kind),
         AssumedFieldLists::V7007 => pre11004::fields_7007(kind),
         AssumedFieldLists::V9003 => pre11004::fields_9003(kind),
         AssumedFieldLists::V9008 => pre11004::fields_9008(kind),
@@ -27,6 +31,10 @@ pub(super) fn assumed_fields(
 
 pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Item = u16>) -> bool {
     match lists {
+        AssumedFieldLists::V1012 => kinds.any(pre11004::assumes_1012),
+        AssumedFieldLists::V3000 => kinds.any(pre11004::assumes_3000),
+        AssumedFieldLists::V4039 => kinds.any(pre11004::assumes_4039),
+        AssumedFieldLists::V5059 => kinds.any(pre11004::assumes_5059),
         AssumedFieldLists::V7007 | AssumedFieldLists::V9003 => {
             kinds.any(pre11004::assumes_9003_or_7007)
         }
@@ -40,7 +48,11 @@ pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Ite
 
 pub(super) fn assumed_maximum(lists: AssumedFieldLists) -> u16 {
     match lists {
-        AssumedFieldLists::V7007
+        AssumedFieldLists::V1012
+        | AssumedFieldLists::V3000
+        | AssumedFieldLists::V4039
+        | AssumedFieldLists::V5059
+        | AssumedFieldLists::V7007
         | AssumedFieldLists::V9003
         | AssumedFieldLists::V9008
         | AssumedFieldLists::V10004

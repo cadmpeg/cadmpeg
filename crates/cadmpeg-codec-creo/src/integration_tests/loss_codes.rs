@@ -59,6 +59,78 @@ fn a_positional_reference_line_charges_its_carrier_summary() {
     assert_eq!(charged(&result, CreoLossCode::CarrierReferenceLines), 1);
 }
 
+const NAMED_CONIC: &[u8] = b"ent_list(conic)\0\
+    \xe0\x01id\0\x2a\xe0\x01type\0\x1e\xe0\x01flip\0\x01\
+    \xe0\x02end1\0\xf8\x03\xe4\x0f\x0f\xe0\x02end2\0\xf8\x03\x43\xf0\x00\x0f\x0f\
+    \xe0\x02t1\0\x11\xe0\x02c1\0\x43\xf0\x00\xe0\x02c2\0\xe4\
+    \xe0\x02local_sys\0\xf9\x04\x03\xe4\x0f\x0f\x0f\xe4\x0f\x0f\x0f\xe4\x0f\x0f\x0f\xf2\xf7\x0e\xe3";
+
+#[test]
+fn a_driver_table_that_does_not_read_is_reported() {
+    let table = |object: &str| {
+        let part = format!(
+            "#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n#P_OBJECT 6\n\
+             @Sld_FamilyInfo 1 0\n@{object} 2 0\n0 1 ->\n1 2 ->\n\
+             #END_OF_P_OBJECT\n#Pro/ENGINEER  TM  Version H-01-21\n"
+        );
+        let result = decode(part.into_bytes());
+        charged(&result, CreoLossCode::ConfigurationDriverUnresolved)
+    };
+    assert_eq!(table("drv_tbl_ptr"), 1);
+    assert_eq!(table("other_ptr"), 0);
+}
+
+fn reference_section(section: &[u8]) -> EditableDecodeResult {
+    decode(build_prt("reference", &[("MdlRefInfo", section.to_vec())]))
+}
+
+fn replaced(section: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let at = cadmpeg_core::bytes::find(section, from).expect("the field is in the row");
+    [&section[..at], to, &section[at + from.len()..]].concat()
+}
+
+#[test]
+fn a_reference_row_that_does_not_read_is_reported_and_keeps_its_section() {
+    let without_coefficient = replaced(NAMED_CONIC, b"\xe0\x02c1\0\x43\xf0\x00", b"");
+    let equal_ends: &[u8] =
+        b"ent_list(line)\0\xe0\x00entity(line)\0\xf6\xe2\xe4\x0f\x0f\xe4\x0f\x0f";
+    let two_circles: &[u8] =
+        b"ent_list(arc_z)\0\x23\xe3\x23\x0d\xe2\xe4\xe4\x0f\x0f\x43\xf0\x00\x0f\x0f\xe4\xe4\x0f\x0f\x43\xf0\x00\x0f\x0f";
+    for section in [without_coefficient.as_slice(), equal_ends, two_circles] {
+        let result = reference_section(section);
+        assert_eq!(charged(&result, CreoLossCode::ReferenceRowUnread), 1);
+        assert!(result.ir().geometry.curves.is_empty());
+        assert_eq!(charged(&result, CreoLossCode::CarrierReferenceLines), 0);
+        assert!(!result
+            .ir()
+            .native_unknowns("creo")
+            .expect("native unknowns")
+            .is_empty());
+    }
+}
+
+#[test]
+fn a_named_conic_states_no_opposite_parameter_without_a_first_one() {
+    let result = reference_section(NAMED_CONIC);
+    assert_eq!(charged(&result, CreoLossCode::ReferenceRowUnread), 0);
+    assert_eq!(charged(&result, CreoLossCode::CarrierReferenceEllipses), 1);
+}
+
+#[test]
+fn a_conic_row_whose_frame_gives_no_ellipse_is_reported() {
+    let skewed = replaced(
+        NAMED_CONIC,
+        b"\xe4\x0f\x0f\x0f\xe4\x0f\x0f\x0f\xe4\x0f\x0f\x0f",
+        b"\xe4\x0f\x0f\xe4\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f",
+    );
+    let result = reference_section(&skewed);
+    assert_eq!(
+        charged(&result, CreoLossCode::ReferenceConicWithoutCurve),
+        1
+    );
+    assert_eq!(charged(&result, CreoLossCode::CarrierReferenceEllipses), 0);
+}
+
 const PROTOTYPE_ROW: &[u8] = b"\xe3\xe0\x0aname\0PART_NUMBER\0\xe0\x00value\0\xe2\xe0\x01type\0\x33\xe0\x0avalue(s_val)\0PART\0\xe0\x01ref_id\0\xf1\xf6\xe0\x01ref_type\0\x02\xe0\x0aref_name\0\xe1\xe0\x0aunit\0\xe1\xe0\x01designated\0\x01\xf1\xf7\x1b";
 
 const ANNOTATION_ELEMENTS: &[u8] = b"\xe0\x00annot_elems\0\xf2\xf8\x02\xf7\x05\xfb\xe3\xe0\x00AE_Header\0\xe2\xe0\x00AE_Item\0\xe2\xe0\x01AE_Id\0\x01\xe0\x01AE_Type\0\x02\xe0\x01AE_Attr\0\xf1\xf8\x02\x00\xe4\xe0\x00AE_Annot\0\xe2\xe0\x01Annot_Id\0\xf6\xe0\x01Annot_Type\0\xf6\xe0\x00AE_Appl\0\xe2\xe0\x01Appl_Id\0\xf6\xe0\x01Appl_Type\0\xf6\xe0\x00AE_Owner\0\xe2\xe0\x01Owner_Type\0\x03\xe0\x01Owner_Id\0\x01\xe0\x01Owner_Sub_Id\0\x01\xe0\x00AE_GenInfo\0\xe2\xe0\x00AE_trf\0\xe1\xf2\xf7\x05\xe3\xe2\xe2\x2a\x03\x00\xe4\xe2\x11\x20\xe2\xf6\xf6\xe2\x03\x01\x01\xe2\xe1";

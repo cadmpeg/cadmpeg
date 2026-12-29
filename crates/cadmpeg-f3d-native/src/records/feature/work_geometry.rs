@@ -99,20 +99,21 @@ impl DesignWorkPointInput {
     }
 }
 
+crate::wire_forms::wire_forms! {
 /// Serialized `DesignWorkPointInput` columns.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignWorkPointInputWire {
-    /// Referenced Design record index.
-    record_index: u32,
-    /// Byte offset of the serialized reference target.
-    reference_offset: u64,
-    /// Exact source carrier selected by this reference, when decoded.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_carrier"
-    )]
-    carrier: Option<Box<DesignWorkPointInputCarrierWire>>,
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct DesignWorkPointInputWire;
+#[derive(Serialize)]
+struct WorkPointInputRef<'a>;
+{
+/// Referenced Design record index.
+record_index: u32,
+/// Byte offset of the serialized reference target.
+reference_offset: u64,
+/// Exact source carrier selected by this reference, when decoded.
+#[serde(default, deserialize_with = "deserialize_carrier", skip_serializing_if = "Option::is_none")]
+carrier: Option<Box<DesignWorkPointInputCarrierWire>> => Option<serialize::WorkPointCarrierRef<'a>>,
+}
 }
 
 impl TryFrom<DesignWorkPointInputWire> for DesignWorkPointInput {
@@ -124,18 +125,6 @@ impl TryFrom<DesignWorkPointInputWire> for DesignWorkPointInput {
             .transpose()?
             .map(Box::new);
         Self::try_new(wire.record_index, wire.reference_offset, carrier)
-    }
-}
-
-impl From<DesignWorkPointInput> for DesignWorkPointInputWire {
-    fn from(value: DesignWorkPointInput) -> Self {
-        Self {
-            record_index: value.record_index,
-            reference_offset: value.reference_offset,
-            carrier: value
-                .carrier
-                .map(|carrier| Box::new((*carrier).into_wire(value.record_index))),
-        }
     }
 }
 
@@ -158,7 +147,7 @@ pub enum DesignWorkPointInputCarrier {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum DesignWorkPointInputCarrierWire {
     EdgeRecipe {
@@ -195,28 +184,6 @@ impl DesignWorkPointInputCarrierWire {
                 selection: DesignWorkPointSketchPointSelection::try_new(record_index, selection)?,
             },
         })
-    }
-}
-
-impl DesignWorkPointInputCarrier {
-    fn into_wire(self, record_index: u32) -> DesignWorkPointInputCarrierWire {
-        match self {
-            Self::EdgeRecipe { operand_id } => {
-                DesignWorkPointInputCarrierWire::EdgeRecipe { operand_id }
-            }
-            Self::VertexRecipe { recipe } => {
-                DesignWorkPointInputCarrierWire::VertexRecipe { recipe }
-            }
-            Self::WorkPlane { selection } => DesignWorkPointInputCarrierWire::WorkPlane {
-                selection: selection.into_draft(record_index),
-            },
-            Self::OriginPlane { selection } => DesignWorkPointInputCarrierWire::OriginPlane {
-                selection: selection.into_draft(record_index),
-            },
-            Self::SketchPoint { selection } => DesignWorkPointInputCarrierWire::SketchPoint {
-                selection: selection.into_draft(record_index),
-            },
-        }
     }
 }
 
@@ -382,77 +349,49 @@ pub struct DesignVertexRecipeDraft {
     pub next_byte_offset: u64,
 }
 
-#[derive(Serialize, Deserialize)]
-struct DesignVertexRecipeWire {
-    /// Indexed record that owns the vertex-recipe envelope.
-    record_index: u32,
-    /// Byte offset of the owning indexed-record header.
-    byte_offset: u64,
-    /// Source per-file dynamic primary class tag.
-    class_tag: String,
-    /// Byte offset of the same-index paired header.
-    paired_byte_offset: u64,
-    /// Source per-file dynamic paired class tag.
-    paired_class_tag: String,
-    /// Indexed record containing the vertex recipe.
-    recipe_record_index: u32,
-    /// Byte offset of the vertex-recipe record header.
-    recipe_record_byte_offset: u64,
-    /// Native construction-recipe arena id.
-    recipe_id: String,
-    /// Byte offset of the recipe-specific prefix after the indexed header.
-    recipe_prefix_offset: u64,
-    /// Complete prefix before the length-prefixed recipe-family name.
-    recipe_prefix_bytes: NativeBytes<Vec<u8>>,
-    /// Persistent selector/reference entries decoded from the prefix.
-    recipe_references: Vec<DesignRecipeReference>,
-    /// Byte offset of the first post-name i32.
-    recipe_program_offset: u64,
-    /// Complete post-name i32 program.
-    recipe_program: Vec<i32>,
-    /// Historical topology state against which the vertex recipe was evaluated.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_recipe_state_id"
-    )]
-    recipe_state_id: Option<i64>,
-    /// Stable vertex slot proven by the persistent face references and solved point.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolved_vertex_slot"
-    )]
-    resolved_vertex_slot: Option<i64>,
-    /// Identity of the indexed record closing the envelope.
-    next_record_index: u32,
-    /// Byte offset of the indexed record closing the envelope.
-    next_byte_offset: u64,
+crate::wire_forms::wire_forms! {
+#[derive(Deserialize)]
+struct DesignVertexRecipeWire;
+#[derive(Serialize)]
+struct VertexRecipeRef<'a>;
+{
+/// Indexed record that owns the vertex-recipe envelope.
+record_index: u32,
+/// Byte offset of the owning indexed-record header.
+byte_offset: u64,
+/// Source per-file dynamic primary class tag.
+class_tag: String => &'a str,
+/// Byte offset of the same-index paired header.
+paired_byte_offset: u64,
+/// Source per-file dynamic paired class tag.
+paired_class_tag: String => &'a str,
+/// Indexed record containing the vertex recipe.
+recipe_record_index: u32,
+/// Byte offset of the vertex-recipe record header.
+recipe_record_byte_offset: u64,
+/// Native construction-recipe arena id.
+recipe_id: String => &'a str,
+/// Byte offset of the recipe-specific prefix after the indexed header.
+recipe_prefix_offset: u64,
+/// Complete prefix before the length-prefixed recipe-family name.
+recipe_prefix_bytes: NativeBytes<Vec<u8>> => NativeBytes<&'a [u8]>,
+/// Persistent selector/reference entries decoded from the prefix.
+recipe_references: Vec<DesignRecipeReference> => &'a [DesignRecipeReference],
+/// Byte offset of the first post-name i32.
+recipe_program_offset: u64,
+/// Complete post-name i32 program.
+recipe_program: Vec<i32> => &'a [i32],
+/// Historical topology state against which the vertex recipe was evaluated.
+#[serde(default, deserialize_with = "deserialize_recipe_state_id", skip_serializing_if = "Option::is_none")]
+recipe_state_id: Option<i64>,
+/// Stable vertex slot proven by the persistent face references and solved point.
+#[serde(default, deserialize_with = "deserialize_resolved_vertex_slot", skip_serializing_if = "Option::is_none")]
+resolved_vertex_slot: Option<i64>,
+/// Identity of the indexed record closing the envelope.
+next_record_index: u32,
+/// Byte offset of the indexed record closing the envelope.
+next_byte_offset: u64,
 }
-
-impl From<DesignVertexRecipe> for DesignVertexRecipeWire {
-    fn from(value: DesignVertexRecipe) -> Self {
-        let value = value.into_draft();
-        Self {
-            record_index: value.record_index,
-            byte_offset: value.byte_offset,
-            class_tag: value.class_tag.into(),
-            paired_byte_offset: value.paired_byte_offset,
-            paired_class_tag: value.paired_class_tag.into(),
-            recipe_record_index: value.recipe_record_index,
-            recipe_record_byte_offset: value.recipe_record_byte_offset,
-            recipe_id: value.recipe_id,
-            recipe_prefix_offset: value.recipe_prefix_offset,
-            recipe_prefix_bytes: (value.recipe_prefix_bytes).into(),
-            recipe_references: value.recipe_references,
-            recipe_program_offset: value.recipe_program_offset,
-            recipe_program: value.recipe_program,
-            next_record_index: value.next_record_index,
-            next_byte_offset: value.next_byte_offset,
-            recipe_state_id: value.resolution.map(|resolution| resolution.state_id),
-            resolved_vertex_slot: value.resolution.map(DesignVertexResolution::vertex_slot),
-        }
-    }
 }
 
 impl TryFrom<DesignVertexRecipeWire> for DesignVertexRecipe {
@@ -589,22 +528,13 @@ fn validate_three_point_resolutions(
 /// the native JSON, keeping room for the other `WorkPlane` constructions
 /// Fusion authors, and — unlike an internally tagged struct, which ignores
 /// the tag field — it rejects any other `kind` on deserialization.
-#[derive(Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum DesignWorkPlaneConstructionWire {
     ThreePoint {
         placement_record_index: u32,
         inputs: Box<[DesignVertexRecipe; 3]>,
     },
-}
-
-impl From<DesignWorkPlaneConstruction> for DesignWorkPlaneConstructionWire {
-    fn from(value: DesignWorkPlaneConstruction) -> Self {
-        Self::ThreePoint {
-            placement_record_index: value.placement_record_index,
-            inputs: value.inputs,
-        }
-    }
 }
 
 impl TryFrom<DesignWorkPlaneConstructionWire> for DesignWorkPlaneConstruction {
@@ -678,27 +608,8 @@ impl WorkPointSelectionHeader {
         })
     }
 
-    fn into_draft(self, record_index: u32, frame_len: u64) -> WorkPointSelectionHeaderDraft {
-        WorkPointSelectionHeaderDraft {
-            class_tag: self.class_tag,
-            asset_id: self.asset_id,
-            asset_id_offset: self.asset_id_offset,
-            context_id: self.context_id,
-            context_id_offset: self.context_id_offset,
-            serialization_form: self.serialization_form,
-            identity_record_index: record_index + 3,
-            identity_record_offset: self.identity_record_offset,
-            next_record_index: record_index + 4,
-            next_byte_offset: self.identity_record_offset + frame_len,
-        }
-    }
-
-    fn wire_ref(
-        &self,
-        record_index: u32,
-        frame_len: u64,
-    ) -> serialize::WorkPointSelectionHeaderRef<'_> {
-        serialize::WorkPointSelectionHeaderRef {
+    fn wire_ref(&self, record_index: u32, frame_len: u64) -> WorkPointSelectionHeaderRef<'_> {
+        WorkPointSelectionHeaderRef {
             class_tag: self.class_tag.as_str(),
             asset_id: &self.asset_id,
             asset_id_offset: self.asset_id_offset,
@@ -713,29 +624,34 @@ impl WorkPointSelectionHeader {
     }
 }
 
+crate::wire_forms::wire_forms! {
 /// Shared header fields for unadmitted `DesignWorkPoint*SelectionDraft` types.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WorkPointSelectionHeaderDraft {
-    /// Source per-file dynamic primary class tag.
-    pub class_tag: DesignClassTag,
-    /// Asset UUID qualifying the selection namespace.
-    pub asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset identifier's UTF-16LE code units.
-    pub asset_id_offset: u64,
-    /// UUID of the selection context.
-    pub context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
-    pub context_id_offset: u64,
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    pub serialization_form: SelectionSerializationForm,
-    /// Nested indexed record carrying the persistent identity.
-    pub identity_record_index: u32,
-    /// Byte offset of the nested identity record.
-    pub identity_record_offset: u64,
-    /// Identity of the indexed record closing the selection envelope.
-    pub next_record_index: u32,
-    /// Byte offset of the indexed record closing the selection envelope.
-    pub next_byte_offset: u64,
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct WorkPointSelectionHeaderDraft;
+#[derive(Serialize)]
+pub(super) struct WorkPointSelectionHeaderRef<'a>;
+{
+/// Source per-file dynamic primary class tag.
+pub class_tag: DesignClassTag => &'a str,
+/// Asset UUID qualifying the selection namespace.
+pub asset_id: DesignRelaxedGuidText => &'a DesignRelaxedGuidText,
+/// Byte offset of the asset identifier's UTF-16LE code units.
+pub asset_id_offset: u64,
+/// UUID of the selection context.
+pub context_id: DesignRelaxedGuidText => &'a DesignRelaxedGuidText,
+/// Byte offset of the context UUID's UTF-16LE code units.
+pub context_id_offset: u64,
+#[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+pub serialization_form: SelectionSerializationForm,
+/// Nested indexed record carrying the persistent identity.
+pub identity_record_index: u32,
+/// Byte offset of the nested identity record.
+pub identity_record_offset: u64,
+/// Identity of the indexed record closing the selection envelope.
+pub next_record_index: u32,
+/// Byte offset of the indexed record closing the selection envelope.
+pub next_byte_offset: u64,
+}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -767,15 +683,6 @@ impl DesignWorkPointPlaneSelection {
         }
         Ok(value)
     }
-    fn into_draft(self, record_index: u32) -> DesignWorkPointPlaneSelectionDraft {
-        let primary_identity_offset = self.primary_identity_offset();
-        DesignWorkPointPlaneSelectionDraft {
-            header: self.header.into_draft(record_index, 29),
-            primary_identity: self.primary_identity,
-            primary_identity_offset,
-            work_plane_scope_record_index: self.work_plane_scope_record_index,
-        }
-    }
     pub fn class_tag(&self) -> &DesignClassTag {
         &self.header.class_tag
     }
@@ -787,17 +694,22 @@ impl DesignWorkPointPlaneSelection {
     }
 }
 
+crate::wire_forms::wire_forms! {
 /// Unadmitted `DesignWorkPointPlaneSelection` fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DesignWorkPointPlaneSelectionDraft {
-    #[serde(flatten)]
-    pub header: WorkPointSelectionHeaderDraft,
-    /// Serialized primary identity immediately preceding the `WorkPlane` scope.
-    pub primary_identity: u64,
-    /// Byte offset of the primary identity.
-    pub primary_identity_offset: u64,
-    /// Selected `WorkPlane` scope record index.
-    pub work_plane_scope_record_index: u32,
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DesignWorkPointPlaneSelectionDraft;
+#[derive(Serialize)]
+struct PlaneSelectionRef<'a>;
+{
+#[serde(flatten)]
+pub header: WorkPointSelectionHeaderDraft => WorkPointSelectionHeaderRef<'a>,
+/// Serialized primary identity immediately preceding the `WorkPlane` scope.
+pub primary_identity: u64,
+/// Byte offset of the primary identity.
+pub primary_identity_offset: u64,
+/// Selected `WorkPlane` scope record index.
+pub work_plane_scope_record_index: u32,
+}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -831,15 +743,6 @@ impl DesignWorkPointOriginPlaneSelection {
         }
         Ok(value)
     }
-    fn into_draft(self, record_index: u32) -> DesignWorkPointOriginPlaneSelectionDraft {
-        let primary_identity_offset = self.primary_identity_offset();
-        DesignWorkPointOriginPlaneSelectionDraft {
-            header: self.header.into_draft(record_index, 29),
-            primary_identity: self.primary_identity,
-            primary_identity_offset,
-            plane: self.plane,
-        }
-    }
     pub fn class_tag(&self) -> &DesignClassTag {
         &self.header.class_tag
     }
@@ -866,17 +769,22 @@ impl DesignWorkPointOriginPlaneSelection {
     }
 }
 
+crate::wire_forms::wire_forms! {
 /// Unadmitted `DesignWorkPointOriginPlaneSelection` fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DesignWorkPointOriginPlaneSelectionDraft {
-    #[serde(flatten)]
-    pub header: WorkPointSelectionHeaderDraft,
-    /// Serialized primary identity naming the origin plane.
-    pub primary_identity: u64,
-    /// Byte offset of the primary identity.
-    pub primary_identity_offset: u64,
-    /// Origin plane ordinal (`0` XY, `1` XZ, `2` YZ).
-    pub plane: u8,
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DesignWorkPointOriginPlaneSelectionDraft;
+#[derive(Serialize)]
+struct OriginPlaneSelectionRef<'a>;
+{
+#[serde(flatten)]
+pub header: WorkPointSelectionHeaderDraft => WorkPointSelectionHeaderRef<'a>,
+/// Serialized primary identity naming the origin plane.
+pub primary_identity: u64,
+/// Byte offset of the primary identity.
+pub primary_identity_offset: u64,
+/// Origin plane ordinal (`0` XY, `1` XZ, `2` YZ).
+pub plane: u8,
+}
 }
 
 /// Identity record layout of a direct sketch-point selection.
@@ -957,20 +865,6 @@ impl DesignWorkPointSketchPointSelection {
         }
         Ok(value)
     }
-    fn into_draft(self, record_index: u32) -> DesignWorkPointSketchPointSelectionDraft {
-        let sketch_record_index_offset = self.sketch_record_index_offset();
-        let point_persistent_id_offset = self.point_persistent_id_offset();
-        let frame_len = u64_from_index(self.identity_form.len());
-        DesignWorkPointSketchPointSelectionDraft {
-            header: self.header.into_draft(record_index, frame_len),
-            identity_form: self.identity_form,
-            sketch_record_index: self.sketch_record_index,
-            sketch_record_index_offset,
-            point_persistent_id: self.point_persistent_id,
-            point_persistent_id_offset,
-            point_native_id: self.point_native_id,
-        }
-    }
     pub fn class_tag(&self) -> &DesignClassTag {
         &self.header.class_tag
     }
@@ -987,24 +881,29 @@ impl DesignWorkPointSketchPointSelection {
     }
 }
 
+crate::wire_forms::wire_forms! {
 /// Unadmitted `DesignWorkPointSketchPointSelection` fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DesignWorkPointSketchPointSelectionDraft {
-    #[serde(flatten)]
-    pub header: WorkPointSelectionHeaderDraft,
-    /// Layout of the nested identity record.
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    pub identity_form: DesignWorkPointSketchPointIdentityForm,
-    /// Record identity of the owning Sketch entity.
-    pub sketch_record_index: u32,
-    /// Byte offset of the Sketch entity identity.
-    pub sketch_record_index_offset: u64,
-    /// Persistent identity of the selected sketch point.
-    pub point_persistent_id: u64,
-    /// Byte offset of the sketch-point identity.
-    pub point_persistent_id_offset: u64,
-    /// Native id of the decoded sketch-point record selected by this frame.
-    pub point_native_id: String,
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DesignWorkPointSketchPointSelectionDraft;
+#[derive(Serialize)]
+struct SketchPointSelectionRef<'a>;
+{
+#[serde(flatten)]
+pub header: WorkPointSelectionHeaderDraft => WorkPointSelectionHeaderRef<'a>,
+/// Layout of the nested identity record.
+#[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+pub identity_form: DesignWorkPointSketchPointIdentityForm,
+/// Record identity of the owning Sketch entity.
+pub sketch_record_index: u32,
+/// Byte offset of the Sketch entity identity.
+pub sketch_record_index_offset: u64,
+/// Persistent identity of the selected sketch point.
+pub point_persistent_id: u64,
+/// Byte offset of the sketch-point identity.
+pub point_persistent_id_offset: u64,
+/// Native id of the decoded sketch-point record selected by this frame.
+pub point_native_id: String => &'a str,
+}
 }
 
 /// Construction rule whose input arity and decoded carrier roles agree.
