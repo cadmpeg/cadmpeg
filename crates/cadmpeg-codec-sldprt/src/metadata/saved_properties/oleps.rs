@@ -4,7 +4,7 @@
 use cadmpeg_container::property_set::frame::{Dictionary, NamePadding, PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{StoredText, Value, ValueHeader, CODE_PAGE_UTF16};
 use cadmpeg_container::property_set::{
-    DOCUMENT_SUMMARY_INFORMATION, PID_DICTIONARY, USER_DEFINED_PROPERTIES,
+    DOCUMENT_SUMMARY_INFORMATION, PID_DICTIONARY, SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -183,4 +183,145 @@ fn text(ctx: &DecodeContext<'_>, stored: StoredText<'_>) -> Result<String, Codec
 
 fn unsupported(what: &str) -> CodecError {
     CodecError::malformed(what)
+}
+
+const SUMMARY_NAMES: &[(u32, &str)] = &[
+    (2, "title"),
+    (3, "subject"),
+    (4, "author"),
+    (5, "keywords"),
+    (6, "comments"),
+    (7, "template"),
+    (8, "last_saved_by"),
+    (9, "revision_number"),
+    (10, "edit_time"),
+    (11, "last_printed"),
+    (12, "created"),
+    (13, "last_saved"),
+    (14, "page_count"),
+    (15, "word_count"),
+    (16, "char_count"),
+    (18, "app_name"),
+    (19, "security"),
+];
+
+const DOC_SUMMARY_NAMES: &[(u32, &str)] = &[
+    (2, "category"),
+    (3, "presentation_target"),
+    (4, "byte_count"),
+    (5, "line_count"),
+    (6, "paragraph_count"),
+    (7, "slide_count"),
+    (8, "note_count"),
+    (9, "hidden_count"),
+    (10, "mm_clip_count"),
+    (11, "scale_crop"),
+    (14, "manager"),
+    (15, "company"),
+    (16, "links_up_to_date"),
+    (17, "char_with_spaces"),
+    (19, "shared_doc"),
+    (20, "link_base"),
+    (22, "hyperlinks_changed"),
+    (23, "app_version"),
+];
+
+pub(super) fn append_summary(
+    ctx: &DecodeContext<'_>,
+    owner: crate::container::Section<'_>,
+    out: &mut Vec<cadmpeg_ir::attributes::SourceAttribute>,
+    annotations: &mut cadmpeg_ir::annotations::Annotations,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    let stream_name = owner.source_stream().as_str();
+    let note_loss = |losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, message: String| {
+        losses.push(crate::loss::SldprtLossCode::MetadataSummaryUnsupported.note(message));
+    };
+    let root = View::over_retained(owner.payload());
+    let set = match ctx.run_part(|| open(root))? {
+        Ok(set) => set,
+        Err(error) => {
+            note_loss(
+                losses,
+                format!("Summary stream {stream_name} could not be decoded: {error}"),
+            );
+            return Ok(());
+        }
+    };
+    for entry in set.sections() {
+        let table = if entry.fmtid == SUMMARY_INFORMATION {
+            SUMMARY_NAMES
+        } else if entry.fmtid == DOCUMENT_SUMMARY_INFORMATION {
+            DOC_SUMMARY_NAMES
+        } else {
+            note_loss(
+                losses,
+                format!("Summary stream {stream_name} has a property section that is not decoded."),
+            );
+            continue;
+        };
+        let (slots, code_page) = match ctx.run_part(|| {
+            let slots = Section::read(root, entry.offset)?.slots(ctx)?;
+            let code_page = stated_code_page(&slots)?;
+            Ok::<_, CodecError>((slots, code_page))
+        })? {
+            Ok(pair) => pair,
+            Err(error) => {
+                note_loss(
+                    losses,
+                    format!("Summary stream {stream_name} section could not be read: {error}"),
+                );
+                continue;
+            }
+        };
+        for slot in slots.iter() {
+            if slot.id <= super::LAST_RESERVED_PID || slot.id >= super::FIRST_SYSTEM_PID {
+                continue;
+            }
+            let Some((_, name)) = table.iter().find(|(pid, _)| *pid == slot.id) else {
+                note_loss(
+                    losses,
+                    format!(
+                        "Summary stream {stream_name} PID {} is not decoded.",
+                        slot.id
+                    ),
+                );
+                continue;
+            };
+            match ctx.run_part(|| stored(ctx, slot.view, code_page))? {
+                Ok(Stored::Scalar { kind, value }) => {
+                    let property = super::Property {
+                        name,
+                        pid: slot.id,
+                        kind,
+                        value: Some(&value),
+                        formula: false,
+                    };
+                    out.push(super::attribute(
+                        ctx,
+                        owner,
+                        &property,
+                        super::Statement {
+                            namespace: cadmpeg_ir::identity_namespace!(
+                                "sldprt", "metadata", "summary"
+                            ),
+                            family: "summary_property",
+                            name: (*name).to_owned(),
+                            values: vec![value.clone()],
+                        },
+                        annotations,
+                    )?);
+                }
+                Ok(Stored::Nil(_)) => {}
+                Ok(Stored::Unread) | Err(_) => note_loss(
+                    losses,
+                    format!(
+                        "Summary stream {stream_name} PID {} ({name}) has an unsupported value.",
+                        slot.id
+                    ),
+                ),
+            }
+        }
+    }
+    Ok(())
 }

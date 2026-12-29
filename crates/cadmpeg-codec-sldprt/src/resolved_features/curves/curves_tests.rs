@@ -612,3 +612,35 @@ fn sketch_plane_frames_rejects_duplicate_source_ids() {
         "duplicate source id 9 must not select the first plane"
     );
 }
+
+#[test]
+fn three_endpoint_connected_marker_arcs_count_as_assumed() {
+    let sketch = mint::<SketchId>("synthetic:test:id#three-pt-sketch");
+    let point = |id: &str, position| {
+        sketch_entity(
+            &sketch,
+            &format!("synthetic:test:id#{id}"),
+            SketchGeometryDefinition::Point { position },
+            id,
+            &[],
+        )
+    };
+    let arc = |id: &str, start: &str, end: &str| {
+        sketch_entity(
+            &sketch,
+            &format!("synthetic:test:id#{id}"),
+            unsolved_marker_geometry(),
+            id,
+            &[start, end],
+        )
+    };
+    let mut entities = vec![
+        point("p0", Point2::new(0.0, 0.0)),
+        point("p1", Point2::new(2.0, 2.0)),
+        point("p2", Point2::new(6.0, 0.0)),
+        arc("a0", "p0", "p1"),
+        arc("a1", "p1", "p2"),
+    ];
+    let assumed = super::resolve_connected_marker_arcs(&mut entities, EPS_ARC_CONNECT);
+    assert_eq!(assumed, 1);
+}

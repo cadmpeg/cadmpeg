@@ -217,9 +217,9 @@ impl Datums {
         votes: &mut StreamVotes,
     ) -> Result<(), CodecError> {
         let mut nodes = Nodes::new(histories, &self.planes)?;
-        self.offset_sides = nodes.resolve();
+        let (report, placed) = nodes.resolve();
+        self.offset_sides = report;
         self.offsets = nodes.offsets();
-        let placed = nodes.placements();
         let by_source = unique_index(nodes.0.iter().zip(&placed).filter_map(|(node, frame)| {
             Some(((node.history, node.record.source_value()?), *frame))
         }));
@@ -279,7 +279,7 @@ pub(crate) fn offset_frame(
 pub(crate) fn place_chains<F: Copy>(
     frames: &mut [Option<F>],
     parent: impl Fn(usize) -> Option<usize>,
-    step: impl Fn(usize, F) -> Option<F>,
+    mut step: impl FnMut(usize, F) -> Option<F>,
 ) {
     let mut children = HashMap::<usize, Vec<usize>>::new();
     let mut placed = Vec::new();
@@ -558,7 +558,7 @@ impl<'a> Nodes<'a> {
         Ok(Self(nodes))
     }
 
-    fn resolve(&mut self) -> OffsetSideReport {
+    fn resolve(&mut self) -> (OffsetSideReport, Vec<Option<PlaneFrame>>) {
         let mut report = OffsetSideReport::default();
         for node in &self.0 {
             if node.offset.is_some() && node.plane.is_some_and(|plane| plane.displayed) {
@@ -590,22 +590,46 @@ impl<'a> Nodes<'a> {
         let mut frames = self
             .0
             .iter()
-            .enumerate()
-            .filter_map(|(index, node)| Some((index, node.base?)))
-            .collect::<HashMap<_, _>>();
-        let mut dependents = self.dependents();
+            .map(|node| node.base)
+            .collect::<Vec<Option<PlaneFrame>>>();
+        let mut fallback = HashSet::new();
         let mut unbound = self.unbound();
-        let mut placed = (0..self.0.len())
-            .filter(|index| frames.contains_key(index))
-            .collect::<Vec<_>>();
         // it, so the binding does not depend on the listing order. A plane that
         // no chain places, as one that is offset from a face, counts by its own
         // stored frame. It can be the source once the chains grow no more.
         let mut chains_end = false;
         loop {
-            self.place_chains(&mut placed, &dependents, &mut frames, &mut report);
+            let mut placed = Vec::new();
+            let nodes = &mut self.0;
+            let before_frames: Vec<bool> = frames.iter().map(Option::is_some).collect();
+            place_chains(
+                &mut frames,
+                |index| match nodes[index].offset {
+                    Some((_, Some(Reference::Node(reference)))) => Some(reference),
+                    _ => None,
+                },
+                |index, source| {
+                    let node = &mut nodes[index];
+                    let (stated, _) = node.offset?;
+                    let sided = node.side((source.0, source.1), stated, &mut report);
+                    if let Some((distance, _)) = &mut node.offset {
+                        *distance = sided;
+                    }
+                    Some(offset_frame(source, sided, node.axes()))
+                },
+            );
+            for (index, (was, now)) in before_frames.iter().zip(&frames).enumerate() {
+                if *was || now.is_some() {
+                    placed.push(index);
+                }
+            }
+            let frame_map = frames
+                .iter()
+                .enumerate()
+                .filter_map(|(index, frame)| Some((index, (*frame)?)))
+                .collect::<HashMap<_, _>>();
             let mut candidates = HashMap::<usize, Vec<usize>>::new();
-            for index in placed.drain(..) {
+            for index in placed {
                 candidates
                     .entry(self.0[index].history)
                     .or_default()
@@ -615,7 +639,7 @@ impl<'a> Nodes<'a> {
             unbound.retain_mut(|plane| {
                 let history = self.0[plane.index].history;
                 for &candidate in candidates.get(&history).into_iter().flatten() {
-                    let Some(&frame) = frames.get(&candidate) else {
+                    let Some(&frame) = frame_map.get(&candidate) else {
                         continue;
                     };
                     if let Some(distance) = self.binding_distance(plane, candidate, frame) {
@@ -623,17 +647,13 @@ impl<'a> Nodes<'a> {
                     }
                 }
                 let Some((reference, distance)) =
-                    self.binding(plane, &frames, &aliases, chains_end)
+                    self.binding(plane, &frame_map, &aliases, chains_end)
                 else {
                     return true;
                 };
                 self.0[plane.index].offset = Some((distance, Some(Reference::Node(reference))));
                 if same_scalar(distance.get(), 0.0) {
                     aliases.insert(plane.index, reference);
-                }
-                dependents.entry(reference).or_default().push(plane.index);
-                if self.place(plane.index, reference, &mut frames, &mut report) {
-                    placed.push(plane.index);
                 }
                 false
             });
@@ -647,7 +667,7 @@ impl<'a> Nodes<'a> {
         // The other planes stand on their support, or where their own frame is,
         // and so do the chains on them.
         for index in 0..self.0.len() {
-            if frames.contains_key(&index) {
+            if frames[index].is_some() {
                 continue;
             }
             let node = &self.0[index];
@@ -663,14 +683,38 @@ impl<'a> Nodes<'a> {
                 self.0[index].offset = Some((sided, Some(Reference::Support(support))));
                 Some(frame)
             } else {
-                node.frame()
+                let frame = node.frame();
+                if frame.is_some() {
+                    fallback.insert(index);
+                }
+                frame
             };
-            if let Some(frame) = frame {
-                frames.insert(index, frame);
-                placed.push(index);
-            }
+            frames[index] = frame;
         }
-        self.place_chains(&mut placed, &dependents, &mut frames, &mut report);
+        let nodes = &mut self.0;
+        place_chains(
+            &mut frames,
+            |index| match nodes[index].offset {
+                Some((_, Some(Reference::Node(reference)))) => Some(reference),
+                _ => None,
+            },
+            |index, source| {
+                let node = &mut nodes[index];
+                let (stated, reference) = node.offset?;
+                if matches!(reference, Some(Reference::Node(parent)) if fallback.contains(&parent))
+                {
+                    fallback.insert(index);
+                }
+                let sided = node.side((source.0, source.1), stated, &mut report);
+                if let Some((distance, _)) = &mut node.offset {
+                    *distance = sided;
+                }
+                Some(offset_frame(source, sided, node.axes()))
+            },
+        );
+        for index in fallback {
+            frames[index] = None;
+        }
         for node in &self.0 {
             if let Some((distance, Some(Reference::Face(_)))) = &node.offset {
                 if !same_scalar(distance.get(), 0.0) {
@@ -678,7 +722,7 @@ impl<'a> Nodes<'a> {
                 }
             }
         }
-        report
+        (report, frames)
     }
 
     fn compatible(&self, index: usize) -> bool {
@@ -714,16 +758,6 @@ impl<'a> Nodes<'a> {
             && node
                 .support()
                 .is_none_or(|support| same_plane(support, frame)))
-    }
-
-    fn dependents(&self) -> HashMap<usize, Vec<usize>> {
-        let mut dependents = HashMap::<usize, Vec<usize>>::new();
-        for (index, node) in self.0.iter().enumerate() {
-            if let Some((_, Some(Reference::Node(reference)))) = node.offset {
-                dependents.entry(reference).or_default().push(index);
-            }
-        }
-        dependents
     }
 
     /// Whether the plane `index` is `target`, or is offset from it through the
@@ -840,49 +874,6 @@ impl<'a> Nodes<'a> {
         sided.or_else(|| support.map(|_| plane.distance))
     }
 
-    /// Places the offset planes on the planes `placed`, those on them, and so
-    /// on, and adds them to `placed`.
-    fn place_chains(
-        &mut self,
-        placed: &mut Vec<usize>,
-        dependents: &HashMap<usize, Vec<usize>>,
-        frames: &mut HashMap<usize, PlaneFrame>,
-        report: &mut OffsetSideReport,
-    ) {
-        let mut next = 0;
-        while let Some(&reference) = placed.get(next) {
-            next += 1;
-            for &index in dependents.get(&reference).into_iter().flatten() {
-                if self.place(index, reference, frames, report) {
-                    placed.push(index);
-                }
-            }
-        }
-    }
-
-    fn place(
-        &mut self,
-        index: usize,
-        reference: usize,
-        frames: &mut HashMap<usize, PlaneFrame>,
-        report: &mut OffsetSideReport,
-    ) -> bool {
-        let node = &mut self.0[index];
-        let (false, Some(&source), Some((stated, _))) = (
-            frames.contains_key(&index),
-            frames.get(&reference),
-            &node.offset,
-        ) else {
-            return false;
-        };
-        let sided = node.side((source.0, source.1), *stated, report);
-        if let Some((distance, _)) = &mut node.offset {
-            *distance = sided;
-        }
-        frames.insert(index, offset_frame(source, sided, node.axes()));
-        true
-    }
-
     fn offsets(&self) -> HashMap<String, Offset> {
         self.0
             .iter()
@@ -904,34 +895,6 @@ impl<'a> Nodes<'a> {
                 ))
             })
             .collect()
-    }
-
-    fn placements(&self) -> Vec<Option<PlaneFrame>> {
-        let mut frames = self
-            .0
-            .iter()
-            .map(|node| {
-                node.base.or(match &node.offset {
-                    Some((distance, Some(Reference::Support(frame)))) => {
-                        Some(offset_frame(*frame, *distance, node.axes()))
-                    }
-                    _ => None,
-                })
-            })
-            .collect::<Vec<_>>();
-        place_chains(
-            &mut frames,
-            |index| match self.0[index].offset {
-                Some((_, Some(Reference::Node(reference)))) => Some(reference),
-                _ => None,
-            },
-            |index, source| {
-                let node = &self.0[index];
-                let (distance, _) = node.offset.as_ref()?;
-                Some(offset_frame(source, *distance, node.axes()))
-            },
-        );
-        frames
     }
 }
 

@@ -640,7 +640,7 @@ pub(crate) fn dimensions(
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<PmiDimension>, CodecError> {
     let mut records = Vec::new();
-    let mut seen = HashSet::<String>::new();
+    let mut seen = HashMap::<String, PmiDimension>::new();
     for source in scan.sections() {
         let Some(section) = source.name() else {
             continue;
@@ -672,7 +672,7 @@ pub(crate) fn parse_payload(
 ) -> Result<Vec<PmiDimension>, CodecError> {
     let mut annotations = Annotations::default();
     let mut records = Vec::new();
-    let mut seen = HashSet::<String>::new();
+    let mut seen = HashMap::<String, PmiDimension>::new();
     let stream = cadmpeg_ir::stream_name!("Contents/PMISemanticDataDB");
     collect_dimensions(
         ctx,
@@ -692,7 +692,7 @@ pub(crate) fn parse_payload(
 
 struct DimensionOutput<'a> {
     records: &'a mut Vec<PmiDimension>,
-    seen: &'a mut HashSet<String>,
+    seen: &'a mut HashMap<String, PmiDimension>,
 }
 
 fn collect_dimensions(
@@ -716,11 +716,28 @@ fn collect_dimensions(
     let work = WorkBudget::new(work_limit);
     while let Some((guid, offset)) = candidates.next() {
         let normalized = guid.to_ascii_lowercase();
-        if seen.contains(&normalized) {
-            continue;
-        }
         match extract_dimension(ctx, payload, offset, &normalized, parent, &work) {
             Ok(Some(record)) => {
+                if let Some(existing) = seen.get(&normalized) {
+                    if existing.cad_text == record.cad_text
+                        && existing.item_count == record.item_count
+                        && existing.subtype == record.subtype
+                        && existing.value == record.value
+                        && existing.precision == record.precision
+                        && existing.display_text.as_ref().map(|(text, _)| text)
+                            == record.display_text.as_ref().map(|(text, _)| text)
+                        && existing.basic == record.basic
+                        && existing.inspection == record.inspection
+                    {
+                        continue;
+                    }
+                    losses.push(SldprtLossCode::PmiDimensionUnbound.note(format!(
+                        "PMISemanticDataDB map at offset {offset} (guid {normalized}) conflicts \
+                         with an earlier record for the same GUID; both records are kept."
+                    )));
+                } else {
+                    seen.insert(normalized, record.clone());
+                }
                 crate::annotations::note(
                     annotations,
                     crate::annotations::native_key(&record.id)?,
@@ -758,7 +775,6 @@ fn collect_dimensions(
             }
             Err(PmiParseError::Resource(error)) => return Err(error),
         }
-        seen.insert(normalized);
     }
     Ok(())
 }

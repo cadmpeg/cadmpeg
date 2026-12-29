@@ -574,7 +574,14 @@ pub(crate) fn thread_major_diameter<'a>(
     }
     let length = |name: &str| {
         let text = hole.parameters.get(name)?;
-        crate::history::literals::parse_positive_length_mm(text)
+        if crate::history::literals::DimensionText::of(text)
+            .mark
+            .is_some()
+        {
+            crate::history::literals::parse_positive_dimension_length_mm(text)
+        } else {
+            crate::history::literals::parse_positive_length_mm(text)
+        }
     };
     let bore = length("Diameter").or_else(|| Some(profile?.1.diameter.value))?;
     let states_drill_point = hole

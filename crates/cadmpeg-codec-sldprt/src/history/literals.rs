@@ -226,8 +226,21 @@ pub(crate) fn parse_dimension_display_length(expression: &str) -> Option<Length>
     number_length_mm(DimensionText::of(expression).number)
 }
 
+pub(crate) fn parse_dimension_display_length_in(
+    expression: &str,
+    unit: Option<UnitSymbol>,
+) -> Option<Length> {
+    let (Some(shown), Some(unit)) = (DisplayNumber::of(expression), unit) else {
+        return parse_dimension_display_length(expression);
+    };
+    let (factor, quantity) = unit.canonical();
+    (quantity == Quantity::LENGTH)
+        .then(|| Length::new(shown.number * factor))
+        .flatten()
+}
+
 pub(crate) struct DimensionText<'a> {
-    mark: Option<DimensionDisplay>,
+    pub(crate) mark: Option<DimensionDisplay>,
     tagged: bool,
     pub(crate) number: &'a str,
 }
@@ -600,8 +613,12 @@ mod literal_tests {
 
 #[cfg(test)]
 mod dimension_text_tests {
-    use super::{dimension_display, parse_dimension_display_length, DimensionText, DisplayNumber};
+    use super::{
+        dimension_display, parse_dimension_display_length, parse_dimension_display_length_in,
+        DimensionText, DisplayNumber,
+    };
     use crate::design_read::parameters::DimensionDisplay::{Diameter, Radius};
+    use cadmpeg_ir::design::units::UnitSymbol;
     use cadmpeg_ir::scalar::Length;
 
     #[test]
@@ -640,5 +657,21 @@ mod dimension_text_tests {
                 "{text}"
             );
         }
+        assert_eq!(
+            parse_dimension_display_length_in("0.5", Some(UnitSymbol::In)),
+            Length::new(12.7)
+        );
+        assert_eq!(
+            parse_dimension_display_length_in("0.5", Some(UnitSymbol::Mm)),
+            Length::new(0.5)
+        );
+        assert_eq!(
+            parse_dimension_display_length_in("0.5", None),
+            Length::new(0.5)
+        );
+        assert_eq!(
+            parse_dimension_display_length_in("0.5mm", Some(UnitSymbol::In)),
+            Length::new(0.5)
+        );
     }
 }

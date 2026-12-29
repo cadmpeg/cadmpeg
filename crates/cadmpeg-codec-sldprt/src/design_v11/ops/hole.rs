@@ -31,8 +31,8 @@ use crate::classification::FeatureClass;
 use crate::design_v11::sketch::{model_point, off_plane};
 use crate::frame::Frame;
 use crate::history::literals::{
-    parse_point3_mm, parse_positive_length_mm, parse_vector3, strip_diameter_modifier,
-    valid_direction, DimensionText, DisplayNumber,
+    dimension_display, parse_point3_mm, parse_positive_length_mm, parse_vector3, valid_direction,
+    DimensionText, DisplayNumber,
 };
 use crate::history::parameters::EndConditionToken as Token;
 use crate::records;
@@ -150,7 +150,10 @@ impl<'a> Reader<'a> {
         let children = read.children(hole);
         let drawn = |sketch: &records::Feature| {
             let mut texts = sketch.parameters.values();
-            texts.any(|text| strip_diameter_modifier(text).is_some())
+            texts.any(|text| {
+                dimension_display(text)
+                    == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
+            })
         };
         let mut position = read.objects.hole_positions.get(&hole.id).copied();
         let mut profile = read.objects.hole_profiles.get(&hole.id).copied();
@@ -1158,7 +1161,9 @@ fn thread_dimensions(record: &records::Feature) -> (Option<&str>, Option<&str>) 
         let Some(text) = record.parameters.get(name.as_str()) else {
             continue;
         };
-        if strip_diameter_modifier(text).is_some() {
+        if dimension_display(text)
+            == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
+        {
             diameter = Some(name.as_str());
         } else {
             blind = Some(name.as_str());
@@ -1208,9 +1213,12 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
             }
         }
         let alike = |threads: &[String]| {
-            let sizes = |thread: &String| Some(&context.read.record_of_id(thread)?.parameters);
-            let first = threads.first().and_then(sizes);
-            threads.iter().all(|thread| sizes(thread) == first)
+            unanimous(
+                threads
+                    .iter()
+                    .map(|thread| Some(&context.read.record_of_id(thread)?.parameters)),
+            )
+            .is_some()
         };
         match (terminated.as_slice(), traversed.as_slice()) {
             ([thread, ..], _) if alike(&terminated) => Some(thread.clone()),

@@ -916,7 +916,11 @@ fn closed_cycle_marker_arc_geometry(
     }))
 }
 
-pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], tolerance: f64) {
+pub(super) fn resolve_connected_marker_arcs(
+    entities: &mut [SketchEntity],
+    tolerance: f64,
+) -> usize {
+    let mut assumed_three_point = 0;
     let mut points = HashMap::new();
     let mut point_records = HashMap::<&SketchId, Vec<(&str, Point2)>>::new();
     for entity in entities.iter() {
@@ -1077,6 +1081,9 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
             component_replacements.push((index, geometry));
         }
         if component_replacements.len() >= 2 {
+            if component_points.len() == 3 {
+                assumed_three_point += 1;
+            }
             replacements.extend(component_replacements);
         }
     }
@@ -1101,6 +1108,7 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
             entity.endpoint_refs.reverse();
         }
     }
+    assumed_three_point
 }
 
 pub(super) fn closed_marker_profiles<E: Borrow<SketchEntity>>(
@@ -1411,16 +1419,19 @@ pub(super) fn sketch_plane_frames(
 ) -> HashMap<u32, SketchPlaneFrame> {
     let by_record = nodes_by_record(nodes);
     let frames = node_plane_frames(nodes);
-    let mut by_source = HashMap::new();
+    let mut by_source = HashMap::<u32, Option<SketchPlaneFrame>>::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
         if let Some((source, frame)) = by_record
             .get(feature.id.as_str())
             .and_then(|node| Some((feature.source_value()?, *frames.get(&node.id)?)))
         {
-            by_source.entry(source).or_insert(frame);
+            cadmpeg_core::decode::insert_unique(&mut by_source, source, frame);
         }
     }
     by_source
+        .into_iter()
+        .filter_map(|(source, frame)| Some((source, frame?)))
+        .collect()
 }
 
 pub(crate) fn lane_sketch_plane_frames(
@@ -1471,35 +1482,38 @@ pub(super) fn ordered_rectangle_corners(points: &[Point2]) -> Option<[Point2; 4]
     ordered_corners(points, |left, right| left == right)
 }
 
+fn product_corners<T: Copy>(u: [T; 2], v: [T; 2]) -> [(T, T); 4] {
+    [(u[0], v[0]), (u[1], v[0]), (u[1], v[1]), (u[0], v[1])]
+}
+
 fn ordered_corners(points: &[Point2], same: impl Fn(f64, f64) -> bool) -> Option<[Point2; 4]> {
-    let [_, _, _, _] = points else {
+    if !matches!(points.len(), 3 | 4) {
         return None;
-    };
+    }
     let mut u = points.iter().map(|point| point.u).collect::<Vec<_>>();
     u.sort_by(f64::total_cmp);
     u.dedup_by(|left, right| same(*left, *right));
     let mut v = points.iter().map(|point| point.v).collect::<Vec<_>>();
     v.sort_by(f64::total_cmp);
     v.dedup_by(|left, right| same(*left, *right));
-    let ([u0, u1], [v0, v1]) = (u.as_slice(), v.as_slice()) else {
+    let (&[u0, u1], &[v0, v1]) = (u.as_slice(), v.as_slice()) else {
         return None;
     };
-    let corners = [
-        Point2::new(*u0, *v0),
-        Point2::new(*u1, *v0),
-        Point2::new(*u1, *v1),
-        Point2::new(*u0, *v1),
-    ];
-    corners
-        .iter()
-        .all(|corner| {
-            points
+    let corners = product_corners([u0, u1], [v0, v1]).map(|(u, v)| Point2::new(u, v));
+    let mut occupied = [false; 4];
+    for point in points {
+        let (index, _) = sole(
+            corners
                 .iter()
-                .filter(|point| same(point.u, corner.u) && same(point.v, corner.v))
-                .count()
-                == 1
-        })
-        .then_some(corners)
+                .enumerate()
+                .filter(|(_, corner)| same(point.u, corner.u) && same(point.v, corner.v)),
+        )?;
+        if occupied[index] {
+            return None;
+        }
+        occupied[index] = true;
+    }
+    Some(corners)
 }
 
 pub(super) fn indexed_rectangle_from_line_cycle(
@@ -1733,52 +1747,14 @@ pub(super) fn indexed_rectangle_from_line_cycle(
                 Point2::new(*second_u, *second_v),
             ]
         }
-        [_, _, _] => {
-            let mut u = [0.0; 3];
-            let mut v = [0.0; 3];
-            let mut u_len = 0;
-            let mut v_len = 0;
-            for (_, [point_u, point_v]) in known {
-                if u[..u_len]
-                    .iter()
-                    .all(|candidate| !same_dimension_length(*candidate, *point_u))
-                {
-                    u[u_len] = *point_u;
-                    u_len += 1;
-                }
-                if v[..v_len]
-                    .iter()
-                    .all(|candidate| !same_dimension_length(*candidate, *point_v))
-                {
-                    v[v_len] = *point_v;
-                    v_len += 1;
-                }
-            }
-            u[..u_len].sort_by(f64::total_cmp);
-            v[..v_len].sort_by(f64::total_cmp);
-            let ([u0, u1], [v0, v1]) = (&u[..u_len], &v[..v_len]) else {
-                return None;
-            };
-            let products = [
-                Point2::new(*u0, *v0),
-                Point2::new(*u1, *v0),
-                Point2::new(*u1, *v1),
-                Point2::new(*u0, *v1),
-            ];
-            let mut occupied = [false; 4];
-            for (_, [point_u, point_v]) in known {
-                let matches = products.iter().enumerate().filter(|(_, product)| {
-                    same_dimension_length(product.u, *point_u)
-                        && same_dimension_length(product.v, *point_v)
-                });
-                let (index, _) = sole(matches)?;
-                if occupied[index] {
-                    return None;
-                }
-                occupied[index] = true;
-            }
-            products
-        }
+        [(_, a), (_, b), (_, c)] => ordered_corners(
+            &[
+                Point2::new(a[0], a[1]),
+                Point2::new(b[0], b[1]),
+                Point2::new(c[0], c[1]),
+            ],
+            same_dimension_length,
+        )?,
         [(_, first), (_, second), (_, third), (_, fourth)] => [
             Point2::new(first[0], first[1]),
             Point2::new(second[0], second[1]),
@@ -2009,7 +1985,7 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
                     if !distinct_pair(&u_dimensions, &dimensions_of(v_cells)) {
                         continue;
                     }
-                    let rectangle = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+                    let rectangle = product_corners([u0, u1], [v0, v1])
                         .map(|corner| corners.get(&corner).copied());
                     let [Some(first), Some(second), Some(third), Some(fourth)] = rectangle else {
                         continue;
@@ -2123,19 +2099,28 @@ pub(super) fn compact_line_region_addresses(
         *slot = address;
     }
     let mut seen = ctx.alloc_filled(count, false, "validate SLDPRT compact region addresses")?;
-    for address in &addresses {
-        let Some(index) = usize::from(*address)
+    Ok(is_one_based_order(&addresses, &mut seen).then_some(addresses))
+}
+
+fn is_one_based_order(addresses: &[u16], seen: &mut [bool]) -> bool {
+    let count = addresses.len();
+    let Some(seen) = seen.get_mut(..count) else {
+        return false;
+    };
+    seen.fill(false);
+    for &address in addresses {
+        let Some(index) = usize::from(address)
             .checked_sub(1)
             .filter(|index| *index < count)
         else {
-            return Ok(None);
+            return false;
         };
         if seen[index] {
-            return Ok(None);
+            return false;
         }
         seen[index] = true;
     }
-    Ok(Some(addresses))
+    true
 }
 
 pub(super) fn compact_line_chain_addresses(
@@ -2173,27 +2158,15 @@ pub(super) fn compact_line_chain_addresses(
         let mut seen = [false; 64];
         let mut valid = true;
         for (index, address) in addresses.iter_mut().enumerate() {
-            let parsed =
-                View::u32_le_at(bytes, 2 + index * 4).and_then(|value| u16::try_from(value).ok());
-            let Some(parsed) = parsed else {
-                valid = false;
-                break;
-            };
-            let Some(position) = usize::from(parsed)
-                .checked_sub(1)
-                .filter(|value| *value < count)
+            let Some(parsed) =
+                View::u32_le_at(bytes, 2 + index * 4).and_then(|value| u16::try_from(value).ok())
             else {
                 valid = false;
                 break;
             };
-            if seen[position] {
-                valid = false;
-                break;
-            }
-            seen[position] = true;
             *address = parsed;
         }
-        if !valid {
+        if !valid || !is_one_based_order(&addresses, &mut seen) {
             continue;
         }
         match selected.as_ref() {

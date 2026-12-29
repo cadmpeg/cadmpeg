@@ -214,6 +214,7 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
             &native.feature_histories,
             std::slice::from_ref(lane),
             &crate::design_read::WalkedStartTags::default(),
+            None,
         );
         let end = ends
             .get(

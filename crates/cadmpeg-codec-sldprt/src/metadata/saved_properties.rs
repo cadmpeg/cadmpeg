@@ -19,6 +19,7 @@ use crate::container::Section;
 pub(super) const USER_DEFINED_FMTID: &str = "D5CDD505-2E9C-101B-9397-08002B2CF9AE";
 
 const LAST_RESERVED_PID: u32 = 1;
+const FIRST_SYSTEM_PID: u32 = 0x8000_0000;
 
 pub(super) struct Root {
     pub(super) name: &'static str,
@@ -102,6 +103,19 @@ impl Table {
                 (name.as_str(), selection(values, name, *pid, same))
             })
     }
+
+    pub(super) fn unnamed_pids(&self) -> Vec<u32> {
+        let mut unnamed: Vec<u32> = self
+            .values
+            .iter()
+            .map(|value| value.pid)
+            .filter(|&pid| pid > LAST_RESERVED_PID && pid < FIRST_SYSTEM_PID)
+            .filter(|&pid| !self.aliases.iter().any(|alias| alias.pid == pid))
+            .collect();
+        unnamed.sort_unstable();
+        unnamed.dedup();
+        unnamed
+    }
 }
 
 fn selection<'a>(
@@ -183,6 +197,26 @@ pub(super) fn attribute(
         values: statement.values.into_iter().map(Some).collect(),
         ..SourceAttribute::new(id, AttributeTarget::Document.into(), statement.name)
     })
+}
+
+pub(super) fn append_summary(
+    ctx: &DecodeContext<'_>,
+    owner: Section<'_>,
+    out: &mut Vec<SourceAttribute>,
+    annotations: &mut Annotations,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    if matches!(owner, Section::Compound(_))
+        && owner.name().is_some_and(|name| {
+            matches!(
+                name.trim_start_matches('\u{5}'),
+                "SummaryInformation" | "DocumentSummaryInformation"
+            )
+        })
+    {
+        return oleps::append_summary(ctx, owner, out, annotations, losses);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

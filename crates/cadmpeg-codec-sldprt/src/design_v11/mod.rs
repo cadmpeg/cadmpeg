@@ -530,6 +530,7 @@ pub(crate) fn project(
                     histories,
                     lane,
                     (form_padding, part_version),
+                    length,
                     witnessed,
                     &mut votes,
                 )?,
@@ -543,6 +544,7 @@ pub(crate) fn project(
         histories,
         lanes,
         (form_padding, part_version),
+        length,
         witnessed,
         &mut votes,
     )?;

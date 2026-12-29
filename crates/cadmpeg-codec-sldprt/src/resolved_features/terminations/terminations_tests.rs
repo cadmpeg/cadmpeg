@@ -79,6 +79,7 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
         &mut histories,
         std::slice::from_ref(&lane),
         &crate::design_read::WalkedStartTags::default(),
+        None,
     )
     .unwrap();
 
@@ -166,6 +167,7 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
             &mut histories,
             std::slice::from_ref(&lane),
             &crate::design_read::WalkedStartTags::default(),
+            None,
         )
         .unwrap();
         assert_eq!(histories[0].features[0].parameters["D1"], "5mm");

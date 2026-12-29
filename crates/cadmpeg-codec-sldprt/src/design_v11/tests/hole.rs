@@ -1891,5 +1891,5 @@ fn cosmetic_thread_count_prefixed_diameter_is_not_a_blind_length() {
         plain.thread.spec.major_diameter.is_some(),
         "count-prefixed <MOD-DIAM> must resolve the same major diameter as bare <MOD-DIAM>"
     );
-    assert_eq!(pair.thread.length, plain.thread.length);
+    assert_eq!(pair.thread.spec.length, plain.thread.spec.length);
 }

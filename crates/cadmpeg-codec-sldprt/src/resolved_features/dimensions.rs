@@ -1324,6 +1324,24 @@ fn marker_circle_one_to_one(
     used.len() == markers.len()
 }
 
+fn removed_entities(
+    entities: &[SketchEntity],
+    sketch_id: &SketchId,
+    remove: impl Fn(&SketchEntity, &str) -> bool,
+) -> HashSet<SketchEntityId> {
+    entities
+        .iter()
+        .filter(|entity| {
+            entity.sketch == *sketch_id
+                && entity
+                    .native_ref
+                    .as_deref()
+                    .is_some_and(|reference| remove(entity, reference))
+        })
+        .map(|entity| SketchEntityId::clone(entity.id()))
+        .collect()
+}
+
 /// Take `circles` into the sketch in the place of the entities `removed`. A
 /// construction circle is no profile.
 fn append_marker_circles(
@@ -1752,18 +1770,9 @@ pub(crate) fn project_marker_dimensioned_circles(
                         consumed_carrier_refs.insert(reference);
                     }
                 }
-                let mut removed = HashSet::new();
-                for entity in &*entities {
-                    if entity.sketch == *sketch_id
-                        && entity
-                            .native_ref
-                            .as_deref()
-                            .is_some_and(|reference| consumed_carrier_refs.contains(reference))
-                    {
-                        let id = SketchEntityId::clone(entity.id());
-                        removed.insert(id);
-                    }
-                }
+                let removed = removed_entities(entities, sketch_id, |_, reference| {
+                    consumed_carrier_refs.contains(reference)
+                });
                 append_marker_circles(entities, sketch, &removed, circles);
                 continue 'feature;
             }
@@ -1869,22 +1878,14 @@ pub(crate) fn project_marker_dimensioned_circles(
                         carrier_refs.insert(reference);
                         center_refs.insert(marker.id());
                     }
-                    let mut removed = HashSet::new();
-                    for entity in &*entities {
-                        if entity.sketch == *sketch_id
-                            && entity.native_ref.as_deref().is_some_and(|reference| {
-                                carrier_refs.contains(reference)
-                                    || (center_refs.contains(reference)
-                                        && !matches!(
-                                            entity.geometry.definition(),
-                                            SketchGeometryDefinition::Point { .. }
-                                        ))
-                            })
-                        {
-                            let id = SketchEntityId::clone(entity.id());
-                            removed.insert(id);
-                        }
-                    }
+                    let removed = removed_entities(entities, sketch_id, |entity, reference| {
+                        carrier_refs.contains(reference)
+                            || (center_refs.contains(reference)
+                                && !matches!(
+                                    entity.geometry.definition(),
+                                    SketchGeometryDefinition::Point { .. }
+                                ))
+                    });
                     append_marker_circles(entities, sketch, &removed, circles);
                     continue;
                 }

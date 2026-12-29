@@ -3992,7 +3992,7 @@ pub(super) fn distinct_one_based_u16_endpoint_pair(
     one_based_u16_endpoint_pair(payload, offset, relative).filter(|[first, second]| first != second)
 }
 
-pub(super) fn distinct_u16_endpoints(
+fn u16_endpoints(
     payload: &[u8],
     offset: usize,
     [first, second]: [usize; 2],
@@ -4002,8 +4002,16 @@ pub(super) fn distinct_u16_endpoints(
         let id = View::u16_le_at(payload, offset + relative)?;
         admits(id).then_some(u32::from(id))
     };
-    let endpoints = [endpoint(first)?, endpoint(second)?];
-    (endpoints[0] != endpoints[1]).then_some(endpoints)
+    Some([endpoint(first)?, endpoint(second)?])
+}
+
+pub(super) fn distinct_u16_endpoints(
+    payload: &[u8],
+    offset: usize,
+    endpoints: [usize; 2],
+    admits: impl Fn(u16) -> bool,
+) -> Option<[u32; 2]> {
+    u16_endpoints(payload, offset, endpoints, admits).filter(|[first, second]| first != second)
 }
 
 pub(super) fn compact_indexed_curve_endpoint_indices(
@@ -4736,7 +4744,7 @@ pub(super) fn legacy_direct_compact_selected_axis_endpoint_indices(
     {
         return None;
     }
-    distinct_u16_endpoints(payload, offset, [56, 58], |id| id != 0 && id != u16::MAX)
+    u16_endpoints(payload, offset, [56, 58], |id| id != 0 && id != u16::MAX)
 }
 
 fn legacy_compact_roster_selected_axis_endpoint_indices(
@@ -4749,7 +4757,7 @@ fn legacy_compact_roster_selected_axis_endpoint_indices(
     {
         return None;
     }
-    distinct_one_based_u16_endpoint_pair(payload, offset, 56)
+    one_based_u16_endpoint_pair(payload, offset, 56)
 }
 
 fn legacy_code_five_or_six_selected_axis_endpoint_indices(
@@ -4831,8 +4839,13 @@ pub(super) fn current_compact_roster_selected_axis(payload: &[u8], offset: usize
     {
         return false;
     }
-    let endpoint = |relative| View::u16_le_at(payload, offset + relative);
-    matches!((endpoint(56), endpoint(58)), (Some(first), Some(second)) if first != second)
+    matches!(
+        (
+            View::u16_le_at(payload, offset + 56),
+            View::u16_le_at(payload, offset + 58)
+        ),
+        (Some(_), Some(_))
+    )
 }
 
 fn compact_legacy_selected_axis_endpoint_indices(

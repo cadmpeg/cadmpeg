@@ -100,6 +100,7 @@ fn a_declared_face_path_of_more_than_64_cells_is_read() {
         &mut histories,
         std::slice::from_ref(&lane),
         &crate::design_read::WalkedStartTags::default(),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -184,6 +185,7 @@ fn extrusion_delimiters_end_every_successor_through_all() {
         &mut histories,
         &[lane],
         &crate::design_read::WalkedStartTags::default(),
+        None,
     )
     .unwrap();
     for feature in &histories[0].features {
@@ -412,6 +414,7 @@ fn ambiguous_exact_terminations_do_not_fall_back_to_grouped_blind() {
         &mut histories,
         &[lane],
         &crate::design_read::WalkedStartTags::default(),
+        None,
     )
     .unwrap();
     assert_eq!(

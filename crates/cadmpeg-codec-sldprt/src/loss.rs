@@ -40,6 +40,7 @@ pub(crate) enum SldprtLossCode {
     MetadataDefaultOwnerAmbiguous,
     MetadataDefaultAliasAmbiguous,
     MetadataDefaultValueUnsupported,
+    MetadataSummaryUnsupported,
     MetadataMassPropertiesNotCompared,
     MetadataConfigurationPropertyOwnerAmbiguous,
     MetadataConfigurationPropertyCarrierUnsupported,
@@ -961,6 +962,7 @@ impl SldprtLossCode {
             Self::MetadataDefaultOwnerAmbiguous => "metadata.default-owner-ambiguous",
             Self::MetadataDefaultAliasAmbiguous => "metadata.default-alias-ambiguous",
             Self::MetadataDefaultValueUnsupported => "metadata.default-value-unsupported",
+            Self::MetadataSummaryUnsupported => "metadata.summary-unsupported",
             Self::MetadataMassPropertiesNotCompared => "metadata.mass-properties-not-compared",
             Self::MetadataConfigurationPropertyOwnerAmbiguous => {
                 "metadata.configuration-property-owner-ambiguous"
@@ -1436,7 +1438,8 @@ impl SldprtLossCode {
             | Self::MetadataConfigurationPropertyCarrierUnsupported
             | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
-            | Self::MetadataDefaultValueUnsupported => Severity::Warning,
+            | Self::MetadataDefaultValueUnsupported
+            | Self::MetadataSummaryUnsupported => Severity::Warning,
             Self::MetadataMassPropertiesNotCompared => Severity::Warning,
             Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
@@ -1686,7 +1689,8 @@ impl SldprtLossCode {
             | Self::MetadataConfigurationPropertyCarrierUnsupported
             | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
-            | Self::MetadataDefaultValueUnsupported => LossTaxonomy::AttributesNotTransferred,
+            | Self::MetadataDefaultValueUnsupported
+            | Self::MetadataSummaryUnsupported => LossTaxonomy::AttributesNotTransferred,
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
             | Self::DrawingModelsExternal
@@ -2147,6 +2151,7 @@ mod tests {
                 "metadata.default-owner-ambiguous",
                 "metadata.default-alias-ambiguous",
                 "metadata.default-value-unsupported",
+                "metadata.summary-unsupported",
                 "metadata.mass-properties-not-compared",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
