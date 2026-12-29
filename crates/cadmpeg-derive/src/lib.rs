@@ -136,6 +136,20 @@ pub fn lane_record(input: TokenStream) -> TokenStream {
 ///     A(u8),
 /// }
 /// ```
+///
+/// An implicit variant after a non-integer code is rejected instead of reusing
+/// a stale counter:
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::WireCode)]
+/// #[wire(repr = u8, start = 0x5b, error = "bad code")]
+/// enum StaleCounter {
+///     A,
+///     #[wire(code = b'S')]
+///     Solid,
+///     C,
+/// }
+/// ```
 #[proc_macro_derive(WireCode, attributes(wire))]
 pub fn wire_code(input: TokenStream) -> TokenStream {
     tokens(wire_code::derive(input))

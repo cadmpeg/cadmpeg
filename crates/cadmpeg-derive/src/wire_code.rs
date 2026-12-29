@@ -212,9 +212,7 @@ fn parse_variants(
                 ));
             }
             (Some(code), None, _) | (None, Some(code), _) => {
-                if let Some(n) = parse_uint(&code) {
-                    next = n.checked_add(1);
-                }
+                next = parse_uint(&code).and_then(|n| n.checked_add(1));
                 code
             }
             (None, None, Some(n)) => {
@@ -223,7 +221,7 @@ fn parse_variants(
             }
             (None, None, None) => {
                 return Err(format!(
-                    "{NAME}: {owner}::{name} needs `#[wire(code = ...)]`, a discriminant, or `start = ...`"
+                    "{NAME}: {owner}::{name} needs `#[wire(code = ...)]`, a discriminant, or a preceding integer code"
                 ));
             }
         };

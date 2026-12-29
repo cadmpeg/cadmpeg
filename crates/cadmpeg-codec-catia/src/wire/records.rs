@@ -358,8 +358,9 @@ fn uncompressed_pcurve_layout(
 }
 
 /// Header-token width of a length-closed A/B-family frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 1, error_fmt = "width {value} is not 1..=4")]
 pub(crate) enum ConsolidatedFrameWidth {
     /// One-byte header token.
     One,
@@ -369,40 +370,6 @@ pub(crate) enum ConsolidatedFrameWidth {
     Three,
     /// Four-byte header token in an allocation run.
     Four,
-}
-
-impl From<ConsolidatedFrameWidth> for u8 {
-    fn from(value: ConsolidatedFrameWidth) -> Self {
-        match value {
-            ConsolidatedFrameWidth::One => 1,
-            ConsolidatedFrameWidth::Two => 2,
-            ConsolidatedFrameWidth::Three => 3,
-            ConsolidatedFrameWidth::Four => 4,
-        }
-    }
-}
-
-impl ConsolidatedFrameWidth {
-    fn from_byte(value: u8) -> Option<Self> {
-        match value {
-            0x01 => Some(Self::One),
-            0x02 => Some(Self::Two),
-            0x03 => Some(Self::Three),
-            _ => None,
-        }
-    }
-}
-
-impl TryFrom<u8> for ConsolidatedFrameWidth {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        if value == 4 {
-            Ok(Self::Four)
-        } else {
-            Self::from_byte(value).ok_or_else(|| format!("width {value} is not 1..=4"))
-        }
-    }
 }
 
 /// Length of the header suffix that flag bit `0x08` states.

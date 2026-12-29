@@ -51,7 +51,11 @@ pub enum ActRegistryFlag {
 impl ActRegistryFlag {
     #[must_use]
     pub fn from_code(code: u32) -> Option<Self> {
-        Self::try_from(code).ok()
+        match code {
+            0 => Some(Self::Off),
+            1 => Some(Self::On),
+            _ => None,
+        }
     }
 }
 
