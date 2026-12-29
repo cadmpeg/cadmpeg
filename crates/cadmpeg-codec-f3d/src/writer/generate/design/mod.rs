@@ -1054,22 +1054,28 @@ pub(in crate::writer::generate) fn state_at_marker(
         .iter()
         .map(|feature| Position::After(Member::Feature((*feature).clone())))
         .collect::<Vec<_>>();
-    let (usable, first_error) = target
+    let (evaluation, state) = match target
         .usable_state_or_error(
             &scope.definition,
             scope.active_configuration.as_ref(),
             &positions,
             limits,
         )
-        .map_err(CodecError::ResourceLimit)?;
-    let Some((evaluation, state)) = usable else {
-        let loss = first_error.map(|(evaluation, error)| {
-            F3dLossCode::WriterDesignRecordOmitted.note(format!(
-                "the stored state in evaluation {} at the timeline marker could not be resolved: {error}",
-                evaluation.id
-            ))
-        });
-        return Ok((None, loss));
+        .map_err(CodecError::ResourceLimit)?
+    {
+        cadmpeg_ir::queries::state_view::UsableState::Found(evaluation, state) => {
+            (evaluation, state)
+        }
+        cadmpeg_ir::queries::state_view::UsableState::Failed(evaluation, error) => {
+            return Ok((
+                None,
+                Some(F3dLossCode::WriterDesignRecordOmitted.note(format!(
+                    "the stored state in evaluation {} at the timeline marker could not be resolved: {error}",
+                    evaluation.id
+                ))),
+            ));
+        }
+        cadmpeg_ir::queries::state_view::UsableState::Absent => return Ok((None, None)),
     };
     let Evaluated::State(at) = &evaluation.of else {
         return Ok((None, None));

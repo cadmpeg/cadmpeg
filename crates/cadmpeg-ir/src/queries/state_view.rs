@@ -28,6 +28,16 @@ mod resolver;
 pub(super) use resolver::apply_chain;
 pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
 
+/// Result of [`CadIr::usable_state_or_error`].
+pub enum UsableState<'a> {
+    /// A current evaluation at a requested position resolved.
+    Found(&'a Evaluation, ResolvedState),
+    /// No evaluation resolved, and the first matching current evaluation failed.
+    Failed(&'a Evaluation, StateResolutionError),
+    /// No current evaluation matched a requested position.
+    Absent,
+}
+
 /// A stored state with its base and deltas composed (§5.4, §5.5), whose
 /// records may borrow the document's current geometry.
 #[derive(Debug, Clone)]
@@ -355,9 +365,12 @@ impl CadIr {
         positions: impl IntoIterator<Item = &'p Position>,
         limits: &ResourceLimits,
     ) -> Result<Option<(&Evaluation, ResolvedState)>, ResourceLimit> {
-        Ok(self
-            .usable_state_or_error(scope, configuration, positions, limits)?
-            .0)
+        Ok(
+            match self.usable_state_or_error(scope, configuration, positions, limits)? {
+                UsableState::Found(evaluation, state) => Some((evaluation, state)),
+                UsableState::Failed(..) | UsableState::Absent => None,
+            },
+        )
     }
 
     /// Like [`Self::usable_state_at`], also returning the first non-limit
@@ -374,13 +387,7 @@ impl CadIr {
         configuration: Option<&ConfigurationId>,
         positions: impl IntoIterator<Item = &'p Position>,
         limits: &ResourceLimits,
-    ) -> Result<
-        (
-            Option<(&Evaluation, ResolvedState)>,
-            Option<(&Evaluation, StateResolutionError)>,
-        ),
-        ResourceLimit,
-    > {
+    ) -> Result<UsableState<'_>, ResourceLimit> {
         let evaluations = &self.design.evaluations;
         let holds = |evaluation: &Evaluation| {
             evaluation.scope == *scope
@@ -421,7 +428,7 @@ impl CadIr {
             }
             let evaluation = &evaluations[index];
             match self.resolved_evaluation_state(&evaluation.id, limits) {
-                Ok(state) => return Ok((Some((evaluation, state)), first_error)),
+                Ok(state) => return Ok(UsableState::Found(evaluation, state)),
                 Err(error) => {
                     if let Some(limit) = error.resource_limit() {
                         return Err(limit);
@@ -432,7 +439,10 @@ impl CadIr {
                 }
             }
         }
-        Ok((None, first_error))
+        Ok(match first_error {
+            Some((evaluation, error)) => UsableState::Failed(evaluation, error),
+            None => UsableState::Absent,
+        })
     }
 
     /// The current states of `scope` that show the result at one of
