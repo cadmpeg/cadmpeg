@@ -171,6 +171,10 @@ fn keep_view_geometry(state: &mut InspectionGeometry) {
         regions,
         shells,
         faces,
+        loops,
+        coedges,
+        edges,
+        curves,
         surfaces,
         procedural_surfaces,
         ..
@@ -180,6 +184,10 @@ fn keep_view_geometry(state: &mut InspectionGeometry) {
         regions,
         shells,
         faces,
+        loops,
+        coedges,
+        edges,
+        curves,
         surfaces,
         procedural_surfaces,
         ..Topology::default()

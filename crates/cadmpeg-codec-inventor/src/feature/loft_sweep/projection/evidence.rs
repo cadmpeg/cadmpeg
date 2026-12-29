@@ -805,6 +805,8 @@ enum LoftFace<'a> {
     LoftSide {
         face: &'a Face,
         member: usize,
+        first_curve: i64,
+        last_curve: i64,
     },
     AnalyticSide {
         face: &'a Face,
@@ -818,6 +820,7 @@ struct LoftProof<'a> {
     body: &'a BodyId,
     sections: [u32; 2],
     joined: bool,
+    require_full_solid: bool,
     allow_plane_sides: bool,
     max_unnamed_non_cone: usize,
 }
@@ -834,6 +837,7 @@ fn prove_loft(
         body,
         sections,
         joined,
+        require_full_solid,
         allow_plane_sides,
         max_unnamed_non_cone,
     } = proof;
@@ -841,7 +845,10 @@ fn prove_loft(
         return None;
     }
     let geometry = ir.geometry;
-    if !joined && geometry.faces_of_bodies(|id| id == body).count() != faces.len() {
+    if require_full_solid
+        && !joined
+        && geometry.faces_of_bodies(|id| id == body).count() != faces.len()
+    {
         return None;
     }
     let owned = faces.len();
@@ -871,8 +878,16 @@ fn prove_loft(
                     return None;
                 }
             }
-            LoftFace::LoftSide { member, .. } => {
-                if analytic_kind.is_some() {
+            LoftFace::LoftSide {
+                member,
+                first_curve,
+                last_curve,
+                ..
+            } => {
+                if analytic_kind.is_some()
+                    || !curve_member(0, first_curve)
+                    || !curve_member(1, last_curve)
+                {
                     return None;
                 }
                 side_surface_is_loft(geometry, &surface.geometry)?;
@@ -972,6 +987,8 @@ fn loft_in(
                     Some(member) => Some(LoftFace::LoftSide {
                         face: named.face,
                         member: usize::try_from(member).ok()?,
+                        first_curve: tag.first_curve,
+                        last_curve: tag.last_curve,
                     }),
                     None => Some(LoftFace::AnalyticSide {
                         face: named.face,
@@ -990,6 +1007,7 @@ fn loft_in(
             body,
             sections,
             joined,
+            require_full_solid: true,
             allow_plane_sides: false,
             max_unnamed_non_cone: 0,
         },
@@ -1502,6 +1520,7 @@ fn legacy_loft_in(
             body,
             sections,
             joined,
+            require_full_solid: false,
             allow_plane_sides: true,
             max_unnamed_non_cone: JOINED_UNNAMED_CURVES_PER_SECTION,
         },

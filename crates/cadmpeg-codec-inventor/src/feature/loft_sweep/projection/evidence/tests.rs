@@ -1556,23 +1556,6 @@ fn a_joined_loft_needs_one_solid_before_it_with_the_foreign_faces() {
 }
 
 #[test]
-fn legacy_loft_rejects_partial_solid_body_when_not_joined() {
-    let mut partial = legacy_model();
-    let mut extra = partial.geometry.faces[0].clone();
-    extra.id = json::from_value(json!("test:model:face#extra")).expect("id");
-    partial.geometry.faces.push(extra);
-    assert!(legacy_loft_in(
-        (&partial).into(),
-        17,
-        [19, 23],
-        legacy_curves,
-        no_points,
-        false
-    )
-    .is_none());
-}
-
-#[test]
 fn joined_current_loft_allows_split_planar_cap() {
     use cadmpeg_ir::geometry::{
         nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis},

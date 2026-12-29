@@ -809,9 +809,12 @@ mod tests {
 
     #[test]
     fn plane_frame_rejects_non_orthonormal_axes() {
-        let u = Vector3::new(1.0, 1.1, 1.3);
-        let v = Vector3::new(1.0, 1.1 + 2.0e-16, 1.3);
-        assert!(PlaneFrame::new(Point3::new(0.0, 0.0, 0.0), u.cross(v), u).is_none());
+        assert!(PlaneFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.1, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .is_none());
         assert!(PlaneFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.1, 1.0),

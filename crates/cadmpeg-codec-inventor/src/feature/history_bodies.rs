@@ -391,7 +391,6 @@ pub(crate) fn build(
                     }
                     Ok(None) => {
                         built.outcome.undecoded += 1;
-                        built.give_up(want, Unbuilt::Undecoded, records)?;
                         continue;
                     }
                     Err(why) => why,
