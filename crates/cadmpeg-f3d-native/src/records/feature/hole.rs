@@ -171,6 +171,11 @@ impl DesignHoleLocation {
     fn stored_entry(&self) -> StoredEntry<'_> {
         (&self.position, &self.frame)
     }
+
+    /// The stored point in the frame of the component that owns the Hole.
+    fn own_point(&self) -> Option<[f64; 3]> {
+        Some(self.frame.point(self.position)?.map(FiniteReal::get))
+    }
 }
 
 /// Edge that a Hole point record places its point on, or at the center of.
@@ -454,7 +459,7 @@ impl DesignHoleConstruction {
                         return Some(vec![location.stored_entry()]);
                     }
                 }
-                (self
+                if self
                     .locations
                     .iter()
                     .any(|location| location.reference_type == POINT_DATA_HOST_POINT)
@@ -462,8 +467,12 @@ impl DesignHoleConstruction {
                         .locations
                         .iter()
                         .all(|location| location.plane.is_none())
-                    && all_at(own.first()?))
-                .then_some(vec![self.locations.first()?.stored_entry()])
+                    && all_at(own.first()?)
+                {
+                    return Some(vec![self.locations.first()?.stored_entry()]);
+                }
+                self.centered_on_edge_axis()
+                    .then_some(vec![(&self.position, &self.frame)])
             }
             HOLE_CARRIER_PLANE_POINT => match self.locations.as_slice() {
                 [location]
@@ -476,6 +485,50 @@ impl DesignHoleConstruction {
             },
             _ => None,
         }
+    }
+
+    /// Whether face points and edge centers place the Hole at the carrier
+    /// position: the face points lie in the plane through that position across
+    /// the carrier normal, and the edge centers on the line along the normal.
+    fn centered_on_edge_axis(&self) -> bool {
+        let (Some(origin), Some(normal)) = (self.frame.point(self.position), self.normal()) else {
+            return false;
+        };
+        let origin = origin.map(FiniteReal::get);
+        let lies = |location: &DesignHoleLocation| {
+            let Some(point) = location.own_point() else {
+                return false;
+            };
+            let offset: [f64; 3] = std::array::from_fn(|axis| point[axis] - origin[axis]);
+            let along: f64 = (0..3).map(|axis| offset[axis] * normal[axis]).sum();
+            match location.reference_type {
+                POINT_DATA_HOST_POINT => {
+                    location.plane.is_none() && along.abs() <= EPS_HOLE_CARRIER_POSITION_CM
+                }
+                POINT_DATA_EDGE_CENTER => (0..3).all(|axis| {
+                    (offset[axis] - along * normal[axis]).abs() <= EPS_HOLE_CARRIER_POSITION_CM
+                }),
+                _ => false,
+            }
+        };
+        let holds = |reference_type: u32| {
+            self.locations
+                .iter()
+                .any(|location| location.reference_type == reference_type)
+        };
+        holds(POINT_DATA_HOST_POINT)
+            && holds(POINT_DATA_EDGE_CENTER)
+            && self.locations.iter().all(lies)
+    }
+
+    /// Whether the point of `location` is an entry point of the Hole.
+    pub fn enters_at(&self, location: &DesignHoleLocation) -> bool {
+        let (Some(entries), Some(point)) = (self.entry_points(), location.own_point()) else {
+            return false;
+        };
+        entries
+            .iter()
+            .any(|entry| hole_position_matches(entry, &point))
     }
 
     pub fn placed_by_sketch_points(&self) -> bool {
@@ -506,74 +559,59 @@ impl DesignHoleConstruction {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignHoleConstructionWire {
-    /// Point-data record selected by the Hole scope.
-    point_record_index: u32,
-    /// Byte offset of the point-data record header.
-    point_record_byte_offset: u64,
-    /// Stored carrier position in centimetres.
-    position: [FiniteReal; 3],
-    /// Byte offset of the first position coordinate.
-    position_offset: u64,
-    /// Stored carrier normal.
-    direction: [FiniteReal; 3],
-    /// Byte offset of the first direction component.
-    direction_offset: u64,
-    /// The frame of `position` and `direction`.
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    frame: DesignDirectionFrame,
-    /// Two point-construction parameters carried by the point-data base level.
-    point_parameters: [FiniteReal; 2],
-    /// Byte offsets of the two point-construction parameters.
-    point_parameter_offsets: [u64; 2],
-    /// `refType` construction rule carried by the point-data record.
-    reference_type: u32,
-    /// Byte offset of `reference_type`.
-    reference_type_offset: u64,
-    /// Tangent-point data carried by the version-four point-data base level.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_tangent_point_data"
-    )]
-    tangent_point_data: Option<[FiniteReal; 3]>,
-    /// Serialized byte immediately before the version-four tangent-point data.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_tangent_point_data_prefix"
-    )]
-    tangent_point_data_prefix: Option<u8>,
-    /// Byte offset of the first version-four tangent-point component.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_tangent_point_data_offset"
-    )]
-    tangent_point_data_offset: Option<u64>,
-    /// Record indices of the counted input-reference run.
-    input_record_indices: Vec<u32>,
-    /// Byte offsets of the input-reference targets.
-    input_record_offsets: Vec<u64>,
-    /// Direct persistent face selection carried by the Hole scope.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_face_selection"
-    )]
-    face_selection: Option<DesignHoleFaceSelection>,
-    /// Direct persistent selection that the one input of a plane-point
-    /// carrier names.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_plane_selection"
-    )]
-    plane_selection: Option<DesignHoleFaceSelection>,
-    /// Point-data records of the Hole scope, in reference order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    locations: Vec<DesignHoleLocation>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignHoleConstructionWire;
+    #[derive(Serialize)]
+    struct DesignHoleConstructionWireRef<'a>;
+    {
+        /// Point-data record selected by the Hole scope.
+        point_record_index: u32,
+        /// Byte offset of the point-data record header.
+        point_record_byte_offset: u64,
+        /// Stored carrier position in centimetres.
+        position: [FiniteReal; 3] => &'a [FiniteReal; 3],
+        /// Byte offset of the first position coordinate.
+        position_offset: u64,
+        /// Stored carrier normal.
+        direction: [FiniteReal; 3] => &'a [FiniteReal; 3],
+        /// Byte offset of the first direction component.
+        direction_offset: u64,
+        /// The frame of `position` and `direction`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: DesignDirectionFrame => Option<&'a DesignDirectionFrame>,
+        /// Two point-construction parameters carried by the point-data base level.
+        point_parameters: [FiniteReal; 2] => &'a [FiniteReal; 2],
+        /// Byte offsets of the two point-construction parameters.
+        point_parameter_offsets: [u64; 2] => &'a [u64; 2],
+        /// `refType` construction rule carried by the point-data record.
+        reference_type: u32,
+        /// Byte offset of `reference_type`.
+        reference_type_offset: u64,
+        /// Tangent-point data carried by the version-four point-data base level.
+        #[serde(default, deserialize_with = "deserialize_tangent_point_data", skip_serializing_if = "Option::is_none")]
+        tangent_point_data: Option<[FiniteReal; 3]> => Option<&'a [FiniteReal; 3]>,
+        /// Serialized byte immediately before the version-four tangent-point data.
+        #[serde(default, deserialize_with = "deserialize_tangent_point_data_prefix", skip_serializing_if = "Option::is_none")]
+        tangent_point_data_prefix: Option<u8>,
+        /// Byte offset of the first version-four tangent-point component.
+        #[serde(default, deserialize_with = "deserialize_tangent_point_data_offset", skip_serializing_if = "Option::is_none")]
+        tangent_point_data_offset: Option<u64>,
+        /// Record indices of the counted input-reference run.
+        input_record_indices: Vec<u32> => SliceColumn<'a, Located<u32>, u32>,
+        /// Byte offsets of the input-reference targets.
+        input_record_offsets: Vec<u64> => SliceColumn<'a, Located<u32>, u64>,
+        /// Direct persistent face selection carried by the Hole scope.
+        #[serde(default, deserialize_with = "deserialize_face_selection", skip_serializing_if = "Option::is_none")]
+        face_selection: Option<DesignHoleFaceSelection> => Option<&'a DesignHoleFaceSelection>,
+        /// Direct persistent selection that the one input of a plane-point
+        /// carrier names.
+        #[serde(default, deserialize_with = "deserialize_plane_selection", skip_serializing_if = "Option::is_none")]
+        plane_selection: Option<DesignHoleFaceSelection> => Option<&'a DesignHoleFaceSelection>,
+        /// Point-data records of the Hole scope, in reference order.
+        #[serde(default, skip_serializing_if = "<[DesignHoleLocation]>::is_empty")]
+        locations: Vec<DesignHoleLocation> => &'a [DesignHoleLocation],
+    }
 }
 
 impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
@@ -617,40 +655,10 @@ impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
     }
 }
 
-#[derive(Serialize)]
-struct HoleConstructionView<'a> {
-    point_record_index: u32,
-    point_record_byte_offset: u64,
-    position: &'a [FiniteReal; 3],
-    position_offset: u64,
-    direction: &'a [FiniteReal; 3],
-    direction_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    frame: Option<&'a DesignDirectionFrame>,
-    point_parameters: &'a [FiniteReal; 2],
-    point_parameter_offsets: &'a [u64; 2],
-    reference_type: u32,
-    reference_type_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tangent_point_data: Option<&'a [FiniteReal; 3]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tangent_point_data_prefix: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tangent_point_data_offset: Option<u64>,
-    input_record_indices: SliceColumn<'a, Located<u32>, u32>,
-    input_record_offsets: SliceColumn<'a, Located<u32>, u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    face_selection: Option<&'a DesignHoleFaceSelection>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    plane_selection: Option<&'a DesignHoleFaceSelection>,
-    #[serde(skip_serializing_if = "<[DesignHoleLocation]>::is_empty")]
-    locations: &'a [DesignHoleLocation],
-}
-
 impl Serialize for DesignHoleConstruction {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let tangent = self.tangent_point_data.as_ref();
-        HoleConstructionView {
+        DesignHoleConstructionWireRef {
             point_record_index: self.point_record_index,
             point_record_byte_offset: self.point_record_byte_offset,
             position: &self.position,
@@ -780,17 +788,18 @@ impl DesignHoleFaceSelection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignHoleFaceSelectionWire {
-    #[serde(flatten)]
-    envelope: crate::records::topology::entity_selection::EntitySelectionEnvelopeWire,
-    /// Face slot that the stored placement selects where the identity binds no face.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_placement_face"
-    )]
-    placement_face: Option<DesignPlacementFace>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignHoleFaceSelectionWire;
+    #[derive(Serialize)]
+    struct DesignHoleFaceSelectionWireRef<'a>;
+    {
+        #[serde(flatten)]
+        envelope: crate::records::topology::entity_selection::EntitySelectionEnvelopeWire => crate::records::topology::entity_selection::EntitySelectionEnvelopeWireRef<'a>,
+        /// Face slot that the stored placement selects where the identity binds no face.
+        #[serde(default, deserialize_with = "deserialize_placement_face", skip_serializing_if = "Option::is_none")]
+        placement_face: Option<DesignPlacementFace>,
+    }
 }
 
 impl TryFrom<DesignHoleFaceSelectionWire> for DesignHoleFaceSelection {
@@ -819,25 +828,17 @@ impl TryFrom<DesignHoleFaceSelectionWire> for DesignHoleFaceSelection {
     }
 }
 
-#[derive(Serialize)]
-struct HoleFaceSelectionView<'a> {
-    #[serde(flatten)]
-    envelope: crate::records::topology::entity_selection::EntitySelectionEnvelopeView<'a>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    placement_face: Option<DesignPlacementFace>,
-}
-
 impl Serialize for DesignHoleFaceSelection {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use crate::records::topology::entity_selection::EntitySelectionEnvelopeView;
+        use crate::records::topology::entity_selection::EntitySelectionEnvelopeWireRef;
         let (
             secondary_identity,
             secondary_identity_offset,
             curve_secondary_identity,
             curve_secondary_identity_offset,
-        ) = EntitySelectionEnvelopeView::split_secondary(self.secondary);
-        HoleFaceSelectionView {
-            envelope: EntitySelectionEnvelopeView {
+        ) = EntitySelectionEnvelopeWireRef::split_secondary(self.secondary);
+        DesignHoleFaceSelectionWireRef {
+            envelope: EntitySelectionEnvelopeWireRef {
                 record_index: self.record_index,
                 byte_offset: self.byte_offset,
                 class_tag: self.class_tag.as_str(),
@@ -1038,6 +1039,58 @@ mod tests {
         assert_eq!(entry_points(&scaled), None);
         let skew = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.6, 0.8, 0.0]);
         assert_eq!(entry_points(&skew), None);
+    }
+
+    #[test]
+    fn a_face_point_carrier_enters_on_the_axis_of_an_edge_off_its_face() {
+        // The carrier normal is +z and its plane is z = 2.
+        const BEHIND: [f64; 3] = [1.0, 1.5, 1.9];
+        const IN_FRONT: [f64; 3] = [1.0, 1.5, 2.4];
+        for (face, edge) in [(A, BEHIND), (B, BEHIND), (A, IN_FRONT), (B, IN_FRONT)] {
+            for points in [[(17, face), (5, edge)], [(5, edge), (17, face)]] {
+                let hole = carrier(19, A, &points);
+                assert_eq!(entry_points(&hole), Some(vec![A]));
+                for location in &hole.locations {
+                    let at_entry = location.reference_type == 17 && face == A;
+                    assert_eq!(hole.enters_at(location), at_entry);
+                }
+            }
+        }
+        let centered = carrier(19, A, &[(17, A), (5, A)]);
+        assert!(centered.locations.iter().all(|at| centered.enters_at(at)));
+        for points in [
+            // The edge center lies beside the carrier line.
+            &[(17, B), (5, [1.0, 1.6, 1.9])][..],
+            // The face point lies outside the carrier plane.
+            &[(17, [3.0, 1.5, 2.1]), (5, BEHIND)],
+            // A second edge center lies beside the line.
+            &[(17, B), (5, BEHIND), (5, B)],
+            // One of the two records is absent.
+            &[(5, BEHIND)],
+            &[(17, A), (17, B)],
+            // Another rule places a point.
+            &[(17, B), (5, BEHIND), (6, A)],
+        ] {
+            assert_eq!(entry_points(&carrier(19, A, points)), None, "{points:?}");
+        }
+        let mut on_plane = plane_located(B, [0.0, 0.0, 2.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        on_plane
+            .locations
+            .extend(carrier(19, A, &[(5, BEHIND)]).locations);
+        assert_eq!(entry_points(&on_plane), None);
+    }
+
+    #[test]
+    fn an_edge_axis_is_compared_in_the_frame_of_the_hole() {
+        // f3d.md: the located pose takes z of the other component to x of the
+        // Hole, and `STORED` to `OWN`.
+        const STORED: [f64; 3] = [0.3, 0.5, 0.7];
+        const OWN: [f64; 3] = [5.7, -0.3, -0.5];
+        let mut hole = carrier(19, STORED, &[(17, OWN), (5, [5.5, -0.3, -0.5])]);
+        hole.frame = crate::records::test_support::direction_frame::located_direction();
+        assert_places(&hole, OWN);
+        hole.locations[1].position = crate::bytes::test_support::reals([5.7, -0.3, -0.7]);
+        assert_eq!(entry_points(&hole), None);
     }
 
     #[test]

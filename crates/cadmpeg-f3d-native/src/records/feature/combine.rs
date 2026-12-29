@@ -103,44 +103,21 @@ mod external_version_columns {
         "external_version_urn_offset"
     );
 
-    #[derive(Deserialize)]
-    struct Wire {
-        #[serde(
-            rename = "external_property_key",
-            default,
-            deserialize_with = "deserialize_property_key"
-        )]
-        property_key: Option<DesignRelaxedGuidText>,
-        #[serde(
-            rename = "external_property_key_offset",
-            default,
-            deserialize_with = "deserialize_property_key_offset"
-        )]
-        property_key_offset: Option<u64>,
-        #[serde(
-            rename = "external_version_urn",
-            default,
-            deserialize_with = "deserialize_version_urn"
-        )]
-        version_urn: Option<String>,
-        #[serde(
-            rename = "external_version_urn_offset",
-            default,
-            deserialize_with = "deserialize_version_urn_offset"
-        )]
-        version_urn_offset: Option<u64>,
-    }
-
-    #[derive(Serialize)]
-    struct WireRef<'a> {
-        #[serde(rename = "external_property_key")]
-        property_key: &'a DesignRelaxedGuidText,
-        #[serde(rename = "external_property_key_offset")]
-        property_key_offset: u64,
-        #[serde(rename = "external_version_urn")]
-        version_urn: &'a str,
-        #[serde(rename = "external_version_urn_offset")]
-        version_urn_offset: u64,
+    crate::wire_forms::wire_forms! {
+        #[derive(Deserialize)]
+        struct Wire;
+        #[derive(Serialize)]
+        struct WireRef<'a>;
+        {
+            #[serde(rename = "external_property_key", default, deserialize_with = "deserialize_property_key")]
+            property_key: Option<DesignRelaxedGuidText> => &'a DesignRelaxedGuidText,
+            #[serde(rename = "external_property_key_offset", default, deserialize_with = "deserialize_property_key_offset")]
+            property_key_offset: Option<u64> => u64,
+            #[serde(rename = "external_version_urn", default, deserialize_with = "deserialize_version_urn")]
+            version_urn: Option<String> => &'a str,
+            #[serde(rename = "external_version_urn_offset", default, deserialize_with = "deserialize_version_urn_offset")]
+            version_urn_offset: Option<u64> => u64,
+        }
     }
 
     pub(super) fn serialize<V, S: serde::Serializer>(
@@ -501,23 +478,6 @@ impl Serialize for DesignCombineToolsRef<'_> {
     }
 }
 
-#[derive(Serialize)]
-struct DesignCombineOperationRef<'a> {
-    form: DesignCombineForm,
-    operation: BooleanKind,
-    operation_offset: u64,
-    keep_tools: bool,
-    keep_tools_offset: u64,
-    #[serde(skip_serializing_if = "DESTINATION_IS_TARGET_COMPONENT")]
-    destination: DesignCombineDestination,
-    target: DesignCombineBodySelection,
-    tools: DesignCombineToolsRef<'a>,
-    #[serde(skip_serializing_if = "<[u32]>::is_empty")]
-    created_body_nodes: &'a [u32],
-    #[serde(skip_serializing_if = "<[u32]>::is_empty")]
-    consumed_body_nodes: &'a [u32],
-}
-
 impl Serialize for DesignCombineOperation {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignCombineOperationRef {
@@ -553,30 +513,35 @@ impl DesignCombineTools {
     }
 }
 
-/// Exact Boolean construction carried by a `Combine` scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignCombineOperationWire {
-    /// Serialized scope-prologue form.
-    form: DesignCombineForm,
-    /// Join, cut, or intersect operation.
-    #[serde(deserialize_with = "deserialize_combine_operation_kind")]
-    operation: BooleanKind,
-    /// Byte offset of the operation u32.
-    operation_offset: u64,
-    /// Whether the source operation retains its tool bodies.
-    keep_tools: bool,
-    /// Byte offset of the keep-tools Boolean.
-    keep_tools_offset: u64,
-    #[serde(default, skip_serializing_if = "DESTINATION_IS_TARGET_COMPONENT")]
-    destination: DesignCombineDestination,
-    /// Boolean target body selector.
-    target: DesignCombineBodySelection,
-    /// Boolean tool body selectors in source order.
-    tools: Vec<DesignCombineBodySelection>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    created_body_nodes: Vec<u32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    consumed_body_nodes: Vec<u32>,
+crate::wire_forms::wire_forms! {
+    /// Exact Boolean construction carried by a `Combine` scope.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignCombineOperationWire;
+    #[derive(Serialize)]
+    struct DesignCombineOperationRef<'a>;
+    {
+        /// Serialized scope-prologue form.
+        form: DesignCombineForm,
+        /// Join, cut, or intersect operation.
+        #[serde(deserialize_with = "deserialize_combine_operation_kind")]
+        operation: BooleanKind,
+        /// Byte offset of the operation u32.
+        operation_offset: u64,
+        /// Whether the source operation retains its tool bodies.
+        keep_tools: bool,
+        /// Byte offset of the keep-tools Boolean.
+        keep_tools_offset: u64,
+        #[serde(default, skip_serializing_if = "DESTINATION_IS_TARGET_COMPONENT")]
+        destination: DesignCombineDestination,
+        /// Boolean target body selector.
+        target: DesignCombineBodySelection,
+        /// Boolean tool body selectors in source order.
+        tools: Vec<DesignCombineBodySelection> => DesignCombineToolsRef<'a>,
+        #[serde(default, skip_serializing_if = "<[u32]>::is_empty")]
+        created_body_nodes: Vec<u32> => &'a [u32],
+        #[serde(default, skip_serializing_if = "<[u32]>::is_empty")]
+        consumed_body_nodes: Vec<u32> => &'a [u32],
+    }
 }
 
 fn deserialize_combine_operation_kind<'de, D: Deserializer<'de>>(
@@ -615,31 +580,6 @@ impl TryFrom<DesignCombineOperationWire> for DesignCombineOperation {
             created_body_nodes: wire.created_body_nodes,
             consumed_body_nodes: wire.consumed_body_nodes,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignCombineOperation> for DesignCombineOperationWire {
-    fn from(operation: DesignCombineOperation) -> Self {
-        Self {
-            form: operation.form,
-            operation: operation.operation,
-            operation_offset: operation.operation_offset,
-            keep_tools: operation.keep_tools,
-            keep_tools_offset: operation.keep_tools_offset,
-            destination: operation.destination,
-            target: DesignCombineBodySelection {
-                record_index: operation.target_record_index,
-                external_identity: None,
-                legacy_external_identity: None,
-                body_node: operation.target_body_node,
-            },
-            tools: std::iter::once(operation.tools.first)
-                .chain(operation.tools.additional)
-                .collect(),
-            created_body_nodes: operation.created_body_nodes,
-            consumed_body_nodes: operation.consumed_body_nodes,
-        }
     }
 }
 

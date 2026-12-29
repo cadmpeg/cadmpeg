@@ -26,6 +26,7 @@ pub(crate) const SC_VERSION_V14_B: u32 = 0x9d;
 const PART_BREP_ITEM: u16 = 0x0c;
 const PLACEMENT_ITEM: u16 = 0x04;
 const SMARTPAINT_ITEM: u16 = 0x07;
+const FACET_MESH_ITEM: u16 = 0x0a;
 const ITEM_LEN: usize = 24;
 const ITEM_FLAGS: [u16; 3] = [0x0000, 0x0014, 0x8003];
 
@@ -103,6 +104,7 @@ pub(crate) struct LegacyPartObject {
     pub(crate) brep_span: Range<usize>,
     pub(crate) placement_span: Option<Range<usize>>,
     pub(crate) smartpaint_span: Option<Range<usize>>,
+    pub(crate) facet_span: Option<Range<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +119,7 @@ pub(crate) struct LegacyPartRecord<'a> {
     pub(crate) name: String,
     pub(crate) transform: Option<Transform>,
     pub(crate) smartpaint: Option<crate::appearance::SmartPaint>,
+    pub(crate) facet_mesh: Option<crate::appearance::FacetMesh>,
     pub(crate) sats: Vec<View<'a>>,
     pub(crate) brep_offset: Option<usize>,
     pub(crate) brep_end: Option<usize>,
@@ -321,6 +324,19 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
         .iter()
         .find(|item| item.kind == SMARTPAINT_ITEM)
         .map(|item| item.span.clone());
+    let facet_span = start.checked_sub(ITEM_LEN).and_then(|prev| {
+        let prev_kind = View::u16_le_at(bytes, prev)?;
+        let prev_flags = View::u16_le_at(bytes, prev + 2)?;
+        let prev_one = View::u32_le_at(bytes, prev + 4)?;
+        let prev_zero = View::u32_le_at(bytes, prev + 12)?;
+        let prev_start = usize::try_from(View::u64_le_at(bytes, prev + 16)?).ok()?;
+        (prev_kind == FACET_MESH_ITEM
+            && ITEM_FLAGS.contains(&prev_flags)
+            && prev_one == 1
+            && prev_zero == 0
+            && prev_start < brep_span.start)
+            .then_some(prev_start..brep_span.start)
+    });
     let (id, name, mut s2) = object_head(bytes, head)?;
     let mut placement_span = None;
     let mut s2_items = 0usize;
@@ -350,6 +366,7 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
             brep_span,
             placement_span,
             smartpaint_span,
+            facet_span,
         },
         s2,
     ))
@@ -587,6 +604,10 @@ pub(crate) fn resolve_parts<'a>(
             .smartpaint_span
             .clone()
             .and_then(|span| crate::appearance::parse_legacy_smartpaint(shape_data.window(), span));
+        let facet_mesh = part
+            .facet_span
+            .clone()
+            .and_then(|span| crate::appearance::parse_legacy_facet_mesh(shape_data.window(), span));
         match (contents.version, brep) {
             (LegacyVersion::V14, Some(brep)) => {
                 let offset = part_brep_offset(shape_data, &part.brep_span).ok_or_else(|| {
@@ -601,6 +622,7 @@ pub(crate) fn resolve_parts<'a>(
                     name: part.name.clone(),
                     transform,
                     smartpaint,
+                    facet_mesh,
                     sats,
                     brep_offset: Some(offset),
                     brep_end: Some(end),
@@ -613,6 +635,7 @@ pub(crate) fn resolve_parts<'a>(
                     name: part.name.clone(),
                     transform,
                     smartpaint,
+                    facet_mesh,
                     sats,
                     brep_offset: None,
                     brep_end: None,

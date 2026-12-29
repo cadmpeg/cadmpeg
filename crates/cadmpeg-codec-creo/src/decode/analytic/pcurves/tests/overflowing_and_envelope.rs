@@ -327,3 +327,88 @@ fn bounded_cylinder_lifts_angles_across_seam_and_skips_full_turn() {
     assert!(selected[0].abs() < 1.0e-12);
     assert!((selected[1] - 1.5).abs() < 1.0e-9);
 }
+
+#[test]
+fn small_radius_circle_interval_uses_position_relative_tolerance() {
+    let origin = [-30.0, -2.0, -7.0];
+    let radius = 0.2;
+    let frame = crate::surface::PositionalCylinderFrame::new(
+        origin,
+        [0.0, -1.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        radius,
+        None,
+    )
+    .expect("cylinder frame");
+    let tolerances = crate::decode::analytic::edges::CylinderIntervalTolerances {
+        position_scale: 1.0e-9,
+        angle_eps: 1.0e-10,
+    };
+    let points = [
+        [origin[0] - radius, origin[1] - 0.4, origin[2]],
+        [origin[0], origin[1] - 0.4, origin[2] - radius],
+    ];
+    // Shift circle center by 1.6e-8 (within 1e-9 * 30 = 3e-8, though 2*dr/r = 1.6e-7 > 1e-7).
+    let mut within = CurveGeometry::Solved(circle_geometry(
+        [origin[0], origin[1] - 0.4, origin[2] + 1.6e-8],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, -1.0],
+        radius,
+    ));
+    let selected = crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
+        &mut within,
+        points,
+        [(frame, [[0.0, std::f64::consts::FRAC_PI_2], [0.0, 1.0]])],
+        tolerances,
+    )
+    .expect("small-radius arc within position-scaled tolerance should be admitted");
+    assert!((selected[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-6);
+
+    // Shift beyond position-scaled tolerance (1e-6 >> 3e-8): must stay refused.
+    let mut beyond = CurveGeometry::Solved(circle_geometry(
+        [origin[0], origin[1] - 0.4, origin[2] + 1.0e-6],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, -1.0],
+        radius,
+    ));
+    assert!(
+        crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
+            &mut beyond,
+            points,
+            [(frame, [[0.0, std::f64::consts::FRAC_PI_2], [0.0, 1.0]])],
+            tolerances,
+        )
+        .is_none(),
+        "arc offset beyond position-scaled tolerance must be refused"
+    );
+
+    // Large circle at origin: 5e-7 exceeds 1e-9 * 100 = 1e-7 even though |x^2+y^2-1| = 1e-8.
+    let large_radius = 100.0;
+    let large_frame = crate::surface::PositionalCylinderFrame::new(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        large_radius,
+        None,
+    )
+    .expect("large cylinder frame");
+    let mut large_off = CurveGeometry::Solved(circle_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        large_radius,
+    ));
+    assert!(
+        crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
+            &mut large_off,
+            [[large_radius + 5.0e-7, 0.0, 0.0], [0.0, large_radius, 0.0]],
+            [(
+                large_frame,
+                [[0.0, std::f64::consts::FRAC_PI_2], [0.0, 1.0]]
+            )],
+            tolerances,
+        )
+        .is_none(),
+        "large circle point beyond position-scaled tolerance must be refused"
+    );
+}

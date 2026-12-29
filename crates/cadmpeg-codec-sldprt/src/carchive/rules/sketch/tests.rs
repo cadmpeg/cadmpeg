@@ -1,5 +1,6 @@
 //! Byte-level tests of the sketch rules.
 
+mod groups;
 mod long_tags;
 mod record_ends;
 mod region_tail;
