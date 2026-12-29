@@ -175,7 +175,8 @@ fn unit_exponents_with_plus_and_chains_agree_with_formula_parser() {
         assert_eq!(unit.0.len(), 1, "{text}");
         assert_eq!(unit.0[0].symbol, UnitSymbol::Mm, "{text}");
         assert_eq!(unit.0[0].power.get(), expected_power, "{text}");
-        let node = super::formula::parse(&format!("1 {text}")).expect(text);
+        let formula = format!("1 {text}");
+        let node = super::formula::parse(&formula).expect(text);
         let super::formula::Node::Number {
             unit: Some(parsed), ..
         } = node

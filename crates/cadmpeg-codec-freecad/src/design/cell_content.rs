@@ -213,17 +213,17 @@ impl Unit {
     }
 
     fn power(self, power: i8) -> Option<Self> {
-        let symbols = self
-            .symbols
-            .map(|symbols| {
+        let symbols = match self.symbols {
+            Some(symbols) => Some(
                 symbols
                     .into_iter()
                     .map(|(symbol, exponent)| {
                         Some((symbol, exponent.checked_mul(i32::from(power))?))
                     })
-                    .collect::<Option<Vec<_>>>()
-            })
-            .transpose()?;
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            None => None,
+        };
         Some(Self {
             quantity: Quantity::REAL.combined(self.quantity, power)?,
             scale: self.scale.powi(i32::from(power)),
