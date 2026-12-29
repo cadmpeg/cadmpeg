@@ -268,7 +268,7 @@ impl<'a> Probe<'_, 'a> {
     fn shapes<O: MemberOrder>(
         &self,
         selection: &'a Selection<O>,
-    ) -> Result<BTreeSet<Shape>, cadmpeg_ir::eval::ResourceLimit> {
+    ) -> Result<BTreeSet<Shape>, cadmpeg_core::decode::ResourceLimit> {
         let mut shapes: BTreeSet<Shape> = self
             .chains(selection)
             .into_iter()
@@ -281,7 +281,7 @@ impl<'a> Probe<'_, 'a> {
     pub(super) fn chain_operation(
         &mut self,
         operation: &'a FeatureOperation,
-    ) -> Result<(), cadmpeg_ir::eval::ResourceLimit> {
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
         match operation {
             FeatureOperation::Extrude(extrude) => self.wall(&extrude.profile, &extrude.output)?,
             FeatureOperation::Revolve(revolve) => self.wall(&revolve.profile, &revolve.output)?,
@@ -361,7 +361,7 @@ impl<'a> Probe<'_, 'a> {
         &mut self,
         path: &'a Selection<O>,
         field: &str,
-    ) -> Result<(), cadmpeg_ir::eval::ResourceLimit> {
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
         let shapes = self.shapes(path)?;
         if shapes.contains(&Shape::Branched) || shapes.contains(&Shape::Disconnected) {
             self.error(cadmpeg_ir::rule!(
@@ -378,7 +378,7 @@ impl<'a> Probe<'_, 'a> {
         &mut self,
         profile: &'a Selection<O>,
         output: &'a SolidOutput,
-    ) -> Result<(), cadmpeg_ir::eval::ResourceLimit> {
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
         let Some(BodyForm::Thin(wall)) = &output.body else {
             return Ok(());
         };
@@ -706,7 +706,7 @@ impl<'a> Probe<'_, 'a> {
         &mut self,
         profile: &'a Selection<O>,
         bends: &'a [VertexBend],
-    ) -> Result<(), cadmpeg_ir::eval::ResourceLimit> {
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
         let chains = self.chains(profile);
         let sketched = sketch::shape(self.index, profile, self.linear)?;
         if chains.iter().any(|(_, chain)| chain.shape != Shape::Open)

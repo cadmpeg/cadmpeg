@@ -44,7 +44,7 @@ fn clamped(knots: &[f64], degree: u32) -> Option<[f64; 2]> {
     (knots.first() == Some(&start) && knots.last() == Some(&end)).then_some([start, end])
 }
 
-fn ends(curve: Curve<'_>) -> Result<Option<Ends>, cadmpeg_ir::eval::ResourceLimit> {
+fn ends(curve: Curve<'_>) -> Result<Option<Ends>, cadmpeg_core::decode::ResourceLimit> {
     match curve {
         Curve::Planar(curve) => Ok(planar_ends(curve)),
         Curve::Spatial(SpatialCurve::Bounded(piece)) => spatial_ends(piece),
@@ -52,7 +52,7 @@ fn ends(curve: Curve<'_>) -> Result<Option<Ends>, cadmpeg_ir::eval::ResourceLimi
     }
 }
 
-fn spatial_ends(piece: &BoundedCurve) -> Result<Option<Ends>, cadmpeg_ir::eval::ResourceLimit> {
+fn spatial_ends(piece: &BoundedCurve) -> Result<Option<Ends>, cadmpeg_core::decode::ResourceLimit> {
     let range = piece.range.map(|range| [range.lower(), range.upper()]);
     let eval_range = |geometry: &SolvedCurveGeometry, closed_if_unbounded: bool| {
         let Some([start, end]) = range else {
@@ -157,7 +157,7 @@ pub(super) fn shape<'a, O: MemberOrder>(
     index: &DesignIndex<'a>,
     selection: &'a Selection<O>,
     tolerance: f64,
-) -> Result<Option<Shape>, cadmpeg_ir::eval::ResourceLimit> {
+) -> Result<Option<Shape>, cadmpeg_core::decode::ResourceLimit> {
     let picked = picks(selection);
     let regions = picked.iter().all(|pick| {
         pick.context.is_none()
