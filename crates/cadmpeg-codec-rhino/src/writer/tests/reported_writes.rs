@@ -419,3 +419,61 @@ fn a_free_vertex_with_a_tolerance_is_written_as_a_point_and_named() {
         "{losses:?}"
     );
 }
+
+#[test]
+fn default_native_predicates_reject_non_default_and_unknown_fields() {
+    let source = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let decoded = super::write_and_decode(&source, crate::RhinoArchiveVersion::V8).1;
+    let ns = decoded
+        .ir()
+        .native
+        .namespace_any("rhino")
+        .expect("rhino namespace");
+    let layer = &ns.arenas()["layers"][0];
+    let mut layer_fields = layer.fields().expect("layer fields");
+    layer_fields.insert("description".to_owned(), serde_json::json!("custom"));
+    let modified_layer = cadmpeg_ir::NativeRecord::new(layer.id().to_owned(), layer_fields)
+        .expect("modified layer record");
+    assert!(
+        !crate::writer::default_native_layer(&modified_layer),
+        "non-default layer description must not count as default"
+    );
+
+    let pres = &ns.arenas()["object_presentation"][0];
+    let mut pres_fields = pres.fields().expect("presentation fields");
+    pres_fields.insert("wire_density".to_owned(), serde_json::json!(5));
+    let modified_pres = cadmpeg_ir::NativeRecord::new(pres.id().to_owned(), pres_fields)
+        .expect("modified presentation record");
+    assert!(
+        !crate::writer::default_native_presentation(&modified_pres),
+        "non-default wire_density must not count as default"
+    );
+}
+
+#[test]
+fn cylinder_brep_bbox_encloses_control_points() {
+    let ir = cadmpeg_test_support::solids::solid_cylinder();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let unjoined = std::collections::BTreeSet::new();
+    let compounds = crate::writer::convert::CompoundIndex::new(&ir.geometry);
+    let (scopes, _) =
+        crate::writer::brep_scopes(&ir, &unjoined, crate::writer::Schedule::default());
+    let scope = &scopes[0];
+    let model = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let mut write = crate::writer::scope_write(
+        &ctx,
+        &model,
+        &compounds,
+        scope,
+        crate::RhinoArchiveVersion::V8,
+        crate::writer::materials::ObjectStyle::default(),
+        &std::collections::HashMap::new(),
+    )
+    .expect("scope_write");
+    let (_, built) = write.pieces.pop().expect("piece");
+    let (_, _, _, bbox) = built.expect("brep_record");
+    let arr = bbox.to_array();
+    // solid_cylinder has radius > 0 centered on origin; vertices lie only on seam x = +r, y = 0.
+    assert!(arr[0] < 0.0, "expected min_x < 0 for cylinder, got {arr:?}");
+    assert!(arr[1] < 0.0, "expected min_y < 0 for cylinder, got {arr:?}");
+}

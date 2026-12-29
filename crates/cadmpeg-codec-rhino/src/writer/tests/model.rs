@@ -132,3 +132,79 @@ fn a_face_of_another_shell_is_an_inconsistent_ownership_graph() {
     .expect("a face of another shell is inconsistent");
     assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
 }
+
+#[test]
+fn edge_endpoint_check_uses_euclidean_distance() {
+    let mut ir = right_triangle_sheet();
+    let tol = ir.tolerances.linear.get();
+    let d = 0.8 * tol;
+    // Per-axis delta d <= tol, Euclidean distance sqrt(2)*d > tol.
+    ir.geometry.points[0].set_position(
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(d, d, 0.0)).expect("finite"),
+    );
+    let model = WritableModel::try_new(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &ir,
+        &crate::writer::model::TrimChecks::default(),
+        true,
+    )
+    .expect("model builds with findings");
+    assert!(
+        model.losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::RecordInvalid.kind()
+                && loss.message.contains("edge ")
+                && loss.message.contains("endpoints disagree")
+        }),
+        "expected edge endpoint finding for Euclidean distance > tol, got {:?}",
+        model.losses
+    );
+}
+
+#[test]
+fn single_face_planar_sheet_reports_degenerate_area() {
+    let ir = super::polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+    ]);
+    let model = WritableModel::try_new(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &ir,
+        &crate::writer::model::TrimChecks::default(),
+        true,
+    )
+    .expect("model builds with findings");
+    assert!(
+        model
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("degenerate planar area")),
+        "expected degenerate planar area finding for single-face sheet, got {:?}",
+        model.losses
+    );
+}
+
+#[test]
+fn multi_face_solid_curve_count_error_does_not_say_planar_sheet() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    for face in &mut ir.geometry.faces {
+        face.name = None;
+    }
+    let extra = ir.geometry.curves[0].clone();
+    let mut extra = extra;
+    extra.id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#extra").expect("id");
+    ir.geometry.curves.push(extra);
+    let error = WritableModel::try_new(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &ir,
+        &crate::writer::model::TrimChecks::default(),
+        true,
+    )
+    .err()
+    .expect("extra curve must fail");
+    let text = error.to_string();
+    assert!(
+        !text.contains("planar sheet") && !text.contains("line curve"),
+        "misleading error text: {text}"
+    );
+}
