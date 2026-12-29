@@ -553,7 +553,7 @@ fn composite_arcs_edge_cases_guard_rescaled_apply_rate_and_keep_earlier_arcs() {
         super::composite_arcs(segments, &comp_missing, None, 1.0, &s1, 0, &lookup).len(),
         1
     );
-    let comp_unranged = comp_for(un_ranged_id);
+    let comp_unranged = comp_for(un_ranged_id.clone());
     let Some(SolvedCurveGeometry::Composite { segments, .. }) = comp_unranged.geometry.solved()
     else {
         panic!("composite");
