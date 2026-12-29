@@ -2054,7 +2054,7 @@ fn next_fb_e3_block_start(
                 }
             }
         }
-        if matches!(payload.get(pos..pos + 2), Some([0xf6, 0x00] | [0xf6, 0x01])) {
+        if matches!(payload.get(pos..pos + 2), Some([0xf6, 0x00 | 0x01])) {
             if let Some(header) = match_fb_e3_header(payload, pos + 2, table_class) {
                 return Some(header);
             }
@@ -2106,12 +2106,12 @@ fn walk_plin_info_item(
     cache: &scalar::ScalarCache,
 ) -> Option<usize> {
     // First item may open with `f7 <slot>`; subsequent items open with `e3`.
-    match payload.get(cursor)? {
-        &psb::token::ENTITY_REF => {
+    match *payload.get(cursor)? {
+        psb::token::ENTITY_REF => {
             let (_, next) = psb::reference_id(payload, cursor + 1).ok()?;
             cursor = next;
         }
-        &psb::token::COMPOUND_CLOSE => cursor += 1,
+        psb::token::COMPOUND_CLOSE => cursor += 1,
         _ => {}
     }
     let (item_type, after_type) = psb::compact_int(payload, cursor)?;
