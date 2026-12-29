@@ -506,9 +506,10 @@ Older type declarations use `PartObject`, `GrouFeatureObject`,
 `CLSID_JMGroup`, `CLSID_JMPartOwner` and `CLSID_JMPartReference`.
 `ReferencePlaneObject` keeps its name.
 `Pattern Profile Object`, `JDim Object`, `Hole Data Holder`,
-`TopologyProxyObject` and `Construction object` use `CLSID_JPatternProfile`,
-`CLSID_JDim`, `CLSID_JMHolePropData`, `CLSID_JMTopologyProxy` and
-`CLSID_JMConstruction` layouts under
+`TopologyProxyObject`, `Construction object` and
+`linear key-point extent Object` use `CLSID_JPatternProfile`,
+`CLSID_JDim`, `CLSID_JMHolePropData`, `CLSID_JMTopologyProxy`,
+`CLSID_JMConstruction` and `CLSID_JMKeyPointExtent` layouts under
 `feature.legacy-operands-assumed`.
 `ProfileSet Object`, `Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
 `Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
@@ -1588,7 +1589,8 @@ feature unresolved with `feature.extent-unread`. An end face keeps a native
 pick with the proxy identifier and the surface of its first geometry record.
 When that record does not state a surface, or the proxy holds several records,
 the feature charges `feature.selection-unread`. An end body keeps a native pick
-with its body identifier and resolves to the stored body with that identifier.
+with its body identifier. The pick refers to the state that enters the feature.
+The file does not store that state, so the pick does not state a resolved body.
 The decoder assumes that the extent ends where the profile sweep meets the
 body and charges `feature.limit-body-assumed`. An identifier without a stored
 body charges `feature.selection-unread`. All forms charge
