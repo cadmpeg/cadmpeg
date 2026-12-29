@@ -878,36 +878,13 @@ fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
             .iter()
             .map(|record| record.id().as_str())
             .collect();
-    for surface in &mut decode.ir.geometry.surfaces {
-        if let Some(record) = super::site::surface_opaque_record(&mut surface.geometry) {
-            *record = None;
-        }
-    }
-    for curve in &mut decode.ir.geometry.curves {
-        if let Some(record) = super::site::curve_opaque_record(&mut curve.geometry) {
-            *record = None;
-        }
-    }
-    for procedural in &mut decode.ir.geometry.procedural_curves {
-        procedural.edit_definition(|definition| {
-            if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Unknown {
-                record,
-                ..
-            } = definition
-            {
-                *record = None;
-            }
-        });
-    }
-    for procedural in &mut decode.ir.geometry.procedural_surfaces {
-        procedural.edit_definition(|definition| {
-            if let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Unknown { record, .. } =
-                definition
-            {
-                *record = None;
-            }
-        });
-    }
+    super::site::visit_opaque_records(
+        &mut decode.ir.geometry.surfaces,
+        &mut decode.ir.geometry.curves,
+        &mut decode.ir.geometry.procedural_curves,
+        &mut decode.ir.geometry.procedural_surfaces,
+        |record| *record = None,
+    );
     decode
         .annotations
         .retain_provenance(|id| !retained.contains(id));

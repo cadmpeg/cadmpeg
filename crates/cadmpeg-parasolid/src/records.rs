@@ -101,8 +101,14 @@ pub enum AssumedFieldLists {
     V10004,
     /// Base schema 11004.
     V11004,
+    /// Schema 12006: base 11004 with the two-field base-13006 `CURVE_DATA`
+    /// (135) list.
+    V12006,
     /// Schemas 14000 to 16100: base 13006 with the schema-30100 LIST list.
     V16100,
+    /// Schema 19008: base 13006 with the 27-field `BODY` index-map trailer and
+    /// the schema-30100 `LIST` and `POINTER_LIS_BLOCK` lists.
+    V19008,
     /// Schema 26105: base 13006 with the schema-26105 edits and an assumed
     /// part-list type.
     V26105,
@@ -127,12 +133,14 @@ impl AssumedFieldLists {
             9003 => Some(Self::V9003),
             9008 => Some(Self::V9008),
             10004 => Some(Self::V10004),
+            12006 => Some(Self::V12006),
             11004..13006 => Some(Self::V11004),
             14000..=16100 => Some(Self::V16100),
+            19008 => Some(Self::V19008),
             26105 => Some(Self::V26105),
             30000 => Some(Self::V30000),
             30100..=32001 => Some(Self::V30100),
-            35001 => Some(Self::V35001),
+            34001 | 35001 => Some(Self::V35001),
             _ => None,
         }
     }
@@ -147,10 +155,14 @@ impl AssumedFieldLists {
             | Self::V9003
             | Self::V9008
             | Self::V10004
-            | Self::V11004 => BaseVersion::V11004,
-            Self::V16100 | Self::V26105 | Self::V30000 | Self::V30100 | Self::V35001 => {
-                BaseVersion::V13006
-            }
+            | Self::V11004
+            | Self::V12006 => BaseVersion::V11004,
+            Self::V16100
+            | Self::V19008
+            | Self::V26105
+            | Self::V30000
+            | Self::V30100
+            | Self::V35001 => BaseVersion::V13006,
         }
     }
 }
@@ -167,7 +179,11 @@ impl std::fmt::Display for AssumedFieldLists {
             Self::V9008 => f.write_str("schema 9008 over base 11004"),
             Self::V10004 => f.write_str("schema 10004 over base 11004"),
             Self::V11004 => f.write_str("schema 11004"),
+            Self::V12006 => f.write_str("schema 12006 over base 11004"),
             Self::V16100 => f.write_str("base 13006 with the schema-30100 LIST list"),
+            Self::V19008 => f.write_str(
+                "schema 19008 over base 13006 with BODY index maps and schema-30100 LIST lists",
+            ),
             Self::V26105 => f.write_str("schema 26105 with an assumed type-176 list"),
             Self::V30000 => {
                 f.write_str("schema 30000 with the schema-30100 mesh and polyline lists")
