@@ -754,7 +754,36 @@ macro_rules! impl_leaf_mut {
 impl_leaf_mut!(SolvedCurveGeometry -> CurveLeafMut { Line, Circle, Ellipse, Parabola, Hyperbola, Nurbs, Polyline });
 impl_leaf_mut!(InlineCurve -> CurveLeafMut { Line, Circle, Ellipse, Parabola, Hyperbola, Nurbs, Polyline });
 
+macro_rules! impl_open_carrier {
+    ($enum:ident) => {
+        impl $enum {
+            /// Whether the carrier under every placement is a line, parabola,
+            /// or hyperbola, which has no finite domain without a stated range.
+            #[must_use]
+            pub fn is_open(&self) -> bool {
+                matches!(
+                    self.unplaced(),
+                    Self::Line(_) | Self::Parabola(_) | Self::Hyperbola(_)
+                )
+            }
+        }
+    };
+}
+
+impl_open_carrier!(SolvedCurveGeometry);
+impl_open_carrier!(InlineCurve);
+
 impl InlineCurve {
+    /// The carrier under every placement of this one.
+    #[must_use]
+    pub fn unplaced(&self) -> &Self {
+        let mut current = self;
+        while let Self::Transformed { basis, .. } = current {
+            current = basis;
+        }
+        current
+    }
+
     /// The inline form of a solved curve. A degenerate, composite or unknown
     /// curve has none.
     #[must_use]

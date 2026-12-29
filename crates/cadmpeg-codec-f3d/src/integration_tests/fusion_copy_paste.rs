@@ -274,10 +274,8 @@ fn a_cut_and_paste_links_the_moved_body_to_its_source() {
         panic!("one moved body")
     };
     let wire = wire(result.ir());
-    let paste = rows(&wire["design"]["features"])
-        .iter()
-        .find(|feature| feature["native_ref"] == scope.id.as_str())
-        .expect("the paste's feature");
+    let paste =
+        cadmpeg_test_support::wire::row(&wire["design"]["features"], "native_ref", &scope.id);
     let stored = operation(paste, "stored");
     let outputs = construction
         .body_entity_suffixes()

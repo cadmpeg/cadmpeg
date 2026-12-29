@@ -702,3 +702,54 @@ fn multi_region_twin_circle_pi_cancellation_resolves_with_assumption_flag() {
     unpaired[0].retain(|(entity, _, words)| !(entity.id() == entities[0].id() && *words == [4, 5]));
     assert!(counted_selection(&sketch, &entities, &unpaired).is_none());
 }
+
+#[test]
+fn counted_ring_notes_piece_partition_when_foreign_curve_splits_an_edge() {
+    let id = SketchId::mint("synthetic:test:id#piece-partition").unwrap();
+    let entities = vec![
+        line_entity(&id, "bottom", (0.0, 0.0), (4.0, 0.0)),
+        line_entity(&id, "right", (4.0, 0.0), (4.0, 4.0)),
+        line_entity(&id, "top", (4.0, 4.0), (0.0, 4.0)),
+        line_entity(&id, "left", (0.0, 4.0), (0.0, 0.0)),
+        line_entity(&id, "tri-a", (2.0, 0.0), (3.0, -2.0)),
+        line_entity(&id, "tri-b", (3.0, -2.0), (1.0, -2.0)),
+        line_entity(&id, "tri-c", (1.0, -2.0), (2.0, 0.0)),
+    ];
+    let sketch = sketch_with_loops(id, &[]);
+    let outer = vec![
+        (&entities[0], false, [1, 1]),
+        (&entities[1], false, [1, 1]),
+        (&entities[2], false, [1, 1]),
+        (&entities[3], false, [1, 1]),
+    ];
+    let rings = counted_ring_uses(std::slice::from_ref(&outer));
+    let selected = crate::test_support::with_decode_context(|ctx| {
+        super::super::super::arrangement_regions_matching_counted_rings(
+            &sketch,
+            &entities,
+            (&rings, true),
+            (
+                &std::collections::HashSet::new(),
+                &std::collections::HashSet::new(),
+            ),
+            PROFILE_PROGRAM_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+    .expect("outer ring with split bottom edge resolves via joined fragments");
+    assert_eq!(selected.regions.len(), 1);
+    assert!(
+        selected.assumptions.holds(ProfileNotes::PIECE_PARTITION),
+        "expected PIECE_PARTITION when outside triangle splits bottom edge"
+    );
+
+    let without_triangle = &entities[..4];
+    let plain = counted_selection(&sketch, without_triangle, &[outer])
+        .expect("outer ring without outside curves resolves");
+    assert!(
+        !plain.assumptions.holds(ProfileNotes::PIECE_PARTITION),
+        "expected no PIECE_PARTITION without foreign curve splitting an edge"
+    );
+}
