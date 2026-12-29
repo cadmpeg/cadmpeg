@@ -599,7 +599,10 @@ pub(crate) fn decode_round_edge_coordinate(
     offset: usize,
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
-    decode_with_overlay(ScalarLaneOverlay::RoundEdge, data, offset, cache)
+    if let Some(head) = positive_dict_head(*data.get(offset)?) {
+        return ieee7_dict(data, offset, head);
+    }
+    decode_tabulated_cylinder_first_coordinate(data, offset, cache)
 }
 
 /// Decode the second coordinate of a tabulated-cylinder directrix control point.
@@ -625,7 +628,10 @@ pub(crate) fn decode_two_chart_first_coordinate(
     offset: usize,
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
-    decode_with_overlay(ScalarLaneOverlay::TwoChartFirst, data, offset, cache)
+    if data.get(offset) == Some(&0x32) {
+        return ieee8(data, offset, 0xbc);
+    }
+    decode_tabulated_cylinder_first_coordinate(data, offset, cache)
 }
 
 /// Decode a `4f`, `50`, or `57` second coordinate of a legacy two-chart
@@ -968,54 +974,16 @@ pub(crate) fn decode_inline_surface_suffix_scalar(
     }
 }
 
-#[derive(Clone, Copy)]
-enum ScalarLaneOverlay {
-    RoundEdge,
-    TwoChartFirst,
-    TabulatedCylinderFirstFrame,
-    Type26Radius,
-}
-
-fn decode_with_overlay(
-    overlay: ScalarLaneOverlay,
-    data: &[u8],
-    offset: usize,
-    cache: &ScalarCache,
-) -> Option<(f64, usize)> {
-    let head = *data.get(offset)?;
-    match overlay {
-        ScalarLaneOverlay::RoundEdge => {
-            if let Some(dict) = positive_dict_head(head) {
-                return ieee7_dict(data, offset, dict);
-            }
-            decode_tabulated_cylinder_first_coordinate(data, offset, cache)
-        }
-        ScalarLaneOverlay::TwoChartFirst => {
-            if head == 0x32 {
-                return ieee8(data, offset, 0xbc);
-            }
-            decode_tabulated_cylinder_first_coordinate(data, offset, cache)
-        }
-        ScalarLaneOverlay::TabulatedCylinderFirstFrame => {
-            if head == 0x4a {
-                return ieee7(data, offset, 0x40);
-            }
-            decode_tabulated_cylinder_first_coordinate(data, offset, cache)
-        }
-        ScalarLaneOverlay::Type26Radius => match head {
-            0x0d => Some((0.25, offset + 1)),
-            0x2d => ieee8(data, offset, 0x40),
-            _ => decode_inline_surface_suffix_scalar(data, offset, cache),
-        },
-    }
-}
-
 pub(crate) fn decode_type26_radius_slot(
     body: &[u8],
     offset: usize,
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
-    decode_with_overlay(ScalarLaneOverlay::Type26Radius, body, offset, cache)
+    match body.get(offset)? {
+        0x0d => Some((named_constant(0x0d)?, offset + 1)),
+        0x2d => ieee8(body, offset, 0x40),
+        _ => decode_inline_surface_suffix_scalar(body, offset, cache),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1363,7 +1331,7 @@ fn decode_support_frame_productions(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<(FiniteVector<12>, PlaneSupportFrameLayout)>, CodecError> {
     let mut incomplete_image = false;
-    if let Some((values, cursor)) = decode_compact_plane_support(body, cache, true) {
+    if let Some((values, cursor)) = decode_direct_compact_plane_support(body, cache) {
         if cursor == body.len() {
             return Ok(Some((
                 match finite_local_system_slots(values) {
@@ -2011,7 +1979,7 @@ fn decode_plane_support_special_prefix(
     if body == CONSTANT_LOCAL_SYSTEM_IMAGE {
         return Some((CONSTANT_LOCAL_SYSTEM_SLOTS, body.len()));
     }
-    decode_compact_plane_support(body, cache, false)
+    decode_support_compact_plane_support(body, cache)
         .or_else(|| decode_orthogonal_plane_support(body, cache, true))
         .or_else(|| decode_orthogonal_plane_support(body, cache, false))
         .or_else(|| decode_reflected_component_plane_support(body, cache))
@@ -2213,79 +2181,83 @@ fn ranked_xz_plane_support(
     reflected_xz_plane_support(body, cursor, cache, first_x, first_z)
 }
 
-fn decode_compact_plane_support(
+fn decode_direct_compact_plane_support(
     body: &[u8],
     cache: &ScalarCache,
-    direct_only: bool,
 ) -> Option<([f64; 12], usize)> {
-    let (prefix_len, lane, matrix) = if direct_only {
-        match *body.get(..7)? {
-            [a, 0x18, 0xe6, b, 0x18, c, 0x18] => {
-                let parameter = signed_unit_token(a)?;
-                let normal = signed_unit_token(b)?;
-                (normal == -parameter * signed_unit_token(c)?).then_some(())?;
-                (
-                    7,
-                    PlaneOriginLane::Compact(0.0),
-                    [parameter, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, normal, 0.0],
-                )
-            }
-            [a, 0x18, 0xe5, b, 0x18, 0xe5, c] => {
-                let parameter_sign = signed_unit_token(a)?;
-                let middle_sign = signed_unit_token(b)?;
-                let normal_sign = signed_unit_token(c)?;
-                (middle_sign == parameter_sign * normal_sign).then_some(())?;
-                (
-                    7,
-                    PlaneOriginLane::Compact(normal_sign),
-                    [
-                        parameter_sign,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        0.0,
-                        normal_sign,
-                    ],
-                )
-            }
-            _ => return None,
+    let (lane, matrix) = match *body.get(..7)? {
+        [a, 0x18, 0xe6, b, 0x18, c, 0x18] => {
+            let parameter = signed_unit_token(a)?;
+            let normal = signed_unit_token(b)?;
+            (normal == -parameter * signed_unit_token(c)?).then_some(())?;
+            (
+                PlaneOriginLane::Compact(0.0),
+                [parameter, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, normal, 0.0],
+            )
         }
-    } else if let Some(&[0x18, 0xe4, a, 0x18, 0x0f, 0x18, c, 0x18, 0xe4]) = body.get(..9) {
-        let parameter_sign = match (a, c) {
-            (0x0f, 0x10) => -1.0,
-            (0x10, 0x0f) => 1.0,
-            _ => return None,
-        };
-        (
-            9,
-            PlaneOriginLane::Compact(0.0),
-            [0.0, 0.0, parameter_sign, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
-        )
-    } else if let Some(&[0x18, 0xe4, a, b, 0x18, 0xe5, c, 0x18]) = body.get(..8) {
-        let (first_y, second_z) = match (a, b, c) {
-            (0x0f, 0xe4, 0x0f) => (1.0, 1.0),
-            (0x10, 0xe4, 0x0f) => (-1.0, 1.0),
-            (0x10, 0x0f, 0x10) => (1.0, -1.0),
-            (0x0f, 0x10, 0x10) => (-1.0, -1.0),
-            _ => return None,
-        };
-        (
-            8,
-            PlaneOriginLane::Compact(0.0),
-            [0.0, first_y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, second_z],
-        )
-    } else if body.starts_with(&[0x18, 0x0f, 0x18, 0xe5, 0x0f, 0xe4, 0x18, 0xe4]) {
-        (
-            8,
-            PlaneOriginLane::Support,
-            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0],
-        )
-    } else {
-        return None;
+        [a, 0x18, 0xe5, b, 0x18, 0xe5, c] => {
+            let parameter_sign = signed_unit_token(a)?;
+            let middle_sign = signed_unit_token(b)?;
+            let normal_sign = signed_unit_token(c)?;
+            (middle_sign == parameter_sign * normal_sign).then_some(())?;
+            (
+                PlaneOriginLane::Compact(normal_sign),
+                [
+                    parameter_sign,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    normal_sign,
+                ],
+            )
+        }
+        _ => return None,
     };
+    plane_support_with_origin(body, 7, cache, lane, matrix)
+}
+
+fn decode_support_compact_plane_support(
+    body: &[u8],
+    cache: &ScalarCache,
+) -> Option<([f64; 12], usize)> {
+    let (prefix_len, lane, matrix) =
+        if let Some(&[0x18, 0xe4, a, 0x18, 0x0f, 0x18, c, 0x18, 0xe4]) = body.get(..9) {
+            let parameter_sign = match (a, c) {
+                (0x0f, 0x10) => -1.0,
+                (0x10, 0x0f) => 1.0,
+                _ => return None,
+            };
+            (
+                9,
+                PlaneOriginLane::Compact(0.0),
+                [0.0, 0.0, parameter_sign, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            )
+        } else if let Some(&[0x18, 0xe4, a, b, 0x18, 0xe5, c, 0x18]) = body.get(..8) {
+            let (first_y, second_z) = match (a, b, c) {
+                (0x0f, 0xe4, 0x0f) => (1.0, 1.0),
+                (0x10, 0xe4, 0x0f) => (-1.0, 1.0),
+                (0x10, 0x0f, 0x10) => (1.0, -1.0),
+                (0x0f, 0x10, 0x10) => (-1.0, -1.0),
+                _ => return None,
+            };
+            (
+                8,
+                PlaneOriginLane::Compact(0.0),
+                [0.0, first_y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, second_z],
+            )
+        } else if body.starts_with(&[0x18, 0x0f, 0x18, 0xe5, 0x0f, 0xe4, 0x18, 0xe4]) {
+            (
+                8,
+                PlaneOriginLane::Support,
+                [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0],
+            )
+        } else {
+            return None;
+        };
     plane_support_with_origin(body, prefix_len, cache, lane, matrix)
 }
 
@@ -2705,8 +2677,9 @@ pub(crate) fn decode_stateful_scalar_run(
         }
         if token == 0x00 {
             if let Some(base) = body.get(cursor + 1).copied().and_then(sweep::angle) {
-                let low = *body.get(cursor + 2)?;
-                let value = f64::from_bits((base.to_bits() & !0xff) | u64::from(low));
+                let mut view = View::over_retained(body);
+                view.seek(cursor + 2)?;
+                let value = replace_constant_tail(base, &mut view, 1)?;
                 return value.is_finite().then_some((value, 1, cursor + 3));
             }
         }
@@ -2937,12 +2910,10 @@ pub(crate) fn decode_tabulated_cylinder_first_frame_coordinate(
     offset: usize,
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
-    decode_with_overlay(
-        ScalarLaneOverlay::TabulatedCylinderFirstFrame,
-        data,
-        offset,
-        cache,
-    )
+    if data.get(offset) == Some(&0x4a) {
+        return ieee7(data, offset, 0x40);
+    }
+    decode_tabulated_cylinder_first_coordinate(data, offset, cache)
 }
 
 pub(crate) fn decode_positive_dict(data: &[u8], offset: usize) -> Option<(f64, usize)> {
@@ -3064,9 +3035,9 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
     let mut raw = [0_u8; 8];
     match head {
         0x00..=0x02 => {
-            raw = constant_bits(view.u8()?)?.to_be_bytes();
-            let low = usize::from(head) + 1;
-            raw.get_mut(8 - low..)?.copy_from_slice(view.take(low)?);
+            let base = f64::from_bits(constant_bits(view.u8()?)?);
+            return replace_constant_tail(base, view, usize::from(head) + 1)
+                .filter(|value| value.is_finite());
         }
         0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}

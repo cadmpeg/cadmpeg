@@ -102,16 +102,20 @@ pub(crate) fn bounded_rotation_cylinder_frame(
         [corners[0], corners[1], corners[2]],
         [corners[3], corners[4], corners[5]],
     ];
-    frame
-        .patch_box_agrees(
-            bounds,
-            corners_2,
-            super::BoxWitnessMode::ComputedInside {
-                origin,
-                radius,
-                axis_index,
-            },
-        )
+    let axes = frame.patch_box_intervals(bounds, corners_2)?;
+    axes.into_iter()
+        .enumerate()
+        .all(|(i, [stored, computed])| {
+            if i == axis_index {
+                return super::inline_close(stored[0], computed[0])
+                    && super::inline_close(stored[1], computed[1]);
+            }
+            let tol = EPS_SURFACE_AGREEMENT * origin[i].abs().max(radius).max(1.0);
+            stored[0] >= origin[i] - radius - tol
+                && stored[1] <= origin[i] + radius + tol
+                && stored[0] <= computed[0] + tol
+                && stored[1] >= computed[1] - tol
+        })
         .then_some(())?;
     frame.parameter_bounds = Some(bounds);
     Some(frame)

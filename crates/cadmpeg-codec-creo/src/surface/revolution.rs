@@ -134,6 +134,7 @@ fn bounded_frame(
 }
 
 fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bool {
+    let axis = frame.frame().axis();
     let scale = envelope
         .corners
         .into_iter()
@@ -141,15 +142,18 @@ fn agrees(envelope: Envelope, frame: PositionalCylinderFrame, exact: bool) -> bo
         .chain(frame.frame().origin())
         .map(f64::abs)
         .fold(frame.radius().get().max(1.0), f64::max);
-    frame.patch_box_agrees(
-        envelope.bounds,
-        envelope.corners,
-        super::BoxWitnessMode::StoredInside {
-            axial_exact: exact,
-            extent_tol: ENVELOPE_EXTENT_TOLERANCE * scale,
-            exact_tol: EPS_INLINE_WITNESS * scale,
-        },
-    )
+    let Some(axes) = frame.patch_box_intervals(envelope.bounds, envelope.corners) else {
+        return false;
+    };
+    axes.into_iter().enumerate().all(|(i, [stored, computed])| {
+        let ext = ENVELOPE_EXTENT_TOLERANCE * scale;
+        let tol = EPS_INLINE_WITNESS * scale;
+        let equal = exact || axis[i].abs() >= 1.0 - super::EPS_INLINE_FRAME;
+        super::box_interval_excess(stored, computed, ext).is_some()
+            && (!equal
+                || ((stored[0] - computed[0]).abs() <= tol
+                    && (stored[1] - computed[1]).abs() <= tol))
+    })
 }
 
 pub(super) fn named_boundary(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {

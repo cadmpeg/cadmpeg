@@ -147,11 +147,7 @@ impl Envelope {
                 .chain(self.axial)
                 .map(f64::abs)
                 .fold(radius.max(1.0), f64::max);
-        frame.patch_box_agrees(
-            [self.angular, self.axial],
-            self.corners,
-            super::super::BoxWitnessMode::Exact { tol: tolerance },
-        )
+        frame.patch_box_matches_exactly([self.angular, self.axial], self.corners, tolerance)
     }
 }
 

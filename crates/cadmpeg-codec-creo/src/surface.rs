@@ -916,66 +916,18 @@ pub(super) fn angular_interval_valid(bounds: [f64; 2]) -> bool {
     span > 0.0 && span <= std::f64::consts::TAU + EPS_INLINE_WITNESS
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum BoxWitnessMode {
-    Exact {
-        tol: f64,
-    },
-    StoredInside {
-        axial_exact: bool,
-        extent_tol: f64,
-        exact_tol: f64,
-    },
-    ComputedInside {
-        origin: [f64; 3],
-        radius: f64,
-        axis_index: usize,
-    },
-}
-
 impl PositionalCylinderFrame {
-    pub(super) fn patch_box_agrees(
+    pub(super) fn patch_box_matches_exactly(
         &self,
         bounds: [[f64; 2]; 2],
         corners: [[f64; 3]; 2],
-        mode: BoxWitnessMode,
+        tol: f64,
     ) -> bool {
-        let Some(axes) = self.patch_box_intervals(bounds, corners) else {
-            return false;
-        };
-        let axis = self.frame().axis();
-        axes.into_iter()
-            .enumerate()
-            .all(|(i, [stored, computed])| match mode {
-                BoxWitnessMode::Exact { tol } => {
+        self.patch_box_intervals(bounds, corners)
+            .is_some_and(|axes| {
+                axes.into_iter().all(|[stored, computed]| {
                     (stored[0] - computed[0]).abs() <= tol && (stored[1] - computed[1]).abs() <= tol
-                }
-                BoxWitnessMode::StoredInside {
-                    axial_exact,
-                    extent_tol,
-                    exact_tol,
-                } => {
-                    let equal = axial_exact || axis[i].abs() >= 1.0 - EPS_INLINE_FRAME;
-                    box_interval_excess(stored, computed, extent_tol).is_some()
-                        && (!equal
-                            || ((stored[0] - computed[0]).abs() <= exact_tol
-                                && (stored[1] - computed[1]).abs() <= exact_tol))
-                }
-                BoxWitnessMode::ComputedInside {
-                    origin,
-                    radius,
-                    axis_index,
-                } => {
-                    if i == axis_index {
-                        return inline_close(stored[0], computed[0])
-                            && inline_close(stored[1], computed[1]);
-                    }
-                    let tol = EPS_SURFACE_AGREEMENT * origin[i].abs().max(radius).max(1.0);
-                    stored[0] >= origin[i] - radius - tol
-                        && stored[1] <= origin[i] + radius + tol
-                        && stored[0] <= computed[0] + tol
-                        && stored[1] >= computed[1] - tol
-                }
+                })
             })
     }
 }
@@ -7446,11 +7398,7 @@ fn envelope_scalar(head: u8, view: &mut cadmpeg_core::decode::View<'_>) -> Optio
         return crate::scalar::frame_scalar(head, view);
     };
     view.skip(1)?;
-    let mut raw = angle.to_be_bytes();
-    let low = usize::from(head) + 1;
-    raw.get_mut(8 - low..)?.copy_from_slice(view.take(low)?);
-    // endian-exception: reconstructed-scalar
-    let value = f64::from_be_bytes(raw);
+    let value = scalar::replace_constant_tail(angle, view, usize::from(head) + 1)?;
     value.is_finite().then_some(value)
 }
 

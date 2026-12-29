@@ -95,11 +95,7 @@ impl Envelope {
             .fold(1.0, f64::max);
         let tol = EPS_SURFACE_AGREEMENT * scale;
         on_model_axes
-            && frame.patch_box_agrees(
-                [self.angular, self.axial],
-                self.corners,
-                super::BoxWitnessMode::Exact { tol },
-            )
+            && frame.patch_box_matches_exactly([self.angular, self.axial], self.corners, tol)
     }
 
     fn inline_frame(
