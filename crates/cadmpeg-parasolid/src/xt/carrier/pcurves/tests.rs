@@ -894,28 +894,26 @@ fn tolerant_intersection_without_solved_carrier_completes_from_nurbs_boundary() 
     let s0 = NurbsSurface::from_lanes(
         axis(),
         axis(),
-        NurbsSurfaceLanes::from_lanes(
+        NurbsSurfaceLanes::new(
             vec![
                 vec![p0, p1],
                 vec![Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0)],
             ],
             None,
-        )
-        .unwrap(),
+        ),
         false,
     )
     .unwrap();
     let s1 = NurbsSurface::from_lanes(
         axis(),
         axis(),
-        NurbsSurfaceLanes::from_lanes(
+        NurbsSurfaceLanes::new(
             vec![
                 vec![p0, p1],
                 vec![Point3::new(0.0, 0.0, 10.0), Point3::new(0.0, 10.0, 10.0)],
             ],
             None,
-        )
-        .unwrap(),
+        ),
         false,
     )
     .unwrap();
