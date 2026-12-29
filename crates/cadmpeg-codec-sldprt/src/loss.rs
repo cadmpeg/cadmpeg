@@ -626,6 +626,8 @@ pub(crate) enum SldprtLossCode {
     /// first is read as the axis (open item DI-86).
     DesignRevolveAxisFirstLineAssumed,
     DesignRevolveProfileDiffers,
+    DesignProfileContourUnmatched,
+    DesignProfileContourPassedOver,
     DesignRevolveProfileUnchecked,
     DesignRevolveSenseAssumed,
     DesignRevolveSecondAngleAssumed,
@@ -1117,6 +1119,8 @@ impl SldprtLossCode {
             Self::DesignRevolveAxisDerived => "design.revolve-axis-derived",
             Self::DesignRevolveAxisFirstLineAssumed => "design.revolve-axis-first-line-assumed",
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
+            Self::DesignProfileContourUnmatched => "design.profile-contour-unmatched",
+            Self::DesignProfileContourPassedOver => "design.profile-contour-passed-over",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignRevolveSecondAngleAssumed => "design.revolve-second-angle-assumed",
@@ -1564,6 +1568,8 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisFirstLineAssumed
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
+            | Self::DesignProfileContourUnmatched
+            | Self::DesignProfileContourPassedOver
             | Self::DesignRevolveSenseAssumed
             | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
@@ -1845,6 +1851,8 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveAxisFirstLineAssumed
             | Self::DesignRevolveProfileDiffers
+            | Self::DesignProfileContourUnmatched
+            | Self::DesignProfileContourPassedOver
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
             | Self::DesignRevolveSecondAngleAssumed
@@ -2574,6 +2582,8 @@ mod tests {
                 "design.revolve-axis-derived",
                 "design.revolve-axis-first-line-assumed",
                 "design.revolve-profile-differs",
+                "design.profile-contour-unmatched",
+                "design.profile-contour-passed-over",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",
                 "design.revolve-second-angle-assumed",

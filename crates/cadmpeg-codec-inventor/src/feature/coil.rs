@@ -26,7 +26,8 @@ pub(crate) enum NativeReason {
     Operation,
     Profile,
     Axis,
-    Polarity,
+    Extent,
+    Operands,
 }
 
 impl NativeReason {
@@ -37,7 +38,10 @@ impl NativeReason {
             Self::Operation => "slot 0 requires its Coil operation and input/result body joins",
             Self::Profile => "slot 1 requires its Coil profile selection",
             Self::Axis => "slot 2 requires its Coil axis controls and orientation",
-            Self::Polarity => "slot 3 Boolean construction role and polarity are unresolved",
+            Self::Extent => "slot 5 requires a supported Coil extent enumeration",
+            Self::Operands => {
+                "slot 3 axis-orientation boolean, shape parameters, end options, profile join, or result body are unresolved"
+            }
         }
     }
 
@@ -70,7 +74,10 @@ pub(crate) fn admission<'a>(
             && record.identity.type_id.as_str() == crate::pmdc::type_id_string(expected))
         .then_some(record)
     };
-    if slot(0, super::PART_OPERATION_TYPE).and_then(PmDcFeatureProperty::part_operation) != Some(1)
+    if slot(0, super::PART_OPERATION_TYPE)
+        .and_then(PmDcFeatureProperty::part_operation)
+        .and_then(super::operation::BodyBoolean::from_code)
+        .is_none()
     {
         return Err(NativeReason::Operation);
     }
@@ -98,7 +105,19 @@ pub(crate) fn admission<'a>(
     }) {
         return Err(NativeReason::Axis);
     }
-    Err(NativeReason::Polarity)
+    if !slot(5, EXTENT_TYPE).is_some_and(|record| {
+        matches!(
+            record.kind,
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Auxiliary,
+                type_value: 3,
+                value: 0..=3,
+            }
+        )
+    }) {
+        return Err(NativeReason::Extent);
+    }
+    Err(NativeReason::Operands)
 }
 
 pub(crate) fn native_losses(
@@ -363,4 +382,86 @@ fn end_options(
         options.insert(key, NativeOption::Angle(Dimension::Literal(angle(slot)?)));
     }
     Some(options)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::tests::{reference_list, test_feature, test_property};
+    use crate::feature::{PmDcFeatureEnumFamily, BOUNDARY_PATCH_TYPE, PART_OPERATION_TYPE};
+    use crate::record_identity::RecordTypeId;
+    use crate::sketch::spatial::WORK_AXIS_TYPE;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    fn typed_property(
+        ordinal: u32,
+        type_id: [u8; 16],
+        kind: PmDcFeaturePropertyKind,
+    ) -> PmDcFeatureProperty {
+        let mut property = test_property(ordinal, kind);
+        property.identity.type_id = RecordTypeId::from_bytes(type_id);
+        property
+    }
+
+    fn coil_with_op(op: u16) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
+        let mut slots = [(0, 0); 20];
+        for (i, slot) in slots.iter_mut().enumerate() {
+            *slot = (i, u32::try_from(i + 1).expect("slot"));
+        }
+        let feature = test_feature(0, 20, &slots);
+        let properties = vec![
+            typed_property(
+                1,
+                PART_OPERATION_TYPE,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::PartOperation,
+                    type_value: 5,
+                    value: op,
+                },
+            ),
+            typed_property(
+                2,
+                BOUNDARY_PATCH_TYPE,
+                PmDcFeaturePropertyKind::References {
+                    family: PmDcFeatureReferenceFamily::BoundaryPatch,
+                    items: reference_list(&[0x20]),
+                },
+            ),
+            typed_property(
+                3,
+                WORK_AXIS_TYPE,
+                PmDcFeaturePropertyKind::WorkAxis {
+                    entity_flags: 0,
+                    values: vec![0, 0],
+                    origin: [FiniteReal::new(0.0).unwrap(); 3],
+                    span: [
+                        FiniteReal::new(0.0).unwrap(),
+                        FiniteReal::new(0.0).unwrap(),
+                        FiniteReal::new(1.0).unwrap(),
+                    ],
+                    references: reference_list(&[]),
+                    marker: false,
+                    state: 0,
+                },
+            ),
+        ];
+        (feature, properties)
+    }
+
+    #[test]
+    fn admission_accepts_all_body_boolean_operations_and_does_not_report_polarity() {
+        for op in [1_u16, 2, 3, 4] {
+            let (feature, properties) = coil_with_op(op);
+            let reason = admission(&feature, |ordinal| {
+                properties
+                    .iter()
+                    .find(|p| p.identity.record_ordinal == ordinal)
+            })
+            .expect_err("missing extent refuses coil");
+            assert!(
+                !matches!(reason, NativeReason::Operands | NativeReason::Operation),
+                "op {op} misreported as {reason:?}"
+            );
+        }
+    }
 }

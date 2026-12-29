@@ -73,6 +73,9 @@ pub(super) fn project_surface(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<super::result::FeatureResult, cadmpeg_core::CodecError>> {
     let projected = super::project_surface_extrusion(ctx, source, label, index, losses);
+    if projected.is_none() {
+        losses.push(operand_loss());
+    }
     let operations = index.operations.borrow();
     if let (Some(Ok(_)), Some(operation)) = (&projected, operations.get(&source.id())) {
         if operation.has_native_section() {

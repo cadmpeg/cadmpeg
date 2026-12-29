@@ -163,7 +163,18 @@ pub(super) fn ring_holds(
                 pieces = with_ends;
             }
         }
-        let Some(piece) = pieces.numbered(*ordinal, *count) else {
+        let runs = |[low, high]: [f64; 2]| {
+            ring.fragments.iter().any(|fragment| {
+                fragment.curve.entity == member.entity
+                    && fragment
+                        .range
+                        .is_some_and(|[from, to]| (low..=high).contains(&f64::midpoint(from, to)))
+            })
+        };
+        let Some(piece) = pieces
+            .numbered(*ordinal, *count)
+            .or_else(|| pieces.numbered_through_ends(*ordinal, *count, runs))
+        else {
             return Ok(false);
         };
         member_pieces.push((
