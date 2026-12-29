@@ -685,6 +685,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.brep-incomplete",
+            "kind": "geometry_not_transferred",
+            "namespace": "creo"
+          }
+        },
+        "message": "No B-rep face was emitted: no geometry section was recognized in this container (unknown layout, 2 section(s)). 1 PSB geometry section(s) were preserved verbatim as unknown records.",
+        "severity": "blocking"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "feature.neutral-semantics-incomplete",
             "kind": "feature_history_retained",
             "namespace": "creo"

@@ -872,6 +872,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.brep-incomplete",
+            "kind": "geometry_not_transferred",
+            "namespace": "creo"
+          }
+        },
+        "message": "No B-rep face was emitted: 1 typed surface row(s) were decoded without a usable boundary. 1 PSB geometry section(s) were preserved verbatim as unknown records.",
+        "severity": "blocking"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "carrier.positional-cylinders",
             "kind": "carrier_summary",
             "namespace": "creo"
@@ -879,6 +891,18 @@
         },
         "message": "Transferred 1 exact positional cylinder carrier(s) from complete per-instance parameter bodies.",
         "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "topology.incomplete-components",
+            "kind": "topology_not_transferred",
+            "namespace": "creo"
+          }
+        },
+        "message": "Native curve half-edges and closed loops were decoded. Components with complete solved boundaries and unique face orientations transfer as body/region/shell/face/loop/coedge/edge/vertex graphs; multi-loop faces use strict containment in a placed or boundary-proven plane. Remaining components require face-instance partitioning, surface parameter bindings, curve geometry, or vertex coordinates.",
+        "severity": "blocking"
       },
       {
         "code": {

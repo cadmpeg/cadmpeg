@@ -531,6 +531,18 @@
         },
         "message": "PSB container decoded structurally: 1 section(s), unknown layout, VisibGeom namespace census srf_array=n/a / crv_array=n/a; 0 typed surface rows (0 transferred surface carrier(s)), 0 labeled curve prototypes, 0 canonical curve-topology rows (0 transferred curve carrier(s)), 0 closed native loops, and 0 display tessellation(s).",
         "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.brep-incomplete",
+            "kind": "geometry_not_transferred",
+            "namespace": "creo"
+          }
+        },
+        "message": "No B-rep face was emitted: no geometry section was recognized in this container (unknown layout, 1 section(s)). 1 PSB geometry section(s) were preserved verbatim as unknown records.",
+        "severity": "blocking"
       }
     ],
     "notes": [
