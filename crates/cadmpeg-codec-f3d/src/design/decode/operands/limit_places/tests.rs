@@ -232,6 +232,15 @@ fn malformed_wrapper_and_path_records_are_rejected() {
         .unwrap();
     bad_root[path_at + 29] = b'1';
     assert_eq!(reader(&bad_root).place(SCOPE, 100), None);
+
+    let mut bad_inline_type = locator(3, None, &KEYS);
+    let ref_at = wrapper_at + 26;
+    let mut typed = bad_inline_type[ref_at..ref_at + 9].to_vec();
+    typed.extend_from_slice(&36_u32.to_le_bytes());
+    typed.extend_from_slice(PATH_WRAPPER_TYPE_GUID.as_bytes());
+    typed.extend_from_slice(&[0, 0]);
+    bad_inline_type.splice(ref_at..ref_at + 11, typed);
+    assert_eq!(reader(&bad_inline_type).place(SCOPE, 100), None);
 }
 
 mod combine_tools;

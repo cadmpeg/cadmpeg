@@ -1,4 +1,4 @@
-use super::{Cursor, MeshOperationFraming, MeshOperationRecords, SourceRecord};
+use super::{seek_source_list, Cursor, MeshOperationFraming, MeshOperationRecords, SourceRecord};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_separate_common_envelope as envelope;
 use crate::layout::mesh_separate_scope_tail as tail;
@@ -352,14 +352,12 @@ impl<'a> MeshOperationRecords<'a> {
             role: None,
             framing: None,
         };
-        let mut cursor = Cursor::new(frame);
         let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
-            if !zeros_in(frame.window(), prefix::ZERO_RUN_9..prefix::FLAG + 1) {
-                return Ok(Err(MeshOperationFraming("Separate source prefix")));
-            }
-            if cursor.view.seek(frame.start() + prefix::FLAG + 1).is_none() {
-                return Ok(Err(MeshOperationFraming("Separate source prefix")));
-            }
+            let mut cursor =
+                match seek_source_list(frame, prefix::FLAG + 1, "Separate source prefix") {
+                    Ok(cursor) => cursor,
+                    Err(error) => return Ok(Err(error)),
+                };
             if !member {
                 details.run = cursor.run(ctx, self, Role::Source(SourceRecord::Member))?;
                 if let Some(error) = details.run.framing {

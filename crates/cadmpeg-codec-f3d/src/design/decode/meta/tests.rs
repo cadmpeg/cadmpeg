@@ -1100,3 +1100,38 @@ fn origin_role_cache_reflects_unsampled_changes_at_the_same_address() {
     let second = super::classify_origin_entity(&rows, "f3d:Design/BulkStream.dat", 101);
     assert_eq!(second, super::OriginClassification::Unknown);
 }
+
+#[test]
+fn stream_types_fingerprint_hashes_module_and_base_type_guid() {
+    let make = |module: &str, base: Option<&str>| {
+        vec![SegmentType::try_new(
+            "f3d:Design/MetaStream.dat:design-type#0".to_owned(),
+            SegmentTypeData {
+                byte_offset: 0,
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(vec![
+                    cadmpeg_f3d_native::records::identity::Located {
+                        value: 100,
+                        offset: 0,
+                    },
+                ]),
+                ..crate::design::test_support::design_type(
+                    "11111111-1111-1111-1111-111111111111",
+                    base,
+                    1,
+                    module,
+                    Vec::new(),
+                )
+            },
+        )
+        .unwrap()]
+    };
+    let a = super::full_stream_types_fingerprint(&make("Fusion", None));
+    let b = super::full_stream_types_fingerprint(&make("Other", None));
+    let c = super::full_stream_types_fingerprint(&make(
+        "Fusion",
+        Some("22222222-2222-2222-2222-222222222222"),
+    ));
+    assert_ne!(a, b);
+    assert_ne!(a, c);
+    assert_ne!(b, c);
+}

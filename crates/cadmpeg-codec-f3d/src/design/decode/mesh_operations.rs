@@ -998,6 +998,22 @@ pub(crate) struct MeshOperationRecords<'a> {
     registrations: cadmpeg_f3d_native::history_records::fast_map::FastMap<u64, Option<usize>>,
 }
 
+pub(super) fn seek_source_list<'a>(
+    mut frame: View<'a>,
+    start_offset: usize,
+    field: &'static str,
+) -> Result<Cursor<'a>, MeshOperationFraming> {
+    if !zeros_in(frame.window(), member::ZERO_RUN_10..member::BODY_REFERENCE) {
+        return Err(MeshOperationFraming(field));
+    }
+    let at = frame
+        .start()
+        .checked_add(start_offset)
+        .ok_or(MeshOperationFraming(field))?;
+    frame.seek(at).ok_or(MeshOperationFraming(field))?;
+    Ok(Cursor::new(frame))
+}
+
 impl<'a> MeshOperationRecords<'a> {
     pub(crate) fn index(
         bytes: View<'a>,
@@ -1132,17 +1148,15 @@ impl<'a> MeshOperationRecords<'a> {
         self.record(record_index, field, guid, base, module, version)
     }
 
-    fn source_list_record(
+    fn source_list_cursor(
         &self,
         record_index: u32,
+        start_offset: usize,
         field: &'static str,
         source: SourceRecord,
-    ) -> Result<&'a [u8], MeshOperationFraming> {
-        let record = self.source_record(record_index, field, source)?.window();
-        if !zeros_in(record, member::ZERO_RUN_10..member::BODY_REFERENCE) {
-            return Err(MeshOperationFraming(field));
-        }
-        Ok(record)
+    ) -> Result<Cursor<'a>, MeshOperationFraming> {
+        let frame = self.source_record(record_index, field, source)?;
+        seek_source_list(frame, start_offset, field)
     }
 
     pub(crate) fn group_body_references(
@@ -1158,16 +1172,15 @@ impl<'a> MeshOperationRecords<'a> {
             framing: None,
         };
         let result = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
-            let record =
-                match self.source_list_record(group, "source group record", SourceRecord::Group) {
-                    Ok(record) => record,
-                    Err(error) => return Ok(Err(error)),
-                };
-            let mut cursor =
-                match Cursor::at(record, group::MEMBER_COUNT, "source group member count") {
-                    Ok(cursor) => cursor,
-                    Err(error) => return Ok(Err(error)),
-                };
+            let mut cursor = match self.source_list_cursor(
+                group,
+                group::MEMBER_COUNT,
+                "source group record",
+                SourceRecord::Group,
+            ) {
+                Ok(cursor) => cursor,
+                Err(error) => return Ok(Err(error)),
+            };
             let declared = match cursor.u32("source group member count") {
                 Ok(declared) => declared,
                 Err(error) => return Ok(Err(error)),
@@ -1205,15 +1218,11 @@ impl<'a> MeshOperationRecords<'a> {
                 };
                 *member = index;
                 let read = (|| -> Result<_, MeshOperationFraming> {
-                    let record = self.source_list_record(
+                    let mut cursor = self.source_list_cursor(
                         index,
+                        member::BODY_REFERENCE,
                         "source member record",
                         SourceRecord::Member,
-                    )?;
-                    let mut cursor = Cursor::at(
-                        record,
-                        member::BODY_REFERENCE,
-                        "source member body reference",
                     )?;
                     let body = cursor.reference("source member body reference")?;
                     Ok((body, selection_words(&mut cursor)))

@@ -1172,6 +1172,21 @@ fn full_stream_types_fingerprint(types: &[SegmentType]) -> u64 {
         hasher.write_u8(0);
         hasher.write(design_type.type_guid.as_str().as_bytes());
         hasher.write_u8(0);
+        hasher.write(design_type.module.as_bytes());
+        hasher.write_u8(0);
+        match &design_type.base_type_guid {
+            cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Absent => hasher.write_u8(0),
+            cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::EmptyRoot { offset } => {
+                hasher.write_u8(1);
+                hasher.write_u64(*offset);
+            }
+            cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid { value, offset } => {
+                hasher.write_u8(2);
+                hasher.write_u64(*offset);
+                hasher.write(value.as_str().as_bytes());
+                hasher.write_u8(0);
+            }
+        }
         hasher.write_usize(design_type.entities.len());
         let mut ent_xor = 0_u64;
         for &entity_id in design_type.entities.values() {

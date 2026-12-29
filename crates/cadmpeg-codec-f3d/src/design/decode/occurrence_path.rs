@@ -4,6 +4,7 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use cadmpeg_f3d_native::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 
 use super::scopes::shared_frames::zero_run_end;
@@ -18,6 +19,7 @@ pub(crate) const PATH_WRAPPER_VERSION: u32 = 1;
 pub(crate) const TYPED_OCCURRENCE_PATH_VERSION: u32 = 4;
 pub(crate) const OCCURRENCE_KEY_LIMIT: usize = 64;
 pub(super) const PATH_ZEROS: usize = 10;
+const LOCAL_REFERENCE_LEN: usize = 11;
 const ROOT_KEY_TEXT: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Validate a single-path `FF415D89` wrapper frame and return its referenced
@@ -34,8 +36,13 @@ pub(super) fn parse_wrapper_path(frame: &[u8]) -> Option<u32> {
         return None;
     }
     let mut at = wrapper::PATH_REFERENCE;
-    let (path, _) = take_reference(frame, &mut at)?.into_local()?;
-    let extra = at.checked_sub(wrapper::PATH_REFERENCE)?.checked_sub(11)?;
+    let (path, inline_type) = take_reference(frame, &mut at)?.into_local()?;
+    if inline_type.is_some_and(|guid| !guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID)) {
+        return None;
+    }
+    let extra = at
+        .checked_sub(wrapper::PATH_REFERENCE)?
+        .checked_sub(LOCAL_REFERENCE_LEN)?;
     (at == frame.len() && frame.len() == wrapper::LEN.checked_add(extra)?)
         .then(|| u32::try_from(path).ok())?
 }

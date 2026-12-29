@@ -3212,7 +3212,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | its eleven-byte indexed header, ten zero bytes |
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | its eleven-byte indexed header, ten zero bytes |
-| 21 | 1 | `constant_one_byte` | `u8` | little | spec | byte value 1 at offset 21 |
+| 21 | 1 | `constant_one_byte` | `u8` | little | spec | byte value 0 or 1 at offset 21 |
 | 22 | 4 | `constant_one_word` | `u32` | little | spec | u32 value 1 at offset 22 |
 | 26 | 11 | `path_reference` | `bytes[11]` | little | spec | a marked reference to path record `N+1` at offset 26 |
 

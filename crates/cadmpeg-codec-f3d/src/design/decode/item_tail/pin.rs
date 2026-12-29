@@ -17,7 +17,7 @@ use crate::layout::{occurrence_pin_locator_tail as locator_tail, occurrence_pin_
 use crate::metastream::MetaStream;
 use cadmpeg_f3d_native::bytes::local_reference_target;
 use cadmpeg_f3d_native::records::entity_header::{
-    DesignFeatureTimeline, DesignTimelinePin, PIN_TYPE_GUID,
+    DesignFeatureTimeline, DesignTimelinePin, SegmentTypeData, PIN_TYPE_GUID,
 };
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
@@ -38,10 +38,6 @@ impl ItemTails<'_> {
             })
             .flat_map(|registered| registered.entities.values().copied())
             .collect::<HashSet<u64>>();
-        let versions = crate::metastream::sole_types(meta.types.iter())
-            .into_iter()
-            .map(|(entity, row)| (entity, row.version))
-            .collect();
         timeline
             .frame()
             .items()
@@ -50,17 +46,13 @@ impl ItemTails<'_> {
             .filter_map(|item| {
                 Some(DesignTimelinePin {
                     record_index: item.value,
-                    occurrence_keys: self.pinned_path(item.value, &versions)?,
+                    occurrence_keys: self.pinned_path(item.value, &meta.types)?,
                 })
             })
             .collect()
     }
 
-    fn pinned_path(
-        &self,
-        pin: u64,
-        versions: &std::collections::HashMap<u64, u32>,
-    ) -> Option<Vec<DesignOccurrenceKey>> {
+    fn pinned_path(&self, pin: u64, types: &[SegmentTypeData]) -> Option<Vec<DesignOccurrenceKey>> {
         let record = self.record(pin)?;
         let shift = empty_prologue_end(record, 0)? - (prefix::EXTENSION + 1);
         if record.get(prefix::MARKER + shift) != Some(&prefix::MARKER_VALUE) {
@@ -70,7 +62,7 @@ impl ItemTails<'_> {
             local_reference_target(record, prefix::LOCATOR_REFERENCE + shift, false)?,
             OPERAND_PATH_LOCATOR_TYPE_GUID,
             None,
-            versions,
+            types,
         )?;
         let tail = locator.get(locator.len().checked_sub(locator_tail::LEN)?..)?;
         if local_reference_target(tail, locator_tail::PIN_BACKLINK, false).map(u64::from)
@@ -88,14 +80,14 @@ impl ItemTails<'_> {
             local_reference_target(tail, locator_tail::WRAPPER_REFERENCE, false)?,
             PATH_WRAPPER_TYPE_GUID,
             Some(PATH_WRAPPER_VERSION),
-            versions,
+            types,
         )?;
         let path_index = parse_wrapper_path(holder)?;
         let path = self.typed(
             path_index,
             TYPED_OCCURRENCE_PATH_TYPE_GUID,
             Some(TYPED_OCCURRENCE_PATH_VERSION),
-            versions,
+            types,
         )?;
         parse_path_keys(path).map(|(keys, _)| keys)
     }
@@ -110,12 +102,13 @@ impl ItemTails<'_> {
         index: u32,
         type_guid: &str,
         expected_version: Option<u32>,
-        versions: &std::collections::HashMap<u64, u32>,
+        types: &[SegmentTypeData],
     ) -> Option<&[u8]> {
         let index = u64::from(index);
         self.types.has(index, type_guid).then_some(())?;
         if let Some(expected) = expected_version {
-            (versions.get(&index).copied() == Some(expected)).then_some(())?;
+            let (_, row) = crate::metastream::sole_row(types.iter().enumerate(), index)?;
+            (row.version == expected).then_some(())?;
         }
         self.record(index)
     }
