@@ -2600,7 +2600,24 @@ fn trim_bucket_entry_count(
 }
 
 fn complete_trim_entity_entry(payload: &[u8], offset: usize, end: usize) -> bool {
-    trim_entity_row(payload, offset, end).is_some()
+    let mut cursor = offset;
+    // Required ID/vertex lanes allow 0 and 0xf6 (as in main) so incomplete
+    // bucket entries stay framed while rejecting structural tokens >= 0xc0;
+    // nullable mode/center lanes accept any c0..ff null sentinel.
+    for nullable in [false, true, false, false, true] {
+        let next = if nullable {
+            trim_entry_field(payload, cursor, end)
+        } else {
+            psb::nullable_compact_int(payload, cursor)
+                .map(|(_, next)| next)
+                .filter(|&next| next <= end)
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        cursor = next;
+    }
+    cursor < end && payload.get(cursor) == Some(&0)
 }
 
 fn trim_vertex_entry_bounds(

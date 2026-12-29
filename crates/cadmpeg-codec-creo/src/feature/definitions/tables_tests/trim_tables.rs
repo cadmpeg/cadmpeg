@@ -531,6 +531,21 @@ fn trim_entry_field_and_segment_slots_accept_c0_to_ff_nulls() {
     assert!(table.has_complete_bucket_frame());
     assert_eq!(table.buckets[0].decoded_entry_count, Some(2));
 
+    // A framed positional entry with xid 0 or f6 vertices still counts toward
+    // the bucket frame even though trim_entity_rows skips it.
+    let framed_null = b"ent_tab\0\xf1\xf8\x01\xf7\x42\xfb\xe2\
+        chains\0\xf8\x01\xf7\x42\xfb\xe2\
+        bucket_index\0\x00bucket_xar\0\xf8\x02\xf7\x43\xfb\xe3\
+        entry_ptr(entity_entry)\0\xe3xid\0\x00ent_mode\0\x00\
+        start_vtx\0\xf6end_vtx\0\xf6center_vtx\0\xe1pers_attribs\0\x00\
+        \xf2\xf7\x45\xe2\xf7\x44\x00\xe3\
+        \x00\x00\xf6\xf6\xe1\x00\xf4\x04\xf7\x42\xe2";
+    let table = crate::feature::definitions::trim_entity_table(framed_null, 0, framed_null.len())
+        .expect("trim entity table with framed null row");
+    assert!(table.has_complete_bucket_frame());
+    assert_eq!(table.buckets[0].decoded_entry_count, Some(2));
+    assert!(table.rows.is_empty());
+
     let mut cursor = 0;
     let slots = crate::feature::definitions::segment_slots(&[0xe1, 0x07], &mut cursor, 2)
         .expect("segment slots should treat e1 as null");
