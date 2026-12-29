@@ -540,3 +540,88 @@ fn duplicate_external_reference_directory_entries_have_distinct_ids() {
         );
     }
 }
+
+#[test]
+fn decode_refuses_duplicate_or_invalid_material_texture_catalog() {
+    let tiff = vec![b'I', b'I', 42, 0, 8, 0, 0, 0, 0, 0];
+    let catalog = |unmapped: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><folderContents><folderProperties location="materialsTif/a" unmappedLocation="materialsTif/{unmapped}"><createTime>t1</createTime><modifyTime>t2</modifyTime></folderProperties></folderContents>"#
+        )
+        .into_bytes()
+    };
+    let duplicate = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/materialsTif/a", tiff.clone()),
+        ("/Root/qafmetadata", catalog("First")),
+        ("/Root/qafmetadata", catalog("Second")),
+    ]);
+    let result = decode_prt(duplicate);
+    assert!(result
+        .ir()
+        .native
+        .namespace_any("nx")
+        .is_none_or(|namespace| {
+            namespace
+                .arena_as::<super::super::MaterialTextureCatalogEntry>(
+                    "material_texture_catalog_entries",
+                )
+                .expect("catalog arena")
+                .is_empty()
+        }));
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss.message.contains("/Root/qafmetadata")
+        }),
+        "expected record.unreadable loss for duplicate /Root/qafmetadata, got: {:?}",
+        result.report().losses
+    );
+
+    let missing_asset = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+        ("/Root/qafmetadata", catalog("Missing")),
+    ]);
+    let result = decode_prt(missing_asset);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                && loss.message.contains("/Root/qafmetadata")
+        }),
+        "expected record.unreadable loss for invalid /Root/qafmetadata, got: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn decode_reports_unreadable_part_attributes() {
+    let invalid_attr = br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="4"><Attribute owner="part" utf8title="A" utf8value="1" version="3" type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    let valid_attr = br#"<?xml version="1.0" encoding="UTF-8"?><UgAttributes version="4"><Attribute owner="part" pdmBased="false" utf8title="A" utf8value="1" version="3" type="StringAttributeType"/></UgAttributes>"#.to_vec();
+    for (label, entries) in [
+        (
+            "missing pdmBased",
+            vec![
+                ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+                ("/Root/part/attrs", invalid_attr),
+            ],
+        ),
+        (
+            "duplicate stream",
+            vec![
+                ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
+                ("/Root/part/attrs", valid_attr.clone()),
+                ("/Root/part/attrs", valid_attr),
+            ],
+        ),
+    ] {
+        let result = decode_prt(prt_with_named_payloads(&entries));
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                    && loss.message.contains("/Root/part/attrs")
+            }),
+            "{label}: expected record.unreadable loss for /Root/part/attrs, got: {:?}",
+            result.report().losses
+        );
+    }
+}
