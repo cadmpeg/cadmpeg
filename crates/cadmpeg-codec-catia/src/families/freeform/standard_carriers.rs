@@ -1484,6 +1484,8 @@ impl StatedCarriers<'_> {
     }
 }
 
+type SweptProfile<'a> = (usize, &'a ConsolidatedRecord, Option<[f64; 2]>);
+
 pub(super) struct CarrierResolver<'a> {
     ctx: &'a DecodeContext<'a>,
     data: &'a [u8],
@@ -2014,7 +2016,7 @@ impl<'a> CarrierResolver<'a> {
         (ordinals, offsets): ([u32; 2], [f64; 2]),
         chart: Option<&LoopChart>,
         refusal: &mut crate::nurbs::LaneRefusals,
-    ) -> Result<Option<(usize, &'a ConsolidatedRecord, Option<[f64; 2]>)>, CodecError> {
+    ) -> Result<Option<SweptProfile<'a>>, CodecError> {
         let resolve = |origin, reference| {
             let record = self.journal.resolve_reference(origin, reference)?;
             let index = self

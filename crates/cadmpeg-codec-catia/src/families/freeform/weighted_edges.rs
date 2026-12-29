@@ -1599,7 +1599,7 @@ pub(in crate::families) fn attach_with_journal(
                                         class25::Class25Accuracy::Fitted {
                                             fit_tolerance, ..
                                         } => FitTolerance::try_new(fit_tolerance.get()).ok(),
-                                        _ => None,
+                                        class25::Class25Accuracy::Elided { .. } => None,
                                     },
                                 })
                                 .or_else(|| {
