@@ -13,9 +13,7 @@ use std::collections::HashSet;
 
 use crate::property_sections::{open, stated_code_page, unread};
 
-use super::{Alias, SavedValue, Stored, Table};
-
-const FORMULA_PID: u32 = 0x0100_0000;
+use super::{Alias, SavedValue, Stored, Table, FORMULA_PID};
 
 pub(super) fn table(ctx: &DecodeContext<'_>, payload: &[u8]) -> Result<Table, CodecError> {
     let root = View::over_retained(payload);

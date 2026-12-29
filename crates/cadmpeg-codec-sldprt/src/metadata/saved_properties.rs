@@ -20,6 +20,7 @@ pub(super) const USER_DEFINED_FMTID: &str = "D5CDD505-2E9C-101B-9397-08002B2CF9A
 
 const LAST_RESERVED_PID: u32 = 1;
 const FIRST_SYSTEM_PID: u32 = 0x8000_0000;
+pub(super) const FORMULA_PID: u32 = 0x0100_0000;
 
 pub(super) struct Root {
     pub(super) name: &'static str,
@@ -105,12 +106,13 @@ impl Table {
     }
 
     pub(super) fn unnamed_pids(&self) -> Vec<u32> {
+        let named = |pid: u32| self.aliases.iter().any(|alias| alias.pid == pid);
         let mut unnamed: Vec<u32> = self
             .values
             .iter()
             .map(|value| value.pid)
             .filter(|&pid| pid > LAST_RESERVED_PID && pid < FIRST_SYSTEM_PID)
-            .filter(|&pid| !self.aliases.iter().any(|alias| alias.pid == pid))
+            .filter(|&pid| !named(pid) && !(pid & FORMULA_PID != 0 && named(pid & !FORMULA_PID)))
             .collect();
         unnamed.sort_unstable();
         unnamed.dedup();
