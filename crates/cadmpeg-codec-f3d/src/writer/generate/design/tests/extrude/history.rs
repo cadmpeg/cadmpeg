@@ -893,7 +893,7 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
     let extrudes = built_extrudes(&decoded);
     let end = features
         .iter()
-        .position(|feature| *feature == extrudes[0])
+        .position(|feature| **feature == extrudes[0])
         .expect("built extrude")
         + 1;
     let decision = crate::writer::generate::design::item::plan(
