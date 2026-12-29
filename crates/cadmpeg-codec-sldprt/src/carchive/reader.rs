@@ -3906,4 +3906,22 @@ mod glyph_outline_tests {
         disconnected.points[2] = a;
         assert_eq!(disconnected.closed_loop_count(), Some(0));
     }
+
+    #[test]
+    fn attempt_restores_checkpoints_last_tag_and_end_direction() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let bytes = [0x01, 0x80, 0x00, 0x00];
+        let known = std::collections::HashMap::from([(1_u32, std::sync::Arc::from("moAlpha_c"))]);
+        let mut r = super::Reader::new(&ctx, &bytes, 0, known, 2, None);
+        let res = r.attempt(|r| {
+            r.mark();
+            r.end_direction = Some([1.0, 0.0, 0.0]);
+            let _ = r.ptr(None);
+            Err::<(), _>(super::bad("rollback"))
+        });
+        assert!(res.unwrap().is_err());
+        assert!(r.checkpoints.is_empty());
+        assert_eq!(r.last_tag, None);
+        assert_eq!(r.end_direction, None);
+    }
 }

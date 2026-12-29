@@ -557,3 +557,48 @@ fn appearance_utf16_name_decodes() {
     payload[length - 2..].copy_from_slice(&0x0800_u16.to_le_bytes());
     assert_eq!(definitions_of_block(&payload)[0].name, "ࠀ");
 }
+
+#[test]
+fn conflicting_inline_face_or_body_appearances_are_reported() {
+    use std::collections::BTreeSet;
+    let mut display_face = Vec::new();
+    display_class(&mut display_face, "uoTempFaceTessData_c");
+    display_face.extend(1_u32.to_le_bytes());
+    display_face.extend(1_u32.to_le_bytes());
+    display_face.extend(display_table(0.0));
+    display_face.extend(inline_display_appearance("Red", [255, 0, 0]));
+    display_face.extend(inline_display_appearance("Blue", [0, 0, 255]));
+    let mut display_body = Vec::new();
+    display_class(&mut display_body, "uoTempFaceTessData_c");
+    display_body.extend(1_u32.to_le_bytes());
+    display_body.extend(1_u32.to_le_bytes());
+    display_body.extend(display_table(0.0));
+    display_class(&mut display_body, "uoBodyPropInfo_c");
+    display_body.extend(inline_display_appearance("Red", [255, 0, 0]));
+    display_body.extend(inline_display_appearance("Blue", [0, 0, 255]));
+    for (owner, display) in [
+        ("uoTempFaceTessData_c", display_face),
+        ("uoBodyPropInfo_c", display_body),
+    ] {
+        let mut source = outer_header();
+        source.extend(make_block(0x41, "Contents/DisplayLists", &display));
+        let scan = crate::test_support::container::scan(&source);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &source,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let section = scan
+            .sections()
+            .find(|section| section.name() == Some("Contents/DisplayLists"))
+            .unwrap();
+        let faces = crate::tessellation::section_display_faces(&ctx, section).unwrap();
+        let resolved =
+            super::resolve_display_appearances(&ctx, &[], section, &faces, &BTreeSet::new())
+                .unwrap();
+        assert_eq!(resolved.unresolved.len(), 1, "{owner}");
+        assert_eq!(resolved.unresolved[0].owner_class, owner);
+    }
+}

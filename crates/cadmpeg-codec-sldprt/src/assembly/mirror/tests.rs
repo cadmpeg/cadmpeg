@@ -189,3 +189,26 @@ fn a_translation_across_the_reversed_axis_is_not_a_copy() {
         copy
     ));
 }
+
+#[test]
+fn declaration_rejects_ffff_schema_inside_padding() {
+    let mut bytes = vec![0xff, 0xff, 0xff, 0xff];
+    bytes.extend(
+        u16::try_from(super::FEATURE_CLASS.len())
+            .unwrap()
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(super::FEATURE_CLASS.as_bytes());
+    assert_eq!(super::declaration(&bytes, super::FEATURE_CLASS, 0), None);
+}
+
+#[test]
+fn named_object_rejects_unpaired_surrogates_and_encoded_string_handles_wide() {
+    let mut unpaired = vec![0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, 0x00, 0xd8];
+    unpaired.extend_from_slice(&0_u32.to_le_bytes());
+    unpaired.extend_from_slice(&0_u32.to_le_bytes());
+    unpaired.extend_from_slice(&42_u32.to_le_bytes());
+    assert_eq!(super::named_object(&unpaired, 0), None);
+    let wide: Vec<u16> = vec![u16::from(b'A'); 255];
+    assert!(super::encoded_string(&wide).is_some());
+}

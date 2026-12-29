@@ -578,3 +578,14 @@ fn wrapped_face_lists_keep_the_face_lists_longer_than_a_native_list() {
         copy.map(|value| u32::try_from(value).unwrap())
     );
 }
+
+#[test]
+fn cross_stream_body_modifier_conflict_invalidates_body() {
+    let mut modifiers = scan_body_modifiers(&body_modifier_stream(&[&[2], &[3]], 333));
+    modifiers.extend(scan_body_modifiers(&body_modifier_stream(&[&[2]], 333)));
+    let unique = crate::brep::site::unique_body_modifiers(modifiers);
+    assert!(
+        unique.is_empty(),
+        "conflict in stream 1 must poison stream 2's observation"
+    );
+}

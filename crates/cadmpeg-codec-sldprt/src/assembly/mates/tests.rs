@@ -631,3 +631,26 @@ fn an_operand_head_flag_of_zero_or_one_is_read_and_another_is_not() {
         );
     }
 }
+
+#[test]
+fn unverified_class_reference_does_not_resolve_to_sole_later_class() {
+    let first = mate(Class::New("moMateCoincident"), "Coincident1", 30);
+    let second = mate(Class::New("moMateConcentric"), "Concentric1", 31);
+    let third = mate(Class::Reference(BASE - 10), "Mystery1", 32);
+    let mates = read(&list(3, &[first, second, third]));
+    assert_eq!(mates.records[0].class.as_deref(), Some("moMateCoincident"));
+    assert_eq!(mates.records[1].class.as_deref(), Some("moMateConcentric"));
+    assert_eq!(mates.records[2].class.as_deref(), None);
+}
+
+#[test]
+fn mate_list_with_three_classes_resolves_second_class_reference() {
+    let first = mate(Class::New("moMateCoincident"), "Coincident1", 30);
+    let second = mate(Class::New("moMateConcentric"), "Concentric1", 31);
+    let third = mate(Class::New("moMateParallel"), "Parallel1", 32);
+    // BASE + 1 is first class, BASE + 2 is first mate object; each class+obj takes 2+ indices
+    // We check that a reference matching the second declared class resolves cleanly.
+    let fourth = mate(Class::Reference(BASE + 3), "Concentric2", 33);
+    let mates = read(&list(4, &[first, second, third, fourth]));
+    assert_eq!(mates.records[3].class.as_deref(), Some("moMateConcentric"));
+}
