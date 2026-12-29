@@ -26,15 +26,23 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     geometry: Option<&BTreeMap<SketchEntityId, SectionGeometry>>,
+    cached_points: Option<&BTreeMap<u32, [f64; 2]>>,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let Some(relations) = &definition.relations else {
         return Ok(Vec::new());
     };
+    let owned_points;
     let resolved_points =
         if relations.skamps().iter().any(|skamp| {
             section_skamp_active(skamp.status) && matches!(skamp.kind, 15 | 17 | 30 | 31)
         }) {
-            Some(resolved_section_points(ctx, definition)?)
+            Some(match cached_points {
+                Some(points) => points,
+                None => {
+                    owned_points = resolved_section_points(ctx, definition)?;
+                    &owned_points
+                }
+            })
         } else {
             None
         };
@@ -404,7 +412,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             sketch,
                             skamp,
                             active,
-                            resolved_points.as_ref(),
+                            resolved_points,
                         ) {
                             SectionRelationKind::SameCoordinate {
                                 relation: SameCoordinate::try_new(first, second, axis).ok()?,
@@ -663,7 +671,7 @@ mod tests {
             });
             let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#1");
             let constraints = crate::decode::with_service_context(|ctx| {
-                super::section_skamp_constraints_for_geometry(ctx, &definition, &sketch, None)
+                super::section_skamp_constraints_for_geometry(ctx, &definition, &sketch, None, None)
             })
             .expect("compute the section SKAMP constraints for geometry");
             assert_eq!(constraints.len(), 1);

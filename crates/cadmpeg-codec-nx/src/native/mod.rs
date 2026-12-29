@@ -83,13 +83,17 @@ pub(crate) fn admit_construction_records(
     {
         record?;
     }
-    for record in namespace
+    let named_targets = namespace
         .arena_iter_as_for_decode::<features::named_target::FeatureConstructionNamedTarget>(
             ctx,
             "feature_construction_named_targets",
         )
-    {
-        record?.validate_links(namespace)?;
+        .collect::<Result<Vec<_>, _>>()?;
+    if !named_targets.is_empty() {
+        let index = features::named_target::NamedTargetIndex::new(namespace)?;
+        for record in named_targets {
+            record.validate_links(&index)?;
+        }
     }
     for record in namespace
         .arena_iter_as_for_decode::<features::swp104_branch::FeatureSwp104LeadingBranch>(

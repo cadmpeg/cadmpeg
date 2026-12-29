@@ -23,9 +23,8 @@ use super::{
 };
 use crate::label::PmDcFeatureLabel;
 use crate::pmdc::{
-    reference_list, state_content_header, PmDcContentHeader, PmDcReference, PmDcReferenceList,
+    parse_state_record, reference_list, PmDcContentHeader, PmDcReference, PmDcReferenceList,
 };
-use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 use crate::units::MM_PER_CM;
 
@@ -66,24 +65,29 @@ pub(crate) fn parse_definition(
     source: View<'_>,
     version: u8,
 ) -> Result<BlockDefinitionPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let definition = BlockDefinitionPayload {
-        save_version_major: version,
-        header: state_content_header(&mut cursor, version)?,
-        state: cursor.i32("block definition state")?,
-        count_value: cursor.u32("block definition count value")?,
-        entities: reference_list(&mut cursor, 8, "block definition entity array")?,
-        transform: cursor.reference("block definition transform reference")?,
-        direction: cursor.reference("block definition direction reference")?,
-        values: cursor.u32_array("block definition values")?,
-        auxiliary: reference_list(&mut cursor, 2, "block definition auxiliary list")?,
-        instances: reference_list(&mut cursor, 2, "block definition instance list")?,
-        insertion: cursor.reference("block definition insertion point reference")?,
-        guid: NativeBytes::new(cursor.array("block definition identifier")?),
-        trailing: cursor.u32("block definition trailing value")?,
-    };
-    cursor.finish("block definition")?;
-    Ok(definition)
+    parse_state_record(
+        source,
+        version,
+        "block definition state",
+        "block definition",
+        |cursor, header, state| {
+            Ok(BlockDefinitionPayload {
+                save_version_major: version,
+                header,
+                state,
+                count_value: cursor.u32("block definition count value")?,
+                entities: reference_list(cursor, 8, "block definition entity array")?,
+                transform: cursor.reference("block definition transform reference")?,
+                direction: cursor.reference("block definition direction reference")?,
+                values: cursor.u32_array("block definition values")?,
+                auxiliary: reference_list(cursor, 2, "block definition auxiliary list")?,
+                instances: reference_list(cursor, 2, "block definition instance list")?,
+                insertion: cursor.reference("block definition insertion point reference")?,
+                guid: NativeBytes::new(cursor.array("block definition identifier")?),
+                trailing: cursor.u32("block definition trailing value")?,
+            })
+        },
+    )
 }
 
 type Raw<'a> = HashMap<(&'a str, u32), Option<&'a PmDcSketchEntity>>;

@@ -14,7 +14,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
-use serde::{de::Error as _, ser::SerializeStruct, Deserialize, Serialize};
+use serde::{ser::SerializeStruct, Deserialize, Serialize};
 use std::collections::HashSet;
 use std::num::NonZeroU64;
 
@@ -837,7 +837,7 @@ impl ExternalReferenceRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "EmbeddedReferenceRecordWire")]
 pub(crate) struct EmbeddedReferenceRecord {
     id: String,
@@ -855,28 +855,6 @@ pub(crate) struct EmbeddedReferenceRecord {
     state_values: NativeBytes<[u8; 8]>,
     record_len: NonZeroU64,
     record_sha256: Sha256Digest,
-}
-
-impl Serialize for EmbeddedReferenceRecord {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut fields = serializer.serialize_struct("EmbeddedReferenceRecordWire", 15)?;
-        fields.serialize_field("id", &self.id)?;
-        fields.serialize_field("ordinal", &self.ordinal)?;
-        fields.serialize_field("value_0", &self.value_0)?;
-        fields.serialize_field("filetime", &self.filetime)?;
-        fields.serialize_field("value_1", &self.value_1)?;
-        fields.serialize_field("extended_value", &self.extended_value)?;
-        fields.serialize_field("value_2", &self.value_2)?;
-        fields.serialize_field("path", &self.path)?;
-        fields.serialize_field("library_id", &self.library_id)?;
-        fields.serialize_field("library_name", &self.library_name)?;
-        fields.serialize_field("state", &self.state)?;
-        fields.serialize_field("display_name", &self.display_name)?;
-        fields.serialize_field("state_values", &self.state_values)?;
-        fields.serialize_field("record_len", &self.record_len.get())?;
-        fields.serialize_field("record_sha256", &self.record_sha256)?;
-        fields.end()
-    }
 }
 
 #[derive(Deserialize)]
@@ -925,7 +903,7 @@ impl TryFrom<EmbeddedReferenceRecordWire> for EmbeddedReferenceRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "UfrxOccurrenceRecordWire")]
 pub(crate) struct UfrxOccurrenceRecord {
     pub(crate) id: String,
@@ -936,40 +914,14 @@ pub(crate) struct UfrxOccurrenceRecord {
     header_value: u32,
     pub(crate) title: Option<String>,
     header_padding_words: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) header_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) prototype_document_id: Option<NativeBytes<[u8; 16]>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) component_name: Option<String>,
     record_len: NonZeroU64,
     record_sha256: Sha256Digest,
-}
-
-impl Serialize for UfrxOccurrenceRecord {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut fields = serializer.serialize_struct("UfrxOccurrenceRecordWire", 13)?;
-        fields.serialize_field("id", &self.id)?;
-        fields.serialize_field("ordinal", &self.ordinal)?;
-        fields.serialize_field("reference_id", &self.reference_id)?;
-        fields.serialize_field("occurrence_id", &self.occurrence_id)?;
-        fields.serialize_field("occurrence_key", &self.occurrence_key)?;
-        fields.serialize_field("header_value", &self.header_value)?;
-        fields.serialize_field("title", &self.title)?;
-        fields.serialize_field("header_padding_words", &self.header_padding_words)?;
-        match &self.header_name {
-            Some(name) => fields.serialize_field("header_name", name)?,
-            None => fields.skip_field("header_name")?,
-        }
-        match &self.prototype_document_id {
-            Some(id) => fields.serialize_field("prototype_document_id", id)?,
-            None => fields.skip_field("prototype_document_id")?,
-        }
-        match &self.component_name {
-            Some(name) => fields.serialize_field("component_name", name)?,
-            None => fields.skip_field("component_name")?,
-        }
-        fields.serialize_field("record_len", &self.record_len.get())?;
-        fields.serialize_field("record_sha256", &self.record_sha256)?;
-        fields.end()
-    }
 }
 
 #[derive(Deserialize)]
@@ -1184,14 +1136,14 @@ impl UfrxRecord {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &NativeNamespace,
     ) -> Result<Self, NativeConvertError> {
-        let wire: UfrxRecordWire = super::single_state_record(ctx, namespace, "ufrx", "UFRxDoc")?;
-        wire.into_record(
-            namespace.arena_as_for_decode(ctx, "ufrx_model_states")?,
-            namespace.arena_as_for_decode(ctx, "external_references")?,
-            namespace.arena_as_for_decode(ctx, "embedded_references")?,
-            namespace.arena_as_for_decode(ctx, "ufrx_occurrences")?,
-        )
-        .map_err(|detail| serde_json::Error::custom(detail).into())
+        super::read_state_record(ctx, namespace, "ufrx", "UFRxDoc", |wire: UfrxRecordWire| {
+            Ok(wire.into_record(
+                namespace.arena_as_for_decode(ctx, "ufrx_model_states")?,
+                namespace.arena_as_for_decode(ctx, "external_references")?,
+                namespace.arena_as_for_decode(ctx, "embedded_references")?,
+                namespace.arena_as_for_decode(ctx, "ufrx_occurrences")?,
+            ))
+        })
     }
 }
 

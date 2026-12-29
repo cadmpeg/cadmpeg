@@ -459,6 +459,16 @@ impl Read<'_> {
         self.exact_in_span(record, ExactProfiles::faces_among)
     }
 
+    /// What the components of the object of `record` name, in stream order. `None`
+    /// where it has none, or one that the walk did not read.
+    pub(in crate::design_v11) fn components(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let components = self.held_list(record, ExactProfiles::entities_in)?;
+        (!components.is_empty()).then_some(components)
+    }
+
     pub(in crate::design_v11) fn untrim_percentage(
         &self,
         record: &records::Feature,

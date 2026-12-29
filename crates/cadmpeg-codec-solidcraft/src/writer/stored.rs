@@ -15,17 +15,20 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::queries::carrier_use::reach_bodies;
 use cadmpeg_ir::queries::state_view::CurrentResult;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::BodyKind;
 use serde_json::Value;
 
 use super::builder::Encoding;
 use super::import::Blob;
+use crate::loss::SolidcraftLossCode;
 
 pub(super) struct StoredImport {
     pub record: Value,
     pub blob: Option<Blob>,
     pub names: Vec<String>,
     pub bodies: Vec<BodyId>,
+    pub losses: Vec<LossNote>,
 }
 
 pub(super) struct StoredRequest<'a> {
@@ -66,15 +69,8 @@ pub(super) fn import(
     let scope = request
         .scope
         .ok_or_else(|| refuse("stored feature has no design scope"))?;
-    let topology = source_topology(
-        &ctx.policy().limits,
-        request.ir,
-        scope,
-        request.configuration,
-        request.feature_id,
-        request.bodies,
-        request.has_later_features,
-    )?;
+    let mut losses = Vec::new();
+    let topology = source_topology(&ctx.policy().limits, request, scope, &mut losses)?;
     let subset = selected_bodies(ctx, &topology, request.bodies)?;
     let names = request
         .body_counter
@@ -95,18 +91,24 @@ pub(super) fn import(
         blob,
         names,
         bodies: request.bodies.to_vec(),
+        losses,
     })
 }
 
 fn source_topology(
     limits: &ResourceLimits,
-    ir: &CadIr,
+    request: &StoredRequest<'_>,
     scope: &ProductDefinitionId,
-    configuration: Option<&ConfigurationId>,
-    feature_id: &FeatureId,
-    bodies: &[BodyId],
-    has_later_features: bool,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Topology, CodecError> {
+    let StoredRequest {
+        ir,
+        configuration,
+        feature_id,
+        bodies,
+        has_later_features,
+        ..
+    } = *request;
     let position = Position::After(Member::Feature(feature_id.clone()));
     if let Some((_, state)) = ir
         .usable_state_at(scope, configuration, [&position], limits)
@@ -141,6 +143,9 @@ fn source_topology(
         }
     }
     if !has_later_features {
+        losses.push(SolidcraftLossCode::WriterStoredCurrentAssumed.note(format!(
+            "stored feature {feature_id} has no recorded current state; assumed document current geometry"
+        )));
         return Ok(ir.geometry.clone());
     }
     Err(refuse("stored feature has no pre-modification body state"))
