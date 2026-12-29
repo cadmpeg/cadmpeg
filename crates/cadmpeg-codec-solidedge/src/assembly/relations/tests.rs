@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod angular_three_picks;
+mod assembly_picks;
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
@@ -898,19 +899,7 @@ fn fixed_offset_planar_relations_emit_typed_coincident_joints_and_refuse_free_or
 }
 
 fn asm_ref_plane_body(name: &str, point: [f64; 3], normal: [f64; 3], x_axis: [f64; 3]) -> Vec<u8> {
-    let units: Vec<u16> = name.encode_utf16().collect();
-    let mut body = Vec::new();
-    body.extend_from_slice(&0x4101_u32.to_le_bytes());
-    body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
-    for u in units {
-        body.extend_from_slice(&u.to_le_bytes());
-    }
-    body.extend_from_slice(&[0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0E]);
-    for v in point.into_iter().chain(normal).chain(x_axis) {
-        body.extend_from_slice(&v.to_le_bytes());
-    }
-    body.extend_from_slice(&[0_u8; 32]);
-    body
+    crate::test_support::ref_plane_body(0x4101, name, point, normal, x_axis)
 }
 
 #[test]
@@ -974,14 +963,13 @@ fn jasm_ref_plane_planar_relation_emits_typed_joint_and_refuses_bad_header() {
         report.findings
     );
 
-    // Corrupted header falls back to ref-plane-pick-assumed and native-only.
     let mut bad_bytes = asm_ref_plane_body(
         "Front (xz)",
         [0.0, 0.0, 0.0],
         [0.0, -1.0, 0.0],
         [1.0, 0.0, 0.0],
     );
-    bad_bytes[0] = 0xFF;
+    bad_bytes[8 + 2 * "Front (xz)".encode_utf16().count()] = 0xFF;
     let bad = decode_with_picks(
         &occurrences(),
         &[30, 31],

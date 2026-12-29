@@ -11179,3 +11179,67 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "| 8 | `u32` name byte count, with its zero byte |"
+
+[[record]]
+name = "assembly_ref_plane_prefix"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+section = "9.7"
+anchor = "A `JAsmRefPlane` pick starts with this prefix:"
+size = 16
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "Object header before the reference-plane fields."
+
+[[record.field]]
+name = "word"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | Reference-plane control word. |"
+
+[[record.field]]
+name = "name_count"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | UTF-16LE code-unit count of the plane name. |"
+
+[[record]]
+name = "assembly_ref_plane_frame"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+section = "9.7"
+anchor = "The frame starts immediately after the counted name:"
+size = 80
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "| 0 | Plane geometry header. |"
+value = [0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0E]
+
+[[record.field]]
+name = "point"
+offset = 8
+type = "f64[3]"
+source = "spec"
+anchor = "| 8 | Point on the plane, in metres. |"
+
+[[record.field]]
+name = "normal"
+offset = 32
+type = "f64[3]"
+source = "spec"
+anchor = "| 32 | Unit plane normal. |"
+
+[[record.field]]
+name = "x_axis"
+offset = 56
+type = "f64[3]"
+source = "spec"
+anchor = "| 56 | Orthogonal unit local X-axis. |"

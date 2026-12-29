@@ -170,13 +170,38 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 ### DR-1098. Relation pick objects
 
-**Question.** Which fields identify cylinder face and edge selections, and which fields link a plane pick to persistent topology?
+**Question.** Which fields identify cylinder face and circular edge selections, and which fields link a plane pick to persistent topology?
 
-**Known.** A plane pick has `u16` marker `0x280C` at offset 8 (bytes 10 and 11 vary per pick), byte `14` at offset 22, a local point of three `f64` values at offset 23 in metres, and a local outward unit normal at offset 47. An axis pick has the same `u16` marker `0x280C` at offset 8, byte `3` or `23` at offset 22, a local point at offset 23 in metres, and a local unit direction at offset 47. Occurrence placement preserves these fields. A `CLSID_JRelationElemList` lists the picks and companion `CLSID_JMembassy` objects. A companion holds a 16-byte identifier that also occurs in the referenced document cluster.
+**Known.** A plane pick has `u16` marker `0x280C` at offset 8 (bytes 10 and 11 vary per pick), byte `14` at offset 22, a local point of three `f64` values at offset 23 in metres, and a local outward unit normal at offset 47. An axis pick has the same `u16` marker `0x280C` at offset 8, byte `3` or `23` at offset 22, a local point at offset 23 in metres, and a local unit direction at offset 47. Occurrence placement preserves these fields. A `CLSID_JRelationElemList` lists the picks and companion `CLSID_JMembassy` objects. A companion holds a 16-byte identifier that also occurs in the referenced document cluster. A 52-byte planar relation can select an assembly straight line with a zero occurrence reference and a `CLSID_JMTopologyProxy` pick. The proxy geometry class identifier locates its kind `3` line record. The start point, unit direction and length use the assembly frame and metre units.
 
 **Need.** Cylinder face and circular edge selection pairs that change one operand at a time, with independent repeats and occurrence translation and rotation controls. Compare the picks and companion objects with the referenced document topology.
 
 **Note.** The construction API rejected the boss extrusion with a type mismatch. Later retries failed at the shared part save. Cylinder and edge relations were not saved.
+
+### DR-5862. Assembly reference-plane control bits and plane-on-line offset sign
+
+**Question.** What do the differing bits of the `JAsmRefPlane` control word
+select? Which normal and operand order set the sign of a plane-on-line offset?
+
+**Known.** A `JAsmRefPlane` stores a `u32` control word at offset 8 with values
+`0x4101`, `0x4001` and `0x4000`. A `u32` UTF-16LE code-unit count at offset 12
+precedes the name. The name is followed by header `01 19 00 07 00 00 00 0E`,
+a point in metres, a unit normal and an orthogonal unit X-axis. Each vector
+has three `f64` components. Assumption: another control word with this complete
+structure uses the same plane fields; the decoder charges
+`assembly.ref-plane-word-assumed`. A 52-byte planar relation can pair a placed
+plane with a zero-reference `CLSID_JMTopologyProxy` operand. The proxy line has
+kind byte `3`, a start point, a unit direction, zero and a length in metres.
+Its coordinates use the assembly frame. A fixed zero offset states that the
+placed plane contains the line. The native relation retains a nonzero offset;
+this form has no typed joint for it.
+
+**Need.** Save a plane-to-reference-plane relation. Change only the reference
+plane orientation, then its construction method, in separate saves. Compare
+the control word and frame. Save a plane-on-line relation with a positive
+offset and then a negative offset of the same magnitude. Reverse the plane
+normal and exchange operand order in separate saves. Compare the relation
+offset and flags with the placed plane and assembly line.
 
 ### DR-1099. Axial normal sense and driven dimensions
 

@@ -3667,3 +3667,33 @@ pub(crate) mod smart_pattern_occurrence {
     /// Offset of `name_length` (`u32`, little-endian). Spec §8.3.
     pub(crate) const NAME_LENGTH: usize = 8;
 }
+
+/// Byte offsets for the `assembly_ref_plane_prefix` record.
+///
+/// Spec §9.7. Record length 16 B.
+pub(crate) mod assembly_ref_plane_prefix {
+    /// Record length in bytes. Spec §9.7.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `word` (`u32`, little-endian). Spec §9.7.
+    pub(crate) const WORD: usize = 8;
+    /// Offset of `name_count` (`u32`, little-endian). Spec §9.7.
+    pub(crate) const NAME_COUNT: usize = 12;
+}
+
+/// Byte offsets for the `assembly_ref_plane_frame` record.
+///
+/// Spec §9.7. Record length 80 B.
+pub(crate) mod assembly_ref_plane_frame {
+    /// Record length in bytes. Spec §9.7.
+    pub(crate) const LEN: usize = 80;
+    /// Offset of `header` (`bytes[8]`). Spec §9.7.
+    pub(crate) const HEADER: usize = 0;
+    /// Stated value of `header` (`bytes[8]`). Spec §9.7.
+    pub(crate) const HEADER_VALUE: [u8; 8] = [0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0e];
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §9.7.
+    pub(crate) const POINT: usize = 8;
+    /// Offset of `normal` (`f64[3]`, little-endian). Spec §9.7.
+    pub(crate) const NORMAL: usize = 32;
+    /// Offset of `x_axis` (`f64[3]`, little-endian). Spec §9.7.
+    pub(crate) const X_AXIS: usize = 56;
+}

@@ -10,7 +10,7 @@ use super::{
 };
 use cadmpeg_test_support::bytes::push_lp_utf16;
 
-const ASSEMBLY_CLASSES: [&str; 17] = [
+const ASSEMBLY_CLASSES: [&str; 18] = [
     "References Collection Object",
     "CLSID_JAsmReference",
     "CLSID_JSite",
@@ -28,6 +28,7 @@ const ASSEMBLY_CLASSES: [&str; 17] = [
     "CLSID_JAsmCoordinateSystemConstraint",
     "CLSID_SECenterPlaneConstraint",
     "CLSID_JAsmRefPlane",
+    "CLSID_JMTopologyProxy",
 ];
 const COLLECTION_FORM: u16 = 0;
 const REFERENCE_FORM: u16 = 1;

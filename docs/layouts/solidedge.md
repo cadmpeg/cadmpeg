@@ -4700,6 +4700,36 @@ Parsed by:
 | 4 | 4 | `separator` | `u32` | little | spec | \| 4 \| `u32` `1` \| |
 | 8 | 4 | `name_length` | `u32` | little | spec | \| 8 \| `u32` name byte count, with its zero byte \| |
 
+## `assembly_ref_plane_prefix`
+
+Spec §9.7 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `word` | `u32` | little | spec | \| 8 \| Reference-plane control word. \| |
+| 12 | 4 | `name_count` | `u32` | little | spec | \| 12 \| UTF-16LE code-unit count of the plane name. \| |
+
+Unstated regions:
+
+- `0..8` (8 B): Object header before the reference-plane fields.
+
+## `assembly_ref_plane_frame`
+
+Spec §9.7 · layout: byte offsets · size: 80 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `header` | `bytes[8]` | little | spec | \| 0 \| Plane geometry header. \| · value `[1, 25, 0, 7, 0, 0, 0, 14]` |
+| 8 | 24 | `point` | `f64[3]` | little | spec | \| 8 \| Point on the plane, in metres. \| |
+| 32 | 24 | `normal` | `f64[3]` | little | spec | \| 32 \| Unit plane normal. \| |
+| 56 | 24 | `x_axis` | `f64[3]` | little | spec | \| 56 \| Orthogonal unit local X-axis. \| |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
