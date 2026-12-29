@@ -11,7 +11,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole};
-use crate::design::decode::operands::limit_places::LimitPlaces;
+use crate::design::decode::operands::limit_places::{ConfirmedEnd, LimitPlaces};
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::effective_faces;
@@ -98,21 +98,24 @@ pub(crate) fn withdraw(
                 }
                 continue;
             }
-            let selected = match operand.resolved_face_slots[..] {
-                [slot] => Some(slot),
-                [] => operand
-                    .resolved_active_face
-                    .as_ref()
-                    .and_then(|face| stable_ref(face.as_str())),
-                _ => None,
-            };
-            if let Some(slot) = selected {
+            if let Some(slot) = selected_slot(operand) {
                 withdrawn.insert(operand.id.clone(), slot);
             }
             clear(operand);
         }
     }
     withdrawn
+}
+
+fn selected_slot(operand: &DesignFaceOperand) -> Option<i64> {
+    match operand.resolved_face_slots[..] {
+        [slot] => Some(slot),
+        [] => operand
+            .resolved_active_face
+            .as_ref()
+            .and_then(|face| stable_ref(face.as_str())),
+        _ => None,
+    }
 }
 
 fn clear(operand: &mut DesignFaceOperand) {
@@ -135,9 +138,11 @@ fn selects_for(operand: &DesignFaceOperand, group: &DesignConstructionOperandGro
 
 /// The face in another occurrence that each start or termination group of
 /// `extrusions` selects. A face of another component is read where no reference
-/// of its recipe names a face of the history of the Extrude. The operand of an
-/// end with such a recipe keeps no face of that history, and neither does one
-/// that selects in another occurrence of the component of the Extrude.
+/// of its recipe names a face of the history of the Extrude, and where
+/// [`confirm`] confirms it. The operand of an end with such a recipe keeps no
+/// face of that history, and neither does one that selects in another
+/// occurrence of the component of the Extrude. A confirmed end keeps its copy
+/// there, for a pick whose occurrence the design does not hold.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
@@ -177,6 +182,9 @@ pub(crate) fn bind(
             if places.elsewhere() || is_end && !names_own_face(operand) {
                 clear(operand);
             }
+            if let Some(end) = &places.confirmed {
+                operand.resolved_face_slots.extend(end.own_copy);
+            }
             if let Some(face) = face {
                 found.push((extrusion.scope.id.clone(), face));
             }
@@ -191,14 +199,16 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
     });
 }
 
-/// The places of `inputs`, where each end is confirmed whose recipe names a
-/// face of the history of the Extrude, and names a face of the other component
-/// with which a stored end cap agrees. The operand of such an end keeps no face
-/// of the history of the Extrude, which can hold a copy with the same names.
+/// The places of `inputs`, where the end of a one-sided Extrude is confirmed
+/// whose recipe names a face of the history of the Extrude, and also names a
+/// face of the other component with which a stored end cap agrees. The operand
+/// of such an end keeps no face until [`bind`] gives back the copy of the
+/// target that the history of the Extrude can hold.
 pub(crate) fn confirm(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
     inputs: &Inputs<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<HashMap<String, LimitPlaces>, CodecError> {
     let mut confirmed = inputs.places.clone();
     if confirmed.is_empty() {
@@ -206,6 +216,10 @@ pub(crate) fn confirm(
     }
     let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
     for extrusion in extrusions {
+        // The cap of one side can lie in the plane of the end of the other.
+        let TravelSides::One(TravelEnd::Faces { .. }) = &extrusion.travel.sides else {
+            continue;
+        };
         for (group, limit) in inputs.ends(extrusion) {
             let Some(places) = confirmed.get_mut(&group.id) else {
                 continue;
@@ -219,13 +233,17 @@ pub(crate) fn confirm(
             if places.same_component() || !names_own_face(operand) {
                 continue;
             }
-            // [`bind`] reads the face again and reports the losses.
-            let mut losses = Vec::new();
-            let limit = (group, &*places, limit);
-            let face = inputs.entered_face(extrusion, limit, operand, &ordinals, &mut losses)?;
+            let mut charged = Vec::new();
+            let read = (group, &*places, limit);
+            let face = inputs.entered_face(extrusion, read, operand, &ordinals, &mut charged)?;
             if face.is_some_and(|(_, agrees)| agrees) {
-                places.confirmed = true;
+                places.confirmed = Some(ConfirmedEnd {
+                    own_copy: selected_slot(operand)
+                        .filter(|slot| inputs.ends_at_own(extrusion, *slot, limit)),
+                });
                 clear(operand);
+            } else {
+                losses.append(&mut charged);
             }
         }
     }
@@ -250,6 +268,23 @@ impl Inputs<'_> {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Whether a stored end cap of `extrusion` agrees with the face `slot` of
+    /// the state before it, in its own component.
+    fn ends_at_own(&self, extrusion: &Extrusion<'_>, slot: i64, limit: FaceLimit) -> bool {
+        let read = || {
+            let FaceLimit::End(offset) = limit else {
+                return None;
+            };
+            let state =
+                extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
+            let history = &self.histories[state.history];
+            let before = history.topology(&history.states()[state.previous])?;
+            let target = end_plane(&before, slot, offset?)?;
+            Some(self.ends_at(&self.caps(extrusion), target, offset?))
+        };
+        read().unwrap_or_default()
     }
 
     /// The one start group of `extrusion`, and its offset.
@@ -355,13 +390,7 @@ impl Inputs<'_> {
                 }
                 FaceLimit::End(offset) => {
                     let offset = offset?;
-                    let plane = exact_plane(&topology, slot)?;
-                    let normal = if offset == 0.0 {
-                        plane.normal
-                    } else {
-                        outward_plane(&topology, slot)?.1
-                    };
-                    let target = moved((plane.origin, normal), placement)?;
+                    let target = moved(end_plane(&topology, slot, offset)?, placement)?;
                     Some(self.ends_at(&caps, target, offset))
                 }
             }
@@ -718,6 +747,22 @@ fn has_current_result(scope: &DesignParameterScope) -> bool {
     scope
         .tail_flags
         .is_none_or(|flags| !flags.no_result && !flags.rolled_back)
+}
+
+/// The plane of the face `slot` that ends an Extrude at `offset` from it. The
+/// offset runs along the outward normal.
+fn end_plane(
+    topology: &AsmHistoricalTopology,
+    slot: i64,
+    offset: f64,
+) -> Option<(Point3, Vector3)> {
+    let plane = exact_plane(topology, slot)?;
+    let normal = if offset == 0.0 {
+        plane.normal
+    } else {
+        outward_plane(topology, slot)?.1
+    };
+    Some((plane.origin, normal))
 }
 
 fn outward_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<(Point3, Vector3)> {

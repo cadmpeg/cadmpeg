@@ -2222,6 +2222,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &extrusions,
         &mut design.design_face_operands,
         &other_components,
+        &mut losses,
     )?;
     let other_components = crate::history::extrude_target::other_component::Inputs {
         places: &limit_places,

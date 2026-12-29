@@ -93,7 +93,7 @@ fn run_from(
             LimitPlaces {
                 own: place(OWN, 1.0),
                 target: place(TARGET, 1.7),
-                confirmed: false,
+                confirmed: None,
             },
         )]),
         &Inputs {
