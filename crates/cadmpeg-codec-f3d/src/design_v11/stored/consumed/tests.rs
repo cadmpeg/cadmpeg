@@ -264,7 +264,9 @@ fn run_derived(
 }
 
 fn native_loss(feature: &FeatureId) -> LossNote {
-    F3dLossCode::FeatureNativeValueOmitted.note(format!("feature {feature}: {UNSTATED}"))
+    F3dLossCode::FeatureNativeValueOmitted
+        .note(format!("feature {feature}: {UNSTATED}"))
+        .about(feature)
 }
 
 fn derived_base() -> FeatureOperation {

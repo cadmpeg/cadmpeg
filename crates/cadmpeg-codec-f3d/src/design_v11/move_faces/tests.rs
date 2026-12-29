@@ -338,3 +338,38 @@ fn a_moved_cone_is_selected_after_the_projection_rows_are_discarded() {
     let unbound = F3dLossCode::FeatureMoveFaceSelectionUnbound.kind();
     assert!(stated.losses.iter().all(|loss| loss.code != unbound));
 }
+
+#[test]
+fn an_unlinked_pair_of_states_picks_the_sole_matching_history() {
+    let mut rows = IDENTITY;
+    rows[2][3] = 0.1;
+    let mut scope = move_scope(rows, &[GROUP_RECORD, 101, 102, TRANSFORM_RECORD]);
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(2);
+            draft.previous_history_state_id = Some(1);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let members = group(0, GROUP_RECORD, &[101, 102], DesignOperandRole::ROLE_0X10);
+    let mut document = Document::new([scope]).groups([members]);
+    let unrelated = crate::test_support::history::history(
+        "unrelated".into(),
+        0,
+        None,
+        false,
+        vec![
+            crate::test_support::history::linked_state(11, Some(10)),
+            crate::test_support::history::linked_state(10, None),
+        ],
+    );
+    document.records.histories.push(unrelated);
+    document.records.histories.push(cone_transition());
+    let stated = document.stated();
+    let FeatureOperation::MoveFaces(ref moved) = stated.operation else {
+        panic!("expected a face move")
+    };
+    assert_eq!(names(&moved.faces), [3, 5]);
+    let unbound = F3dLossCode::FeatureMoveFaceSelectionUnbound.kind();
+    assert!(stated.losses.iter().all(|loss| loss.code != unbound));
+}

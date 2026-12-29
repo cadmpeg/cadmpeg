@@ -79,7 +79,7 @@ use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-mod body_identity;
+pub(super) mod body_identity;
 mod consumed_slots;
 mod datum_faces;
 mod tail_slots;
@@ -4492,76 +4492,58 @@ impl FeatureWalker<'_, '_> {
             InputReference, Relation, ScalarDimension, Subject,
         };
         use cadmpeg_ir::design::dimension::Dimension;
-        use cadmpeg_ir::math::portable::Portable;
 
-        if plane.resolved.is_none() || plane.inputs.len() != 1 {
+        let Some(solved) = plane.resolved.clone() else {
+            return false;
+        };
+        if plane.inputs.len() != 1 {
             return false;
         }
-        let input = &mut plane.inputs[0];
-        if !matches!(
+        let input = &plane.inputs[0];
+        let matches_shape = matches!(
             input.role,
             Some(ref role) if role.subject == Subject::Whole && role.relation == Relation::Offset
-        ) || !matches!(
+        ) && matches!(
             input.value,
             Some(ScalarDimension::Length(Dimension::Parameter(_)))
-        ) {
+        );
+        if !matches_shape {
             return false;
         }
-        let Some(InputReference::Picks(picks)) = &mut input.reference else {
+        let Some(InputReference::Picks(picks)) = &input.reference else {
+            return false;
+        };
+        let Picks::Named(members) = &picks.picks else {
+            return false;
+        };
+        let [pick] = members.as_slice() else {
+            return false;
+        };
+        if pick.resolved.is_some()
+            || pick.context.is_some()
+            || pick.target != (PickTarget::Native { within: None })
+            || integer_native_record(pick).is_none()
+            || !matches!(
+                pick.witness
+                    .as_ref()
+                    .and_then(|witness| witness.surface.as_ref()),
+                Some(InlineSurface::Plane(_))
+            )
+        {
+            return false;
+        }
+        let matched = self.sole_fit(input, &|walker, input, faces| {
+            walker.plane_fits(&solved, input, faces)
+        });
+        let Some(InputReference::Picks(picks)) = &mut plane.inputs[0].reference else {
             return false;
         };
         let Picks::Named(members) = &mut picks.picks else {
             return false;
         };
-        if members.as_slice().len() != 1 {
-            return false;
-        }
-        let pick = &members.as_slice()[0];
-        if pick.resolved.is_some()
-            || pick.context.is_some()
-            || pick.target != (PickTarget::Native { within: None })
-        {
-            return false;
-        }
-        let Some(record) = integer_native_record(pick) else {
-            return false;
-        };
-        let Some(InlineSurface::Plane(expected_parent)) = pick
-            .witness
-            .as_ref()
-            .and_then(|witness| witness.surface.as_ref())
-        else {
-            return false;
-        };
-
-        let expected = (
-            expected_parent.origin().get(),
-            *expected_parent.frame().axis(),
-        );
-        let sin_angular = self.angular_tolerance.portable_sin();
-        let stored = self.states.of_feature(self.feature).anchored(&picks.at);
-        let matched_entity = if stored.is_empty() {
-            None
-        } else {
-            let faces = self.datum_recipe_faces(&stored, record);
-            let mut parents = faces.into_iter().flatten().filter(|face| {
-                self.states
-                    .topo
-                    .face_oriented_plane(face)
-                    .and_then(|plane| parallel::planes(plane, expected, sin_angular))
-                    .is_some_and(|(sense, distance)| {
-                        sense == Sense::Forward && distance.abs() <= self.linear_tolerance
-                    })
-            });
-            parents
-                .next()
-                .filter(|_| parents.next().is_none())
-                .map(EntityRef::Face)
-        };
-
         let mut updated = members.as_slice().to_vec();
-        if let Some(entity) = matched_entity {
-            updated[0].resolved = Some(vec![entity]);
+        if let Some(chosen) = matched {
+            updated[0].resolved = Some(chosen.into_iter().map(EntityRef::Face).collect());
             self.marks.push(Mark {
                 owner: MarkOwner::Feature(self.feature.clone()),
                 field: "value.element.value.inputs.0.reference.value.picks.value.0.resolved"

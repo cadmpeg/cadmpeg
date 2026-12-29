@@ -171,23 +171,32 @@ pub(super) fn rings(
     Some(rings)
 }
 
-/// The curve selection of each member of `group`, in member order. `None` for
-/// a member without one.
+/// The curve selection of each member of `group`, in member order. `None` if
+/// a member has no selection or two selections name the same member.
 pub(super) fn member_selections<'a>(
     group: &'a DesignConstructionOperandGroup,
     selections: &'a [DesignProfileCurveSelection],
-) -> impl Iterator<Item = Option<&'a DesignProfileCurveSelection>> {
+) -> Option<Vec<&'a DesignProfileCurveSelection>> {
+    let mut by_member = std::collections::HashMap::new();
+    for selection in selections
+        .iter()
+        .filter(|selection| super::selection_in_group(selection, group))
+    {
+        cadmpeg_core::decode::insert_unique(
+            &mut by_member,
+            (selection.group_member_ordinal, selection.record_index),
+            selection,
+        );
+    }
     group
         .members()
         .iter()
         .enumerate()
-        .map(move |(ordinal, member)| {
-            selections.iter().find(|selection| {
-                super::selection_in_group(selection, group)
-                    && usize::try_from(selection.group_member_ordinal).ok() == Some(ordinal)
-                    && selection.record_index == member.value
-            })
+        .map(|(ordinal, member)| {
+            let ordinal = u32::try_from(ordinal).ok()?;
+            by_member.get(&(ordinal, member.value)).copied().flatten()
         })
+        .collect()
 }
 
 #[cfg(test)]

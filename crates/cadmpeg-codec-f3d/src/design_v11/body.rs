@@ -882,11 +882,15 @@ pub(super) fn project<'s>(
                     }
                 }
                 if silent {
-                    losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                        "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
-                        feature.id,
-                        tessellation.operands.len()
-                    )));
+                    losses.push(
+                        F3dLossCode::FeatureNativeValueOmitted
+                            .note(format!(
+                                "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
+                                feature.id,
+                                tessellation.operands.len()
+                            ))
+                            .about(&feature.id),
+                    );
                 }
             } else if let Some(positions) = &scope.captured_positions {
                 let component = feature.component.as_ref();
@@ -898,11 +902,15 @@ pub(super) fn project<'s>(
                     silent,
                 });
             } else if silent && !joint {
-                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                    "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
-                    feature.id,
-                    scope.reference_members().len()
-                )));
+                losses.push(
+                    F3dLossCode::FeatureNativeValueOmitted
+                        .note(format!(
+                            "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
+                            feature.id,
+                            scope.reference_members().len()
+                        ))
+                        .about(&feature.id),
+                );
             }
             continue;
         };

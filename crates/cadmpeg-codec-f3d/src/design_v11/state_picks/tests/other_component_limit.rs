@@ -153,3 +153,18 @@ fn a_pick_without_the_witness_of_its_limit_takes_the_face_that_its_operand_keeps
     let face = EntityRef::Face(FaceId::mint(OWN_FACE).unwrap());
     assert_eq!((pick.resolved, charged), (Some(vec![face]), 0));
 }
+
+#[test]
+fn unresolved_face_pick_gets_unresolved_reason() {
+    use cadmpeg_ir::design::selection::{PickResolution, UnresolvedPick, UnresolvedPickReason};
+    let (pick, charged) = resolved(true, vec![999]);
+    assert_eq!((pick.resolved, charged), (None, 1));
+    assert_eq!(
+        pick.resolution,
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::NotFound
+        ))),
+        "expected Unresolved(NotFound) for absent face slot, got {:?}",
+        pick.resolution
+    );
+}

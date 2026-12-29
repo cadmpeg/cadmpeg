@@ -171,6 +171,47 @@ fn independent_states_are_emitted_after_another_history_stops() {
 }
 
 #[test]
+fn independent_states_are_emitted_after_another_history_step_fails() {
+    let design = design(&["a", "b", "c", "d"], "d", Vec::new());
+    let x = |at| points(vec![point("p", at)]);
+    let y = |at| points(vec![point("q", at)]);
+    let outcome = run(
+        &design,
+        vec![
+            bound(1, 1, None),
+            bound(0, 1, None),
+            bound(1, 2, Some(1)),
+            bound(0, 2, Some(1)),
+        ],
+        &[
+            Stored {
+                name: "BREP.x",
+                states: &[1, 2],
+            },
+            Stored {
+                name: "BREP.y",
+                states: &[1, 2],
+            },
+        ],
+        &[
+            Ok(read(2, x(2.0), vec![(want(1, &[]), Err("boom".into()))])),
+            Ok(read(2, y(2.0), vec![(want(1, &[]), Ok(records(y(1.0))))])),
+        ],
+        &[Consumed::default(), Consumed::default()],
+        &no_fidelity(),
+    );
+    let emitted = outcome
+        .evaluations
+        .iter()
+        .map(|item| item.of.clone())
+        .collect::<Vec<_>>();
+    assert!(
+        emitted.contains(&after("c")) && emitted.contains(&after("a")),
+        "expected independent history Y evaluations c and a to be emitted, got: {emitted:?}"
+    );
+}
+
+#[test]
 fn a_history_that_shares_a_consumed_body_stops_with_the_contradicted_one() {
     let design = design(&["a", "b", "c", "d", "e"], "e", Vec::new());
     let stored = [

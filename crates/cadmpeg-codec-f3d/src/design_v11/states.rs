@@ -1158,10 +1158,10 @@ fn attempt_with<B: WalkBackend>(
         .iter()
         .filter_map(|((stream, suffix), row)| {
             let body = match row {
-                Some(row) => Some(row.body.as_ref().or_else(|| {
-                    let key = (row.blob_name().to_owned(), row.asm_body_key);
-                    head_consumed.get(&key).filter(|_| row.history_only)
-                })?),
+                Some(row) => Some(super::state_picks::body_identity::pair_body(
+                    &head_consumed,
+                    row,
+                )?),
                 None => None,
             };
             Some(((stream.to_owned(), suffix), body.cloned()))

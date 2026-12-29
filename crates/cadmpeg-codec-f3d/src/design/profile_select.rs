@@ -830,8 +830,7 @@ fn unjoined_group_reason(
     stream: &str,
     resolution: &SketchCurveSelectionResolution<'_>,
 ) -> &'static str {
-    let selected = stored_rings::member_selections(group, resolution.paths.profile_curves)
-        .collect::<Option<Vec<_>>>();
+    let selected = stored_rings::member_selections(group, resolution.paths.profile_curves);
     let Some(selected) = selected else {
         return "a member of its profile group selects no Sketch curves, and the group is read only as a whole";
     };
@@ -5664,18 +5663,7 @@ fn resolve_profile_curve_regions(
     let mut regions = Vec::new();
     let mut unions = Vec::new();
     let mut curve_cursor = 0usize;
-    let mut by_member = HashMap::new();
-    for selection in resolution
-        .profile_curves
-        .iter()
-        .filter(|selection| selection_in_group(selection, group))
-    {
-        by_member
-            .entry((selection.group_member_ordinal, selection.record_index))
-            .or_insert(selection);
-    }
-    for (ordinal, record_index) in group.members().iter().enumerate() {
-        let selection = *by_member.get(&(u32::try_from(ordinal).ok()?, record_index.value))?;
+    for selection in stored_rings::member_selections(group, resolution.profile_curves)? {
         if !selection.valid_layout() {
             return None;
         }
@@ -5867,10 +5855,10 @@ fn resolve_profile_curve_arrangement_regions(
     let mut coincident_direction = ProfileNotes::NONE;
     let mut unions = Vec::new();
     let mut cursor = 0usize;
-    for selection in stored_rings::member_selections(group, resolution.profile_curves) {
-        let Some(selection) = selection else {
-            return Ok(None);
-        };
+    let Some(selections) = stored_rings::member_selections(group, resolution.profile_curves) else {
+        return Ok(None);
+    };
+    for selection in selections {
         if !selection.valid_layout() {
             return Ok(None);
         }
@@ -6287,26 +6275,10 @@ fn profile_curve_selection_names(
         };
     }
     let mut selections = Vec::new();
-    let mut by_member = HashMap::new();
-    for selection in resolution
-        .profile_curves
-        .iter()
-        .filter(|selection| selection_in_group(selection, group))
-    {
-        cadmpeg_core::decode::insert_unique(
-            &mut by_member,
-            (selection.group_member_ordinal, selection.record_index),
-            selection,
-        );
-    }
-    for (ordinal, record_index) in group
-        .members()
-        .iter()
-        .map(|member| member.value)
-        .enumerate()
-    {
-        let ordinal = available!(u32::try_from(ordinal).ok());
-        let selection = by_member.get(&(ordinal, record_index)).copied().flatten()?;
+    for selection in available!(stored_rings::member_selections(
+        group,
+        resolution.profile_curves
+    )) {
         if selection.compact_references()
             && !allow_compact_fragments
             && !selection.complete_loop_groups()
@@ -7824,26 +7796,7 @@ fn loft_curve_selections<'a>(
     if group.members().is_empty() {
         return None;
     }
-    let mut selections = Vec::with_capacity(group.members().len());
-    for (ordinal, record_index) in group
-        .members()
-        .iter()
-        .map(|member| member.value)
-        .enumerate()
-    {
-        let ordinal = u32::try_from(ordinal).ok()?;
-        let mut matches = profile_curves.iter().filter(|selection| {
-            selection_in_group(selection, group)
-                && selection.group_member_ordinal == ordinal
-                && selection.record_index == record_index
-        });
-        let selection = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
-        selections.push(selection);
-    }
-    Some(selections)
+    stored_rings::member_selections(group, profile_curves)
 }
 
 fn loft_spatial_section(

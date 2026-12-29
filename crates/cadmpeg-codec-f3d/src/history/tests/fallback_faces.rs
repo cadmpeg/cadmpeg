@@ -197,26 +197,23 @@ fn selected_start_group(
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
     };
     DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: "f3d:Design/BulkStream.dat:operand-group#100".into(),
-        scope_record_index: 42,
-        scope_reference_ordinal: 0,
-        record_index: 100,
         byte_offset: 1000,
         class_tag: "297".to_owned().try_into().unwrap(),
-        members: vec![cadmpeg_f3d_native::records::identity::Located {
-            value: 110,
-            offset: 1010,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1008, 1048))
             .unwrap(),
-        operand_role: DesignConstructionOperandRole::ExtrudeFaces {
-            encoding: DesignExtrudeFaceEncoding::SelectedStart,
-            usage: DesignExtrudeFaceRole::Start,
-        },
         role_offset: 1030,
         paired_class_tag: "259".to_owned().try_into().unwrap(),
         paired_byte_offset: 1100,
+        ..crate::design::test_support::operand_group_draft(
+            "f3d:Design/BulkStream.dat:operand-group#100".into(),
+            42,
+            100,
+            crate::design::test_support::located_members(&[110], 1010),
+            DesignConstructionOperandRole::ExtrudeFaces {
+                encoding: DesignExtrudeFaceEncoding::SelectedStart,
+                usage: DesignExtrudeFaceRole::Start,
+            },
+        )
     })
     .unwrap()
 }

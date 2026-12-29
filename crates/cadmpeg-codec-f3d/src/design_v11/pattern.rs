@@ -349,6 +349,14 @@ fn keyed_instance(
     instance(stored, suppressed_instance_position(key)?)
 }
 
+pub(super) fn alternating(steps: i32) -> i32 {
+    if steps % 2 == 0 {
+        steps / 2
+    } else {
+        -(steps / 2) - 1
+    }
+}
+
 fn instance(
     stored: &DesignRectangularPatternConstruction,
     position: [u32; 2],
@@ -362,10 +370,10 @@ fn instance(
             return Some(0);
         }
         let symmetric = symmetric(stored, axis)?;
-        Some(match (symmetric, position % 2) {
-            (false, _) => position,
-            (true, 0) => -(position / 2),
-            (true, _) => position / 2 + 1,
+        Some(if symmetric {
+            -alternating(position)
+        } else {
+            position
         })
     });
     Some(InstanceIndex(vec![index[0]?, index[1]?]))

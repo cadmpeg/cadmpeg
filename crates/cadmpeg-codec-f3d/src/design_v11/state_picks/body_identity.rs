@@ -27,7 +27,18 @@ pub(super) enum StoredBody {
     Unread { blob: String, key: u64 },
 }
 
-pub(super) type HeadConsumed = BTreeMap<(String, u64), BodyId>;
+pub(in crate::design_v11) type HeadConsumed = BTreeMap<(String, u64), BodyId>;
+
+pub(in crate::design_v11) fn pair_body<'a>(
+    head_consumed: &'a HeadConsumed,
+    pair: &'a cadmpeg_f3d_native::records::bodies::DesignBodyBinding,
+) -> Option<&'a BodyId> {
+    pair.body.as_ref().or_else(|| {
+        pair.history_only
+            .then(|| head_consumed.get(&(pair.blob_name().to_owned(), pair.asm_body_key)))
+            .flatten()
+    })
+}
 
 pub(super) fn collect(
     records: &Records,
@@ -330,20 +341,15 @@ impl<'a> StoredBodies<'a> {
             let Some(stream) = native_stream(pair.id()) else {
                 continue;
             };
-            let key = (pair.blob_name().to_owned(), pair.asm_body_key);
-            let held = if pair.history_only {
-                head_consumed.get(&key)
-            } else {
-                pair.body.as_ref()
-            };
+            let held = pair_body(head_consumed, pair);
             let body = match held {
                 Some(body) => {
                     in_stream.insert((stream, body));
                     StoredBody::Held(body.clone())
                 }
                 None if pair.history_only => StoredBody::Unread {
-                    blob: key.0,
-                    key: key.1,
+                    blob: pair.blob_name().to_owned(),
+                    key: pair.asm_body_key,
                 },
                 None => continue,
             };
