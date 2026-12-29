@@ -32,6 +32,7 @@ use cadmpeg_f3d_native::records::feature::datum_input::{
 use cadmpeg_f3d_native::records::feature::hole::StartFaceEvidence;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchDerivationPlaces;
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignComponentBody;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignGroupEntity, DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
@@ -954,11 +955,14 @@ fn resolve_sketch_derivation_picks(
                         .and_then(Option::as_ref)
                         .is_some_and(|breps| brep_source.is_some_and(|brep| breps.contains(brep)))
                 });
-                let placed = if assumed.elsewhere {
+                let elsewhere = assumed
+                    .places
+                    .is_some_and(|places| !places.own.is_same_occurrence(&places.source));
+                let placed = if elsewhere {
                     placed_sources.contains(assumed.derivation)
                         || (!assumed.occurrences.is_empty() && owned)
                 } else {
-                    pick.context.is_none() && (assumed.in_component || owned)
+                    pick.context.is_none() && (assumed.places.is_some() || owned)
                 };
                 if stored.is_empty()
                     || !placed
@@ -979,7 +983,7 @@ fn resolve_sketch_derivation_picks(
                     assumed_sources.insert(assumed.derivation);
                 }
                 // The projection notes the component of a pick with a context.
-                if assumed.component_assumed && pick.context.is_none() {
+                if assumed.places.is_some_and(|places| places.assumed) && pick.context.is_none() {
                     component_sources.insert(assumed.derivation);
                 }
                 marks.push(Mark {
@@ -1376,13 +1380,9 @@ struct AssumedDerivationSlot<'a> {
     derivation: &'a str,
     slot: DerivationSlot<'a>,
     occurrences: &'a [u32],
-    /// Whether the source is an entity of the component that the second
-    /// locator names.
-    in_component: bool,
-    /// Whether another occurrence than that of the Sketch holds the source.
-    elsewhere: bool,
-    /// Whether the component that the second locator names is an assumption.
-    component_assumed: bool,
+    /// The places of the Sketch and of the component that holds the source,
+    /// where two locators name them.
+    places: Option<&'a SketchDerivationPlaces>,
     of_first_operand: bool,
 }
 
@@ -1469,15 +1469,7 @@ impl<'a> DerivationSources<'a> {
                         slot: DerivationSlot::new(&derivation.id, &source.source),
                         occurrences: &source.occurrence_records,
                         of_first_operand: source.of_first_operand,
-                        in_component: derivation.source_places.is_some(),
-                        component_assumed: derivation
-                            .source_places
-                            .as_ref()
-                            .is_some_and(|places| places.assumed),
-                        elsewhere: derivation
-                            .source_places
-                            .as_ref()
-                            .is_some_and(|places| !places.own.is_same_occurrence(&places.source)),
+                        places: derivation.source_places.as_ref(),
                     },
                 );
             }

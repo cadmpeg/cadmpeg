@@ -138,7 +138,14 @@ fn a_profile_group_selects_recipes_in_the_component_of_its_second_locator() {
 fn a_whole_body_member_names_the_component_of_its_context() {
     let mut bytes = Vec::new();
     locator(&mut bytes, 110, OTHER_KEY, OTHER);
-    for (index, pairs, context) in [(120, 0, OTHER_IN_CAPITALS), (130, 2, OWN)] {
+    let braced = format!("{{{OTHER}}}");
+    let members = [
+        (120, 0, OTHER_IN_CAPITALS),
+        (130, 2, OWN),
+        (150, 1, braced.as_str()),
+        (160, 0, &braced[..37]),
+    ];
+    for (index, pairs, context) in members {
         header(&mut bytes, "261", index);
         bytes.extend([0; 10]);
         bytes.extend(u32::to_le_bytes(pairs));
@@ -152,7 +159,7 @@ fn a_whole_body_member_names_the_component_of_its_context() {
         lp_utf16(&mut bytes, context);
         bytes.extend(2_u32.to_le_bytes());
     }
-    header(&mut bytes, "259", 140);
+    header(&mut bytes, "259", 170);
     let reader = reader(&bytes);
     let place = reader.place(SCOPE, 110).unwrap();
     let names = |member: u32| {
@@ -163,5 +170,7 @@ fn a_whole_body_member_names_the_component_of_its_context() {
     };
     assert_eq!(names(120), Some(true));
     assert_eq!(names(130), Some(false));
-    assert_eq!(names(140), None);
+    assert_eq!(names(150), Some(true));
+    assert_eq!(names(170), None);
+    assert_eq!(names(160), None);
 }

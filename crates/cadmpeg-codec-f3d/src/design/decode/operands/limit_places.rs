@@ -15,7 +15,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::body_reference_tails::TYPE_GUID as BODY_SELECTION_TYPE;
 use crate::design::decode::meta::{metadata_for_bulk_stream, unique_typed_frame_where};
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
-use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text};
+use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text, unbraced_guid};
 use crate::design::extrusions::Extrusion;
 use crate::design::scope_members::ScopeGroups;
 use crate::layout::{
@@ -28,6 +28,7 @@ use crate::layout::{
     recipe_selection_v3_prefix as selection_v3,
 };
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
@@ -388,14 +389,16 @@ impl<'a> Reader<'a> {
         Some((context, keys))
     }
 
-    /// The context of the whole-body selection at `index`.
+    /// The context of the whole-body selection at `index`, without its braces.
     fn body_context(&self, index: u32) -> Option<DesignRelaxedGuidText> {
         let (start, end, _) = self.frame(index, BODY_SELECTION_TYPE, |version| version == 1)?;
         let bytes = self.bytes.get(..end)?;
         let count_at = start + body_selection::REFERENCE_COUNT;
         let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
         let pairs = count.checked_mul(persistent_pair::LEN)?;
-        selection_context(bytes, (count_at + size_of::<u32>()).checked_add(pairs)?)
+        let context_at = context_at(bytes, (count_at + size_of::<u32>()).checked_add(pairs)?)?;
+        let (text, _) = lp_utf16_bounded(bytes, context_at, 36..=38)?;
+        unbraced_guid(text, context_at)?.0.try_into().ok()
     }
 
     /// The context of the recipe selection at `index`.
@@ -408,19 +411,18 @@ impl<'a> Reader<'a> {
         } else {
             selection_v3::NESTED_REFERENCE
         };
-        selection_context(bytes, start + nested)
+        Some(guid(bytes, context_at(bytes, start + nested)?)?.0)
     }
 }
 
-/// The second GUID after the nested reference at `at` of a selection with one
-/// context.
-fn selection_context(bytes: &[u8], mut at: usize) -> Option<DesignRelaxedGuidText> {
+/// The offset of the context of a selection with one context, whose nested
+/// reference is at `at`.
+fn context_at(bytes: &[u8], mut at: usize) -> Option<usize> {
     take_record_reference(bytes, &mut at)?;
     if View::u32_le_at(bytes, at)? != 1 {
         return None;
     }
-    let (_, context_at) = guid(bytes, at + 4)?;
-    Some(guid(bytes, context_at)?.0)
+    Some(guid(bytes, at + 4)?.1)
 }
 
 fn guid(bytes: &[u8], at: usize) -> Option<(DesignRelaxedGuidText, usize)> {
