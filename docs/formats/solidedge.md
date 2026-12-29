@@ -1329,6 +1329,21 @@ For parallel lines, the signed offset is measured along the source line's left
 normal. For concentric circles or arcs, the signed offset is the source radius
 minus the result radius.
 
+When every source identifier in a `CLSID_JOffsetCns2d` record names a
+`CLSID_JMTopologyProxy` carrying tag `0xC8 0x02 0x93 0x42 0x02`,
+`0xC8 0x02 0x93 0x43 0x02`, `0xC8 0x02 0x93 0x47 0x02` or
+`0xC8 0x04 0x93 0x49 0x02` at offset 16 (or 20 when flags bit `0x80000000` is
+set) and one unique embedded 2D line, circle or arc marker (`0x02 0xC0 0x13
+0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
+...` followed by centre `f64` pair, radius `f64`, direction byte `0`/`1`, and
+start/end angle `f64` pair), each destination sketch curve is stated as a
+derived entity. When every pair matches its destination curve within tolerance
+at zero offset, the derivation mode is `Project`. When every pair shares one
+non-zero signed offset along its projected source normal, the derivation mode
+is `Offset` with that signed distance. Mixed source kinds, conflicting
+derivations on one curve, conflicting offset signs and non-matching geometry
+stay unread or disagree.
+
 A `CLSID_JDim` profile member stores its dimension kind byte at offset 8, its
 linear orientation flags at offset 11, its radial-difference flag at offset 12,
 and its state flags at offset 15:

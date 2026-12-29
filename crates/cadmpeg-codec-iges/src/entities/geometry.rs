@@ -854,6 +854,54 @@ impl DeclaredInterval {
     }
 }
 
+/// Checks a Type 126 or Type 128 `PROP3` polynomial/rational weight claim
+/// against the serialized positive weights and returns whether all serialized
+/// weights are bit-identical (allowing a polynomial neutral carrier).
+pub(super) fn check_spline_weight_claim(
+    (record, entry): (&ParameterRecord, &DirectoryEntry),
+    (weight_start, declared_polynomial, kind): (usize, bool, &str),
+    native_weights: &[PositiveReal],
+    precision: RealPrecision,
+    losses: &mut Vec<LossNote>,
+) -> bool {
+    let non_double_digits = if declared_polynomial {
+        precision.single_significance
+    } else {
+        record.rational_weight_digits(weight_start, native_weights.len(), precision)
+    };
+    let uncertainty = |index: usize, value: f64| {
+        record.weight_uncertainty(index, value, non_double_digits, precision)
+    };
+    let equal_weights = native_weights.first().is_some_and(|first| {
+        native_weights.iter().enumerate().all(|(offset, weight)| {
+            (first.get() - weight.get()).abs()
+                <= uncertainty(weight_start, first.get())
+                    + uncertainty(weight_start + offset, weight.get())
+        })
+    });
+    if declared_polynomial && !equal_weights {
+        super::push_attributed_loss(
+            losses,
+            entry,
+            crate::loss::IgesLossCode::SplineClaimRecovered,
+            format_args!("polynomial {kind} has unequal weights"),
+        );
+    }
+    if !declared_polynomial && equal_weights {
+        super::push_attributed_loss(
+            losses,
+            entry,
+            crate::loss::IgesLossCode::SplineClaimRecovered,
+            format_args!("rational {kind} has equal weights but PROP3 declares rational"),
+        );
+    }
+    native_weights.first().is_some_and(|first| {
+        native_weights
+            .iter()
+            .all(|weight| weight.get() == first.get())
+    })
+}
+
 /// Return declared intervals for the Type 126 pole coordinates.
 ///
 /// The projected NURBS stores coordinates after unit conversion and placement.
@@ -2069,38 +2117,13 @@ fn stage_type126_entry(
         |left_index: usize, left: f64, right_index: usize, right: f64| {
             (left - right).abs() <= uncertainty(left_index, left) + uncertainty(right_index, right)
         };
-    let equal_weights = native_weights.first().is_some_and(|first| {
-        native_weights.iter().enumerate().all(|(offset, weight)| {
-            equal_within_significance(
-                weight_start,
-                first.get(),
-                weight_start + offset,
-                weight.get(),
-            )
-        })
-    });
-    let declared_polynomial = flags[2] == Some(1);
-    if declared_polynomial && !equal_weights {
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            crate::loss::IgesLossCode::SplineClaimRecovered,
-            format_args!("polynomial spline has unequal weights"),
-        );
-    }
-    if !declared_polynomial && equal_weights {
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            crate::loss::IgesLossCode::SplineClaimRecovered,
-            format_args!("rational spline has equal weights but PROP3 declares rational"),
-        );
-    }
-    let polynomial = native_weights.first().is_some_and(|first| {
-        native_weights
-            .iter()
-            .all(|weight| weight.get() == first.get())
-    });
+    let polynomial = check_spline_weight_claim(
+        (record, entry),
+        (weight_start, flags[2] == Some(1), "spline"),
+        &native_weights,
+        precision,
+        &mut losses,
+    );
     let Some(native_poles) = collect_numbers(poles) else {
         super::push_geometry_loss(
             &mut losses,
