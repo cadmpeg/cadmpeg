@@ -14,8 +14,9 @@ const LENGTH: u32 = 60;
 /// Two pairs of a face-selection group and its member.
 const PAIRS: [u32; 4] = [70, 71, 80, 81];
 
-/// The scope record up to the end of its trailer, which names `groups`.
-fn scope_bytes(groups: &[u32]) -> Vec<u8> {
+/// The scope record up to the end of its trailer, which names the `length` and
+/// `offset` owners and `groups`.
+fn scope_bytes([length, offset]: [u32; 2], groups: &[u32]) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"300", SCOPE);
     bytes.extend([0; 10]);
@@ -31,8 +32,8 @@ fn scope_bytes(groups: &[u32]) -> Vec<u8> {
     bytes.extend(0.15_f64.to_le_bytes());
     bytes.extend(0.9_f64.to_le_bytes());
     bytes.push(0);
-    typed_local_reference(&mut bytes, u64::from(LENGTH), PARAMETER_OWNER_TYPE_GUID);
-    typed_local_reference(&mut bytes, u64::from(OFFSET), PARAMETER_OWNER_TYPE_GUID);
+    typed_local_reference(&mut bytes, u64::from(length), PARAMETER_OWNER_TYPE_GUID);
+    typed_local_reference(&mut bytes, u64::from(offset), PARAMETER_OWNER_TYPE_GUID);
     bytes.push(1);
     bytes.extend(u32::try_from(groups.len()).unwrap().to_le_bytes());
     for group in groups {
@@ -42,7 +43,15 @@ fn scope_bytes(groups: &[u32]) -> Vec<u8> {
 }
 
 fn read(references: &[u32], groups: &[u32]) -> Result<(DesignThreadForm, Vec<u32>), ThreadRefusal> {
-    let bytes = scope_bytes(groups);
+    read_owners(references, [LENGTH, OFFSET], groups)
+}
+
+fn read_owners(
+    references: &[u32],
+    named: [u32; 2],
+    groups: &[u32],
+) -> Result<(DesignThreadForm, Vec<u32>), ThreadRefusal> {
+    let bytes = scope_bytes(named, groups);
     let mut scope = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#0"),
         scope::DesignFeatureKind::Thread,
@@ -108,6 +117,24 @@ fn typed_owners_in_another_place_or_order_are_refused() {
             read(&references, &[first, second]),
             Err(ThreadRefusal::References)
         );
+    }
+}
+
+#[test]
+fn each_owner_that_the_trailer_names_stands_at_its_place() {
+    let [group, member, ..] = PAIRS;
+    let other = 90;
+    for references in [
+        [OFFSET, LENGTH, group, member],
+        [group, member, OFFSET, LENGTH],
+    ] {
+        assert!(read(&references, &[group]).is_ok());
+        for named in [[other, OFFSET], [LENGTH, other]] {
+            assert_eq!(
+                read_owners(&references, named, &[group]),
+                Err(ThreadRefusal::References)
+            );
+        }
     }
 }
 
