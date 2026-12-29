@@ -6,7 +6,8 @@ use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, ResourceLimit, View};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, ResourceLimit, View};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
@@ -334,6 +335,33 @@ pub(crate) fn unheld(limit: &ResourceLimit, what: &str) -> String {
         "the {} budget left by the scene cannot hold {what}",
         limit.dimension.as_str()
     )
+}
+
+/// Admits `(key, value)` pairs into `attributes` under the remaining optional
+/// retained-byte budget left by the scene.
+pub(crate) fn admit_source_attributes(
+    ctx: &DecodeContext<'_>,
+    attributes: &mut std::collections::BTreeMap<NonBlankString, String>,
+    entries: &[(&'static str, String)],
+    purpose: &'static str,
+    what: &'static str,
+) -> Result<(), String> {
+    let mut bytes = 0_u64;
+    for (key, value) in entries {
+        bytes = bytes
+            .checked_add(u64_from_index(key.len()))
+            .and_then(|total| total.checked_add(u64_from_index(value.len())))
+            .ok_or_else(|| format!("the byte length of {what} overflows"))?;
+    }
+    if let Err(limit) = ctx.admit_optional(bytes, 0, purpose) {
+        return Err(unheld(&limit, what));
+    }
+    for (key, value) in entries {
+        if let Some(name) = NonBlankString::new(*key) {
+            attributes.insert(name, value.clone());
+        }
+    }
+    Ok(())
 }
 
 fn stream_part<'a>(entry: &CompoundStreamEntry, bytes: &'a [u8]) -> Part<'a> {

@@ -26,7 +26,8 @@ use std::time::Duration;
 mod dense;
 mod indexed;
 pub(crate) mod transition_geometry;
-use dense::{CompactSet, DenseId, MarkSet, PartId, SlotId, SlotInterner, SmallList};
+use crate::small_list::SmallList;
+use dense::{CompactSet, DenseId, MarkSet, PartId, SlotId, SlotInterner};
 use indexed::IndexedTopology;
 use transition_geometry::SlotVersions;
 
@@ -462,24 +463,7 @@ fn bind_with_source(
         let versions = walker.versions();
         stats.full_records += versions.len();
         if let Some(index) = newer_index {
-            let changed: Slots = sorted_slots(
-                views[index]
-                    .changes
-                    .iter()
-                    .map(|change| change.slot())
-                    .filter(|slot| {
-                        match (
-                            binder.live_record_at(*slot),
-                            versions
-                                .get(*slot)
-                                .and_then(|revision| source.get(revision)),
-                        ) {
-                            (Some(current), Some(next)) => !current.same_identity(next),
-                            (None, None) => false,
-                            _ => true,
-                        }
-                    }),
-            );
+            let changed: Slots = binder.changed_slots(&views[index], versions);
             stats.steps += 1;
             let (older_rows, newer_rows) = match binder.incremental(
                 ctx,
@@ -736,15 +720,96 @@ fn record_refs(record: &Record) -> impl Iterator<Item = i64> + '_ {
         })
 }
 
+trait SlotSet {
+    fn len(&self) -> usize;
+    fn contains_slot(&self, id: SlotId) -> bool;
+    fn any_slot(&self, pred: impl FnMut(SlotId) -> bool) -> bool;
+    fn contains_sorted(&self, sub: &[SlotId]) -> bool {
+        sub.iter().all(|&id| self.contains_slot(id))
+    }
+}
+
+struct SortedSlots<'a>(&'a [SlotId]);
+
+impl SlotSet for SortedSlots<'_> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    #[inline]
+    fn contains_slot(&self, id: SlotId) -> bool {
+        self.0.binary_search(&id).is_ok()
+    }
+    #[inline]
+    fn any_slot(&self, pred: impl FnMut(SlotId) -> bool) -> bool {
+        self.0.iter().copied().any(pred)
+    }
+    #[inline]
+    fn contains_sorted(&self, sub: &[SlotId]) -> bool {
+        sorted_is_subset(sub, self.0)
+    }
+}
+
+impl SlotSet for MarkSet<SlotId> {
+    #[inline]
+    fn len(&self) -> usize {
+        MarkSet::len(self)
+    }
+    #[inline]
+    fn contains_slot(&self, id: SlotId) -> bool {
+        self.contains(id)
+    }
+    #[inline]
+    fn any_slot(&self, pred: impl FnMut(SlotId) -> bool) -> bool {
+        self.items().iter().copied().any(pred)
+    }
+}
+
+impl SlotSet for CompactSet {
+    #[inline]
+    fn len(&self) -> usize {
+        CompactSet::len(self)
+    }
+    #[inline]
+    fn contains_slot(&self, id: SlotId) -> bool {
+        self.contains(id)
+    }
+    #[inline]
+    fn any_slot(&self, pred: impl FnMut(SlotId) -> bool) -> bool {
+        self.items().iter().copied().any(pred)
+    }
+}
+
+impl SlotSet for FastMap<SlotId, u32> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.len()
+    }
+    #[inline]
+    fn contains_slot(&self, id: SlotId) -> bool {
+        self.contains_key(&id)
+    }
+    #[inline]
+    fn any_slot(&self, pred: impl FnMut(SlotId) -> bool) -> bool {
+        self.keys().copied().any(pred)
+    }
+}
+
 #[inline]
-fn sorted_meets_mark(sorted: &[SlotId], probe: &MarkSet<SlotId>) -> bool {
-    if sorted.len() <= probe.len() {
-        sorted.iter().any(|&id| probe.contains(id))
+fn sets_meet<A: SlotSet, B: SlotSet>(a: &A, b: &B) -> bool {
+    if a.len() <= b.len() {
+        a.any_slot(|id| b.contains_slot(id))
     } else {
-        probe
-            .items()
-            .iter()
-            .any(|id| sorted.binary_search(id).is_ok())
+        b.any_slot(|id| a.contains_slot(id))
+    }
+}
+
+#[inline]
+fn sets_meet_filtered<A: SlotSet, B: SlotSet>(a: &A, b: &B, pred: impl Fn(SlotId) -> bool) -> bool {
+    if a.len() <= b.len() {
+        a.any_slot(|id| b.contains_slot(id) && pred(id))
+    } else {
+        b.any_slot(|id| a.contains_slot(id) && pred(id))
     }
 }
 
@@ -764,11 +829,6 @@ fn sorted_is_subset(sub: &[SlotId], sup: &[SlotId]) -> bool {
         j += 1;
     }
     true
-}
-
-#[inline]
-fn slice_is_subset_mark(sub: &[SlotId], sup: &MarkSet<SlotId>) -> bool {
-    sub.iter().all(|&id| sup.contains(id))
 }
 
 struct BuiltPart {
@@ -843,19 +903,11 @@ impl StoredFaceUnit {
         !self.chain.is_empty() && self.chain == built.chain
     }
 
-    fn is_subset_sorted(&self, slots: &[SlotId], slab: &[Option<PartEntry>]) -> bool {
+    fn is_subset_of<S: SlotSet>(&self, slots: &S, slab: &[Option<PartEntry>]) -> bool {
         self.parts.iter().all(|pid| {
             slab.get(pid.idx())
                 .and_then(Option::as_ref)
-                .is_some_and(|part| sorted_is_subset(&part.slots, slots))
-        })
-    }
-
-    fn is_subset_mark(&self, slots: &MarkSet<SlotId>, slab: &[Option<PartEntry>]) -> bool {
-        self.parts.iter().all(|pid| {
-            slab.get(pid.idx())
-                .and_then(Option::as_ref)
-                .is_some_and(|part| slice_is_subset_mark(&part.slots, slots))
+                .is_some_and(|part| slots.contains_sorted(&part.slots))
         })
     }
 }
@@ -990,7 +1042,7 @@ impl Units {
             };
             if let Some(part) = self.slab[pid.idx()].as_ref() {
                 for &slot in &part.slots {
-                    self.reverse[slot.idx()].push_unchecked(pid);
+                    self.reverse[slot.idx()].push(pid);
                 }
             }
             parts.push(pid);
@@ -1104,7 +1156,7 @@ impl Units {
                                             &entry.slots,
                                             &new_part.slots,
                                             &mut transitions.slots,
-                                            SmallList::push_unchecked,
+                                            SmallList::push,
                                         );
                                         entry.slots.clone_from(&new_part.slots);
                                         entry.attribs = new_part.attribs.clone();
@@ -1128,30 +1180,19 @@ impl Units {
                                 }
                                 std::cmp::Ordering::Greater => {
                                     let new_part = &unit.parts[j];
-                                    let want_dirty =
-                                        dirty_new_anchors.contains(&(face, new_anchor));
-                                    let entry = PartEntry {
+                                    self.insert_part(
                                         face,
-                                        anchor: new_anchor,
-                                        slots: new_part.slots.clone(),
-                                        attribs: new_part.attribs.clone(),
-                                    };
-                                    if let Some(pid) = self.alloc_part(entry) {
-                                        for &s in self.slab[pid.idx()]
-                                            .as_ref()
-                                            .map_or(&[][..], |p| &p.slots)
-                                        {
-                                            let list = &mut self.reverse[s.idx()];
-                                            if list.is_empty() {
-                                                transitions.slots.push(s);
-                                            }
-                                            list.push_unchecked(pid);
-                                        }
-                                        new_parts.push(pid);
-                                        if want_dirty {
-                                            post_dirty_pids.push(pid);
-                                        }
-                                    }
+                                        PartEntry {
+                                            face,
+                                            anchor: new_anchor,
+                                            slots: new_part.slots.clone(),
+                                            attribs: new_part.attribs.clone(),
+                                        },
+                                        dirty_new_anchors,
+                                        transitions,
+                                        &mut new_parts,
+                                        post_dirty_pids,
+                                    );
                                     j += 1;
                                 }
                             }
@@ -1169,28 +1210,19 @@ impl Units {
                             self.free_part_later(old_pid);
                         }
                         for new_part in &unit.parts[j..] {
-                            let want_dirty = dirty_new_anchors.contains(&(face, new_part.anchor));
-                            let entry = PartEntry {
+                            self.insert_part(
                                 face,
-                                anchor: new_part.anchor,
-                                slots: new_part.slots.clone(),
-                                attribs: new_part.attribs.clone(),
-                            };
-                            if let Some(pid) = self.alloc_part(entry) {
-                                for &s in
-                                    self.slab[pid.idx()].as_ref().map_or(&[][..], |p| &p.slots)
-                                {
-                                    let list = &mut self.reverse[s.idx()];
-                                    if list.is_empty() {
-                                        transitions.slots.push(s);
-                                    }
-                                    list.push_unchecked(pid);
-                                }
-                                new_parts.push(pid);
-                                if want_dirty {
-                                    post_dirty_pids.push(pid);
-                                }
-                            }
+                                PartEntry {
+                                    face,
+                                    anchor: new_part.anchor,
+                                    slots: new_part.slots.clone(),
+                                    attribs: new_part.attribs.clone(),
+                                },
+                                dirty_new_anchors,
+                                transitions,
+                                &mut new_parts,
+                                post_dirty_pids,
+                            );
                         }
                         old.parts = new_parts;
                         old.context = unit.context;
@@ -1208,29 +1240,19 @@ impl Units {
                         }
                         let mut parts = Vec::with_capacity(unit.parts.len());
                         for built_part in unit.parts {
-                            let want_dirty = dirty_new_anchors.contains(&(face, built_part.anchor));
-                            let entry = PartEntry {
+                            self.insert_part(
                                 face,
-                                anchor: built_part.anchor,
-                                slots: built_part.slots,
-                                attribs: built_part.attribs,
-                            };
-                            let Some(pid) = self.alloc_part(entry) else {
-                                continue;
-                            };
-                            if let Some(part) = self.slab[pid.idx()].as_ref() {
-                                for &s in &part.slots {
-                                    let list = &mut self.reverse[s.idx()];
-                                    if list.is_empty() {
-                                        transitions.slots.push(s);
-                                    }
-                                    list.push_unchecked(pid);
-                                }
-                            }
-                            parts.push(pid);
-                            if want_dirty {
-                                post_dirty_pids.push(pid);
-                            }
+                                PartEntry {
+                                    face,
+                                    anchor: built_part.anchor,
+                                    slots: built_part.slots,
+                                    attribs: built_part.attribs,
+                                },
+                                dirty_new_anchors,
+                                transitions,
+                                &mut parts,
+                                post_dirty_pids,
+                            );
                         }
                         self.faces.insert(
                             face,
@@ -1249,25 +1271,59 @@ impl Units {
         }
     }
 
+    fn insert_part(
+        &mut self,
+        face: SlotId,
+        entry: PartEntry,
+        dirty_new_anchors: &FastSet<(SlotId, SlotId)>,
+        transitions: &mut UnitTransitions,
+        out_parts: &mut Vec<PartId>,
+        post_dirty_pids: &mut Vec<PartId>,
+    ) {
+        let want_dirty = dirty_new_anchors.contains(&(face, entry.anchor));
+        let Some(pid) = self.alloc_part(entry) else {
+            return;
+        };
+        if let Some(part) = self.slab[pid.idx()].as_ref() {
+            for &s in &part.slots {
+                let list = &mut self.reverse[s.idx()];
+                if list.is_empty() {
+                    transitions.slots.push(s);
+                }
+                list.push(pid);
+            }
+        }
+        out_parts.push(pid);
+        if want_dirty {
+            post_dirty_pids.push(pid);
+        }
+    }
+
     #[inline]
     fn part(&self, pid: PartId) -> Option<&PartEntry> {
         self.slab.get(pid.idx()).and_then(Option::as_ref)
     }
 
-    fn touching_into(&self, slots: &MarkSet<SlotId>, out: &mut MarkSet<PartId>) {
-        for &slot in slots.items() {
-            if let Some(parts) = self.reverse.get(slot.idx()) {
-                out.extend(parts.iter());
+    fn parts<'a>(&'a self, ids: &'a MarkSet<PartId>) -> impl Iterator<Item = &'a PartEntry> + 'a {
+        ids.items().iter().filter_map(|&pid| self.part(pid))
+    }
+
+    fn touching_slots(&self, slots: &[SlotId], out: &mut MarkSet<PartId>) {
+        for &slot in slots {
+            if let Some(users) = self.reverse.get(slot.idx()) {
+                out.extend(users.iter());
             }
         }
     }
 
+    fn touching_into(&self, slots: &MarkSet<SlotId>, out: &mut MarkSet<PartId>) {
+        self.touching_slots(slots.items(), out);
+    }
+
     fn slots_into(&self, parts: &MarkSet<PartId>, out: &mut MarkSet<SlotId>) {
         out.clear();
-        for &pid in parts.items() {
-            if let Some(part) = self.part(pid) {
-                out.extend(part.slots.iter().copied());
-            }
+        for part in self.parts(parts) {
+            out.extend(part.slots.iter().copied());
         }
     }
 
@@ -1278,10 +1334,7 @@ impl Units {
         out: &mut MarkSet<SlotId>,
     ) {
         seen_faces.clear();
-        for &pid in parts.items() {
-            let Some(part) = self.part(pid) else {
-                continue;
-            };
+        for part in self.parts(parts) {
             if seen_faces.insert(part.face) {
                 if let Some(unit) = self.faces.get(&part.face) {
                     out.extend(unit.context.iter().copied());
@@ -1291,15 +1344,8 @@ impl Units {
     }
 
     fn neighbours_into(&self, parts: &MarkSet<PartId>, out: &mut MarkSet<PartId>) {
-        for &pid in parts.items() {
-            let Some(part) = self.part(pid) else {
-                continue;
-            };
-            for &slot in &part.slots {
-                if let Some(users) = self.reverse.get(slot.idx()) {
-                    out.extend(users.iter());
-                }
-            }
+        for part in self.parts(parts) {
+            self.touching_slots(&part.slots, out);
         }
     }
 
@@ -1470,7 +1516,7 @@ impl<'a> Live<'a> {
     }
 
     #[inline]
-    fn attr_iter(&self, id: SlotId) -> SmallListIterRef<'_, SlotId> {
+    fn attr_iter(&self, id: SlotId) -> std::iter::Copied<std::slice::Iter<'_, SlotId>> {
         let idx = id.idx();
         let word = idx >> 6;
         let has = self
@@ -1478,9 +1524,13 @@ impl<'a> Live<'a> {
             .get(word)
             .is_some_and(|bits| (bits & (1_u64 << (idx & 63))) != 0);
         if has {
-            SmallListIterRef(self.attributes.get(idx).map(SmallList::iter))
+            self.attributes
+                .get(idx)
+                .map_or(&[][..], SmallList::as_slice)
+                .iter()
+                .copied()
         } else {
-            SmallListIterRef(None)
+            [].iter().copied()
         }
     }
 
@@ -1631,13 +1681,13 @@ impl<'a> Live<'a> {
             }
         }
         for &target in &self.seen_refs {
-            self.incoming[target.idx()].push_unchecked(id);
+            self.incoming[target.idx()].push(id);
         }
         if !is_attr && !self.ref0_owners[id.idx()].is_empty() {
             self.non_attrib_ref0_targets.insert(id);
         }
         if let Some(target) = ref0_target {
-            self.ref0_owners[target.idx()].push_unchecked(id);
+            self.ref0_owners[target.idx()].push(id);
             if self.table_get(target).is_some_and(|r| !r.is_attribute()) {
                 self.non_attrib_ref0_targets.insert(target);
             }
@@ -1681,17 +1731,6 @@ impl<'a> Live<'a> {
     }
 }
 
-struct SmallListIterRef<'a, T>(Option<dense::SmallListIter<'a, T>>);
-
-impl<T: Copy> Iterator for SmallListIterRef<'_, T> {
-    type Item = T;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        self.0.as_mut()?.next()
-    }
-}
-
 #[derive(Default)]
 struct FaceUnitScratch {
     unit: MarkSet<SlotId>,
@@ -1725,7 +1764,7 @@ fn finalize_part(anchor: SlotId, unit: &MarkSet<SlotId>, live: &Live<'_>) -> Bui
     let mut attribs = SmallList::Empty;
     for &id in &slots {
         if live.table_get(id).is_some_and(LiveRec::is_attribute) {
-            attribs.push_unchecked(id);
+            attribs.push(id);
         }
     }
     BuiltPart {
@@ -1943,7 +1982,7 @@ fn split_face_unit(
     let mut context_attribs = SmallList::Empty;
     for &id in &context {
         if live.table_get(id).is_some_and(LiveRec::is_attribute) {
-            context_attribs.push_unchecked(id);
+            context_attribs.push(id);
         }
     }
     close_attributes(
@@ -2090,7 +2129,7 @@ fn close_carriers(
                 } else {
                     let mut extracted = SmallList::Empty;
                     record.for_each_ref(|r| {
-                        extracted.push_unchecked(r);
+                        extracted.push(r);
                         if let Some(id) = interner.get(r) {
                             carriers.push(id);
                         }
@@ -2317,12 +2356,12 @@ fn container_unit(
         };
         let head = record.head();
         if head == "shell" {
-            shells.push_unchecked(id);
+            shells.push(id);
         }
         if matches!(head, "edge" | "tedge")
             && saved_limit.is_some_and(|limit| (1..limit).contains(&interner.slot(id)))
         {
-            saved_edges.push_unchecked(id);
+            saved_edges.push(id);
         }
         if fast_eligible {
             let bad_head = matches!(
@@ -2441,41 +2480,31 @@ enum ParallelStepPlan {
 }
 
 impl ParallelStepPlan {
-    fn work_cost(&self) -> usize {
+    fn sum_batches(&self, measure: impl Fn(usize) -> usize) -> usize {
         match self {
             Self::Initial { records, .. } | Self::ReplaceFull { records, .. } => {
-                work_units(records.len())
+                measure(records.len())
             }
             Self::Incremental {
                 input_records,
                 container,
                 ..
             } => {
-                let base = work_units(input_records.len());
                 let extra = match container {
-                    ParallelContainerPlan::Complex { records } => work_units(records.len()),
+                    ParallelContainerPlan::Complex { records } => measure(records.len()),
                     ParallelContainerPlan::None | ParallelContainerPlan::Fast { .. } => 0,
                 };
-                base + extra
+                measure(input_records.len()) + extra
             }
         }
     }
 
+    fn work_cost(&self) -> usize {
+        self.sum_batches(work_units)
+    }
+
     fn decoded_record_count(&self) -> usize {
-        match self {
-            Self::Initial { records, .. } | Self::ReplaceFull { records, .. } => records.len(),
-            Self::Incremental {
-                input_records,
-                container,
-                ..
-            } => {
-                let extra = match container {
-                    ParallelContainerPlan::Complex { records } => records.len(),
-                    ParallelContainerPlan::None | ParallelContainerPlan::Fast { .. } => 0,
-                };
-                input_records.len() + extra
-            }
-        }
+        self.sum_batches(|len| len)
     }
 }
 
@@ -2673,40 +2702,23 @@ fn plan_steps_parallel(
             versions.apply_undo(&states[index]);
             stats.full_records += versions.len();
             let left = work_left.checked_sub(total_work)?;
-            let changed: Slots = sorted_slots(
-                states[index]
-                    .changes
-                    .iter()
-                    .map(|change| change.slot())
-                    .filter(|slot| {
-                        match (
-                            binder.live_record_at(*slot),
-                            versions
-                                .get(*slot)
-                                .and_then(|revision| source.get(revision)),
-                        ) {
-                            (Some(current), Some(next)) => !current.same_identity(next),
-                            (None, None) => false,
-                            _ => true,
-                        }
-                    }),
-            );
-            stats.steps += 1;
-            let diff: Vec<(i64, Option<i64>)> = changed
-                .iter()
-                .map(|&slot| (slot, versions.get(slot)))
-                .collect();
-            match binder.plan_incremental_versions(ordinal, index, changed, &versions, diff, left) {
-                Some(Ok(plan)) => {
-                    let cost = plan.work_cost();
-                    if cost > left {
-                        return None;
-                    }
-                    total_work += cost;
-                    plans.push(plan);
-                }
-                Some(Err(OverBudget)) | None => return None,
+            let plan = binder.plan_step_from_state(
+                ordinal,
+                index,
+                &states[index],
+                &versions,
+                left,
+                &mut stats,
+            )?;
+            let Ok(plan) = plan else {
+                return None;
+            };
+            let cost = plan.work_cost();
+            if cost > left {
+                return None;
             }
+            total_work += cost;
+            plans.push(plan);
             newer_index = Some(ordinal);
         }
         Some((plans, initial_versions, stats, total_work))
@@ -2769,30 +2781,14 @@ fn plan_steps_serial(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'_>) -
         stats.full_records += versions.len();
         let left = work_left - total_work;
         let cost = if let Some(index) = newer_index {
-            let changed: Slots = sorted_slots(
-                states[index]
-                    .changes
-                    .iter()
-                    .map(|change| change.slot())
-                    .filter(|slot| {
-                        match (
-                            binder.live_record_at(*slot),
-                            versions
-                                .get(*slot)
-                                .and_then(|revision| source.get(revision)),
-                        ) {
-                            (Some(current), Some(next)) => !current.same_identity(next),
-                            (None, None) => false,
-                            _ => true,
-                        }
-                    }),
-            );
-            stats.steps += 1;
-            let diff: Vec<(i64, Option<i64>)> = changed
-                .iter()
-                .map(|&slot| (slot, versions.get(slot)))
-                .collect();
-            match binder.plan_incremental_versions(ordinal, index, changed, versions, diff, left) {
+            match binder.plan_step_from_state(
+                ordinal,
+                index,
+                &states[index],
+                versions,
+                left,
+                &mut stats,
+            ) {
                 Some(Ok(plan)) => {
                     let cost = plan.work_cost();
                     plans.push(plan);
@@ -3336,70 +3332,58 @@ fn decode_record_list(
     Ok(historical_topology_with_tags(&decoded)?.filter(IndexedTopology::ordered))
 }
 
-#[inline]
-fn sorted_meets_compact_set(sorted: &[SlotId], set: &CompactSet) -> bool {
-    if sorted.len() <= set.len() {
-        sorted.iter().any(|&id| set.contains(id))
-    } else {
-        set.items()
-            .iter()
-            .any(|id| sorted.binary_search(id).is_ok())
-    }
+#[derive(Default)]
+struct FreeEdgeIndex {
+    edges: CompactSet,
+    deps: FastMap<SlotId, u32>,
 }
 
-#[inline]
-fn sorted_meets_map(sorted: &[SlotId], map: &FastMap<SlotId, u32>) -> bool {
-    if sorted.len() <= map.len() {
-        sorted.iter().any(|id| map.contains_key(id))
-    } else {
-        map.keys().any(|id| sorted.binary_search(id).is_ok())
+impl FreeEdgeIndex {
+    fn clear(&mut self) {
+        self.edges.clear();
+        self.deps.clear();
     }
-}
 
-#[inline]
-fn compact_set_meets_mark(set: &CompactSet, probe: &MarkSet<SlotId>) -> bool {
-    if set.len() <= probe.len() {
-        set.items().iter().any(|&id| probe.contains(id))
-    } else {
-        probe.items().iter().any(|&id| set.contains(id))
+    fn add(&mut self, id: SlotId, record: LiveRec<'_>, interner: &SlotInterner) -> bool {
+        if !self.edges.insert(id) {
+            return false;
+        }
+        for target in edge_dependencies(record, interner) {
+            refcount_inc(&mut self.deps, target);
+        }
+        true
     }
-}
 
-#[inline]
-fn compact_set_meets_mark_filtered(
-    set: &CompactSet,
-    probe: &MarkSet<SlotId>,
-    pred: impl Fn(SlotId) -> bool,
-) -> bool {
-    if set.len() <= probe.len() {
-        set.items().iter().any(|&id| probe.contains(id) && pred(id))
-    } else {
-        probe.items().iter().any(|&id| set.contains(id) && pred(id))
+    fn remove(&mut self, id: SlotId, live: &Live<'_>, interner: &SlotInterner) {
+        if !self.edges.remove(id) {
+            return;
+        }
+        let Some(record) = live.table_get(id) else {
+            return;
+        };
+        for target in edge_dependencies(record, interner) {
+            refcount_dec(&mut self.deps, target);
+        }
     }
-}
 
-#[inline]
-fn meets_map_mark(map: &FastMap<SlotId, u32>, probe: &MarkSet<SlotId>) -> bool {
-    if map.len() <= probe.len() {
-        map.keys().any(|&id| probe.contains(id))
-    } else {
-        probe.items().iter().any(|id| map.contains_key(id))
+    fn touched_by(&self, probe: &impl SlotSet) -> bool {
+        sets_meet(&self.edges, probe) || sets_meet(&self.deps, probe)
     }
-}
 
-#[inline]
-fn meets_map_mark_filtered(
-    map: &FastMap<SlotId, u32>,
-    probe: &MarkSet<SlotId>,
-    pred: impl Fn(SlotId) -> bool,
-) -> bool {
-    if map.len() <= probe.len() {
-        map.keys().any(|&id| probe.contains(id) && pred(id))
-    } else {
-        probe
-            .items()
-            .iter()
-            .any(|&id| map.contains_key(&id) && pred(id))
+    fn touched_by_outside(
+        &self,
+        probe: &impl SlotSet,
+        excluded: &MarkSet<SlotId>,
+        live: &Live<'_>,
+        interner: &SlotInterner,
+    ) -> bool {
+        self.edges.items().iter().any(|&id| {
+            !excluded.contains(id)
+                && (probe.contains_slot(id)
+                    || live.table_get(id).is_some_and(|record| {
+                        edge_dependencies(record, interner).any(|dep| probe.contains_slot(dep))
+                    }))
+        })
     }
 }
 
@@ -3463,6 +3447,16 @@ struct Definition {
     position: usize,
 }
 
+enum ContainerBatch {
+    Empty,
+    Ready {
+        batch: StepBatch,
+        fast_kept_faces: Option<Vec<i64>>,
+    },
+    Unavailable,
+}
+
+#[derive(Clone, Copy)]
 enum ContainerOutcome {
     None,
     Borrowed(SlotId),
@@ -3490,10 +3484,8 @@ struct Binder<'a, 'w> {
     container_reverse: Vec<SmallList<SlotId>>,
     orphan_containers: CompactSet,
     saved_edges: CompactSet,
-    free_saved_edges: CompactSet,
-    free_saved_edge_deps: FastMap<SlotId, u32>,
-    free_edges: CompactSet,
-    free_edge_targets: FastMap<SlotId, u32>,
+    free_saved_edges: FreeEdgeIndex,
+    free_edges: FreeEdgeIndex,
     free_vertices: CompactSet,
     free_vertex_targets: FastMap<SlotId, u32>,
     wires: CompactSet,
@@ -3626,10 +3618,8 @@ impl<'a, 'w> Binder<'a, 'w> {
             container_reverse,
             orphan_containers: CompactSet::default(),
             saved_edges: CompactSet::default(),
-            free_saved_edges: CompactSet::default(),
-            free_saved_edge_deps: FastMap::default(),
-            free_edges: CompactSet::default(),
-            free_edge_targets: FastMap::default(),
+            free_saved_edges: FreeEdgeIndex::default(),
+            free_edges: FreeEdgeIndex::default(),
             free_vertices: CompactSet::default(),
             free_vertex_targets: FastMap::default(),
             wires: CompactSet::default(),
@@ -3706,24 +3696,11 @@ impl<'a, 'w> Binder<'a, 'w> {
         if !matches!(record.head(), "edge" | "tedge") || !self.units.edge_users_empty(id) {
             return;
         }
-        if !self.free_edges.insert(id) {
-            return;
-        }
-        for target in edge_dependencies(record, &self.interner) {
-            refcount_inc(&mut self.free_edge_targets, target);
-        }
+        self.free_edges.add(id, record, &self.interner);
     }
 
     fn remove_free_edge(&mut self, id: SlotId) {
-        if !self.free_edges.remove(id) {
-            return;
-        }
-        let Some(record) = self.live.table_get(id) else {
-            return;
-        };
-        for target in edge_dependencies(record, &self.interner) {
-            refcount_dec(&mut self.free_edge_targets, target);
-        }
+        self.free_edges.remove(id, &self.live, &self.interner);
     }
 
     fn add_free_vertex(&mut self, id: SlotId) {
@@ -3771,25 +3748,11 @@ impl<'a, 'w> Binder<'a, 'w> {
         {
             return false;
         }
-        if !self.free_saved_edges.insert(id) {
-            return false;
-        }
-        for target in edge_dependencies(record, &self.interner) {
-            refcount_inc(&mut self.free_saved_edge_deps, target);
-        }
-        true
+        self.free_saved_edges.add(id, record, &self.interner)
     }
 
     fn remove_free_saved_edge(&mut self, id: SlotId) {
-        if !self.free_saved_edges.remove(id) {
-            return;
-        }
-        let Some(record) = self.live.table_get(id) else {
-            return;
-        };
-        for target in edge_dependencies(record, &self.interner) {
-            refcount_dec(&mut self.free_saved_edge_deps, target);
-        }
+        self.free_saved_edges.remove(id, &self.live, &self.interner);
     }
 
     fn sync_unit_transitions(&mut self) {
@@ -4196,7 +4159,6 @@ impl<'a, 'w> Binder<'a, 'w> {
             self.replace_container_diff(body, unit);
         }
         self.free_edges.clear();
-        self.free_edge_targets.clear();
         for id in self
             .live
             .kind("edge")
@@ -4220,7 +4182,6 @@ impl<'a, 'w> Binder<'a, 'w> {
             self.add_free_vertex(id);
         }
         self.free_saved_edges.clear();
-        self.free_saved_edge_deps.clear();
         for id in self.saved_edges.items().to_vec() {
             self.add_free_saved_edge(id);
         }
@@ -4566,11 +4527,11 @@ impl<'a, 'w> Binder<'a, 'w> {
     fn free_edge_slots(&self) -> MarkSet<SlotId> {
         let cap = self.interner.len();
         let mut unit = MarkSet::with_capacity(cap);
-        if self.free_saved_edges.is_empty() {
+        if self.free_saved_edges.edges.is_empty() {
             return unit;
         }
         let mut carriers = Vec::new();
-        for &edge in self.free_saved_edges.items() {
+        for &edge in self.free_saved_edges.edges.items() {
             let Some(record) = self.live.table_get(edge) else {
                 continue;
             };
@@ -4683,13 +4644,12 @@ impl<'a, 'w> Binder<'a, 'w> {
         }
         let revisions = std::mem::take(&mut self.revisions_scratch);
         self.resolution_changes_into(&revisions, versions);
-        let had_free_saved = !self.free_saved_edges.is_empty();
-        let saved_pre_touched = had_free_saved
-            && (compact_set_meets_mark(&self.free_saved_edges, &self.expanded_scratch)
-                || meets_map_mark(&self.free_saved_edge_deps, &self.expanded_scratch));
+        let had_free_saved = !self.free_saved_edges.edges.is_empty();
+        let saved_pre_touched =
+            had_free_saved && self.free_saved_edges.touched_by(&self.expanded_scratch);
         let old_free_saved = saved_pre_touched.then(|| {
             (
-                self.free_saved_edges.items().to_vec(),
+                self.free_saved_edges.edges.items().to_vec(),
                 self.free_edge_slots(),
             )
         });
@@ -4725,7 +4685,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             }
         }
         let mut wire_changed = !self.wires.is_empty()
-            && (compact_set_meets_mark(&self.wires, &self.expanded_scratch)
+            && (sets_meet(&self.wires, &self.expanded_scratch)
                 || self.wire_roots_changed_mark(&self.expanded_scratch, versions));
         let restamped_ids = self.restamped_scratch.items().to_vec();
         let restamp_ok = self.restamp_ids(&restamped_ids, versions);
@@ -4774,7 +4734,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 for &pid in &old_unit.parts {
                     if whole
                         || self.units.part(pid).is_some_and(|part| {
-                            sorted_meets_mark(&part.slots, &self.all_targets_scratch)
+                            sets_meet(&SortedSlots(&part.slots), &self.all_targets_scratch)
                         })
                     {
                         self.dirty_scratch.insert(pid);
@@ -4791,7 +4751,9 @@ impl<'a, 'w> Binder<'a, 'w> {
                     }
                 }
                 for built_part in &new_unit.parts {
-                    if whole || sorted_meets_mark(&built_part.slots, &self.all_targets_scratch) {
+                    if whole
+                        || sets_meet(&SortedSlots(&built_part.slots), &self.all_targets_scratch)
+                    {
                         if let Some(&old_pid) = by_anchor.get(&built_part.anchor) {
                             self.dirty_scratch.insert(old_pid);
                         } else {
@@ -4816,7 +4778,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 &mut self.wires,
                 &mut self.wires_pending,
             );
-            wire_changed |= compact_set_meets_mark(&self.wires, &self.expanded_scratch);
+            wire_changed |= sets_meet(&self.wires, &self.expanded_scratch);
         }
         let rebuilt_slots = std::cell::OnceCell::new();
         let covered = |id: SlotId| {
@@ -4900,37 +4862,29 @@ impl<'a, 'w> Binder<'a, 'w> {
             && match container_outcome {
                 ContainerOutcome::None => false,
                 ContainerOutcome::Borrowed(body) => {
-                    let slots = &self.containers[&body].slots;
+                    let probe = SortedSlots(&self.containers[&body].slots);
                     if saved_edge_added {
-                        self.free_saved_edges.items().iter().any(|&id| {
-                            !self.expanded_scratch.contains(id)
-                                && (slots.binary_search(&id).is_ok()
-                                    || self.live.table_get(id).is_some_and(|record| {
-                                        edge_dependencies(record, &self.interner)
-                                            .any(|dep| slots.binary_search(&dep).is_ok())
-                                    }))
-                        })
+                        self.free_saved_edges.touched_by_outside(
+                            &probe,
+                            &self.expanded_scratch,
+                            &self.live,
+                            &self.interner,
+                        )
                     } else {
-                        sorted_meets_compact_set(slots, &self.free_saved_edges)
-                            || sorted_meets_map(slots, &self.free_saved_edge_deps)
+                        self.free_saved_edges.touched_by(&probe)
                     }
                 }
                 ContainerOutcome::Multi => {
+                    let probe = &self.container_keys_scratch;
                     if saved_edge_added {
-                        self.free_saved_edges.items().iter().any(|&id| {
-                            !self.expanded_scratch.contains(id)
-                                && (self.container_keys_scratch.contains(id)
-                                    || self.live.table_get(id).is_some_and(|record| {
-                                        edge_dependencies(record, &self.interner)
-                                            .any(|dep| self.container_keys_scratch.contains(dep))
-                                    }))
-                        })
+                        self.free_saved_edges.touched_by_outside(
+                            probe,
+                            &self.expanded_scratch,
+                            &self.live,
+                            &self.interner,
+                        )
                     } else {
-                        compact_set_meets_mark(&self.free_saved_edges, &self.container_keys_scratch)
-                            || meets_map_mark(
-                                &self.free_saved_edge_deps,
-                                &self.container_keys_scratch,
-                            )
+                        self.free_saved_edges.touched_by(probe)
                     }
                 }
             };
@@ -5126,7 +5080,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                         && !self.units.edge_users_empty(id)
                         && self.units.edge_users[id.idx()].iter().all(|face| {
                             !self.units.faces.get(&face).is_some_and(|funit| {
-                                funit.is_subset_sorted(&unit.slots, &self.units.slab)
+                                funit.is_subset_of(&SortedSlots(&unit.slots), &self.units.slab)
                             })
                         })
                 })
@@ -5142,7 +5096,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                             && !self.units.edge_users_empty(id)
                             && self.units.edge_users[id.idx()].iter().all(|face| {
                                 !self.units.faces.get(&face).is_some_and(|funit| {
-                                    funit.is_subset_mark(
+                                    funit.is_subset_of(
                                         &self.container_keys_scratch,
                                         &self.units.slab,
                                     )
@@ -5286,64 +5240,23 @@ impl<'a, 'w> Binder<'a, 'w> {
             return Some(Err(OverBudget));
         }
         let input_records = self.input_and_admit_batch()?;
-        let container = match prepared.container {
-            ContainerOutcome::None => ParallelContainerPlan::None,
-            ContainerOutcome::Borrowed(body) => {
-                let unit = &self.containers[&body];
-                if prepared.fast_containers {
-                    ParallelContainerPlan::Fast {
-                        records: self.source.validate_batch(sorted_slice_revisions(
-                            &unit.row_slots,
-                            &self.live,
-                            &self.interner,
-                        ))?,
-                        kept_faces: unit.kept_faces.clone(),
-                    }
-                } else {
-                    ParallelContainerPlan::Complex {
-                        records: self.source.validate_batch(sorted_slice_revisions(
-                            &unit.slots,
-                            &self.live,
-                            &self.interner,
-                        ))?,
-                    }
-                }
-            }
-            ContainerOutcome::Multi => {
-                if self.container_keys_scratch.is_empty() {
-                    ParallelContainerPlan::None
-                } else if prepared.fast_containers {
-                    let (revs, kept_faces) = self.multi_fast_container_revisions();
-                    ParallelContainerPlan::Fast {
-                        records: self.source.validate_batch(revs)?,
-                        kept_faces,
-                    }
-                } else {
-                    ParallelContainerPlan::Complex {
-                        records: self.source.validate_batch(sorted_mark_revisions(
-                            &self.container_keys_scratch,
-                            &self.live,
-                            &self.interner,
-                        ))?,
-                    }
-                }
-            }
+        let container = match self.container_batch(prepared.container, prepared.fast_containers) {
+            ContainerBatch::Empty => ParallelContainerPlan::None,
+            ContainerBatch::Ready {
+                batch,
+                fast_kept_faces: Some(kept_faces),
+            } => ParallelContainerPlan::Fast {
+                records: batch,
+                kept_faces,
+            },
+            ContainerBatch::Ready {
+                batch,
+                fast_kept_faces: None,
+            } => ParallelContainerPlan::Complex { records: batch },
+            ContainerBatch::Unavailable => return None,
         };
-        let ordered_keys = sorted_mark_i64(&self.keys_scratch, &self.interner);
-        let ordered_container_keys = match prepared.container {
-            ContainerOutcome::None => Vec::new(),
-            ContainerOutcome::Borrowed(body) => {
-                sorted_slice_i64(&self.containers[&body].slots, &self.interner)
-            }
-            ContainerOutcome::Multi => {
-                sorted_mark_i64(&self.container_keys_scratch, &self.interner)
-            }
-        };
-        let restamped = if self.restamped_scratch.is_empty() {
-            Vec::new()
-        } else {
-            sorted_mark_i64(&self.restamped_scratch, &self.interner)
-        };
+        let (ordered_keys, ordered_container_keys, restamped) =
+            self.ordered_incremental_keys(prepared.container);
         Some(Ok(ParallelStepPlan::Incremental {
             ordinal,
             newer_ordinal,
@@ -5521,103 +5434,58 @@ impl<'a, 'w> Binder<'a, 'w> {
             *stats.fallbacks.entry("subset-decode").or_default() += 1;
             return self.replace_full(ctx, previous, bytes, stats);
         };
-        let container_empty = match prepared.container {
-            ContainerOutcome::None => true,
-            ContainerOutcome::Borrowed(body) => self.containers[&body].slots.is_empty(),
-            ContainerOutcome::Multi => self.container_keys_scratch.is_empty(),
-        };
-        let container_part = if container_empty {
-            None
-        } else if prepared.fast_containers {
-            let res = match prepared.container {
-                ContainerOutcome::None => Ok(None),
-                ContainerOutcome::Borrowed(body) => {
-                    let unit = &self.containers[&body];
-                    let Some(batch) = self.source.validate_batch(sorted_slice_revisions(
-                        &unit.row_slots,
-                        &self.live,
-                        &self.interner,
-                    )) else {
-                        return Ok(None);
-                    };
-                    self.source
-                        .with_materialized_batch(&batch, |records| {
-                            container_rows_precollected(ctx, records, &unit.kept_faces, bytes)
-                        })
-                        .unwrap_or(Ok(None))
-                }
-                ContainerOutcome::Multi => {
-                    let (revs, kept_faces) = self.multi_fast_container_revisions();
-                    let Some(batch) = self.source.validate_batch(revs) else {
-                        return Ok(None);
-                    };
-                    self.source
+        let container_part =
+            match self.container_batch(prepared.container, prepared.fast_containers) {
+                ContainerBatch::Empty => None,
+                ContainerBatch::Unavailable => return Ok(None),
+                ContainerBatch::Ready {
+                    batch,
+                    fast_kept_faces: Some(kept_faces),
+                } => {
+                    let res = self
+                        .source
                         .with_materialized_batch(&batch, |records| {
                             container_rows_precollected(ctx, records, &kept_faces, bytes)
                         })
-                        .unwrap_or(Ok(None))
+                        .unwrap_or(Ok(None));
+                    match res {
+                        Ok(Some(part)) => Some(part),
+                        Err(error) if error.is_fatal() => return Err(error),
+                        Ok(None) | Err(_) => {
+                            *stats.fallbacks.entry("container-decode").or_default() += 1;
+                            return self.replace_full(ctx, previous, bytes, stats);
+                        }
+                    }
+                }
+                ContainerBatch::Ready {
+                    batch,
+                    fast_kept_faces: None,
+                } => {
+                    *stats
+                        .fallbacks
+                        .entry("container-complex-decode")
+                        .or_default() += 1;
+                    let env = DecodeSlotsEnv {
+                        header: self.header,
+                        work: self.work,
+                        subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
+                    };
+                    let Some(part) = self
+                        .source
+                        .with_materialized_batch(&batch, |records| {
+                            decode_record_list(ctx, records, bytes, &env, stats)
+                        })
+                        .transpose()?
+                        .flatten()
+                    else {
+                        *stats.fallbacks.entry("container-decode").or_default() += 1;
+                        return self.replace_full(ctx, previous, bytes, stats);
+                    };
+                    Some(part)
                 }
             };
-            match res {
-                Ok(Some(part)) => Some(part),
-                Err(error) if error.is_fatal() => return Err(error),
-                Ok(None) | Err(_) => {
-                    *stats.fallbacks.entry("container-decode").or_default() += 1;
-                    return self.replace_full(ctx, previous, bytes, stats);
-                }
-            }
-        } else {
-            *stats
-                .fallbacks
-                .entry("container-complex-decode")
-                .or_default() += 1;
-            let revs = match prepared.container {
-                ContainerOutcome::None => Vec::new(),
-                ContainerOutcome::Borrowed(body) => sorted_slice_revisions(
-                    &self.containers[&body].slots,
-                    &self.live,
-                    &self.interner,
-                ),
-                ContainerOutcome::Multi => {
-                    sorted_mark_revisions(&self.container_keys_scratch, &self.live, &self.interner)
-                }
-            };
-            let Some(batch) = self.source.validate_batch(revs) else {
-                return Ok(None);
-            };
-            let env = DecodeSlotsEnv {
-                header: self.header,
-                work: self.work,
-                subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
-            };
-            let Some(part) = self
-                .source
-                .with_materialized_batch(&batch, |records| {
-                    decode_record_list(ctx, records, bytes, &env, stats)
-                })
-                .transpose()?
-                .flatten()
-            else {
-                *stats.fallbacks.entry("container-decode").or_default() += 1;
-                return self.replace_full(ctx, previous, bytes, stats);
-            };
-            Some(part)
-        };
-        let ordered_keys = sorted_mark_i64(&self.keys_scratch, &self.interner);
-        let ordered_container_keys = match prepared.container {
-            ContainerOutcome::None => Vec::new(),
-            ContainerOutcome::Borrowed(body) => {
-                sorted_slice_i64(&self.containers[&body].slots, &self.interner)
-            }
-            ContainerOutcome::Multi => {
-                sorted_mark_i64(&self.container_keys_scratch, &self.interner)
-            }
-        };
-        let restamped = if self.restamped_scratch.is_empty() {
-            Vec::new()
-        } else {
-            sorted_mark_i64(&self.restamped_scratch, &self.interner)
-        };
+        let (ordered_keys, ordered_container_keys, restamped) =
+            self.ordered_incremental_keys(prepared.container);
         let mut prior = AsmHistoricalTopology::default();
         let mut older = AsmHistoricalTopology::default();
         previous.replace_diff(
@@ -5658,13 +5526,126 @@ impl<'a, 'w> Binder<'a, 'w> {
         Ok(Some((topology, prior)))
     }
 
+    fn changed_slots(
+        &self,
+        state: &DeltaStateView<'_>,
+        versions: &cadmpeg_asm::history::SlotVersions,
+    ) -> Slots {
+        sorted_slots(
+            state
+                .changes
+                .iter()
+                .map(|change| change.slot())
+                .filter(|slot| {
+                    match (
+                        self.live_record_at(*slot),
+                        versions
+                            .get(*slot)
+                            .and_then(|revision| self.source.get(revision)),
+                    ) {
+                        (Some(current), Some(next)) => !current.same_identity(next),
+                        (None, None) => false,
+                        _ => true,
+                    }
+                }),
+        )
+    }
+
+    fn plan_step_from_state(
+        &mut self,
+        ordinal: usize,
+        newer_ordinal: usize,
+        state: &DeltaStateView<'_>,
+        versions: &cadmpeg_asm::history::SlotVersions,
+        left: usize,
+        stats: &mut Statistics,
+    ) -> Option<PlanStep> {
+        let changed = self.changed_slots(state, versions);
+        stats.steps += 1;
+        let diff: Vec<(i64, Option<i64>)> = changed
+            .iter()
+            .map(|&slot| (slot, versions.get(slot)))
+            .collect();
+        self.plan_incremental_versions(ordinal, newer_ordinal, changed, versions, diff, left)
+    }
+
+    fn container_batch(&self, container: ContainerOutcome, fast: bool) -> ContainerBatch {
+        let (revs, fast_kept_faces) = match container {
+            ContainerOutcome::None => return ContainerBatch::Empty,
+            ContainerOutcome::Borrowed(body) => {
+                let unit = &self.containers[&body];
+                if unit.slots.is_empty() {
+                    return ContainerBatch::Empty;
+                }
+                if fast {
+                    (
+                        sorted_slice_revisions(&unit.row_slots, &self.live, &self.interner),
+                        Some(unit.kept_faces.clone()),
+                    )
+                } else {
+                    (
+                        sorted_slice_revisions(&unit.slots, &self.live, &self.interner),
+                        None,
+                    )
+                }
+            }
+            ContainerOutcome::Multi => {
+                if self.container_keys_scratch.is_empty() {
+                    return ContainerBatch::Empty;
+                }
+                if fast {
+                    let (revs, kept_faces) = self.multi_fast_container_revisions();
+                    (revs, Some(kept_faces))
+                } else {
+                    (
+                        sorted_mark_revisions(
+                            &self.container_keys_scratch,
+                            &self.live,
+                            &self.interner,
+                        ),
+                        None,
+                    )
+                }
+            }
+        };
+        match self.source.validate_batch(revs) {
+            Some(batch) => ContainerBatch::Ready {
+                batch,
+                fast_kept_faces,
+            },
+            None => ContainerBatch::Unavailable,
+        }
+    }
+
+    fn ordered_incremental_keys(
+        &self,
+        container: ContainerOutcome,
+    ) -> (Vec<i64>, Vec<i64>, Vec<i64>) {
+        let ordered_keys = sorted_mark_i64(&self.keys_scratch, &self.interner);
+        let ordered_container_keys = match container {
+            ContainerOutcome::None => Vec::new(),
+            ContainerOutcome::Borrowed(body) => {
+                sorted_slice_i64(&self.containers[&body].slots, &self.interner)
+            }
+            ContainerOutcome::Multi => {
+                sorted_mark_i64(&self.container_keys_scratch, &self.interner)
+            }
+        };
+        let restamped = if self.restamped_scratch.is_empty() {
+            Vec::new()
+        } else {
+            sorted_mark_i64(&self.restamped_scratch, &self.interner)
+        };
+        (ordered_keys, ordered_container_keys, restamped)
+    }
+
     fn global_dependency_check(&mut self, free_union: Option<&[SlotId]>) -> bool {
         let input = &self.input_scratch;
         let second = &self.second_scratch;
         let seen_faces = &mut self.seen_faces_scratch;
-        let p1 = compact_set_meets_mark(&self.live.containers_and_wires, input);
-        let p2 = !self.free_edge_targets.is_empty()
-            && meets_map_mark_filtered(&self.free_edge_targets, input, |id| {
+        let p1 = sets_meet(&self.live.containers_and_wires, input);
+        let p2 = !self.free_edges.deps.is_empty()
+            && sets_meet_filtered(&self.free_edges.deps, input, |id| {
                 let Some(r) = self.live.table_get(id) else {
                     return false;
                 };
@@ -5683,7 +5664,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 })
             });
         let p3 = !self.free_vertex_targets.is_empty()
-            && meets_map_mark_filtered(&self.free_vertex_targets, input, |id| {
+            && sets_meet_filtered(&self.free_vertex_targets, input, |id| {
                 let Some(r) = self.live.table_get(id) else {
                     return false;
                 };
@@ -5702,7 +5683,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 })
             });
         let p4_ref0 = !self.live.non_attrib_ref0_targets.is_empty()
-            && compact_set_meets_mark_filtered(&self.live.non_attrib_ref0_targets, input, |id| {
+            && sets_meet_filtered(&self.live.non_attrib_ref0_targets, input, |id| {
                 self.live
                     .ref0_owners
                     .get(id.idx())

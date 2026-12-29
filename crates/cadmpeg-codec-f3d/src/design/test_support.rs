@@ -422,12 +422,14 @@ pub(crate) struct AnnotationFrameSpec<'a> {
 pub(crate) fn annotation_frame(
     spec: &AnnotationFrameSpec<'_>,
 ) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame {
-    annotation_frame_of(spec, vec![7, 8])
+    annotation_frame_of(spec, &[spec.member], vec![7, 8])
 }
 
-/// [`annotation_frame`] with `annotation_bytes`.
+/// The frame of [`annotation_frame`] with `annotation_bytes`, that measures
+/// `members`, given in ascending order, in place of the member of `spec`.
 pub(crate) fn annotation_frame_of(
     spec: &AnnotationFrameSpec<'_>,
+    members: &[u32],
     annotation_bytes: Vec<u8>,
 ) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame {
     use cadmpeg_f3d_native::records::dimensions::{
@@ -439,8 +441,8 @@ pub(crate) fn annotation_frame_of(
     let reference: u64 = if spec.typed { 51 } else { 11 };
     let base = 100;
     let operand = |ordinal: u64| base + 24 + ordinal * (reference + 4);
-    let annotation_byte_offset =
-        operand(2) + u64_from_index(crate::layout::dimension_annotation_absent_metadata::LEN);
+    let annotation_byte_offset = operand(u64_from_index(members.len()) + 1)
+        + u64_from_index(crate::layout::dimension_annotation_absent_metadata::LEN);
     let annotation_length = u64_from_index(annotation_bytes.len());
     let governing_owner_reference_offset = annotation_byte_offset + annotation_length + 1;
     let frame_length = 398 + annotation_length;
@@ -452,8 +454,8 @@ pub(crate) fn annotation_frame_of(
         class_tag: "263".to_owned().try_into().unwrap(),
         record_index: 3,
         frame_length,
-        operands: [None, NonZeroU32::new(spec.member)]
-            .into_iter()
+        operands: std::iter::once(None)
+            .chain(members.iter().map(|member| NonZeroU32::new(*member)))
             .zip(0..)
             .map(
                 |(geometry_record_index, ordinal)| DesignDimensionAnnotationOperand {
@@ -470,10 +472,16 @@ pub(crate) fn annotation_frame_of(
         annotation_byte_offset,
         governing_owner_record_index: spec.governing_owner,
         governing_owner_reference_offset,
-        return_members: vec![cadmpeg_f3d_native::records::identity::Located {
-            value: NonZeroU32::new(spec.member).unwrap(),
-            offset: governing_owner_reference_offset + reference + 4,
-        }],
+        return_members: members
+            .iter()
+            .zip(0..)
+            .map(
+                |(member, ordinal)| cadmpeg_f3d_native::records::identity::Located {
+                    value: NonZeroU32::new(*member).unwrap(),
+                    offset: governing_owner_reference_offset + reference + 4 + ordinal * reference,
+                },
+            )
+            .collect(),
         paired_class_tag: "259".to_owned().try_into().unwrap(),
         paired_byte_offset: base + frame_length,
         owner_reference: spec.sketch,
