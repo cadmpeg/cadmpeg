@@ -426,7 +426,7 @@
             "dimensions": [
               {
                 "auxiliary_body": "0f",
-                "auxiliary_value": 0.0,
+                "auxiliary_value": 1.0,
                 "dimension_type": 10,
                 "direction_byte": 1,
                 "external_id": 42,
