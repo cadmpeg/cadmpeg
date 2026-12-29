@@ -175,11 +175,13 @@ fn a_reference_direction_close_to_the_axis_gives_a_perpendicular_frame() {
 
 #[test]
 fn mirrored_type_190_plane_preserves_parameter_orientation() {
-    use crate::test_support::test_owned::{owned_test_file_with_directory_fields, DirectoryFields};
+    use crate::test_support::test_owned::{
+        owned_test_file_with_fields, DirectoryFields, FIXTURE_GLOBAL,
+    };
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::math::Point3;
 
-    let bytes = owned_test_file_with_directory_fields(
+    let bytes = owned_test_file_with_fields(
         &[
             OwnedTestEntity::new(116, 0, "LOC", "00010000", "116,0,0,0,0;"),
             OwnedTestEntity::new(123, 0, "NORM", "00010000", "123,0,0,1;"),
@@ -187,6 +189,7 @@ fn mirrored_type_190_plane_preserves_parameter_orientation() {
             OwnedTestEntity::new(124, 1, "REFL", "00000000", "124,1,0,0,0,0,1,0,0,0,0,-1,0;"),
             OwnedTestEntity::new(190, 1, "PLANE", "00000000", "190,1,3,5;"),
         ],
+        FIXTURE_GLOBAL,
         DirectoryFields {
             transforms: &[(9, 7)],
             ..DirectoryFields::default()
