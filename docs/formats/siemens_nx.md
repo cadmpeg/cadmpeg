@@ -553,8 +553,9 @@ the same `Attribute` shape: each `Attribute` supplies `owner`, `pdmBased`,
 `title`/`utf8title`, `value`/`utf8value`, `version`, and an XML schema type.
 UTF-8 title and value fields take precedence over their compatibility
 duplicates. An empty `<UgAttributes/>` element states no attributes and charges
-no loss. When an element with `Attribute` children omits the root `version` or
-uses an undeclared `xsi` namespace prefix, the decoder reads it with the same
+no loss. When an element with `Attribute` children omits the root `version`, uses an
+undeclared `xsi` namespace prefix, or (without a root `version`) omits
+`pdmBased` or `version` on an `Attribute`, the decoder reads it with the same
 shape (treating `xsi` as the XML Schema instance namespace) and charges
 `attribute.part-schema-assumed`. JT and LWPA payloads are preview meshes.
 
