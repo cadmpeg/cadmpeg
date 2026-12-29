@@ -268,11 +268,7 @@ fn unrelated_text_and_exterior_touching_curve_do_not_block_division() {
 /// The ends of a line.
 type Ends = ((f64, f64), (f64, f64));
 
-fn with_lines(
-    entities: &[SketchEntity],
-    sketch: &Sketch,
-    lines: &[Ends],
-) -> Vec<SketchEntity> {
+fn with_lines(entities: &[SketchEntity], sketch: &Sketch, lines: &[Ends]) -> Vec<SketchEntity> {
     let drawn = lines.iter().enumerate().map(|(ordinal, (start, end))| {
         SketchEntity::new(
             SketchEntityId::mint(format!("synthetic:test:id#free-{ordinal}")).unwrap(),
