@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use cadmpeg_core::decode::LimitScope;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use serde_json::Value;
 
 use super::history::History;
@@ -556,20 +557,18 @@ pub(super) fn map(
             .entries()
             .get(&cadmpeg_ir::design::refs::EntityRef::Body(body.id.clone()))
             .cloned();
-        let ref_body_id =
-            cadmpeg_ir::codec::member::rescoped_def(session.ctx, &body.id, "BodyId", &|id| {
-                rehome.identity(id)
-            })
+        let mut map =
+            IdentityMap::new(|id: &str| Ok(rehome.identity(id).unwrap_or_else(|| id.to_owned())));
+        let ref_body_id = body
+            .id
+            .clone()
+            .rewrite_identities(session.ctx, &mut map)
             .map_err(Error::from)?;
-        let rescoped_entry = match entry {
-            Some(entry) => Some(
-                cadmpeg_ir::codec::member::rescoped_def(session.ctx, &entry, "NameEntry", &|id| {
-                    rehome.identity(id)
-                })
-                .map_err(Error::from)?,
-            ),
-            None => None,
-        };
+        let rescoped_entry = entry
+            .map(|entry| entry.rewrite_identities(session.ctx, &mut map))
+            .transpose()
+            .map_err(Error::from)?;
+        map.finish().map_err(Error::from)?;
         let (ref_topo_name, mut ref_native_name) = match rescoped_entry {
             Some(entry) => (entry.name, entry.native),
             None => (None, None),
