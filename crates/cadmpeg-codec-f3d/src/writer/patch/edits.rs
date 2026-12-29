@@ -9,7 +9,7 @@ use std::fmt::Display;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::{
-    AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmHistory,
+    AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmHistory, AsmPreamble,
 };
 use cadmpeg_f3d_native::records::{
     act::{ActComponentLink, ActEntity},
@@ -1712,8 +1712,7 @@ pub(super) fn member_offset(record: u64, member: u32) -> Result<u64, CodecError>
 
 pub(in crate::writer::patch) struct PreambleEdit {
     pub(super) byte_offset: u64,
-    pub(super) stream_size: i64,
-    pub(super) history_entry_count: i64,
+    pub(super) preamble: AsmPreamble,
 }
 
 #[derive(Default)]
@@ -1825,8 +1824,7 @@ pub(super) fn validate_history_state_edits(
             }
             edits.entry(stream.clone()).or_default().preamble = Some(PreambleEdit {
                 byte_offset: history.byte_offset,
-                stream_size: preamble.stream_size,
-                history_entry_count: preamble.history_entry_count,
+                preamble,
             });
         }
         for (state, before_state) in history.states().iter().zip(before.states()) {
