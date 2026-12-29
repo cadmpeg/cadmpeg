@@ -863,6 +863,25 @@ fn last_face_shells_count_their_faces_from_the_shell_index() {
     }
 }
 
+/// `docs/formats/parasolid.md`: `face_anchor` heads the chain of the front faces of a sheet.
+#[test]
+fn a_sheet_shell_can_head_its_two_face_chains_with_two_faces() {
+    let faces = |anchor: u16| {
+        let mut stream = shell_record(0x100, 0x101, anchor);
+        stream.extend(face_record(0x101, 0x102, 0x100));
+        stream.extend(face_record(0x102, 1, 0x100));
+        stream.extend(face_record(0x103, 1, 0x200));
+        let graph = Graph::parse(&stream, &FixtureLayout);
+        let shells = graph.body_shape_shells().collect::<Vec<_>>();
+        let [shell] = shells[..] else {
+            return None;
+        };
+        graph.shell_face_xmts(shell)
+    };
+    assert_eq!(faces(0x102), Some(vec![0x101, 0x102]));
+    assert_eq!(faces(0x103), None, "a face of another shell");
+}
+
 #[test]
 fn edge_endpoint_witness_uses_partner_and_only_null_falls_back() {
     use cadmpeg_ir::math::Point3;

@@ -70,7 +70,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
 use crate::design_read::sketches::{
-    EllipseRadii, ListRecord, Sketch, SketchEntity, SketchEntityUse, SketchGeometry,
+    EllipseRadii, Helper, ListRecord, Sketch, SketchEntity, SketchEntityUse, SketchGeometry,
     SketchGeometryDefinition, SketchGeometryKind, SketchPlacement, SketchProfiles, SketchTextSize,
 };
 use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SKETCH_KEY};
@@ -253,6 +253,17 @@ impl ExactProfiles {
         let mut words = words.filter(|(end, _)| span.start < *end && *end <= span.end);
         let (_, first) = words.next()?;
         words.next().is_none().then_some(*first)
+    }
+
+    /// The one face move in `span` of the lane `lane`.
+    pub(crate) fn face_move(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::face_moves::FaceMove> {
+        let moves = self.walks.get(lane)?.surfaces.moves.iter();
+        let mut moves = moves.filter(|read| span.start < read.end && read.end <= span.end);
+        moves.next().filter(|_| moves.next().is_none())
     }
 
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
@@ -4192,6 +4203,7 @@ fn marker_sketch_profiles(
     let curves = projected
         .iter()
         .filter(|entity| !outside_profile.contains(entity.id()))
+        .filter(|entity| entity.helper != Some(Helper::Deleted))
         .collect::<Vec<_>>();
     let closed = closed_marker_profiles(&curves);
     let read = curves

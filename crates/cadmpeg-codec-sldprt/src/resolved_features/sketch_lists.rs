@@ -29,7 +29,7 @@ use crate::layout::{
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
 use crate::stored::NATIVE_TO_IR;
-use crate::word::CLASS_TAG_BIT;
+use crate::word::{class_tag_at, CLASS_TAG_BIT, LONG_TAG_WORD};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::eval::{nurbs_contains_point, SpanBasis};
@@ -99,6 +99,7 @@ pub(super) const SPATIAL_POINT_MASKS: [u16; 3] = [0x06, 0x0e, 0x0f];
 const PLANAR_POINT_TYPE: usize = 18;
 const SPATIAL_POINT_TYPE: usize = 26;
 const SPLINE_SENSE: i32 = 2;
+const STYLE_SPLINE_SENSE: i32 = 0x40;
 /// Where the u16 after a spline record's sense word stands after its fields
 /// start: u16 `4` in a spline of curve type `2`, `0xffff` in a spline of
 /// curve type `1`.
@@ -106,7 +107,7 @@ const SPLINE_LIST_MARK: usize = SENSE + 4;
 const TYPE_ONE_SPLINE_MARK: u16 = 0xffff;
 const SPLINE_POINT_LIST: usize = SENSE + 6;
 const CLASS_DECLARATION: [u8; 2] = [0xff, 0xff];
-const FIT_POINT_HANDLE_LEN: usize = 12;
+const FIT_POINT_LEN: usize = 10;
 /// The two u16 flags and the u32 after a fit-point list.
 const FIT_POINT_LIST_TAIL: usize = 8;
 /// The two f64 `-1000` after a fit-point list.
@@ -749,7 +750,7 @@ fn point_fields(payload: &[u8], offset: usize) -> Option<(usize, u16)> {
 }
 
 /// The fields of a curve record: two u16 endpoint indices, a u32, f64 `-1`
-/// and the u16 curve type.
+/// and the u16 curve type. A spline can write another f64.
 fn curve_fields(payload: &[u8], offset: usize) -> Option<usize> {
     field_starts(payload, offset)
         .into_iter()
@@ -759,8 +760,30 @@ fn curve_fields(payload: &[u8], offset: usize) -> Option<usize> {
                 .checked_add(MINUS_ONE)
                 .and_then(|minus_one| payload.get(minus_one..minus_one.checked_add(8)?))
                 == Some(&F64_MINUS_ONE[..])
+                || spline_fields(payload, fields) == Some(true)
         })
 }
+
+/// Whether the curve fields at `fields` are those of a spline with a list of its fit points: a
+/// positive f64, the curve type, u16 `4`, and a class declaration or a class reference.
+fn spline_fields(payload: &[u8], fields: usize) -> Option<bool> {
+    let u16_at = |field: usize| View::u16_le_at(payload, fields.checked_add(field)?);
+    let value = View::f64_le_at(payload, fields.checked_add(MINUS_ONE)?)?;
+    let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
+    let list = u16_at(SPLINE_POINT_LIST)?;
+    let list = list & CLASS_TAG_BIT != 0 || list == LONG_TAG_WORD;
+    let marked = u16_at(SPLINE_LIST_MARK)? == SPLINE_MARK;
+    Some(value.is_normal() && value > 0.0 && sense == SPLINE_SENSE && marked && list)
+}
+
+/// Whether the record at `offset` is a spline with a positive value in place of the f64 `-1`.
+fn valued_spline(payload: &[u8], offset: usize) -> bool {
+    let fields = curve_fields(payload, offset);
+    fields.and_then(|fields| spline_fields(payload, fields)) == Some(true)
+}
+
+/// The u16 after the curve type of a spline.
+const SPLINE_MARK: u16 = 4;
 
 fn point_record(payload: &[u8], offset: usize) -> bool {
     point_fields(payload, offset).is_some() && curve_fields(payload, offset).is_none()
@@ -1118,20 +1141,26 @@ pub(crate) fn helper_record(
     }
     let selector = record_selector(payload, offset)?;
     let open = selector & SELECTOR_OPEN_BIT != 0;
+    let open_kind = if deleted_selector(selector) {
+        Helper::Deleted
+    } else {
+        Helper::Stated
+    };
     if curve_fields(payload, offset).is_some() {
         let listed = shorter_head_record(payload, offset) || lists.record(offset).is_some();
         let open_helper =
             helper_curve_selector(selector) && line_or_arc_record(payload, offset) && listed;
         let construction_helper =
             selector == SELECTOR_CONSTRUCTION_BIT && line_or_arc_record(payload, offset);
-        return (open_helper || construction_helper).then_some(Helper::Stated);
+        let construction = construction_helper.then_some(Helper::Stated);
+        return open_helper.then_some(open_kind).or(construction);
     }
     if open && point_fields(payload, offset).is_some() && shorter_head_record(payload, offset) {
-        return Some(Helper::Stated);
+        return Some(open_kind);
     }
     lists.record(offset)?;
     if open && point_fields(payload, offset).is_some() {
-        return Some(Helper::Stated);
+        return Some(open_kind);
     }
     match point_type(payload, offset)? {
         2 | 19 => Some(Helper::Stated),
@@ -1141,11 +1170,16 @@ pub(crate) fn helper_record(
     }
 }
 
+/// Whether a record of `selector` is that of a deleted entity.
+fn deleted_selector(selector: u16) -> bool {
+    let bits = SELECTOR_OPEN_BIT | SELECTOR_MADE_BIT;
+    selector & bits == bits
+}
+
 /// Whether a line, arc or circle record of `selector` is a helper by bit 0: the
 /// record of a deleted entity, or a record of selector `1` or `9`.
 fn helper_curve_selector(selector: u16) -> bool {
-    let bits = SELECTOR_OPEN_BIT | SELECTOR_MADE_BIT;
-    selector & bits == bits || selector & !SELECTOR_CONSTRUCTION_BIT == SELECTOR_OPEN_BIT
+    deleted_selector(selector) || selector & !SELECTOR_CONSTRUCTION_BIT == SELECTOR_OPEN_BIT
 }
 
 /// Whether the curve record at `offset` is a line or an arc or a full circle:
@@ -1321,35 +1355,30 @@ fn read_spline(payload: &[u8], fields: usize) -> Result<SplineRecord, &'static s
     })
 }
 
-fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>, &'static str> {
-    const TRUNCATED: &str = "the record ends inside its spline";
+/// The point record indices of the list of the spline whose fields start at `fields`, and where the
+/// bytes after its two f64 `-1000` start.
+fn spline_points(payload: &[u8], fields: usize) -> Result<(Vec<u16>, usize), &'static str> {
     let u16_at = |at: usize| View::u16_le_at(payload, at).ok_or(TRUNCATED);
-    let u32_at = |at: usize| {
-        View::u32_le_at(payload, at)
-            .and_then(|count| usize::try_from(count).ok())
-            .ok_or(TRUNCATED)
-    };
-    let f64_at = |at: usize| View::f64_le_at(payload, at).ok_or(TRUNCATED);
     let add = |at: usize, len: usize| at.checked_add(len).ok_or(TRUNCATED);
     let bytes = |at: usize, len: usize| payload.get(at..add(at, len)?).ok_or(TRUNCATED);
     let mut at = add(fields, SPLINE_POINT_LIST)?;
     if bytes(at, 2)? == CLASS_DECLARATION {
         let name = usize::from(u16_at(add(at, 4)?)?);
         at = add(add(at, 6)?, name)?;
-    } else if u16_at(at)? & CLASS_TAG_BIT != 0 {
-        at = add(at, 2)?;
     } else {
-        return Err("no fit-point list object follows the curve type");
+        let tag = class_tag_at(payload, at);
+        let (_, end) = tag.ok_or("no fit-point list object follows the curve type")?;
+        at = end;
     }
     let fit_points = usize::from(u16_at(at)?);
     at = add(at, 2)?;
     let mut fit = Vec::new();
     for _ in 0..fit_points {
-        if u16_at(at)? & CLASS_TAG_BIT == 0 || View::i32_le_at(payload, add(at, 4)?) != Some(-1) {
-            return Err("a fit point is no handle reference");
-        }
-        fit.push(u16_at(add(at, 2)?)?);
-        at = add(at, FIT_POINT_HANDLE_LEN)?;
+        let tag = class_tag_at(payload, at).map(|(_, slot)| slot);
+        let slot = tag.filter(|slot| View::i32_le_at(payload, *slot + 2) == Some(-1));
+        let slot = slot.ok_or("a fit point is no handle reference")?;
+        fit.push(u16_at(slot)?);
+        at = add(slot, FIT_POINT_LEN)?;
     }
     at = add(at, FIT_POINT_LIST_TAIL)?;
     for _ in 0..2 {
@@ -1358,6 +1387,21 @@ fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>,
         }
         at = add(at, 8)?;
     }
+    Ok((fit, at))
+}
+
+const TRUNCATED: &str = "the record ends inside its spline";
+
+fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>, &'static str> {
+    let u32_at = |at: usize| {
+        View::u32_le_at(payload, at)
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or(TRUNCATED)
+    };
+    let f64_at = |at: usize| View::f64_le_at(payload, at).ok_or(TRUNCATED);
+    let add = |at: usize, len: usize| at.checked_add(len).ok_or(TRUNCATED);
+    let bytes = |at: usize, len: usize| payload.get(at..add(at, len)?).ok_or(TRUNCATED);
+    let (fit, mut at) = spline_points(payload, fields)?;
     let word = View::u32_le_at(payload, add(at, 8)?).ok_or(TRUNCATED)?;
     if bytes(at, 8)? != [0; 8] || !KNOT_WORDS.contains(&word) {
         return Err("no eight zero bytes and u32 9, 11, 13 or 15 follow the two f64 -1000");
@@ -1448,6 +1492,12 @@ pub(crate) fn report_unread_records<'map>(
                     lane.id
                 )));
             }
+            if valued_spline(payload, offset) {
+                losses.push(SldprtLossCode::SketchSplineValueAssumed.note(format!(
+                    "Sketch curve record at {offset} of lane {} states a spline with a positive value in place of -1 before its curve type; the decoder assumes that the value does not change the curve",
+                    lane.id
+                )));
+            }
             if assumed_spline_list(payload, offset, classes) {
                 losses.push(SldprtLossCode::SketchSplineListClassAssumed.note(format!(
                     "Sketch curve record at {offset} of lane {} states a spline whose point list is a class reference the lane's class map does not resolve; the decoder reads it as a spline list",
@@ -1475,6 +1525,61 @@ pub(crate) fn report_unread_records<'map>(
     }
 }
 
+/// Whether the curve record at `offset` is a style spline.
+fn style_spline(payload: &[u8], offset: usize) -> bool {
+    let sense =
+        curve_fields(payload, offset).and_then(|fields| sense_word(payload, offset, fields));
+    sense == Some(STYLE_SPLINE_SENSE)
+}
+
+/// The zero bytes and the u16 `1` after the f64 `-1000` of a style spline without knots.
+const STYLE_SPLINE_ZEROS: usize = 60;
+
+/// The style spline at `offset`, the Bézier curve of the point records in its list, with the
+/// point records at its ends.
+fn read_style_spline(
+    payload: &[u8],
+    sketch: &SketchRecordList,
+    offset: usize,
+    project: &impl Fn([f64; 2]) -> Option<Point2>,
+) -> Result<(SketchGeometry, Option<[usize; 2]>), &'static str> {
+    let fields = curve_fields(payload, offset).ok_or("the record has no curve fields")?;
+    let (list, at) = spline_points(payload, fields)?;
+    let form = payload
+        .get(at..)
+        .and_then(|rest| rest.split_at_checked(STYLE_SPLINE_ZEROS));
+    if !form.is_some_and(|(zeros, rest)| {
+        zeros.iter().all(|byte| *byte == 0) && rest.starts_with(&[1, 0])
+    }) {
+        return Err("no 60 zero bytes and u16 1 follow the control points of a style spline");
+    }
+    let records = list.iter().map(|&index| sketch.point(usize::from(index)));
+    let records = records
+        .collect::<Option<Vec<_>>>()
+        .ok_or("a control point index lies past the point records")?;
+    let points = records
+        .iter()
+        .map(|&at| project(point_coordinates(payload, at)?));
+    let points = points
+        .collect::<Option<Vec<_>>>()
+        .ok_or("a control point record writes no coordinates")?;
+    let count = points.len();
+    let degree = count
+        .checked_sub(1)
+        .and_then(|degree| u32::try_from(degree).ok());
+    let degree = degree.filter(|degree| *degree != 0);
+    let degree = degree.ok_or("a style spline has one control point")?;
+    let knots = [0.0, 1.0]
+        .into_iter()
+        .flat_map(|knot| std::iter::repeat_n(knot, count));
+    let poles = PcurveNurbsPoles::Polynomial { points };
+    let curve = PcurveNurbs::new(degree, knots.collect::<Vec<_>>(), poles, false)
+        .map_err(|_| "the control points form no Bézier curve")?;
+    let ends = records.first().zip(records.last());
+    let ends = ends.map(|(start, end)| [*start, *end]);
+    Ok((SketchGeometry::nurbs(curve), ends))
+}
+
 /// Whether the record at `offset` is that of a deleted spline without a fit-point list, which
 /// states no curve.
 fn deleted_spline(payload: &[u8], offset: usize) -> bool {
@@ -1484,7 +1589,7 @@ fn deleted_spline(payload: &[u8], offset: usize) -> bool {
         let fields = curve_fields(payload, offset)?;
         let list = View::u16_le_at(payload, fields.checked_add(SPLINE_POINT_LIST)?)?;
         let sense = sense_word(payload, offset, fields)?;
-        Some(matches!(sense, SPLINE_SENSE | COUNTERCLOCKWISE) && list & CLASS_TAG_BIT == 0)
+        Some(matches!(sense, SPLINE_SENSE | COUNTERCLOCKWISE | STYLE_SPLINE_SENSE) && list == 0)
     };
     deleted && empty() == Some(true)
 }
@@ -1498,11 +1603,16 @@ fn spline_failure(
     if let Some(spatial) = spatial_spline(payload, lists, offset, classes) {
         return spatial.err().map(|(reason, _)| reason);
     }
+    let metres = |[u, v]: [f64; 2]| Some(Point2::new(u, v));
+    if let (true, Some(ListedRecord::Curve { sketch, .. })) =
+        (style_spline(payload, offset), lists.record(offset))
+    {
+        return read_style_spline(payload, sketch, offset, &metres).err();
+    }
     let spline = spline_record(payload, offset, classes)?;
     let ListedRecord::Curve { .. } = lists.record(offset)? else {
         return spline.err();
     };
-    let metres = |[u, v]: [f64; 2]| Some(Point2::new(u, v));
     match read_spline_entity(payload, lists, offset, spline, &|_| true, &metres) {
         Err(ChordConflict::SplineUnread(reason)) => Some(reason),
         _ => None,
@@ -1622,6 +1732,16 @@ pub(super) fn listed_entity(
             outside_profile,
         }))
     };
+    if style_spline(payload, offset) {
+        return match read_style_spline(payload, sketch, offset, project) {
+            Ok((geometry, ends)) => entity(
+                geometry,
+                ends.filter(|ends| ends.iter().all(|&at| owns(at))),
+                None,
+            ),
+            Err(reason) => Some(Err(ChordConflict::SplineUnread(reason))),
+        };
+    }
     if let Some(spline) = spline_record(payload, offset, classes) {
         return match read_spline_entity(payload, lists, offset, spline, owns, project) {
             Ok((geometry, endpoints)) => entity(geometry, endpoints, None),
