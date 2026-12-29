@@ -131,6 +131,7 @@ impl BlendSectionDomain {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum DirectSurface<'a> {
     Indexed,
     Surface(&'a SurfaceGeometry),
@@ -347,8 +348,7 @@ fn blend_surface_parameters_for_fit_with_grid(
         point,
         seed,
         fit_tolerance,
-        grid,
-        BlendSectionDomain::Canonical,
+        (grid, BlendSectionDomain::Canonical),
         &geometry_budget,
     )
 }
@@ -359,8 +359,7 @@ pub(super) fn blend_surface_parameters_for_fit_with_grid_and_budget(
     point: Point3,
     seed: Option<Point2>,
     fit_tolerance: f64,
-    grid: BlendParameterGrid<'_>,
-    section_domain: BlendSectionDomain,
+    (grid, section_domain): (BlendParameterGrid<'_>, BlendSectionDomain),
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
     blend_surface_parameters_inner(
@@ -1667,10 +1666,10 @@ impl BlendSurfaceFrameCache {
             .absorb(fork.frames, |(surface, ..)| warm.push(Arc::clone(surface)));
         self.boundary_points
             .absorb(fork.boundary_points, |(surface, ..)| {
-                warm.push(Arc::clone(surface))
+                warm.push(Arc::clone(surface));
             });
         self.section_starts.absorb(fork.section_starts, |surface| {
-            warm.push(Arc::clone(surface))
+            warm.push(Arc::clone(surface));
         });
         self.surface_fits.absorb(fork.surface_fits, |_| {});
         self.blend_feet.absorb(fork.blend_feet, |_| {});
@@ -5114,10 +5113,10 @@ fn polynomial_roots_in_unit_interval(coefficients: &[f64]) -> Option<Vec<f64>> {
         partitions.push(root)?;
     }
     partitions.push(1.0)?;
-    let partition_count = partitions.as_slice().len();
-    for index in 0..partition_count.checked_sub(1).unwrap_or(0) {
-        let mut lower = partitions.as_slice()[index];
-        let mut upper = partitions.as_slice()[index + 1];
+    for window in partitions.as_slice().windows(2) {
+        let [mut lower, mut upper] = *window else {
+            continue;
+        };
         let mut lower_value = value(lower);
         let upper_value = value(upper);
         if lower_value.abs() <= tolerance(lower) {

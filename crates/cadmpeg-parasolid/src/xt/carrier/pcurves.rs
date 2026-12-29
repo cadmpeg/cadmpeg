@@ -4644,8 +4644,7 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
                 point,
                 seed,
                 tolerance,
-                grid,
-                BlendSectionDomain::Canonical,
+                (grid, BlendSectionDomain::Canonical),
                 geometry_budget,
             )
         }

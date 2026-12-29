@@ -992,7 +992,6 @@ pub(crate) fn complete_ext11_support_uv_with_budget(
     pending: &[PendingExt11SupportUv],
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let workers = geometry_budget.workers();
     struct Ext11Task<'a> {
         procedural_id: &'a ProceduralCurveId,
         points: Vec<Point3>,
@@ -1002,6 +1001,7 @@ pub(crate) fn complete_ext11_support_uv_with_budget(
         surfaces: [&'a SurfaceId; 2],
         missing: [bool; 2],
     }
+    let workers = geometry_budget.workers();
     if pending.is_empty() {
         return Ok(());
     }
@@ -3335,8 +3335,7 @@ fn attempt_support_uv_lane(
                                     *point,
                                     seed,
                                     solve_tolerance,
-                                    BlendParameterGrid::Disabled,
-                                    grid_section_domain,
+                                    (BlendParameterGrid::Disabled, grid_section_domain),
                                     geometry_budget,
                                 )?;
                             }

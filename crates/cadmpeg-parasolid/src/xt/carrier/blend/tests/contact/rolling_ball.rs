@@ -254,8 +254,10 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 outside_boundary_point,
                 None,
                 1.0e-8,
-                BlendParameterGrid::Disabled,
-                crate::xt::carrier::blend::BlendSectionDomain::SourceContinuation,
+                (
+                    BlendParameterGrid::Disabled,
+                    crate::xt::carrier::blend::BlendSectionDomain::SourceContinuation,
+                ),
                 &geometry_budget,
             )
             .expect("evaluation stays within session limits")

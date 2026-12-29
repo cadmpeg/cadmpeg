@@ -259,7 +259,7 @@ pub(in crate::xt::carrier) fn solve(
     };
     let before = budget.consumed();
     let tracking = budget.charging_slice(budget.remaining());
-    run_recorded_flight(
+    let result = run_recorded_flight(
         ctx,
         flight,
         || {
@@ -267,13 +267,7 @@ pub(in crate::xt::carrier) fn solve(
                 surface.running.release(&completed);
             }
         },
-        || {
-            let result = run(&tracking);
-            if tracking.exhausted() {
-                budget.exhaust();
-            }
-            result
-        },
+        || run(&tracking),
         |value, trace| {
             let work = budget.consumed().checked_sub(before)?;
             let exhausted = tracking.exhausted();
@@ -299,7 +293,11 @@ pub(in crate::xt::carrier) fn solve(
             }
             Some(entry)
         },
-    )
+    );
+    if tracking.exhausted() {
+        budget.exhaust();
+    }
+    result
 }
 
 fn replay(ctx: &DecodeContext<'_>, budget: &WorkBudget, entry: &Entry) -> bool {

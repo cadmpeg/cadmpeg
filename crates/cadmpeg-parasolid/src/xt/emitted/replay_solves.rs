@@ -556,7 +556,7 @@ impl<K: Eq + std::hash::Hash, V: Copy> CompactMemo<K, V> {
                     .min()
             },
             |entries, oldest| {
-                entries.retain(|_, entry| entry.used.load(Ordering::Relaxed) != oldest)
+                entries.retain(|_, entry| entry.used.load(Ordering::Relaxed) != oldest);
             },
         ) {
             return;
