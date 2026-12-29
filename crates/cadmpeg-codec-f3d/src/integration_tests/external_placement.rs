@@ -104,7 +104,6 @@ fn unadmitted_existing_references_report_one_identity_warning_each() {
 
 #[test]
 fn control_one_follows_either_attribute_block_in_a_complete_placement() {
-    use crate::layout::legacy_attributed_external_placement_attributes as attributes;
     use crate::layout::legacy_attributed_external_placement_empty_attributes as empty;
     use crate::layout::legacy_attributed_external_placement_members as members;
     use crate::layout::legacy_attributed_external_placement_prefix as prefix;
@@ -128,13 +127,12 @@ fn control_one_follows_either_attribute_block_in_a_complete_placement() {
                 let mut frame = crate::test_support::legacy_attributed_external_placement(
                     role, properties, transform,
                 );
-                let control_at = prefix::LEN
-                    + if properties {
-                        attributes::LEN
-                    } else {
-                        empty::LEN
-                    }
-                    + members::CONTROL;
+                let bare_len = crate::test_support::legacy_attributed_external_placement(
+                    role, false, transform,
+                )
+                .len();
+                let attributes_len = empty::LEN + frame.len() - bare_len;
+                let control_at = prefix::LEN + attributes_len + members::CONTROL;
                 frame[control_at..control_at + 2].copy_from_slice(&control.to_le_bytes());
                 if truncated {
                     frame.pop();
