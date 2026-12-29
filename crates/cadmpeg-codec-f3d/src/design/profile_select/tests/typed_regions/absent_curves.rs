@@ -911,30 +911,52 @@ fn two_held_curves_along_a_cut_lie_on_one_another() {
 }
 
 const HOLE: [u64; 4] = [141, 144, 147, 153];
+const FAR_HOLE: [u64; 4] = [171, 174, 177, 183];
+
+fn square(ids: [u64; 4], (u, v): (f64, f64), side: f64) -> [Segment; 4] {
+    let corners = [(u, v), (u + side, v), (u + side, v + side), (u, v + side)];
+    [0, 1, 2, 3].map(|at| (ids[at], corners[at], corners[(at + 1) % 4]))
+}
 
 /// The left of two parts has a square hole. The ring of this part lists its
 /// outline, the hole and `line` as one exterior ring.
 fn bind_line_beside_a_hole(form: Form, line: Segment, pieces: &[Stored]) -> Bound {
-    let corners = [(4.0, 4.0), (6.0, 4.0), (6.0, 6.0), (4.0, 6.0)];
-    let sides = (0..4).map(|side| (HOLE[side], corners[side], corners[(side + 1) % 4]));
+    bind_line_beside_holes(form, line, pieces, None)
+}
+
+/// As [`bind_line_beside_a_hole`], with a second hole at `far`, which the ring of
+/// the other part names.
+fn bind_line_beside_holes(
+    form: Form,
+    line: Segment,
+    pieces: &[Stored],
+    far: Option<(f64, f64)>,
+) -> Bound {
+    let far_square = far.map(|corner| square(FAR_HOLE, corner, 1.0));
     let divider: Segment = (DIVIDER, (10.0, 0.0), (10.0, 10.0));
     let segments = RECTANGLE
         .into_iter()
         .chain([divider, line])
-        .chain(sides)
+        .chain(square(HOLE, (4.0, 4.0), 2.0))
+        .chain(far_square.into_iter().flatten())
         .collect::<Vec<_>>();
     let ring = |id| (id, true, [1, 1]);
+    let far_sides = FAR_HOLE.map(ring);
+    let far_ring: &[Stored] = if far.is_some() { &far_sides } else { &[] };
     let left = pieces
         .iter()
         .copied()
         .chain([(DIVIDER, false, [1, 1]), (LEFT, false, [1, 1])])
         .chain(HOLE[1..].iter().copied().map(ring))
         .collect::<Vec<_>>();
-    let right = right_part((DIVIDER, true, [1, 1]));
+    let right = [&right_part((DIVIDER, true, [1, 1]))[..], far_ring].concat();
+    let hole = HOLE.map(ring);
+    let mut loops: Vec<(bool, &[Stored])> = vec![(true, &OUTLINE[..]), (false, &hole[..])];
+    loops.extend(far.map(|_| (false, far_ring)));
     bind(Case {
         form,
         segments: &segments,
-        loops: &[(true, &OUTLINE), (false, &HOLE.map(ring))],
+        loops: &loops,
         parts: &[&left, &right],
         tracked: Vec::new(),
         profile: &[],
@@ -994,6 +1016,28 @@ fn a_line_from_a_hole_to_the_outline_of_its_part_bounds_no_area() {
 
         // The piece inside the hole joins nothing.
         bind_line_beside_a_hole(form, line, &pieces([1, 2])).assert_native();
+    }
+}
+
+#[test]
+fn a_line_from_a_hole_across_another_hole_keeps_the_native_profile() {
+    let line: Segment = (CUT, (5.0, 5.0), (5.0, 0.0));
+    let pieces = [
+        (BOTTOM, false, [1, 3]),
+        (BOTTOM, false, [2, 3]),
+        (TOP, false, [2, 2]),
+        (HOLE[0], true, [1, 2]),
+        (HOLE[0], true, [2, 2]),
+        (CUT, false, [2, 2]),
+    ];
+    for form in [Form::Nested, Form::CurveSelection] {
+        let beside = bind_line_beside_holes(form, line, &pieces, Some((8.0, 1.5)));
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &beside.profile
+        else {
+            panic!("no regions: {:?}", beside.losses);
+        };
+        assert_eq!(regions.len(), 1);
+        bind_line_beside_holes(form, line, &pieces, Some((4.5, 1.5))).assert_native();
     }
 }
 
