@@ -753,10 +753,7 @@ pub(crate) fn placement_reference(
     if placement.record_index != u64::from(*first)
         || fields.ref_type.value != THREE_POINT_REF_TYPE
         || fields.plane_references.count.value != 0
-        || fields
-            .edge_references
-            .as_ref()
-            .is_some_and(|edges| edges.count.value != 0)
+        || fields.names_edges()
         || fields.values.count.value != 0
     {
         return None;

@@ -3769,10 +3769,14 @@ A repeat carries across chart and sample boundaries but cannot exceed
 coordinate slot defines `32 <tail7>`
 as an additional eight-byte negative sub-unit scalar that reconstructs
 IEEE-754 bytes `bc <tail7>`, as in the angular stream. An `fc 05` body whose
-byte after the `fc 05` prefix is `46` or `2d` begins the `fc 05` cap-circle
-point production and does not declare five sample rows. An `fc 05` body whose
-byte after the prefix is another scalar token is a counted five-sample
-two-chart body. The chart pair
+byte after the prefix is `46` or `2d` admits the cap-circle point production.
+The same bounded bytes also admit a five-row two-chart reading when the
+complete counted scalar grammar consumes twenty slots. The face charts and
+edge endpoints select that reading: the mapped charts agree pointwise,
+each mapped point lies on the edge carrier at stored-sample tolerance, and
+the first and last samples match the edge endpoints. A scalar opener alone
+assigns no chart or cap placement. An `fc 05` body whose byte after the
+prefix is another scalar token is a counted five-sample two-chart body. The chart pair
 for a spline face is the interpolation surface's `(u, v)` pair. A plane uses
 its stored affine `(u, v)` frame. An extrusion uses profile parameter followed
 by sweep coordinate. Other surface families use their stored surface chart.
@@ -4055,6 +4059,24 @@ segment inside another loop uses the circumscribed polygon. A disjoint segment
 loop is an outer region of its planar face.
 
 Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, two complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Three or more such loops split by even depth, as full-circle loops do. A ruling slit (§4) is not a loop of its cylinder face. Other two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. In legacy ASCII persistence, a sample path on one placed surface supplies the same curve and the pcurve of that surface when the other face has no placed surface. With two placed surfaces in binary or ASCII persistence, two paths that part by more than `2e-5` also supply the curve when the parts and both path ends stay within the stated part accuracy; the edge tolerance is then the largest measured distance between the curve and its paths. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A stored chart path supplies the pcurve of an edge whose curve comes from another carrier only when both path ends lie within `0.01 mm` of the edge vertices on the face surface. A path that ends farther away stays out of the coedge, and the coedge takes the path that another carrier states, if there is one. A coedge that is left without a path charges `geometry.visibgeom-curve-untransferred` with the measured distance. The edge keeps its curve and its vertices. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex, and an endpoint within the stored-sample tolerance of the arc end matches that end. A face whose loop polygons are simple and pairwise disjoint, with no containment between them and no crossings except shared endpoints, splits into one region per loop. A non-planar face whose simple parameter-domain loop polygons group into two or more disjoint outer regions with nested opposite-winding holes likewise splits by outer region. Along a periodic parameter axis a loop polygon states its position only up to whole periods, so each loop is first moved by whole periods into the loop that encloses it. Two outer loops must stay apart for every whole-period offset. A loop that lies inside a hole is an outer region of its own on a planar and on a curved face. On a planar face, a two-edge loop of distinct non-crossing bounded circular arcs forms a curved outer region, and a set of two or more disjoint or strictly nested full-circle loops splits into one region per even-depth outer circle with its immediately enclosed odd-depth inner circles as holes. A pair of simple loop polygons that shares a vertex is classified from the unshared vertices and edge midpoints of each loop against the other: the pair is containment when one loop's test points all lie inside the other, and disjoint only when they all lie outside. An edge whose exact undirected endpoints appear as an edge of the other polygon omits its midpoint from that test, so two disjoint regions sharing a complete boundary segment classify as disjoint while identical polygons, partial-edge overlaps, and flush nested holes remain rejected. For disjoint-region splitting, a two-edge loop whose native endpoints are valid and non-conservative expands through its typed curves and surface chart so a simple curved region (for example, two circular arcs or a circular arc and a solved NURBS curve) participates with the same simplicity and disjointness rules; a degenerate two-line loop or an unsampleable edge remains native. On a planar face whose loop polygons are simple and non-crossing, the loop with the largest absolute area fixes the outer winding; a same-winding loop enclosed by another same-winding loop is split into its own region only when an opposite-winding loop lies between them. Otherwise the existing loop ordering decides. Each opposite-winding loop belongs to the smallest containing same-winding loop. For a planar face a curved loop edge follows its stored two-chart samples; a line or an edge without samples uses its solved vertex chord. For a solved analytic surface without native pcurve paths or stored two-chart paths, each loop edge samples its solved curve carrier at 24 uniform parameter stations (a line uses its endpoints), maps each station to the surface chart at `1e-6` relative to the surface image, keeps each successive periodic-U station on the branch nearest the previous one, and uses the resulting polygons for the same containment and pairwise-disjoint region rules; a station off the surface or a non-simple polygon leaves the face native. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
+
+An ordered circular or elliptic chart path states one arc when its first
+and last samples match the two distinct edge endpoints in exactly one
+order, every sample lies on the conic at the linear stored-sample tolerance,
+and each chart's interior samples advance along the same unique arc. At
+least one interior sample clears both endpoints by the stored positional
+tolerance divided by the smaller conic radius. Both admitted charts agree
+at every sample. The linear tolerance is `1e-5` times the largest of unity,
+the conic radii, and the sample coordinate magnitudes; it applies separately
+to the distance from the conic plane and the radial residual in model units.
+
+When exactly one chart has an admitted carrier, selection from that chart's
+complete ordered path alone is an assumption
+(`geometry.conic-interval-single-chart`). Two admitted charts that disagree
+supply no such assumption. An open conic edge without a selected interval
+retains its carrier, endpoints, and incident faces and charges one interval
+loss that identifies the edge (`geometry.conic-interval-unresolved`, or the
+existing refusal of its revolution interval or of its sample path).
 
 The ASCII `Sld_BasicData` object and binary `BasBasData` section state the
 accuracy of the stored geometry. The binary section begins with
@@ -7119,7 +7141,10 @@ leaves the stored frame unread. Every decoded complete `local_sys` of
 an owned datum-plane feature definition must state the same plane; disagreement leaves the
 construction carrier unread with the same code. The disagreement note names the stored
 local frame and stored outline. Hidden and active-datum planes supply reference
-carriers. Their section namespace does not grant them solid-face ownership.
+carriers. Their section namespace does not grant them solid-face ownership. An
+`ActDatums` boundary plane that belongs to the material surface chain is not a
+construction plane: its closed loop bounds a face of the body, such as the end
+cap of a partial revolution.
 
 CADIR assumption: when a positional hidden row has no admitted complete stored row,
 two complete outline corners with exactly one held coordinate define an

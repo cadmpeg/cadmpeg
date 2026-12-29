@@ -29,22 +29,23 @@ pub(in crate::feature) fn project<'a>(
 ) -> Option<Result<FeatureResult, CodecError>> {
     let mut face_loop_loss = None;
     match family {
-        FeatureFamily::Sweep => match super::sweep::project(source, label, index) {
+        FeatureFamily::Sweep => match super::sweep::project(ctx, source, label, index) {
             Ok(()) => {}
-            Err(reason) => {
-                losses.push(reason.note());
+            Err(super::sweep::Refusal::Native(reason)) => {
+                let mut loss = reason.note();
+                if matches!(reason, super::sweep::NativeReason::ResultStateBounded(_)) {
+                    loss.message = format!("{} Feature {}.", loss.message, source.id());
+                }
+                losses.push(loss);
                 resolve_refused_selections(source, label, index, family);
                 return None;
             }
+            Err(super::sweep::Refusal::Codec(error)) => return Some(Err(error)),
         },
         FeatureFamily::Loft => match loft(ctx, source, label, index, type_at, losses) {
             Ok(loss) => face_loop_loss = loss,
             Err(Refusal::Native(reason)) => {
-                let mut loss = reason.note();
-                if matches!(reason, NativeReason::ResultStateBounded(_)) {
-                    loss.message = format!("{} Feature {}.", loss.message, source.id());
-                }
-                losses.push(loss);
+                losses.push(refusal_note(source, reason));
                 resolve_refused_selections(source, label, index, family);
                 return None;
             }
@@ -52,7 +53,10 @@ pub(in crate::feature) fn project<'a>(
         },
         FeatureFamily::SurfaceLoft => match surface_loft(source, label, index, type_at) {
             Ok(()) => {}
-            Err(_) => return None,
+            Err(reason) => {
+                losses.push(reason.note_for("surface"));
+                return None;
+            }
         },
         _ => return None,
     }
@@ -100,12 +104,11 @@ fn result(
     let result = match result {
         Some(Ok(value)) => value,
         Some(Err(error)) => return Some(Err(error)),
-        None if matches!(family, FeatureFamily::SurfaceLoft) => return None,
         None => {
-            losses.push(if matches!(family, FeatureFamily::Sweep) {
-                super::sweep::NativeReason::ResultIdentity.note()
-            } else {
-                NativeReason::ResultIdentity.note()
+            losses.push(match family {
+                FeatureFamily::Sweep => super::sweep::NativeReason::ResultIdentity.note(),
+                FeatureFamily::SurfaceLoft => NativeReason::ResultIdentity.note_for("surface"),
+                _ => NativeReason::ResultIdentity.note(),
             });
             return None;
         }
@@ -124,7 +127,15 @@ fn result(
     Some(Ok(result))
 }
 
-enum Refusal {
+fn refusal_note(source: &PmDcFeature, reason: NativeReason) -> cadmpeg_ir::report::loss::LossNote {
+    let mut loss = reason.note();
+    if matches!(reason, NativeReason::ResultStateBounded(_)) {
+        loss.message = format!("{} Feature {}.", loss.message, source.id());
+    }
+    loss
+}
+
+pub(super) enum Refusal {
     Native(NativeReason),
     Codec(CodecError),
 }
@@ -132,6 +143,20 @@ enum Refusal {
 impl From<NativeReason> for Refusal {
     fn from(reason: NativeReason) -> Self {
         Self::Native(reason)
+    }
+}
+
+impl From<evidence::Unproved> for Refusal {
+    fn from(failure: evidence::Unproved) -> Self {
+        match failure {
+            evidence::Unproved::Result => Self::Native(NativeReason::ResultTopology),
+            evidence::Unproved::NotJoined => Self::Native(NativeReason::ResultJoin),
+            evidence::Unproved::StateFailed => Self::Native(NativeReason::ResultStateFailed),
+            evidence::Unproved::Bounded(limit) => {
+                Self::Native(NativeReason::ResultStateBounded(limit))
+            }
+            evidence::Unproved::Codec(error) => Self::Codec(error),
+        }
     }
 }
 
@@ -394,15 +419,7 @@ fn loft<'a>(
             curve_points,
         ),
     };
-    proof.map_err(|failure| match failure {
-        evidence::Unproved::Result => Refusal::Native(NativeReason::ResultTopology),
-        evidence::Unproved::NotJoined => Refusal::Native(NativeReason::ResultJoin),
-        evidence::Unproved::StateFailed => Refusal::Native(NativeReason::ResultStateFailed),
-        evidence::Unproved::Bounded(limit) => {
-            Refusal::Native(NativeReason::ResultStateBounded(limit))
-        }
-        evidence::Unproved::Codec(error) => Refusal::Codec(error),
-    })?;
+    proof?;
     index.note_operation(
         &source.id(),
         Operation::Loft {
@@ -462,7 +479,6 @@ fn resolve_refused_selections(
 ) {
     let token = source.identity.segment_token.as_str();
     let sketches = participant_sketches(source, label, index);
-    let added = index.profiles.added_loops();
     let mut reads = index.selection_reads.borrow_mut();
     match family {
         FeatureFamily::Sweep => {
@@ -505,7 +521,6 @@ fn resolve_refused_selections(
         }
         _ => {}
     }
-    index.profiles.restore_added_loops(added);
 }
 
 fn selection_link_ordinal(record: &PmDcFeatureProperty) -> Option<u32> {

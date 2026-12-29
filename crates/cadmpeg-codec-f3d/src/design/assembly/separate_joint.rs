@@ -63,6 +63,7 @@ fn operands_project(scope: &DesignParameterScope, paths: &LocalOccurrencePaths) 
     ) else {
         return false;
     };
+    let paths = paths.of_scope(scope);
     let projects = |path: &DesignAssemblyOperandPath| {
         let keys = path
             .occurrence_guids()
