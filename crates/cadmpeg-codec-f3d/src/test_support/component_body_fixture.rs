@@ -2,7 +2,8 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use super::{indexed_header, lp_ascii};
+use super::indexed_header;
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(crate) fn append_body_owners(
     bulk: &mut Vec<u8>,
@@ -30,7 +31,7 @@ pub(crate) fn append_body_owners(
         ] {
             bulk.push(1);
             bulk.extend_from_slice(&target.to_le_bytes());
-            lp_ascii(bulk, guid);
+            push_lp(bulk, guid);
             bulk.extend_from_slice(&[0, 0]);
         }
     }
@@ -195,7 +196,7 @@ pub(crate) fn history_only_pairs_with_consumer(
         bulk.push(1);
         bulk.extend_from_slice(&target.to_le_bytes());
         if typed {
-            lp_ascii(bulk, guid);
+            push_lp(bulk, guid);
         }
         bulk.extend_from_slice(&[0, 0]);
     };
@@ -288,7 +289,7 @@ pub(crate) fn history_only_pairs_with_consumer(
         for (target, guid) in references {
             bulk.push(1);
             bulk.extend_from_slice(&target.to_le_bytes());
-            lp_ascii(bulk, guid);
+            push_lp(bulk, guid);
             bulk.extend_from_slice(&[0, 0]);
         }
     };

@@ -88,6 +88,45 @@ fn a_declared_body_without_a_brep_stream_keeps_its_geometry_losses() {
     assert_keeps_geometry_losses(&bodyless_carriers(0, 0, 1, 13, 0));
 }
 
+/// A design that names no body map has no body to wait for when it stores no
+/// BREP entry and declares no body. An entry whose payload does not open is a
+/// stored entry.
+#[test]
+fn a_design_without_a_body_source_has_a_final_empty_body_set() {
+    use crate::test_support::zip_fixture::{f3d_with_smbh, manifest_archive, with_scan};
+    let path = super::super::FinalizePath::Bodyless(super::super::DeferredBodylessInputs {
+        model_body_maps_empty: false,
+        model_body_maps_explicitly_empty: false,
+        has_appearance: false,
+        decoded_appearances: 0,
+        mesh_projection: super::super::MeshProjection {
+            count: 0,
+            unjoined: 0,
+        },
+    });
+    let without_entry = manifest_archive(&[]);
+    let smbh = crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh();
+    let opened = f3d_with_smbh(&smbh);
+    let mut unopened = opened.clone();
+    let payload = unopened
+        .windows(smbh.len())
+        .position(|window| window == smbh)
+        .unwrap();
+    unopened[payload] ^= 1;
+    for (archive, entries, opens) in [(without_entry, 0, 0), (opened, 1, 1), (unopened, 1, 0)] {
+        with_scan(&archive, |scan| {
+            assert_eq!(crate::container::brep_entries(scan).count(), entries);
+            assert_eq!(crate::container::design_breps(scan).count(), opens);
+            assert_eq!(
+                path.component_bodies(&[], false, scan),
+                (entries == 0).then(std::collections::BTreeSet::new),
+                "{entries} entries, {opens} open"
+            );
+            assert!(path.component_bodies(&[], true, scan).is_none());
+        });
+    }
+}
+
 #[test]
 fn component_body_coverage_uses_saved_edge_origin_and_keeps_ordinary_bodies() {
     use cadmpeg_ir::ids::BodyId;
@@ -106,7 +145,13 @@ fn component_body_coverage_uses_saved_edge_origin_and_keeps_ordinary_bodies() {
         primary_model_brep_name: "BREP.source.smbh".to_owned(),
         annotation_records: Vec::new(),
     });
-    let required = path.component_bodies(&bodies, true).unwrap();
+    let archive = crate::test_support::zip_fixture::f3d_with_smbh(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+    );
+    let required = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        path.component_bodies(&bodies, true, scan)
+    })
+    .unwrap();
     let expected = bodies[..3]
         .iter()
         .map(|body| body.id.clone())

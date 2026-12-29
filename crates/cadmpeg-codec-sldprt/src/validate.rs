@@ -15,22 +15,28 @@ pub(crate) fn validate_native(
     token: NativeToken,
     ir: &cadmpeg_ir::CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.own(token) else {
-        return Ok(Vec::new());
-    };
-    let native = match crate::native::SldprtNative::load_with_context(
-        ctx,
-        namespace,
-        ir.tolerances.linear,
-    ) {
-        Ok(native) => native,
-        Err(error) => {
-            return Ok(vec![error.into_finding(
-                cadmpeg_ir::rule_name!("sldprt/validate.invalid-solidworks-native-namespace"),
-                "invalid SolidWorks native namespace",
-            )?]);
-        }
-    };
+    const RULE: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("sldprt/validate.invalid-solidworks-native-namespace");
+    cadmpeg_ir::native::validate_own_native(
+        ir.native.own(token),
+        RULE,
+        "invalid SolidWorks native namespace",
+        |namespace| {
+            let native = crate::native::SldprtNative::load_with_context(
+                ctx,
+                namespace,
+                ir.tolerances.linear,
+            )?;
+            validate_loaded(ctx, ir, &native)
+        },
+    )
+}
+
+fn validate_loaded(
+    ctx: &DecodeContext<'_>,
+    ir: &cadmpeg_ir::CadIr,
+    native: &crate::native::SldprtNative,
+) -> Result<Vec<Finding>, cadmpeg_ir::NativeConvertError> {
     let mut findings = Vec::new();
     for history in &native.feature_histories {
         if let Err(error) = crate::history::validate_feature_graph(&history.features) {
@@ -208,7 +214,7 @@ pub(crate) fn validate_native(
         }
     }
     for (lane, expected_lane) in
-        crate::native::lanes::expected_lanes(ctx, &native, ir.tolerances.linear)?
+        crate::native::lanes::expected_lanes(ctx, native, ir.tolerances.linear)?
     {
         for (entity, expected_entity) in lane
             .sketch_entities
