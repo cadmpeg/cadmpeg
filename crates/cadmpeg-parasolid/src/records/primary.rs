@@ -442,6 +442,10 @@ impl<'a> PrimaryRecords<'a> {
         &self.records
     }
 
+    pub(crate) const fn source_bytes(&self) -> &'a [u8] {
+        self.source
+    }
+
     /// Byte offset where framing stopped, or `None` when a terminator ended the sequence.
     #[must_use]
     pub fn stop_offset(&self) -> Option<usize> {

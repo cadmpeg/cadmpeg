@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::decode::operands::face_sources::indexed_operand_headers;
 use crate::design::decode::operands::work_constructions::bind_hole_construction_sketch_points;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
@@ -7,7 +8,6 @@ use cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
 use cadmpeg_ir::math::Point2;
-use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const INPUT: u32 = 100;
@@ -99,10 +99,7 @@ fn bound_point_in(
     headers: &[DesignRecordHeader],
     sketch_points: &[SketchPoint],
 ) -> Option<String> {
-    let headers: HashMap<_, _> = headers
-        .iter()
-        .map(|header| ((STREAM, header.record_index), header))
-        .collect();
+    let headers = indexed_operand_headers(headers);
     let mut construction = construction();
     bind_hole_construction_sketch_points(
         bytes,

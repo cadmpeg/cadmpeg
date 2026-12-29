@@ -73,6 +73,20 @@ pub struct EmbeddedTwoSidedOffset {
     pub offsets: [f64; 2],
 }
 
+/// Operand curves and base point of a cacheless `sumsur` support surface whose
+/// chart matches its native pcurve.
+#[derive(Clone)]
+pub struct EmbeddedSumSupport {
+    /// First operand curve in document units.
+    pub first: CurveGeometry,
+    /// Second operand curve in document units.
+    pub second: CurveGeometry,
+    /// Base point subtracted from the sum of the two curves.
+    pub basepoint: Vector3,
+    /// Optional revision-gated metadata when serialized with a revision header.
+    pub revision_form: Option<cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm>,
+}
+
 /// Native support presence and its optional standalone geometry cache.
 #[derive(Clone)]
 pub enum SupportSlot {
@@ -86,13 +100,16 @@ pub enum SupportSlot {
     /// length of a line profile or the angle of a circle profile, and its `v`
     /// is the path angle, as its pcurves store them.
     Helix(Box<HelixSurfaceConstruction>),
+    /// A cacheless sum surface whose `(u, v)` parameterization matches its
+    /// native pcurve directly.
+    Sum(Box<EmbeddedSumSupport>),
 }
 
 impl SupportSlot {
     pub(crate) fn into_surface(self) -> Option<SurfaceGeometry> {
         match self {
             Self::Surface(surface) => Some(surface),
-            Self::Absent | Self::DeclaredOnly | Self::Helix(_) => None,
+            Self::Absent | Self::DeclaredOnly | Self::Helix(_) | Self::Sum(_) => None,
         }
     }
 }
@@ -741,7 +758,9 @@ fn selected_support_pcurve<'a>(
     slot: usize,
 ) -> Option<&'a PcurveNurbs> {
     match surfaces.get(slot)? {
-        SupportSlot::Surface(_) | SupportSlot::Helix(_) => pcurves.get(slot)?.as_ref(),
+        SupportSlot::Surface(_) | SupportSlot::Helix(_) | SupportSlot::Sum(_) => {
+            pcurves.get(slot)?.as_ref()
+        }
         SupportSlot::Absent | SupportSlot::DeclaredOnly => None,
     }
 }
@@ -763,7 +782,10 @@ fn selected_pcurve(decoded: &DecodedProceduralCurve, slot: usize) -> Option<&Pcu
         ProceduralCurveConstruction::Intersection(context, _) => {
             match context.surfaces.get(slot)? {
                 SupportSlot::Absent => return None,
-                SupportSlot::DeclaredOnly | SupportSlot::Surface(_) | SupportSlot::Helix(_) => {}
+                SupportSlot::DeclaredOnly
+                | SupportSlot::Surface(_)
+                | SupportSlot::Helix(_)
+                | SupportSlot::Sum(_) => {}
             }
             context.pcurves.get(slot)?.as_ref()
         }
@@ -2785,6 +2807,17 @@ fn cacheless_support(decoded: DecodedProceduralSurface) -> SupportSlot {
         {
             SupportSlot::Helix(construction)
         }
+        DecodedProceduralSurfaceDefinition::Sum {
+            first,
+            second,
+            basepoint,
+            revision_form,
+        } => SupportSlot::Sum(Box::new(EmbeddedSumSupport {
+            first,
+            second,
+            basepoint,
+            revision_form,
+        })),
         _ => SupportSlot::DeclaredOnly,
     }
 }

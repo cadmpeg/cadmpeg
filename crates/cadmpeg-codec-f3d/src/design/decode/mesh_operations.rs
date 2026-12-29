@@ -743,10 +743,13 @@ fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
     cursor.reference("source member selection reference").ok()?;
     let first = cursor.u32("source member selection word").ok()?;
     for _ in 0..2 {
-        let (guid, end) =
-            cadmpeg_f3d_native::bytes::lp_utf16_bounded(cursor.bytes, cursor.at, 36..=36)?;
+        let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(
+            cursor.view.window(),
+            cursor.view.position(),
+            36..=36,
+        )?;
         cadmpeg_core::text::is_guid_hyphenated(&guid).then_some(())?;
-        cursor.at = end;
+        cursor.view.seek(end)?;
     }
     Some([first, cursor.u32("source member selection word").ok()?])
 }
@@ -771,39 +774,47 @@ impl ScopeCursor<'_> {
 }
 
 struct Cursor<'a> {
-    bytes: &'a [u8],
-    at: usize,
+    view: View<'a>,
     deviations: Vec<(&'static str, u32)>,
 }
 
-impl Cursor<'_> {
+impl<'a> Cursor<'a> {
+    fn at(
+        bytes: &'a [u8],
+        offset: usize,
+        field: &'static str,
+    ) -> Result<Self, MeshOperationFraming> {
+        let mut view = View::over_retained(bytes);
+        view.seek(offset).ok_or(MeshOperationFraming(field))?;
+        Ok(Self {
+            view,
+            deviations: Vec::new(),
+        })
+    }
+
     fn u8(&mut self, field: &'static str) -> Result<u8, MeshOperationFraming> {
-        let mut view = View::over_retained(self.bytes);
-        view.seek(self.at).ok_or(MeshOperationFraming(field))?;
-        let value = view.u8().ok_or(MeshOperationFraming(field))?;
-        self.at += 1;
-        Ok(value)
+        self.view.u8().ok_or(MeshOperationFraming(field))
     }
 
     fn u32(&mut self, field: &'static str) -> Result<u32, MeshOperationFraming> {
-        let value = View::u32_le_at(self.bytes, self.at).ok_or(MeshOperationFraming(field))?;
-        self.at += 4;
-        Ok(value)
+        self.view.u32_le().ok_or(MeshOperationFraming(field))
     }
 
     fn optional_reference(
         &mut self,
         field: &'static str,
     ) -> Result<Option<u32>, MeshOperationFraming> {
-        let start = self.at;
+        let start = self.view.position();
+        let mut at = start;
         let reference =
-            take_reference(self.bytes, &mut self.at).ok_or(MeshOperationFraming(field))?;
-        if self.at == start + 1 {
+            take_reference(self.view.window(), &mut at).ok_or(MeshOperationFraming(field))?;
+        self.view.seek(at).ok_or(MeshOperationFraming(field))?;
+        if at == start + 1 {
             return Ok(None);
         }
         reference
             .local()
-            .filter(|_| self.at == start + header::LEN)
+            .filter(|_| at == start + header::LEN)
             .and_then(|(target, _)| u32::try_from(target).ok())
             .filter(|target| *target != 0)
             .map(Some)
@@ -851,11 +862,7 @@ pub(crate) fn read_scope(
     if !zeros_in(scope, prefix::ZERO_RUN_9..prefix::FLAG) {
         return Err(MeshOperationFraming("scope zero run"));
     }
-    let mut cursor = Cursor {
-        bytes: scope,
-        at: prefix::FLAG,
-        deviations: Vec::new(),
-    };
+    let mut cursor = Cursor::at(scope, prefix::FLAG, "scope flag")?;
     let prefix_word = match cursor.u8("scope flag")? {
         0 => None,
         1 => Some(cursor.u32("scope prefix word")?),
@@ -1109,11 +1116,11 @@ impl<'a> MeshOperationRecords<'a> {
                     Ok(record) => record,
                     Err(error) => return Ok(Err(error)),
                 };
-            let mut cursor = Cursor {
-                bytes: record,
-                at: group::MEMBER_COUNT,
-                deviations: Vec::new(),
-            };
+            let mut cursor =
+                match Cursor::at(record, group::MEMBER_COUNT, "source group member count") {
+                    Ok(cursor) => cursor,
+                    Err(error) => return Ok(Err(error)),
+                };
             let declared = match cursor.u32("source group member count") {
                 Ok(declared) => declared,
                 Err(error) => return Ok(Err(error)),
@@ -1122,9 +1129,9 @@ impl<'a> MeshOperationRecords<'a> {
             let complete = cadmpeg_core::decode::bounded_len(
                 u64::from(declared),
                 header::LEN,
-                record.len() - cursor.at,
+                cursor.view.remaining(),
             );
-            let count = complete.unwrap_or((record.len() - cursor.at) / header::LEN);
+            let count = complete.unwrap_or(cursor.view.remaining() / header::LEN);
             if count == 0 {
                 return Ok(Err(MeshOperationFraming("source group member count")));
             }
@@ -1156,11 +1163,11 @@ impl<'a> MeshOperationRecords<'a> {
                         "source member record",
                         SourceRecord::Member,
                     )?;
-                    let mut cursor = Cursor {
-                        bytes: record,
-                        at: member::BODY_REFERENCE,
-                        deviations: Vec::new(),
-                    };
+                    let mut cursor = Cursor::at(
+                        record,
+                        member::BODY_REFERENCE,
+                        "source member body reference",
+                    )?;
                     let body = cursor.reference("source member body reference")?;
                     Ok((body, selection_words(&mut cursor)))
                 })();

@@ -121,6 +121,42 @@ fn boolean_component_decodes_create_unite_subtract_intersect_and_refuses_mismatc
 }
 
 #[test]
+fn the_neighbours_of_a_trimmed_curve_name_its_source() {
+    use crate::om::model_objects::{ChainRow, ChainSource};
+
+    let between = |next: u32, previous: u32| {
+        Some(ChainRow {
+            curve: None,
+            source: ChainSource::Between {
+                next: Some(next),
+                previous: Some(previous),
+            },
+        })
+    };
+    let own = Some(ChainRow {
+        curve: None,
+        source: ChainSource::Curve(Some(9)),
+    });
+    let sources = |rows: &[Option<ChainRow>]| {
+        let curves = (0..u32::try_from(rows.len()).unwrap()).collect::<Vec<_>>();
+        super::loop_sources(&curves, |curve| rows[usize::try_from(curve).unwrap()])
+    };
+    // The curves of the loop are 1, 2 and 3.
+    let rows = [between(2, 3), between(3, 1), between(1, 2)];
+    assert_eq!(sources(&rows), [Some(1), Some(2), Some(3)]);
+    assert_eq!(sources(&[own, own]), [Some(9), Some(9)]);
+    // One neighbour states another curve, one is not known.
+    assert_eq!(
+        sources(&[between(2, 3), between(3, 1), between(1, 4)]),
+        [Some(1), None, Some(3)]
+    );
+    assert_eq!(
+        sources(&[between(2, 3), None, between(1, 2)]),
+        [None, None, None]
+    );
+}
+
+#[test]
 fn extrude_decodes_non_symmetric_and_symmetric_limits_and_chamfer_and_blend() {
     let exp_sec = build_expression_section(&[
         (242, named_expr_bytes("p0")),

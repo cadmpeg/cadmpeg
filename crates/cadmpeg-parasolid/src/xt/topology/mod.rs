@@ -853,37 +853,28 @@ pub struct SurfaceCurve {
 }
 
 /// Admitted serialized offset-surface status discriminator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    cadmpeg_derive::WireCode,
+)]
 #[serde(try_from = "char", into = "char")]
+#[wire(repr = char, error = "invalid offset-surface discriminator")]
 pub enum OffsetSurfaceDiscriminator {
     /// Standard serialized status.
+    #[wire(code = 'V')]
     V,
     /// Standard serialized status.
+    #[wire(code = 'I')]
     I,
     /// Standard serialized status.
+    #[wire(code = 'U')]
     U,
-}
-
-impl From<OffsetSurfaceDiscriminator> for char {
-    fn from(value: OffsetSurfaceDiscriminator) -> Self {
-        match value {
-            OffsetSurfaceDiscriminator::V => 'V',
-            OffsetSurfaceDiscriminator::I => 'I',
-            OffsetSurfaceDiscriminator::U => 'U',
-        }
-    }
-}
-
-impl TryFrom<char> for OffsetSurfaceDiscriminator {
-    type Error = &'static str;
-    fn try_from(value: char) -> Result<Self, Self::Error> {
-        match value {
-            'V' => Ok(Self::V),
-            'I' => Ok(Self::I),
-            'U' => Ok(Self::U),
-            _ => Err("invalid offset-surface discriminator"),
-        }
-    }
 }
 
 /// A type-60 offset surface referencing its support carrier.

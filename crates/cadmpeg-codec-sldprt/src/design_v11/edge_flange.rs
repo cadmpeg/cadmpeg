@@ -46,6 +46,7 @@ use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::edge_flanges::{Datum, EdgeFlange, Position};
 use crate::resolved_features::template_dimensions::TemplateDimensions;
+use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 
 mod sheet;
@@ -260,11 +261,9 @@ fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::design::ids::Sketch
     let Picks::Named(members) = &profile.picks else {
         return None;
     };
-    match members.as_slice() {
-        [only] => match &only.target {
-            PickTarget::Sketch(sketch) => Some(sketch),
-            _ => None,
-        },
+    let only = sole(members.as_slice())?;
+    match &only.target {
+        PickTarget::Sketch(sketch) => Some(sketch),
         _ => None,
     }
 }

@@ -432,3 +432,452 @@ fn schema_30000_is_the_30100_prefix_and_26105_reorders_that_list() {
     assert_eq!(world[15], "schema_embedding_map");
     assert!(!world.contains(&"polyline"));
 }
+
+#[test]
+fn schema_35001_adds_body_lattice_pointers_region_slot_and_16_owner_flags() {
+    use super::{node_type, AssumedFieldLists, PrimaryRead, PrimaryRecords, NULL_XMT};
+    use crate::pointer;
+
+    assert_eq!(
+        AssumedFieldLists::for_schema(35001),
+        Some(AssumedFieldLists::V35001)
+    );
+    assert_eq!(AssumedFieldLists::V35001.base(), BaseVersion::V13006);
+    let body = super::base::assumed_fields(AssumedFieldLists::V35001, 12).unwrap();
+    assert_eq!(body.len(), 36);
+    assert_eq!(body[3].name, "lattice");
+    assert_eq!(body[20].name, "boundary_lattice");
+    let region = super::base::assumed_fields(AssumedFieldLists::V35001, 19).unwrap();
+    assert_eq!(region.len(), 9);
+    assert_eq!(region[7].name, "type");
+    assert_eq!(region[8].name, "owner");
+    let attrib_def = super::base::assumed_fields(AssumedFieldLists::V35001, 80).unwrap();
+    assert_eq!(attrib_def[5].name, "legal_owners");
+    assert_eq!(attrib_def[5].n_elements, 16);
+
+    // Frame a minimal direct schema-35001 stream carrying REGION (9 fields)
+    // and ATTRIB_DEF (16 legal_owners flags).
+    let push_ptr = |buf: &mut Vec<u8>, idx: u32| {
+        pointer::write(buf, idx).expect("pointer");
+    };
+    let mut raw = Vec::new();
+    let desc = b": TRANSMIT FILE v35";
+    let schema = b"SCH_3500000_35001";
+    raw.extend_from_slice(b"PS");
+    raw.extend_from_slice(&u32::try_from(desc.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(desc);
+    raw.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(schema);
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+
+    // REGION xmt=2 (node_id=1, 5 pointers, extra pointer, type='V', owner=null)
+    raw.extend_from_slice(&node_type::REGION.to_be_bytes());
+    push_ptr(&mut raw, 2);
+    raw.extend_from_slice(&1_u32.to_be_bytes());
+    for _ in 0..6 {
+        push_ptr(&mut raw, NULL_XMT);
+    }
+    raw.push(b'V');
+    push_ptr(&mut raw, NULL_XMT);
+
+    // ATTRIB_DEF xmt=3 (1 field, 16 legal_owners flags)
+    raw.extend_from_slice(&node_type::ATTRIB_DEF.to_be_bytes());
+    raw.extend_from_slice(&1_u32.to_be_bytes());
+    push_ptr(&mut raw, 3);
+    push_ptr(&mut raw, NULL_XMT); // next
+    push_ptr(&mut raw, NULL_XMT); // identifier
+    raw.extend_from_slice(&8001_u32.to_be_bytes());
+    raw.extend_from_slice(&[0; 8]); // actions
+    push_ptr(&mut raw, NULL_XMT); // field_names
+    raw.extend_from_slice(&[0; 16]); // legal_owners
+    raw.push(2); // fields[0]
+
+    raw.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
+    push_ptr(&mut raw, NULL_XMT);
+
+    let PrimaryRead::Framed(parsed) = PrimaryRecords::read_source(&raw).unwrap() else {
+        panic!("schema 35001 stream frames");
+    };
+    assert!(parsed.is_terminated());
+    assert_eq!(parsed.records().len(), 2);
+    let region_node = parsed
+        .nodes()
+        .find(|node| node.kind() == node_type::REGION)
+        .unwrap();
+    assert_eq!(region_node.char("type"), Some(b'V'));
+    let def_node = parsed
+        .nodes()
+        .find(|node| node.kind() == node_type::ATTRIB_DEF)
+        .unwrap();
+    assert_eq!(def_node.logicals("legal_owners").unwrap().len(), 16);
+}
+
+#[test]
+fn normalize_pre11004_rewrites_schema_1012_line_fin_and_plane_to_base_11004() {
+    use super::normalize::normalize_pre11004;
+    use super::{node_type, PrimaryRead, PrimaryRecords, NULL_XMT};
+    use crate::pointer;
+
+    let mut raw = Vec::new();
+    let desc = b": TRANSMIT FILE test";
+    let schema = b"SCH_210_1012";
+    raw.extend_from_slice(b"PS");
+    raw.extend_from_slice(&u32::try_from(desc.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(desc);
+    raw.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(schema);
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+
+    let push_ptr = |buf: &mut Vec<u8>, idx: u32| {
+        pointer::write(buf, idx).expect("pointer");
+    };
+    let push_vec = |buf: &mut Vec<u8>, v: [f64; 3]| {
+        for c in v {
+            buf.extend_from_slice(&c.to_be_bytes());
+        }
+    };
+
+    // POINT xmt=2 (0, 0, 0)
+    raw.extend_from_slice(&node_type::POINT.to_be_bytes());
+    push_ptr(&mut raw, 2);
+    raw.extend_from_slice(&1_u32.to_be_bytes());
+    for _ in 0..4 {
+        push_ptr(&mut raw, NULL_XMT);
+    }
+    push_vec(&mut raw, [0.0, 0.0, 0.0]);
+
+    // POINT xmt=3 (1, 0, 0)
+    raw.extend_from_slice(&node_type::POINT.to_be_bytes());
+    push_ptr(&mut raw, 3);
+    raw.extend_from_slice(&2_u32.to_be_bytes());
+    for _ in 0..4 {
+        push_ptr(&mut raw, NULL_XMT);
+    }
+    push_vec(&mut raw, [1.0, 0.0, 0.0]);
+
+    // VERTEX xmt=4 -> point 2
+    raw.extend_from_slice(&node_type::VERTEX.to_be_bytes());
+    push_ptr(&mut raw, 4);
+    raw.extend_from_slice(&3_u32.to_be_bytes());
+    for _ in 0..4 {
+        push_ptr(&mut raw, NULL_XMT);
+    }
+    push_ptr(&mut raw, 2);
+
+    // VERTEX xmt=5 -> point 3
+    raw.extend_from_slice(&node_type::VERTEX.to_be_bytes());
+    push_ptr(&mut raw, 5);
+    raw.extend_from_slice(&4_u32.to_be_bytes());
+    for _ in 0..4 {
+        push_ptr(&mut raw, NULL_XMT);
+    }
+    push_ptr(&mut raw, 3);
+
+    // LINE xmt=6 along +X
+    raw.extend_from_slice(&node_type::LINE.to_be_bytes());
+    push_ptr(&mut raw, 6);
+    raw.extend_from_slice(&5_u32.to_be_bytes());
+    for _ in 0..5 {
+        push_ptr(&mut raw, NULL_XMT);
+    }
+    raw.push(b'+');
+    push_vec(&mut raw, [0.0, 0.0, 0.0]);
+    push_vec(&mut raw, [1.0, 0.0, 0.0]);
+
+    // EDGE xmt=7 -> curve 6
+    raw.extend_from_slice(&node_type::EDGE.to_be_bytes());
+    push_ptr(&mut raw, 7);
+    raw.extend_from_slice(&6_u32.to_be_bytes());
+    for _ in 0..4 {
+        push_ptr(&mut raw, NULL_XMT);
+    }
+    push_ptr(&mut raw, 6);
+
+    // FIN xmt=8: backward=9 (vertex 4 = (0,0,0)), vertex=5 = (1,0,0), edge=7 -> '+'
+    raw.extend_from_slice(&node_type::FIN.to_be_bytes());
+    push_ptr(&mut raw, 8);
+    push_ptr(&mut raw, NULL_XMT); // loop
+    push_ptr(&mut raw, 9); // forward
+    push_ptr(&mut raw, 9); // backward
+    push_ptr(&mut raw, 5); // vertex (end)
+    push_ptr(&mut raw, 9); // other
+    push_ptr(&mut raw, 7); // edge
+
+    // FIN xmt=9: backward=8 (vertex 5 = (1,0,0)), vertex=4 = (0,0,0), edge=7 -> '-'
+    raw.extend_from_slice(&node_type::FIN.to_be_bytes());
+    push_ptr(&mut raw, 9);
+    push_ptr(&mut raw, NULL_XMT);
+    push_ptr(&mut raw, 8);
+    push_ptr(&mut raw, 8);
+    push_ptr(&mut raw, 4);
+    push_ptr(&mut raw, 8);
+    push_ptr(&mut raw, 7);
+
+    // PLANE xmt=10 (no x_axis in 1012)
+    raw.extend_from_slice(&node_type::PLANE.to_be_bytes());
+    push_ptr(&mut raw, 10);
+    raw.extend_from_slice(&7_u32.to_be_bytes());
+    for _ in 0..5 {
+        push_ptr(&mut raw, NULL_XMT);
+    }
+    raw.push(b'+');
+    push_vec(&mut raw, [0.0, 0.0, 0.0]);
+    push_vec(&mut raw, [0.0, 0.0, 1.0]);
+
+    // Terminator
+    raw.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
+    push_ptr(&mut raw, NULL_XMT);
+
+    // Also verify a reversed LINE (`sense == '-'`) flips the derived FIN senses.
+    let mut rev = raw[..raw.len() - 4].to_vec();
+    // Flip LINE (xmt=6) sense byte from '+' to '-' (right before its two vectors).
+    let line_pos = rev
+        .windows(4)
+        .position(|w| w == [0, 30, 0, 6])
+        .expect("line marker");
+    let sense_idx = line_pos + 4 + 4 + 5 * 2;
+    assert_eq!(rev[sense_idx], b'+');
+    rev[sense_idx] = b'-';
+    rev.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
+    push_ptr(&mut rev, NULL_XMT);
+
+    let PrimaryRead::Framed(primary) = PrimaryRecords::read_source(&raw).unwrap() else {
+        panic!("schema 1012 stream frames");
+    };
+    let normalized = normalize_pre11004(&primary)
+        .expect("normalizes")
+        .expect("needs normalization");
+    assert_eq!(normalized.assumed_fin_senses, 0);
+
+    let PrimaryRead::Framed(rev_primary) = PrimaryRecords::read_source(&rev).unwrap() else {
+        panic!("reversed schema 1012 stream frames");
+    };
+    let rev_normalized = normalize_pre11004(&rev_primary)
+        .expect("normalizes reversed")
+        .expect("needs normalization");
+    assert_eq!(rev_normalized.assumed_fin_senses, 0);
+    let PrimaryRead::Framed(rev_reframed) =
+        PrimaryRecords::read_source(&rev_normalized.binary).unwrap()
+    else {
+        panic!("normalized reversed stream frames");
+    };
+    let rev_fins: Vec<_> = rev_reframed
+        .nodes()
+        .filter(|node| node.kind() == node_type::FIN)
+        .collect();
+    assert_eq!(rev_fins[0].char("sense"), Some(b'-'));
+    assert_eq!(rev_fins[1].char("sense"), Some(b'+'));
+
+    let PrimaryRead::Framed(reframed) = PrimaryRecords::read_source(&normalized.binary).unwrap()
+    else {
+        panic!("normalized base-11004 stream frames");
+    };
+    assert!(reframed.is_terminated());
+    assert_eq!(reframed.assumed_schema(), None);
+    let fins: Vec<_> = reframed
+        .nodes()
+        .filter(|node| node.kind() == node_type::FIN)
+        .collect();
+    assert_eq!(fins.len(), 2);
+    assert_eq!(fins[0].char("sense"), Some(b'+'));
+    assert_eq!(fins[1].char("sense"), Some(b'-'));
+    let plane = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::PLANE)
+        .expect("plane present");
+    let x_axis = plane.vector("x_axis").expect("synthesized x_axis");
+    let normal = plane.vector("normal").expect("normal");
+    let dot = x_axis[0] * normal[0] + x_axis[1] * normal[1] + x_axis[2] * normal[2];
+    assert!(dot.abs() < 1.0e-12);
+    let len = (x_axis[0] * x_axis[0] + x_axis[1] * x_axis[1] + x_axis[2] * x_axis[2]).sqrt();
+    assert!((len - 1.0).abs() < 1.0e-12);
+}
+
+#[test]
+fn normalize_pre11004_handles_5059_integer_body_reordered_edge_and_chart_pre() {
+    use super::normalize::normalize_pre11004;
+    use super::{node_type, PrimaryRead, PrimaryRecords, NULL_XMT};
+    use crate::pointer;
+
+    let mut raw = Vec::new();
+    let desc = b": TRANSMIT FILE test5059";
+    let schema = b"SCH_50000_5059";
+    raw.extend_from_slice(b"PS");
+    raw.extend_from_slice(&u32::try_from(desc.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(desc);
+    raw.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(schema);
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+
+    let push_ptr = |buf: &mut Vec<u8>, idx: u32| {
+        pointer::write(buf, idx).expect("pointer");
+    };
+
+    // BODY xmt=2 (5059: integer state=1, integer body_type=2)
+    raw.extend_from_slice(&node_type::BODY.to_be_bytes());
+    push_ptr(&mut raw, 2);
+    raw.extend_from_slice(&10_u32.to_be_bytes()); // highest_node_id
+    for _ in 0..5 {
+        push_ptr(&mut raw, NULL_XMT); // attributes_features..point
+    }
+    raw.extend_from_slice(&1000.0_f64.to_be_bytes()); // res_size
+    raw.extend_from_slice(&1e-8_f64.to_be_bytes()); // res_linear
+    push_ptr(&mut raw, NULL_XMT); // key
+    raw.extend_from_slice(&1_u32.to_be_bytes()); // state (int)
+    for _ in 0..3 {
+        push_ptr(&mut raw, NULL_XMT); // ref_instance, next, previous
+    }
+    raw.extend_from_slice(&2_u32.to_be_bytes()); // body_type (int)
+    for _ in 0..4 {
+        push_ptr(&mut raw, NULL_XMT); // shell, boundary_{surface,curve,point}
+    }
+
+    // EDGE xmt=3 (5059: tolerance after curve)
+    raw.extend_from_slice(&node_type::EDGE.to_be_bytes());
+    push_ptr(&mut raw, 3);
+    raw.extend_from_slice(&11_u32.to_be_bytes()); // node_id
+    for _ in 0..5 {
+        push_ptr(&mut raw, NULL_XMT); // attributes_features, halfedge, prev, next, curve
+    }
+    raw.extend_from_slice(&1e-6_f64.to_be_bytes()); // tolerance
+    push_ptr(&mut raw, NULL_XMT); // next_on_curve
+    push_ptr(&mut raw, NULL_XMT); // previous_on_curve
+
+    // CHART xmt=4 (pre-7007: no base_scale, 1 Hvec)
+    raw.extend_from_slice(&node_type::CHART.to_be_bytes());
+    raw.extend_from_slice(&1_u32.to_be_bytes()); // variable count
+    push_ptr(&mut raw, 4);
+    raw.extend_from_slice(&0.0_f64.to_be_bytes()); // base_parameter
+    raw.extend_from_slice(&1_u32.to_be_bytes()); // chart_count
+    raw.extend_from_slice(&1e-5_f64.to_be_bytes()); // chordal_error
+    raw.extend_from_slice(&1e-2_f64.to_be_bytes()); // angular_error
+    raw.extend_from_slice(&0.0_f64.to_be_bytes()); // parameter_error[0]
+    raw.extend_from_slice(&0.0_f64.to_be_bytes()); // parameter_error[1]
+    for _ in 0..3 {
+        raw.extend_from_slice(&0.0_f64.to_be_bytes()); // hvec[0]
+    }
+
+    // Terminator
+    raw.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
+    push_ptr(&mut raw, NULL_XMT);
+
+    let PrimaryRead::Framed(primary) = PrimaryRecords::read_source(&raw).unwrap() else {
+        panic!("schema 5059 stream frames");
+    };
+    let normalized = normalize_pre11004(&primary)
+        .expect("normalizes")
+        .expect("needs normalization");
+    let PrimaryRead::Framed(reframed) = PrimaryRecords::read_source(&normalized.binary).unwrap()
+    else {
+        panic!("normalized base-11004 stream frames");
+    };
+    assert!(reframed.is_terminated());
+    let body = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::BODY)
+        .unwrap();
+    assert_eq!(body.byte("state"), Some(1));
+    assert_eq!(body.byte("body_type"), Some(2));
+    assert_eq!(body.byte("nom_geom_state"), Some(0));
+    let edge = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::EDGE)
+        .unwrap();
+    assert_eq!(edge.real("tolerance"), Some(1e-6));
+    let chart = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::CHART)
+        .unwrap();
+    assert_eq!(chart.real("base_scale"), Some(1.0));
+}
+
+#[test]
+fn normalize_pre11004_synthesizes_regions_and_moves_face_shell_edge_vertex_to_body() {
+    use super::normalize::normalize_pre11004;
+    use super::{node_type, PrimaryRead, PrimaryRecords, NULL_XMT};
+    use crate::pointer;
+
+    let mut raw = Vec::new();
+    let desc = b": TRANSMIT FILE test_regions";
+    let schema = b"SCH_50000_5059";
+    raw.extend_from_slice(b"PS");
+    raw.extend_from_slice(&u32::try_from(desc.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(desc);
+    raw.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    raw.extend_from_slice(schema);
+    raw.extend_from_slice(&0_u32.to_be_bytes());
+
+    let push_ptr = |buf: &mut Vec<u8>, idx: u32| {
+        pointer::write(buf, idx).expect("pointer");
+    };
+
+    // BODY xmt=2 (5059: solid body_type=1, shell=3)
+    raw.extend_from_slice(&node_type::BODY.to_be_bytes());
+    push_ptr(&mut raw, 2);
+    raw.extend_from_slice(&10_u32.to_be_bytes()); // highest_node_id
+    for _ in 0..5 {
+        push_ptr(&mut raw, NULL_XMT);
+    }
+    raw.extend_from_slice(&1000.0_f64.to_be_bytes());
+    raw.extend_from_slice(&1e-8_f64.to_be_bytes());
+    push_ptr(&mut raw, NULL_XMT); // key
+    raw.extend_from_slice(&1_u32.to_be_bytes()); // state (int)
+    for _ in 0..3 {
+        push_ptr(&mut raw, NULL_XMT);
+    }
+    raw.extend_from_slice(&1_u32.to_be_bytes()); // body_type (solid)
+    push_ptr(&mut raw, 3); // shell
+    for _ in 0..3 {
+        push_ptr(&mut raw, NULL_XMT); // boundary_{surface,curve,point}
+    }
+
+    // SHELL xmt=3 (5059: body=2, face=4, edge=5, vertex=6)
+    raw.extend_from_slice(&node_type::SHELL.to_be_bytes());
+    push_ptr(&mut raw, 3);
+    raw.extend_from_slice(&11_u32.to_be_bytes()); // node_id
+    push_ptr(&mut raw, NULL_XMT); // attributes_features
+    push_ptr(&mut raw, 2); // body
+    push_ptr(&mut raw, NULL_XMT); // next
+    push_ptr(&mut raw, 4); // face
+    push_ptr(&mut raw, 5); // edge
+    push_ptr(&mut raw, 6); // vertex
+
+    // Terminator
+    raw.extend_from_slice(&node_type::TERMINATOR.to_be_bytes());
+    push_ptr(&mut raw, NULL_XMT);
+
+    let PrimaryRead::Framed(primary) = PrimaryRecords::read_source(&raw).unwrap() else {
+        panic!("schema 5059 stream frames");
+    };
+    let normalized = normalize_pre11004(&primary)
+        .expect("normalizes")
+        .expect("needs normalization");
+    let PrimaryRead::Framed(reframed) = PrimaryRecords::read_source(&normalized.binary).unwrap()
+    else {
+        panic!("normalized stream frames");
+    };
+    assert!(reframed.is_terminated());
+
+    let body = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::BODY)
+        .unwrap();
+    let region = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::REGION)
+        .unwrap();
+    let shell = reframed
+        .nodes()
+        .find(|node| node.kind() == node_type::SHELL)
+        .unwrap();
+
+    assert_eq!(body.pointer("region"), Some(region.index()));
+    assert_eq!(body.pointer("edge"), Some(5));
+    assert_eq!(body.pointer("vertex"), Some(6));
+    assert_eq!(shell.pointer("region"), Some(region.index()));
+    assert_eq!(shell.pointer("edge"), Some(NULL_XMT));
+    assert_eq!(shell.pointer("vertex"), Some(NULL_XMT));
+    assert_eq!(region.pointer("body"), Some(2));
+    assert_eq!(region.pointer("shell"), Some(3));
+    assert_eq!(region.char("type"), Some(b'S'));
+}

@@ -10,8 +10,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 
-use super::super::ValueExt;
-use super::{mapped_representation, representation_item_values, TopologyData};
+use super::{mapped_representation, TopologyData};
 use crate::parse::Exchange;
 
 const OPERATION: &str = "STEP bodies of a representation";
@@ -43,9 +42,8 @@ pub(in crate::reader) fn visit_representation(
     let items = exchange
         .records()
         .get(representation)
-        .and_then(representation_item_values)
-        .unwrap_or_default();
-    for item in items.iter().filter_map(ValueExt::reference) {
+        .and_then(super::super::representation::items);
+    for item in items.into_iter().flatten() {
         if take_root(item)? {
             continue;
         }

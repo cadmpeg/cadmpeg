@@ -729,11 +729,12 @@ pub(crate) struct PostRelatedHistoryInputs<'a> {
     pub(crate) foot_origins: &'a std::collections::BTreeSet<String>,
     pub(crate) linear_tolerance: f64,
     pub(crate) timelines: &'a [cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
-    pub(crate) headers: &'a [cadmpeg_f3d_native::records::decal::DesignRecordHeader],
+    pub(crate) headers: &'a crate::design::decode::operands::face_sources::OperandHeaderIndex<'a>,
     pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     pub(crate) design_types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+    pub(crate) model_blobs: &'a [String],
 }
 
 pub(crate) struct PostRelatedHistoryOutputs {
@@ -794,6 +795,7 @@ fn bind_post_related_history_sweep_workers(
         design_types,
         histories,
         scope_histories,
+        model_blobs,
     } = inputs;
 
     let (shell_plan, shell_jobs) = super::shell_walls::prepare_shell_wall_selections(
@@ -991,8 +993,12 @@ fn bind_post_related_history_sweep_workers(
     };
     let vertex_losses =
         super::vertex_recipes::finish_vertex_recipe_history(vertex_plan, vertex_outcomes, scopes);
-    let datum_inputs =
-        super::datum_inputs::finish_datum_inputs(datum_picks, datum_outcomes, scopes);
+    let datum_inputs = super::datum_inputs::finish_datum_inputs(
+        datum_picks,
+        datum_outcomes,
+        scopes,
+        (histories, model_blobs),
+    );
     let mirror_losses = super::selection::finish_mirror_selection_planes(
         mirror_plan,
         mirror_outcomes,
@@ -1379,6 +1385,8 @@ mod tests {
         let archive = crate::test_support::zip_fixture::synthetic_f3d(false);
         crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             let empty_roots = BTreeSet::new();
+            let header_index =
+                crate::design::decode::operands::face_sources::indexed_operand_headers(&[]);
             let run_post = |workers| {
                 with_decode_context(|ctx| {
                     let mut scopes = vec![DesignParameterScope::try_empty(
@@ -1407,11 +1415,12 @@ mod tests {
                             foot_origins: &empty_roots,
                             linear_tolerance: 1.0e-6,
                             timelines: &[],
-                            headers: &[],
+                            headers: &header_index,
                             recipes: &[],
                             design_types: &[],
                             histories: &histories,
                             scope_histories: &scope_histories,
+                            model_blobs: &[],
                         },
                     )
                     .unwrap();

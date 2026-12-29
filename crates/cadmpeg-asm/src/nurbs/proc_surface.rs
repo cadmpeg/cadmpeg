@@ -3,7 +3,7 @@
 
 use crate::nurbs::blend::{
     compact_rb_blend_spl_sur, cyl_spl_sur, full_rb_blend_spl_sur, rolling_ball_side,
-    var_blend_spl_sur, vertex_blend_spl_sur, SupportCaches,
+    unstamped_rb_blend_spl_sur, var_blend_spl_sur, vertex_blend_spl_sur, SupportCaches,
 };
 use crate::nurbs::proc_curve::{
     at_named_base_curve, bounded_base_nurbs, embedded_cacheless_helix, embedded_support,
@@ -3663,7 +3663,10 @@ fn off_spl_sur(
             {
                 OffsetSupport::Helix(construction)
             }
-            SupportSlot::Absent | SupportSlot::DeclaredOnly | SupportSlot::Helix(_) => {
+            SupportSlot::Absent
+            | SupportSlot::DeclaredOnly
+            | SupportSlot::Helix(_)
+            | SupportSlot::Sum(_) => {
                 return None;
             }
         };
@@ -4888,7 +4891,10 @@ fn owned_procedural_surface(
     })
     .or_else(|| {
         (present & B_FULL_RB != 0)
-            .then(|| full_rb_blend_spl_sur(ctx, toks, table))
+            .then(|| {
+                full_rb_blend_spl_sur(ctx, toks, table)
+                    .or_else(|| unstamped_rb_blend_spl_sur(ctx, toks, table))
+            })
             .flatten()
     })
     .or_else(|| {

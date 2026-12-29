@@ -446,6 +446,27 @@ pub(in super::super) fn extruded_nurbs_surface(
         .ok()
 }
 
+pub(in super::super) fn tabulated_extruded_nurbs_surface(
+    directrix: &NurbsCurve,
+    sweep: [f64; 3],
+    record: &dyn std::fmt::Display,
+    refusal: &mut crate::lane_refusal::LaneRefusals,
+) -> Option<NurbsSurface> {
+    let (unit, length) = crate::vecmath::normalize_with_length(sweep)?;
+    NurbsSurface::extruded(
+        directrix,
+        Vector3::from(crate::vecmath::unit_length(unit)),
+        [0.0, length],
+    )
+    .map_err(|error| {
+        refusal.note(
+            format_args!("creo extruded NURBS surface record for {record}"),
+            &error,
+        );
+    })
+    .ok()
+}
+
 /// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`
 /// tensor-product [`NurbsSurface`] for a decoded `fillet_srf` (`0x29`) carrier.
 ///
