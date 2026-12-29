@@ -205,7 +205,7 @@ fn a_drafted_cut_leaves_the_wall_around_its_profile_out() {
     let opened = rectangle((-0.9, -0.9), (12.9, 10.9));
     let stated = cut(
         RemovedScope::BeyondProfile,
-        &[wall.clone()],
+        std::slice::from_ref(&wall),
         &[0.0],
         [
             &[(0.0, vec![wall.clone()]), (LOWER, vec![wall.clone()])],
