@@ -2,6 +2,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use super::super::{labeled_dimension, positional_dimension};
 use super::section_scalar;
 use crate::scalar::ScalarCache;
 
@@ -135,4 +136,40 @@ fn a_cut_token_states_no_value() {
     }
     assert_eq!(section_scalar(&bytes, 8, 8, &cache), (None, 8));
     assert_eq!(section_scalar(&bytes, 0, 9, &cache), (None, 0));
+}
+
+#[test]
+fn an_angle_constant_states_no_value_in_a_dimension_row_of_another_type() {
+    let labeled = |kind: u8, value: u8, auxiliary: u8| {
+        let mut row = b"type\0".to_vec();
+        row.push(kind);
+        row.extend_from_slice(b"value\0");
+        row.push(value);
+        row.extend_from_slice(b"direct\0\x01aux_value\0");
+        row.push(auxiliary);
+        row.extend_from_slice(b"ext_id\0\x07");
+        row
+    };
+    let cache = ScalarCache::default();
+    for constant in 0x11..=0x16 {
+        let (angle, _) = read(&[constant]);
+        for (kind, stated) in [(0x0a, angle), (0x02, None), (0x06, None)] {
+            for (value, auxiliary) in [(constant, 0x18), (0x18, constant)] {
+                let named = labeled(kind, value, auxiliary);
+                let positional = [kind, value, 0x01, auxiliary, 0x07];
+                for row in [
+                    labeled_dimension(&named, 0, named.len(), &cache),
+                    positional_dimension(&positional, 0, positional.len(), &cache),
+                ] {
+                    let row = row.expect("complete dimension row");
+                    let expected = |slot| if slot == constant { stated } else { Some(0.0) };
+                    assert_eq!(row.value.resolved(), expected(value), "{kind:02x}");
+                    assert_eq!(row.auxiliary_value, expected(auxiliary), "{kind:02x}");
+                    assert_eq!(row.value_body, [value]);
+                    assert_eq!(row.auxiliary_body, [auxiliary]);
+                    assert_eq!(row.external_id, 7);
+                }
+            }
+        }
+    }
 }

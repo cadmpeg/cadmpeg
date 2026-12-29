@@ -1487,5 +1487,6 @@ that are too near, and a loop that goes round the cylinder.
 Variable, dimension, and saved-entity fields use the bounded section scalar
 language. Synthetic tests cover signed eight-byte forms, seven-byte DICT
 heads, small-value forms, constants, adjusted constants, tokens without a
-value, and short-image refusals. Saved line endpoints and `var_arr` values share
+value, and short-image refusals. They cover angle constants in both slots of
+labeled and positional dimension rows of angle and other types. Saved line endpoints and `var_arr` values share
 that reader.

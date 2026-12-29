@@ -4950,13 +4950,9 @@ parameter rows within one snapshot use occurrence-qualified identities in source
 order. In positional dimension rows, a bare
 `18` in the `aux_value` slot encodes zero and does not consume the following
 compact `ext_id`.
-The positional `value` lane uses the positive DICT lane of the seven-byte DICT
-form for prefixes `51` and `53..a3`, and the following six bytes complete the value; `ad` is an alias for leading bytes `3F D9`. The seven-byte
-`31 <tail6>` form reconstructs `[40, tail6, 00]`. A bare `18` value is zero.
-Every other value prefix uses the `var_arr` coordinate lane. Unresolved `00 XX YY` and `01 XX YY ZZ`
-value forms occupy three and four bytes respectively. Compact `0e` is `-0.5`,
-and compact `12` in a type `0x0a` (radians) row is `π/2`, so
-the following one-byte `direct`, `aux_value`, and compact `ext_id` fields remain
+Both slots of the labeled row and of a positional row use the section scalar
+lane, which also states the width of a token without a value. The following
+one-byte `direct`, `aux_value`, and compact `ext_id` fields therefore remain
 aligned. Each unresolved form is a bounded token distinct from a scalar value
 or expression.
 Type `0x03` has radius display semantics.
@@ -6935,8 +6931,9 @@ The lane has these one-byte constants:
 
 A prefix `00..02`, one of these constants, and `prefix + 1` bytes replace that
 many low bytes of the constant's IEEE image. `18` takes one byte, so it is not a
-cache index in this lane. The angle constants `11..16` supply no value in a
-dimension row whose type is not an angle. A token of the lane that has no known
+cache index in this lane. The angle constants `11..16` supply no value in
+the `value` and `aux_value` slots of a labeled or positional dimension row whose
+type is not an angle. A token of the lane that has no known
 value, such as the fourth lattice form or `a4`, keeps its width and supplies no
 value. A token that the lane does not define, or that ends after its field, takes
 one byte and supplies no value. Full-width variable images keep their role-specific numeric or
