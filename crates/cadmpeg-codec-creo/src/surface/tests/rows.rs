@@ -233,6 +233,44 @@ fn contour_chain_keeps_prior_contours_and_reports_truncation() {
 }
 
 #[test]
+fn multiple_unresolved_contour_chains_collapse_to_one_counted_loss() {
+    let mut payload = b"srf_array\0\xf8\x02".to_vec();
+    // Row 7: truncated contour chain (kept 0).
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0x18, 0xe3, 0x18, 0xe3]);
+    payload.extend_from_slice(&[0x80, 0x01, 0x01, 0x18]);
+    // Row 8: one valid contour followed by invalid header byte (kept 1).
+    payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0, 0, 0x18, 0xe3, 0x18, 0xe3]);
+    payload.extend_from_slice(&[0x80, 0x07, 0x01, 0x18, 0x18, 0x18, 0x18, 0xe3, 0xff]);
+    let parsed_rows = rows(&payload);
+    assert_eq!(parsed_rows.len(), 2);
+    let mut losses = Vec::new();
+    let mut contours = Vec::new();
+    super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::parameter_records_for_rows_cached(
+            ctx,
+            &crate::scalar::ScalarCache::from_section(&payload),
+            &payload,
+            &parsed_rows,
+            &[],
+            Some(&mut contours),
+            &mut losses,
+        )
+    });
+    assert_eq!(contours.len(), 1);
+    assert_eq!(contours[0].curve_header_id, 7);
+    let contour_losses: Vec<_> = losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::CreoLossCode::SurfaceContourChainUnresolved.kind())
+        .collect();
+    assert_eq!(
+        contour_losses.len(),
+        1,
+        "expected one counted loss per decode pass, got {contour_losses:?}"
+    );
+    assert_eq!(contour_losses[0].count, Some(2));
+}
+
+#[test]
 fn tabulated_cylinder_curve_replay_reports_a_loss_when_damaged() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 0, 0x18, 0xe3]);
