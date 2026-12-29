@@ -3626,9 +3626,32 @@ impl<'b> Reader<'b> {
     /// class declaration or its class tag.
     pub(crate) fn body_at(&self, at: usize) -> Res<usize> {
         if self.eq(at, &[0xff; 2]) {
-            return Ok(at + DECLARATION_HEAD + usize::from(self.pu16(at + 4)?));
+            return declaration_at(self.b, at)
+                .map(|found| found.body())
+                .ok_or_else(|| {
+                    if at + DECLARATION_HEAD > self.b.len() {
+                        Stop::End(at)
+                    } else {
+                        bad(format!("class declaration at +{at}"))
+                    }
+                });
         }
         Ok(self.tag_end(at))
+    }
+
+    pub(crate) fn retained_utf16(
+        &self,
+        range: std::ops::Range<usize>,
+        label: &'static str,
+    ) -> Res<String> {
+        self.check_depth_stop()?;
+        let raw = self.b.get(range).ok_or(Stop::End(self.p))?;
+        let text =
+            cadmpeg_core::decode::utf16le_text(raw, raw.len() / 2, false).map_err(stopped)?;
+        self.ctx
+            .retain_bytes(u64_from_index(text.len()), label)
+            .map_err(stopped)?;
+        Ok(text)
     }
 
     /// The little-endian f64 at `at`.

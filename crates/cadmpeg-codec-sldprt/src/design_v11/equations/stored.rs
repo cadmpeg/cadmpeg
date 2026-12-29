@@ -158,6 +158,17 @@ fn class_end(payload: &[u8], at: usize) -> Option<usize> {
     repeat_token(payload, at).map(|_| at + 2)
 }
 
+/// Reads a token's UTF-16LE text byte range, lead word, and end offset after `equation_token_words`.
+pub(crate) fn token_body_at(
+    payload: &[u8],
+    at: usize,
+) -> Option<(std::ops::Range<usize>, u32, usize)> {
+    let range = crate::framed_string::text_range(payload, at)?;
+    let lead = View::u32_le_at(payload, range.end)?;
+    let after = range.end.checked_add(words::LEN)?;
+    (after <= payload.len()).then_some((range, lead, after))
+}
+
 /// The token at `at`, after its class tag if it has one: its text, its lead
 /// word, and the offset after its words (`docs/layouts/sldprt.toml`
 /// `equation_token_words`, whose first field is the lead word).
@@ -167,10 +178,9 @@ fn token(payload: &[u8], at: usize) -> Option<(String, u32, usize)> {
     } else {
         class_end(payload, at)?
     };
-    let (text, end) = text_at(payload, start)?;
-    let lead = View::u32_le_at(payload, end)?;
-    let after = end.checked_add(words::LEN)?;
-    (after <= payload.len()).then_some((text, lead, after))
+    let (range, lead, after) = token_body_at(payload, start)?;
+    let text = cadmpeg_core::decode::utf16le(payload.get(range)?)?;
+    Some((text, lead, after))
 }
 
 fn name_token(payload: &[u8], from: usize, name: &str) -> Option<(usize, usize)> {

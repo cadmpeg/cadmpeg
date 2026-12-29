@@ -79,5 +79,11 @@ fn a_chamfer_without_full_first_edge_lists_records_the_omission() {
         (res, r.chamfers.clone(), r.layout_assumptions.clone())
     });
     assert!(res.is_ok(), "{res:?}");
-    assert!(!chamfers.is_empty() || !assumptions.is_empty());
+    assert!(chamfers.is_empty());
+    assert!(
+        assumptions.iter().any(|note| {
+            note.contains("first edge resolved to") && note.contains("dropped walked record")
+        }),
+        "{assumptions:?}"
+    );
 }

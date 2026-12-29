@@ -2622,32 +2622,7 @@ pub(crate) fn matfolder(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn detailcabinet(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moDetailCabinet_c")?;
-    let q = r.p;
-    let snapshot = r.snapshot();
-    match cabinettail(r, n.clone()) {
-        Err(Stop::Bad(message)) => {
-            if !new(r) {
-                return Err(Stop::Bad(message));
-            }
-            // The block's tail without its u32 (a part that declares
-            // `swVersion` 17000): the cabinet's own fields start 4 bytes
-            // earlier, and the rest of the stream follows the layout before
-            // 11000.
-            r.restore(snapshot);
-            r.p = q
-                .checked_sub(4)
-                .ok_or_else(|| bad("detail cabinet tail before the block"))?;
-            let old = r.ver;
-            let v = cabinettail(r, n)?;
-            r.ver = Some(10000);
-            r.layout_assumptions.push(format!(
-                "detail cabinet at {q}: assume its tail starts 4 bytes earlier and switch stream \
-                 version from {old:?} to Some(10000)"
-            ));
-            Ok(v)
-        }
-        other => other,
-    }
+    cabinettail(r, n)
 }
 
 const CABINET_ITEMS: u16 = 4096;
@@ -5645,7 +5620,7 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
     }
     let tail = FILLET_END.len() - FILLET_END_HEAD;
     if let Some(z) = (tail - 1..=tail + 4).find(|&z| {
-        r.eq(r.p, &FILLET_END[..6])
+        r.eq(r.p, &FILLET_END_LEAD)
             && r.zeros(r.p + FILLET_END_HEAD, z)
             && objat(r, r.p + FILLET_END_HEAD + z)
     }) {
@@ -6422,7 +6397,6 @@ const COMPOSITE_CURVE_WORD_MAX: u32 = 16;
 const COMPOSITE_CURVE_EMPTY_ZEROS: usize = 12;
 const COMPOSITE_CURVE_GAP: usize = 400;
 
-const CUT_LIST_ITEMS: usize = 64;
 const CUT_LIST_ITEM_REACH: usize = 256;
 
 const CUT_LIST_IDS: u32 = 64;
@@ -6440,6 +6414,7 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
     let bodies = bodies?;
     let mut items = Vec::new();
     while !at_cut_list_tail(r) {
+        let at = r.p;
         let mut k = None;
         for q in r.p..r.p + CUT_LIST_ITEM_REACH {
             if isclass(r, q, &["moCompFeature_c", "moCompSolidBody_c"])? {
@@ -6448,10 +6423,6 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
             }
         }
         let Some(k) = k else {
-            if items.len() >= CUT_LIST_ITEMS {
-                return Err(bad("cut list item"));
-            }
-            let at = r.p;
             match cut_item_properties(r)? {
                 CutItemLead::Counted => {}
                 CutItemLead::LastWord => r.layout_assumptions.push(format!(
@@ -6470,11 +6441,11 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
                 }
             }
             items.push(r.ptr(None)?);
+            if r.p <= at {
+                return Err(bad("cut list item"));
+            }
             continue;
         };
-        if items.len() >= CUT_LIST_ITEMS {
-            return Err(bad("cut list item"));
-        }
         if !cut_item_lead(r, k)? {
             r.layout_assumptions.push(format!(
                 "cut list item at {}: assume the bytes before its component are its lead",
@@ -6488,6 +6459,9 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
             r.jump(k)?;
         }
         items.push(r.ptr(None)?);
+        if r.p <= at {
+            return Err(bad("cut list item"));
+        }
     }
     let tail_word = r.pu32(r.p + cut_tail::WORD)?;
     r.skip(cut_tail::LEN);

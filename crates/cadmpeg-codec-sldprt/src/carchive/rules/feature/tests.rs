@@ -139,21 +139,22 @@ fn detailcabinet_short_tail_keeps_stream_version_and_records_assumption() {
     };
     use std::collections::HashMap;
 
-    let mut bytes = named_feature_object(false, true);
-    bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
-    // block() probes [preferred, 60, 64, 68] with cabinettail, so a cabinet tail at +64
-    // selects that length directly without triggering detailcabinet's q - 4 rewind.
-    bytes.extend_from_slice(&1_u16.to_le_bytes());
-    bytes.extend_from_slice(&0_u16.to_le_bytes());
-    bytes.extend_from_slice(&0.5_f64.to_le_bytes());
-    bytes.extend_from_slice(&1.5_f64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    let classes = HashMap::from([(1, "moNodeName_c".into())]);
-    read_with_classes(&bytes, classes, 2, Some(17_000), |reader| {
-        detailcabinet(reader).expect("detailcabinet succeeds");
-        assert_eq!(reader.ver, Some(17_000));
-        assert!(!reader.layout_assumptions.is_empty());
-    });
+    for extra_zeros in [0_usize, 4] {
+        let mut bytes = named_feature_object(false, true);
+        bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
+        bytes.extend(vec![0; extra_zeros]);
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&0.5_f64.to_le_bytes());
+        bytes.extend_from_slice(&1.5_f64.to_le_bytes());
+        bytes.extend_from_slice(&[0; 10]);
+        let classes = HashMap::from([(1, "moNodeName_c".into())]);
+        read_with_classes(&bytes, classes, 2, Some(17_000), |reader| {
+            detailcabinet(reader).expect("detailcabinet succeeds");
+            assert_eq!(reader.ver, Some(17_000));
+            assert_eq!(reader.layout_assumptions.is_empty(), extra_zeros == 4);
+        });
+    }
 }
 
 #[test]

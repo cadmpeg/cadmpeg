@@ -105,6 +105,16 @@ pub(crate) fn definitions(
     Ok(definitions)
 }
 
+/// Reads the packed colour and material-name byte range of a `moVisualProperties_c` body:
+/// packed colour (`u32`), two `u32` words, a leading `CString`, then the material `CString`.
+pub(crate) fn visual_head(bytes: &[u8], at: usize) -> Option<(u32, std::ops::Range<usize>, usize)> {
+    let packed_color = View::u32_le_at(bytes, at)?;
+    let leading = text_range(bytes, at.checked_add(12)?)?;
+    let name = text_range(bytes, leading.end)?;
+    let end = name.end;
+    Some((packed_color, name, end))
+}
+
 fn definition_at(
     _ctx: &DecodeContext<'_>,
     section: Section<'_>,
@@ -112,11 +122,10 @@ fn definition_at(
     record_offset: usize,
 ) -> Result<Option<AppearanceDefinition>, cadmpeg_core::CodecError> {
     let bytes = section.payload();
-    let Some(packed_color) = View::u32_le_at(bytes, packed_offset) else {
+    let Some((packed_color, name_range, _)) = visual_head(bytes, packed_offset) else {
         return Ok(None);
     };
-    let name_header = packed_offset + 16;
-    let Some(raw_name) = text_range(bytes, name_header).and_then(|text| bytes.get(text)) else {
+    let Some(raw_name) = bytes.get(name_range) else {
         return Ok(None);
     };
     let count = raw_name.len() / 2;

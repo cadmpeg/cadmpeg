@@ -55,26 +55,37 @@ fn a_cut_list_item_property_probe_retains_no_property_text() {
 }
 
 #[test]
-fn a_cut_list_refuses_a_65th_item() {
-    use crate::carchive::reader::Stop;
+fn a_cut_list_reads_more_than_64_items_before_its_tail() {
     use crate::carchive::rules::feature::cutlist;
     use crate::test_support::carchive::{
         named_feature_object, read_with_classes, AFTER_NAMED_OBJECT,
     };
+    use cadmpeg_test_support::bytes::push_fields;
 
-    let mut bytes = named_feature_object(false, true);
-    bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
-    bytes.extend_from_slice(&[0; 4]); // swVersion >= 10000 block tail
-    bytes.extend_from_slice(&[0; 4]); // folder u32 0
-    bytes.extend_from_slice(&[0; 12]); // folder_zeros
-    bytes.extend_from_slice(&[0x02, 0x80]); // suObList
-    bytes.extend_from_slice(&0_u32.to_le_bytes()); // empty list
-    for _ in 0..65 {
-        let item = cut_item_with_last_word_lead(10, 0);
-        bytes.extend_from_slice(&item[..item.len() - COMPONENT.len()]);
-        bytes.extend_from_slice(&[0x00, 0x00]); // null item ptr
+    for count in [65_usize, 66] {
+        let mut bytes = named_feature_object(false, true);
+        bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
+        bytes.extend_from_slice(&[0; 4]); // swVersion >= 10000 block tail
+        bytes.extend_from_slice(&[0; 4]); // folder u32 0
+        bytes.extend_from_slice(&[0; 12]); // folder_zeros
+        bytes.extend_from_slice(&[0x02, 0x80]); // suObList
+        bytes.extend_from_slice(&0_u32.to_le_bytes()); // empty list
+        for _ in 0..count {
+            let item = cut_item_with_last_word_lead(10, 0);
+            bytes.extend_from_slice(&item[..item.len() - COMPONENT.len()]);
+            bytes.extend_from_slice(&[0x00, 0x00]); // null item ptr
+        }
+        // Valid cut_list_tail: u32 1, i32 -1, word 2, 23 zero bytes, flag 0, u32 1.
+        push_fields(&mut bytes, "u32:1 ff*4 u32:2 00*23 u32:0 u32:1");
+        let classes = HashMap::from([(1, "moNodeName_c".into()), (2, "suObList".into())]);
+        let read = read_with_classes(&bytes, classes, 3, Some(17_000), |reader| {
+            let value = cutlist(reader)?;
+            Ok(value
+                .get("items")
+                .as_list()
+                .map(<[_]>::len)
+                .expect("items list"))
+        });
+        assert_eq!(read, Ok(count), "count={count}");
     }
-    let classes = HashMap::from([(1, "moNodeName_c".into()), (2, "suObList".into())]);
-    let result = read_with_classes(&bytes, classes, 3, Some(17_000), cutlist);
-    assert_eq!(result, Err(Stop::Bad("cut list item".into())));
 }

@@ -429,11 +429,10 @@ fn visual_tail(r: &mut Reader<'_>, second_word: bool) -> Res<()> {
 
 pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     let v = version(r)?;
-    let colour = r.u32()?;
-    r.u32()?;
-    r.u32()?;
-    r.cstring()?;
-    let material = r.cstring()?;
+    let (colour, material_range, end) = crate::appearance::visual_head(r.b, r.p)
+        .ok_or_else(|| bad(format!("visual properties head at +{}", r.p)))?;
+    let material = r.retained_utf16(material_range, "retain SLDPRT visual material")?;
+    r.p = end;
     f64s(r, 6)?;
     if r.u32()? != 0 {
         f64s(r, 2)?;
@@ -524,16 +523,25 @@ pub(crate) fn units_table(r: &mut Reader<'_>) -> Res<V> {
 }
 
 pub(crate) fn unit(r: &mut Reader<'_>) -> Res<V> {
+    use crate::layout::units_length_unit_block as block;
     let class = r.last_class().ok_or_else(|| bad("unit without a class"))?;
+    let start = r.p;
     let kind = r.u32()?;
-    r.skip(58);
+    r.skip(block::UNIT_CODE - std::mem::size_of::<u32>());
     match &*class {
         "moAngleUserUnits_c" | "moUnitSysUnits_c" | "moForceUnits_c" | "moPowerUnits_c"
         | "moEnergyUnits_c" | "moTimeUnits_c" => {
             r.u16()?;
         }
         "moLengthUserUnits_c" => {
-            r.u16()?;
+            let fields = r.b.get(start..).ok_or(Stop::End(start))?;
+            crate::design_v11::units::length_unit_at(
+                fields,
+                block::DISPLAY_DECIMALS,
+                block::UNIT_CODE,
+            )
+            .ok_or(Stop::End(r.p))?;
+            r.skip(std::mem::size_of::<u16>());
             r.ptr(None)?;
         }
         "moPercentUnits_c" | "moPercentUserUnits_c" => {
@@ -1161,15 +1169,17 @@ fn token(r: &mut Reader<'_>) -> Res<()> {
     if r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     }
-    r.skip(16);
+    r.skip(crate::layout::equation_token_words::LEN);
     Ok(())
 }
 
 /// `moRelOperator_c`, `moRelValue_c` and `moRelComment_c`: a counted string
 /// and four u32.
 pub(crate) fn wordtoken(r: &mut Reader<'_>) -> Res<V> {
-    let text = r.cstring()?;
-    r.skip(16);
+    let (range, _, end) = crate::design_v11::equations::stored::token_body_at(r.b, r.p)
+        .ok_or_else(|| bad(format!("relation word token at +{}", r.p)))?;
+    let text = r.retained_utf16(range, "retain SLDPRT relation token")?;
+    r.p = end;
     Ok(V::Str(text))
 }
 

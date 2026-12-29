@@ -140,8 +140,6 @@ pub(crate) const MATE_SELECTION_KIND_MAX: u32 = 8;
 const BODY_WORDS_END: usize = 10;
 const SELECTION_BODY_GAP: usize = 40;
 
-/// A selected edge or face that writes a compressed body after its marker:
-/// values, the body, eight `ff` bytes, six zero bytes, seven f64, a
 struct MateSelectionHead {
     entry: Ptr,
     id: u32,
@@ -166,6 +164,8 @@ impl MateSelectionHead {
     }
 }
 
+/// A selected edge or face that writes a compressed body after its marker:
+/// values, the body, eight `ff` bytes, six zero bytes, seven f64, a
 /// little-endian u32 flag (`0` or `1`) and the direction (u16 `0`, or u16 `1`
 /// and three f64).
 fn bodied_selection(r: &mut Reader<'_>, mut head: MateSelectionHead, gap: usize) -> Res<V> {

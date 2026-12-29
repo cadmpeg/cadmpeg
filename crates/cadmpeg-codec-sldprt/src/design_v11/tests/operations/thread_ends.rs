@@ -53,9 +53,11 @@ fn a_modeled_thread_ends_at_the_edge_that_its_reference_names() {
             if matches!(&element.picks, Picks::Named(picks)
                 if matches!(picks.as_slice()[0].target, PickTarget::Entity(TopoName::Bounded { .. }))));
         assert_eq!(named, known);
-        assert!(thread.spec.pitch.is_some());
+        assert!(matches!(
+            thread.spec.pitch,
+            Some(Dimension::Literal(value)) if (value.get() - 0.7).abs() < 1e-12
+        ));
         let note = noted(&typed.operations, SldprtLossCode::DesignOperandUnread).unwrap();
-        assert!(!note.message.contains("the pitch of a modeled thread"));
         assert_eq!(
             note.message.contains("the length of a modeled thread"),
             !known

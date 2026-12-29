@@ -69,6 +69,20 @@ fn appearance_from_nameless_block_keeps_source_owner() {
     assert_eq!(definitions[0].source_name.as_str(), "block@8");
 }
 
+#[test]
+fn appearance_definition_skips_non_empty_leading_cstring() {
+    let mut payload = b"moVisualProperties_c".to_vec();
+    payload.extend_from_slice(&[10, 20, 30, 0]);
+    payload.extend_from_slice(&0_u32.to_le_bytes());
+    payload.extend_from_slice(&0x00c0_c0c0_u32.to_le_bytes());
+    payload.extend_from_slice(&cstring("prefix"));
+    payload.extend_from_slice(&cstring("Brass"));
+    let definitions = definitions_of_block(&payload);
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0].name, "Brass");
+    assert_eq!(definitions[0].packed_hex, "001e140a");
+}
+
 fn display_table(x: f32) -> Vec<u8> {
     face_table([x, 0.0, 0.0, x + 1.0, 0.0, x, 0.0, 1.0, x])
 }
