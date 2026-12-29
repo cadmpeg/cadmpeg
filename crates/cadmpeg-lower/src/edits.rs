@@ -248,6 +248,12 @@ pub fn unwritten_edits(
         arrangements: _,
         publications: _,
         evaluations: _,
+        welds: _,
+        cable_routes: _,
+        motion_studies: _,
+        motion_traces: _,
+        contact_sets: _,
+        configuration_rules: _,
         names: _,
     } = edited;
     let mut found = Vec::new();
@@ -264,6 +270,7 @@ pub fn unwritten_edits(
         scopes containers features sketches sketch_entities sketch_constraints spatial_sketches
         spatial_sketch_entities spatial_sketch_constraints parameters spreadsheets
         sheet_metal_rules programs configurations arrangements publications evaluations
+        welds cable_routes motion_studies motion_traces contact_sets configuration_rules
     );
     if edited.names != stored.names && edited.names != replayed.names {
         let names = [&edited.names, &stored.names, &replayed.names].map(json);
