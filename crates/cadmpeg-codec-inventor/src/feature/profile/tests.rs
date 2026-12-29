@@ -1381,6 +1381,77 @@ fn ring_nesting_allows_adjacent_loops_sharing_an_edge() {
 }
 
 #[test]
+fn ring_nesting_refuses_two_curve_self_intersection_and_between_probe_crossing() {
+    let two_arcs = vec![
+        LoopCurve::Arc {
+            center: Point2::new(0.0, 0.0),
+            radius: PositiveLength::new(5.0).expect("radius"),
+            start_angle: 0.0,
+            sweep: std::f64::consts::PI,
+        },
+        LoopCurve::Arc {
+            center: Point2::new(0.0, 4.0),
+            radius: PositiveLength::new(5.0).expect("radius"),
+            start_angle: std::f64::consts::PI,
+            sweep: std::f64::consts::PI,
+        },
+    ];
+    assert!(super::ring_nesting(&[two_arcs]).is_none());
+
+    // A square whose top edge is crossed twice strictly between t=0.25 and t=0.5
+    // by a long line of an inner loop (endpoints and probes at 0, 0.25, 0.5, 0.75, 1.0 stay inside).
+    let outer = vec![
+        LoopCurve::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(10.0, 0.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(10.0, 0.0),
+            end: Point2::new(10.0, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(10.0, 10.0),
+            end: Point2::new(3.8, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(3.8, 10.0),
+            end: Point2::new(3.5, 7.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(3.5, 7.0),
+            end: Point2::new(3.2, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(3.2, 10.0),
+            end: Point2::new(0.0, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(0.0, 10.0),
+            end: Point2::new(0.0, 0.0),
+        },
+    ];
+    let inner = vec![
+        LoopCurve::Line {
+            start: Point2::new(1.0, 8.5),
+            end: Point2::new(9.0, 8.5),
+        },
+        LoopCurve::Line {
+            start: Point2::new(9.0, 8.5),
+            end: Point2::new(9.0, 1.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(9.0, 1.0),
+            end: Point2::new(1.0, 1.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(1.0, 1.0),
+            end: Point2::new(1.0, 8.5),
+        },
+    ];
+    assert!(super::ring_nesting(&[outer, inner]).is_none());
+}
+
+#[test]
 fn trimmed_marked_regions_honor_explicit_inner_marks() {
     let (sketch, mut entities) = square_with_hole();
     entities.push(entity(

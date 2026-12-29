@@ -938,23 +938,34 @@ pub(crate) struct ItemCounts {
     pub(crate) empty: usize,
 }
 
-pub(crate) fn count_items<'a>(
+pub(crate) fn item_counts_and_empty<'a>(
     collection: &PmDcFeatureProperty,
     property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<ItemCounts> {
-    let items = collection_items(&collection.kind).filter(|items| !items.is_empty())?;
+) -> (Option<ItemCounts>, bool) {
+    let Some(items) = collection_items(&collection.kind).filter(|items| !items.is_empty()) else {
+        return (None, false);
+    };
     let mut counts = ItemCounts {
         listed: 0,
         empty: 0,
     };
+    let mut all_known = true;
     for reference in items {
-        if is_empty_item(property(*reference).map(|p| &p.kind))? {
-            counts.empty += 1;
-        } else {
-            counts.listed += 1;
+        match is_empty_item(property(*reference).map(|p| &p.kind)) {
+            Some(true) => counts.empty += 1,
+            Some(false) => counts.listed += 1,
+            None => all_known = false,
         }
     }
-    Some(counts)
+    let any_empty = counts.empty > 0;
+    (all_known.then_some(counts), any_empty)
+}
+
+pub(crate) fn count_items<'a>(
+    collection: &PmDcFeatureProperty,
+    property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> Option<ItemCounts> {
+    item_counts_and_empty(collection, property).0
 }
 
 pub(crate) fn collection_has_empty_item<'a>(
@@ -1053,8 +1064,7 @@ fn empty_item_losses(
                     ..
                 }
             ) {
-                let (empty, listed) = super::fillet::edge_set_summary(source, property);
-                return empty > 0 || listed.into_iter().any(|partial| partial);
+                return super::fillet::edge_set_summary(source, property).2;
             }
             collection_has_empty_item(kind, &|reference| property(reference).map(|p| &p.kind))
         })
@@ -1103,7 +1113,7 @@ fn empty_set_losses(
         };
         match operations.get(&source.id()) {
             Some(Operation::Fillet { sets: op_sets }) => {
-                let (empty, listed) = super::fillet::edge_set_summary(source, property);
+                let (empty, listed, _) = super::fillet::edge_set_summary(source, property);
                 sets += usize::from(empty > 0);
                 items +=
                     usize::from(listed.into_iter().zip(op_sets).any(|(partial, set)| {

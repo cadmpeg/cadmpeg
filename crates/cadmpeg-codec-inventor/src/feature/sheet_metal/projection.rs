@@ -121,11 +121,25 @@ fn attachment_collections<'a>(
     index: &'a ProjectionIndex<'a>,
 ) -> Result<(&'a PmDcFeatureProperty, Vec<&'a PmDcFeatureProperty>), PlateRefusal> {
     let token = source.identity.segment_token.as_str();
-    operands::attachment_collections(
-        source,
-        |reference| resolve_property(token, reference.index(), index),
-        true,
-    )
+    let (selection, collections) = operands::attachment_collections(source, |reference| {
+        resolve_property(token, reference.index(), index)
+    })?;
+    if source
+        .properties
+        .references()
+        .get(operands::SELECTION_LIST_SLOT)
+        .is_some_and(|r| r.index() == 0)
+    {
+        let single_joined = matches!(
+            &selection.kind,
+            crate::feature::PmDcFeaturePropertyKind::References { items, .. }
+                if items.references().len() == 1
+        );
+        if !single_joined {
+            return Err(PlateRefusal::SelectionList);
+        }
+    }
+    Ok((selection, collections))
 }
 
 fn generated_attachment(

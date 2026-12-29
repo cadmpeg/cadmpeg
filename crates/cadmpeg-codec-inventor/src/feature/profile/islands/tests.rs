@@ -679,3 +679,19 @@ fn stray_line_inside_material_records_refusal_instead_of_silent_fallback() {
         ["feature.profile-split-refused"]
     );
 }
+
+#[test]
+fn unrelated_touching_loops_outside_selected_material_emit_no_split_refusal() {
+    let (mut sketch, mut entities) = square_and_circles(&[]);
+    let a = circle(50, (60.0, 20.0), 5.0);
+    let b = circle(51, (65.0, 20.0), 5.0);
+    sketch.profiles.push(vec![use_of(&a)]);
+    sketch.profiles.push(vec![use_of(&b)]);
+    entities.extend([a, b]);
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
+        None
+    );
+    assert!(index.split_losses().is_empty());
+}

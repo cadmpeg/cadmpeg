@@ -281,7 +281,7 @@ pub(crate) fn operands<'a>(
         PlateRefusal::Bend,
     )?;
     require(
-        operands::corner_shares_plate(plate, corner, &property, false),
+        operands::corner_shares_plate(plate, corner, &property),
         PlateRefusal::Corner,
     )?;
     Ok(ContourOperands {

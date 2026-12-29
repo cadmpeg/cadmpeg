@@ -17,20 +17,6 @@ use crate::feature::{
 // resource-cap: MAX_ATTACHMENT_WORK = 4
 const MAX_ATTACHMENT_WORK: usize = 1 << 21;
 
-type Signature = Vec<(i64, Option<EdgeGeometry>)>;
-
-fn same_signature(left: &Signature, right: &Signature) -> bool {
-    left.len() == right.len()
-        && left.iter().zip(right).all(|((lr, lg), (rr, rg))| {
-            lr == rr
-                && match (lg, rg) {
-                    (Some(a), Some(b)) => a.same_as(b),
-                    (None, None) => true,
-                    _ => false,
-                }
-        })
-}
-
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     document: &crate::rse::RseInventory<'_>,
@@ -62,7 +48,7 @@ pub(super) fn read(
         return Ok(resolved);
     };
     let properties = crate::record_identity::record_index(&inventory.properties);
-    let mut signatures = HashMap::<(String, u32), Signature>::new();
+    let mut signatures = HashMap::<(String, u32), Vec<(i64, Option<EdgeGeometry>)>>::new();
     let mut ambiguous = HashSet::new();
     let walked = open.walk_selected_states(
         ctx,
@@ -122,10 +108,17 @@ pub(super) fn read(
                 let Some(signature) = signature else {
                     continue;
                 };
-                if signatures
-                    .get(&key)
-                    .is_some_and(|previous| !same_signature(previous, &signature))
-                {
+                if signatures.get(&key).is_some_and(|previous| {
+                    previous.len() != signature.len()
+                        || !previous.iter().zip(&signature).all(|((lr, lg), (rr, rg))| {
+                            lr == rr
+                                && match (lg, rg) {
+                                    (Some(a), Some(b)) => a.same_as(b),
+                                    (None, None) => true,
+                                    _ => false,
+                                }
+                        })
+                }) {
                     resolved.remove(&key);
                     ambiguous.insert(key);
                     continue;
@@ -169,20 +162,28 @@ mod tests {
     }
 
     #[test]
-    fn same_signature_treats_geometry_within_tolerance_as_equal() {
+    fn signature_comparison_uses_geometry_tolerance() {
         let geom = |end_x: f64| EdgeGeometry {
             start: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("start"),
             end: FinitePoint3::new(Point3::new(end_x, 0.0, 0.0)).expect("end"),
             interior: FinitePoint3::new(Point3::new(end_x * 0.5, 0.0, 0.0)).expect("mid"),
             tangent: UnitVector3::X_AXIS,
         };
-        assert!(same_signature(
-            &vec![(7, Some(geom(10.0)))],
-            &vec![(7, Some(geom(10.0 + 1.0e-12)))],
+        let same = |a: &[(i64, Option<EdgeGeometry>)], b: &[(i64, Option<EdgeGeometry>)]| {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|((lr, lg), (rr, rg))| {
+                    lr == rr
+                        && match (lg, rg) {
+                            (Some(x), Some(y)) => x.same_as(y),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                })
+        };
+        assert!(same(
+            &[(7, Some(geom(10.0)))],
+            &[(7, Some(geom(10.0 + 1.0e-12)))],
         ));
-        assert!(!same_signature(
-            &vec![(7, Some(geom(10.0)))],
-            &vec![(8, Some(geom(10.0)))],
-        ));
+        assert!(!same(&[(7, Some(geom(10.0)))], &[(8, Some(geom(10.0)))]));
     }
 }

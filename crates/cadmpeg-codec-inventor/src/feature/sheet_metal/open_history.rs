@@ -42,10 +42,7 @@ impl OpenHistory<'_, '_> {
         let Some(stream) = self.chain.stream() else {
             return Ok(None);
         };
-        let Some(stored) = (self.selectors.len() == 1)
-            .then(|| self.selectors.values().next())
-            .flatten()
-        else {
+        let Some(stored) = self.selectors.values().next() else {
             return Ok(None);
         };
         let work = WorkBudget::new(work_limit);

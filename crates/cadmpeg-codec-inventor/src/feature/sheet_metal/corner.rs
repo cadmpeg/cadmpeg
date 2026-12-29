@@ -50,7 +50,20 @@ pub(crate) fn read<'a>(
     let slots = source.properties.references();
     let plate_slots = plate.properties.references();
     let slots_valid = match slots.len() {
-        7 => operands::corner_shares_plate(plate, source, &property, true),
+        7 => {
+            operands::corner_shares_plate(plate, source, &property)
+                && matches!(
+                    property(slots[4]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::ProfileSelection { .. })
+                )
+                && matches!(
+                    property(slots[6]).map(|p| &p.kind),
+                    Some(PmDcFeaturePropertyKind::References {
+                        family: PmDcFeatureReferenceFamily::ObjectCollection,
+                        ..
+                    })
+                )
+        }
         6 => {
             plate_slots.len() >= 13
                 && source.identity.segment_token == plate.identity.segment_token

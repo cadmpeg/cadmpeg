@@ -505,7 +505,6 @@ pub(crate) fn corner_shares_plate<'a>(
     plate: &PmDcFeature,
     corner: &PmDcFeature,
     property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-    require_target_kinds: bool,
 ) -> bool {
     let p = plate.properties.references();
     let c = corner.properties.references();
@@ -518,15 +517,6 @@ pub(crate) fn corner_shares_plate<'a>(
         && c[1].index() == 0
         && c[5].index() == 0
         && property(c[2]).is_some_and(|p| feature_dimensions(Some(p)))
-        && (!require_target_kinds
-            || (property(c[4]).is_some_and(|p| profile_selection(Some(p)))
-                && matches!(
-                    property(c[6]).map(|p| &p.kind),
-                    Some(PmDcFeaturePropertyKind::References {
-                        family: PmDcFeatureReferenceFamily::ObjectCollection,
-                        ..
-                    })
-                )))
 }
 
 pub(crate) fn unattached_bend<'a>(
@@ -711,7 +701,6 @@ pub(crate) fn attachment_list<'a>(
 pub(crate) fn attachment_collections<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-    require_single_joined: bool,
 ) -> Result<(&'a PmDcFeatureProperty, Vec<&'a PmDcFeatureProperty>), PlateRefusal> {
     let slots = source.properties.references();
     let null = |slot: usize| slots.get(slot).is_some_and(|r| r.index() == 0);
@@ -728,10 +717,8 @@ pub(crate) fn attachment_collections<'a>(
                 match &collection.kind {
                     PmDcFeaturePropertyKind::References {
                         family: PmDcFeatureReferenceFamily::EdgeCollection,
-                        items,
-                    } if !require_single_joined || items.references().len() == 1 => {
-                        Ok((collection, vec![collection]))
-                    }
+                        ..
+                    } => Ok((collection, vec![collection])),
                     _ => Err(PlateRefusal::SelectionList),
                 }
             }
@@ -752,7 +739,7 @@ pub(crate) fn selection_sources<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<Vec<EdgeKey>> {
-    let (_, collections) = attachment_collections(source, &property, false).ok()?;
+    let (_, collections) = attachment_collections(source, &property).ok()?;
     let mut sources = Vec::new();
     for collection in collections {
         if collection_items(&collection.kind)?.is_empty() {
