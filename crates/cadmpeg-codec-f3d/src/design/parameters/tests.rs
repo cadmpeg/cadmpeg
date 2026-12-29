@@ -931,3 +931,55 @@ mod joint_origins {
         assert_eq!(of(&scopes[3]).dependencies, [of(&scopes[0]).id.clone()]);
     }
 }
+
+#[test]
+fn a_parameter_with_no_units_token_has_real_quantity() {
+    use cadmpeg_ir::design::units::Quantity;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let value = FiniteReal::new(4.0).unwrap();
+    let parameter = super::Parameter {
+        id: cadmpeg_ir::design::ids::ParameterId::mint("f3d:Design:param#1").unwrap(),
+        record: "f3d:Design/BulkStream.dat:design-parameter#1".into(),
+        owner: Owner::Document,
+        ordinal: 1,
+        name: "steps".into(),
+        expression: "4".into(),
+        value: super::Value::Number {
+            value,
+            unit: Some("No Units".into()),
+        },
+        display: None,
+        dependencies: Vec::new(),
+        role: None,
+        host: None,
+        comment: None,
+        driven: None,
+    };
+    assert_eq!(parameter.quantity(), Some((Quantity::REAL, value)));
+}
+
+#[test]
+fn breaking_a_parameter_dependency_cycle_emits_a_loss_note() {
+    let records = [parameter(1, "A", "B", None), parameter(2, "B", "A", None)];
+    let mut losses = Vec::new();
+    let stated = read(
+        &Inputs {
+            parameters: &records,
+            ..Inputs::default()
+        },
+        &mut losses,
+    );
+    assert!(
+        stated
+            .iter()
+            .any(|parameter| parameter.dependencies.is_empty()),
+        "expected cycle-closing edge to be dropped: {stated:?}"
+    );
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::F3dLossCode::ParameterDependencyCycleBroken.kind()
+        }),
+        "expected ParameterDependencyCycleBroken loss note when a cyclic parameter dependency is dropped: {losses:?}"
+    );
+}
