@@ -31,6 +31,7 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         outputs: Vec::new(),
         parents: Vec::new(),
         uses: Vec::new(),
+        combined: crate::native::operation::CombinedResults::default(),
     }
 }
 
@@ -42,6 +43,7 @@ pub(super) fn sketch(key: &str) -> Operation {
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         entities: Vec::new(),
         entities_unprojected: true,
+        frame: None,
     };
     operation(key, "SKETCH", Definition::Sketch(record))
 }
@@ -1050,6 +1052,7 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
             "Pattern Feature",
             Definition::Pattern {
                 geometry: false,
+                repeats: None,
                 resolved: Some(ResolvedPattern::Linear {
                     first: ResolvedLinearRun {
                         count: 4,
@@ -1065,6 +1068,7 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
             "Pattern Geometry",
             Definition::Pattern {
                 geometry: true,
+                repeats: None,
                 resolved: Some(ResolvedPattern::Circular {
                     axis: AxisValue {
                         origin,

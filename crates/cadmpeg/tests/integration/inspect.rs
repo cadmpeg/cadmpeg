@@ -9,7 +9,7 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-#[cfg(feature = "iges")]
+#[cfg(any(feature = "iges", feature = "rhino"))]
 use crate::binary_support::read_json;
 #[cfg(feature = "rhino")]
 use crate::binary_support::success_json;
@@ -272,12 +272,36 @@ fn rhino_cli_rejects_truncated_and_malformed_archives_with_context() {
 
     let malformed = minimal_rhino_archive(dir.path(), "malformed.3dm", "50");
     let mut bytes = fs::read(&malformed).unwrap();
-    bytes.truncate(bytes.len() - 20);
+    // The end-of-file chunk is 20 bytes and the empty object table before it 24.
+    bytes.truncate(bytes.len() - 44);
     fs::write(&malformed, bytes).unwrap();
     assert_refused(
         &["dump", malformed.to_str().unwrap()],
         &["decoding", "missing end-of-file chunk"],
     );
+}
+
+#[cfg(feature = "rhino")]
+#[test]
+fn rhino_archive_without_its_end_chunk_decodes_with_a_loss() {
+    let dir = tempdir().unwrap();
+    let input = minimal_rhino_archive(dir.path(), "no-end.3dm", "50");
+    let mut bytes = fs::read(&input).unwrap();
+    bytes.truncate(bytes.len() - 20);
+    fs::write(&input, bytes).unwrap();
+    let report = dir.path().join("report.json");
+    success_json(cadmpeg().args([
+        "dump",
+        input.to_str().unwrap(),
+        "--report",
+        report.to_str().unwrap(),
+    ]));
+    let report: serde_json::Value = read_json(&report);
+    assert!(report["decode_report"]["losses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|loss| loss["code"]["value"]["code"] == "container.scan-diagnostic"));
 }
 
 #[test]

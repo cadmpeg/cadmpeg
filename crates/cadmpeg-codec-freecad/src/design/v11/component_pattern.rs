@@ -135,6 +135,7 @@ pub(super) fn project(
     patterns: &[CopyPattern],
     features: &mut [Feature],
     parameters: &Parameters<'_>,
+    spanned: &BTreeSet<&str>,
     losses: &mut Vec<LossNote>,
 ) {
     if patterns.is_empty() {
@@ -185,7 +186,8 @@ pub(super) fn project(
             );
         }
         feature.definition.operation = operation;
-        feature.component = Some(definition.id.clone());
+        feature.component = (spanned.len() > 1 && spanned.contains(definition.id.as_str()))
+            .then(|| definition.id.clone());
     }
 }
 
