@@ -666,16 +666,29 @@ fn a_concentric_mate_with_a_third_entity_relates_its_two_axial_entities() {
 #[test]
 fn duplicate_mate_names_report_order_assumption() {
     let first = record("moMateCoincident", "Mate1", None);
-    let mut second = record("moMateConcentric", "Mate1", None);
-    second.ordinal = 1;
-    let walked = vec![
+    let mut distinct = record("moMateConcentric", "Mate1", None);
+    distinct.ordinal = 1;
+    let walked_distinct = vec![
         mate("moMateCoincident", "Mate1", Vec::new()),
         mate("moMateConcentric", "Mate1", Vec::new()),
     ];
-    let joints = project(&[&first, &second], Some(&walked), &tree());
+    let resolved = project(&[&first, &distinct], Some(&walked_distinct), &tree());
     assert!(
-        !joints.assumed.is_empty(),
-        "pairing duplicate mate names by list order must record an assumption"
+        resolved.assumed.is_empty(),
+        "name and class together uniquely identify each mate"
+    );
+
+    let mut same_class = record("moMateCoincident", "Mate1", None);
+    same_class.ordinal = 1;
+    let walked_same = vec![
+        mate("moMateCoincident", "Mate1", Vec::new()),
+        mate("moMateCoincident", "Mate1", Vec::new()),
+    ];
+    let ambiguous = project(&[&first, &same_class], Some(&walked_same), &tree());
+    assert_eq!(
+        ambiguous.assumed,
+        vec!["Mate1".to_owned()],
+        "pairing duplicate name and class by list order must record one assumption"
     );
 }
 

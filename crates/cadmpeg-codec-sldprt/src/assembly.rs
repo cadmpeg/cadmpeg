@@ -657,6 +657,14 @@ pub(crate) fn read(
             named(&mates.flips_assumed)
         )));
     }
+    if !mates.classes_assumed.is_empty() {
+        native.push_loss(SldprtLossCode::AssemblyMateReadingAssumed.note(format!(
+            "{} mate class reference(s) above the first class tag are assigned to the only \
+             later declared class without checking the archive class map: {}.",
+            mates.classes_assumed.len(),
+            named(&mates.classes_assumed)
+        )));
+    }
     if !mates.unread.is_empty() {
         native.push_loss(SldprtLossCode::AssemblyMateUnread.note(format!(
             "{} fact(s) of the mate lists are not read: {}.",
