@@ -258,7 +258,7 @@ pub(super) fn check_pmi(
             } => {
                 if let Some(id) = composite_of {
                     if !matches!(definition_of(id.as_str()),
-                        Some(PmiDefinition::GeometricTolerance { tolerance: parent, .. }) if parent == *tolerance)
+                        Some(PmiDefinition::GeometricTolerance { tolerance: parent, .. }) if parent == tolerance)
                     {
                         error(findings, annotation.id.as_str(), cadmpeg_ir::rule!(
                             "pmi.composite-tolerance-invalid-parent",
