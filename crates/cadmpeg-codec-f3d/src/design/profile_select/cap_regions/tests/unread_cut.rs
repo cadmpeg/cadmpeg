@@ -259,6 +259,24 @@ fn a_cut_around_an_island_leaves_it_out_of_the_profile() {
     );
 }
 
+/// The cut leaves the island on one read plane, and removes it on another one or
+/// leaves it there too.
+#[test]
+fn an_island_that_one_read_plane_loses_refuses_the_stored_profile() {
+    let deep = 2.0 * LOWER;
+    for (kept, expected) in [(false, None), (true, Some((1, true)))] {
+        let before = vec![(0.0, vec![plate()]), (deep, vec![plate()])];
+        let mut after = vec![
+            (0.0, vec![plate(), outline()]),
+            (0.0, vec![island()]),
+            (deep, vec![plate(), outline()]),
+        ];
+        after.extend(kept.then(|| (deep, vec![island()])));
+        let stated = cut_around_the_island(&[], &[0.0], [before, after]);
+        assert_eq!(stated, expected, "{kept}");
+    }
+}
+
 #[test]
 fn a_removed_region_that_other_curves_bound_refuses_the_stored_profile() {
     let cut_out = vec![plate(), aside(), outline()];
