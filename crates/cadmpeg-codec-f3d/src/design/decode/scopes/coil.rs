@@ -423,26 +423,22 @@ fn exact_coil_legacy_identity_frame(
         && View::f64_le_at(bytes, start + coil_legacy_identity::CARRIER_SCALAR)
             .is_some_and(|value| value.is_finite() && value > 0.0)
         && View::u32_le_at(bytes, start + coil_legacy_identity::TAIL_SELECTOR) == Some(109)
-        && marked_record_reference(
+        && crate::design::decode::operands::tail_marker::exact_selection_close(
             bytes,
             start + coil_legacy_identity::SUCCESSOR_REFERENCE_MARKER,
-        ) == transform_record_index.checked_add(2)
-        && bytes.get(
-            start + coil_legacy_identity::SUCCESSOR_REFERENCE_MARKER + 11
-                ..start + coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER,
-        ) == Some(&[0; 2][..])
-        && marked_record_reference(
-            bytes,
-            start + coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER,
-        ) == transform_record_index.checked_add(1)
-        && bytes.get(
-            start + coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER + 5
-                ..start + coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER + 11,
-        ) == Some(&[0; 6][..])
-        && bytes.get(start + coil_legacy_identity::OWNER_REFERENCE_MARKER - 1) == Some(&0)
-        && marked_record_reference(bytes, start + coil_legacy_identity::OWNER_REFERENCE_MARKER)
-            == Some(scope_record_index)
+            transform_record_index,
+            scope_record_index,
+            Some(start + coil_legacy_identity::OWNER_REFERENCE_MARKER + 11),
+        )
+        .is_some_and(|close| close.separator == [0, 0])
 }
+
+const _: () = assert!(
+    coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER
+        == coil_legacy_identity::SUCCESSOR_REFERENCE_MARKER + 13
+        && coil_legacy_identity::OWNER_REFERENCE_MARKER
+            == coil_legacy_identity::PREDECESSOR_REFERENCE_MARKER + 12
+);
 
 fn exact_coil_face_selection(
     ctx: &DecodeContext<'_>,
