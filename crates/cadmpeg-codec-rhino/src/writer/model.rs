@@ -26,7 +26,7 @@ use crate::loss::RhinoLossCode;
 use super::trims::{validate_singular_trim, validate_trim, TrimEnd};
 use super::{
     admit_pcurve, check_frame, check_nurbs_curve, check_nurbs_surface, close_point,
-    generated_projected_brep_c2_curve, singular_trim_iso, stated_write_tolerance,
+    generated_projected_brep_c2_curve, per_axis_close, singular_trim_iso, stated_write_tolerance,
     EPS_WRITE_DEGENERATE,
 };
 
@@ -96,6 +96,7 @@ impl TrimChecks {
 pub(super) struct WritableVertex<'a> {
     pub(super) source: &'a Vertex,
     pub(super) point: Point3,
+    pub(super) tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
 }
 
 impl WritableVertex<'_> {
@@ -103,7 +104,6 @@ impl WritableVertex<'_> {
         TrimEnd {
             point: self.point,
             reach: self
-                .source
                 .tolerance
                 .map_or(tolerance, |own| own.get().max(tolerance)),
         }
@@ -588,7 +588,7 @@ impl<'a> WritableModel<'a> {
             first_positions(geometry.curves.iter().map(|curve| curve.id.as_str()));
         let pcurve_positions =
             first_positions(geometry.pcurves.iter().map(|pcurve| pcurve.id.as_str()));
-        let vertices = ordered_vertices
+        let mut vertices = ordered_vertices
             .into_iter()
             .map(|vertex| {
                 let point = point_positions
@@ -603,6 +603,7 @@ impl<'a> WritableModel<'a> {
                 Ok(WritableVertex {
                     source: vertex,
                     point: point.position().get(),
+                    tolerance: vertex.tolerance,
                 })
             })
             .collect::<Result<Vec<_>, CodecError>>()?;
@@ -726,10 +727,36 @@ impl<'a> WritableModel<'a> {
             let start = resolve(&vertex_positions, ends.start.as_str())?;
             let end = resolve(&vertex_positions, ends.end.as_str())?;
             let tolerance = stated_write_tolerance(edge.tolerance, ir);
-            let [from, to] = [start, end].map(|vertex| vertices[vertex].trim_end(tolerance));
-            if !close_point(from.point, expected_start, from.reach)
-                || !close_point(to.point, expected_end, to.reach)
-            {
+            let mut invalid = false;
+            for (vertex, expected) in [(start, expected_start), (end, expected_end)] {
+                let trim_end = vertices[vertex].trim_end(tolerance);
+                if close_point(trim_end.point, expected, trim_end.reach) {
+                    continue;
+                }
+                if per_axis_close(trim_end.point, expected, trim_end.reach) {
+                    let distance = trim_end.point.distance(expected);
+                    if let Some(widened) = cadmpeg_ir::scalar::PositiveLength::new(distance) {
+                        if vertices[vertex]
+                            .tolerance
+                            .is_none_or(|current| widened.get() > current.get())
+                        {
+                            vertices[vertex].tolerance = Some(widened);
+                        }
+                    }
+                    findings.push(RhinoLossCode::VertexToleranceWidened.note(format!(
+                        "vertex {} tolerance widened from {} to {} mm to match edge {} curve {}",
+                        vertices[vertex].source.id.as_str(),
+                        trim_end.reach,
+                        distance,
+                        edge.id.as_str(),
+                        curve.id.as_str()
+                    )));
+                } else {
+                    invalid = true;
+                    break;
+                }
+            }
+            if invalid {
                 findings.push(record_invalid(
                     EntityKind::Edge,
                     format!(

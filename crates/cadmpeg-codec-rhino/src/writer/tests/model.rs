@@ -153,15 +153,53 @@ fn edge_endpoint_check_uses_euclidean_distance() {
         &crate::writer::model::TrimChecks::default(),
         true,
     )
-    .expect("model builds with findings");
+    .expect("model builds with widened vertex tolerance");
+    assert!(
+        !model
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string().contains("record.invalid")),
+        "per-axis band (tol, sqrt(3)*tol] must stay accepted without record.invalid: {:?}",
+        model.losses
+    );
     assert!(
         model.losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::VertexToleranceWidened.kind()
+                && loss.message.contains("edge ")
+        }),
+        "expected vertex-tolerance-widened note for band (tol, sqrt(3)*tol], got {:?}",
+        model.losses
+    );
+    let expected = (d * d + d * d).sqrt();
+    let widened = model.vertices[0]
+        .tolerance
+        .expect("vertex tolerance must be widened")
+        .get();
+    assert!(
+        widened >= expected * (1.0 - 1.0e-12),
+        "expected widened vertex tolerance >= {expected}, got {widened}"
+    );
+
+    // Distance beyond sqrt(3)*tol must still report record.invalid.
+    let mut far_ir = right_triangle_sheet();
+    far_ir.geometry.points[0].set_position(
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.1 * tol, 0.0, 0.0)).expect("finite"),
+    );
+    let far_model = WritableModel::try_new(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &far_ir,
+        &crate::writer::model::TrimChecks::default(),
+        true,
+    )
+    .expect("model builds with findings");
+    assert!(
+        far_model.losses.iter().any(|loss| {
             loss.code.to_string().contains("record.invalid")
                 && loss.message.contains("edge ")
                 && loss.message.contains("endpoints disagree")
         }),
-        "expected edge endpoint finding for Euclidean distance > tol, got {:?}",
-        model.losses
+        "expected edge endpoint record.invalid beyond sqrt(3)*tol, got {:?}",
+        far_model.losses
     );
 }
 

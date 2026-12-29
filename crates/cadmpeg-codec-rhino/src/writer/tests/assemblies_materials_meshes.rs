@@ -988,27 +988,75 @@ fn occurrence_placing_root_definition_is_not_called_external() {
 
 #[test]
 fn root_definition_reports_omitted_name_and_description() {
+    // Different body name: root name is genuinely omitted; description goes to document notes.
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
     clear_face_names(&mut ir);
     let root_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
-    let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+    let mut root = ProductDefinition::root(root_id.clone(), ExternalDocument::default());
     root.source_name = Some("Widget".to_owned());
     root.description = Some("Main assembly".to_owned());
     root.bodies = vec![ir.geometry.bodies[0].id.clone()];
     ir.model.product_definitions = vec![root];
     ir.finalize();
-    let plan = RhinoCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                RhinoArchiveVersion::V8.descriptor().id.as_str(),
-            )),
-        )
-        .expect("plan");
-    let losses = &plan.report().losses;
+    let (decoded, losses) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
     assert!(
-        losses.iter().any(|l| l.message.contains("name"))
-            && losses.iter().any(|l| l.message.contains("description")),
-        "expected omitted root name/description loss, got {losses:?}"
+        losses.iter().any(|l| l.message.contains("omits its name")),
+        "expected omitted root name loss when body has different name, got {losses:?}"
+    );
+    assert!(
+        !losses
+            .iter()
+            .any(|l| l.message.contains("omits its description")),
+        "root description must be written to document notes: {losses:?}"
+    );
+    let ns = decoded
+        .ir()
+        .native
+        .namespace_any("rhino")
+        .expect("rhino namespace");
+    let notes = &ns.arenas()["document_notes"];
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].fields().get("text").and_then(|v| v.as_str()),
+        Some("Main assembly")
+    );
+
+    // Unnamed single body receives root name: no omitted name or description loss.
+    let mut unnamed = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    clear_face_names(&mut unnamed);
+    unnamed.geometry.bodies[0].name = None;
+    let mut root = ProductDefinition::root(root_id.clone(), ExternalDocument::default());
+    root.source_name = Some("Widget".to_owned());
+    root.description = Some("Main assembly".to_owned());
+    root.bodies = vec![unnamed.geometry.bodies[0].id.clone()];
+    unnamed.model.product_definitions = vec![root];
+    unnamed.finalize();
+    let (decoded, losses) = encode_and_decode(&unnamed, RhinoArchiveVersion::V8);
+    assert!(
+        !losses
+            .iter()
+            .any(|l| l.message.contains("omits its name")
+                || l.message.contains("omits its description")),
+        "single unnamed body and document notes should carry root name and description: {losses:?}"
+    );
+    assert_eq!(
+        decoded.ir().geometry.bodies[0].name.as_deref(),
+        Some("Widget")
+    );
+
+    // Body already sharing the root name: no omitted name loss.
+    let mut same = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    clear_face_names(&mut same);
+    let body_name = same.geometry.bodies[0].name.clone();
+    let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+    root.source_name = body_name;
+    root.bodies = vec![same.geometry.bodies[0].id.clone()];
+    same.model.product_definitions = vec![root];
+    same.finalize();
+    let (_, losses) = encode_and_decode(&same, RhinoArchiveVersion::V8);
+    assert!(
+        !losses.iter().any(|l| l.message.contains("omits its name")),
+        "matching body name must suppress omitted root name loss: {losses:?}"
     );
 }
 
