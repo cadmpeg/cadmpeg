@@ -125,6 +125,11 @@ enum Path {
         edge: EdgeId,
         projection: Projection,
     },
+    /// A pcurve traced along an edge on a sphere or torus via `revolved_trace`.
+    Traced {
+        edge: EdgeId,
+        spline: HomogeneousSpline,
+    },
     /// The pcurves that the coedge states, joined and run along it.
     Stated(HomogeneousSpline),
 }
@@ -143,6 +148,7 @@ impl Trace {
             Path::Line(line) => return line.ends(self.sense),
             Path::Stated(spline) => return super::spline_ends(spline).map(Point2::from),
             Path::Projected { projection, .. } => projection.ends(),
+            Path::Traced { spline, .. } => super::spline_ends(spline).map(Point2::from),
         };
         self.sense.along([start, end])
     }
@@ -151,7 +157,9 @@ impl Trace {
         match &mut self.path {
             Path::Line(line) => line.shift(shift),
             Path::Projected { projection, .. } => projection.shift(shift[0]),
-            Path::Stated(spline) => super::shift_spline(spline, shift),
+            Path::Traced { spline, .. } | Path::Stated(spline) => {
+                super::shift_spline(spline, shift)
+            }
         }
     }
 
@@ -165,7 +173,9 @@ impl Trace {
                 ])
             }
             Path::Projected { projection, .. } => Some(projection.hull().into()),
-            Path::Stated(spline) => super::parameter_bounds(super::spline_points([spline])),
+            Path::Traced { spline, .. } | Path::Stated(spline) => {
+                super::parameter_bounds(super::spline_points([spline]))
+            }
         }
     }
 }
@@ -199,13 +209,23 @@ fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcur
     for _ in 0..=MAX_HULL_WIDENINGS {
         let mut pcurves = Vec::new();
         for trace in traces {
-            let Path::Projected { edge, projection } = &trace.path else {
-                continue;
-            };
-            let spline = projection
-                .pcurve(u, trace.sense == Sense::Reversed)
-                .map_err(|reason| format!("edge {}: {reason}", edge.as_str()))?;
-            pcurves.push((trace.coedge.clone(), edge.clone(), spline));
+            match &trace.path {
+                Path::Projected { edge, projection } => {
+                    let spline = projection
+                        .pcurve(u, trace.sense == Sense::Reversed)
+                        .map_err(|reason| format!("edge {}: {reason}", edge.as_str()))?;
+                    pcurves.push((trace.coedge.clone(), edge.clone(), spline));
+                }
+                Path::Traced { edge, spline } => {
+                    let spline = if trace.sense == Sense::Reversed {
+                        spline.clone().reversed()
+                    } else {
+                        spline.clone()
+                    };
+                    pcurves.push((trace.coedge.clone(), edge.clone(), spline));
+                }
+                Path::Line(_) | Path::Stated(_) => continue,
+            }
         }
         let mut reach = u;
         for point in pcurves.iter().flat_map(|(_, _, spline)| spline.points()) {
@@ -256,7 +276,7 @@ fn face_pcurves(
     };
     if !traces
         .iter()
-        .any(|trace| matches!(trace.path, Path::Projected { .. }))
+        .any(|trace| matches!(trace.path, Path::Projected { .. } | Path::Traced { .. }))
     {
         return Ok(Ok((None, traces)));
     }
@@ -590,6 +610,22 @@ impl FaceChart<'_, '_> {
                 tolerance,
             )? {
                 return Ok(Ok(Path::Line(line)));
+            }
+        }
+        if let RevolvedProfile::Circular { .. } = self.form.profile {
+            if let Some(solved_surface) = super::solved_surface(self.surface) {
+                if let Some(nurbs) = cadmpeg_lower::revolved_trace::revolved_trace(
+                    EvaluationAdmission::Write(ctx),
+                    solved_surface,
+                    solved,
+                    range,
+                    tolerance,
+                )? {
+                    return Ok(Ok(Path::Traced {
+                        edge: edge.id.clone(),
+                        spline: HomogeneousSpline::from(&nurbs),
+                    }));
+                }
             }
         }
         Ok(projected_support(&self.form)
