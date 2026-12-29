@@ -7076,6 +7076,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         else {
             continue;
         };
+        let profile = profile.map(|profile| *profile);
         if resolution
             .paths
             .profile_curves
@@ -7304,6 +7305,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         else {
             continue;
         };
+        let profile = profile.map(|profile| *profile);
         let curve_selections = loft_curve_selections(group, resolution.paths.profile_curves);
         if profile.is_none() && curve_selections.is_none() {
             continue;
@@ -7691,7 +7693,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
 
 enum GroupProfile {
     Skip,
-    Parsed(Option<DesignSketchProfileOperand>),
+    Parsed(Option<Box<DesignSketchProfileOperand>>),
 }
 
 fn read_group_profile(
@@ -7710,13 +7712,16 @@ fn read_group_profile(
         let Some(header) = header_index.get(&(stream, group.members()[0].value)) else {
             return Ok(GroupProfile::Skip);
         };
-        return Ok(GroupProfile::Parsed(parse_sketch_profile(
-            bytes,
-            stream,
-            group.scope_reference_ordinal,
-            header,
-            entities,
-        )));
+        return Ok(GroupProfile::Parsed(
+            parse_sketch_profile(
+                bytes,
+                stream,
+                group.scope_reference_ordinal,
+                header,
+                entities,
+            )
+            .map(Box::new),
+        ));
     }
     let profile = (group.members().len() == 1)
         .then(|| {
@@ -7729,7 +7734,8 @@ fn read_group_profile(
                 entities,
             )
         })
-        .flatten();
+        .flatten()
+        .map(Box::new);
     Ok(GroupProfile::Parsed(profile))
 }
 
