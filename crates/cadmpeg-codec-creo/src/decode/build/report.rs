@@ -5,9 +5,7 @@ use crate::container::SectionRole;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
 use crate::container::{self, ContainerScan};
 use crate::loss::CreoLossCode;
@@ -22,47 +20,14 @@ use super::report_losses::{
 use cadmpeg_ir::codec::DecodeBody;
 
 pub(in super::super) fn has_transferred_geometry(ir: &CadIr, sections: &[Section]) -> bool {
-    let geometry = &ir.geometry;
-    !geometry.points.is_empty()
-        || !geometry.vertices.is_empty()
-        || !geometry.edges.is_empty()
-        || !geometry.coedges.is_empty()
-        || !geometry.loops.is_empty()
-        || !geometry.faces.is_empty()
-        || !geometry.shells.is_empty()
-        || !geometry.regions.is_empty()
-        || !geometry.bodies.is_empty()
-        || geometry.surfaces.iter().any(|surface| {
-            surface
-                .geometry
-                .solved()
-                .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
-        })
-        || geometry.curves.iter().any(|curve| {
-            curve
-                .geometry
-                .solved()
-                .is_some_and(|solved| !matches!(solved, SolvedCurveGeometry::Unknown { .. }))
-        })
-        || !geometry.subds.is_empty()
-        || !geometry.pcurves.is_empty()
-        || geometry.procedural_surfaces.iter().any(|surface| {
-            !matches!(
-                surface.definition(),
-                ProceduralSurfaceDefinition::Unknown { .. }
-            )
-        })
-        || geometry.procedural_curves.iter().any(|curve| {
-            !matches!(
-                curve.definition(),
-                ProceduralCurveDefinition::Unknown { .. }
-            )
-        })
+    ir.has_transferred_geometry()
+        || !ir.geometry.shells.is_empty()
+        || !ir.geometry.regions.is_empty()
+        || !ir.geometry.bodies.is_empty()
         || sections
             .iter()
             .flat_map(|section| &section.curves)
             .any(|curve| !matches!(curve.stored.geometry, SectionGeometry::Native { .. }))
-        || !ir.model.tessellations.is_empty()
 }
 
 pub(in super::super) fn build_report(

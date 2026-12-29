@@ -378,6 +378,39 @@ impl EmittedProjectionHost for ParasolidProjectionPolicy<'_> {
     }
 }
 
+/// [`ParasolidProjectionPolicy`] that selects [`XtKeySources::Composite`]
+/// whenever a candidate carries composite key data.
+pub struct CompositeProjectionPolicy<'a>(pub ParasolidProjectionPolicy<'a>);
+
+impl EmittedProjectionHost for CompositeProjectionPolicy<'_> {
+    fn profiles(&self) -> XtProfiles<'_> {
+        self.0.profiles()
+    }
+
+    fn identity_key(
+        &self,
+        site: XtProjectionSite,
+        candidate: &IdentityCandidate<'_>,
+    ) -> XtKeySources {
+        if candidate.composite.is_some() {
+            return XtKeySources::Composite;
+        }
+        self.0.identity_key(site, candidate)
+    }
+
+    fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
+        self.0.annotation_label(site)
+    }
+
+    fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
+        self.0.annotation_exactness(site)
+    }
+
+    fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
+        self.0.annotation_fields(site)
+    }
+}
+
 pub(crate) fn write_exactness(
     annotations: &mut AnnotationBuilder,
     projection: &dyn EmittedProjectionHost,
