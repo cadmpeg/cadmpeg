@@ -93,15 +93,19 @@ fn a_solid_does_not_join_a_body_with_an_unstated_region() {
 
 #[test]
 fn reverse_chain_body_presence_matches_bottom_up_replay() {
-    use std::collections::{BTreeMap, HashMap, HashSet};
+    use std::collections::{BTreeMap, HashMap};
 
     use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::identity_hash::FastBuildHasher;
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::topology::{Body, BodyKind};
 
+    use cadmpeg_ir::queries::states::Arena;
+
+    type Layer<'a> = (&'a Topology, &'a HashMap<&'a str, u16, FastBuildHasher>);
+
     fn naive_bottom_up<'a>(
-        layers: &[(&'a Topology, &HashSet<&'a str, FastBuildHasher>)],
+        layers: &[Layer<'a>],
         arena: &HashMap<&'a str, &'a Body, FastBuildHasher>,
         bottom: &[&'a str],
     ) -> (bool, bool) {
@@ -110,7 +114,7 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
             .filter_map(|&id| Some((id, *arena.get(id)?)))
             .collect();
         for (records, removed) in layers.iter().rev() {
-            bodies.retain(|id, _| !removed.contains(id));
+            bodies.retain(|id, _| removed.get(id).is_none_or(|m| m & Arena::Body.bit() == 0));
             bodies.extend(records.bodies.iter().map(|body| (body.id.as_str(), body)));
         }
         let has_any = !bodies.is_empty();
@@ -120,8 +124,11 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
         (has_any, has_solid)
     }
 
-    fn rem<'a>(names: &[&'a str]) -> HashSet<&'a str, FastBuildHasher> {
-        names.iter().copied().collect()
+    fn rem<'a>(names: &[&'a str]) -> HashMap<&'a str, u16, FastBuildHasher> {
+        names
+            .iter()
+            .map(|&name| (name, Arena::Body.bit()))
+            .collect()
     }
 
     let template = document().geometry.bodies[0].clone();

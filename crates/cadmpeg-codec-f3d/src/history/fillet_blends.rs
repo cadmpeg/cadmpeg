@@ -426,7 +426,7 @@ fn transition_blends(
                 )
             }
         };
-        if !rows.deleted.contains(&edge) || !replaced.insert(edge) {
+        if !take_deleted_edge(edge, &rows.deleted, &mut replaced) {
             return None;
         }
         blends.push(Blend {
@@ -494,6 +494,14 @@ pub(super) fn agrees(edges: &GroupEdges, previous_state_id: i64, slots: &[i64]) 
         }
         GroupEdges::Current(_) => false,
     }
+}
+
+pub(super) fn take_deleted_edge(
+    edge: i64,
+    deleted: &FastSet<i64>,
+    replaced: &mut FastSet<i64>,
+) -> bool {
+    deleted.contains(&edge) && replaced.insert(edge)
 }
 
 pub(super) fn replaceable<'a>(
